@@ -305,6 +305,30 @@ export function setSidebarWidth(w: number, save = false) {
   if (save) core.call("prefs.set", { sidebarWidth: sidebarW() }).catch(() => {});
 }
 
+// ---- find in chat ---------------------------------------------------------
+// ⌘F: a find bar over the chat. `findStep` moves the current match (+1 next, -1 previous); the
+// chat view owns the matches, as they follow its items.
+const findOpen = signal(false);
+const findQuery = signal("");
+const findSteps = signal(0);
+let findDir = 1;
+export const isFindOpen = () => findOpen();
+export const findText = () => findQuery();
+export const setFindText = (q: string) => findQuery.set(q);
+export const findRequests = () => findSteps();
+export const lastFindDirection = () => findDir;
+export function openFind() {
+  findOpen.set(true);
+  findSteps.update((n) => n + 1);
+  findDir = 0;
+}
+export const closeFind = () => findOpen.set(false);
+export function findStep(dir: 1 | -1) {
+  if (!findOpen()) findOpen.set(true);
+  findDir = dir;
+  findSteps.update((n) => n + 1);
+}
+
 /** What "/" offers in an agent's composer, fetched once per agent. */
 export type SlashCommand = { name: string; description: string; kind: "builtin" | "skill" | "custom" };
 const commandCache = signal<Record<string, SlashCommand[]>>({});

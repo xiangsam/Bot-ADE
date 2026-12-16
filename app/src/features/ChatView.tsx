@@ -2,11 +2,12 @@
 // and notes, newest at the bottom.
 import { Clipboard, computed, createMotion, effect, keymap, List, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { TextView } from "nsh/base";
+import { Input, TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { firstLine, messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, chatOf, queuedOf, setScrolled, toast } from "../store";
+import { agentById, chatOf, closeFind, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
+import { IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderMark } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -332,11 +333,33 @@ function SystemRow(props: { item: () => Extract<ChatItem, { kind: "system" }> })
   );
 }
 
-function Row(props: { item: () => ChatItem; provider: string }) {
+/** The words a chat item can be found by (⌘F). */
+export function searchText(it: ChatItem): string {
+  switch (it.kind) {
+    case "tool":
+      return [it.title, it.detail, it.result].filter(Boolean).join("\n");
+    case "command":
+      return [it.text, it.output].filter(Boolean).join("\n");
+    default:
+      return it.text;
+  }
+}
+
+/** The indexes of the items `query` is found in (case-insensitive). */
+export function findMatches(items: readonly ChatItem[], query: string): number[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const out: number[] = [];
+  items.forEach((it, i) => searchText(it).toLowerCase().includes(q) && out.push(i));
+  return out;
+}
+
+function Row(props: { item: () => ChatItem; provider: string; found?: boolean }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   return (
     <Enter id={id()}>
+      <View class={`w-full max-w-[800px] self-center rounded-[12px] transition-colors duration-200 ${props.found ? "bg-find" : "bg-transparent"}`}>
       {kind() === "user" ? (
         <UserRow item={props.item as () => Extract<ChatItem, { kind: "user" }>} />
       ) : kind() === "assistant" ? (
@@ -350,6 +373,7 @@ function Row(props: { item: () => ChatItem; provider: string }) {
       ) : (
         <SystemRow item={props.item as () => Extract<ChatItem, { kind: "system" }>} />
       )}
+      </View>
     </Enter>
   );
 }
@@ -385,6 +409,35 @@ export function ChatView(props: { agentId: string }) {
     seenCount = items().length;
   };
   keymap.bind({ "mod+down": toLatest }, { when: "notEditing" });
+  // Find: matches follow the items and the query; the current one is scrolled to and tinted.
+  const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));
+  const current = signal(-1);
+  const show = (k: number) => {
+    const m = matches();
+    if (!m.length) return current.set(-1);
+    const i = ((k % m.length) + m.length) % m.length;
+    current.set(i);
+    list?.scrollToIndex({ index: m[i], animated: !reduced(), viewPosition: 0.3 });
+  };
+  // A new query starts from the latest match, as chats are read from the end.
+  let lastQuery = "";
+  effect(() => {
+    const q = findText();
+    const m = matches();
+    if (q !== lastQuery) {
+      lastQuery = q;
+      show(m.length - 1);
+    } else if (current() >= m.length) current.set(m.length - 1);
+  });
+  let lastStep = findRequests();
+  effect(() => {
+    const n = findRequests();
+    if (n === lastStep) return;
+    lastStep = n;
+    const dir = lastFindDirection();
+    if (dir) show(current() < 0 ? (dir > 0 ? 0 : matches().length - 1) : current() + dir);
+  });
+  const foundIndex = () => (current() >= 0 ? matches()[current()] : -1);
   return (
     <View class="flex-1">
       <List
@@ -423,13 +476,56 @@ export function ChatView(props: { agentId: string }) {
           </View>
         }
       >
-        {(item) => <Row item={item} provider={agent()?.provider ?? "shell"} />}
+        {(item, index) => <Row item={item} provider={agent()?.provider ?? "shell"} found={index() === foundIndex()} />}
       </List>
+      <View class="absolute right-4 top-3 items-end" style={{ pointerEvents: "box-none" }}>
+        <Presence when={isFindOpen()} rise={-6}>
+          <FindBar count={matches().length} current={current()} />
+        </Presence>
+      </View>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away()} rise={6}>
           <JumpToLatest onPress={toLatest} missed={missed()} />
         </Presence>
       </View>
+    </View>
+  );
+}
+
+/** Find in the chat, as Safari's find bar: a field, "3 of 12", previous / next, Done. */
+function FindBar(props: { count: number; current: number }) {
+  keymap.bind(
+    {
+      "shift+enter": () => findStep(-1),
+      escape: closeFind,
+    },
+    { when: "always" },
+  );
+  return (
+    <View
+      class="h-[34px] w-[330px] flex-row items-center gap-1 rounded-[10px] border border-border bg-popover-glass pl-2.5 pr-1 shadow-lg"
+      macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
+      role="search"
+      accessibilityLabel="Find in chat"
+    >
+      <Icon name="search" size={13} tint={tint("muted-foreground")} />
+      <Input
+        autoFocus
+        value={findText()}
+        onChange={({ value }) => setFindText(value)}
+        onSubmit={() => findStep(1)}
+        submitBehavior="submit"
+        placeholder="Find in chat"
+        accessibilityLabel="Find in chat"
+        selectTextOnFocus
+        class="flex-1 text-[13px] text-foreground"
+      />
+      <Text class="px-1 text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }} accessibilityLiveRegion="polite">
+        {findText().trim() ? (props.count ? `${props.current + 1} of ${props.count}` : "No matches") : ""}
+      </Text>
+      <IconButton icon="chevron-up" label="Previous" shortcut="⇧⌘G" size="small" tone="muted" onPress={() => findStep(-1)} />
+      <IconButton icon="chevron-down" label="Next" shortcut="⌘G" size="small" tone="muted" onPress={() => findStep(1)} />
+      <IconButton icon="close" label="Done" size="small" tone="muted" onPress={closeFind} />
     </View>
   );
 }

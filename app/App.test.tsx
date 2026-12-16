@@ -1,5 +1,18 @@
 import { expect, open, test } from "nsh/test";
 
+test("find in chat: case-insensitive over messages, tool commands and output", async () => {
+  const { findMatches } = await import("./src/features/ChatView");
+  const items = [
+    { id: "1", kind: "user", text: "Fix the Parser" },
+    { id: "2", kind: "assistant", text: "Looking at parser.ts" },
+    { id: "3", kind: "tool", name: "Bash", title: "npm test", status: "error", result: "parser: 2 failing" },
+    { id: "4", kind: "thinking", text: "nothing here" },
+  ] as const;
+  expect(findMatches(items as any, "PARSER")).toEqual([0, 1, 2]);
+  expect(findMatches(items as any, "npm")).toEqual([2]);
+  expect(findMatches(items as any, "  ")).toEqual([]);
+});
+
 test("slash suggestions: prefix matches first, then substrings; none once an argument starts", async () => {
   const { matchSlash } = await import("./src/features/Composer");
   const cmds = ["compact", "clear", "config", "context", "copy", "add-dir", "skill:compact-notes"].map((name) => ({ name, description: "", kind: "builtin" as const }));

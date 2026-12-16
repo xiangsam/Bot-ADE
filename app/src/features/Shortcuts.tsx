@@ -38,6 +38,8 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
       ["Chat / terminal", "⌘1  ⌘2"],
       ["Switch view", "⌘J"],
       ["Jump to latest", "⌘↓"],
+      ["Find in chat", "⌘F"],
+      ["Next / previous match", "⌘G  ⇧⌘G"],
       ["Answer a question", "1 – 9"],
     ],
   },
