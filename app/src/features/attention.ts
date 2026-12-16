@@ -1,0 +1,94 @@
+// Getting the user's attention while they look elsewhere: system notifications when an agent
+// needs them, finishes or fails, and the count of agents waiting on the Dock icon.
+import { effect, Notifications } from "nsh";
+import type { WindowRef } from "nsh/desktop";
+import type { Agent, AgentState } from "../lib/core";
+import { agents, sectionOf, select, selectedAgentId } from "../store";
+
+export interface AttentionNote {
+  id: string;
+  title: string;
+  body: string;
+  /** Needs an answer: also bounces the Dock icon when notifications can't show. */
+  urgent: boolean;
+}
+
+const clipLine = (s: string | undefined, n = 140) => {
+  const line = (s ?? "").replace(/\s+/g, " ").trim();
+  return line.length > n ? `${line.slice(0, n - 1)}…` : line;
+};
+
+/**
+ * The notes to show for one update. An agent is only noted on a change of state (never on first
+ * sight, so a restart doesn't replay old news), and not while the user is looking at it.
+ */
+export function attentionNotes(
+  prev: Map<string, AgentState>,
+  next: readonly Agent[],
+  looking: (id: string) => boolean,
+): AttentionNote[] {
+  const out: AttentionNote[] = [];
+  for (const a of next) {
+    const was = prev.get(a.id);
+    if (!was || was === a.state || looking(a.id)) continue;
+    const id = `agent:${a.id}`;
+    if (a.state === "blocked") {
+      const q = a.prompt?.question.split("\n")[0] || a.statusMsg;
+      out.push({ id, title: `${a.title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true });
+    } else if (a.state === "error") {
+      out.push({ id, title: `${a.title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true });
+    } else if (a.state === "done" && (was === "working" || was === "blocked")) {
+      out.push({ id, title: `${a.title} is done`, body: clipLine(a.lastText) || a.project, urgent: false });
+    }
+  }
+  return out;
+}
+
+/** The Dock badge: agents waiting on the user, plus finished work not yet looked at. */
+export const badgeCount = (list: readonly Agent[]) => list.filter((a) => sectionOf(a) === "needs" || sectionOf(a) === "review").length;
+
+/** Starts notifications and the Dock badge for `win`. Call once, while the root renders. */
+export function startAttention(win: WindowRef) {
+  const prev = new Map<string, AgentState>();
+  let permission: Promise<string> | null = null;
+  const allowed = () => {
+    permission ??= Notifications.permission()
+      .then((p) => (p === "default" ? Notifications.requestPermission() : p))
+      .catch(() => "unavailable");
+    return permission;
+  };
+  const looking = (id: string) => !!win.state()?.focused && selectedAgentId() === id;
+
+  effect(() => {
+    const list = agents();
+    const notes = attentionNotes(prev, list, looking);
+    prev.clear();
+    for (const a of list) prev.set(a.id, a.state);
+    if (!notes.length) return;
+    allowed().then((p) => {
+      for (const n of notes) {
+        if (p === "granted") Notifications.show({ id: n.id, title: n.title, body: n.body }).catch(() => {});
+        else if (n.urgent) win.requestAttention();
+      }
+    });
+  });
+
+  let lastBadge = -1;
+  effect(() => {
+    const n = badgeCount(agents());
+    if (n === lastBadge) return;
+    lastBadge = n;
+    Notifications.setBadge(n).catch(() => {});
+  });
+
+  try {
+    return Notifications.on("press", ({ id }) => {
+      if (!id.startsWith("agent:")) return;
+      win.show();
+      win.focus();
+      select(id.slice("agent:".length));
+    });
+  } catch {
+    return () => {};
+  }
+}

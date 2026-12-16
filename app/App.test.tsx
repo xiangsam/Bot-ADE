@@ -27,3 +27,25 @@ test("a long command's caption survives agent updates and hides once scrolled to
   await app.press("resend");
   expect(caption()).toBe(false);
 });
+
+test("attention: notes on a change of state only, never while the user looks at that agent", async () => {
+  const { attentionNotes } = await import("./src/features/attention");
+  const base = { terminal: "t", provider: "codex", providerLabel: "Codex", cwd: "/w", project: "w", turn: 1, unread: false, createdMs: 0, activityMs: 0, items: 0 } as const;
+  const a = (id: string, state: string, extra: object = {}) => ({ ...base, id, title: `Agent ${id}`, state, ...extra }) as any;
+  const prev = new Map<string, any>([["1", "working"], ["2", "working"], ["3", "idle"], ["4", "working"]]);
+  const notes = attentionNotes(
+    prev,
+    [
+      a("1", "blocked", { prompt: { question: "Would you like to run the following command?\n\n$ ls", options: [] } }),
+      a("2", "done", { lastText: "All   tests\npass." }),
+      a("3", "done"), // idle → done is not a finished turn
+      a("4", "error"),
+      a("5", "blocked"), // first sight: no replay
+    ],
+    (id) => id === "4", // looking at 4
+  );
+  expect(notes.map((n) => [n.id, n.title, n.body, n.urgent])).toEqual([
+    ["agent:1", "Agent 1 needs you", "Would you like to run the following command?", true],
+    ["agent:2", "Agent 2 is done", "All tests pass.", false],
+  ]);
+});

@@ -45,6 +45,7 @@
         "${dataDir}"
       ]
     },
-    "application": true
+    "application": true,
+    "notifications": true
   }
 }

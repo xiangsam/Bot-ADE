@@ -1,6 +1,7 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
 import { effect, mount, View } from "nsh";
-import { Menu, Window } from "nsh/desktop";
+import { currentWindow, Menu, Window } from "nsh/desktop";
+import { startAttention } from "./src/features/attention";
 import { confirmArchive, rename } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
@@ -84,6 +85,7 @@ function applicationMenu() {
 
 function App() {
   applicationMenu();
+  startAttention(currentWindow());
   return (
     <View class="flex-1 flex-row">
       <If when={isSidebarShown()}>
