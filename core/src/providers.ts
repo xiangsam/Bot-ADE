@@ -4,11 +4,18 @@ import { CodexProjector, codexRolloutPath, discoverCodexRollout } from "./codex.
 import { PiProjector, piSessionPath } from "./pi.ts";
 import type { ProjectionUpdate } from "./chat.ts";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { adeHome } from "./state.ts";
 
 /** Where a CLI's SessionStart hook reports the session it switched to (start, resume, /clear, compact). */
 export function sessionHookFile(adeId: string): string {
   return join(adeHome(), "sessions", `${adeId}.json`);
+}
+
+/** Codex: one empty file per thread that finished a turn, named by thread id (ext/ade-codex-notify.sh). */
+export function codexNotifyDir(adeId: string): string {
+  return join(adeHome(), "sessions", `${adeId}.codex`);
 }
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -25,6 +32,33 @@ function claudeHookArgs(adeId: string): string[] {
   // Written whole, then renamed, so a reader never sees half a file.
   const command = `mkdir -p ${shq(join(adeHome(), "sessions"))} && cat > ${shq(file + ".tmp")} && mv -f ${shq(file + ".tmp")} ${shq(file)}`;
   return ["--settings", JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command, timeout: 5 }] }] } })];
+}
+
+/**
+ * Codex: a per-launch `notify` override that records each turn's thread id, then runs the
+ * user's own notify command with the same payload. The user's config file is only read.
+ * Returns no args when their notify can't be read faithfully, so it is never dropped.
+ */
+const CODEX_NOTIFY = decodeURIComponent(new URL("../ext/ade-codex-notify.sh", import.meta.url).pathname);
+export function codexUserNotify(configText: string): string[] | null {
+  const top = configText.split(/^\s*\[/m)[0] ?? "";
+  const m = top.match(/^\s*notify\s*=\s*(\[[\s\S]*?\])\s*(#.*)?$/m);
+  if (!m) return [];
+  try {
+    const v = JSON.parse(m[1]!);
+    return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : null;
+  } catch {
+    return null;
+  }
+}
+function codexNotifyArgs(adeId: string): string[] {
+  let text = "";
+  try {
+    text = readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml"), "utf8");
+  } catch {}
+  const user = codexUserNotify(text);
+  if (!user) return [];
+  return ["-c", `notify=${JSON.stringify([CODEX_NOTIFY, codexNotifyDir(adeId), ...user])}`];
 }
 
 export type ProviderId = "claude" | "codex" | "pi" | "shell";
@@ -68,8 +102,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     label: "Codex",
     reportsStatus: false,
     presetSession: false,
-    startArgv: () => ["codex"],
-    resumeArgv: (sid) => ["codex", "resume", sid],
+    startArgv: (_sid, adeId) => ["codex", ...codexNotifyArgs(adeId)],
+    resumeArgv: (sid, adeId) => ["codex", "resume", sid, ...codexNotifyArgs(adeId)],
     transcriptPath: (cwd, sid, since, claimed) => (sid ? codexRolloutPath(sid) : discoverCodexRollout(cwd, since, claimed)),
     projector: () => new CodexProjector(),
   },

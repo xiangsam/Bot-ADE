@@ -9,17 +9,22 @@ export function codexSessionsDir(): string {
   return join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
 }
 
-function readFirstLine(path: string): string {
+/** Up to `max` bytes from the start of a file, decoded as UTF-8. */
+function readHead(path: string, max: number): string {
   const fd = openSync(path, "r");
   try {
-    const buf = Buffer.alloc(64 * 1024);
+    const buf = Buffer.alloc(max);
     const n = readSync(fd, buf, 0, buf.length, 0);
-    const s = buf.subarray(0, n).toString("utf8");
-    const nl = s.indexOf("\n");
-    return nl < 0 ? s : s.slice(0, nl);
+    return buf.subarray(0, n).toString("utf8");
   } finally {
     closeSync(fd);
   }
+}
+
+function readFirstLine(path: string): string {
+  const s = readHead(path, 256 * 1024);
+  const nl = s.indexOf("\n");
+  return nl < 0 ? s : s.slice(0, nl);
 }
 
 function dayDirs(root: string, sinceMs: number): string[] {
@@ -45,7 +50,9 @@ export function codexIdFromPath(p: string): string | undefined {
 }
 
 /** Find the rollout a Codex started in `cwd` after `sinceMs` wrote, skipping ids already claimed. */
-export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<string>): string | undefined {
+/** The oldest unclaimed rollout for `cwd` started since `sinceMs`; with `contains`, only one whose
+ * text includes that exact message (as Codex writes it, JSON-escaped). */
+export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<string>, contains?: string): string | undefined {
   let real = cwd;
   try {
     real = realpathSync(cwd);
@@ -67,7 +74,8 @@ export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<
     try {
       const meta = JSON.parse(readFirstLine(c.path));
       const mcwd = meta?.payload?.cwd;
-      if (meta?.type === "session_meta" && (mcwd === cwd || mcwd === real)) return c.path;
+      if (meta?.type !== "session_meta" || (mcwd !== cwd && mcwd !== real)) continue;
+      if (contains === undefined || readHead(c.path, 1 << 20).includes(JSON.stringify(contains).slice(1, -1))) return c.path;
     } catch {}
   }
   return undefined;

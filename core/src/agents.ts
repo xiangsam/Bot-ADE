@@ -3,13 +3,13 @@
 // the terminal view attaches to the same terminal.
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename } from "node:path";
-import { codexIdFromPath, codexOpenRollout } from "./codex.ts";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
+import { codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import type { ChatItem } from "./chat.ts";
 import { HcClient, HcError, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, isProvider, sessionHookFile, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, isProvider, codexNotifyDir, sessionHookFile, type Projector, type ProviderId } from "./providers.ts";
 import { StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 
@@ -72,6 +72,8 @@ class Session {
   lsofMisses = 0;
   /** Something was sent to the CLI (from the chat or the first message): a Codex rollout must exist. */
   sentAny = false;
+  /** Codex: the last text ADE sent and when, to recognise the rollout a /new started. */
+  lastSent?: { text: string; ms: number };
 
   constructor(id: string, provider: ProviderId, term: HcTerminal) {
     this.id = id;
@@ -362,23 +364,10 @@ export class AgentManager extends EventEmitter {
   /** Follow the CLI to a new session: Claude's /clear and compaction, Pi's /new, Codex's /new. */
   private async checkSessionSwitch(s: Session) {
     const def = PROVIDERS[s.provider];
-    if (def.sessionHook) {
-      const file = sessionHookFile(s.id);
-      let mtime = 0;
-      try {
-        mtime = statSync(file).mtimeMs;
-      } catch {
-        return;
-      }
-      if (mtime <= s.hookMtime) return;
-      s.hookMtime = mtime;
-      try {
-        const info = JSON.parse(readFileSync(file, "utf8"));
-        const sid = typeof info.session_id === "string" ? info.session_id : undefined;
-        if (sid && sid !== s.sessionId) this.switchSession(s, sid);
-      } catch {}
-      return;
-    }
+    // Claude and Pi report every switch to the hook file; Codex reports each finished turn's thread.
+    const hooked = s.provider === "codex" ? this.readCodexNotify(s) : this.readSessionHook(s);
+    if (def.sessionHook) return;
+    if (hooked) return;
     if (Date.now() - s.switchCheckMs < 3000) return;
     s.switchCheckMs = Date.now();
     const claimed = new Set([...this.sessions.values()].filter((x) => x !== s).map((x) => x.sessionId).filter(Boolean) as string[]);
@@ -396,13 +385,89 @@ export class AgentManager extends EventEmitter {
       // Count a miss only when a rollout should exist by now, or when lsof cannot run at all.
       if (path === null) s.lsofMisses = 2;
       else if (!path && s.sentAny) s.lsofMisses++;
-      if (sid && sid !== s.sessionId && !claimed.has(sid)) {
+      // Codex closes its rollout between writes, so lsof often sees nothing. A new rollout in this
+      // folder holding the exact text ADE just sent is this agent's new thread (after /new).
+      let found = sid;
+      if (!found && s.lastSent && Date.now() - s.lastSent.ms < 120_000) {
+        const own = s.sessionId ? new Set([...claimed, s.sessionId]) : claimed;
+        const p = discoverCodexRollout(s.term.cwd, s.lastSent.ms, own, s.lastSent.text);
+        found = p && codexIdFromPath(p);
+        if (found) s.lastSent = undefined;
+      }
+      // Codex can touch an older rollout after /new, so these guesses only move forward; going
+      // back (/resume of an older thread) is left to notify, which names the thread that ran.
+      if (found && s.sessionId && !this.codexNewer(found, s.sessionId)) found = undefined;
+      if (found && found !== s.sessionId && !claimed.has(found)) {
         if (!s.sessionId) {
-          this.setSessionId(s, sid);
+          this.setSessionId(s, found);
           this.startTail(s);
-        } else this.switchSession(s, sid);
+        } else this.switchSession(s, found);
       }
     }
+  }
+
+  /** Codex: whether thread `a`'s rollout was created after thread `b`'s. */
+  private codexNewer(a: string, b: string): boolean {
+    const born = (id: string) => {
+      const p = codexRolloutPath(id);
+      try {
+        return p ? statSync(p).birthtimeMs : 0;
+      } catch {
+        return 0;
+      }
+    };
+    return born(a) > born(b);
+  }
+
+  /** Applies the session the CLI last reported to its hook file. True when it changed the session. */
+  private readSessionHook(s: Session): boolean {
+    const file = sessionHookFile(s.id);
+    let mtime = 0;
+    try {
+      mtime = statSync(file).mtimeMs;
+    } catch {
+      return false;
+    }
+    if (mtime <= s.hookMtime) return false;
+    s.hookMtime = mtime;
+    try {
+      const info = JSON.parse(readFileSync(file, "utf8"));
+      return this.adoptSession(s, typeof info.session_id === "string" ? info.session_id : undefined);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Codex: the newest thread that finished a turn in this process and has a rollout (skips
+   * internal threads such as title generation). True when it changed the session. */
+  private readCodexNotify(s: Session): boolean {
+    const dir = codexNotifyDir(s.id);
+    let mtime = 0;
+    try {
+      mtime = statSync(dir).mtimeMs;
+    } catch {
+      return false;
+    }
+    if (mtime <= s.hookMtime) return false;
+    s.hookMtime = mtime;
+    try {
+      const threads = readdirSync(dir)
+        .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+        .sort((x, y) => y.at - x.at);
+      for (const t of threads) if (codexRolloutPath(t.name)) return this.adoptSession(s, t.name);
+    } catch {}
+    return false;
+  }
+
+  private adoptSession(s: Session, sid: string | undefined): boolean {
+    if (!sid || sid === s.sessionId) return false;
+    if ([...this.sessions.values()].some((x) => x !== s && x.sessionId === sid)) return false;
+    if (!s.sessionId) {
+      this.setSessionId(s, sid);
+      this.startTail(s);
+      this.markDirty(s.id);
+    } else this.switchSession(s, sid);
+    return true;
   }
 
   private switchSession(s: Session, sid: string) {
@@ -434,6 +499,7 @@ export class AgentManager extends EventEmitter {
     try {
       await this.hc.call("terminal.send", { terminal: s.term.address, text });
       s.sentAny = true;
+      s.lastSent = { text, ms: Date.now() };
     } catch (e: any) {
       this.emit("log", `initial prompt failed: ${e.message}`);
       s.pendingPrompt = text;
@@ -591,8 +657,10 @@ export class AgentManager extends EventEmitter {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
+    const sentMs = Date.now();
     const r = await hc.call("terminal.send", { terminal: s.term.address, text, force: false });
     s.sentAny = true;
+    s.lastSent = { text, ms: sentMs };
     return r;
   }
 
@@ -647,6 +715,7 @@ export class AgentManager extends EventEmitter {
     delete this.state.state.seenTurn[id];
     this.state.save();
     rmSync(sessionHookFile(id), { force: true });
+    rmSync(codexNotifyDir(id), { recursive: true, force: true });
     s.tail?.stop();
     this.sessions.delete(id);
     this.openChats.delete(id);

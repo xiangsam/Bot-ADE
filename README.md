@@ -16,12 +16,24 @@ cd app && nsh run --target macos
 
 Requires `hc` (herdr-core), Node 24, and whichever of `claude`, `codex`, `pi` you use.
 
+## Following sessions
+
+Each CLI can change session under you (`/clear`, `/new`, `/resume`, compaction), from the chat or the terminal. The chat follows it:
+
+| CLI | Signal |
+| --- | --- |
+| Claude Code | a per-launch `--settings` SessionStart hook writes the session to `$ADE_HOME/sessions/<agent>.json` |
+| Pi | ADE's extension (`core/ext/ade-pi-session.ts`, loaded with `-e`) writes the same file |
+| Codex | a per-launch `-c notify=…` wrapper (`core/ext/ade-codex-notify.sh`) marks each thread that finishes a turn, then runs your own `notify` command unchanged. Between turns, a new rollout holding the text ADE just sent, or one the process has open, moves the chat forward early |
+
+Nothing is written to your CLI config files.
+
 ## Test
 
 ```sh
-cd core && npm test                # projectors, prompt parser, hc framing
+cd core && npm test                # projectors, prompt parser, hc framing, codex session follow
 cd app && nsh check && nsh test App.test.tsx
-ADE_HOME=/tmp/ade-test-home node scripts/drive.ts pi /tmp/x "hello" 60   # live end-to-end
+ADE_HOME=/tmp/ade-test-home node scripts/drive.ts pi /tmp/x "hello" 60   # live end-to-end (see header for AGENT, PICK, KEEP)
 ```
 
 The design system and motion inventory are in [app/DESIGN.md](app/DESIGN.md).
