@@ -1,0 +1,87 @@
+// Turns a blocked TUI screen (a permission dialog, a question, a picker) into
+// a GUI card: a question and options, each with the keys that choose it.
+
+export interface PromptOption {
+  label: string;
+  detail?: string;
+  keys: string[];
+  selected?: boolean;
+}
+
+export interface PromptCard {
+  question: string;
+  options: PromptOption[];
+  hint?: string;
+}
+
+const NUMBERED = /^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
+const MARKED = /^\s*([❯›>])\s+(.+?)\s*$/;
+
+function clean(s: string) {
+  return s.replace(/[│┃]/g, "").replace(/\s+$/g, "");
+}
+
+/** Parse the last menu on the screen. Returns null when none is visible. */
+export function parsePrompt(screen: string): PromptCard | null {
+  const lines = screen.split("\n").map(clean);
+  // Find the last block of option lines.
+  let end = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (NUMBERED.test(lines[i]) || MARKED.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return null;
+  // Grow the block both ways while lines look like options or their continuations.
+  const optionish = (l: string) => NUMBERED.test(l) || MARKED.test(l) || /^\s{2,}\S/.test(l);
+  let start = end;
+  for (let i = end - 1; i >= 0 && end - i < 16; i--) {
+    if (optionish(lines[i]) && !/^\s{0,1}\S/.test(lines[i])) start = i;
+    else if (NUMBERED.test(lines[i]) || MARKED.test(lines[i])) start = i;
+    else break;
+  }
+  for (let i = end + 1; i < lines.length && i - end < 16; i++) {
+    if (lines[i].trim() && optionish(lines[i])) end = i;
+    else break;
+  }
+  const block = lines.slice(start, end + 1);
+  const numbered = block.filter((l) => NUMBERED.test(l));
+  let options: PromptOption[] = [];
+  if (numbered.length >= 2) {
+    for (const l of block) {
+      const m = l.match(NUMBERED);
+      if (m) options.push({ label: m[2].trim(), keys: [m[1]], selected: /^\s*[❯›>]/.test(l) });
+      else if (options.length && l.trim()) {
+        const o = options[options.length - 1];
+        o.detail = o.detail ? `${o.detail} ${l.trim()}` : l.trim();
+      }
+    }
+  } else {
+    // Arrow menu: one marked line, others indented.
+    const opts = block.filter((l) => l.trim().length > 0);
+    if (opts.length < 2) return null;
+    const sel = opts.findIndex((l) => MARKED.test(l));
+    if (sel < 0) return null;
+    options = opts.map((l, i) => {
+      const label = l.replace(/^\s*[❯›>]?\s*/, "").trim();
+      const delta = i - sel;
+      const keys = [...Array(Math.abs(delta)).fill(delta > 0 ? "down" : "up"), "enter"];
+      return { label, keys, selected: i === sel };
+    });
+  }
+  // Question: nearest non-empty, non-rule lines above the block.
+  const q: string[] = [];
+  for (let i = start - 1; i >= 0 && q.length < 6; i--) {
+    const l = lines[i].trim();
+    if (!l) {
+      if (q.length) break;
+      continue;
+    }
+    if (/^[─━═\-_]{6,}$/.test(l)) break;
+    q.unshift(l);
+  }
+  const after = lines.slice(end + 1).map((l) => l.trim()).filter(Boolean);
+  const hint = after.find((l) => /esc|enter|confirm|cancel/i.test(l));
+  return { question: q.join(" "), options, hint };
+}

@@ -1,0 +1,242 @@
+// Codex rollout (~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl) → chat items.
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { clip, toolTitle, type ChatItem, type ProjectionUpdate } from "./chat.ts";
+
+export function codexSessionsDir(): string {
+  return join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
+}
+
+function readFirstLine(path: string): string {
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(64 * 1024);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const s = buf.subarray(0, n).toString("utf8");
+    const nl = s.indexOf("\n");
+    return nl < 0 ? s : s.slice(0, nl);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function dayDirs(root: string, sinceMs: number): string[] {
+  const out: string[] = [];
+  const days = new Set<string>();
+  for (const t of [sinceMs - 86400000, sinceMs, Date.now()]) {
+    const d = new Date(t);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    days.add(join(String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate())));
+    // Local and UTC dates can differ.
+    days.add(join(String(d.getUTCFullYear()), pad(d.getUTCMonth() + 1), pad(d.getUTCDate())));
+  }
+  for (const d of days) {
+    const p = join(root, d);
+    if (existsSync(p)) out.push(p);
+  }
+  return out;
+}
+
+export function codexIdFromPath(p: string): string | undefined {
+  const m = p.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/);
+  return m?.[1];
+}
+
+/** Find the rollout a Codex started in `cwd` after `sinceMs` wrote, skipping ids already claimed. */
+export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<string>): string | undefined {
+  let real = cwd;
+  try {
+    real = realpathSync(cwd);
+  } catch {}
+  const candidates: Array<{ path: string; mtime: number }> = [];
+  for (const dir of dayDirs(codexSessionsDir(), sinceMs)) {
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith(".jsonl")) continue;
+      const p = join(dir, f);
+      const id = codexIdFromPath(p);
+      if (!id || claimed.has(id)) continue;
+      const st = statSync(p);
+      if (st.birthtimeMs < sinceMs - 3000) continue;
+      candidates.push({ path: p, mtime: st.birthtimeMs });
+    }
+  }
+  candidates.sort((a, b) => a.mtime - b.mtime);
+  for (const c of candidates) {
+    try {
+      const meta = JSON.parse(readFirstLine(c.path));
+      const mcwd = meta?.payload?.cwd;
+      if (meta?.type === "session_meta" && (mcwd === cwd || mcwd === real)) return c.path;
+    } catch {}
+  }
+  return undefined;
+}
+
+export function codexRolloutPath(id: string): string | undefined {
+  const root = codexSessionsDir();
+  if (!existsSync(root)) return undefined;
+  // Newest first: walk years/months/days descending.
+  const desc = (p: string) => (existsSync(p) ? readdirSync(p).sort().reverse() : []);
+  for (const y of desc(root))
+    for (const m of desc(join(root, y)))
+      for (const d of desc(join(root, y, m)))
+        for (const f of readdirSync(join(root, y, m, d)))
+          if (f.endsWith(`${id}.jsonl`)) return join(root, y, m, d, f);
+  return undefined;
+}
+
+const HIDDEN_USER = ["<environment_context>", "<user_instructions>", "# AGENTS.md", "<permissions", "<skills_instructions>", "<turn_aborted>"];
+
+/** Extract the shell command from Codex's JS `exec` tool input. */
+export function execCommand(input: string): string | undefined {
+  const m = input.match(/(?:cmd|command)\s*:\s*"((?:[^"\\]|\\.)*)"/) ?? input.match(/(?:cmd|command)\s*:\s*`([^`]*)`/);
+  if (!m) return undefined;
+  try {
+    return JSON.parse(`"${m[1]}"`);
+  } catch {
+    return m[1];
+  }
+}
+
+export type CodexTurnState = "working" | "done" | "idle" | "error";
+
+export class CodexProjector {
+  private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
+  private seenUser = new Set<string>();
+  title?: string;
+  turnState?: CodexTurnState;
+  sessionId?: string;
+  private n = 0;
+
+  push(line: string): ProjectionUpdate {
+    let o: any;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      return { upserts: [] };
+    }
+    const upserts: ChatItem[] = [];
+    const ts: string | undefined = o.timestamp;
+    const p = o.payload ?? {};
+    this.n++;
+    if (o.type === "session_meta") {
+      this.sessionId = p.id ?? p.session_id;
+    } else if (o.type === "event_msg") {
+      if (p.type === "task_started") this.turnState = "working";
+      else if (p.type === "task_complete") this.turnState = "done";
+      else if (p.type === "turn_aborted") {
+        this.turnState = "idle";
+        upserts.push({ id: `abort:${this.n}`, kind: "system", text: "Interrupted", tone: "warn", ts });
+        for (const t of this.tools.values())
+          if (t.status === "running") {
+            t.status = "error";
+            t.result = "Interrupted";
+            upserts.push({ ...t });
+          }
+      } else if (p.type === "error" || p.type === "stream_error") {
+        upserts.push({ id: `err:${this.n}`, kind: "system", text: clip(String(p.message ?? "Error"), 400), tone: "error", ts });
+      } else if (p.type === "thread_name_updated" || p.type === "thread_renamed") {
+        if (p.name || p.thread_name) this.title = String(p.name ?? p.thread_name);
+      } else if (p.type === "item_completed") {
+        const it = p.item ?? {};
+        if (it.type === "UserMessage") {
+          const text = (it.content ?? [])
+            .filter((b: any) => b.type === "text")
+            .map((b: any) => b.text)
+            .join("\n")
+            .trim();
+          const images = (it.content ?? []).filter((b: any) => /image/i.test(b.type)).length;
+          if (text && !HIDDEN_USER.some((h) => text.startsWith(h))) {
+            this.seenUser.add(text);
+            upserts.push({ id: it.id ?? `u:${this.n}`, kind: "user", text, ts, images: images || undefined });
+            if (!this.title) this.title = clip(text.split("\n")[0], 60);
+          }
+        } else if (it.type === "Reasoning") {
+          const text = (it.summary_text ?? []).join("\n").trim();
+          if (text) upserts.push({ id: it.id ?? `r:${this.n}`, kind: "thinking", text, ts });
+        } else if (it.type === "CommandExecution") {
+          const cmd = Array.isArray(it.command) ? it.command[it.command.length - 1] : String(it.command ?? "");
+          const done = it.status !== "in_progress";
+          const failed = typeof it.exit_code === "number" && it.exit_code !== 0;
+          upserts.push({
+            id: it.id ?? `c:${this.n}`,
+            kind: "tool",
+            name: "shell",
+            title: clip(cmd.split("\n")[0], 80),
+            detail: cmd,
+            status: !done ? "running" : failed ? "error" : "done",
+            result: it.aggregated_output ? clip(String(it.aggregated_output), 4000) : undefined,
+            ts,
+          });
+        } else if (it.type === "FileChange") {
+          const files = (it.changes ?? []).map((c: any) => String(c.path ?? "").split("/").pop()).filter(Boolean);
+          upserts.push({
+            id: it.id ?? `f:${this.n}`,
+            kind: "tool",
+            name: "apply_patch",
+            title: files.length ? `Edit ${files.join(", ")}` : "Edit files",
+            status: it.status === "failed" ? "error" : "done",
+            ts,
+          });
+        } else if (it.type === "WebSearch") {
+          upserts.push({ id: it.id ?? `w:${this.n}`, kind: "tool", name: "WebSearch", title: `Search web “${clip(String(it.query ?? ""), 48)}”`, status: "done", ts });
+        }
+      }
+    } else if (o.type === "response_item") {
+      if (p.type === "message" && p.role === "assistant") {
+        const text = (p.content ?? [])
+          .filter((b: any) => b.type === "output_text")
+          .map((b: any) => b.text)
+          .join("\n")
+          .trim();
+        if (text) upserts.push({ id: p.id ?? `a:${this.n}`, kind: "assistant", text, ts });
+      } else if (p.type === "function_call" || p.type === "custom_tool_call" || p.type === "local_shell_call") {
+        let input: any = p.input ?? p.arguments ?? p.action;
+        if (typeof input === "string" && p.type === "function_call") {
+          try {
+            input = JSON.parse(input);
+          } catch {}
+        }
+        let title: string;
+        let detail: string | undefined;
+        if (p.name === "exec" && typeof input === "string") {
+          const cmd = execCommand(input);
+          title = cmd ? clip(cmd.split("\n")[0], 80) : "Run script";
+          detail = cmd ?? input;
+        } else if (p.type === "local_shell_call") {
+          const cmd = Array.isArray(input?.command) ? input.command.join(" ") : "";
+          title = clip(cmd, 80);
+          detail = cmd;
+        } else {
+          const name = p.namespace ? `${p.namespace}__${p.name}` : p.name;
+          ({ title, detail } = toolTitle(name ?? "tool", input));
+          if (input?.title) title = String(input.title);
+        }
+        const item: Extract<ChatItem, { kind: "tool" }> = {
+          id: p.call_id ?? p.id ?? `t:${this.n}`,
+          kind: "tool",
+          name: p.name ?? "tool",
+          title,
+          detail,
+          status: "running",
+          ts,
+        };
+        this.tools.set(item.id, item);
+        upserts.push({ ...item });
+      } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
+        const t = this.tools.get(p.call_id);
+        if (t) {
+          const out = Array.isArray(p.output)
+            ? p.output.map((b: any) => b.text ?? "").join("\n")
+            : typeof p.output === "string"
+              ? p.output
+              : (p.output?.content ?? JSON.stringify(p.output ?? ""));
+          t.status = /exit code:? [1-9]|"success":\s*false/i.test(String(out).slice(0, 300)) ? "error" : "done";
+          t.result = clip(String(out), 4000);
+          upserts.push({ ...t });
+        }
+      }
+    }
+    return { upserts, title: this.title };
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "ade-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ADE core bridge: herdr-core terminals, transcript projection, app protocol",
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "engines": { "node": ">=24" }
+}

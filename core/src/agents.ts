@@ -1,0 +1,622 @@
+// Agent manager: ADE agents are herdr-core terminals labelled `ade=agent`.
+// One live CLI per agent; the chat view is projected from its transcript and
+// the terminal view attaches to the same terminal.
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { existsSync, statSync } from "node:fs";
+import { basename } from "node:path";
+import { codexIdFromPath } from "./codex.ts";
+import type { ChatItem } from "./chat.ts";
+import { HcClient, HcError, type HcTerminal } from "./hc.ts";
+import { parsePrompt, type PromptCard } from "./prompt.ts";
+import { PROVIDERS, isProvider, type Projector, type ProviderId } from "./providers.ts";
+import { StateStore } from "./state.ts";
+import { JsonlTail } from "./tail.ts";
+
+export const L = {
+  kind: "ade",
+  id: "ade-id",
+  provider: "ade-provider",
+  session: "ade-session",
+  title: "ade-title",
+} as const;
+
+export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
+
+export interface AgentView {
+  id: string;
+  terminal: string;
+  provider: ProviderId;
+  providerLabel: string;
+  cwd: string;
+  project: string;
+  title: string;
+  state: AgentState;
+  statusKind?: string | null;
+  statusMsg?: string;
+  turn: number;
+  unread: boolean;
+  createdMs: number;
+  activityMs: number;
+  sessionId?: string;
+  exitCode?: number | null;
+  prompt?: PromptCard | null;
+  lastText?: string;
+  items: number;
+}
+
+class Session {
+  id: string;
+  provider: ProviderId;
+  term: HcTerminal;
+  sessionId?: string;
+  projector?: Projector;
+  tail?: JsonlTail;
+  items = new Map<string, ChatItem>();
+  order: string[] = [];
+  title?: string;
+  customTitle?: string;
+  prompt: PromptCard | null = null;
+  pendingPrompt?: string;
+  lastTranscriptMs = 0;
+  lastText?: string;
+  promptTimer?: NodeJS.Timeout;
+  createdMs: number;
+
+  constructor(id: string, provider: ProviderId, term: HcTerminal) {
+    this.id = id;
+    this.provider = provider;
+    this.term = term;
+    this.sessionId = term.labels?.[L.session] || undefined;
+    this.customTitle = term.labels?.[L.title] || undefined;
+    this.createdMs = term.created_ms ?? Date.now();
+  }
+
+  upsert(it: ChatItem): boolean {
+    const prev = this.items.get(it.id);
+    if (!prev) this.order.push(it.id);
+    else if (JSON.stringify(prev) === JSON.stringify(it)) return false;
+    this.items.set(it.id, it);
+    if (it.kind === "assistant") this.lastText = it.text;
+    return true;
+  }
+
+  list(): ChatItem[] {
+    return this.order.map((id) => this.items.get(id)!).filter(Boolean);
+  }
+}
+
+interface TermStream {
+  stream: string;
+  agentId: string;
+  channel: number;
+  decoder: TextDecoder;
+}
+
+export class AgentManager extends EventEmitter {
+  hc?: HcClient;
+  private sessions = new Map<string, Session>();
+  private openChats = new Set<string>();
+  private streams = new Map<string, TermStream>();
+  private emitTimer?: NodeJS.Timeout;
+  private dirty = new Set<string>();
+  private reconnecting = false;
+  state = new StateStore();
+  connected = false;
+
+  async start() {
+    await this.connect();
+    setInterval(() => this.housekeeping(), 1500).unref();
+  }
+
+  private async connect() {
+    const hc = new HcClient();
+    hc.on("log", (s) => this.emit("log", `hc: ${s}`));
+    hc.on("exit", (err) => {
+      this.connected = false;
+      this.emit("connection", { connected: false, error: String(err?.message ?? err) });
+      for (const s of this.streams.values()) this.emit("term.closed", { stream: s.stream, reason: "disconnected" });
+      this.streams.clear();
+      this.scheduleReconnect();
+    });
+    await hc.connect();
+    this.hc = hc;
+    const snap = await hc.subscribe({ labels: { [L.kind]: "agent" } }, (msg) => this.onEvent(msg));
+    // Finished terminals are not in the live snapshot; list them too.
+    const all = await hc.call("terminal.list", { all: true, labels: { [L.kind]: "agent" } }).catch(() => ({ terminals: [] }));
+    const seen = new Set<string>();
+    for (const t of [...snap.terminals, ...(all.terminals ?? [])]) {
+      if (seen.has(t.address)) continue;
+      seen.add(t.address);
+      let full = t;
+      if (!t.labels) full = await hc.call("terminal.get", { terminal: t.address }).catch(() => t);
+      this.adopt(full);
+    }
+    this.connected = true;
+    this.emit("connection", { connected: true, version: hc.version });
+    this.emitAll();
+  }
+
+  private scheduleReconnect() {
+    if (this.reconnecting) return;
+    this.reconnecting = true;
+    let delay = 500;
+    const attempt = async () => {
+      try {
+        await this.connect();
+        this.reconnecting = false;
+      } catch (e) {
+        delay = Math.min(delay * 2, 8000);
+        setTimeout(attempt, delay);
+      }
+    };
+    setTimeout(attempt, delay);
+  }
+
+  private adopt(t: HcTerminal): Session | undefined {
+    const labels = t.labels ?? {};
+    const id = labels[L.id];
+    const provider = labels[L.provider];
+    if (!id || !isProvider(provider)) return undefined;
+    let s = this.sessions.get(id);
+    if (s) {
+      // A resumed agent moves to a new terminal; keep the newest live one.
+      if (s.term.address !== t.address && s.term.state === "live" && t.state !== "live") return s;
+      s.term = { ...s.term, ...t };
+      if (labels[L.session]) s.sessionId = labels[L.session];
+      return s;
+    }
+    s = new Session(id, provider, t);
+    this.sessions.set(id, s);
+    this.startTail(s);
+    this.markDirty(id);
+    return s;
+  }
+
+  private startTail(s: Session) {
+    const def = PROVIDERS[s.provider];
+    s.projector = def.projector();
+    if (!s.projector) return;
+    const claimed = () => new Set([...this.sessions.values()].map((x) => x.sessionId).filter(Boolean) as string[]);
+    const resolve = () => def.transcriptPath(s.term.cwd, s.sessionId, s.createdMs, claimed()) ?? "";
+    s.tail?.stop();
+    s.tail = new JsonlTail(resolve(), (lines) => this.onLines(s, lines), () => {
+      const p = resolve();
+      if (p && !s.sessionId && s.provider === "codex") {
+        const sid = codexIdFromPath(p);
+        if (sid) this.setSessionId(s, sid);
+      }
+      return p;
+    });
+    s.tail.start(400);
+  }
+
+  private setSessionId(s: Session, sid: string) {
+    s.sessionId = sid;
+    this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.session]: sid } }).catch(() => {});
+  }
+
+  private onLines(s: Session, lines: string[]) {
+    const changed: ChatItem[] = [];
+    for (const line of lines) {
+      const upd = s.projector!.push(line);
+      for (const it of upd.upserts) if (s.upsert(it)) changed.push(it);
+      if (upd.title) s.title = upd.title;
+    }
+    if (s.provider === "codex" && !s.sessionId && s.projector?.sessionId) this.setSessionId(s, s.projector.sessionId);
+    s.lastTranscriptMs = Date.now();
+    if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
+    this.markDirty(s.id);
+  }
+
+  private onEvent(msg: any) {
+    if (msg.method !== "event") {
+      if (msg.method === "missed") this.resync();
+      return;
+    }
+    const { type, terminal, data } = msg.params ?? {};
+    const s = [...this.sessions.values()].find((x) => x.term.address === terminal);
+    switch (type) {
+      case "created":
+      case "restarted":
+        this.adopt(data);
+        break;
+      case "status":
+        if (s) {
+          s.term.status = data.status;
+          s.term.status_ms = data.status_ms ?? Date.now();
+          if (data.status?.state === "blocked") this.refreshPrompt(s);
+          else s.prompt = null;
+          if (data.status?.state === "idle" && s.pendingPrompt) this.flushPending(s);
+        }
+        break;
+      case "turn":
+        if (s) s.term.turn = data.turn;
+        break;
+      case "title":
+        if (s) s.term.title = data.title;
+        break;
+      case "labels":
+        if (s) s.term.labels = data.labels;
+        else if (data.record) this.adopt(data.record);
+        break;
+      case "finished":
+      case "lost":
+        if (s) {
+          s.term.state = type === "finished" ? "finished" : s.term.state;
+          s.term.exit_code = data.exit_code;
+          s.term.finished_ms = data.finished_ms ?? Date.now();
+          s.term.status = null;
+          s.prompt = null;
+        }
+        break;
+      case "removed":
+        if (s && s.term.address === terminal) {
+          // Only forget it when nothing replaced it.
+          if (s.term.state !== "live") {
+            s.tail?.stop();
+            this.sessions.delete(s.id);
+            this.emit("agent.removed", { id: s.id });
+          }
+        }
+        return;
+    }
+    if (s) this.markDirty(s.id);
+  }
+
+  private async resync() {
+    if (!this.hc) return;
+    const res = await this.hc.call("terminal.list", { all: true, labels: { [L.kind]: "agent" } }).catch(() => null);
+    for (const t of res?.terminals ?? []) {
+      const full = await this.hc.call("terminal.get", { terminal: t.address }).catch(() => t);
+      this.adopt(full);
+      const s = [...this.sessions.values()].find((x) => x.term.address === t.address);
+      if (s) {
+        s.term = { ...s.term, ...full };
+        this.markDirty(s.id);
+      }
+    }
+  }
+
+  /** Periodic work: prompt detection for CLIs without status, stale checks. */
+  private housekeeping() {
+    for (const s of this.sessions.values()) {
+      if (s.term.state !== "live") continue;
+      const def = PROVIDERS[s.provider];
+      if (!def.reportsStatus && s.provider !== "shell") {
+        // Codex: look for a menu on screen when the transcript is quiet.
+        if (Date.now() - s.lastTranscriptMs > 1500) this.refreshPrompt(s, true);
+      } else if (s.term.status?.state === "blocked") {
+        this.refreshPrompt(s);
+      }
+      if (s.pendingPrompt && (this.viewState(s) === "idle" || (!def.reportsStatus && Date.now() - s.createdMs > 4000 && !s.prompt))) {
+        this.flushPending(s);
+      }
+    }
+  }
+
+  private async refreshPrompt(s: Session, requireMarker = false) {
+    if (!this.hc || s.term.state !== "live") return;
+    try {
+      const r = await this.hc.call("terminal.read", { terminal: s.term.address });
+      let card = parsePrompt(r.text ?? "");
+      if (card && requireMarker && !card.options.some((o) => o.selected)) card = null;
+      if (card && requireMarker && !/enter|esc|confirm|cancel|\?|approve|allow|sign in|continue/i.test(`${card.question} ${card.hint ?? ""}`)) card = null;
+      const before = JSON.stringify(s.prompt);
+      s.prompt = card;
+      if (JSON.stringify(card) !== before) this.markDirty(s.id);
+    } catch {}
+  }
+
+  private async flushPending(s: Session) {
+    const text = s.pendingPrompt;
+    if (!text || !this.hc) return;
+    s.pendingPrompt = undefined;
+    try {
+      await this.hc.call("terminal.send", { terminal: s.term.address, text });
+    } catch (e: any) {
+      this.emit("log", `initial prompt failed: ${e.message}`);
+      s.pendingPrompt = text;
+    }
+  }
+
+  viewState(s: Session): AgentState {
+    if (s.term.state !== "live") return "ended";
+    if (s.prompt && (s.term.status?.state === "blocked" || !PROVIDERS[s.provider].reportsStatus)) return "blocked";
+    const st = s.term.status?.state;
+    if (st === "working" || st === "blocked" || st === "idle" || st === "done" || st === "error") return st as AgentState;
+    if (!PROVIDERS[s.provider].reportsStatus) {
+      const t = s.projector?.turnState;
+      if (t === "working") return "working";
+      if (t === "done") return "done";
+      return Date.now() - s.createdMs < 4000 && !s.items.size ? "starting" : "idle";
+    }
+    return Date.now() - s.createdMs < 4000 ? "starting" : "idle";
+  }
+
+  view(s: Session): AgentView {
+    const def = PROVIDERS[s.provider];
+    const state = this.viewState(s);
+    const turn = s.term.turn ?? 0;
+    const seen = this.state.state.seenTurn[s.id] ?? 0;
+    const firstUser = s.list().find((i) => i.kind === "user") as any;
+    const title =
+      s.customTitle ||
+      s.title ||
+      (firstUser?.text ? firstUser.text.split("\n")[0].slice(0, 60) : "") ||
+      (s.provider === "shell" ? "Terminal" : `New ${def.label} session`);
+    return {
+      id: s.id,
+      terminal: s.term.address,
+      provider: s.provider,
+      providerLabel: def.label,
+      cwd: s.term.cwd,
+      project: basename(s.term.cwd) || s.term.cwd,
+      title,
+      state,
+      statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
+      statusMsg: s.term.status?.msg ?? s.prompt?.question,
+      turn,
+      unread: (state === "done" || state === "ended" || state === "idle") && turn > seen,
+      createdMs: s.createdMs,
+      activityMs: Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs, s.createdMs, s.term.finished_ms ?? 0),
+      sessionId: s.sessionId,
+      exitCode: s.term.exit_code,
+      prompt: state === "blocked" ? s.prompt : null,
+      lastText: s.lastText ? s.lastText.slice(0, 160) : undefined,
+      items: s.items.size,
+    };
+  }
+
+  private markDirty(id: string) {
+    this.dirty.add(id);
+    if (this.emitTimer) return;
+    this.emitTimer = setTimeout(() => {
+      this.emitTimer = undefined;
+      const views = [...this.dirty].map((id) => this.sessions.get(id)).filter(Boolean).map((s) => this.view(s!));
+      this.dirty.clear();
+      if (views.length) this.emit("agents", { agents: views });
+    }, 60);
+  }
+
+  private emitAll() {
+    this.emit("agents", { agents: this.list(), full: true });
+  }
+
+  list(): AgentView[] {
+    return [...this.sessions.values()].map((s) => this.view(s)).sort((a, b) => b.activityMs - a.activityMs);
+  }
+
+  private need(id: string): Session {
+    const s = this.sessions.get(id);
+    if (!s) throw new HcError(`no agent ${id}`, "not_found");
+    return s;
+  }
+
+  private needHc(): HcClient {
+    if (!this.hc || !this.connected) throw new HcError("Not connected to herdr-core", "disconnected");
+    return this.hc;
+  }
+
+  // ---- commands -----------------------------------------------------------
+
+  async create(p: { provider: ProviderId; cwd: string; prompt?: string; title?: string }): Promise<AgentView> {
+    const hc = this.needHc();
+    if (!isProvider(p.provider)) throw new Error(`unknown provider ${p.provider}`);
+    if (!p.cwd || !existsSync(p.cwd) || !statSync(p.cwd).isDirectory()) throw new Error(`Folder not found: ${p.cwd}`);
+    const def = PROVIDERS[p.provider];
+    const id = randomUUID();
+    const sid = def.presetSession ? randomUUID() : undefined;
+    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: p.provider };
+    if (sid) labels[L.session] = sid;
+    if (p.title) labels[L.title] = p.title;
+    const argv = def.startArgv(sid);
+    const t: HcTerminal = await hc.call("terminal.run", {
+      argv,
+      cwd: p.cwd,
+      labels,
+      no_parent: true,
+      size: { cols: 120, rows: 36 },
+    });
+    const full: HcTerminal = { ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? p.cwd };
+    const s = this.adopt(full)!;
+    if (p.prompt?.trim()) s.pendingPrompt = p.prompt.trim();
+    this.state.touchProject(p.cwd);
+    this.markDirty(id);
+    return this.view(s);
+  }
+
+  async resume(id: string): Promise<AgentView> {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.term.state === "live") return this.view(s);
+    const def = PROVIDERS[s.provider];
+    const argv = s.sessionId ? def.resumeArgv(s.sessionId) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined);
+    const labels: Record<string, string> = { ...(s.term.labels ?? {}) };
+    if (s.sessionId) labels[L.session] = s.sessionId;
+    const old = s.term.address;
+    const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: s.term.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
+    s.term = { ...t, labels, cwd: t.cwd ?? s.term.cwd, state: "live" };
+    s.createdMs = Date.now();
+    s.prompt = null;
+    hc.call("terminal.rm", { terminal: old }).catch(() => {});
+    this.markDirty(id);
+    return this.view(s);
+  }
+
+  async send(id: string, text: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
+    const r = await hc.call("terminal.send", { terminal: s.term.address, text, force: false });
+    return r;
+  }
+
+  async keys(id: string, keys: string[]) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    const r = await hc.call("terminal.keys", { terminal: s.term.address, keys });
+    s.prompt = null;
+    this.markDirty(id);
+    setTimeout(() => this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus), 700);
+    return r;
+  }
+
+  async interrupt(id: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    return hc.call("terminal.interrupt", { terminal: s.term.address, timeout: 3 });
+  }
+
+  async stop(id: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address });
+    this.markDirty(id);
+  }
+
+  async archive(id: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    const v = this.view(s);
+    if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address }).catch(() => {});
+    await hc.call("terminal.rm", { terminal: s.term.address }).catch(() => {});
+    this.state.state.archived.unshift({
+      id,
+      provider: s.provider,
+      cwd: s.term.cwd,
+      title: v.title,
+      sessionId: s.sessionId,
+      archivedMs: Date.now(),
+      createdMs: s.createdMs,
+    });
+    this.state.state.archived = this.state.state.archived.slice(0, 200);
+    delete this.state.state.seenTurn[id];
+    this.state.save();
+    s.tail?.stop();
+    this.sessions.delete(id);
+    this.openChats.delete(id);
+    this.emit("agent.removed", { id });
+  }
+
+  async rename(id: string, title: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    s.customTitle = title.trim() || undefined;
+    await hc.call("terminal.label", { terminal: s.term.address, labels: { [L.title]: title.trim() } });
+    this.markDirty(id);
+  }
+
+  markSeen(id: string) {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    this.state.state.seenTurn[id] = s.term.turn ?? 0;
+    this.state.save();
+    this.markDirty(id);
+  }
+
+  async putFile(id: string, name: string, base64: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    return hc.call("terminal.put", { terminal: s.term.address, name, data: base64 });
+  }
+
+  openChat(id: string): { items: ChatItem[]; agent: AgentView } {
+    const s = this.need(id);
+    this.openChats.add(id);
+    s.tail?.poll();
+    return { items: s.list(), agent: this.view(s) };
+  }
+
+  closeChat(id: string) {
+    this.openChats.delete(id);
+  }
+
+  async readScreen(id: string): Promise<string> {
+    const hc = this.needHc();
+    const s = this.need(id);
+    const r = await hc.call("terminal.read", { terminal: s.term.address, lines: 0 });
+    return r.text ?? "";
+  }
+
+  // ---- terminal streams ---------------------------------------------------
+
+  async attach(id: string, cols: number, rows: number): Promise<{ stream: string }> {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.term.state !== "live") throw new Error("This session has ended.");
+    const stream = randomUUID().slice(0, 8);
+    const res = await hc.call("terminal.attach", {
+      terminal: s.term.address,
+      cols: Math.max(20, cols | 0),
+      rows: Math.max(5, rows | 0),
+      history: 2000,
+    });
+    const ts: TermStream = { stream, agentId: id, channel: res.channel, decoder: new TextDecoder("utf-8") };
+    this.streams.set(stream, ts);
+    hc.registerStream(res.channel, {
+      onData: (bytes) => {
+        const text = ts.decoder.decode(bytes, { stream: true });
+        if (text) this.emit("term.data", { stream, data: text });
+      },
+      onClose: (reason) => {
+        this.streams.delete(stream);
+        this.emit("term.closed", { stream, reason });
+      },
+    });
+    return { stream };
+  }
+
+  termInput(stream: string, data: string) {
+    const ts = this.streams.get(stream);
+    if (!ts || !this.hc) return;
+    this.hc.sendData(ts.channel, data);
+  }
+
+  termResize(stream: string, cols: number, rows: number) {
+    const ts = this.streams.get(stream);
+    if (!ts || !this.hc) return;
+    this.hc.resize(ts.channel, Math.max(20, cols | 0), Math.max(5, rows | 0));
+  }
+
+  termFocus(stream: string, focused: boolean) {
+    const ts = this.streams.get(stream);
+    if (!ts || !this.hc) return;
+    this.hc.focus(ts.channel, focused);
+  }
+
+  detach(stream: string) {
+    const ts = this.streams.get(stream);
+    if (!ts || !this.hc) return;
+    this.streams.delete(stream);
+    this.hc.closeStream(ts.channel);
+  }
+
+  projects() {
+    const fromAgents = [...this.sessions.values()].map((s) => s.term.cwd);
+    const known = this.state.state.projects.map((p) => p.path);
+    const all = [...known, ...fromAgents.filter((p) => !known.includes(p))];
+    return all.filter((p) => existsSync(p)).map((path) => ({ path, name: basename(path) || path }));
+  }
+
+  archived() {
+    return this.state.state.archived;
+  }
+
+  async restoreArchived(archivedId: string): Promise<AgentView> {
+    const a = this.state.state.archived.find((x) => x.id === archivedId);
+    if (!a) throw new Error("Not found in archive");
+    const hc = this.needHc();
+    const provider = a.provider as ProviderId;
+    const def = PROVIDERS[provider];
+    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: a.id, [L.provider]: provider };
+    if (a.sessionId) labels[L.session] = a.sessionId;
+    if (a.title) labels[L.title] = a.title;
+    const argv = a.sessionId ? def.resumeArgv(a.sessionId) : def.startArgv(def.presetSession ? randomUUID() : undefined);
+    const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: a.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
+    this.state.state.archived = this.state.state.archived.filter((x) => x.id !== archivedId);
+    this.state.save();
+    const s = this.adopt({ ...t, labels, cwd: t.cwd ?? a.cwd })!;
+    return this.view(s);
+  }
+}

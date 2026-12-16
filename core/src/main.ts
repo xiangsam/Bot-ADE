@@ -1,0 +1,98 @@
+// ade-core: line-delimited JSON over stdin/stdout for the ADE app.
+//   app → core: {"id":1,"m":"agents.create","p":{...}}
+//   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { AgentManager } from "./agents.ts";
+import { adeHome } from "./state.ts";
+
+const VERSION = "0.1.0";
+const logDir = join(adeHome(), "logs");
+mkdirSync(logDir, { recursive: true });
+const logFile = join(logDir, "core.log");
+function log(...a: unknown[]) {
+  try {
+    appendFileSync(logFile, `${new Date().toISOString()} ${a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`);
+  } catch {}
+}
+
+function out(msg: unknown) {
+  process.stdout.write(JSON.stringify(msg) + "\n");
+}
+
+const mgr = new AgentManager();
+for (const ev of ["agents", "agent.removed", "chat.items", "term.data", "term.closed", "connection"]) {
+  mgr.on(ev, (d) => out({ ev, d }));
+}
+mgr.on("log", (s) => log(s));
+
+type Handler = (p: any) => unknown | Promise<unknown>;
+const handlers: Record<string, Handler> = {
+  hello: () => ({ version: VERSION, connected: mgr.connected, hc: mgr.hc?.version, home: homedir() }),
+  "agents.list": () => mgr.list(),
+  "agents.create": (p) => mgr.create(p),
+  "agents.send": (p) => mgr.send(p.id, p.text),
+  "agents.keys": (p) => mgr.keys(p.id, p.keys),
+  "agents.interrupt": (p) => mgr.interrupt(p.id),
+  "agents.stop": (p) => mgr.stop(p.id),
+  "agents.resume": (p) => mgr.resume(p.id),
+  "agents.archive": (p) => mgr.archive(p.id),
+  "agents.rename": (p) => mgr.rename(p.id, p.title),
+  "agents.seen": (p) => mgr.markSeen(p.id),
+  "agents.put": (p) => mgr.putFile(p.id, p.name, p.data),
+  "agents.screen": (p) => mgr.readScreen(p.id),
+  "chat.open": (p) => mgr.openChat(p.id),
+  "chat.close": (p) => mgr.closeChat(p.id),
+  "term.attach": (p) => mgr.attach(p.id, p.cols, p.rows),
+  "term.input": (p) => mgr.termInput(p.stream, p.data),
+  "term.resize": (p) => mgr.termResize(p.stream, p.cols, p.rows),
+  "term.focus": (p) => mgr.termFocus(p.stream, p.focused),
+  "term.detach": (p) => mgr.detach(p.stream),
+  "projects.list": () => mgr.projects(),
+  "archive.list": () => mgr.archived(),
+  "archive.restore": (p) => mgr.restoreArchived(p.id),
+  "prefs.get": () => mgr.state.state.prefs,
+  "prefs.set": (p) => {
+    Object.assign(mgr.state.state.prefs, p);
+    mgr.state.save();
+    return mgr.state.state.prefs;
+  },
+};
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  let msg: any;
+  try {
+    msg = JSON.parse(line);
+  } catch {
+    log("bad line", line.slice(0, 200));
+    return;
+  }
+  const h = handlers[msg.m];
+  if (!h) {
+    if (msg.id != null) out({ id: msg.id, e: { message: `unknown method ${msg.m}`, kind: "unknown_method" } });
+    return;
+  }
+  try {
+    const r = await h(msg.p ?? {});
+    if (msg.id != null) out({ id: msg.id, r: r ?? null });
+  } catch (e: any) {
+    log("error", msg.m, e?.message);
+    if (msg.id != null) out({ id: msg.id, e: { message: String(e?.message ?? e), kind: e?.kind ?? "error" } });
+  }
+});
+rl.on("close", () => {
+  mgr.state.flush();
+  process.exit(0);
+});
+process.on("uncaughtException", (e) => log("uncaught", e.stack ?? String(e)));
+process.on("unhandledRejection", (e: any) => log("unhandled", e?.stack ?? String(e)));
+
+log("start", VERSION);
+mgr.start().catch((e) => {
+  log("start failed", e?.message);
+  out({ ev: "connection", d: { connected: false, error: String(e?.message ?? e) } });
+});

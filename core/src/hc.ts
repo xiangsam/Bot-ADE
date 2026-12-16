@@ -1,0 +1,304 @@
+// Client for herdr-core (`hc`) over `hc connect` (stdin/stdout), framed mode.
+//
+// Frame: [channel u32 LE][kind u8][len u32 LE][payload]. Channel 0 carries
+// JSON-RPC both ways; other channels are attach / event streams.
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export const Kind = {
+  DATA: 0,
+  CREDIT: 1,
+  CLOSE: 2,
+  RESIZE: 3,
+  FOCUS: 4,
+  FACTS: 5,
+  AUTOMATIC_INPUT: 6,
+  SIZE_CONTROL: 7,
+} as const;
+
+export interface HcStatus {
+  app?: string;
+  state: string;
+  kind?: string | null;
+  msg?: string;
+  title?: string;
+  progress?: number | null;
+}
+
+export interface HcTerminal {
+  address: string;
+  name?: string | null;
+  argv?: string[];
+  cwd: string;
+  state: "live" | "finished" | string;
+  status?: HcStatus | null;
+  status_ms?: number | null;
+  turn?: number;
+  title?: string;
+  labels?: Record<string, string>;
+  created_ms?: number;
+  finished_ms?: number | null;
+  exit_code?: number | null;
+  reason?: string | null;
+  cols?: number;
+  rows?: number;
+  agent?: string;
+}
+
+export interface HcEvent {
+  seq: number;
+  type: string;
+  terminal: string;
+  data: any;
+}
+
+export class HcError extends Error {
+  kind?: string;
+  hint?: string;
+  constructor(message: string, kind?: string, hint?: string) {
+    super(message);
+    this.kind = kind;
+    this.hint = hint;
+  }
+}
+
+export function resolveHcBinary(): string {
+  const candidates = [
+    process.env.ADE_HC,
+    join(homedir(), ".local", "bin", "hc"),
+    "/opt/homebrew/bin/hc",
+    "/usr/local/bin/hc",
+  ].filter(Boolean) as string[];
+  for (const c of candidates) if (existsSync(c)) return c;
+  return "hc";
+}
+
+export function encodeFrame(channel: number, kind: number, payload: Uint8Array = new Uint8Array()): Buffer {
+  const head = Buffer.alloc(9);
+  head.writeUInt32LE(channel, 0);
+  head.writeUInt8(kind, 4);
+  head.writeUInt32LE(payload.length, 5);
+  return Buffer.concat([head, Buffer.from(payload)]);
+}
+
+/** Incremental frame decoder. */
+export class FrameDecoder {
+  private buf: Buffer = Buffer.alloc(0);
+  push(chunk: Buffer): Array<{ channel: number; kind: number; payload: Buffer }> {
+    this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
+    const out: Array<{ channel: number; kind: number; payload: Buffer }> = [];
+    while (this.buf.length >= 9) {
+      const len = this.buf.readUInt32LE(5);
+      if (this.buf.length < 9 + len) break;
+      out.push({
+        channel: this.buf.readUInt32LE(0),
+        kind: this.buf.readUInt8(4),
+        payload: this.buf.subarray(9, 9 + len),
+      });
+      this.buf = this.buf.subarray(9 + len);
+    }
+    return out;
+  }
+}
+
+type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; method: string };
+
+export interface StreamHandler {
+  onData(bytes: Buffer): void;
+  onClose?(reason: any): void;
+  onResize?(cols: number, rows: number): void;
+  onSizeControl?(cols: number, rows: number, leads: boolean): void;
+}
+
+/**
+ * One connection to the local core. Emits "exit" when the connection ends.
+ */
+export class HcClient extends EventEmitter {
+  private proc!: ChildProcessWithoutNullStreams;
+  private nextId = 1;
+  private pending = new Map<number, Pending>();
+  private streams = new Map<number, StreamHandler>();
+  private decoder = new FrameDecoder();
+  private framed = false;
+  private plainBuf = "";
+  features: string[] = [];
+  version = "";
+  closed = false;
+
+  private bin: string;
+  constructor(bin = resolveHcBinary()) {
+    super();
+    this.bin = bin;
+  }
+
+  async connect(): Promise<void> {
+    this.proc = spawn(this.bin, ["connect"], { stdio: ["pipe", "pipe", "pipe"] });
+    this.proc.on("exit", (code) => this.shutdown(new HcError(`hc connect exited (${code})`, "disconnected")));
+    this.proc.on("error", (e) => this.shutdown(e));
+    this.proc.stderr.on("data", (d) => this.emit("log", String(d)));
+    this.proc.stdout.on("data", (chunk: Buffer) => this.onBytes(chunk));
+    const hello = await this.call("hello", {
+      framed: true,
+      generation: 1,
+      features: ["size_control", "automatic_input"],
+    });
+    this.features = hello.features ?? [];
+    this.version = hello.version;
+  }
+
+  private onBytes(chunk: Buffer) {
+    if (!this.framed) {
+      // Plain mode until the hello reply: one JSON line.
+      this.plainBuf += chunk.toString("utf8");
+      const nl = this.plainBuf.indexOf("\n");
+      if (nl < 0) return;
+      const line = this.plainBuf.slice(0, nl);
+      const rest = Buffer.from(this.plainBuf.slice(nl + 1), "utf8");
+      this.plainBuf = "";
+      this.framed = true;
+      this.onRpc(JSON.parse(line));
+      if (rest.length) this.onBytes(rest);
+      return;
+    }
+    for (const f of this.decoder.push(chunk)) this.onFrame(f.channel, f.kind, f.payload);
+  }
+
+  private onFrame(channel: number, kind: number, payload: Buffer) {
+    if (channel === 0) {
+      if (kind === Kind.DATA) this.onRpc(JSON.parse(payload.toString("utf8")));
+      return;
+    }
+    const s = this.streams.get(channel);
+    if (!s) return;
+    switch (kind) {
+      case Kind.DATA:
+        s.onData(payload);
+        // Credit what we consumed so the core keeps streaming.
+        this.write(encodeFrame(channel, Kind.CREDIT, u32(payload.length)));
+        break;
+      case Kind.CLOSE: {
+        this.streams.delete(channel);
+        let reason: any = null;
+        try {
+          reason = payload.length ? JSON.parse(payload.toString("utf8")) : null;
+        } catch {}
+        s.onClose?.(reason);
+        break;
+      }
+      case Kind.RESIZE:
+        s.onResize?.(payload.readUInt16LE(0), payload.readUInt16LE(2));
+        break;
+      case Kind.SIZE_CONTROL:
+        s.onSizeControl?.(payload.readUInt16LE(0), payload.readUInt16LE(2), (payload.readUInt8(4) & 1) === 1);
+        break;
+    }
+  }
+
+  private onRpc(msg: any) {
+    if (msg.id != null && this.pending.has(msg.id)) {
+      const p = this.pending.get(msg.id)!;
+      this.pending.delete(msg.id);
+      if (msg.error) {
+        p.reject(new HcError(`${p.method}: ${msg.error.message}`, msg.error.data?.kind, msg.error.data?.hint));
+      } else p.resolve(msg.result);
+      return;
+    }
+    if (msg.method) this.emit("notification", msg);
+  }
+
+  private write(buf: Buffer | string) {
+    if (this.closed) return;
+    this.proc.stdin.write(buf);
+  }
+
+  call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (this.closed) return Promise.reject(new HcError("hc connection closed", "disconnected"));
+    const id = this.nextId++;
+    const msg = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject, method });
+      if (this.framed) this.write(encodeFrame(0, Kind.DATA, Buffer.from(msg, "utf8")));
+      else this.write(msg + "\n");
+    });
+  }
+
+  registerStream(channel: number, handler: StreamHandler) {
+    this.streams.set(channel, handler);
+  }
+
+  sendData(channel: number, data: Buffer | string, kind: number = Kind.DATA) {
+    this.write(encodeFrame(channel, kind, typeof data === "string" ? Buffer.from(data, "utf8") : data));
+  }
+
+  resize(channel: number, cols: number, rows: number) {
+    const p = Buffer.alloc(4);
+    p.writeUInt16LE(cols, 0);
+    p.writeUInt16LE(rows, 2);
+    this.write(encodeFrame(channel, Kind.RESIZE, p));
+  }
+
+  focus(channel: number, focused: boolean) {
+    this.write(encodeFrame(channel, Kind.FOCUS, Buffer.from([focused ? 1 : 0])));
+  }
+
+  closeStream(channel: number) {
+    if (!this.streams.has(channel)) return;
+    this.streams.delete(channel);
+    this.write(encodeFrame(channel, Kind.CLOSE));
+  }
+
+  /** Subscribe to terminal events; returns the snapshot. Events arrive via onEvent. */
+  async subscribe(
+    params: Record<string, unknown>,
+    onEvent: (msg: any) => void,
+  ): Promise<{ seq: number; terminals: HcTerminal[]; channel: number | null }> {
+    const res = await this.call("events.subscribe", params);
+    if (res.channel != null) {
+      let buf = "";
+      this.registerStream(res.channel, {
+        onData: (bytes) => {
+          buf += bytes.toString("utf8");
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) {
+              try {
+                onEvent(JSON.parse(line));
+              } catch {}
+            }
+          }
+        },
+        onClose: () => this.emit("subscription-closed"),
+      });
+    }
+    return res;
+  }
+
+  private shutdown(err: Error) {
+    if (this.closed) return;
+    this.closed = true;
+    for (const p of this.pending.values()) p.reject(err);
+    this.pending.clear();
+    for (const s of this.streams.values()) s.onClose?.({ reason: "disconnected" });
+    this.streams.clear();
+    this.emit("exit", err);
+  }
+
+  close() {
+    try {
+      this.proc.stdin.end();
+      this.proc.kill();
+    } catch {}
+    this.shutdown(new HcError("closed", "disconnected"));
+  }
+}
+
+function u32(n: number): Buffer {
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(n, 0);
+  return b;
+}

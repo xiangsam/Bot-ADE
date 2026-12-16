@@ -1,0 +1,69 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ClaudeProjector } from "../src/claude.ts";
+import { CodexProjector, execCommand } from "../src/codex.ts";
+import { PiProjector } from "../src/pi.ts";
+
+const j = (o: unknown) => JSON.stringify(o);
+
+test("claude: user, tool lifecycle, text, title, interrupt", () => {
+  const p = new ClaudeProjector();
+  assert.equal(p.push(j({ type: "user", uuid: "u1", message: { role: "user", content: "fix it" } })).upserts[0].kind, "user");
+  assert.equal(p.push(j({ type: "user", uuid: "m", isMeta: true, message: { content: "meta" } })).upserts.length, 0);
+  const t = p.push(j({ type: "assistant", uuid: "a1", message: { content: [{ type: "tool_use", id: "tu1", name: "Bash", input: { command: "ls -la", description: "List files" } }] } }));
+  assert.deepEqual([t.upserts[0].kind, (t.upserts[0] as any).title, (t.upserts[0] as any).status], ["tool", "List files", "running"]);
+  const r = p.push(j({ type: "user", uuid: "u2", message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: "a\nb", is_error: false }] } }));
+  assert.equal((r.upserts[0] as any).status, "done");
+  assert.equal(p.push(j({ type: "assistant", uuid: "a2", message: { content: [{ type: "text", text: "Done." }] } })).upserts[0].kind, "assistant");
+  p.push(j({ type: "ai-title", aiTitle: "Fix the thing" }));
+  assert.equal(p.title, "Fix the thing");
+  p.push(j({ type: "assistant", uuid: "a3", message: { content: [{ type: "tool_use", id: "tu2", name: "Read", input: { file_path: "/x/y.ts" } }] } }));
+  const i = p.push(j({ type: "user", uuid: "u3", message: { content: [{ type: "text", text: "[Request interrupted by user]" }] } }));
+  assert.equal(i.upserts[0].kind, "system");
+  assert.equal((i.upserts[1] as any).status, "error");
+});
+
+test("claude: slash command with output", () => {
+  const p = new ClaudeProjector();
+  const a = p.push(j({ type: "system", subtype: "local_command", uuid: "s1", content: "<command-name>/model</command-name>\n<command-args></command-args>" }));
+  assert.equal((a.upserts[0] as any).text, "/model");
+  const b = p.push(j({ type: "system", subtype: "local_command", uuid: "s2", content: "<local-command-stdout>Kept model</local-command-stdout>" }));
+  assert.equal((b.upserts[0] as any).output, "Kept model");
+});
+
+test("codex: items and turn state", () => {
+  const p = new CodexProjector();
+  p.push(j({ type: "session_meta", payload: { id: "abc", cwd: "/x" } }));
+  assert.equal(p.sessionId, "abc");
+  p.push(j({ type: "event_msg", payload: { type: "task_started" } }));
+  assert.equal(p.turnState, "working");
+  const u = p.push(j({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "u", content: [{ type: "text", text: "hello" }] } } }));
+  assert.equal(u.upserts[0].kind, "user");
+  const env = p.push(j({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "e", content: [{ type: "text", text: "<environment_context>x" }] } } }));
+  assert.equal(env.upserts.length, 0);
+  const call = p.push(j({ type: "response_item", payload: { type: "custom_tool_call", call_id: "c1", name: "exec", input: 'const r = await tools.exec_command({cmd:"cat README.md",yield_time_ms:1});' } }));
+  assert.equal((call.upserts[0] as any).title, "cat README.md");
+  const outp = p.push(j({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c1", output: [{ type: "input_text", text: "ok" }] } }));
+  assert.equal((outp.upserts[0] as any).status, "done");
+  p.push(j({ type: "response_item", payload: { type: "message", role: "assistant", id: "m1", content: [{ type: "output_text", text: "Hi" }] } }));
+  p.push(j({ type: "event_msg", payload: { type: "task_complete" } }));
+  assert.equal(p.turnState, "done");
+  assert.equal(p.title, "hello");
+});
+
+test("codex exec command extraction", () => {
+  assert.equal(execCommand('tools.exec_command({cmd:"echo \\"hi\\""})'), 'echo "hi"');
+  assert.equal(execCommand("nothing"), undefined);
+});
+
+test("pi: messages, tools, stop reasons", () => {
+  const p = new PiProjector();
+  p.push(j({ type: "message", id: "1", message: { role: "user", content: [{ type: "text", text: "draw" }] } }));
+  const a = p.push(j({ type: "message", id: "2", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "thinking", thinking: "hmm" }, { type: "toolCall", id: "t1", name: "bash", arguments: { command: "ls" } }] } }));
+  assert.deepEqual(a.upserts.map((x) => x.kind), ["thinking", "tool"]);
+  assert.equal(p.turnState, "working");
+  const r = p.push(j({ type: "message", id: "3", message: { role: "toolResult", toolCallId: "t1", content: [{ type: "text", text: "x" }], isError: true } }));
+  assert.equal((r.upserts[0] as any).status, "error");
+  p.push(j({ type: "message", id: "4", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "done" }] } }));
+  assert.equal(p.turnState, "done");
+});

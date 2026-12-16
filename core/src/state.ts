@@ -1,0 +1,62 @@
+// Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+export interface ArchivedAgent {
+  id: string;
+  provider: string;
+  cwd: string;
+  title?: string;
+  sessionId?: string;
+  archivedMs: number;
+  createdMs?: number;
+}
+
+export interface AdeState {
+  seenTurn: Record<string, number>;
+  projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;
+  archived: ArchivedAgent[];
+  prefs: Record<string, unknown>;
+}
+
+export function adeHome(): string {
+  return process.env.ADE_HOME ?? join(homedir(), ".ade");
+}
+
+export class StateStore {
+  state: AdeState;
+  private path: string;
+  private timer?: NodeJS.Timeout;
+
+  constructor(path = join(adeHome(), "state.json")) {
+    this.path = path;
+    this.state = { seenTurn: {}, projects: [], archived: [], prefs: {} };
+    try {
+      if (existsSync(path)) this.state = { ...this.state, ...JSON.parse(readFileSync(path, "utf8")) };
+    } catch {}
+  }
+
+  save() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), 150);
+  }
+
+  flush() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    mkdirSync(dirname(this.path), { recursive: true });
+    const tmp = this.path + ".tmp";
+    writeFileSync(tmp, JSON.stringify(this.state, null, 2));
+    renameSync(tmp, this.path);
+  }
+
+  touchProject(path: string) {
+    const p = this.state.projects.find((x) => x.path === path);
+    if (p) p.lastUsedMs = Date.now();
+    else this.state.projects.push({ path, lastUsedMs: Date.now() });
+    this.state.projects.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.lastUsedMs - a.lastUsedMs);
+    this.state.projects = this.state.projects.slice(0, 40);
+    this.save();
+  }
+}

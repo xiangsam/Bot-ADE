@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+app/.nsh/
+app/dist/
+*.log
+/shots/
