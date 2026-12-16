@@ -24,8 +24,8 @@ import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 
-/** Command lines that fit the prompt card's command block before it scrolls. */
-const LONG_COMMAND_LINES = 7;
+/** Text height the prompt card's command block shows before it scrolls (124 pt minus padding). */
+const COMMAND_VISIBLE_HEIGHT = 112;
 
 /** Splits `a \`code\` b` into plain and code runs (an unpaired backtick stays plain). */
 export function codeSpans(s: string): Array<{ text: string; code: boolean }> {
@@ -41,19 +41,23 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // One answer per card: options go inert once pressed, until the CLI shows a new prompt.
   const answered = signal(false);
   const chosen = signal<string | null>(null);
-  // Long commands: which command blocks have been scrolled to their end.
+  // Long commands: which command blocks overflow, and which have been scrolled to their end.
   const readToEnd = signal<Record<number, boolean>>({});
+  const overflows = signal<Record<number, boolean>>({});
   let answeredKey = "";
   // A new prompt (a different card, or the same one asked again after the card went away) is answerable.
   let hadCard = !!props.card;
+  let lastKey = props.card ? JSON.stringify(props.card) : "";
   effect(() => {
     const key = props.card ? JSON.stringify(props.card) : "";
     const fresh = !!key && (!hadCard || key !== answeredKey);
+    // Agent updates re-send an unchanged card; only a different card resets what was scrolled.
+    if (key && (!hadCard || key !== lastKey)) readToEnd.set({});
     hadCard = !!key;
+    if (key) lastKey = key;
     if (fresh) {
       answered.set(false);
       chosen.set(null);
-      readToEnd.set({});
     }
   });
   const answer = (o: Card["options"][number]) => {
@@ -111,6 +115,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           return (
             <View class="gap-1">
               <Scroll
+                testID={`prompt-command-${index()}`}
                 class="ml-[23px] max-h-[124px] rounded-[6px] bg-foreground/5"
                 contentClass="px-2.5 py-1.5"
                 onScroll={(e) => {
@@ -118,9 +123,18 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                     readToEnd.set({ ...readToEnd(), [index()]: true });
                 }}
               >
-                <Text class="select-text font-mono text-[12px] leading-[16px] text-foreground">{line()}</Text>
+                <Text
+                  class="select-text font-mono text-[12px] leading-[16px] text-foreground"
+                  onLayout={(e) => {
+                    // Measured, so long lines that wrap count too.
+                    const over = e.bounds.size.height > COMMAND_VISIBLE_HEIGHT + 1;
+                    if (!!overflows()[index()] !== over) overflows.set({ ...overflows(), [index()]: over });
+                  }}
+                >
+                  {line()}
+                </Text>
               </Scroll>
-              <If when={total() > LONG_COMMAND_LINES && !readToEnd()[index()]}>
+              <If when={overflows()[index()] && !readToEnd()[index()]}>
                 <Text class="ml-[23px] text-[11px] text-muted-foreground">{`${total()} lines · scroll to see all`}</Text>
               </If>
             </View>

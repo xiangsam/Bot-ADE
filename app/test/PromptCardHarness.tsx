@@ -1,0 +1,33 @@
+// A PromptCard on its own, with a fixture card, for headless tests (no core needed).
+import { mount, signal, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { Window } from "nsh/desktop";
+import { PromptCard } from "../src/features/Composer";
+import type { Agent, PromptCard as Card } from "../src/lib/core";
+
+const command = ["$ cat <<'EOF' > notes.txt", ...Array.from({ length: 14 }, (_, i) => `line ${i + 1}`), "EOF"].join("\n");
+const make = (): Card => ({
+  question: `Would you like to run the following command?\n\nReason: write notes\n\n${command}`,
+  options: [
+    { label: "Yes, proceed (y)", keys: ["1"], selected: true },
+    { label: "No (esc)", keys: ["2"], selected: false },
+  ],
+  hint: "Press enter to confirm or esc to cancel",
+});
+const card = signal<Card>(make());
+const agent: Agent = {
+  id: "fixture", terminal: "t0", provider: "codex", providerLabel: "Codex", cwd: "/tmp", project: "tmp",
+  title: "Fixture", state: "blocked", turn: 1, unread: false, createdMs: 0, activityMs: 0, items: 0,
+};
+
+mount(() => (
+  <Window id="main" defaultSize={{ width: 900, height: 700 }}>
+    <View class="flex-1 justify-end p-6 gap-3 bg-background">
+      {/* An agent update: the same card, as a new object. */}
+      <BaseButton testID="resend" onPress={() => card.set(make())} accessibilityLabel="Resend card">
+        <View class="h-4 w-4" />
+      </BaseButton>
+      <PromptCard agent={agent} card={card()} />
+    </View>
+  </Window>
+));

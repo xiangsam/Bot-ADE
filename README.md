@@ -32,7 +32,7 @@ Nothing is written to your CLI config files.
 
 ```sh
 cd core && npm test                # projectors, prompt parser, hc framing, codex session follow
-cd app && nsh check && nsh test App.test.tsx
+cd app && nsh check && nsh test App.test.tsx   # incl. PromptCard on its own (test/PromptCardHarness.tsx)
 ADE_HOME=/tmp/ade-test-home node scripts/drive.ts pi /tmp/x "hello" 60   # live end-to-end (see header for AGENT, PICK, KEEP)
 ```
 
