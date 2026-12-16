@@ -1,7 +1,7 @@
 // The commands each CLI offers after "/", for the composer's suggestions. Built-ins as the
 // installed CLIs listed them (Claude Code, Codex 0.174, Pi 1.5); skills, custom commands and
 // prompts are read from disk (`slashCommands`), so they follow what the user has installed.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ProviderId } from "./providers.ts";
@@ -249,11 +249,20 @@ function claudePlugins(home: string, cwd: string): SlashCommand[] {
     return [];
   }
   const enabled = claudeEnabled(home, cwd);
+  // Compare folders as the disk resolves them (/tmp is /private/tmp on macOS).
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const here = real(cwd);
   const out: SlashCommand[] = [];
   for (const [key, entries] of Object.entries(installed)) {
     if (enabled[key] === false) continue;
     // A project or local install only loads in its own folder.
-    const entry = (entries ?? []).find((e) => !e.projectPath || e.scope === "user" || e.projectPath === cwd);
+    const entry = (entries ?? []).find((e) => !e.projectPath || e.scope === "user" || real(e.projectPath) === here);
     const dir = entry?.installPath;
     if (!dir) continue;
     const prefix = `${key.split("@")[0]}:`;

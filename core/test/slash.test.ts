@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { slashCommands } from "../src/slash.ts";
@@ -32,7 +32,8 @@ function fixture() {
         "design@official": [{ scope: "user", installPath: plug }],
         "off@official": [{ scope: "user", installPath: plugAt("off") }],
         "elsewhere@official": [{ scope: "project", projectPath: "/some/other/repo", installPath: plugAt("elsewhere") }],
-        "here@official": [{ scope: "local", projectPath: cwd, installPath: plugAt("here") }],
+        // Recorded through the resolved path, as Claude may (tmpdir is a symlink on macOS).
+        "here@official": [{ scope: "local", projectPath: realpathSync(join(cwd, "..")) + "/proj", installPath: plugAt("here") }],
       },
     }),
   );
