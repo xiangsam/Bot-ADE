@@ -1,7 +1,8 @@
 // Empty state, command palette and toasts.
-import { createMotion, Text, View } from "nsh";
-import { Command, Dialog } from "nsh/base";
+import { createMotion, effect, Text, View } from "nsh";
+import { Command, Dialog, type CommandEntry } from "nsh/base";
 import {
+  agentById,
   agents,
   dismissToast,
   interrupt,
@@ -15,7 +16,7 @@ import {
   viewModeOf,
 } from "../store";
 import { Button, Kbd } from "../ui/Button";
-import { Icon, ProviderMark } from "../ui/Icon";
+import { Icon, ProviderMark, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { confirmArchive } from "./actions";
@@ -81,6 +82,7 @@ export function CommandPalette() {
     <Dialog
       open={isPaletteOpen()}
       onOpenChange={(e) => setPaletteOpen(e.open)}
+      closeOnEscape
       accessibilityLabel="Command palette"
       animation="fade"
       backdropClass="bg-transparent"
@@ -91,12 +93,14 @@ export function CommandPalette() {
         autoFocus
         placeholder="Search agents and actions"
         onSelect={({ id }) => run(id)}
+        onCancel={() => setPaletteOpen(false)}
         class="max-h-[420px]"
         searchBarClass="h-[46px] flex-row items-center gap-2 border-b border-line px-4"
         searchClass="flex-1 text-[15px] text-foreground"
         searchPrefix={<Icon name="search" size={16} tint={tint("muted-foreground")} />}
         listClass="p-1.5"
-        itemClass="rounded-[7px] px-3 py-[7px] text-[13px] text-foreground focus:bg-primary focus:text-primary-foreground"
+        itemClass="group rounded-[6px] px-2.5 py-[6px] focus:bg-primary"
+        renderItem={(e) => <PaletteRow entry={e} />}
         groupClass="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
         empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
       />
@@ -104,9 +108,43 @@ export function CommandPalette() {
   );
 }
 
-function ToastView(props: { id: number; title: string; tone: "info" | "error" }) {
+const ACTION_ICONS: Record<string, IconName> = { new: "plus", toggle: "terminal", interrupt: "stop", archive: "archive" };
+
+/** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
+function PaletteRow(props: { entry: CommandEntry }) {
+  const agentId = props.entry.id.startsWith("go:") ? props.entry.id.slice(3) : undefined;
+  const a = () => (agentId ? agentById(agentId) : undefined);
+  return (
+    <View class="flex-1 flex-row items-center gap-2.5">
+      {agentId ? (
+        <ProviderMark provider={a()?.provider ?? "shell"} size={16} />
+      ) : (
+        <View class="w-[16px] items-center">
+          <Icon name={ACTION_ICONS[props.entry.id] ?? "command"} size={14} tint={tint("muted-foreground")} />
+        </View>
+      )}
+      <Text class="shrink text-[13px] text-foreground group-focus:text-primary-foreground" style={{ numberOfLines: 1 }}>
+        {props.entry.label}
+      </Text>
+      <If when={a()}>
+        <Text class="shrink text-[12px] text-muted-foreground group-focus:text-primary-foreground/80" style={{ numberOfLines: 1 }}>
+          {`${a()?.providerLabel} · ${a()?.project}`}
+        </Text>
+      </If>
+      <View class="flex-1" />
+      <If when={props.entry.shortcutLabel}>
+        <Text class="text-[12px] text-muted-foreground group-focus:text-primary-foreground/80">{props.entry.shortcutLabel ?? ""}</Text>
+      </If>
+    </View>
+  );
+}
+
+function ToastView(props: { id: number; title: string; tone: "info" | "error"; leaving?: boolean }) {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 12 } });
   if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [12, 0] }, duration: dur.slow, easing: settle });
+  effect(() => {
+    if (props.leaving) m.play({ keyframes: { opacity: [1, 0], translateY: [0, 6] }, duration: reduced() ? 0 : dur.fast, easing: "easeIn" });
+  });
   return (
     <View
       style={m.style}
@@ -129,7 +167,7 @@ export function Toasts() {
   return (
     <View class="absolute bottom-24 left-0 right-0 items-center gap-2" style={{ pointerEvents: "box-none" }}>
       <Each of={toastList()} key={(t) => t.id}>
-        {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} />}
+        {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} leaving={t().leaving} />}
       </Each>
     </View>
   );

@@ -3,10 +3,10 @@
 // the terminal view attaches to the same terminal.
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { codexIdFromPath, codexOpenRollout } from "./codex.ts";
-import { piNewerSession } from "./pi.ts";
+import { otherPiInFolder, piNewerSession } from "./pi.ts";
 import type { ChatItem } from "./chat.ts";
 import { HcClient, HcError, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
@@ -69,6 +69,8 @@ class Session {
   switchCheckMs = 0;
   pid?: number;
   flushing = false;
+  /** Codex: lsof checks that found no open rollout (the time-window search waits for two). */
+  lsofMisses = 0;
 
   constructor(id: string, provider: ProviderId, term: HcTerminal) {
     this.id = id;
@@ -150,17 +152,17 @@ export class AgentManager extends EventEmitter {
     this.hc = hc;
     const snap = await hc.subscribe({ labels: { [L.kind]: "agent" } }, (msg) => this.onEvent(msg));
     // Finished terminals are not in the live snapshot; list them too.
-    const all = await hc.call("terminal.list", { all: true, labels: { [L.kind]: "agent" } }).catch(() => ({ terminals: [] }));
+    const all = await hc.call("terminal.list", { all: true, labels: { [L.kind]: "agent" } }).catch(() => null);
     const seen = new Set<string>();
-    for (const t of [...snap.terminals, ...(all.terminals ?? [])]) {
+    for (const t of [...snap.terminals, ...(all?.terminals ?? [])]) {
       if (seen.has(t.address)) continue;
       seen.add(t.address);
       let full = t;
       if (!t.labels) full = await hc.call("terminal.get", { terminal: t.address }).catch(() => t);
       this.adopt(full);
     }
-    // Agents whose terminals vanished while we were away.
-    for (const s of [...this.sessions.values()]) {
+    // Agents whose terminals vanished while we were away (only when the full list came back).
+    for (const s of all ? [...this.sessions.values()] : []) {
       if (!seen.has(s.term.address)) {
         s.tail?.stop();
         this.sessions.delete(s.id);
@@ -214,7 +216,10 @@ export class AgentManager extends EventEmitter {
     s.projector = def.projector();
     if (!s.projector) return;
     const claimed = () => new Set([...this.sessions.values()].map((x) => x.sessionId).filter(Boolean) as string[]);
-    const resolve = () => def.transcriptPath(s.term.cwd, s.sessionId, s.createdMs, claimed()) ?? "";
+    // Codex: the open-file check (lsof) names the rollout; the time-window search, which can
+    // pick another Codex's rollout in the same folder, is only the fallback after it found none twice.
+    const resolve = () =>
+      s.provider === "codex" && !s.sessionId && s.lsofMisses < 2 ? "" : (def.transcriptPath(s.term.cwd, s.sessionId, s.createdMs, claimed()) ?? "");
     s.tail?.stop();
     s.tail = new JsonlTail(resolve(), (lines) => this.onLines(s, lines), () => {
       const p = resolve();
@@ -376,22 +381,29 @@ export class AgentManager extends EventEmitter {
     if (Date.now() - s.switchCheckMs < 3000) return;
     s.switchCheckMs = Date.now();
     const claimed = new Set([...this.sessions.values()].filter((x) => x !== s).map((x) => x.sessionId).filter(Boolean) as string[]);
+    const alive = () => this.sessions.get(s.id) === s && s.term.state === "live";
+    if (!s.pid) {
+      const t = await this.hc!.call("terminal.get", { terminal: s.term.address }).catch(() => null);
+      s.pid = t?.foreground?.pid ?? t?.pid;
+      if (!alive()) return;
+    }
     if (s.provider === "pi") {
       const cur = s.tail?.currentPath;
       if (!cur || !existsSync(cur)) return;
-      // Only one live Pi in this folder, or a new file could be another agent's.
+      // A new file is only this agent's when no other Pi (in ADE or not) works in this folder,
+      // and it was created after this agent started.
       const peers = [...this.sessions.values()].filter((x) => x.provider === "pi" && x.term.state === "live" && x.term.cwd === s.term.cwd);
       if (peers.length !== 1) return;
-      const next = piNewerSession(cur, claimed);
-      if (next) this.switchSession(s, next.id);
+      const next = piNewerSession(cur, claimed, s.createdMs);
+      if (!next) return;
+      if (await otherPiInFolder(s.term.cwd, s.pid)) return;
+      if (alive()) this.switchSession(s, next.id);
     } else if (s.provider === "codex") {
-      if (!s.pid) {
-        const t = await this.hc!.call("terminal.get", { terminal: s.term.address }).catch(() => null);
-        s.pid = t?.foreground?.pid ?? t?.pid;
-      }
       if (!s.pid) return;
       const path = await codexOpenRollout(s.pid);
+      if (!alive()) return;
       const sid = path && codexIdFromPath(path);
+      if (!path) s.lsofMisses++;
       if (sid && sid !== s.sessionId && !claimed.has(sid)) {
         if (!s.sessionId) {
           this.setSessionId(s, sid);
@@ -555,6 +567,7 @@ export class AgentManager extends EventEmitter {
     s.createdMs = Date.now();
     s.prompt = null;
     s.pid = undefined;
+    s.lsofMisses = 0;
     // The new terminal counts turns from zero.
     this.state.state.seenTurn[id] = 0;
     this.state.save();
@@ -619,6 +632,7 @@ export class AgentManager extends EventEmitter {
     this.state.state.archived = this.state.state.archived.slice(0, 200);
     delete this.state.state.seenTurn[id];
     this.state.save();
+    rmSync(sessionHookFile(id), { force: true });
     s.tail?.stop();
     this.sessions.delete(id);
     this.openChats.delete(id);

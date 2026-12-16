@@ -74,6 +74,9 @@ export function TerminalPane(props: { agentId: string }) {
       if (stream) core.notify("term.detach", { stream });
       stream = null;
       term?.reset?.();
+      // A new terminal (Resume): an earlier error is about the old one.
+      error.set("");
+      status.set("attaching");
     }
     if (!stream && agent()?.state !== "ended" && status() !== "error") setTimeout(attach, 0);
   });

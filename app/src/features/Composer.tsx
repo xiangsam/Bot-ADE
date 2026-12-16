@@ -11,6 +11,7 @@ import {
   interrupt,
   pressKeys,
   removeAttachment,
+  restoreAttachments,
   resumeAgent,
   sendMessage,
   setDraft,
@@ -24,8 +25,9 @@ import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 
 export function PromptCard(props: { agent: Agent; card: Card | null | undefined }) {
-  const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 10, scale: 0.98 } });
-  if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [10, 0], scale: [0.98, 1] }, duration: dur.slow, easing: settle });
+  // Presence animates the card in and out; while it fades out the last card stays on it.
+  let lastCard: Card | null | undefined;
+  const card = () => (props.card ? (lastCard = props.card) : lastCard);
   // 1–9 choose an option while the card shows and nothing else has the keys.
   effect(() => {
     const card = props.card;
@@ -38,7 +40,6 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
   });
   return (
     <View
-      style={m.style}
       class="w-full gap-2.5 rounded-[14px] border border-border bg-card px-4 py-3.5 shadow-md"
       role="group"
       accessibilityLabel="The agent is waiting for you"
@@ -46,11 +47,11 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
       <View class="flex-row items-center gap-2">
         <Icon name="warning" size={15} tint={tint("warning")} weight={1.7} />
         <Text class="flex-1 text-[13px] font-semibold text-foreground" style={{ numberOfLines: 3 }}>
-          {props.card?.question || props.agent.statusMsg || "Waiting for your answer"}
+          {card()?.question || props.agent.statusMsg || "Waiting for your answer"}
         </Text>
       </View>
       <If
-        when={props.card && props.card.options.length > 0}
+        when={card() && card()!.options.length > 0}
         else={
           <View class="flex-row items-center gap-2">
             <Text class="flex-1 text-[12px] text-muted-foreground">This prompt is easiest to answer in the terminal.</Text>
@@ -59,7 +60,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
         }
       >
         <View class="gap-1">
-          <Each of={props.card?.options ?? []} key={(o) => o.label}>
+          <Each of={card()?.options ?? []} key={(o) => o.label}>
             {(option, index) => (
               <BaseButton
                 onPress={() => pressKeys(props.agent.id, option().keys, option().label)}
@@ -82,7 +83,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
           </Each>
         </View>
         <View class="flex-row items-center gap-2 pt-0.5">
-          <Text class="flex-1 text-[11px] text-muted-foreground">{`Press 1–${Math.min(9, props.card?.options.length ?? 1)} to choose`}</Text>
+          <Text class="flex-1 text-[11px] text-muted-foreground">{`Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}</Text>
           <BaseButton
             onPress={() => pressKeys(props.agent.id, ["esc"])}
             accessibilityLabel="Cancel the prompt (Escape)"
@@ -121,7 +122,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     const r = await sendMessage(props.agent.id, text);
     if (r === undefined) {
       setDraft(props.agent.id, typed);
-      for (const f of sent) if (f.path) attachPaths(props.agent.id, [`file://${f.path}`]);
+      restoreAttachments(props.agent.id, sent);
     }
   };
   // The send / stop glyph swaps by shrinking out and growing in.
@@ -139,10 +140,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
       <View class="rounded-[20px] border border-border bg-card shadow-sm">
       <If when={files().length > 0}>
-        <View class="flex-row flex-wrap gap-1.5 px-3 pt-2.5">
+        <View class="flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5">
           <Each of={files()} key={(f) => f.key}>
             {(f) => (
-              <View class="h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border bg-well pl-2 pr-1">
+              <View class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-well pl-2 pr-1">
                 {f().path ? <Icon name={f().image ? "image" : "doc"} size={13} tint={tint("muted-foreground")} /> : <Spinner size={11} />}
                 <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
                   {f().name}
@@ -165,9 +166,12 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           value={draft()}
           onChange={({ value }) => setDraft(props.agent.id, value)}
           onSubmit={send}
+          pasteBehavior="report"
           onPaste={(e) => {
+            // Files become attachments; only plain text goes into the message.
             for (const f of e.files) attachData(props.agent.id, f);
             attachPaths(props.agent.id, e.uris);
+            if (!e.files.length && !e.uris.length && e.text) input?.insertText(e.text);
           }}
           multiline
           submitBehavior="submit"

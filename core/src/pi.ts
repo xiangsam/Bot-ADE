@@ -1,4 +1,5 @@
 // Pi session (~/.pi/agent/sessions/--<cwd>--/<ts>_<id>.jsonl) → chat items.
+import { execFile } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -16,8 +17,31 @@ export function piSlug(cwd: string): string {
   return `--${real.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 }
 
+const run = (cmd: string, args: string[]) =>
+  new Promise<string>((resolve) => execFile(cmd, args, { timeout: 3000 }, (_e, out) => resolve(String(out ?? ""))));
+
+/** Is any Pi other than `ownPid` running in `cwd`? Then a new session file there may be its. */
+export async function otherPiInFolder(cwd: string, ownPid: number | undefined): Promise<boolean> {
+  let real = cwd;
+  try {
+    real = realpathSync(cwd);
+  } catch {}
+  const pids = (await run("/bin/ps", ["-axo", "pid=,args="]))
+    .split("\n")
+    .map((l) => l.trim().match(/^(\d+)\s+(.*)$/))
+    .filter((m): m is RegExpMatchArray => !!m && /(^|\/)pi(\s|$)/.test(m[2]))
+    .map((m) => Number(m[1]))
+    .filter((pid) => pid !== ownPid);
+  for (const pid of pids) {
+    const out = await run("/usr/sbin/lsof", ["-a", "-d", "cwd", "-p", String(pid), "-Fn"]);
+    const dir = out.split("\n").find((l) => l.startsWith("n"))?.slice(1);
+    if (dir === real || dir === cwd) return true;
+  }
+  return false;
+}
+
 /** A session file in the same folder that is newer than `current` and nobody claims: Pi's /new, /fork or /resume. */
-export function piNewerSession(current: string, claimed: Set<string>): { path: string; id: string } | undefined {
+export function piNewerSession(current: string, claimed: Set<string>, bornAfterMs = 0): { path: string; id: string } | undefined {
   const dir = current.slice(0, current.lastIndexOf("/"));
   let since = 0;
   try {
@@ -32,6 +56,7 @@ export function piNewerSession(current: string, claimed: Set<string>): { path: s
     const p = join(dir, f);
     if (p === current) continue;
     const st = statSync(p);
+    if (st.birthtimeMs < bornAfterMs) continue;
     if (st.mtimeMs > since && (!best || st.mtimeMs > best.mtime)) best = { path: p, id: m[1], mtime: st.mtimeMs };
   }
   return best && { path: best.path, id: best.id };

@@ -12,7 +12,7 @@ const coreState = signal<{ running: boolean; connected: boolean; error?: string;
 const newAgentOpen = signal(false);
 const paletteOpen = signal(false);
 const filter = signal("");
-const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error" }>>([]);
+const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error"; leaving?: boolean }>>([]);
 const recentProjects = signal<Array<{ path: string; name: string }>>([]);
 const drafts = signal<Record<string, string>>({});
 const sidebarShown = signal(true);
@@ -107,11 +107,13 @@ export function toggleViewMode() {
 }
 
 export function setNewAgentOpen(open: boolean) {
+  if (open) paletteOpen.set(false);
   newAgentOpen.set(open);
   if (open) refreshProjects();
 }
 
 export function setPaletteOpen(open: boolean) {
+  if (open && newAgentOpen()) return;
   paletteOpen.set(open);
 }
 
@@ -126,11 +128,13 @@ export function setDraft(id: string, text: string) {
 export function toast(title: string, tone: "info" | "error" = "info") {
   const id = toastId++;
   toasts.update((t) => [...t.slice(-2), { id, title, tone }]);
-  setTimeout(() => toasts.update((t) => t.filter((x) => x.id !== id)), tone === "error" ? 6000 : 3200);
+  setTimeout(() => dismissToast(id), tone === "error" ? 6000 : 3200);
 }
 
+/** Toasts fade out before they leave the list. */
 export function dismissToast(id: number) {
-  toasts.update((t) => t.filter((x) => x.id !== id));
+  toasts.update((t) => t.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
+  setTimeout(() => toasts.update((t) => t.filter((x) => x.id !== id)), 200);
 }
 
 export async function refreshProjects() {
@@ -300,6 +304,8 @@ export async function attachData(id: string, file: File) {
 
 export const removeAttachment = (id: string, key: number) => setAttachments(id, (l) => l.filter((a) => a.key !== key));
 export const clearAttachments = (id: string) => setAttachments(id, () => []);
+/** Put back attachments a failed send took off. */
+export const restoreAttachments = (id: string, list: Attachment[]) => setAttachments(id, (l) => [...list, ...l]);
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function toBase64(bytes: Uint8Array): string {

@@ -49,8 +49,8 @@
       "info-tint": "rgba(0,122,255,0.1)",
       "danger-tint": "rgba(255,59,48,0.1)",
       "violet": "#af52de",
-      "terminal": "#fbfbfd",
-      "terminal-foreground": "#1d1d1f",
+      "terminal": "#1b1b1d",
+      "terminal-foreground": "#f5f5f7",
       "shadow": "rgba(0,0,0,0.12)",
       "warning-text": "#b25000",
       "popover-glass": "rgba(255,255,255,0.78)"

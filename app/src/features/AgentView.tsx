@@ -6,6 +6,7 @@ import { agentById, attachPaths, interrupt, isScrolled, isSidebarShown, setViewM
 import { IconButton } from "../ui/Button";
 import { ProviderMark } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
+import { Presence } from "../ui/Presence";
 import { Segmented } from "../ui/Segmented";
 import { isQuiet, StatePill } from "../ui/Status";
 import { ChatView, COLUMN } from "./ChatView";
@@ -97,9 +98,9 @@ function ChatBody(props: { id: string }) {
       </If>
       <ChatView agentId={props.id} />
       <View class={`${COLUMN} gap-2.5 pb-4 pt-1`}>
-        <If when={a()?.state === "blocked"}>
+        <Presence when={a()?.state === "blocked"}>
           <PromptCard agent={a()!} card={a()?.prompt} />
-        </If>
+        </Presence>
         {a()?.state === "ended" ? <EndedBar agent={a()!} /> : <Composer agent={a()!} dimmed={a()?.state === "blocked"} />}
       </View>
     </View>
