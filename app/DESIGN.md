@@ -4,7 +4,7 @@ ADE should feel like a native Mac app: quiet chrome, content first, and system m
 
 ## Tokens (theme.json)
 
-- **Surfaces:** `background` (content), `sidebar` (vibrant `sidebar` material behind it), `popover` (dialogs, palette, toasts), `card`, `well`, `field`, `code`, `terminal`.
+- **Surfaces:** `background` (content), `sidebar` (vibrant `sidebar` material behind it), `popover` (dialogs), `popover-glass` over an AppKit material (the command palette: `popover`; toasts: `hudWindow`), `card`, `well`, `field`, `code`, `terminal`. In-process test screenshots draw no materials, so glass surfaces look flatter and more see-through there than on screen.
 - **Text:** `foreground`, `muted-foreground` (secondary), `faint` (tertiary/placeholder).
 - **Lines:** `border` (control edges), `line` (hairline separators), `sidebar-border`.
 - **Interaction:** `hover`, `pressed`, `selection`, `ring`, `primary` (#007aff / #0a84ff).

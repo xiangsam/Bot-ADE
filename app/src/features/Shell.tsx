@@ -89,24 +89,27 @@ export function CommandPalette() {
       accessibilityLabel="Command palette"
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[14%] w-[560px] max-w-full overflow-hidden rounded-[14px] border border-border bg-popover shadow-2xl"
+      class="mx-auto mt-[14%] w-[560px] max-w-full overflow-hidden rounded-[14px] border border-border bg-transparent shadow-2xl"
     >
-      <Command
-        items={items()}
-        autoFocus
-        placeholder="Search agents and actions"
-        onSelect={({ id }) => run(id)}
-        onCancel={() => setPaletteOpen(false)}
-        class="max-h-[420px]"
-        searchBarClass="h-[46px] flex-row items-center gap-2 border-b border-line px-4"
-        searchClass="flex-1 text-[15px] text-foreground"
-        searchPrefix={<Icon name="search" size={16} tint={tint("muted-foreground")} />}
-        listClass="p-1.5"
-        itemClass="group rounded-[6px] px-2.5 py-[6px] focus:bg-primary"
-        renderItem={(e) => <PaletteRow entry={e} />}
-        groupClass="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
-        empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
-      />
+      {/* Frosted like Spotlight: a material behind a translucent fill (a Dialog takes no macos props). */}
+      <View class="bg-popover-glass" macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}>
+        <Command
+          items={items()}
+          autoFocus
+          placeholder="Search agents and actions"
+          onSelect={({ id }) => run(id)}
+          onCancel={() => setPaletteOpen(false)}
+          class="max-h-[420px]"
+          searchBarClass="h-[46px] flex-row items-center gap-2 border-b border-line px-4"
+          searchClass="flex-1 text-[15px] text-foreground"
+          searchPrefix={<Icon name="search" size={16} tint={tint("muted-foreground")} />}
+          listClass="p-1.5"
+          itemClass="group rounded-[6px] px-2.5 py-[6px] focus:bg-primary"
+          renderItem={(e) => <PaletteRow entry={e} />}
+          groupClass="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
+          empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
+        />
+      </View>
     </Dialog>
   );
 }
