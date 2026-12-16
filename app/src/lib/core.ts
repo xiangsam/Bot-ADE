@@ -3,6 +3,9 @@
 import process from "process";
 
 export type ProviderId = "claude" | "codex" | "pi" | "shell";
+
+/** Each harness's name, as the core also reports it (`providerLabel`). */
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", shell: "Terminal" };
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
 export interface PromptOption {

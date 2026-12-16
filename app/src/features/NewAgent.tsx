@@ -1,7 +1,7 @@
 // Start a CLI in a project: harness, folder and an optional first message.
 import { effect, keymap, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
-import type { ProviderId } from "../lib/core";
+import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
 import { chooseFolder, createAgent, isNewAgentOpen, projects, selected, setNewAgentOpen } from "../store";
 import { Button } from "../ui/Button";
@@ -9,10 +9,10 @@ import { Icon, ProviderMark } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
 const PROVIDERS: { id: ProviderId; label: string; note: string }[] = [
-  { id: "claude", label: "Claude Code", note: "Anthropic" },
-  { id: "codex", label: "Codex", note: "OpenAI" },
-  { id: "pi", label: "Pi", note: "pi-mono" },
-  { id: "shell", label: "Terminal", note: "Your shell" },
+  { id: "claude", label: PROVIDER_LABEL.claude, note: "Anthropic" },
+  { id: "codex", label: PROVIDER_LABEL.codex, note: "OpenAI" },
+  { id: "pi", label: PROVIDER_LABEL.pi, note: "pi-mono" },
+  { id: "shell", label: PROVIDER_LABEL.shell, note: "Your shell" },
 ];
 
 const lastProvider = signal<ProviderId>("claude");

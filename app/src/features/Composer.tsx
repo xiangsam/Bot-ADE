@@ -130,7 +130,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           </If>
           <BaseButton
             onPress={() => pressKeys(props.agent.id, ["esc"])}
-            disabled={inert()}
+            disabled={!!props.leaving}
             accessibilityLabel="Cancel the prompt (Escape)"
             class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           >

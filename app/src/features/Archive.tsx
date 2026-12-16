@@ -1,13 +1,15 @@
 // Archived sessions: what was put away, and a way to bring each one back.
 import { Scroll, signal, Text, View } from "nsh";
 import { Dialog, Input } from "nsh/base";
+import { PROVIDER_LABEL } from "../lib/core";
 import { relativeTime, shortPath } from "../lib/format";
 import { archived, isArchiveOpen, restoreArchived, setArchiveOpen, type ArchivedAgent } from "../store";
 import { Button } from "../ui/Button";
 import { Icon, ProviderMark } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
-const LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", shell: "Terminal" };
+const label = (a: ArchivedAgent) => PROVIDER_LABEL[a.provider] ?? "Agent";
+const titleOf = (a: ArchivedAgent) => a.title || `${label(a)} session`;
 
 function ArchivedRow(props: { item: () => ArchivedAgent }) {
   const busy = signal(false);
@@ -17,21 +19,21 @@ function ArchivedRow(props: { item: () => ArchivedAgent }) {
     busy.set(false);
   };
   return (
-    <View class="flex-row items-center gap-3 rounded-[8px] px-2.5 py-2 hover:bg-hover">
+    <View class="flex-row items-center gap-3 rounded-[8px] px-2.5 py-2">
       <ProviderMark provider={props.item().provider} size={22} />
       <View class="min-w-0 flex-1">
         <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-          {props.item().title || `${LABEL[props.item().provider] ?? "Agent"} session`}
+          {titleOf(props.item())}
         </Text>
         <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {`${LABEL[props.item().provider] ?? ""} · ${shortPath(props.item().cwd)} · archived ${relativeTime(props.item().archivedMs)}`}
+          {`${label(props.item())} · ${shortPath(props.item().cwd)} · archived ${relativeTime(props.item().archivedMs)}`}
         </Text>
       </View>
       <Button
         label={busy() ? "Restoring…" : props.item().sessionId ? "Resume" : "Reopen"}
         size="small"
         disabled={busy()}
-        accessibilityLabel={`Restore ${props.item().title ?? "session"}`}
+        accessibilityLabel={`Restore ${titleOf(props.item())}`}
         onPress={restore}
       />
     </View>
@@ -58,7 +60,6 @@ export function ArchiveDialog() {
         <Text role="header" class="flex-1 text-[15px] font-semibold text-foreground">
           Archived Sessions
         </Text>
-        <Button label="Done" size="small" onPress={() => setArchiveOpen(false)} />
       </View>
       <View class="h-[28px] flex-row items-center gap-1.5 rounded-[6px] bg-selection px-2 focus-within:outline-2 focus-within:outline-ring">
         <Icon name="search" size={13} tint={tint("muted-foreground")} />
@@ -79,6 +80,9 @@ export function ArchiveDialog() {
           </Each>
         </Scroll>
       </If>
+      <View class="flex-row justify-end pt-1">
+        <Button label="Done" variant="prominent" onPress={() => setArchiveOpen(false)} />
+      </View>
     </Dialog>
   );
 }

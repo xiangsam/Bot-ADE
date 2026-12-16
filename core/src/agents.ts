@@ -637,6 +637,8 @@ export class AgentManager extends EventEmitter {
       provider: s.provider,
       cwd: s.term.cwd,
       title: v.title,
+      // Only a title the user gave is restored as one; automatic titles come back by themselves.
+      customTitle: s.customTitle,
       sessionId: s.sessionId,
       archivedMs: Date.now(),
       createdMs: s.createdMs,
@@ -764,7 +766,7 @@ export class AgentManager extends EventEmitter {
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: a.id, [L.provider]: provider };
     if (a.sessionId && !this.canResume(provider, a.cwd, a.sessionId)) a.sessionId = undefined;
     if (a.sessionId) labels[L.session] = a.sessionId;
-    if (a.title) labels[L.title] = a.title;
+    if (a.customTitle) labels[L.title] = a.customTitle;
     const fresh = def.presetSession ? randomUUID() : undefined;
     if (!a.sessionId && fresh) labels[L.session] = fresh;
     const argv = a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id);

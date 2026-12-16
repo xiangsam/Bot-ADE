@@ -8,6 +8,7 @@ export interface ArchivedAgent {
   provider: string;
   cwd: string;
   title?: string;
+  customTitle?: string;
   sessionId?: string;
   archivedMs: number;
   createdMs?: number;
