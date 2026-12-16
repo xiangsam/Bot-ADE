@@ -305,6 +305,21 @@ export function setSidebarWidth(w: number, save = false) {
   if (save) core.call("prefs.set", { sidebarWidth: sidebarW() }).catch(() => {});
 }
 
+/** What "/" offers in an agent's composer, fetched once per agent. */
+export type SlashCommand = { name: string; description: string; kind: "builtin" | "skill" | "custom" };
+const commandCache = signal<Record<string, SlashCommand[]>>({});
+const commandFetches = new Set<string>();
+export function slashCommandsOf(id: string): SlashCommand[] {
+  if (!commandFetches.has(id)) {
+    commandFetches.add(id);
+    core.call<SlashCommand[]>("agents.commands", { id }).then(
+      (list) => commandCache.update((c) => ({ ...c, [id]: list })),
+      () => commandFetches.delete(id),
+    );
+  }
+  return commandCache()[id] ?? [];
+}
+
 /** The start modes each CLI offers (New Agent), from the core. */
 export type ModeSet = { label: string; options: { id: string; label: string }[] };
 export const providerModes = signal<Partial<Record<ProviderId, ModeSet>>>({});

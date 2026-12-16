@@ -19,6 +19,8 @@ import {
   resumeAgent,
   sendMessage,
   setDraft,
+  slashCommandsOf,
+  type SlashCommand,
   setViewMode,
   withAttachments,
 } from "../store";
@@ -232,6 +234,45 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   );
 }
 
+/** The commands a draft like "/com" suggests: none once it has a space (an argument), else
+ * names starting with the typed text, then names containing it; at most `max`. */
+export function matchSlash(draft: string, commands: readonly SlashCommand[], max = 6): SlashCommand[] {
+  if (!draft.startsWith("/") || /\s/.test(draft)) return [];
+  const q = draft.slice(1).toLowerCase();
+  const starts = commands.filter((c) => c.name.toLowerCase().startsWith(q));
+  const inside = q ? commands.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q)) : [];
+  const out = [...starts, ...inside].slice(0, max);
+  // Typed out in full: nothing left to suggest.
+  return out.length === 1 && out[0].name.toLowerCase() === q ? [] : out;
+}
+
+/** The suggestions over the composer while a slash command is typed. */
+function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c: SlashCommand) => void }) {
+  return (
+    <View role="listbox" accessibilityLabel="Commands" class="gap-[1px] border-b border-line px-1.5 py-1.5">
+      <Each of={props.items} key={(c) => c.name}>
+        {(c, i) => (
+          <BaseButton
+            role="option"
+            accessibilityLabel={`/${c().name}${c().description ? `, ${c().description}` : ""}`}
+            accessibilityState={{ selected: i() === props.selected }}
+            onPress={() => props.onPick(c())}
+            class={`h-[28px] flex-row items-center gap-3 rounded-[7px] px-2.5 ${i() === props.selected ? "bg-selection" : "hover:bg-hover"}`}
+          >
+            <Text class="font-mono text-[12.5px] text-foreground">{`/${c().name}`}</Text>
+            <Text class="flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {c().description}
+            </Text>
+            <If when={c().kind !== "builtin"}>
+              <Text class="text-[10px] uppercase text-faint">{c().kind === "skill" ? "Skill" : "Custom"}</Text>
+            </If>
+          </BaseButton>
+        )}
+      </Each>
+    </View>
+  );
+}
+
 export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   let input: InputRef | undefined;
   const draft = () => draftOf(props.agent.id);
@@ -263,6 +304,37 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     lastStop = stop;
   });
   keymap.bind("mod+l", focusComposer);
+  // Slash commands: suggestions while "/name" is typed; ↑↓ move, Tab or Return complete, Esc hides.
+  const slashSel = signal(0);
+  const slashHidden = signal<string | null>(null);
+  const suggestions = () => (slashHidden() === draft() ? [] : matchSlash(draft(), draft().startsWith("/") ? slashCommandsOf(props.agent.id) : []));
+  effect(() => {
+    suggestions().length;
+    draft();
+    slashSel.set(0);
+  });
+  const complete = (c: SlashCommand) => {
+    setDraft(props.agent.id, `/${c.name} `);
+    input?.focus();
+  };
+  effect(() => {
+    const items = suggestions();
+    if (!items.length) return;
+    return keymap.bind(
+      {
+        up: () => slashSel.set((slashSel() - 1 + items.length) % items.length),
+        down: () => slashSel.set((slashSel() + 1) % items.length),
+        tab: () => complete(items[slashSel()]),
+        escape: () => slashHidden.set(draft()),
+      },
+      { when: "always" },
+    );
+  });
+  const submit = () => {
+    const items = suggestions();
+    if (items.length) complete(items[slashSel()]);
+    else void send();
+  };
   // Return or Tab from the sidebar list, ⌘L, or anything else that asks.
   let lastRequest = composerFocusRequests();
   effect(() => {
@@ -272,7 +344,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   });
   return (
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
-      <View class="rounded-[20px] border border-border bg-card shadow-sm">
+      <View class="overflow-hidden rounded-[20px] border border-border bg-card shadow-sm">
+      <If when={suggestions().length > 0}>
+        <SlashList items={suggestions()} selected={slashSel()} onPick={complete} />
+      </If>
       <If when={files().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5">
           <Each of={files()} key={(f) => f.key}>
@@ -299,7 +374,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           ref={(r) => (input = r)}
           value={draft()}
           onChange={({ value }) => setDraft(props.agent.id, value)}
-          onSubmit={send}
+          onSubmit={submit}
           pasteBehavior="report"
           onPaste={(e) => {
             // Files become attachments; only plain text goes into the message.

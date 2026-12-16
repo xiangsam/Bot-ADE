@@ -1,0 +1,48 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { slashCommands } from "../src/slash.ts";
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "ade-slash-"));
+  const home = join(root, "home");
+  const cwd = join(root, "proj");
+  const put = (path: string, text: string) => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+  };
+  put(join(home, ".claude", "skills", "tidy", "SKILL.md"), "---\nname: tidy\ndescription: Tidy the code\n---\nbody");
+  put(join(home, ".claude", "commands", "ship-it.md"), "# Ship it now\nsteps");
+  put(join(cwd, ".claude", "commands", "ship-it.md"), "---\ndescription: The project's own ship\n---\n");
+  put(join(home, ".codex", "prompts", "triage.md"), "Triage the issue");
+  put(join(home, ".pi", "agent", "skills", "rex", "SKILL.md"), "---\nname: rex\ndescription: Drive Rex\n---\n");
+  put(join(home, ".agents", "skills", "captions", "SKILL.md"), "---\nname: captions\ndescription: >\n  Add captions\n  to a video.\nlicense: MIT\n---\n");
+  put(join(home, ".pi", "agent", "prompts", "standup.md"), "---\ndescription: Daily standup\n---\n");
+  return { home, cwd };
+}
+
+test("slash commands: skills, custom commands and prompts from disk, then the CLI's built-ins", () => {
+  const { home, cwd } = fixture();
+  const claude = slashCommands("claude", cwd, home);
+  const byName = (list: typeof claude, n: string) => list.find((c) => c.name === n);
+  assert.deepEqual(byName(claude, "tidy"), { name: "tidy", description: "Tidy the code", kind: "skill" });
+  // The project's command overrides the user's one of the same name.
+  assert.equal(byName(claude, "ship-it")?.description, "The project's own ship");
+  assert.equal(claude.filter((c) => c.name === "ship-it").length, 1);
+  assert.equal(byName(claude, "compact")?.kind, "builtin");
+  assert.ok(claude.findIndex((c) => c.kind === "builtin") > claude.findIndex((c) => c.name === "tidy"));
+
+  const codex = slashCommands("codex", cwd, home);
+  assert.deepEqual(byName(codex, "prompts:triage"), { name: "prompts:triage", description: "Triage the issue", kind: "custom" });
+  assert.ok(byName(codex, "new") && byName(codex, "review"));
+
+  const pi = slashCommands("pi", cwd, home);
+  assert.equal(byName(pi, "skill:rex")?.description, "Drive Rex");
+  assert.equal(byName(pi, "standup")?.description, "Daily standup");
+  assert.ok(byName(pi, "tree"));
+  assert.deepEqual(byName(pi, "skill:captions"), { name: "skill:captions", description: "Add captions to a video.", kind: "skill" });
+
+  assert.deepEqual(slashCommands("shell", cwd, home), []);
+});

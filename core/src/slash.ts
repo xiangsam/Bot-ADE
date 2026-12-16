@@ -1,0 +1,246 @@
+// The commands each CLI offers after "/", for the composer's suggestions. Built-ins as the
+// installed CLIs listed them (Claude Code, Codex 0.174, Pi 1.5); skills, custom commands and
+// prompts are read from disk (`slashCommands`), so they follow what the user has installed.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import type { ProviderId } from "./providers.ts";
+
+export interface SlashCommand {
+  name: string;
+  description: string;
+  /** Where it comes from: the CLI itself, a skill, or a custom command or prompt. */
+  kind: "builtin" | "skill" | "custom";
+}
+
+const BUILTIN: Record<"claude" | "codex" | "pi", [string, string][]> = {
+  claude: [
+    ["add-dir", "Add a working directory"],
+    ["advisor", "Let Claude consult a stronger model at key moments"],
+    ["auto-mode-setup", "Teach auto mode about your environment"],
+    ["autocompact", "Set how full the context gets before auto-summarizing"],
+    ["background", "Send this session to the background and free the terminal"],
+    ["branch", "Create a branch of the current conversation at this point"],
+    ["btw", "Ask a side question without interrupting Claude"],
+    ["bug", "Report a bug or share your session"],
+    ["cd", "Move this session to a new working directory"],
+    ["changelog", "View release notes"],
+    ["clear", "Start a new session with empty context; loops carry over, and the old one stays in /resume"],
+    ["color", "Set the prompt bar color for this session"],
+    ["compact", "Free up context by summarizing the conversation so far"],
+    ["config", "Open settings"],
+    ["context", "Show what fills the context"],
+    ["copy", "Copy the last response to clipboard (/copy 2 for the one before)"],
+    ["diff", "Toggle the diff panel showing uncommitted changes"],
+    ["effort", "Set the model's effort level"],
+    ["exit", "Exit the CLI"],
+    ["export", "Export this session to a file or clipboard"],
+    ["fast", "Toggle fast mode (Opus 5.5)"],
+    ["feedback", "Send feedback to Anthropic or report a bug"],
+    ["focus", "Toggle focus view: just your prompt, summary, and response"],
+    ["fork", "Copy this conversation into a new background session and keep working here"],
+    ["goal", "Set a goal Claude checks before stopping"],
+    ["help", "Show help and available commands"],
+    ["hooks", "View hook configurations for tool events"],
+    ["ide", "Manage IDE integrations and show status"],
+    ["import", "Import config from another AI coding agent"],
+    ["keybindings", "Open your keyboard shortcuts file"],
+    ["list-agents", "List subagents, teammates, and other Claude sessions you can message"],
+    ["login", "Sign in with your Anthropic account"],
+    ["logout", "Sign out from your Anthropic account"],
+    ["mcp", "Manage MCP servers"],
+    ["memory", "Edit CLAUDE.md files and memory settings"],
+    ["model", "Switch model (currently Opus 5.5)"],
+    ["output-style", "List output styles or switch to one"],
+    ["permissions", "Manage allow and deny tool permission rules"],
+    ["plan", "Turn on plan mode or view the plan"],
+    ["plugin", "Manage Claude Code plugins"],
+    ["powerup", "Learn Claude Code features in short lessons"],
+    ["recap", "Generate a one-line session recap now"],
+    ["reload-plugins", "Activate pending plugin changes in the current session"],
+    ["reload-skills", "Pick up skills added or changed on disk during this session"],
+    ["rename", "Rename the current conversation"],
+    ["resume", "Resume a previous session"],
+    ["rewind", "Restore earlier code, conversation, or both"],
+    ["scroll-speed", "Adjust mouse wheel scroll speed"],
+    ["skill-doctor", "Show which loaded skills are unused and costing context"],
+    ["skills", "List available skills"],
+    ["status", "Show version, account, model, MCP servers, and setup warnings"],
+    ["subtask", "Send a subagent off with your full context; its result comes back here"],
+    ["tasks", "View and manage this session's background work"],
+    ["theme", "Change the theme"],
+    ["tui", "Set the terminal UI renderer (classic | fullscreen)"],
+    ["usage", "Show session cost, plan usage, and activity stats"],
+    ["workflows", "Browse running and completed workflows"],
+    ["batch", "Plan a large change; background agents each open a PR"],
+    ["code-review", "Review the current diff or a PR for bugs"],
+    ["debug", "Turn on debug logging and investigate problems"],
+    ["doctor", "Health-check your setup and fix issues: installation, unused extensions, duplicated or blo"],
+    ["init", "Initialize a new CLAUDE.md file with codebase documentation"],
+    ["insights", "Generate a report analyzing your Claude Code sessions"],
+    ["loop", "Repeat a prompt or command on an interval (e.g. /loop 5m /foo)"],
+    ["security-review", "Complete a security review of the pending changes on the current branch"],
+    ["simplify", "Clean up the changed code without changing behavior"],
+    ["statusline", "Set up the status line"],
+  ],
+  codex: [
+    ["new", "start a new chat during a conversation"],
+    ["exit", "exit Codex"],
+    ["model", "choose what model and reasoning effort to use"],
+    ["presets", "run or save reusable prompts and slash commands"],
+    ["ide", "include current selection, open files, and other context from your IDE"],
+    ["permissions", "choose what Codex is allowed to do"],
+    ["keymap", "remap TUI shortcuts"],
+    ["vim", "toggle Vim mode for the composer"],
+    ["experimental", "toggle experimental features"],
+    ["approve", "approve one retry of a recent auto-review denial"],
+    ["memories", "configure memory use and generation"],
+    ["skills", "use skills to improve how Codex performs specific tasks"],
+    ["import", "import setup, this project, and recent chats from Claude Code"],
+    ["hooks", "view and manage lifecycle hooks"],
+    ["review", "review my current changes and find issues"],
+    ["rename", "rename the current thread"],
+    ["archive", "archive this session"],
+    ["delete", "permanently delete this session"],
+    ["resume", "resume a saved chat"],
+    ["fork", "fork the current chat"],
+    ["worktree", "start or continue a conversation in a new worktree"],
+    ["app", "continue this session in the Desktop app"],
+    ["init", "create an AGENTS.md file with instructions for Codex"],
+    ["compact", "summarize conversation to prevent hitting the context limit"],
+    ["config", "configure Codex preferences"],
+    ["recap", "summarize the current conversation now"],
+    ["plan", "switch to Plan mode"],
+    ["voice", "start or stop voice; use /voice settings to choose a voice"],
+    ["goal", "set or view the goal for a long-running task"],
+    ["agents", "open the agent command center"],
+    ["side", "start a side conversation"],
+    ["copy", "copy the last response or part of it"],
+    ["export", "export the conversation as markdown"],
+    ["raw", "toggle raw scrollback mode for copy-friendly terminal selection"],
+    ["tui", "choose the TUI mode for the next launch"],
+    ["diff", "show git diff (including untracked files)"],
+    ["mention", "mention a file"],
+    ["status", "show current session configuration and token usage"],
+    ["daemon", "Manage the local background server"],
+    ["rc", "manage remote control for the local background server"],
+    ["warnings", "view retained warnings and diagnostic details"],
+    ["cd", "change the current working directory"],
+    ["pwd", "show the current working directory"],
+    ["title", "configure which items appear in the terminal title"],
+    ["statusline", "configure which items appear in the status line"],
+    ["theme", "choose a syntax highlighting theme"],
+    ["pets", "choose or hide the terminal pet"],
+    ["mcp", "list MCP tools; /mcp verbose or /mcp login <name> [--environment <id>]"],
+    ["plugins", "browse plugins"],
+    ["logout", "log out of Codex"],
+    ["feedback", "send logs to maintainers or save a ZIP"],
+    ["ps", "list background terminals"],
+    ["stop", "stop all background terminals"],
+    ["clear", "clear the terminal and start a new chat"],
+    ["subagents", "switch between this session's subagents"],
+  ],
+  pi: [
+    ["settings", "Open settings menu"],
+    ["model", "<provider/model> \u2014 Select model (opens selector UI)"],
+    ["tree", "Navigate session tree (switch branches)"],
+    ["thinking", "<level> \u2014 Set thinking level"],
+    ["scoped-models", "Enable/disable models for Ctrl+P cycling"],
+    ["export", "Export session (HTML default, or specify path: .html/.jsonl)"],
+    ["import", "Import a JSONL session, preserving its ID and working directory"],
+    ["share", "Share session via a Radius artifact or a GitHub gist"],
+    ["bug", "<description> \u2014 Report a bug to the Pi developers"],
+    ["copy", "Copy last agent message to clipboard"],
+    ["name", "Set session display name"],
+    ["session", "Show session info and stats"],
+    ["changelog", "Show changelog entries"],
+    ["hotkeys", "Show all keyboard shortcuts"],
+    ["fork", "Create a new fork from a previous user message"],
+    ["clone", "Duplicate the current session at the current position"],
+    ["trust", "Save project trust decision for future sessions"],
+    ["login", "<provider> \u2014 Configure provider authentication"],
+    ["logout", "Remove provider authentication"],
+    ["new", "Start a new session"],
+    ["compact", "Manually compact the session context"],
+    ["resume", "Resume another session"],
+    ["reload", "Reload keybindings, extensions, skills, prompts, themes, and context files"],
+    ["quit", "Quit pi"],
+  ],
+};
+
+/** `description:` (or `name:`) from a Markdown file's front matter, else its first text line. */
+function frontMatter(text: string): { name?: string; description?: string } {
+  const out: { name?: string; description?: string } = {};
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (m) {
+    const lines = m[1].split(/\r?\n/);
+    lines.forEach((line, i) => {
+      const kv = /^(name|description):\s*(.*)$/.exec(line);
+      if (!kv) return;
+      let value = kv[2].trim();
+      // A block scalar (`>`, `|`, `>-`…): the indented lines under it, joined.
+      if (/^[>|][-+]?$/.test(value)) {
+        const block: string[] = [];
+        for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j]); j++) block.push(lines[j].trim());
+        value = block.join(" ");
+      }
+      out[kv[1] as "name" | "description"] = value.replace(/^["']|["']$/g, "").trim();
+    });
+  }
+  if (!out.description) {
+    const body = m ? text.slice(m[0].length) : text;
+    out.description = body.split(/\r?\n/).map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean);
+  }
+  return out;
+}
+
+function readText(path: string): string {
+  try {
+    return readFileSync(path, "utf8").slice(0, 4000);
+  } catch {
+    return "";
+  }
+}
+
+/** Skills: `<dir>/<name>/SKILL.md`. */
+function skills(dir: string, prefix = ""): SlashCommand[] {
+  if (!existsSync(dir)) return [];
+  const out: SlashCommand[] = [];
+  for (const d of readdirSync(dir, { withFileTypes: true })) {
+    if (!d.isDirectory() && !d.isSymbolicLink()) continue;
+    const text = readText(join(dir, d.name, "SKILL.md"));
+    if (!text) continue;
+    const fm = frontMatter(text);
+    out.push({ name: prefix + (fm.name || d.name), description: fm.description ?? "", kind: "skill" });
+  }
+  return out;
+}
+
+/** Commands or prompts: `<dir>/<name>.md`. */
+function markdown(dir: string, prefix = ""): SlashCommand[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".md"))
+    .map((f) => ({ name: prefix + basename(f, ".md"), description: frontMatter(readText(join(dir, f))).description ?? "", kind: "custom" as const }));
+}
+
+/** What "/" offers in `provider` started in `cwd`: project entries first, then the user's, then
+ * the CLI's own; a name is listed once (the first wins, as the CLIs let a project override). */
+export function slashCommands(provider: ProviderId, cwd: string, home = homedir()): SlashCommand[] {
+  if (provider === "shell") return [];
+  const found: SlashCommand[] = [];
+  if (provider === "claude") {
+    found.push(...markdown(join(cwd, ".claude", "commands")), ...skills(join(cwd, ".claude", "skills")));
+    found.push(...markdown(join(home, ".claude", "commands")), ...skills(join(home, ".claude", "skills")));
+  } else if (provider === "codex") {
+    found.push(...markdown(join(home, ".codex", "prompts"), "prompts:"));
+  } else if (provider === "pi") {
+    found.push(...markdown(join(cwd, ".pi", "prompts")), ...skills(join(cwd, ".pi", "skills"), "skill:"), ...skills(join(cwd, ".agents", "skills"), "skill:"));
+    found.push(...markdown(join(home, ".pi", "agent", "prompts")), ...skills(join(home, ".pi", "agent", "skills"), "skill:"));
+    // Pi also loads the shared skills folder other agents use.
+    found.push(...skills(join(home, ".agents", "skills"), "skill:"));
+  }
+  const all = [...found, ...BUILTIN[provider].map(([name, description]) => ({ name, description, kind: "builtin" as const }))];
+  const seen = new Set<string>();
+  return all.filter((c) => !seen.has(c.name) && !!seen.add(c.name));
+}

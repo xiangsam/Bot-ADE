@@ -1,5 +1,17 @@
 import { expect, open, test } from "nsh/test";
 
+test("slash suggestions: prefix matches first, then substrings; none once an argument starts", async () => {
+  const { matchSlash } = await import("./src/features/Composer");
+  const cmds = ["compact", "clear", "config", "context", "copy", "add-dir", "skill:compact-notes"].map((name) => ({ name, description: "", kind: "builtin" as const }));
+  const names = (d: string) => matchSlash(d, cmds).map((c) => c.name);
+  expect(names("/co")).toEqual(["compact", "config", "context", "copy", "skill:compact-notes"]);
+  expect(names("/")).toEqual(["compact", "clear", "config", "context", "copy", "add-dir"]);
+  expect(names("/compact")).toEqual(["compact", "skill:compact-notes"]);
+  expect(names("/clear")).toEqual([]);
+  expect(names("/compact now")).toEqual([]);
+  expect(names("hello /co")).toEqual([]);
+});
+
 test("shows the empty state before any agent is selected", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("Your agents, one window");
