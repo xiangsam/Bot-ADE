@@ -551,15 +551,26 @@ export class AgentManager extends EventEmitter {
     const s = this.need(id);
     if (s.term.state === "live") return this.view(s);
     const def = PROVIDERS[s.provider];
+    const before = s.sessionId;
+    if (s.sessionId && !this.canResume(s.provider, s.term.cwd, s.sessionId)) {
+      // Nothing was ever said in it, so the CLI has no transcript to resume: start fresh.
+      s.sessionId = undefined;
+      s.clearChat();
+    }
     const argv = s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id);
     const labels: Record<string, string> = { ...(s.term.labels ?? {}) };
     if (s.sessionId) labels[L.session] = s.sessionId;
+    else delete labels[L.session];
     const old = s.term.address;
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: s.term.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     s.term = { ...t, labels, cwd: t.cwd ?? s.term.cwd, state: "live" };
     s.createdMs = Date.now();
     s.prompt = null;
     s.pid = undefined;
+    if (s.sessionId !== before) {
+      this.startTail(s);
+      if (this.openChats.has(id)) this.emit("chat.reset", { id, items: s.list() });
+    }
     s.lsofMisses = 0;
     s.sentAny = false;
     // The new terminal counts turns from zero.
@@ -568,6 +579,12 @@ export class AgentManager extends EventEmitter {
     hc.call("terminal.rm", { terminal: old }).catch(() => {});
     this.markDirty(id);
     return this.view(s);
+  }
+
+  /** Does the CLI have a transcript for this session to resume? */
+  private canResume(provider: ProviderId, cwd: string, sid: string): boolean {
+    const p = PROVIDERS[provider].transcriptPath(cwd, sid, 0, new Set());
+    return !!p && existsSync(p);
   }
 
   async send(id: string, text: string) {
@@ -745,9 +762,12 @@ export class AgentManager extends EventEmitter {
     const provider = a.provider as ProviderId;
     const def = PROVIDERS[provider];
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: a.id, [L.provider]: provider };
+    if (a.sessionId && !this.canResume(provider, a.cwd, a.sessionId)) a.sessionId = undefined;
     if (a.sessionId) labels[L.session] = a.sessionId;
     if (a.title) labels[L.title] = a.title;
-    const argv = a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(def.presetSession ? randomUUID() : undefined, a.id);
+    const fresh = def.presetSession ? randomUUID() : undefined;
+    if (!a.sessionId && fresh) labels[L.session] = fresh;
+    const argv = a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id);
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: a.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     this.state.state.archived = this.state.state.archived.filter((x) => x.id !== archivedId);
     this.state.state.seenTurn[a.id] = 0;

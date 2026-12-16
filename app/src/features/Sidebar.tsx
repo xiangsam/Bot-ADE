@@ -11,6 +11,7 @@ import {
   selectedAgentId,
   sections,
   setFilter,
+  setArchiveOpen,
   setNewAgentOpen,
   sidebarFilter,
   type SectionKey,
@@ -164,8 +165,11 @@ export function Sidebar() {
           <Section k="ended" />
         </If>
       </Scroll>
-      <View class="border-t border-sidebar-border">
-        <Connection />
+      <View class="flex-row items-center border-t border-sidebar-border pr-2">
+        <View class="flex-1">
+          <Connection />
+        </View>
+        <IconButton icon="archive" label="Archived Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true)} />
       </View>
     </View>
   );

@@ -32,9 +32,13 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const answered = signal(false);
   const chosen = signal<string | null>(null);
   let answeredKey = "";
+  // A new prompt (a different card, or the same one asked again after the card went away) is answerable.
+  let hadCard = !!props.card;
   effect(() => {
     const key = props.card ? JSON.stringify(props.card) : "";
-    if (key && key !== answeredKey) {
+    const fresh = !!key && (!hadCard || key !== answeredKey);
+    hadCard = !!key;
+    if (fresh) {
       answered.set(false);
       chosen.set(null);
     }
@@ -44,7 +48,14 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     answered.set(true);
     chosen.set(o.label);
     answeredKey = JSON.stringify(props.card);
-    pressKeys(props.agent.id, o.keys, o.label);
+    pressKeys(props.agent.id, o.keys, o.label).then((r) => {
+      // The keys never reached the CLI: let the user try again.
+      if (r === undefined) {
+        answered.set(false);
+        chosen.set(null);
+        answeredKey = "";
+      }
+    });
   };
   const inert = () => answered() || !!props.leaving;
   // 1–9 choose an option while the card shows and nothing else has the keys.

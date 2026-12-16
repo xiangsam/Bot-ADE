@@ -51,7 +51,8 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 - Icon buttons show a tooltip with their name and shortcut.
 - When a prompt card is showing, **1–9** answer it while focus is outside a text field.
 - Switching to the terminal never interrupts the CLI. Both views show the same herdr-core terminal.
-- Destructive actions (Archive) confirm through a system alert.
+- Destructive actions (Archive) confirm through a system alert. Archived sessions live in **Archived Sessions** (⇧⌘A, the palette, or the sidebar footer), where Resume brings the CLI back on the same conversation. A session with nothing in it starts fresh.
+- A prompt card takes one answer. Its options go inert and the chosen one stays tinted, while the footer says the answer was sent, until the CLI shows its next prompt.
 
 ## Accessibility
 

@@ -3,6 +3,7 @@ import { effect, mount, View } from "nsh";
 import { Menu, Window } from "nsh/desktop";
 import { confirmArchive, rename } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
+import { ArchiveDialog } from "./src/features/Archive";
 import { NewAgentDialog } from "./src/features/NewAgent";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { Sidebar } from "./src/features/Sidebar";
@@ -17,6 +18,7 @@ import {
   selected,
   selectedAgentId,
   setNewAgentOpen,
+  setArchiveOpen,
   setPaletteOpen,
   setViewMode,
   startStore,
@@ -39,6 +41,8 @@ function applicationMenu() {
         submenu: [
           { label: "New Agent…", shortcut: "mod+n", onSelect: () => setNewAgentOpen(true) },
           { label: "Command Palette…", shortcut: "mod+k", onSelect: () => setPaletteOpen(!isPaletteOpen()) },
+          { type: "separator" },
+          { label: "Archived Sessions…", shortcut: "mod+shift+a", onSelect: () => setArchiveOpen(true) },
         ],
       },
       {
@@ -93,6 +97,7 @@ function App() {
         <NewAgentDialog />
       </If>
       <CommandPalette />
+      <ArchiveDialog />
     </View>
   );
 }

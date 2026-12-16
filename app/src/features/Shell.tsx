@@ -9,6 +9,7 @@ import {
   isPaletteOpen,
   select,
   selected,
+  setArchiveOpen,
   setNewAgentOpen,
   setPaletteOpen,
   setViewMode,
@@ -60,6 +61,7 @@ export function CommandPalette() {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
       { id: "new", label: "New Agent…", group: "Actions", shortcut: "mod+n" },
+      { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: "mod+shift+a" },
     ];
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: "mod+j" });
@@ -73,6 +75,7 @@ export function CommandPalette() {
     setPaletteOpen(false);
     const a = selected();
     if (id === "new") setNewAgentOpen(true);
+    else if (id === "archived") setArchiveOpen(true);
     else if (id === "toggle" && a) setViewMode(a.id, viewModeOf(a.id) === "chat" ? "terminal" : "chat");
     else if (id === "interrupt" && a) interrupt(a.id);
     else if (id === "archive" && a) confirmArchive(a.id, a.title, a.state !== "ended");
@@ -108,7 +111,7 @@ export function CommandPalette() {
   );
 }
 
-const ACTION_ICONS: Record<string, IconName> = { new: "plus", toggle: "terminal", interrupt: "stop", archive: "archive" };
+const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "archive", toggle: "terminal", interrupt: "stop", archive: "archive" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
 function PaletteRow(props: { entry: CommandEntry }) {

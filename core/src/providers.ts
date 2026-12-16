@@ -22,7 +22,8 @@ function piArgs(adeId: string, args: string[]): string[] {
 /** Claude Code: a per-launch settings layer whose SessionStart hook records the session. */
 function claudeHookArgs(adeId: string): string[] {
   const file = sessionHookFile(adeId);
-  const command = `mkdir -p ${shq(join(adeHome(), "sessions"))} && cat > ${shq(file)}`;
+  // Written whole, then renamed, so a reader never sees half a file.
+  const command = `mkdir -p ${shq(join(adeHome(), "sessions"))} && cat > ${shq(file + ".tmp")} && mv -f ${shq(file + ".tmp")} ${shq(file)}`;
   return ["--settings", JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command, timeout: 5 }] }] } })];
 }
 

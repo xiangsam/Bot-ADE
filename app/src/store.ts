@@ -11,6 +11,16 @@ const viewModes = signal<Record<string, ViewMode>>({});
 const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string }>({ running: false, connected: false });
 const newAgentOpen = signal(false);
 const paletteOpen = signal(false);
+const archiveOpen = signal(false);
+export interface ArchivedAgent {
+  id: string;
+  provider: ProviderId;
+  cwd: string;
+  title?: string;
+  sessionId?: string;
+  archivedMs: number;
+}
+const archivedList = signal<ArchivedAgent[]>([]);
 const filter = signal("");
 const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error"; leaving?: boolean }>>([]);
 const recentProjects = signal<Array<{ path: string; name: string }>>([]);
@@ -39,6 +49,8 @@ export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentsBy
 export const coreStatus = () => coreState();
 export const isNewAgentOpen = () => newAgentOpen();
 export const isPaletteOpen = () => paletteOpen();
+export const isArchiveOpen = () => archiveOpen();
+export const archived = () => archivedList();
 export const sidebarFilter = () => filter();
 export const toastList = () => toasts();
 export const projects = () => recentProjects();
@@ -106,8 +118,35 @@ export function toggleViewMode() {
   setViewMode(id, viewModeOf(id) === "chat" ? "terminal" : "chat");
 }
 
+export async function refreshArchived() {
+  const list = await run("Couldn't read the archive", () => core.call<ArchivedAgent[]>("archive.list"));
+  if (list) archivedList.set(list);
+}
+
+export function setArchiveOpen(open: boolean) {
+  if (open) {
+    paletteOpen.set(false);
+    newAgentOpen.set(false);
+    refreshArchived();
+  }
+  archiveOpen.set(open);
+}
+
+/** Bring an archived session back: its CLI resumes the same conversation. */
+export async function restoreArchived(id: string) {
+  const a = await run("Couldn't restore", () => core.call<Agent>("archive.restore", { id }));
+  if (!a) return;
+  archivedList.update((l) => l.filter((x) => x.id !== id));
+  agentsById.update((m) => ({ ...m, [a.id]: a }));
+  setArchiveOpen(false);
+  select(a.id);
+}
+
 export function setNewAgentOpen(open: boolean) {
-  if (open) paletteOpen.set(false);
+  if (open) {
+    paletteOpen.set(false);
+    archiveOpen.set(false);
+  }
   newAgentOpen.set(open);
   if (open) refreshProjects();
 }
