@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { basename, join } from "node:path";
 import { codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import type { ChatItem, Usage } from "./chat.ts";
-import { HcClient, HcError, type HcTerminal } from "./hc.ts";
+import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { adeHome, StateStore } from "./state.ts";
@@ -24,6 +24,8 @@ export const L = {
 } as const;
 
 /** The launch options a terminal's labels carry. */
+/** A path as a CLI's composer reads it: quoted when it has spaces. */
+export const pathArg = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
 const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({ model: labels?.[L.model], mode: labels?.[L.mode] });
 
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
@@ -687,15 +689,44 @@ export class AgentManager extends EventEmitter {
     return !!p && existsSync(p);
   }
 
-  async send(id: string, text: string) {
+  /** Send a message. `images` are image files to attach: Codex gets each one pasted on its own,
+   * which its composer turns into a real attachment ("[Image #1]"); Claude Code and Pi get the
+   * paths after the text, as their own paste does, and open them with their image-reading tools. */
+  async send(id: string, text: string, images: string[] = []) {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
     const sentMs = Date.now();
-    const r = await hc.call("terminal.send", { terminal: s.term.address, text, force: false });
+    let r;
+    if (images.length && s.provider === "codex") {
+      r = await this.pasteAndSubmit(s, [...images.map(pathArg), text].filter((x) => x.trim()));
+    } else {
+      const full = [text, images.map(pathArg).join(" ")].filter((x) => x.trim()).join("\n");
+      r = await hc.call("terminal.send", { terminal: s.term.address, text: full, force: false });
+    }
     s.sentAny = true;
     s.lastSent = { text, ms: sentMs };
     return r;
+  }
+
+  /** Paste each piece as its own paste, then press Enter. herdr-core's send pastes only one
+   * piece, and would wait out the "draft" a separate paste leaves, so this goes through a
+   * short-lived stream at the terminal's own size (attaching never resizes it). */
+  private async pasteAndSubmit(s: Session, pieces: string[]) {
+    const hc = this.needHc();
+    const t = await hc.call("terminal.get", { terminal: s.term.address });
+    if (t.status?.state === "blocked") throw new Error("Answer the CLI's question first.");
+    const res = await hc.call("terminal.attach", { terminal: s.term.address, cols: t.cols, rows: t.rows, history: 0 });
+    hc.registerStream(res.channel, { onData: () => {}, onClose: () => {} });
+    try {
+      for (const p of pieces) {
+        hc.sendData(res.channel, `\x1b[200~${p}\x1b[201~`);
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    } finally {
+      hc.sendData(res.channel, "", Kind.CLOSE);
+    }
+    return hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
   }
 
   async keys(id: string, keys: string[], option?: string) {

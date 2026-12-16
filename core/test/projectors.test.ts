@@ -41,6 +41,11 @@ test("codex: items and turn state", () => {
   assert.equal(u.upserts[0].kind, "user");
   const env = p.push(j({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "e", content: [{ type: "text", text: "<environment_context>x" }] } } }));
   assert.equal(env.upserts.length, 0);
+  // An attached image: Codex's "[Image #1]" placeholder leaves the text; the bubble counts it.
+  const img = p.push(j({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "i", content: [{ type: "local_image", path: "/t/a.png" }, { type: "text", text: "[Image #1] What is this?" }] } } }));
+  assert.deepEqual([(img.upserts[0] as any).text, (img.upserts[0] as any).images], ["What is this?", 1]);
+  const only = p.push(j({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "o", content: [{ type: "local_image", path: "/t/b.png" }, { type: "text", text: "[Image #1]" }] } } }));
+  assert.deepEqual([(only.upserts[0] as any).text, (only.upserts[0] as any).images], ["", 1]);
   const call = p.push(j({ type: "response_item", payload: { type: "custom_tool_call", call_id: "c1", name: "exec", input: 'const r = await tools.exec_command({cmd:"cat README.md",yield_time_ms:1});' } }));
   assert.equal((call.upserts[0] as any).title, "cat README.md");
   const outp = p.push(j({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c1", output: [{ type: "input_text", text: "ok" }] } }));

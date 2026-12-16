@@ -121,3 +121,14 @@ test("context meter text: short token counts, share of the window, cost", async 
   expect(usageText({ context: 19655, window: 258400 })).toBe("Context: 19.7k of 258k tokens (8%)");
   expect(usageText({ context: 8796, cost: 0.0012 })).toBe("Context: 8.8k tokens · $0.0012 so far");
 });
+
+test("attachments: files follow the text as paths, images go apart for the CLI to attach", async () => {
+  const { withAttachments } = await import("./src/store");
+  const list = [
+    { key: 1, name: "a b.pdf", path: "/f/a b.pdf", image: false },
+    { key: 2, name: "shot.png", path: "/f/shot.png", image: true },
+    { key: 3, name: "up.png", image: true },
+  ];
+  expect(withAttachments("Look", list)).toEqual({ text: 'Look\n"/f/a b.pdf"', images: ["/f/shot.png"] });
+  expect(withAttachments("", [list[1]])).toEqual({ text: "", images: ["/f/shot.png"] });
+});

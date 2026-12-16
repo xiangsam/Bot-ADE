@@ -37,7 +37,7 @@ const handlers: Record<string, Handler> = {
   hello: () => ({ version: VERSION, connected: mgr.connected, hc: mgr.hc?.version, home: homedir(), logs: logDir }),
   "agents.list": () => mgr.list(),
   "agents.create": (p) => mgr.create(p),
-  "agents.send": (p) => mgr.send(p.id, p.text),
+  "agents.send": (p) => mgr.send(p.id, p.text, Array.isArray(p.images) ? p.images.filter((x: unknown) => typeof x === "string") : []),
   "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option),
   "agents.interrupt": (p) => mgr.interrupt(p.id),
   "agents.stop": (p) => mgr.stop(p.id),

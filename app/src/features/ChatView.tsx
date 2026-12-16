@@ -91,9 +91,11 @@ function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>; find?
   return (
     <View class={`${COLUMN} items-end py-2`}>
       <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
-        <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
-          <InlineCode text={props.item().text} find={props.find} />
-        </Text>
+        <If when={props.item().text}>
+          <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
+            <InlineCode text={props.item().text} find={props.find} />
+          </Text>
+        </If>
         <If when={props.item().images}>
           <Text class="text-[11px] text-bubble-foreground/75">{`${props.item().images} image${props.item().images === 1 ? "" : "s"} attached`}</Text>
         </If>

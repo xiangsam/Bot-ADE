@@ -290,11 +290,11 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const send = async () => {
     if (!canSend()) return;
     const typed = draft().trim();
-    const text = withAttachments(typed, files());
+    const { text, images } = withAttachments(typed, files());
     setDraft(props.agent.id, "");
     const sent = files();
     clearAttachments(props.agent.id);
-    const r = await sendMessage(props.agent.id, text);
+    const r = await sendMessage(props.agent.id, text, images);
     if (r === undefined) {
       setDraft(props.agent.id, typed);
       restoreAttachments(props.agent.id, sent);

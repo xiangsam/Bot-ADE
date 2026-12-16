@@ -267,15 +267,15 @@ function startQueuePruning() {
   setInterval(() => Object.keys(queued()).length && prune(), 2000);
 }
 
-export async function sendMessage(id: string, text: string) {
+export async function sendMessage(id: string, text: string, images: string[] = []) {
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
   const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
   // Shown at once while the CLI is busy (hc pastes only after a moment of quiet); a slash
   // command becomes a command row, not a user message, so it is never marked.
   const key = agentsById()[id]?.state === "working" && !text.startsWith("/") ? ++queueKey : 0;
-  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text, users: userCount(id) + (q[id]?.length ?? 0) }] }));
+  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text: text || `${images.length} image${images.length === 1 ? "" : "s"}`, users: userCount(id) + (q[id]?.length ?? 0) }] }));
   try {
-    const r = await run("Couldn't send", () => core.call("agents.send", { id, text }));
+    const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images }));
     if (r === undefined && key) queued.update((q) => ({ ...q, [id]: (q[id] ?? []).filter((m) => m.key !== key) }));
     return r;
   } finally {
@@ -494,8 +494,10 @@ function toBase64(bytes: Uint8Array): string {
   return out;
 }
 
-/** The message as the CLI receives it: the text, then each attached file's path. */
-export function withAttachments(text: string, list: Attachment[]): string {
-  const paths = list.filter((a) => a.path).map((a) => (/\s/.test(a.path!) ? `"${a.path}"` : a.path!));
-  return [text, paths.join(" ")].filter((x) => x.trim()).join("\n");
+/** The message as the CLI receives it: the text, then each attached file's path. Images go
+ * apart, so the core can attach them the way each CLI takes images (natively in Codex). */
+export function withAttachments(text: string, list: Attachment[]): { text: string; images: string[] } {
+  const ready = list.filter((a) => a.path);
+  const paths = ready.filter((a) => !a.image).map((a) => (/\s/.test(a.path!) ? `"${a.path}"` : a.path!));
+  return { text: [text, paths.join(" ")].filter((x) => x.trim()).join("\n"), images: ready.filter((a) => a.image).map((a) => a.path!) };
 }

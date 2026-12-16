@@ -201,9 +201,11 @@ export class CodexProjector {
             .filter((b: any) => b.type === "text")
             .map((b: any) => b.text)
             .join("\n")
+            // Codex writes "[Image #1]" where an attached image sits; the bubble counts them instead.
+            .replace(/\[Image #\d+\] ?/g, "")
             .trim();
           const images = (it.content ?? []).filter((b: any) => /image/i.test(b.type)).length;
-          if (text && !HIDDEN_USER.some((h) => text.startsWith(h))) {
+          if ((text || images) && !HIDDEN_USER.some((h) => text.startsWith(h))) {
             this.seenUser.add(text);
             upserts.push({ id: it.id ?? `u:${this.n}`, kind: "user", text, ts, images: images || undefined });
             if (!this.title) this.title = clip(text.split("\n")[0], 60);
