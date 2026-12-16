@@ -26,6 +26,8 @@ import { tint } from "../ui/theme";
 
 /** Text height the prompt card's command block shows before it scrolls (124 pt minus padding). */
 const COMMAND_VISIBLE_HEIGHT = 112;
+/** One row of command text (12 pt mono, 16 pt leading): screen rows, so wrapped lines count. */
+const COMMAND_ROW_HEIGHT = 16;
 
 /** Splits `a \`code\` b` into plain and code runs (an unpaired backtick stays plain). */
 export function codeSpans(s: string): Array<{ text: string; code: boolean }> {
@@ -43,7 +45,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const chosen = signal<string | null>(null);
   // Long commands: which command blocks overflow, and which have been scrolled to their end.
   const readToEnd = signal<Record<number, boolean>>({});
-  const overflows = signal<Record<number, boolean>>({});
+  /** Rows of each command block that overflows (0: it fits). */
+  const overflows = signal<Record<number, number>>({});
   let answeredKey = "";
   // A new prompt (a different card, or the same one asked again after the card went away) is answerable.
   let hadCard = !!props.card;
@@ -111,7 +114,6 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           visible line is cut through so it reads as partial, and a caption says how long it is. */}
       <Each of={commandLines()} key="index">
         {(line, index) => {
-          const total = () => line().split("\n").length;
           return (
             <View class="gap-1">
               <Scroll
@@ -127,15 +129,16 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                   class="select-text font-mono text-[12px] leading-[16px] text-foreground"
                   onLayout={(e) => {
                     // Measured, so long lines that wrap count too.
-                    const over = e.bounds.size.height > COMMAND_VISIBLE_HEIGHT + 1;
-                    if (!!overflows()[index()] !== over) overflows.set({ ...overflows(), [index()]: over });
+                    const h = e.bounds.size.height;
+                    const rows = h > COMMAND_VISIBLE_HEIGHT + 1 ? Math.round(h / COMMAND_ROW_HEIGHT) : 0;
+                    if ((overflows()[index()] ?? 0) !== rows) overflows.set({ ...overflows(), [index()]: rows });
                   }}
                 >
                   {line()}
                 </Text>
               </Scroll>
               <If when={overflows()[index()] && !readToEnd()[index()]}>
-                <Text class="ml-[23px] text-[11px] text-muted-foreground">{`${total()} lines · scroll to see all`}</Text>
+                <Text class="ml-[23px] text-[11px] text-muted-foreground">{`${overflows()[index()]} lines · scroll to see all`}</Text>
               </If>
             </View>
           );
