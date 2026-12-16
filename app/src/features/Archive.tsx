@@ -80,7 +80,7 @@ export function ArchiveDialog() {
           </Each>
         </Scroll>
       </If>
-      <View class="flex-row justify-end pt-1">
+      <View class="flex-row justify-end">
         <Button label="Done" variant="prominent" onPress={() => setArchiveOpen(false)} />
       </View>
     </Dialog>
