@@ -83,10 +83,11 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
     ],
   },
   codex: {
-    label: "Sandbox",
+    label: "Access",
     options: [
       { id: "read-only", label: "Read only", args: ["--sandbox", "read-only"] },
-      { id: "untrusted", label: "Ask first", args: ["--ask-for-approval", "untrusted"] },
+      // Codex 0.174 takes only on-request and never here; on-request asks before leaving the sandbox.
+      { id: "on-request", label: "Ask when needed", args: ["--ask-for-approval", "on-request"] },
     ],
   },
   pi: {
@@ -95,8 +96,9 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
   },
 };
 
-/** A model name as the CLIs take it: letters, digits and . _ : / - (no spaces or flags). */
-export const validModel = (m: string | undefined) => !!m && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$/.test(m);
+/** A model name as the CLIs take it: letters, digits and . _ : / @ -, with Claude's optional
+ * `[1m]` context suffix (no spaces, no flags). */
+export const validModel = (m: string | undefined) => !!m && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}(\[1m\])?$/.test(m);
 
 /** The flags for `o` on `provider`'s command line; unknown or invalid values are left out. */
 export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): string[] {

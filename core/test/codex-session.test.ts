@@ -60,5 +60,9 @@ test("launch options become each CLI's flags; bad models and unknown modes are d
   assert.deepEqual(launchArgs("pi", { model: "anthropic/claude-sonnet-5-5:high", mode: "low" }), ["--model", "anthropic/claude-sonnet-5-5:high", "--thinking", "low"]);
   assert.deepEqual(launchArgs("claude", { model: "--dangerously-skip-permissions", mode: "bypassPermissions" }), []);
   assert.deepEqual(launchArgs("codex", { model: "a b" }), []);
+  assert.deepEqual(launchArgs("codex", { mode: "on-request" }), ["--ask-for-approval", "on-request"]);
+  assert.deepEqual(launchArgs("codex", { mode: "untrusted" }), []);
+  assert.deepEqual(launchArgs("claude", { model: "opus[1m]" }), ["--model", "opus[1m]"]);
+  assert.deepEqual(launchArgs("claude", { model: "opus[2m]" }), []);
   assert.deepEqual(launchArgs("shell", { model: "x" }), []);
 });

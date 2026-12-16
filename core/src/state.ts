@@ -21,6 +21,9 @@ export interface AdeState {
   projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;
   archived: ArchivedAgent[];
   prefs: Record<string, unknown>;
+  /** First messages waiting for their CLI to be ready, by agent: kept so a core restart in the
+   * meantime still sends them. */
+  pending?: Record<string, string>;
 }
 
 export function adeHome(): string {

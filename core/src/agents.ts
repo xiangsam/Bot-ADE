@@ -218,6 +218,8 @@ export class AgentManager extends EventEmitter {
       return s;
     }
     s = new Session(id, provider, t);
+    const waiting = this.state.state.pending?.[id];
+    if (waiting && t.state === "live") s.pendingPrompt = waiting;
     this.sessions.set(id, s);
     this.startTail(s);
     this.markDirty(id);
@@ -502,6 +504,16 @@ export class AgentManager extends EventEmitter {
     } catch {}
   }
 
+  /** The first message, waiting for the CLI: in memory and in the state file (see `adopt`). */
+  private setPending(s: Session, text: string | undefined) {
+    s.pendingPrompt = text;
+    const pending = { ...(this.state.state.pending ?? {}) };
+    if (text) pending[s.id] = text;
+    else delete pending[s.id];
+    this.state.state.pending = pending;
+    this.state.save();
+  }
+
   private async flushPending(s: Session) {
     const text = s.pendingPrompt;
     if (!text || !this.hc) return;
@@ -510,6 +522,7 @@ export class AgentManager extends EventEmitter {
       await this.hc.call("terminal.send", { terminal: s.term.address, text });
       s.sentAny = true;
       s.lastSent = { text, ms: Date.now() };
+      this.setPending(s, undefined);
     } catch (e: any) {
       this.emit("log", `initial prompt failed: ${e.message}`);
       s.pendingPrompt = text;
@@ -624,7 +637,7 @@ export class AgentManager extends EventEmitter {
     });
     const full: HcTerminal = { ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? p.cwd };
     const s = this.adopt(full)!;
-    if (p.prompt?.trim()) s.pendingPrompt = p.prompt.trim();
+    if (p.prompt?.trim()) this.setPending(s, p.prompt.trim());
     this.state.touchProject(p.cwd);
     this.markDirty(id);
     return this.view(s);
@@ -734,8 +747,11 @@ export class AgentManager extends EventEmitter {
       archivedMs: Date.now(),
       createdMs: s.createdMs,
     });
+    // The archive keeps 200 agents; those past it go for good, with their attachments.
+    for (const gone of this.state.state.archived.slice(200)) rmSync(join(adeHome(), "files", gone.id), { recursive: true, force: true });
     this.state.state.archived = this.state.state.archived.slice(0, 200);
     delete this.state.state.seenTurn[id];
+    if (this.state.state.pending) delete this.state.state.pending[id];
     this.state.save();
     rmSync(sessionHookFile(id), { force: true });
     rmSync(codexNotifyDir(id), { recursive: true, force: true });
