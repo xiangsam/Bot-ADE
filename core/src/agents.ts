@@ -6,7 +6,6 @@ import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { codexIdFromPath, codexOpenRollout } from "./codex.ts";
-import { otherPiInFolder, piNewerSession } from "./pi.ts";
 import type { ChatItem } from "./chat.ts";
 import { HcClient, HcError, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
@@ -71,6 +70,8 @@ class Session {
   flushing = false;
   /** Codex: lsof checks that found no open rollout (the time-window search waits for two). */
   lsofMisses = 0;
+  /** Something was sent to the CLI (from the chat or the first message): a Codex rollout must exist. */
+  sentAny = false;
 
   constructor(id: string, provider: ProviderId, term: HcTerminal) {
     this.id = id;
@@ -387,23 +388,14 @@ export class AgentManager extends EventEmitter {
       s.pid = t?.foreground?.pid ?? t?.pid;
       if (!alive()) return;
     }
-    if (s.provider === "pi") {
-      const cur = s.tail?.currentPath;
-      if (!cur || !existsSync(cur)) return;
-      // A new file is only this agent's when no other Pi (in ADE or not) works in this folder,
-      // and it was created after this agent started.
-      const peers = [...this.sessions.values()].filter((x) => x.provider === "pi" && x.term.state === "live" && x.term.cwd === s.term.cwd);
-      if (peers.length !== 1) return;
-      const next = piNewerSession(cur, claimed, s.createdMs);
-      if (!next) return;
-      if (await otherPiInFolder(s.term.cwd, s.pid)) return;
-      if (alive()) this.switchSession(s, next.id);
-    } else if (s.provider === "codex") {
+    if (s.provider === "codex") {
       if (!s.pid) return;
       const path = await codexOpenRollout(s.pid);
       if (!alive()) return;
       const sid = path && codexIdFromPath(path);
-      if (!path) s.lsofMisses++;
+      // Count a miss only when a rollout should exist by now, or when lsof cannot run at all.
+      if (path === null) s.lsofMisses = 2;
+      else if (!path && s.sentAny) s.lsofMisses++;
       if (sid && sid !== s.sessionId && !claimed.has(sid)) {
         if (!s.sessionId) {
           this.setSessionId(s, sid);
@@ -441,6 +433,7 @@ export class AgentManager extends EventEmitter {
     s.pendingPrompt = undefined;
     try {
       await this.hc.call("terminal.send", { terminal: s.term.address, text });
+      s.sentAny = true;
     } catch (e: any) {
       this.emit("log", `initial prompt failed: ${e.message}`);
       s.pendingPrompt = text;
@@ -568,6 +561,7 @@ export class AgentManager extends EventEmitter {
     s.prompt = null;
     s.pid = undefined;
     s.lsofMisses = 0;
+    s.sentAny = false;
     // The new terminal counts turns from zero.
     this.state.state.seenTurn[id] = 0;
     this.state.save();
@@ -581,6 +575,7 @@ export class AgentManager extends EventEmitter {
     const s = this.need(id);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
     const r = await hc.call("terminal.send", { terminal: s.term.address, text, force: false });
+    s.sentAny = true;
     return r;
   }
 

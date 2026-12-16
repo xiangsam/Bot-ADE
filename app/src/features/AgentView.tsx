@@ -99,7 +99,7 @@ function ChatBody(props: { id: string }) {
       <ChatView agentId={props.id} />
       <View class={`${COLUMN} gap-2.5 pb-4 pt-1`}>
         <Presence when={a()?.state === "blocked"}>
-          <PromptCard agent={a()!} card={a()?.prompt} />
+          <PromptCard agent={a()!} card={a()?.prompt} leaving={a()?.state !== "blocked"} />
         </Presence>
         {a()?.state === "ended" ? <EndedBar agent={a()!} /> : <Composer agent={a()!} dimmed={a()?.state === "blocked"} />}
       </View>

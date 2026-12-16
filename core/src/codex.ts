@@ -73,10 +73,14 @@ export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<
   return undefined;
 }
 
-/** The rollout a running Codex process has open, by its pid (lsof), if any. */
-export function codexOpenRollout(pid: number): Promise<string | undefined> {
+/** The rollout a running Codex process has open, by its pid (lsof): its path, undefined when none
+ * is open, or null when lsof itself could not run. */
+export function codexOpenRollout(pid: number): Promise<string | undefined | null> {
   return new Promise((resolve) => {
-    execFile("/usr/sbin/lsof", ["-p", String(pid), "-Fn"], { timeout: 3000 }, (_err, out) => {
+    execFile("/usr/sbin/lsof", ["-p", String(pid), "-Fn"], { timeout: 3000 }, (err, out) => {
+      // lsof exits 1 when it lists nothing for a live pid; a missing binary or a timeout is a failure.
+      if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return resolve(null);
+      if (err && (err as any).killed) return resolve(null);
       const hit = String(out ?? "")
         .split("\n")
         .filter((l) => l.startsWith("n") && /\/sessions\/.*rollout-.*\.jsonl$/.test(l))

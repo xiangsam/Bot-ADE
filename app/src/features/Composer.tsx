@@ -1,5 +1,5 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
-import { createMotion, effect, keymap, Text, View, type InputRef } from "nsh";
+import { createMotion, effect, keymap, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import type { Agent, PromptCard as Card } from "../lib/core";
 import {
@@ -24,19 +24,29 @@ import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 
-export function PromptCard(props: { agent: Agent; card: Card | null | undefined }) {
-  // Presence animates the card in and out; while it fades out the last card stays on it.
+export function PromptCard(props: { agent: Agent; card: Card | null | undefined; leaving?: boolean }) {
+  // While Presence fades the card out it keeps showing the last card, inert.
   let lastCard: Card | null | undefined;
-  const card = () => (props.card ? (lastCard = props.card) : lastCard);
+  const card = () => (props.card ? (lastCard = props.card) : props.leaving ? lastCard : null);
+  // One answer per card: options go inert once pressed, until the CLI shows a new prompt.
+  const answered = signal(false);
+  let answeredKey = "";
+  effect(() => {
+    const key = props.card ? JSON.stringify(props.card) : "";
+    if (key && key !== answeredKey) answered.set(false);
+  });
+  const answer = (o: Card["options"][number]) => {
+    if (answered() || props.leaving) return;
+    answered.set(true);
+    answeredKey = JSON.stringify(props.card);
+    pressKeys(props.agent.id, o.keys, o.label);
+  };
+  const inert = () => answered() || !!props.leaving;
   // 1–9 choose an option while the card shows and nothing else has the keys.
   effect(() => {
-    const card = props.card;
-    if (!card) return;
-    const unbind = keymap.bind(
-      Object.fromEntries(card.options.slice(0, 9).map((o, i) => [String(i + 1), () => pressKeys(props.agent.id, o.keys, o.label)])),
-      { when: "notEditing" },
-    );
-    return unbind;
+    const c = props.card;
+    if (!c || inert()) return;
+    return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => answer(o)])), { when: "notEditing" });
   });
   return (
     <View
@@ -53,19 +63,27 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
       <If
         when={card() && card()!.options.length > 0}
         else={
+          answered() ? (
+            <View class="flex-row items-center gap-2">
+              <Spinner size={12} />
+              <Text class="flex-1 text-[12px] text-muted-foreground">{`Answer sent. Waiting for ${props.agent.providerLabel}…`}</Text>
+            </View>
+          ) : (
           <View class="flex-row items-center gap-2">
             <Text class="flex-1 text-[12px] text-muted-foreground">This prompt is easiest to answer in the terminal.</Text>
             <Button label="Open Terminal" icon="terminal" size="small" onPress={() => setViewMode(props.agent.id, "terminal")} />
           </View>
+          )
         }
       >
         <View class="gap-1">
           <Each of={card()?.options ?? []} key={(o) => o.label}>
             {(option, index) => (
               <BaseButton
-                onPress={() => pressKeys(props.agent.id, option().keys, option().label)}
+                onPress={() => answer(option())}
+                disabled={inert()}
                 accessibilityLabel={option().label}
-                class={`flex-row items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] border ${option().selected ? "border-primary/40 bg-info-tint" : "border-transparent hover:bg-hover"} active:bg-pressed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring`}
+                class={`flex-row items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] border ${option().selected ? "border-primary/40 bg-info-tint" : "border-transparent hover:bg-hover"} active:bg-pressed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50`}
               >
                 <Kbd>{String(index() + 1)}</Kbd>
                 <View class="flex-1">
@@ -143,7 +161,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         <View class="flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5">
           <Each of={files()} key={(f) => f.key}>
             {(f) => (
-              <View class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-well pl-2 pr-1">
+              <View class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-selection pl-2 pr-1">
                 {f().path ? <Icon name={f().image ? "image" : "doc"} size={13} tint={tint("muted-foreground")} /> : <Spinner size={11} />}
                 <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
                   {f().name}

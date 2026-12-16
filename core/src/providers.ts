@@ -13,6 +13,12 @@ export function sessionHookFile(adeId: string): string {
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** Pi: ADE's extension reports the session to the same hook file (ext/ade-pi-session.ts). */
+const PI_EXTENSION = decodeURIComponent(new URL("../ext/ade-pi-session.ts", import.meta.url).pathname);
+function piArgs(adeId: string, args: string[]): string[] {
+  return ["env", `ADE_SESSION_HOOK=${sessionHookFile(adeId)}`, "pi", "-e", PI_EXTENSION, ...args];
+}
+
 /** Claude Code: a per-launch settings layer whose SessionStart hook records the session. */
 function claudeHookArgs(adeId: string): string[] {
   const file = sessionHookFile(adeId);
@@ -71,8 +77,9 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     label: "Pi",
     reportsStatus: true,
     presetSession: true,
-    startArgv: (sid) => ["pi", "--session-id", sid!],
-    resumeArgv: (sid) => ["pi", "--session", sid],
+    sessionHook: true,
+    startArgv: (sid, adeId) => piArgs(adeId, ["--session-id", sid!]),
+    resumeArgv: (sid, adeId) => piArgs(adeId, ["--session", sid]),
     transcriptPath: (cwd, sid) => (sid ? piSessionPath(cwd, sid) : undefined),
     projector: () => new PiProjector(),
   },

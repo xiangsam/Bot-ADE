@@ -119,8 +119,14 @@ function PaletteRow(props: { entry: CommandEntry }) {
       {agentId ? (
         <ProviderMark provider={a()?.provider ?? "shell"} size={16} />
       ) : (
-        <View class="w-[16px] items-center">
-          <Icon name={ACTION_ICONS[props.entry.id] ?? "command"} size={14} tint={tint("muted-foreground")} />
+        <View class="h-[16px] w-[16px] items-center justify-center">
+          {/* Canvas icons take one tint: a white copy shows on the highlighted row. */}
+          <View class="absolute group-focus:opacity-0">
+            <Icon name={ACTION_ICONS[props.entry.id] ?? "command"} size={14} tint={tint("muted-foreground")} />
+          </View>
+          <View class="absolute opacity-0 group-focus:opacity-100">
+            <Icon name={ACTION_ICONS[props.entry.id] ?? "command"} size={14} tint={tint("primary-foreground")} />
+          </View>
         </View>
       )}
       <Text class="shrink text-[13px] text-foreground group-focus:text-primary-foreground" style={{ numberOfLines: 1 }}>
