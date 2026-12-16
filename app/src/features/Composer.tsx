@@ -2,9 +2,24 @@
 import { createMotion, effect, keymap, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import type { Agent, PromptCard as Card } from "../lib/core";
-import { draftOf, interrupt, pressKeys, resumeAgent, sendMessage, setDraft, setViewMode } from "../store";
+import {
+  attachData,
+  attachmentsOf,
+  attachPaths,
+  clearAttachments,
+  draftOf,
+  interrupt,
+  pressKeys,
+  removeAttachment,
+  resumeAgent,
+  sendMessage,
+  setDraft,
+  setViewMode,
+  withAttachments,
+} from "../store";
 import { Button, Kbd } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 
@@ -16,7 +31,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
     const card = props.card;
     if (!card) return;
     const unbind = keymap.bind(
-      Object.fromEntries(card.options.slice(0, 9).map((o, i) => [String(i + 1), () => pressKeys(props.agent.id, o.keys)])),
+      Object.fromEntries(card.options.slice(0, 9).map((o, i) => [String(i + 1), () => pressKeys(props.agent.id, o.keys, o.label)])),
       { when: "notEditing" },
     );
     return unbind;
@@ -47,7 +62,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
           <Each of={props.card?.options ?? []} key={(o) => o.label}>
             {(option, index) => (
               <BaseButton
-                onPress={() => pressKeys(props.agent.id, option().keys)}
+                onPress={() => pressKeys(props.agent.id, option().keys, option().label)}
                 accessibilityLabel={option().label}
                 class={`flex-row items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] border ${option().selected ? "border-primary/40 bg-info-tint" : "border-transparent hover:bg-hover"} active:bg-pressed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring`}
               >
@@ -69,6 +84,13 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
         <View class="flex-row items-center gap-2 pt-0.5">
           <Text class="flex-1 text-[11px] text-muted-foreground">{`Press 1–${Math.min(9, props.card?.options.length ?? 1)} to choose`}</Text>
           <BaseButton
+            onPress={() => pressKeys(props.agent.id, ["esc"])}
+            accessibilityLabel="Cancel the prompt (Escape)"
+            class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Text class="text-[11px] text-muted-foreground">Cancel</Text>
+          </BaseButton>
+          <BaseButton
             onPress={() => setViewMode(props.agent.id, "terminal")}
             accessibilityLabel="Answer in terminal"
             class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
@@ -86,13 +108,21 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   let input: InputRef | undefined;
   const draft = () => draftOf(props.agent.id);
   const busy = () => props.agent.state === "working" || props.agent.state === "starting";
-  const canSend = () => draft().trim().length > 0;
+  const files = () => attachmentsOf(props.agent.id);
+  const uploading = () => files().some((f) => !f.path);
+  const canSend = () => (draft().trim().length > 0 || files().length > 0) && !uploading();
   const send = async () => {
-    const text = draft().trim();
-    if (!text) return;
+    if (!canSend()) return;
+    const typed = draft().trim();
+    const text = withAttachments(typed, files());
     setDraft(props.agent.id, "");
+    const sent = files();
+    clearAttachments(props.agent.id);
     const r = await sendMessage(props.agent.id, text);
-    if (r === undefined) setDraft(props.agent.id, text);
+    if (r === undefined) {
+      setDraft(props.agent.id, typed);
+      for (const f of sent) if (f.path) attachPaths(props.agent.id, [`file://${f.path}`]);
+    }
   };
   // The send / stop glyph swaps by shrinking out and growing in.
   const glyph = createMotion();
@@ -107,12 +137,38 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   keymap.bind("mod+l", () => input?.focus());
   return (
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
-      <View class="flex-row items-end gap-2 rounded-[20px] border border-border bg-card py-1.5 pl-4 pr-1.5 shadow-sm">
+      <View class="rounded-[20px] border border-border bg-card shadow-sm">
+      <If when={files().length > 0}>
+        <View class="flex-row flex-wrap gap-1.5 px-3 pt-2.5">
+          <Each of={files()} key={(f) => f.key}>
+            {(f) => (
+              <View class="h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border bg-well pl-2 pr-1">
+                {f().path ? <Icon name={f().image ? "image" : "doc"} size={13} tint={tint("muted-foreground")} /> : <Spinner size={11} />}
+                <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+                  {f().name}
+                </Text>
+                <BaseButton
+                  onPress={() => removeAttachment(props.agent.id, f().key)}
+                  accessibilityLabel={`Remove ${f().name}`}
+                  class="h-[18px] w-[18px] items-center justify-center rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Icon name="close" size={10} tint={tint("muted-foreground")} />
+                </BaseButton>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+      <View class="flex-row items-end gap-2 py-1.5 pl-4 pr-1.5">
         <Input
           ref={(r) => (input = r)}
           value={draft()}
           onChange={({ value }) => setDraft(props.agent.id, value)}
           onSubmit={send}
+          onPaste={(e) => {
+            for (const f of e.files) attachData(props.agent.id, f);
+            attachPaths(props.agent.id, e.uris);
+          }}
           multiline
           submitBehavior="submit"
           autoFocus
@@ -135,6 +191,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             />
           </View>
         </BaseButton>
+      </View>
       </View>
       <If when={busy()}>
         <View class="flex-row items-center justify-center pt-1.5">

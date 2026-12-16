@@ -1,4 +1,5 @@
 // Codex rollout (~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl) → chat items.
+import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -72,6 +73,19 @@ export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<
   return undefined;
 }
 
+/** The rollout a running Codex process has open, by its pid (lsof), if any. */
+export function codexOpenRollout(pid: number): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile("/usr/sbin/lsof", ["-p", String(pid), "-Fn"], { timeout: 3000 }, (_err, out) => {
+      const hit = String(out ?? "")
+        .split("\n")
+        .filter((l) => l.startsWith("n") && /\/sessions\/.*rollout-.*\.jsonl$/.test(l))
+        .map((l) => l.slice(1));
+      resolve(hit.at(-1));
+    });
+  });
+}
+
 export function codexRolloutPath(id: string): string | undefined {
   const root = codexSessionsDir();
   if (!existsSync(root)) return undefined;
@@ -103,6 +117,9 @@ export type CodexTurnState = "working" | "done" | "idle" | "error";
 export class CodexProjector {
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
   private seenUser = new Set<string>();
+  // `exec` tool rows by the command they ran, and CommandExecution ids merged into them.
+  private execByCmd = new Map<string, string>();
+  private commandRow = new Map<string, string>();
   title?: string;
   turnState?: CodexTurnState;
   sessionId?: string;
@@ -158,8 +175,15 @@ export class CodexProjector {
           const cmd = Array.isArray(it.command) ? it.command[it.command.length - 1] : String(it.command ?? "");
           const done = it.status !== "in_progress";
           const failed = typeof it.exit_code === "number" && it.exit_code !== 0;
+          // The same command already shows as the `exec` tool call that ran it: update that row.
+          const execId = this.execByCmd.get(cmd.trim());
+          if (execId) {
+            this.execByCmd.delete(cmd.trim());
+            this.commandRow.set(it.id ?? "", execId);
+            this.tools.delete(execId);
+          }
           upserts.push({
-            id: it.id ?? `c:${this.n}`,
+            id: (it.id && this.commandRow.get(it.id)) ?? execId ?? it.id ?? `c:${this.n}`,
             kind: "tool",
             name: "shell",
             title: clip(cmd.split("\n")[0], 80),
@@ -222,6 +246,7 @@ export class CodexProjector {
           ts,
         };
         this.tools.set(item.id, item);
+        if (p.name === "exec" && detail) this.execByCmd.set(detail.trim(), item.id);
         upserts.push({ ...item });
       } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
         const t = this.tools.get(p.call_id);

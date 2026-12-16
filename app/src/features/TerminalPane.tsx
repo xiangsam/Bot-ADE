@@ -1,8 +1,8 @@
 // The live CLI itself: an attach stream from herdr-core into the Terminal view.
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
-import { agentById } from "../store";
+import { agentById, coreStatus } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -11,6 +11,7 @@ export function TerminalPane(props: { agentId: string }) {
   let term: TerminalRef | undefined;
   let stream: string | null = null;
   let attaching = false;
+  let disposed = false;
   let size = { cols: 0, rows: 0 };
   const queued: string[] = [];
   const status = signal<"attaching" | "live" | "closed" | "error">("attaching");
@@ -32,13 +33,21 @@ export function TerminalPane(props: { agentId: string }) {
   });
 
   const attach = async () => {
-    if (attaching || stream || !size.cols) return;
+    if (attaching || stream || !size.cols || disposed) return;
     attaching = true;
     status.set("attaching");
+    const asked = { ...size };
     try {
       const r = await core.call<{ stream: string }>("term.attach", { id: props.agentId, cols: size.cols, rows: size.rows });
+      // The pane closed while the attach was on its way: let the stream go at once.
+      if (disposed) {
+        core.notify("term.detach", { stream: r.stream });
+        return;
+      }
       stream = r.stream;
       status.set("live");
+      // A resize that happened during the attach.
+      if (size.cols !== asked.cols || size.rows !== asked.rows) core.notify("term.resize", { stream, cols: size.cols, rows: size.rows });
       term?.focus();
     } catch (e) {
       error.set((e as Error).message);
@@ -48,7 +57,29 @@ export function TerminalPane(props: { agentId: string }) {
     }
   };
 
+  // Reattach by itself when the agent moves to a new terminal (Resume) or the core comes back.
+  let lastTerminal = agent()?.terminal;
+  effect(() => {
+    const t = agent()?.terminal;
+    const up = coreStatus().running && coreStatus().connected;
+    if (!up) {
+      if (stream) {
+        stream = null;
+        status.set("closed");
+      }
+      return;
+    }
+    if (t !== lastTerminal) {
+      lastTerminal = t;
+      if (stream) core.notify("term.detach", { stream });
+      stream = null;
+      term?.reset?.();
+    }
+    if (!stream && agent()?.state !== "ended" && status() !== "error") setTimeout(attach, 0);
+  });
+
   cleanup(() => {
+    disposed = true;
     clearTimeout(slowTimer);
     offData();
     offClosed();

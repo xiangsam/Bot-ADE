@@ -3,13 +3,14 @@
 // the terminal view attaches to the same terminal.
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
-import { codexIdFromPath } from "./codex.ts";
+import { codexIdFromPath, codexOpenRollout } from "./codex.ts";
+import { piNewerSession } from "./pi.ts";
 import type { ChatItem } from "./chat.ts";
 import { HcClient, HcError, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, isProvider, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, isProvider, sessionHookFile, type Projector, type ProviderId } from "./providers.ts";
 import { StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 
@@ -62,6 +63,12 @@ class Session {
   lastText?: string;
   promptTimer?: NodeJS.Timeout;
   createdMs: number;
+  /** mtime of the SessionStart hook file last read. */
+  hookMtime = 0;
+  /** When the transcript was last checked for a switch (/clear, /new, ...). */
+  switchCheckMs = 0;
+  pid?: number;
+  flushing = false;
 
   constructor(id: string, provider: ProviderId, term: HcTerminal) {
     this.id = id;
@@ -79,6 +86,13 @@ class Session {
     this.items.set(it.id, it);
     if (it.kind === "assistant") this.lastText = it.text;
     return true;
+  }
+
+  clearChat() {
+    this.items.clear();
+    this.order = [];
+    this.title = undefined;
+    this.lastText = undefined;
   }
 
   list(): ChatItem[] {
@@ -105,8 +119,14 @@ export class AgentManager extends EventEmitter {
   connected = false;
 
   async start() {
-    await this.connect();
+    // Housekeeping runs whether or not the first connection succeeds.
     setInterval(() => this.housekeeping(), 1500).unref();
+    try {
+      await this.connect();
+    } catch (e) {
+      this.emit("connection", { connected: false, error: String((e as Error)?.message ?? e) });
+      this.scheduleReconnect();
+    }
   }
 
   private async connect() {
@@ -118,6 +138,13 @@ export class AgentManager extends EventEmitter {
       for (const s of this.streams.values()) this.emit("term.closed", { stream: s.stream, reason: "disconnected" });
       this.streams.clear();
       this.scheduleReconnect();
+    });
+    hc.on("subscription-closed", () => {
+      if (this.hc !== hc) return;
+      this.emit("log", "event subscription closed; resubscribing");
+      hc.subscribe({ labels: { [L.kind]: "agent" } }, (msg) => this.onEvent(msg))
+        .then(() => this.resync())
+        .catch(() => hc.close());
     });
     await hc.connect();
     this.hc = hc;
@@ -131,6 +158,15 @@ export class AgentManager extends EventEmitter {
       let full = t;
       if (!t.labels) full = await hc.call("terminal.get", { terminal: t.address }).catch(() => t);
       this.adopt(full);
+    }
+    // Agents whose terminals vanished while we were away.
+    for (const s of [...this.sessions.values()]) {
+      if (!seen.has(s.term.address)) {
+        s.tail?.stop();
+        this.sessions.delete(s.id);
+        this.openChats.delete(s.id);
+        this.emit("agent.removed", { id: s.id });
+      }
     }
     this.connected = true;
     this.emit("connection", { connected: true, version: hc.version });
@@ -278,8 +314,9 @@ export class AgentManager extends EventEmitter {
     }
   }
 
-  /** Periodic work: prompt detection for CLIs without status, stale checks. */
+  /** Periodic work: prompt detection for CLIs without status, session switches, initial prompts. */
   private housekeeping() {
+    if (!this.connected) return;
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") continue;
       const def = PROVIDERS[s.provider];
@@ -289,10 +326,88 @@ export class AgentManager extends EventEmitter {
       } else if (s.term.status?.state === "blocked") {
         this.refreshPrompt(s);
       }
-      if (s.pendingPrompt && (this.viewState(s) === "idle" || (!def.reportsStatus && Date.now() - s.createdMs > 4000 && !s.prompt))) {
-        this.flushPending(s);
+      this.checkSessionSwitch(s);
+      if (s.pendingPrompt) this.maybeFlush(s);
+    }
+  }
+
+  /** Send the first message once the CLI is ready for input. */
+  private async maybeFlush(s: Session) {
+    if (s.flushing) return;
+    if (PROVIDERS[s.provider].reportsStatus) {
+      if (this.viewState(s) === "idle") this.flushPending(s);
+      return;
+    }
+    // Codex reports no status: wait for its composer on screen, never send into a menu.
+    if (Date.now() - s.createdMs < 1500 || s.prompt) return;
+    s.flushing = true;
+    try {
+      const r = await this.hc!.call("terminal.read", { terminal: s.term.address });
+      const text: string = r.text ?? "";
+      const menu = parsePrompt(text);
+      const ready = !menu && (/^\s*›/m.test(text) || /context left|send\s+⏎|⏎ send/i.test(text));
+      if (ready) await this.flushPending(s);
+    } catch {
+    } finally {
+      s.flushing = false;
+    }
+  }
+
+  /** Follow the CLI to a new session: Claude's /clear and compaction, Pi's /new, Codex's /new. */
+  private async checkSessionSwitch(s: Session) {
+    const def = PROVIDERS[s.provider];
+    if (def.sessionHook) {
+      const file = sessionHookFile(s.id);
+      let mtime = 0;
+      try {
+        mtime = statSync(file).mtimeMs;
+      } catch {
+        return;
+      }
+      if (mtime <= s.hookMtime) return;
+      s.hookMtime = mtime;
+      try {
+        const info = JSON.parse(readFileSync(file, "utf8"));
+        const sid = typeof info.session_id === "string" ? info.session_id : undefined;
+        if (sid && sid !== s.sessionId) this.switchSession(s, sid);
+      } catch {}
+      return;
+    }
+    if (Date.now() - s.switchCheckMs < 3000) return;
+    s.switchCheckMs = Date.now();
+    const claimed = new Set([...this.sessions.values()].filter((x) => x !== s).map((x) => x.sessionId).filter(Boolean) as string[]);
+    if (s.provider === "pi") {
+      const cur = s.tail?.currentPath;
+      if (!cur || !existsSync(cur)) return;
+      // Only one live Pi in this folder, or a new file could be another agent's.
+      const peers = [...this.sessions.values()].filter((x) => x.provider === "pi" && x.term.state === "live" && x.term.cwd === s.term.cwd);
+      if (peers.length !== 1) return;
+      const next = piNewerSession(cur, claimed);
+      if (next) this.switchSession(s, next.id);
+    } else if (s.provider === "codex") {
+      if (!s.pid) {
+        const t = await this.hc!.call("terminal.get", { terminal: s.term.address }).catch(() => null);
+        s.pid = t?.foreground?.pid ?? t?.pid;
+      }
+      if (!s.pid) return;
+      const path = await codexOpenRollout(s.pid);
+      const sid = path && codexIdFromPath(path);
+      if (sid && sid !== s.sessionId && !claimed.has(sid)) {
+        if (!s.sessionId) {
+          this.setSessionId(s, sid);
+          this.startTail(s);
+        } else this.switchSession(s, sid);
       }
     }
+  }
+
+  private switchSession(s: Session, sid: string) {
+    this.emit("log", `agent ${s.id}: session ${s.sessionId ?? "-"} -> ${sid}`);
+    this.setSessionId(s, sid);
+    s.clearChat();
+    this.startTail(s);
+    if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
+    this.markDirty(s.id);
   }
 
   private async refreshPrompt(s: Session, requireMarker = false) {
@@ -410,7 +525,7 @@ export class AgentManager extends EventEmitter {
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: p.provider };
     if (sid) labels[L.session] = sid;
     if (p.title) labels[L.title] = p.title;
-    const argv = def.startArgv(sid);
+    const argv = def.startArgv(sid, id);
     const t: HcTerminal = await hc.call("terminal.run", {
       argv,
       cwd: p.cwd,
@@ -431,7 +546,7 @@ export class AgentManager extends EventEmitter {
     const s = this.need(id);
     if (s.term.state === "live") return this.view(s);
     const def = PROVIDERS[s.provider];
-    const argv = s.sessionId ? def.resumeArgv(s.sessionId) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined);
+    const argv = s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id);
     const labels: Record<string, string> = { ...(s.term.labels ?? {}) };
     if (s.sessionId) labels[L.session] = s.sessionId;
     const old = s.term.address;
@@ -439,6 +554,10 @@ export class AgentManager extends EventEmitter {
     s.term = { ...t, labels, cwd: t.cwd ?? s.term.cwd, state: "live" };
     s.createdMs = Date.now();
     s.prompt = null;
+    s.pid = undefined;
+    // The new terminal counts turns from zero.
+    this.state.state.seenTurn[id] = 0;
+    this.state.save();
     hc.call("terminal.rm", { terminal: old }).catch(() => {});
     this.markDirty(id);
     return this.view(s);
@@ -452,9 +571,16 @@ export class AgentManager extends EventEmitter {
     return r;
   }
 
-  async keys(id: string, keys: string[]) {
+  async keys(id: string, keys: string[], option?: string) {
     const hc = this.needHc();
     const s = this.need(id);
+    // Arrow menus: the selection may have moved in the terminal since the card was drawn;
+    // re-read the screen and use the keys for the option as it stands now.
+    if (option && keys.some((k) => k === "up" || k === "down")) {
+      const screen = await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null);
+      const fresh = parsePrompt(screen?.text ?? "")?.options.find((o) => o.label === option);
+      if (fresh) keys = fresh.keys;
+    }
     const r = await hc.call("terminal.keys", { terminal: s.term.address, keys });
     s.prompt = null;
     this.markDirty(id);
@@ -612,9 +738,10 @@ export class AgentManager extends EventEmitter {
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: a.id, [L.provider]: provider };
     if (a.sessionId) labels[L.session] = a.sessionId;
     if (a.title) labels[L.title] = a.title;
-    const argv = a.sessionId ? def.resumeArgv(a.sessionId) : def.startArgv(def.presetSession ? randomUUID() : undefined);
+    const argv = a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(def.presetSession ? randomUUID() : undefined, a.id);
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: a.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     this.state.state.archived = this.state.state.archived.filter((x) => x.id !== archivedId);
+    this.state.state.seenTurn[a.id] = 0;
     this.state.save();
     const s = this.adopt({ ...t, labels, cwd: t.cwd ?? a.cwd })!;
     return this.view(s);

@@ -16,6 +16,14 @@ const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error" 
 const recentProjects = signal<Array<{ path: string; name: string }>>([]);
 const drafts = signal<Record<string, string>>({});
 const sidebarShown = signal(true);
+export interface Attachment {
+  key: number;
+  name: string;
+  path?: string;
+  image: boolean;
+}
+const attachments = signal<Record<string, Attachment[]>>({});
+let attachKey = 1;
 // Agents whose chat has scrolled away from the top (the toolbar shows its separator).
 const scrolled = signal<Record<string, boolean>>({});
 let toastId = 1;
@@ -34,6 +42,7 @@ export const isPaletteOpen = () => paletteOpen();
 export const sidebarFilter = () => filter();
 export const toastList = () => toasts();
 export const projects = () => recentProjects();
+export const attachmentsOf = (id: string) => attachments()[id] ?? [];
 export const isSidebarShown = () => sidebarShown();
 export const toggleSidebar = () => sidebarShown.set(!sidebarShown());
 export const isScrolled = (id: string) => !!scrolled()[id];
@@ -159,8 +168,20 @@ export async function createAgent(p: { provider: ProviderId; cwd: string; prompt
   return a;
 }
 
-export const sendMessage = (id: string, text: string) => run("Couldn't send", () => core.call("agents.send", { id, text }));
-export const pressKeys = (id: string, keys: string[]) => run("Couldn't answer", () => core.call("agents.keys", { id, keys }));
+export async function sendMessage(id: string, text: string) {
+  // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
+  const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
+  try {
+    return await run("Couldn't send", () => core.call("agents.send", { id, text }));
+  } finally {
+    clearTimeout(slow);
+  }
+}
+/** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
+export const pressKeys = (id: string, keys: string[], option?: string) =>
+  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option }));
+export const putFile = (id: string, name: string, data: string) =>
+  run("Couldn't attach the file", () => core.call<{ path: string }>("agents.put", { id, name, data }));
 export const interrupt = (id: string) => run("Couldn't interrupt", () => core.call("agents.interrupt", { id }));
 export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("agents.stop", { id }));
 export const resumeAgent = (id: string) => run("Couldn't resume", () => core.call("agents.resume", { id }));
@@ -182,9 +203,36 @@ export async function archiveAgent(id: string) {
 
 // ---- wiring --------------------------------------------------------------
 
+/** Fetch everything again: after the core restarts or reconnects to herdr-core. */
+async function refreshAll() {
+  try {
+    const hello = await core.call("hello");
+    coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc }));
+    const list: Agent[] = await core.call("agents.list");
+    agentsById.set(Object.fromEntries(list.map((a) => [a.id, a])));
+    refreshProjects();
+    const sel = selectedId();
+    if (sel && list.some((a) => a.id === sel)) openChat(sel);
+    else if (sel) selectedId.set(null);
+  } catch {}
+}
+
 export function startStore() {
-  core.on("core", (d) => coreState.update((s) => ({ ...s, running: d.running, error: d.error, connected: d.running ? s.connected : false })));
-  core.on("connection", (d) => coreState.update((s) => ({ ...s, connected: !!d.connected, hc: d.version ?? s.hc, error: d.connected ? undefined : d.error })));
+  let coreStarts = 0;
+  core.on("core", (d) => {
+    coreState.update((s) => ({ ...s, running: d.running, error: d.error, connected: d.running ? s.connected : false }));
+    // A restarted core has no open chats: open the selected one again.
+    if (d.running && coreStarts++ > 0) setTimeout(refreshAll, 300);
+  });
+  core.on("connection", (d) => {
+    const was = coreState().connected;
+    coreState.update((s) => ({ ...s, connected: !!d.connected, hc: d.version ?? s.hc, error: d.connected ? undefined : d.error }));
+    if (d.connected && !was) {
+      const sel = selectedId();
+      if (sel) openChat(sel);
+    }
+  });
+  core.on("chat.reset", (d: { id: string; items: ChatItem[] }) => chats.update((c) => ({ ...c, [d.id]: d.items })));
   core.on("agents", (d: { agents: Agent[]; full?: boolean }) => {
     agentsById.update((m) => {
       const next = d.full ? {} : { ...m };
@@ -219,13 +267,57 @@ export function startStore() {
   });
   core.start();
   // A reload of the UI (hot update) keeps the core; ask for the list again.
-  setTimeout(async () => {
-    try {
-      const hello = await core.call("hello");
-      coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc }));
-      const list: Agent[] = await core.call("agents.list");
-      agentsById.set(Object.fromEntries(list.map((a) => [a.id, a])));
-      refreshProjects();
-    } catch {}
-  }, 300);
+  setTimeout(refreshAll, 300);
+}
+
+// ---- attachments -----------------------------------------------------------
+
+const IMAGE = /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i;
+
+function setAttachments(id: string, f: (list: Attachment[]) => Attachment[]) {
+  attachments.update((m) => ({ ...m, [id]: f(m[id] ?? []) }));
+}
+
+/** Files dropped or pasted from Finder: they are already on disk. */
+export function attachPaths(id: string, uris: string[]) {
+  const paths = uris
+    .filter((u) => u.startsWith("file:"))
+    .map((u) => decodeURIComponent(u.replace(/^file:\/\/(localhost)?/, "")).replace(/\/$/, ""));
+  if (!paths.length) return;
+  setAttachments(id, (l) => [...l, ...paths.map((path) => ({ key: attachKey++, name: path.split("/").pop() || path, path, image: IMAGE.test(path) }))]);
+}
+
+/** Bytes from the clipboard (a screenshot): put beside the terminal by herdr-core. */
+export async function attachData(id: string, file: File) {
+  const key = attachKey++;
+  const name = file.name || "image.png";
+  setAttachments(id, (l) => [...l, { key, name, image: IMAGE.test(name) || /^image\//.test(file.type) }]);
+  const data = toBase64(new Uint8Array(await file.arrayBuffer()));
+  const r = await putFile(id, name, data);
+  if (r?.path) setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, path: r.path } : a)));
+  else setAttachments(id, (l) => l.filter((a) => a.key !== key));
+}
+
+export const removeAttachment = (id: string, key: number) => setAttachments(id, (l) => l.filter((a) => a.key !== key));
+export const clearAttachments = (id: string) => setAttachments(id, () => []);
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function toBase64(bytes: Uint8Array): string {
+  let out = "";
+  let i = 0;
+  for (; i + 2 < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out += B64[n >> 18] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + B64[n & 63];
+  }
+  if (i < bytes.length) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8);
+    out += B64[n >> 18] + B64[(n >> 12) & 63] + (i + 1 < bytes.length ? B64[(n >> 6) & 63] : "=") + "=";
+  }
+  return out;
+}
+
+/** The message as the CLI receives it: the text, then each attached file's path. */
+export function withAttachments(text: string, list: Attachment[]): string {
+  const paths = list.filter((a) => a.path).map((a) => (/\s/.test(a.path!) ? `"${a.path}"` : a.path!));
+  return [text, paths.join(" ")].filter((x) => x.trim()).join("\n");
 }

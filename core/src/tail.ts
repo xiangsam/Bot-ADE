@@ -1,10 +1,13 @@
 // Incremental JSONL file follower (poll + fs.watch), tolerant of the file
 // appearing later and of partial trailing lines.
+import { StringDecoder } from "node:string_decoder";
 import { closeSync, existsSync, fstatSync, openSync, readSync, watch, type FSWatcher } from "node:fs";
 
 export class JsonlTail {
   private offset = 0;
   private partial = "";
+  // Keeps a multi-byte character split across two reads whole.
+  private decoder = new StringDecoder("utf8");
   private timer?: NodeJS.Timeout;
   private watcher?: FSWatcher;
   private stopped = false;
@@ -44,6 +47,7 @@ export class JsonlTail {
         this.path = p;
         this.offset = 0;
         this.partial = "";
+        this.decoder = new StringDecoder("utf8");
       }
     }
     if (!existsSync(this.path)) return;
@@ -60,6 +64,7 @@ export class JsonlTail {
         // Truncated or replaced: start over.
         this.offset = 0;
         this.partial = "";
+        this.decoder = new StringDecoder("utf8");
       }
       if (size === this.offset) return;
       const len = size - this.offset;
@@ -71,7 +76,7 @@ export class JsonlTail {
         read += n;
       }
       this.offset += read;
-      const text = this.partial + buf.subarray(0, read).toString("utf8");
+      const text = this.partial + this.decoder.write(buf.subarray(0, read));
       const parts = text.split("\n");
       this.partial = parts.pop() ?? "";
       const lines = parts.filter((l) => l.trim().length > 0);

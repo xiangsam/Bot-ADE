@@ -67,3 +67,22 @@ test("pi: messages, tools, stop reasons", () => {
   p.push(j({ type: "message", id: "4", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "done" }] } }));
   assert.equal(p.turnState, "done");
 });
+
+test("claude: a message queued while working shows as a user message", () => {
+  const p = new ClaudeProjector();
+  const u = p.push(j({ type: "attachment", uuid: "x1", attachment: { type: "queued_command", prompt: "also add tests", source_uuid: "s1", commandMode: "prompt" } }));
+  assert.deepEqual([u.upserts[0].kind, (u.upserts[0] as any).text, u.upserts[0].id], ["user", "also add tests", "s1"]);
+  assert.equal(p.push(j({ type: "attachment", uuid: "x2", attachment: { type: "hook_success" } })).upserts.length, 0);
+});
+
+test("codex: an exec call and its CommandExecution are one row", () => {
+  const p = new CodexProjector();
+  const script = 'const r = await tools.exec_command({ cmd: "ls -la" }); text(r.output);';
+  const call = p.push(j({ type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "call_1", input: script } }));
+  const id = call.upserts[0].id;
+  const cmd = (call.upserts[0] as any).detail as string;
+  const done = p.push(j({ type: "event_msg", payload: { type: "item_completed", item: { type: "CommandExecution", id: "exec-1", command: ["bash", "-lc", cmd], status: "completed", exit_code: 0, aggregated_output: "a b" } } }));
+  assert.equal(done.upserts[0].id, id);
+  assert.equal((done.upserts[0] as any).status, "done");
+  assert.equal(p.push(j({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "call_1", output: "a b" } })).upserts.length, 0);
+});

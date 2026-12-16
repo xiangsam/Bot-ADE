@@ -1,5 +1,5 @@
 // Pi session (~/.pi/agent/sessions/--<cwd>--/<ts>_<id>.jsonl) → chat items.
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clip, resultText, toolTitle, type ChatItem, type ProjectionUpdate } from "./chat.ts";
@@ -14,6 +14,27 @@ export function piSlug(cwd: string): string {
     real = realpathSync(cwd);
   } catch {}
   return `--${real.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+}
+
+/** A session file in the same folder that is newer than `current` and nobody claims: Pi's /new, /fork or /resume. */
+export function piNewerSession(current: string, claimed: Set<string>): { path: string; id: string } | undefined {
+  const dir = current.slice(0, current.lastIndexOf("/"));
+  let since = 0;
+  try {
+    since = statSync(current).mtimeMs;
+  } catch {
+    return undefined;
+  }
+  let best: { path: string; id: string; mtime: number } | undefined;
+  for (const f of readdirSync(dir)) {
+    const m = f.match(/_([0-9a-f-]{36})\.jsonl$/);
+    if (!m || claimed.has(m[1])) continue;
+    const p = join(dir, f);
+    if (p === current) continue;
+    const st = statSync(p);
+    if (st.mtimeMs > since && (!best || st.mtimeMs > best.mtime)) best = { path: p, id: m[1], mtime: st.mtimeMs };
+  }
+  return best && { path: best.path, id: best.id };
 }
 
 export function piSessionPath(cwd: string, sessionId: string): string | undefined {

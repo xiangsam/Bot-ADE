@@ -1,8 +1,8 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
-import { createMotion, effect, Text, View } from "nsh";
+import { createMotion, effect, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
-import { agentById, interrupt, isScrolled, isSidebarShown, setViewMode, toggleSidebar, viewModeOf } from "../store";
+import { agentById, attachPaths, interrupt, isScrolled, isSidebarShown, setViewMode, toggleSidebar, viewModeOf } from "../store";
 import { IconButton } from "../ui/Button";
 import { ProviderMark } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -79,8 +79,22 @@ function Body(props: { id: string }) {
 
 function ChatBody(props: { id: string }) {
   const a = () => agentById(props.id);
+  const dragging = signal(false);
   return (
-    <View class="flex-1">
+    <View
+      class="flex-1"
+      onFileDragEnter={() => dragging.set(true)}
+      onFileDragLeave={() => dragging.set(false)}
+      onFileDrop={(e) => {
+        dragging.set(false);
+        attachPaths(props.id, e.uris);
+      }}
+    >
+      <If when={dragging()}>
+        <View class="absolute inset-3 z-10 items-center justify-center rounded-[14px] border-2 border-dashed border-primary bg-info-tint" style={{ pointerEvents: "none" }}>
+          <Text class="text-[13px] font-medium text-primary">Drop to attach</Text>
+        </View>
+      </If>
       <ChatView agentId={props.id} />
       <View class={`${COLUMN} gap-2.5 pb-4 pt-1`}>
         <If when={a()?.state === "blocked"}>

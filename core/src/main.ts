@@ -25,7 +25,7 @@ function out(msg: unknown) {
 }
 
 const mgr = new AgentManager();
-for (const ev of ["agents", "agent.removed", "chat.items", "term.data", "term.closed", "connection"]) {
+for (const ev of ["agents", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
 mgr.on("log", (s) => log(s));
@@ -36,7 +36,7 @@ const handlers: Record<string, Handler> = {
   "agents.list": () => mgr.list(),
   "agents.create": (p) => mgr.create(p),
   "agents.send": (p) => mgr.send(p.id, p.text),
-  "agents.keys": (p) => mgr.keys(p.id, p.keys),
+  "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option),
   "agents.interrupt": (p) => mgr.interrupt(p.id),
   "agents.stop": (p) => mgr.stop(p.id),
   "agents.resume": (p) => mgr.resume(p.id),

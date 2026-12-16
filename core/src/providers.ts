@@ -3,6 +3,22 @@ import { ClaudeProjector, claudeTranscriptPath } from "./claude.ts";
 import { CodexProjector, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { PiProjector, piSessionPath } from "./pi.ts";
 import type { ProjectionUpdate } from "./chat.ts";
+import { join } from "node:path";
+import { adeHome } from "./state.ts";
+
+/** Where a CLI's SessionStart hook reports the session it switched to (start, resume, /clear, compact). */
+export function sessionHookFile(adeId: string): string {
+  return join(adeHome(), "sessions", `${adeId}.json`);
+}
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** Claude Code: a per-launch settings layer whose SessionStart hook records the session. */
+function claudeHookArgs(adeId: string): string[] {
+  const file = sessionHookFile(adeId);
+  const command = `mkdir -p ${shq(join(adeHome(), "sessions"))} && cat > ${shq(file)}`;
+  return ["--settings", JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command, timeout: 5 }] }] } })];
+}
 
 export type ProviderId = "claude" | "codex" | "pi" | "shell";
 
@@ -20,8 +36,10 @@ export interface ProviderDef {
   reportsStatus: boolean;
   /** Does the CLI accept a session id we choose up front? */
   presetSession: boolean;
-  startArgv(sessionId: string | undefined): string[];
-  resumeArgv(sessionId: string): string[];
+  startArgv(sessionId: string | undefined, adeId: string): string[];
+  resumeArgv(sessionId: string, adeId: string): string[];
+  /** Does the CLI report session switches through the SessionStart hook file? */
+  sessionHook?: boolean;
   transcriptPath(cwd: string, sessionId: string | undefined, sinceMs: number, claimed: Set<string>): string | undefined;
   projector(): Projector | undefined;
 }
@@ -32,8 +50,9 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     label: "Claude Code",
     reportsStatus: true,
     presetSession: true,
-    startArgv: (sid) => ["claude", "--session-id", sid!],
-    resumeArgv: (sid) => ["claude", "--resume", sid],
+    sessionHook: true,
+    startArgv: (sid, adeId) => ["claude", "--session-id", sid!, ...claudeHookArgs(adeId)],
+    resumeArgv: (sid, adeId) => ["claude", "--resume", sid, ...claudeHookArgs(adeId)],
     transcriptPath: (cwd, sid) => (sid ? claudeTranscriptPath(cwd, sid) : undefined),
     projector: () => new ClaudeProjector(),
   },

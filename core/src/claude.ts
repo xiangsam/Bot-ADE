@@ -89,6 +89,14 @@ export class ClaudeProjector {
         }
         break;
       }
+      case "attachment": {
+        // A message typed while Claude was working: it waits in Claude's queue.
+        const at = o.attachment;
+        if (o.isSidechain || at?.type !== "queued_command" || typeof at.prompt !== "string") break;
+        if (at.commandMode && at.commandMode !== "prompt") break;
+        this.userText(at.source_uuid ?? o.uuid, at.prompt, ts, upserts, 0);
+        break;
+      }
       case "assistant": {
         if (o.isSidechain) break;
         const c = o.message?.content;

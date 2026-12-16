@@ -30,6 +30,7 @@ export type IconName =
   | "reveal"
   | "command"
   | "doc"
+  | "image"
   | "globe"
   | "list"
   | "clock"
@@ -270,6 +271,14 @@ const glyphs: Record<IconName, Draw> = {
     c.stroke();
     roundRect(c, 6.5, 6.5, 7, 7, 0.1);
     c.stroke();
+  },
+  image: (c) => {
+    roundRect(c, 3, 4, 14, 12, 2.6);
+    c.stroke();
+    c.beginPath();
+    c.arc(7.4, 8.2, 1.3, 0, Math.PI * 2);
+    c.stroke();
+    line(c, [3.6, 14.2, 8, 10.6, 11, 13, 13.2, 11.2, 16.4, 14]);
   },
   doc: (c) => {
     c.beginPath();
