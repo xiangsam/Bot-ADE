@@ -24,6 +24,9 @@ import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 
+/** Command lines that fit the prompt card's command block before it scrolls. */
+const LONG_COMMAND_LINES = 7;
+
 /** Splits `a \`code\` b` into plain and code runs (an unpaired backtick stays plain). */
 export function codeSpans(s: string): Array<{ text: string; code: boolean }> {
   const parts = s.split("`");
@@ -38,6 +41,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // One answer per card: options go inert once pressed, until the CLI shows a new prompt.
   const answered = signal(false);
   const chosen = signal<string | null>(null);
+  // Long commands: which command blocks have been scrolled to their end.
+  const readToEnd = signal<Record<number, boolean>>({});
   let answeredKey = "";
   // A new prompt (a different card, or the same one asked again after the card went away) is answerable.
   let hadCard = !!props.card;
@@ -48,6 +53,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     if (fresh) {
       answered.set(false);
       chosen.set(null);
+      readToEnd.set({});
     }
   });
   const answer = (o: Card["options"][number]) => {
@@ -97,13 +103,29 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           )}
         </Each>
       </View>
-      {/* Everything that will run stays visible: no clamp, the block scrolls when it is long. */}
+      {/* Everything that will run stays reachable: no clamp; a long command scrolls, its last
+          visible line is cut through so it reads as partial, and a caption says how long it is. */}
       <Each of={commandLines()} key="index">
-        {(line) => (
-          <Scroll class="ml-[23px] max-h-[132px] rounded-[6px] bg-foreground/5" contentClass="px-2.5 py-1.5">
-            <Text class="select-text font-mono text-[12px] leading-[16px] text-foreground">{line()}</Text>
-          </Scroll>
-        )}
+        {(line, index) => {
+          const total = () => line().split("\n").length;
+          return (
+            <View class="gap-1">
+              <Scroll
+                class="ml-[23px] max-h-[124px] rounded-[6px] bg-foreground/5"
+                contentClass="px-2.5 py-1.5"
+                onScroll={(e) => {
+                  if (e.offset.y + e.size.height >= e.contentSize.height - 2 && !readToEnd()[index()])
+                    readToEnd.set({ ...readToEnd(), [index()]: true });
+                }}
+              >
+                <Text class="select-text font-mono text-[12px] leading-[16px] text-foreground">{line()}</Text>
+              </Scroll>
+              <If when={total() > LONG_COMMAND_LINES && !readToEnd()[index()]}>
+                <Text class="ml-[23px] text-[11px] text-muted-foreground">{`${total()} lines · scroll to see all`}</Text>
+              </If>
+            </View>
+          );
+        }}
       </Each>
       <If
         when={card() && card()!.options.length > 0}
