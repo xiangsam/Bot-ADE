@@ -168,7 +168,7 @@ export function NewAgentDialog() {
                       onPress={() => setLaunch({ model: model() === m() ? "" : m() })}
                       accessibilityLabel={`Use ${m()}`}
                       accessibilityState={{ selected: model() === m() }}
-                      class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${model() === m() ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
+                      class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-colors duration-150 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-ring ${model() === m() ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
                     >
                       <Text class={`text-[11px] ${model() === m() ? "text-primary" : "text-muted-foreground"}`}>{m()[0].toUpperCase() + m().slice(1)}</Text>
                     </BaseButton>
