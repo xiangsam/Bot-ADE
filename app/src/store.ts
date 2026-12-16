@@ -1,5 +1,5 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
-import { batch, computed, LayoutAnimation, signal } from "nsh";
+import { batch, computed, effect, LayoutAnimation, signal } from "nsh";
 import { dur, reduced } from "./ui/motion";
 import { core, type Agent, type ChatItem, type ProviderId } from "./lib/core";
 
@@ -9,7 +9,7 @@ const agentsById = signal<Record<string, Agent>>({});
 const selectedId = signal<string | null>(null);
 const chats = signal<Record<string, ChatItem[]>>({});
 const viewModes = signal<Record<string, ViewMode>>({});
-const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string }>({ running: false, connected: false });
+const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string; logs?: string }>({ running: false, connected: false });
 const newAgentOpen = signal(false);
 const paletteOpen = signal(false);
 const archiveOpen = signal(false);
@@ -227,11 +227,56 @@ export async function createAgent(p: { provider: ProviderId; cwd: string; prompt
   return a;
 }
 
+// ---- queued messages ------------------------------------------------------
+// A message sent while the CLI is busy waits in its own queue until the turn ends, and the
+// transcript shows it only then. Until it does, the chat shows it dimmed as "Queued".
+
+/** `users`: how many user messages the transcript had before this one would show. */
+type Queued = { key: number; text: string; users: number };
+const queued = signal<Record<string, Queued[]>>({});
+let queueKey = 0;
+const userCount = (id: string) => chatOf(id).filter((it) => it.kind === "user").length;
+export const queuedOf = (id: string) => queued()[id] ?? [];
+
+/** Drop the queued messages the transcript has caught up with (first in, first out), and all of
+ * them once the session has ended or rested idle a while without taking them. */
+function startQueuePruning() {
+  const idleSince: Record<string, number> = {};
+  const prune = () => {
+    const q = queued();
+    let changed = false;
+    const next: Record<string, Queued[]> = {};
+    for (const [id, list] of Object.entries(q)) {
+      const users = userCount(id);
+      const st = agentsById()[id]?.state;
+      const resting = st === "ended" || st === "idle" || st === "done" || st === "error";
+      if (resting) idleSince[id] ??= Date.now();
+      else delete idleSince[id];
+      const stale = resting && Date.now() - idleSince[id] > 6000;
+      const keep = stale ? [] : list.filter((m) => users <= m.users);
+      if (keep.length !== list.length) changed = true;
+      if (keep.length) next[id] = keep;
+    }
+    if (changed) queued.set(next);
+  };
+  effect(() => {
+    chats();
+    agentsById();
+    prune();
+  });
+  setInterval(() => Object.keys(queued()).length && prune(), 2000);
+}
+
 export async function sendMessage(id: string, text: string) {
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
   const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
+  const busy = agentsById()[id]?.state === "working";
+  const users = userCount(id);
   try {
-    return await run("Couldn't send", () => core.call("agents.send", { id, text }));
+    const r = await run("Couldn't send", () => core.call("agents.send", { id, text }));
+    if (r !== undefined && busy && agentsById()[id]?.state === "working" && userCount(id) === users)
+      queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key: ++queueKey, text, users: users + (q[id]?.length ?? 0) }] }));
+    return r;
   } finally {
     clearTimeout(slow);
   }
@@ -246,6 +291,11 @@ export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("a
 export const resumeAgent = (id: string) => run("Couldn't resume", () => core.call("agents.resume", { id }));
 export const renameAgent = (id: string, title: string) => run("Couldn't rename", () => core.call("agents.rename", { id, title }));
 export const revealInFinder = (path: string) => run("Couldn't open Finder", () => core.call("fs.reveal", { path }));
+/** Where the core writes its log (Help ▸ Show Logs in Finder). */
+export const logsPath = () => coreState().logs;
+/** Installed editors and terminals, for the Open In menus (filled when the core starts). */
+export const installedApps = signal<{ editors: string[]; terminals: string[] }>({ editors: [], terminals: [] });
+export const openIn = (path: string, app: string) => run(`Couldn't open ${app}`, () => core.call("fs.openIn", { path, app }));
 export const chooseFolder = () => run("Couldn't open the folder picker", () => core.call<{ path: string | null }>("fs.chooseFolder", {}));
 
 export async function archiveAgent(id: string) {
@@ -266,10 +316,11 @@ export async function archiveAgent(id: string) {
 async function refreshAll() {
   try {
     const hello = await core.call("hello");
-    coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc }));
+    coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs }));
     const list: Agent[] = await core.call("agents.list");
     agentsById.set(Object.fromEntries(list.map((a) => [a.id, a])));
     refreshProjects();
+    core.call("fs.apps").then((a) => installedApps.set(a), () => {});
     const sel = selectedId();
     if (sel && list.some((a) => a.id === sel)) openChat(sel);
     else if (sel) selectedId.set(null);
@@ -277,6 +328,7 @@ async function refreshAll() {
 }
 
 export function startStore() {
+  startQueuePruning();
   let coreStarts = 0;
   core.on("core", (d) => {
     coreState.update((s) => ({ ...s, running: d.running, error: d.error, connected: d.running ? s.connected : false }));

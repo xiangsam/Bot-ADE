@@ -2,7 +2,7 @@
 // the command palette and the application menu.
 import { AlertDialog } from "nsh/base";
 import type { Agent } from "../lib/core";
-import { archiveAgent, renameAgent, resumeAgent, revealInFinder, stopAgent } from "../store";
+import { archiveAgent, installedApps, openIn, renameAgent, resumeAgent, revealInFinder, stopAgent } from "../store";
 
 export async function rename(id: string, current: string) {
   const r = await AlertDialog.show({
@@ -28,12 +28,34 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
   if (r.action === "archive") archiveAgent(id);
 }
 
+/** "Open In" for a folder: the installed editors, then the terminals. The first editor gets
+ * ⇧⌘O in the application menu. */
+export function openInMenu(path: string | undefined, withShortcut = false) {
+  const { editors, terminals } = installedApps();
+  const item = (app: string, i: number) => ({
+    label: app,
+    shortcut: withShortcut && i === 0 ? "mod+shift+o" : undefined,
+    disabled: !path,
+    onSelect: () => path && openIn(path, app),
+  });
+  return {
+    label: "Open In",
+    disabled: !path || editors.length + terminals.length === 0,
+    submenu: [
+      ...editors.map(item),
+      editors.length && terminals.length ? { type: "separator" as const } : null,
+      ...terminals.map((t) => item(t, 1)),
+    ],
+  };
+}
+
 /** The actions on one agent, shared by the row's context menu and the toolbar's ⋯ menu. */
 export function agentMenu(a: Agent) {
   const live = a.state !== "ended";
   return [
     { label: "Rename…", onSelect: () => rename(a.id, a.title) },
     { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
+    openInMenu(a.cwd),
     { type: "separator" as const },
     live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
     { type: "separator" as const },

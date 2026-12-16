@@ -4,8 +4,8 @@ import { Clipboard, computed, createMotion, effect, keymap, List, Scroll, signal
 import { Menu, type MenuItem } from "nsh/desktop";
 import { TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
-import { firstLine } from "../lib/format";
-import { agentById, chatOf, setScrolled, toast } from "../store";
+import { firstLine, messageTime } from "../lib/format";
+import { agentById, chatOf, queuedOf, setScrolled, toast } from "../store";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderMark } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -49,7 +49,7 @@ export const COLUMN = "w-full max-w-[780px] self-center px-7";
 function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }> }) {
   return (
     <View class={`${COLUMN} items-end py-2`}>
-      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2" onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
+      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
         <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
           {props.item().text}
         </Text>
@@ -61,13 +61,29 @@ function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }> }) {
   );
 }
 
+/** A message sent while the CLI was busy, until the transcript shows it: the user's bubble,
+ * dimmed and outlined, marked Queued. */
+function QueuedRow(props: { text: string; to: string }) {
+  return (
+    <View class={`${COLUMN} items-end gap-1 py-2`} accessible accessibilityLabel={`Queued: ${props.text}`}>
+      <View class="max-w-[70%] rounded-[18px] border border-dashed border-border px-3.5 py-2">
+        <Text class="select-text text-[14px] leading-[20px] text-muted-foreground">{props.text}</Text>
+      </View>
+      <View class="flex-row items-center gap-1 pr-1">
+        <Icon name="clock" size={11} tint={tint("muted-foreground")} />
+        <Text class="text-[11px] text-muted-foreground">{`Queued for ${props.to}`}</Text>
+      </View>
+    </View>
+  );
+}
+
 function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string }) {
   return (
     <View class={`${COLUMN} flex-row gap-3 py-2`}>
       <View class="pt-[2px]">
         <ProviderMark provider={props.provider} size={20} />
       </View>
-      <View class="flex-1 min-w-0" onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
+      <View class="flex-1 min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
         <TextView
           markdown={props.item().text}
           selectable
@@ -235,9 +251,9 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
         <View class={props.item().diff ? "mt-1.5 gap-1.5" : "mt-1.5 gap-2 rounded-[8px] border border-line bg-code px-3 py-2.5"}>
           <If when={props.item().diff} else={
             <If when={props.item().detail}>
-              <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground" style={{ numberOfLines: 12 }}>
-                {props.item().detail}
-              </Text>
+              <Scroll class="max-h-[206px]">
+                <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground">{props.item().detail}</Text>
+              </Scroll>
             </If>
           }>
             <If when={props.item().detail && !props.item().detail!.includes("\n")}>
@@ -249,9 +265,11 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
           </If>
           <If when={props.item().result}>
             <View class="h-px bg-line" />
-            <Text class={`select-text font-mono text-[11px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ numberOfLines: 24 }}>
-              {props.item().result}
-            </Text>
+            <Scroll class="max-h-[388px]">
+              <Text class={`select-text font-mono text-[11px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+                {props.item().result}
+              </Text>
+            </Scroll>
           </If>
         </View>
       </If>
@@ -369,6 +387,9 @@ export function ChatView(props: { agentId: string }) {
         }
         footer={
           <View>
+            <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
+              {(m) => <QueuedRow text={m().text} to={agent()?.providerLabel ?? "the agent"} />}
+            </Each>
             <If when={agent()?.state === "working" || agent()?.state === "starting"}>
               <Working label={agent()?.state === "starting" ? "Starting…" : (agent()?.statusMsg || "Working…")} />
             </If>

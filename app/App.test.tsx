@@ -49,3 +49,14 @@ test("attention: notes on a change of state only, never while the user looks at 
     ["agent:2", "Agent 2 is done", "All tests pass.", false],
   ]);
 });
+
+test("message times read like Messages: today, yesterday, then the date", async () => {
+  const { messageTime } = await import("./src/lib/format");
+  const now = new Date(2026, 11, 17, 15, 0);
+  expect(messageTime(new Date(2026, 11, 17, 9, 5).toISOString(), now)).toBe("Today at 9:05");
+  expect(messageTime(new Date(2026, 11, 16, 23, 40).getTime(), now)).toBe("Yesterday at 23:40");
+  expect(messageTime(new Date(2026, 11, 3, 14, 5).toISOString(), now)).toBe("Dec 3 at 14:05");
+  expect(messageTime(new Date(2025, 0, 9, 8, 0).toISOString(), now)).toBe("Jan 9, 2025 at 8:00");
+  expect(messageTime("not a date", now)).toBe(undefined);
+  expect(messageTime(undefined, now)).toBe(undefined);
+});

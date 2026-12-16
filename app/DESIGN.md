@@ -48,7 +48,12 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 
 ## Interaction
 
-- Every command is in the menu bar (File, View, Agent) with its shortcut: **⌘N** new agent, **⌘K** palette, **⌘1/⌘2** chat/terminal, **⌘J** toggle, **⌃⌘S** sidebar, **⌘.** interrupt, **⇧⌘R** reveal, **⌘⌫** archive, **⌥⌘↑/↓** previous/next agent. **⌘L** focuses the composer, and **⌘↩** starts from the New Agent dialog.
+- Every command is in the menu bar (File, View, Agent, Window, Help) with its shortcut: **⌘N** new agent, **⌘K** palette, **⌘1/⌘2** chat/terminal, **⌘J** toggle, **⌃⌘S** sidebar, **⌘.** interrupt, **⇧⌘R** reveal, **⇧⌘O** open in the first installed editor, **⌘⌫** archive, **⌥⌘↑/↓** previous/next agent, **⌘↓** jump to latest. **⌘L** focuses the composer, and **⌘↩** starts from the New Agent dialog. **⌘/** (Help ▸ Keyboard Shortcuts) lists them all.
+- **Open In** (Agent menu, the ⋯ menu and the row's context menu) lists the editors and terminals that are installed.
+- The window's title is the selected agent's, so the Window menu, Mission Control and VoiceOver name it.
+- A message sent while the CLI is busy shows as an outlined, dimmed bubble marked **Queued for <agent>** until the transcript shows it.
+- Hovering a message shows when it was sent ("Today at 14:05").
+- Tool details and output scroll inside their frame (12 and 24 lines) instead of being cut off. A prompt card's command block is 124 pt tall, 88 pt in a window under 640 pt.
 - Icon buttons show a tooltip with their name and shortcut.
 - When a prompt card is showing, **1–9** answer it while focus is outside a text field.
 - Switching to the terminal never interrupts the CLI. Both views show the same herdr-core terminal.

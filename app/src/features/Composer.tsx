@@ -1,6 +1,7 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
 import { createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
+import { windowState } from "nsh/desktop";
 import type { Agent, PromptCard as Card } from "../lib/core";
 import {
   attachData,
@@ -27,8 +28,11 @@ import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 
-/** Text height the prompt card's command block shows before it scrolls (124 pt minus padding). */
-const COMMAND_VISIBLE_HEIGHT = 112;
+/** The prompt card's command block: 124 pt before it scrolls, 88 pt in a window under 640 pt
+ * tall so the options stay in view. */
+const commandBlockHeight = () => ((windowState()?.contentBounds.size.height ?? 820) < 640 ? 88 : 124);
+/** Text height the block shows before it scrolls (its height minus 12 pt of padding). */
+const commandVisibleHeight = () => commandBlockHeight() - 12;
 /** One row of command text (12 pt mono, 16 pt leading): screen rows, so wrapped lines count. */
 const COMMAND_ROW_HEIGHT = 16;
 
@@ -48,8 +52,13 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const chosen = signal<string | null>(null);
   // Long commands: which command blocks overflow, and which have been scrolled to their end.
   const readToEnd = signal<Record<number, boolean>>({});
-  /** Rows of each command block that overflows (0: it fits). */
-  const overflows = signal<Record<number, number>>({});
+  /** The measured text height of each command block; rows past the visible height overflow
+   * (kept as heights so a window resize re-decides). */
+  const heights = signal<Record<number, number>>({});
+  const overflowRows = (i: number) => {
+    const h = heights()[i] ?? 0;
+    return h > commandVisibleHeight() + 1 ? Math.round(h / COMMAND_ROW_HEIGHT) : 0;
+  };
   let answeredKey = "";
   // A new prompt (a different card, or the same one asked again after the card went away) is answerable.
   let hadCard = !!props.card;
@@ -121,7 +130,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             <View class="gap-1">
               <Scroll
                 testID={`prompt-command-${index()}`}
-                class="ml-[23px] max-h-[124px] rounded-[6px] bg-foreground/5"
+                class="ml-[23px] rounded-[6px] bg-foreground/5"
+                style={{ maxHeight: commandBlockHeight() }}
                 contentClass="px-2.5 py-1.5"
                 onScroll={(e) => {
                   if (e.offset.y + e.size.height >= e.contentSize.height - 2 && !readToEnd()[index()])
@@ -132,16 +142,15 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                   class="select-text font-mono text-[12px] leading-[16px] text-foreground"
                   onLayout={(e) => {
                     // Measured, so long lines that wrap count too.
-                    const h = e.bounds.size.height;
-                    const rows = h > COMMAND_VISIBLE_HEIGHT + 1 ? Math.round(h / COMMAND_ROW_HEIGHT) : 0;
-                    if ((overflows()[index()] ?? 0) !== rows) overflows.set({ ...overflows(), [index()]: rows });
+                    const h = Math.round(e.bounds.size.height);
+                    if (heights()[index()] !== h) heights.set({ ...heights(), [index()]: h });
                   }}
                 >
                   {line()}
                 </Text>
               </Scroll>
-              <If when={overflows()[index()] && !readToEnd()[index()]}>
-                <Text class="ml-[23px] text-[11px] text-muted-foreground">{`${overflows()[index()]} lines · scroll to see all`}</Text>
+              <If when={overflowRows(index()) && !readToEnd()[index()]}>
+                <Text class="ml-[23px] text-[11px] text-muted-foreground">{`${overflowRows(index())} lines · scroll to see all`}</Text>
               </If>
             </View>
           );

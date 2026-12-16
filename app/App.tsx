@@ -3,9 +3,10 @@ import { effect, mount, signal, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
 import { currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
-import { confirmArchive, rename } from "./src/features/actions";
+import { confirmArchive, openInMenu, rename } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
+import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
 import { NewAgentDialog } from "./src/features/NewAgent";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
@@ -14,6 +15,7 @@ import {
   isNewAgentOpen,
   isPaletteOpen,
   isSidebarShown,
+  logsPath,
   revealInFinder,
   resumeAgent,
   selectAdjacent,
@@ -74,10 +76,20 @@ function applicationMenu() {
           { type: "separator" },
           { label: "Rename…", disabled: !a, onSelect: () => a && rename(a.id, a.title) },
           { label: "Reveal in Finder", shortcut: "mod+shift+r", disabled: !a, onSelect: () => a && revealInFinder(a.cwd) },
+          openInMenu(a?.cwd, true),
           { label: "Archive…", shortcut: "mod+backspace", when: "notEditing", disabled: !a, onSelect: () => a && confirmArchive(a.id, a.title, a.state !== "ended") },
           { type: "separator" },
           { label: "Previous Agent", shortcut: "alt+mod+up", onSelect: () => selectAdjacent(-1) },
           { label: "Next Agent", shortcut: "alt+mod+down", onSelect: () => selectAdjacent(1) },
+        ],
+      },
+      { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }] },
+      {
+        label: "Help",
+        submenu: [
+          { label: "Keyboard Shortcuts", shortcut: "mod+/", onSelect: () => setShortcutsOpen(!isShortcutsOpen()) },
+          { type: "separator" },
+          { label: "Show Logs in Finder", disabled: !logsPath(), onSelect: () => revealInFinder(logsPath()!) },
         ],
       },
     ]);
@@ -109,7 +121,13 @@ function SidebarSlot() {
 
 function App() {
   applicationMenu();
-  startAttention(currentWindow());
+  const win = currentWindow();
+  startAttention(win);
+  // The window's title names the selected agent (the Window menu, Mission Control, VoiceOver).
+  effect(() => {
+    const a = selected();
+    win.set({ title: a ? `${a.title} — ${a.providerLabel}` : "ADE" });
+  });
   return (
     <View class="flex-1 flex-row">
       <SidebarSlot />
@@ -122,6 +140,7 @@ function App() {
       </If>
       <CommandPalette />
       <ArchiveDialog />
+      <ShortcutsDialog />
     </View>
   );
 }

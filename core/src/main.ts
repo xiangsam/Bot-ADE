@@ -32,7 +32,7 @@ mgr.on("log", (s) => log(s));
 
 type Handler = (p: any) => unknown | Promise<unknown>;
 const handlers: Record<string, Handler> = {
-  hello: () => ({ version: VERSION, connected: mgr.connected, hc: mgr.hc?.version, home: homedir() }),
+  hello: () => ({ version: VERSION, connected: mgr.connected, hc: mgr.hc?.version, home: homedir(), logs: logDir }),
   "agents.list": () => mgr.list(),
   "agents.create": (p) => mgr.create(p),
   "agents.send": (p) => mgr.send(p.id, p.text),
@@ -61,6 +61,14 @@ const handlers: Record<string, Handler> = {
     return { path, ok: !!path && existsSync(path) && statSync(path).isDirectory() };
   },
   "fs.reveal": (p) => new Promise((res) => execFile("/usr/bin/open", ["-R", String(p.path)], () => res(null))),
+  // Known editors and terminals that are installed, in the order they're offered.
+  "fs.apps": () => {
+    const roots = ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities"];
+    const has = (n: string) => roots.some((r) => existsSync(join(r, `${n}.app`)));
+    const editors = ["Visual Studio Code", "Cursor", "Zed", "Windsurf", "Xcode", "Sublime Text"].filter(has);
+    const terminals = ["Terminal", "iTerm", "Ghostty", "Warp", "WezTerm", "kitty", "Alacritty"].filter(has);
+    return { editors, terminals };
+  },
   "fs.openIn": (p) => new Promise((res) => execFile("/usr/bin/open", p.app ? ["-a", String(p.app), String(p.path)] : [String(p.path)], () => res(null))),
   "prefs.get": () => mgr.state.state.prefs,
   "prefs.set": (p) => {

@@ -114,7 +114,7 @@ export function CommandPalette() {
   );
 }
 
-const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "archive", toggle: "terminal", interrupt: "stop", archive: "archive" };
+const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", toggle: "terminal", interrupt: "stop", archive: "archive" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
 function PaletteRow(props: { entry: CommandEntry }) {
