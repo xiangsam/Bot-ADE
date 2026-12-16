@@ -1,0 +1,20 @@
+{
+  "name": "ADE",
+  "id": "dev.ade.app",
+  "version": "0.1.0",
+  "build": 1,
+  "appearance": "system",
+  "theme": "./theme.json",
+  "window": {
+    "title": "ADE",
+    "titleBar": { "style": "hidden", "height": 52 }
+  },
+  "capabilities": {
+    "windows": true,
+    "process": { "execute": ["/bin/sh"] },
+    "picker": true,
+    "clipboard": true,
+    "openUrl": { "schemes": ["https", "http", "file"] },
+    "fs": { "read": ["${homeDir}"], "write": ["${dataDir}"] }
+  }
+}

@@ -5,6 +5,8 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { execFile } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
 import { AgentManager } from "./agents.ts";
 import { adeHome } from "./state.ts";
 
@@ -53,6 +55,13 @@ const handlers: Record<string, Handler> = {
   "projects.list": () => mgr.projects(),
   "archive.list": () => mgr.archived(),
   "archive.restore": (p) => mgr.restoreArchived(p.id),
+  "fs.chooseFolder": (p) => chooseFolder(p?.prompt),
+  "fs.isDir": (p) => {
+    const path = expandHome(String(p.path ?? ""));
+    return { path, ok: !!path && existsSync(path) && statSync(path).isDirectory() };
+  },
+  "fs.reveal": (p) => new Promise((res) => execFile("/usr/bin/open", ["-R", String(p.path)], () => res(null))),
+  "fs.openIn": (p) => new Promise((res) => execFile("/usr/bin/open", p.app ? ["-a", String(p.app), String(p.path)] : [String(p.path)], () => res(null))),
   "prefs.get": () => mgr.state.state.prefs,
   "prefs.set": (p) => {
     Object.assign(mgr.state.state.prefs, p);
@@ -60,6 +69,21 @@ const handlers: Record<string, Handler> = {
     return mgr.state.state.prefs;
   },
 };
+
+function expandHome(p: string) {
+  return p.startsWith("~") ? join(homedir(), p.slice(1)) : p;
+}
+
+function chooseFolder(prompt?: string): Promise<{ path: string | null }> {
+  const script = `POSIX path of (choose folder with prompt ${JSON.stringify(prompt ?? "Choose a project folder")})`;
+  return new Promise((res) => {
+    execFile("/usr/bin/osascript", ["-e", script], { timeout: 600000 }, (err, stdout) => {
+      if (err) return res({ path: null });
+      const path = stdout.trim().replace(/\/$/, "");
+      res({ path: path || null });
+    });
+  });
+}
 
 const rl = createInterface({ input: process.stdin });
 rl.on("line", async (line) => {

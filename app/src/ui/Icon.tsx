@@ -1,0 +1,391 @@
+// Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
+// with the tint as stroke. Every icon in the app comes from here.
+import { Canvas, type CanvasRenderingContext2D } from "nsh";
+
+export type IconName =
+  | "plus"
+  | "compose"
+  | "sidebar"
+  | "search"
+  | "chat"
+  | "terminal"
+  | "stop"
+  | "send"
+  | "more"
+  | "folder"
+  | "check"
+  | "close"
+  | "chevron-right"
+  | "chevron-down"
+  | "play"
+  | "archive"
+  | "pencil"
+  | "gear"
+  | "warning"
+  | "copy"
+  | "bolt"
+  | "tool"
+  | "brain"
+  | "reveal"
+  | "command"
+  | "doc"
+  | "globe"
+  | "list"
+  | "clock"
+  | "circle";
+
+type Draw = (c: CanvasRenderingContext2D) => void;
+
+const line = (c: CanvasRenderingContext2D, pts: number[]) => {
+  c.beginPath();
+  c.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
+  c.stroke();
+};
+
+const roundRect = (c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.lineTo(x + w - r, y);
+  c.arcTo(x + w, y, x + w, y + r, r);
+  c.lineTo(x + w, y + h - r);
+  c.arcTo(x + w, y + h, x + w - r, y + h, r);
+  c.lineTo(x + r, y + h);
+  c.arcTo(x, y + h, x, y + h - r, r);
+  c.lineTo(x, y + r);
+  c.arcTo(x, y, x + r, y, r);
+  c.closePath();
+};
+
+const glyphs: Record<IconName, Draw> = {
+  plus: (c) => {
+    line(c, [10, 4, 10, 16]);
+    line(c, [4, 10, 16, 10]);
+  },
+  compose: (c) => {
+    roundRect(c, 3.5, 4.5, 12, 12, 3);
+    c.stroke();
+    line(c, [9, 11, 16.5, 3.5]);
+  },
+  sidebar: (c) => {
+    roundRect(c, 2.5, 4, 15, 12, 2.6);
+    c.stroke();
+    line(c, [7.5, 4, 7.5, 16]);
+  },
+  search: (c) => {
+    c.beginPath();
+    c.arc(8.75, 8.75, 5, 0, Math.PI * 2);
+    c.stroke();
+    line(c, [12.5, 12.5, 16.5, 16.5]);
+  },
+  chat: (c) => {
+    c.beginPath();
+    c.moveTo(6.5, 15.8);
+    c.lineTo(6.5, 13.6);
+    c.arcTo(3, 13.6, 3, 10, 3.6);
+    c.lineTo(3, 7.6);
+    c.arcTo(3, 4, 6.6, 4, 3.6);
+    c.lineTo(13.4, 4);
+    c.arcTo(17, 4, 17, 7.6, 3.6);
+    c.lineTo(17, 10);
+    c.arcTo(17, 13.6, 13.4, 13.6, 3.6);
+    c.lineTo(9.6, 13.6);
+    c.closePath();
+    c.stroke();
+  },
+  terminal: (c) => {
+    roundRect(c, 2.5, 4, 15, 12, 2.6);
+    c.stroke();
+    line(c, [6, 8, 8.6, 10, 6, 12]);
+    line(c, [10, 12.2, 13.5, 12.2]);
+  },
+  stop: (c) => {
+    roundRect(c, 5.5, 5.5, 9, 9, 2);
+    c.fill();
+  },
+  send: (c) => {
+    line(c, [10, 15.5, 10, 4.8]);
+    line(c, [5.6, 9, 10, 4.6, 14.4, 9]);
+  },
+  more: (c) => {
+    for (const x of [5, 10, 15]) {
+      c.beginPath();
+      c.arc(x, 10, 1.25, 0, Math.PI * 2);
+      c.fill();
+    }
+  },
+  folder: (c) => {
+    c.beginPath();
+    c.moveTo(2.8, 6.2);
+    c.arcTo(2.8, 4.4, 4.6, 4.4, 1.6);
+    c.lineTo(7.6, 4.4);
+    c.lineTo(9.2, 6);
+    c.lineTo(15.4, 6);
+    c.arcTo(17.2, 6, 17.2, 7.8, 1.6);
+    c.lineTo(17.2, 14);
+    c.arcTo(17.2, 15.8, 15.4, 15.8, 1.6);
+    c.lineTo(4.6, 15.8);
+    c.arcTo(2.8, 15.8, 2.8, 14, 1.6);
+    c.closePath();
+    c.stroke();
+  },
+  check: (c) => line(c, [4.6, 10.4, 8.4, 14, 15.4, 6.2]),
+  close: (c) => {
+    line(c, [5.5, 5.5, 14.5, 14.5]);
+    line(c, [14.5, 5.5, 5.5, 14.5]);
+  },
+  "chevron-right": (c) => line(c, [8, 5, 13, 10, 8, 15]),
+  "chevron-down": (c) => line(c, [5, 8, 10, 13, 15, 8]),
+  play: (c) => {
+    c.beginPath();
+    c.moveTo(6.5, 4.8);
+    c.lineTo(15, 10);
+    c.lineTo(6.5, 15.2);
+    c.closePath();
+    c.fill();
+  },
+  archive: (c) => {
+    roundRect(c, 2.8, 4, 14.4, 3.6, 1.2);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(4, 7.6);
+    c.lineTo(4, 14.4);
+    c.arcTo(4, 16, 5.6, 16, 1.6);
+    c.lineTo(14.4, 16);
+    c.arcTo(16, 16, 16, 14.4, 1.6);
+    c.lineTo(16, 7.6);
+    c.stroke();
+    line(c, [8, 10.6, 12, 10.6]);
+  },
+  pencil: (c) => {
+    c.beginPath();
+    c.moveTo(4, 16);
+    c.lineTo(4.8, 12.6);
+    c.lineTo(13, 4.4);
+    c.lineTo(15.6, 7);
+    c.lineTo(7.4, 15.2);
+    c.closePath();
+    c.stroke();
+    line(c, [11.2, 6.2, 13.8, 8.8]);
+  },
+  gear: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 2.6, 0, Math.PI * 2);
+    c.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      line(c, [10 + Math.cos(a) * 5.2, 10 + Math.sin(a) * 5.2, 10 + Math.cos(a) * 7, 10 + Math.sin(a) * 7]);
+    }
+    c.beginPath();
+    c.arc(10, 10, 5.2, 0, Math.PI * 2);
+    c.stroke();
+  },
+  warning: (c) => {
+    c.beginPath();
+    c.moveTo(10, 3.6);
+    c.lineTo(17, 16);
+    c.lineTo(3, 16);
+    c.closePath();
+    c.stroke();
+    line(c, [10, 8.2, 10, 11.6]);
+    c.beginPath();
+    c.arc(10, 13.8, 0.9, 0, Math.PI * 2);
+    c.fill();
+  },
+  copy: (c) => {
+    roundRect(c, 6.5, 6.5, 10, 10, 2.2);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(13.5, 6.5);
+    c.lineTo(13.5, 5.6);
+    c.arcTo(13.5, 3.5, 11.4, 3.5, 2.1);
+    c.lineTo(5.6, 3.5);
+    c.arcTo(3.5, 3.5, 3.5, 5.6, 2.1);
+    c.lineTo(3.5, 11.4);
+    c.arcTo(3.5, 13.5, 5.6, 13.5, 2.1);
+    c.lineTo(6.5, 13.5);
+    c.stroke();
+  },
+  bolt: (c) => {
+    c.beginPath();
+    c.moveTo(11.2, 2.8);
+    c.lineTo(4.8, 11.2);
+    c.lineTo(9.6, 11.2);
+    c.lineTo(8.8, 17.2);
+    c.lineTo(15.2, 8.8);
+    c.lineTo(10.4, 8.8);
+    c.closePath();
+    c.stroke();
+  },
+  tool: (c) => {
+    c.beginPath();
+    c.arc(13, 7, 3.2, Math.PI * 0.75, Math.PI * 2.25);
+    c.stroke();
+    line(c, [10.8, 9.2, 4.4, 15.6]);
+  },
+  brain: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 6.5, 0, Math.PI * 2);
+    c.stroke();
+    for (const [x, y] of [
+      [7, 10],
+      [10, 10],
+      [13, 10],
+    ]) {
+      c.beginPath();
+      c.arc(x, y, 0.95, 0, Math.PI * 2);
+      c.fill();
+    }
+  },
+  reveal: (c) => {
+    roundRect(c, 3, 3, 14, 14, 3);
+    c.stroke();
+    line(c, [8.5, 11.5, 13.5, 6.5]);
+    line(c, [9.5, 6.5, 13.5, 6.5, 13.5, 10.5]);
+  },
+  command: (c) => {
+    c.beginPath();
+    for (const [x, y] of [
+      [6.5, 6.5],
+      [13.5, 6.5],
+      [13.5, 13.5],
+      [6.5, 13.5],
+    ]) {
+      c.moveTo(x + 2, y);
+      c.arc(x, y, 2, 0, Math.PI * 2);
+    }
+    c.stroke();
+    roundRect(c, 6.5, 6.5, 7, 7, 0.1);
+    c.stroke();
+  },
+  doc: (c) => {
+    c.beginPath();
+    c.moveTo(5, 3.5);
+    c.lineTo(11.5, 3.5);
+    c.lineTo(15, 7);
+    c.lineTo(15, 16.5);
+    c.lineTo(5, 16.5);
+    c.closePath();
+    c.stroke();
+    line(c, [11.5, 3.5, 11.5, 7, 15, 7]);
+  },
+  globe: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 6.6, 0, Math.PI * 2);
+    c.stroke();
+    c.beginPath();
+    c.ellipse(10, 10, 3, 6.6, 0, 0, Math.PI * 2);
+    c.stroke();
+    line(c, [3.4, 10, 16.6, 10]);
+  },
+  list: (c) => {
+    for (const y of [6, 10, 14]) {
+      line(c, [7.5, y, 16, y]);
+      c.beginPath();
+      c.arc(4.5, y, 0.95, 0, Math.PI * 2);
+      c.fill();
+    }
+  },
+  clock: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 6.6, 0, Math.PI * 2);
+    c.stroke();
+    line(c, [10, 6, 10, 10, 13, 11.6]);
+  },
+  circle: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 6, 0, Math.PI * 2);
+    c.stroke();
+  },
+};
+
+export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number }) {
+  const size = () => props.size ?? 16;
+  return (
+    <Canvas
+      style={{ pointerEvents: "none", width: size(), height: size() }}
+      accessibilityElementsHidden
+      draw={(cx, { width }) => {
+        cx.scale(width / 20, width / 20);
+        cx.strokeStyle = props.tint;
+        cx.fillStyle = props.tint;
+        cx.lineWidth = props.weight ?? 1.55;
+        cx.lineCap = "round";
+        cx.lineJoin = "round";
+        glyphs[props.name](cx);
+      }}
+    />
+  );
+}
+
+/** The harness's mark: a small rounded tile in its brand color with its glyph. */
+export function ProviderMark(props: { provider: string; size?: number }) {
+  const size = () => props.size ?? 18;
+  return (
+    <Canvas
+      style={{ pointerEvents: "none", width: size(), height: size() }}
+      accessibilityElementsHidden
+      draw={(c, { width }) => {
+        c.scale(width / 20, width / 20);
+        const tile = (fill: string) => {
+          roundRect(c, 0, 0, 20, 20, 5.2);
+          c.fillStyle = fill;
+          c.fill();
+        };
+        c.lineCap = "round";
+        c.lineJoin = "round";
+        switch (props.provider) {
+          case "claude": {
+            tile("#d97757");
+            c.strokeStyle = "#fff8f3";
+            c.lineWidth = 1.9;
+            for (let i = 0; i < 8; i++) {
+              const a = (i * Math.PI) / 4 + Math.PI / 8;
+              const r = i % 2 ? 5.6 : 6.6;
+              line(c, [10 + Math.cos(a) * 1.6, 10 + Math.sin(a) * 1.6, 10 + Math.cos(a) * r, 10 + Math.sin(a) * r]);
+            }
+            break;
+          }
+          case "codex": {
+            tile("#111114");
+            c.strokeStyle = "#ffffff";
+            c.lineWidth = 1.6;
+            // A hexagonal knot.
+            c.beginPath();
+            for (let i = 0; i <= 6; i++) {
+              const a = (i * Math.PI) / 3 + Math.PI / 6;
+              const x = 10 + Math.cos(a) * 5.6;
+              const y = 10 + Math.sin(a) * 5.6;
+              if (i === 0) c.moveTo(x, y);
+              else c.lineTo(x, y);
+            }
+            c.stroke();
+            line(c, [7.6, 8.4, 9.6, 10, 7.6, 11.6]);
+            line(c, [10.8, 12, 12.8, 12]);
+            break;
+          }
+          case "pi": {
+            tile("#5b5bd6");
+            c.strokeStyle = "#ffffff";
+            c.lineWidth = 1.8;
+            line(c, [5, 7, 15, 7]);
+            line(c, [8, 7, 7.4, 14.6]);
+            c.beginPath();
+            c.moveTo(12.4, 7);
+            c.lineTo(12.4, 13);
+            c.quadraticCurveTo(12.4, 14.6, 14.2, 14.4);
+            c.stroke();
+            break;
+          }
+          default: {
+            tile("#3a3a3c");
+            c.strokeStyle = "#ffffff";
+            c.lineWidth = 1.7;
+            line(c, [5.6, 7, 8.6, 10, 5.6, 13]);
+            line(c, [10.4, 13.2, 14.4, 13.2]);
+          }
+        }
+      }}
+    />
+  );
+}

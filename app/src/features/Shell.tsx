@@ -1,0 +1,136 @@
+// Empty state, command palette and toasts.
+import { createMotion, Text, View } from "nsh";
+import { Command, Dialog } from "nsh/base";
+import {
+  agents,
+  archiveAgent,
+  dismissToast,
+  interrupt,
+  isPaletteOpen,
+  select,
+  selected,
+  setNewAgentOpen,
+  setPaletteOpen,
+  setViewMode,
+  toastList,
+  viewModeOf,
+} from "../store";
+import { Button, Kbd } from "../ui/Button";
+import { Icon, ProviderMark } from "../ui/Icon";
+import { dur, reduced, settle } from "../ui/motion";
+import { tint } from "../ui/theme";
+
+export function EmptyState() {
+  const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
+  if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [8, 0] }, duration: dur.slower, easing: settle });
+  return (
+    <View class="flex-1 bg-background">
+      <View class="h-[52px]" />
+      <View class="flex-1 items-center justify-center gap-5 pb-16" style={m.style}>
+        <View class="flex-row gap-2">
+          <ProviderMark provider="claude" size={34} />
+          <ProviderMark provider="codex" size={34} />
+          <ProviderMark provider="pi" size={34} />
+        </View>
+        <View class="items-center gap-1.5">
+          <Text class="text-[20px] font-semibold text-foreground">Your agents, one window</Text>
+          <Text class="max-w-[380px] text-center text-[13px] leading-[19px] text-muted-foreground">
+            Run Claude Code, Codex or Pi as real CLIs. Read them as a chat, drop into the terminal at any moment.
+          </Text>
+        </View>
+        <Button label="New Agent" icon="plus" variant="prominent" size="large" shortcut="⌘N" onPress={() => setNewAgentOpen(true)} />
+        <View class="flex-row items-center gap-4 pt-2">
+          <View class="flex-row items-center gap-1.5">
+            <Kbd>⌘K</Kbd>
+            <Text class="text-[11.5px] text-faint">Command palette</Text>
+          </View>
+          <View class="flex-row items-center gap-1.5">
+            <Kbd>⌘J</Kbd>
+            <Text class="text-[11.5px] text-faint">Chat ⇄ Terminal</Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function CommandPalette() {
+  const items = () => {
+    const a = selected();
+    const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
+      { id: "new", label: "New Agent…", group: "Actions", shortcut: "⌘N" },
+    ];
+    if (a) {
+      list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: "⌘J" });
+      if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: "⌘." });
+      list.push({ id: "archive", label: `Archive “${a.title}”`, group: "Actions" });
+    }
+    for (const x of agents()) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel] });
+    return list;
+  };
+  const run = (id: string) => {
+    setPaletteOpen(false);
+    const a = selected();
+    if (id === "new") setNewAgentOpen(true);
+    else if (id === "toggle" && a) setViewMode(a.id, viewModeOf(a.id) === "chat" ? "terminal" : "chat");
+    else if (id === "interrupt" && a) interrupt(a.id);
+    else if (id === "archive" && a) archiveAgent(a.id);
+    else if (id.startsWith("go:")) select(id.slice(3));
+  };
+  return (
+    <Dialog
+      open={isPaletteOpen()}
+      onOpenChange={(e) => setPaletteOpen(e.open)}
+      accessibilityLabel="Command palette"
+      animation="fade"
+      backdropClass="bg-transparent"
+      class="mx-auto mt-[14%] w-[560px] max-w-full overflow-hidden rounded-[14px] border border-border bg-popover shadow-2xl"
+    >
+      <Command
+        items={items()}
+        autoFocus
+        placeholder="Search agents and actions"
+        onSelect={({ id }) => run(id)}
+        class="max-h-[420px]"
+        searchBarClass="h-[46px] flex-row items-center gap-2 border-b border-line px-4"
+        searchClass="flex-1 text-[15px] text-foreground"
+        searchPrefix={<Icon name="search" size={16} tint={tint("muted-foreground")} />}
+        listClass="p-1.5"
+        itemClass="rounded-[7px] px-3 py-[7px] text-[13px] text-foreground focus:bg-primary focus:text-primary-foreground"
+        groupClass="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
+        empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
+      />
+    </Dialog>
+  );
+}
+
+function ToastView(props: { id: number; title: string; tone: "info" | "error" }) {
+  const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 12 } });
+  if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [12, 0] }, duration: dur.slow, easing: settle });
+  return (
+    <View
+      style={m.style}
+      role="alert"
+      class="flex-row items-center gap-2.5 rounded-[12px] border border-border bg-popover px-3.5 py-2.5 shadow-xl"
+      macos={{ backdrop: { material: "hudWindow", blending: "withinWindow" } }}
+    >
+      <Icon name={props.tone === "error" ? "warning" : "check"} size={15} tint={props.tone === "error" ? tint("destructive") : tint("success")} />
+      <Text class="max-w-[420px] text-[12.5px] text-foreground" style={{ numberOfLines: 3 }}>
+        {props.title}
+      </Text>
+      <View role="button" accessibilityLabel="Dismiss" onPress={() => dismissToast(props.id)} class="rounded-[5px] p-0.5 hover:bg-hover">
+        <Icon name="close" size={12} tint={tint("muted-foreground")} />
+      </View>
+    </View>
+  );
+}
+
+export function Toasts() {
+  return (
+    <View class="absolute bottom-24 left-0 right-0 items-center gap-2" style={{ pointerEvents: "box-none" }}>
+      <Each of={toastList()} key={(t) => t.id}>
+        {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} />}
+      </Each>
+    </View>
+  );
+}

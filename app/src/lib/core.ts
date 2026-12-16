@@ -1,0 +1,146 @@
+// The app's line to ade-core (~/.ade/bin/ade-core), a child process speaking
+// line-delimited JSON. One instance per app.
+import process from "process";
+
+export type ProviderId = "claude" | "codex" | "pi" | "shell";
+export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
+
+export interface PromptOption {
+  label: string;
+  detail?: string;
+  keys: string[];
+  selected?: boolean;
+}
+
+export interface PromptCard {
+  question: string;
+  options: PromptOption[];
+  hint?: string;
+}
+
+export interface Agent {
+  id: string;
+  terminal: string;
+  provider: ProviderId;
+  providerLabel: string;
+  cwd: string;
+  project: string;
+  title: string;
+  state: AgentState;
+  statusKind?: string | null;
+  statusMsg?: string;
+  turn: number;
+  unread: boolean;
+  createdMs: number;
+  activityMs: number;
+  sessionId?: string;
+  exitCode?: number | null;
+  prompt?: PromptCard | null;
+  lastText?: string;
+  items: number;
+}
+
+export type ChatItem =
+  | { id: string; kind: "user"; text: string; ts?: string; images?: number }
+  | { id: string; kind: "assistant"; text: string; ts?: string }
+  | { id: string; kind: "thinking"; text: string; ts?: string }
+  | { id: string; kind: "tool"; name: string; title: string; detail?: string; status: "running" | "done" | "error"; result?: string; ts?: string }
+  | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error"; ts?: string }
+  | { id: string; kind: "command"; text: string; output?: string; ts?: string };
+
+type Listener = (d: any) => void;
+
+class CoreClient {
+  private child?: ReturnType<typeof process.spawn>;
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private listeners = new Map<string, Set<Listener>>();
+  private restarts = 0;
+  running = false;
+
+  start() {
+    if (this.running) return;
+    try {
+      this.child = process.spawn("/bin/sh", ["-c", 'exec "$HOME/.ade/bin/ade-core"'], { stdin: "pipe", lines: true });
+    } catch (e) {
+      this.emit("core", { running: false, error: String(e) });
+      return;
+    }
+    this.running = true;
+    this.child.on("stdout", (line: string) => this.onLine(line));
+    this.child.on("stderr", (line: string) => console.log("[core]", line));
+    this.child.on("exit", (r) => {
+      this.running = false;
+      for (const p of this.pending.values()) p.reject(new Error("ADE core stopped"));
+      this.pending.clear();
+      this.emit("core", { running: false, error: `ADE core exited (${r.code ?? r.signal})` });
+      // Restart with backoff.
+      const delay = Math.min(500 * 2 ** this.restarts++, 10000);
+      setTimeout(() => this.start(), delay);
+    });
+    this.emit("core", { running: true });
+  }
+
+  private onLine(line: string) {
+    if (!line) return;
+    let msg: any;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (msg.id != null) {
+      const p = this.pending.get(msg.id);
+      if (!p) return;
+      this.pending.delete(msg.id);
+      if (msg.e) p.reject(Object.assign(new Error(msg.e.message), { kind: msg.e.kind }));
+      else p.resolve(msg.r);
+      return;
+    }
+    if (msg.ev) {
+      if (msg.ev === "connection" && msg.d?.connected) this.restarts = 0;
+      this.emit(msg.ev, msg.d);
+    }
+  }
+
+  call<T = any>(m: string, p: Record<string, unknown> = {}): Promise<T> {
+    if (!this.child || !this.running) return Promise.reject(new Error("ADE core is not running"));
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      try {
+        this.child!.write(JSON.stringify({ id, m, p }) + "\n");
+      } catch (e) {
+        this.pending.delete(id);
+        reject(e as Error);
+      }
+    });
+  }
+
+  /** Fire and forget (terminal input). */
+  notify(m: string, p: Record<string, unknown> = {}) {
+    if (!this.child || !this.running) return;
+    try {
+      this.child.write(JSON.stringify({ m, p }) + "\n");
+    } catch {}
+  }
+
+  on(ev: string, fn: Listener): () => void {
+    let s = this.listeners.get(ev);
+    if (!s) this.listeners.set(ev, (s = new Set()));
+    s.add(fn);
+    return () => s!.delete(fn);
+  }
+
+  private emit(ev: string, d: any) {
+    for (const fn of this.listeners.get(ev) ?? []) {
+      try {
+        fn(d);
+      } catch (e) {
+        console.log("listener error", ev, String(e));
+      }
+    }
+  }
+}
+
+export const core = new CoreClient();

@@ -1,0 +1,144 @@
+// Start a CLI in a project: harness, folder and an optional first message.
+import { effect, signal, Text, View } from "nsh";
+import { Button as BaseButton, Dialog, Input } from "nsh/base";
+import type { ProviderId } from "../lib/core";
+import { shortPath } from "../lib/format";
+import { chooseFolder, createAgent, isNewAgentOpen, projects, selected, setNewAgentOpen } from "../store";
+import { Button } from "../ui/Button";
+import { Icon, ProviderMark } from "../ui/Icon";
+import { tint } from "../ui/theme";
+
+const PROVIDERS: { id: ProviderId; label: string; note: string }[] = [
+  { id: "claude", label: "Claude Code", note: "Anthropic" },
+  { id: "codex", label: "Codex", note: "OpenAI" },
+  { id: "pi", label: "Pi", note: "pi-mono" },
+  { id: "shell", label: "Terminal", note: "Your shell" },
+];
+
+const lastProvider = signal<ProviderId>("claude");
+
+export function NewAgentDialog() {
+  const provider = signal<ProviderId>(lastProvider());
+  const folder = signal<string>("");
+  const prompt = signal("");
+  const busy = signal(false);
+  const tried = signal(false);
+
+  // Each time it opens: the current agent's project, else the most recent one.
+  effect(() => {
+    if (!isNewAgentOpen()) return;
+    tried.set(false);
+    prompt.set("");
+    provider.set(lastProvider());
+    folder.set(selected()?.cwd ?? projects()[0]?.path ?? "");
+  });
+
+  const folderError = () => (tried() && !folder() ? "Choose a project folder." : null);
+
+  const start = async () => {
+    tried.set(true);
+    if (!folder() || busy()) return;
+    busy.set(true);
+    lastProvider.set(provider());
+    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: provider() === "shell" ? undefined : prompt() });
+    busy.set(false);
+    if (a) setNewAgentOpen(false);
+  };
+
+  const pick = async () => {
+    const r = await chooseFolder();
+    if (r?.path) folder.set(r.path);
+  };
+
+  return (
+    <Dialog
+      open={isNewAgentOpen()}
+      onOpenChange={(e) => setNewAgentOpen(e.open)}
+      accessibilityLabel="New agent"
+      animation="fade"
+      backdropClass="bg-transparent"
+      class="m-auto w-[520px] max-w-full gap-5 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+    >
+      <View class="gap-1">
+        <Text role="header" class="text-[15px] font-semibold text-foreground">
+          New Agent
+        </Text>
+        <Text class="text-[12.5px] text-muted-foreground">Starts the real CLI in herdr-core. Switch between chat and terminal at any time.</Text>
+      </View>
+
+      <View class="gap-2">
+        <Text class="text-[12px] font-medium text-muted-foreground">Harness</Text>
+        <View class="flex-row gap-2" role="radiogroup" accessibilityLabel="Harness">
+          <Each of={PROVIDERS} key={(p) => p.id}>
+            {(p) => (
+              <BaseButton
+                onPress={() => provider.set(p().id)}
+                accessibilityLabel={p().label}
+                role="radio"
+                accessibilityState={{ checked: provider() === p().id }}
+                class={`flex-1 items-center gap-1.5 rounded-[10px] border px-2 py-3 transition-all duration-150 active:scale-[0.97] ${provider() === p().id ? "border-primary bg-info-tint" : "border-border bg-card hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+              >
+                <ProviderMark provider={p().id} size={26} />
+                <Text class="text-[12.5px] font-medium text-foreground">{p().label}</Text>
+                <Text class="text-[10.5px] text-muted-foreground">{p().note}</Text>
+              </BaseButton>
+            )}
+          </Each>
+        </View>
+      </View>
+
+      <View class="gap-2">
+        <Text class="text-[12px] font-medium text-muted-foreground">Project</Text>
+        <BaseButton
+          onPress={pick}
+          accessibilityLabel={folder() ? `Project folder ${folder()}. Choose another` : "Choose a project folder"}
+          class={`h-[34px] flex-row items-center gap-2 rounded-[8px] border bg-field px-3 hover:bg-hover active:bg-pressed ${folderError() ? "border-destructive" : "border-input"}`}
+        >
+          <Icon name="folder" size={15} tint={tint("primary")} />
+          <Text class={`flex-1 text-[13px] ${folder() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
+            {folder() ? shortPath(folder()) : "Choose a folder…"}
+          </Text>
+          <Text class="text-[12px] text-primary">Choose…</Text>
+        </BaseButton>
+        <If when={folderError()}>
+          <Text class="text-[11.5px] text-destructive">{folderError()}</Text>
+        </If>
+        <If when={projects().length > 0}>
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={projects().slice(0, 6)} key={(p) => p.path}>
+              {(p) => (
+                <BaseButton
+                  onPress={() => folder.set(p().path)}
+                  accessibilityLabel={`Use ${p().name}`}
+                  class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-all duration-150 active:scale-[0.97] ${folder() === p().path ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
+                >
+                  <Text class={`text-[11.5px] ${folder() === p().path ? "text-primary" : "text-muted-foreground"}`}>{p().name}</Text>
+                </BaseButton>
+              )}
+            </Each>
+          </View>
+        </If>
+      </View>
+
+      <If when={provider() !== "shell"}>
+        <View class="gap-2">
+          <Text class="text-[12px] font-medium text-muted-foreground">First message (optional)</Text>
+          <Input
+            value={prompt()}
+            onChange={({ value }) => prompt.set(value)}
+            multiline
+            submitBehavior="newline"
+            placeholder="What should it work on?"
+            accessibilityLabel="First message"
+            class="min-h-[72px] max-h-[160px] rounded-[8px] border border-input bg-field px-3 py-2 text-[13px] text-foreground focus-visible:border-ring"
+          />
+        </View>
+      </If>
+
+      <View class="flex-row items-center justify-end gap-2">
+        <Button label="Cancel" onPress={() => setNewAgentOpen(false)} />
+        <Button label={busy() ? "Starting…" : "Start"} variant="prominent" disabled={busy()} onPress={start} />
+      </View>
+    </Dialog>
+  );
+}
