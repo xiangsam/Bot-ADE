@@ -1,5 +1,5 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
-import { createMotion, effect, keymap, signal, Text, View, type InputRef } from "nsh";
+import { createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import type { Agent, PromptCard as Card } from "../lib/core";
 import {
@@ -23,6 +23,13 @@ import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
+
+/** Splits `a \`code\` b` into plain and code runs (an unpaired backtick stays plain). */
+export function codeSpans(s: string): Array<{ text: string; code: boolean }> {
+  const parts = s.split("`");
+  if (parts.length % 2 === 0) return [{ text: s, code: false }];
+  return parts.map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text);
+}
 
 export function PromptCard(props: { agent: Agent; card: Card | null | undefined; leaving?: boolean }) {
   // While Presence fades the card out it keeps showing the last card, inert.
@@ -60,6 +67,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const inert = () => answered() || !!props.leaving;
   // First line is the question; the rest is context (Codex: "Reason: …", "$ command").
   const questionLines = () => (card()?.question ?? "").split("\n").filter(Boolean);
+  const detailLines = () => questionLines().slice(1).filter((l) => !l.startsWith("$ "));
+  const commandLines = () => questionLines().slice(1).filter((l) => l.startsWith("$ "));
   // 1–9 choose an option while the card shows and nothing else has the keys.
   effect(() => {
     const c = props.card;
@@ -72,26 +81,29 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       role="group"
       accessibilityLabel="The agent is waiting for you"
     >
-      <View class="flex-row items-center gap-2">
-        <Icon name="warning" size={15} tint={tint("warning")} weight={1.7} />
-        <Text class="flex-1 text-[13px] font-semibold text-foreground" style={{ numberOfLines: 3 }}>
-          {questionLines()[0] || props.agent.statusMsg || "Waiting for your answer"}
-        </Text>
-      </View>
-      <Each of={questionLines().slice(1)} key={(l) => l}>
-        {(line) =>
-          line().startsWith("$ ") ? (
-            <View class="ml-[23px] rounded-[6px] bg-code px-2.5 py-1.5">
-              <Text class="select-text font-mono text-[12px] text-foreground" style={{ numberOfLines: 4 }}>
-                {line()}
-              </Text>
-            </View>
-          ) : (
-            <Text class="ml-[23px] text-[12px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+      {/* The question and its context read as one group; commands get their own block below. */}
+      <View class="gap-1">
+        <View class="flex-row items-center gap-2">
+          <Icon name="warning" size={15} tint={tint("warning")} weight={1.7} />
+          <Text class="flex-1 text-[13px] font-semibold text-foreground" style={{ numberOfLines: 3 }}>
+            {questionLines()[0] || props.agent.statusMsg || "Waiting for your answer"}
+          </Text>
+        </View>
+        <Each of={detailLines()} key="index">
+          {(line) => (
+            <Text class="ml-[23px] text-[12px] leading-[16px] text-muted-foreground" style={{ numberOfLines: 4 }}>
               {line()}
             </Text>
-          )
-        }
+          )}
+        </Each>
+      </View>
+      {/* Everything that will run stays visible: no clamp, the block scrolls when it is long. */}
+      <Each of={commandLines()} key="index">
+        {(line) => (
+          <Scroll class="ml-[23px] max-h-[132px] rounded-[6px] bg-foreground/5" contentClass="px-2.5 py-1.5">
+            <Text class="select-text font-mono text-[12px] leading-[16px] text-foreground">{line()}</Text>
+          </Scroll>
+        )}
       </Each>
       <If
         when={card() && card()!.options.length > 0}
@@ -123,7 +135,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 <Kbd>{String(index() + 1)}</Kbd>
                 <View class="flex-1">
                   <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>
-                    {option().label}
+                    <Each of={codeSpans(option().label)} key="index">
+                      {(span) => (span().code ? <Text class="font-mono text-[12px]">{span().text}</Text> : <Text>{span().text}</Text>)}
+                    </Each>
                   </Text>
                   <If when={option().detail}>
                     <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
