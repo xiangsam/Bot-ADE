@@ -10,6 +10,8 @@ export type ChatItem =
       name: string;
       title: string;
       detail?: string;
+      /** File edits as diff lines: "-" removed, "+" added, " " context, "@@" a hunk or file header. */
+      diff?: string;
       status: "running" | "done" | "error";
       result?: string;
       ts?: string;
@@ -36,8 +38,46 @@ export function firstLine(s: string): string {
 }
 
 /** A short human title for a tool call. */
-export function toolTitle(name: string, input: any): { title: string; detail?: string } {
+const DIFF_MAX_LINES = 400;
+
+/** Old and new text as diff lines (whole blocks: the CLIs send replaced spans, not line diffs). */
+function replaceDiff(pairs: Array<{ old?: unknown; new?: unknown }>): string | undefined {
+  const out: string[] = [];
+  for (const p of pairs) {
+    const o = typeof p.old === "string" ? p.old : "";
+    const n = typeof p.new === "string" ? p.new : "";
+    if (!o && !n) continue;
+    if (out.length) out.push("@@");
+    if (o) for (const l of o.split("\n")) out.push(`-${l}`);
+    if (n) for (const l of n.split("\n")) out.push(`+${l}`);
+  }
+  return capDiff(out);
+}
+
+function capDiff(lines: string[]): string | undefined {
+  if (!lines.length) return undefined;
+  if (lines.length <= DIFF_MAX_LINES) return lines.join("\n");
+  return [...lines.slice(0, DIFF_MAX_LINES), `@@ ${lines.length - DIFF_MAX_LINES} more lines`].join("\n");
+}
+
+/** A Codex apply_patch body as diff lines: file headers become "@@ path" lines. */
+export function patchDiff(patch: string): string | undefined {
+  const out: string[] = [];
+  for (const l of patch.split("\n")) {
+    const f = l.match(/^\*\*\* (Add|Update|Delete) File: (.+)$/);
+    if (f) out.push(`@@ ${f[1] === "Update" ? "" : `${f[1]} `}${f[2]}`);
+    else if (/^\*\*\* (Begin|End) Patch|^\*\*\* End of File/.test(l)) continue;
+    else if (/^\*\*\* Move to: /.test(l)) out.push(`@@ → ${l.slice(13)}`);
+    else if (l.startsWith("@@")) out.push(l.trim() === "@@" ? "@@" : l);
+    else if (/^[-+ ]/.test(l)) out.push(l);
+  }
+  return capDiff(out);
+}
+
+export function toolTitle(name: string, input: any): { title: string; detail?: string; diff?: string } {
   const i = input ?? {};
+  // Claude names it file_path, Pi path.
+  const file = i.file_path ?? i.path;
   const base = (p: string) => (typeof p === "string" ? p.split("/").filter(Boolean).pop() ?? p : "");
   switch (name) {
     case "Bash":
@@ -48,12 +88,17 @@ export function toolTitle(name: string, input: any): { title: string; detail?: s
       return { title: i.description ? String(i.description) : clip(firstLine(String(cmd)), 80), detail: String(cmd) };
     }
     case "Read":
-      return { title: `Read ${base(i.file_path)}`, detail: i.file_path };
+      return { title: `Read ${base(file)}`, detail: file };
     case "Write":
-      return { title: `Write ${base(i.file_path)}`, detail: i.file_path };
+      return { title: `Write ${base(file)}`, detail: file, diff: typeof i.content === "string" ? capDiff(i.content.split("\n").map((l: string) => `+${l}`)) : undefined };
     case "Edit":
     case "MultiEdit":
-      return { title: `Edit ${base(i.file_path)}`, detail: i.file_path };
+      {
+        const pairs = Array.isArray(i.edits)
+          ? i.edits.map((e: any) => ({ old: e.old_string ?? e.oldText, new: e.new_string ?? e.newText }))
+          : [{ old: i.old_string ?? i.oldText, new: i.new_string ?? i.newText }];
+        return { title: `Edit ${base(file)}`, detail: file, diff: replaceDiff(pairs) };
+      }
     case "NotebookEdit":
       return { title: `Edit ${base(i.notebook_path)}`, detail: i.notebook_path };
     case "Grep":
@@ -80,7 +125,8 @@ export function toolTitle(name: string, input: any): { title: string; detail?: s
         .split("\n")
         .filter((l: string) => /^\*\*\* (Add|Update|Delete) File: /.test(l))
         .map((l: string) => base(l.replace(/^\*\*\* \w+ File: /, "")));
-      return { title: files.length ? `Edit ${files.join(", ")}` : "Apply patch", detail: String(i.input ?? "") };
+      const patch = String(i.input ?? i.patch ?? "");
+      return { title: files.length ? `Edit ${files.join(", ")}` : "Apply patch", detail: patch, diff: patchDiff(patch) };
     }
     default: {
       const s = JSON.stringify(i);

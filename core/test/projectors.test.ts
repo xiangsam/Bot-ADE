@@ -98,3 +98,28 @@ test("codex: a failed exec_command output marks the tool row as an error", () =>
   p.push(call("b", "ls"));
   assert.equal(p.push(out("b", "Process exited with code 0\nOutput:\na\n")).upserts.at(-1)?.status, "done");
 });
+
+test("diffs: Claude Edit/Write, Pi edits[], Codex apply_patch merged with its FileChange", () => {
+  const ts = "2026-12-16T18:20:41.439Z";
+  const claude = new ClaudeProjector();
+  const edit = claude.push(j({ type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "tool_use", id: "e1", name: "Edit", input: { file_path: "/w/a.ts", old_string: "let x = 1", new_string: "let x = 2\nlet y = 3" } }] } })).upserts[0] as any;
+  assert.equal(edit.title, "Edit a.ts");
+  assert.equal(edit.diff, "-let x = 1\n+let x = 2\n+let y = 3");
+  const write = claude.push(j({ type: "assistant", uuid: "a2", message: { role: "assistant", content: [{ type: "tool_use", id: "w1", name: "Write", input: { file_path: "/w/b.md", content: "# hi\nthere" } }] } })).upserts[0] as any;
+  assert.equal(write.diff, "+# hi\n+there");
+
+  const pi = new PiProjector();
+  const pe = pi.push(j({ type: "message", id: "m1", timestamp: ts, message: { role: "assistant", content: [{ type: "toolCall", id: "p1", name: "edit", arguments: { path: "/w/c.toml", edits: [{ oldText: "a = 1", newText: "a = 2" }, { oldText: "b", newText: "c" }] } }] } })).upserts.find((u: any) => u.kind === "tool") as any;
+  assert.equal(pe.title, "Edit c.toml");
+  assert.equal(pe.diff, "-a = 1\n+a = 2\n@@\n-b\n+c");
+
+  const codex = new CodexProjector();
+  const patch = "*** Begin Patch\n*** Update File: /w/d.py\n@@ def f():\n-    return 1\n+    return 2\n*** Add File: /w/e.txt\n+hi\n*** End Patch\n";
+  const call = codex.push(j({ timestamp: ts, type: "response_item", payload: { type: "custom_tool_call", name: "apply_patch", input: patch, call_id: "c1" } })).upserts[0] as any;
+  assert.equal(call.title, "Edit d.py, e.txt");
+  assert.equal(call.diff, "@@ /w/d.py\n@@ def f():\n-    return 1\n+    return 2\n@@ Add /w/e.txt\n+hi");
+  const done = codex.push(j({ timestamp: ts, type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange", id: "c1", changes: { "/w/d.py": { type: "update" }, "/w/e.txt": { type: "add", content: "hi\n" } }, status: "completed" } } })).upserts[0] as any;
+  assert.equal(done.id, "c1");
+  assert.equal(done.status, "done");
+  assert.equal(done.diff, call.diff);
+});

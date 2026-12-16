@@ -69,8 +69,8 @@ export class PiProjector {
         if (b.type === "text" && b.text?.trim()) upserts.push({ id, kind: "assistant", text: b.text, ts });
         else if (b.type === "thinking" && b.thinking?.trim()) upserts.push({ id, kind: "thinking", text: b.thinking, ts });
         else if (b.type === "toolCall") {
-          const { title, detail } = toolTitle(PI_TOOL[b.name] ?? b.name, b.arguments);
-          const item: Extract<ChatItem, { kind: "tool" }> = { id: b.id ?? id, kind: "tool", name: b.name, title, detail, status: "running", ts };
+          const { title, detail, diff } = toolTitle(PI_TOOL[b.name] ?? b.name, b.arguments);
+          const item: Extract<ChatItem, { kind: "tool" }> = { id: b.id ?? id, kind: "tool", name: b.name, title, detail, diff, status: "running", ts };
           this.tools.set(item.id, item);
           upserts.push({ ...item });
         }

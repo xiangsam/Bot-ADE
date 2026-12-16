@@ -1,6 +1,6 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
-import { computed, createMotion, effect, List, signal, Text, View, type JSX } from "nsh";
+import { computed, createMotion, effect, List, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { firstLine } from "../lib/format";
@@ -130,9 +130,46 @@ function toolIcon(name: string) {
   return "tool" as const;
 }
 
+/** Added and removed line counts of a diff ("@@" lines are headers). */
+export function diffStats(diff: string | undefined): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const l of (diff ?? "").split("\n")) {
+    if (l.startsWith("+")) added++;
+    else if (l.startsWith("-")) removed++;
+  }
+  return { added, removed };
+}
+
+/** A file edit, line by line: removed lines on red, added on green, headers muted. */
+function DiffView(props: { diff: string }) {
+  const lines = () => props.diff.split("\n");
+  return (
+    <View class="overflow-hidden rounded-[8px] border border-line bg-code">
+      <Scroll class="max-h-[320px]" contentClass="py-1">
+        <Each of={lines()} key="index">
+          {(line) => {
+            const kind = () => (line().startsWith("@@") ? "head" : line()[0] === "+" ? "add" : line()[0] === "-" ? "del" : "ctx");
+            return (
+              <View class={`px-2.5 ${kind() === "add" ? "bg-success-tint" : kind() === "del" ? "bg-danger-tint" : kind() === "head" ? "pt-1" : ""}`}>
+                <Text
+                  class={`select-text font-mono text-[11.5px] leading-[17px] ${kind() === "head" ? "text-muted-foreground" : "text-foreground"}`}
+                >
+                  {kind() === "head" ? line().replace(/^@@ ?/, "") || "⋯" : line()}
+                </Text>
+              </View>
+            );
+          }}
+        </Each>
+      </Scroll>
+    </View>
+  );
+}
+
 function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
   const open = () => !!expanded()[props.item().id];
-  const hasMore = () => !!(props.item().detail || props.item().result);
+  const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
+  const stats = () => diffStats(props.item().diff);
   return (
     <View class={`${COLUMN} py-[3px] pl-[60px]`}>
       <View
@@ -155,16 +192,29 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
         <Text class="text-[12px] text-foreground shrink" style={{ numberOfLines: 1 }}>
           {props.item().title}
         </Text>
+        <If when={props.item().diff}>
+          <Text class="font-mono text-[11px] text-success">{`+${stats().added}`}</Text>
+          <Text class="font-mono text-[11px] text-destructive">{`−${stats().removed}`}</Text>
+        </If>
         <If when={hasMore()}>
           <Chevron open={open()} />
         </If>
       </View>
       <If when={open()}>
-        <View class="mt-1.5 gap-2 rounded-[8px] border border-line bg-code px-3 py-2.5">
-          <If when={props.item().detail}>
-            <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground" style={{ numberOfLines: 12 }}>
-              {props.item().detail}
-            </Text>
+        <View class={props.item().diff ? "mt-1.5 gap-1.5" : "mt-1.5 gap-2 rounded-[8px] border border-line bg-code px-3 py-2.5"}>
+          <If when={props.item().diff} else={
+            <If when={props.item().detail}>
+              <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground" style={{ numberOfLines: 12 }}>
+                {props.item().detail}
+              </Text>
+            </If>
+          }>
+            <If when={props.item().detail && !props.item().detail!.includes("\n")}>
+              <Text class="select-text text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                {props.item().detail}
+              </Text>
+            </If>
+            <DiffView diff={props.item().diff!} />
           </If>
           <If when={props.item().result}>
             <View class="h-px bg-line" />

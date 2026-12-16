@@ -83,6 +83,27 @@ export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<
 
 /** The rollout a running Codex process has open, by its pid (lsof): its path, undefined when none
  * is open, or null when lsof itself could not run. */
+/** FileChange.changes: an object keyed by path (or, defensively, a list with `path`). */
+function fileChanges(raw: unknown): Array<{ path: string; type?: string; content?: string; diff?: string }> {
+  if (Array.isArray(raw)) return raw.map((c: any) => ({ path: String(c?.path ?? ""), type: c?.type, content: c?.content, diff: c?.unified_diff ?? c?.diff }));
+  if (raw && typeof raw === "object")
+    return Object.entries(raw as Record<string, any>).map(([path, c]) => ({ path, type: c?.type, content: c?.content, diff: c?.unified_diff ?? c?.diff }));
+  return [];
+}
+
+function changesDiff(changes: ReturnType<typeof fileChanges>): string | undefined {
+  const lines: string[] = [];
+  for (const c of changes) {
+    lines.push(`@@ ${c.type === "add" ? "Add " : c.type === "delete" ? "Delete " : ""}${c.path}`);
+    if (typeof c.diff === "string") lines.push(...c.diff.split("\n").filter((l) => /^[-+ ]|^@@/.test(l) && !/^(---|\+\+\+) /.test(l)));
+    else if (typeof c.content === "string") {
+      const sign = c.type === "delete" ? "-" : "+";
+      lines.push(...c.content.replace(/\n$/, "").split("\n").map((l) => sign + l));
+    }
+  }
+  return lines.length > changes.length ? lines.slice(0, 400).join("\n") : undefined;
+}
+
 export function codexOpenRollout(pid: number): Promise<string | undefined | null> {
   return new Promise((resolve) => {
     execFile("/usr/sbin/lsof", ["-p", String(pid), "-Fn"], { timeout: 3000 }, (err, out) => {
@@ -205,15 +226,20 @@ export class CodexProjector {
             ts,
           });
         } else if (it.type === "FileChange") {
-          const files = (it.changes ?? []).map((c: any) => String(c.path ?? "").split("/").pop()).filter(Boolean);
-          upserts.push({
-            id: it.id ?? `f:${this.n}`,
-            kind: "tool",
-            name: "apply_patch",
-            title: files.length ? `Edit ${files.join(", ")}` : "Edit files",
+          // Same id as the apply_patch call it completes: keep that row's patch, settle its status.
+          const id = it.id ?? `f:${this.n}`;
+          const changes = fileChanges(it.changes);
+          const prior = this.tools.get(id);
+          const files = changes.map((c) => c.path.split("/").pop()).filter(Boolean);
+          const item: Extract<ChatItem, { kind: "tool" }> = {
+            ...(prior ?? { id, kind: "tool", name: "apply_patch", title: "", ts }),
+            title: files.length ? `Edit ${files.join(", ")}` : prior?.title || "Edit files",
+            diff: prior?.diff ?? changesDiff(changes),
             status: it.status === "failed" ? "error" : "done",
-            ts,
-          });
+            result: it.stderr ? clip(String(it.stderr), 4000) : prior?.result,
+          };
+          this.tools.delete(id);
+          upserts.push(item);
         } else if (it.type === "WebSearch") {
           upserts.push({ id: it.id ?? `w:${this.n}`, kind: "tool", name: "WebSearch", title: `Search web “${clip(String(it.query ?? ""), 48)}”`, status: "done", ts });
         }
@@ -235,6 +261,7 @@ export class CodexProjector {
         }
         let title: string;
         let detail: string | undefined;
+        let diff: string | undefined;
         if (p.name === "exec" && typeof input === "string") {
           const cmd = execCommand(input);
           title = cmd ? clip(cmd.split("\n")[0], 80) : "Run script";
@@ -245,7 +272,8 @@ export class CodexProjector {
           detail = cmd;
         } else {
           const name = p.namespace ? `${p.namespace}__${p.name}` : p.name;
-          ({ title, detail } = toolTitle(name ?? "tool", input));
+          // apply_patch is a custom tool: its input is the patch text itself.
+          ({ title, detail, diff } = toolTitle(name ?? "tool", typeof input === "string" ? { input } : input));
           if (input?.title) title = String(input.title);
         }
         const item: Extract<ChatItem, { kind: "tool" }> = {
@@ -254,6 +282,7 @@ export class CodexProjector {
           name: p.name ?? "tool",
           title,
           detail,
+          diff,
           status: "running",
           ts,
         };

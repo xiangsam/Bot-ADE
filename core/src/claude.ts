@@ -109,13 +109,14 @@ export class ClaudeProjector {
           } else if (b?.type === "thinking" && b.thinking?.trim()) {
             upserts.push({ id, kind: "thinking", text: b.thinking, ts });
           } else if (b?.type === "tool_use") {
-            const { title, detail } = toolTitle(b.name, b.input);
+            const { title, detail, diff } = toolTitle(b.name, b.input);
             const item: Extract<ChatItem, { kind: "tool" }> = {
               id: b.id ?? id,
               kind: "tool",
               name: b.name,
               title,
               detail,
+              diff,
               status: "running",
               ts,
             };
