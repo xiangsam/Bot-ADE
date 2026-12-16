@@ -87,32 +87,52 @@ function InlineCode(props: { text: string; find?: RowFind }) {
   );
 }
 
-function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
+export function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
   return (
     <View class={`${COLUMN} items-end py-2`}>
-      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
+      <View class="max-w-[70%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
         <If when={props.item().text}>
           <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
             <InlineCode text={props.item().text} find={props.find} />
           </Text>
         </If>
-        <If when={props.item().images}>
-          <Text class="text-[11px] text-bubble-foreground/75">{`${props.item().images} image${props.item().images === 1 ? "" : "s"} attached`}</Text>
-        </If>
+        <Images count={props.item().images ?? 0} alone={!props.item().text} />
       </View>
     </View>
   );
 }
 
+/** A message's images: under its text a small caption; alone, the message itself, as Messages
+ * shows an attachment-only send. The same words queued and sent. */
+function Images(props: { count: number; alone: boolean }) {
+  const label = () => `${props.count} image${props.count === 1 ? "" : "s"}`;
+  return (
+    <If when={props.count > 0}>
+      <If
+        when={props.alone}
+        else={<Text class="text-[11px] leading-[15px] text-bubble-foreground/75">{`${label()} attached`}</Text>}
+      >
+        <View class="flex-row items-center gap-1.5">
+          <Icon name="image" size={13} tint={tint("bubble-foreground")} />
+          <Text class="text-[14px] leading-[20px] text-bubble-foreground">{label()}</Text>
+        </View>
+      </If>
+    </If>
+  );
+}
+
 /** A message sent while the CLI was busy, until the transcript shows it: the user's bubble,
  * dimmed as Messages shows one not sent yet, marked Queued. */
-function QueuedRow(props: { text: string; to: string }) {
+export function QueuedRow(props: { text: string; images: number; to: string }) {
   return (
-    <View class={`${COLUMN} items-end gap-1 py-2`} accessible accessibilityLabel={`Queued: ${props.text}`}>
-      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2 opacity-45">
-        <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
-          <InlineCode text={props.text} />
-        </Text>
+    <View class={`${COLUMN} items-end gap-1 py-2`} accessible accessibilityLabel={`Queued: ${props.text || `${props.images} image${props.images === 1 ? "" : "s"}`}`}>
+      <View class="max-w-[70%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2 opacity-45">
+        <If when={props.text}>
+          <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
+            <InlineCode text={props.text} />
+          </Text>
+        </If>
+        <Images count={props.images} alone={!props.text} />
       </View>
       <View class="flex-row items-center gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
@@ -540,7 +560,7 @@ export function ChatView(props: { agentId: string }) {
         footer={
           <View>
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
-              {(m) => <QueuedRow text={m().text} to={agent()?.providerLabel ?? "the agent"} />}
+              {(m) => <QueuedRow text={m().text} images={m().images} to={agent()?.providerLabel ?? "the agent"} />}
             </Each>
             <If when={agent()?.state === "working" || agent()?.state === "starting"}>
               <Working label={agent()?.state === "starting" ? "Starting…" : (agent()?.statusMsg || "Working…")} />

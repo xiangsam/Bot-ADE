@@ -232,7 +232,7 @@ export async function createAgent(p: { provider: ProviderId; cwd: string; prompt
 // transcript shows it only then. Until it does, the chat shows it dimmed as "Queued".
 
 /** `users`: how many user messages the transcript had before this one would show. */
-type Queued = { key: number; text: string; users: number };
+type Queued = { key: number; text: string; images: number; users: number };
 const queued = signal<Record<string, Queued[]>>({});
 let queueKey = 0;
 const userCount = (id: string) => chatOf(id).filter((it) => it.kind === "user").length;
@@ -273,7 +273,7 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   // Shown at once while the CLI is busy (hc pastes only after a moment of quiet); a slash
   // command becomes a command row, not a user message, so it is never marked.
   const key = agentsById()[id]?.state === "working" && !text.startsWith("/") ? ++queueKey : 0;
-  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text: text || `${images.length} image${images.length === 1 ? "" : "s"}`, users: userCount(id) + (q[id]?.length ?? 0) }] }));
+  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text, images: images.length, users: userCount(id) + (q[id]?.length ?? 0) }] }));
   try {
     const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images }));
     if (r === undefined && key) queued.update((q) => ({ ...q, [id]: (q[id] ?? []).filter((m) => m.key !== key) }));

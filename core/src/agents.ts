@@ -402,7 +402,8 @@ export class AgentManager extends EventEmitter {
       // Codex closes its rollout between writes, so lsof often sees nothing. A new rollout in this
       // folder holding the exact text ADE just sent is this agent's new thread (after /new).
       let found = sid;
-      if (!found && s.lastSent && Date.now() - s.lastSent.ms < 120_000) {
+      // An image-only message has no text to tell its session file from another one in the folder.
+      if (!found && s.lastSent?.text.trim() && Date.now() - s.lastSent.ms < 120_000) {
         const own = s.sessionId ? new Set([...claimed, s.sessionId]) : claimed;
         const p = discoverCodexRollout(s.term.cwd, s.lastSent.ms, own, s.lastSent.text);
         found = p && codexIdFromPath(p);
@@ -715,7 +716,9 @@ export class AgentManager extends EventEmitter {
   private async pasteAndSubmit(s: Session, pieces: string[]) {
     const hc = this.needHc();
     const t = await hc.call("terminal.get", { terminal: s.term.address });
-    if (t.status?.state === "blocked") throw new Error("Answer the CLI's question first.");
+    // This path presses Enter itself, which would pick a dialog's highlighted option: refuse
+    // while herdr-core or the core's own reading of the screen sees one.
+    if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer the CLI's question first.");
     const res = await hc.call("terminal.attach", { terminal: s.term.address, cols: t.cols, rows: t.rows, history: 0 });
     hc.registerStream(res.channel, { onData: () => {}, onClose: () => {} });
     try {
