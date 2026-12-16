@@ -541,7 +541,7 @@ export class AgentManager extends EventEmitter {
       title,
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
-      statusMsg: s.term.status?.msg ?? s.prompt?.question,
+      statusMsg: s.term.status?.msg ?? s.prompt?.question.split("\n")[0],
       turn,
       unread: (state === "done" || state === "ended" || state === "idle") && turn > seen,
       createdMs: s.createdMs,

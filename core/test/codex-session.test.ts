@@ -16,6 +16,9 @@ test("codex notify: reads the user's top-level notify, never a table's", () => {
   assert.deepEqual(codexUserNotify(""), []);
   // Unparseable (TOML literal strings): keep the user's notify by not overriding at all.
   assert.equal(codexUserNotify(`notify = ['/bin/x']\n`), null);
+  // A profile's own notify: no override at all.
+  assert.equal(codexUserNotify(`notify = ["/a"]\n[profiles.work]\nnotify = ["/b"]\n`), null);
+  assert.deepEqual(codexUserNotify(`notify = ["/a"]\n[profiles.work]\nmodel = "m"\n`), ["/a"]);
 });
 
 test("codex notify wrapper: marks the thread and runs the user's notify with the payload", () => {

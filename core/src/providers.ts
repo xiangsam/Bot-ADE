@@ -41,7 +41,9 @@ function claudeHookArgs(adeId: string): string[] {
  */
 const CODEX_NOTIFY = decodeURIComponent(new URL("../ext/ade-codex-notify.sh", import.meta.url).pathname);
 export function codexUserNotify(configText: string): string[] | null {
-  const top = configText.split(/^\s*\[/m)[0] ?? "";
+  const [top = "", ...tables] = configText.split(/^\s*\[/m);
+  // A profile can set its own notify; leave that to Codex rather than override it unseen.
+  if (tables.some((t) => /^profiles\./.test(t) && /^\s*notify\s*=/m.test(t))) return null;
   const m = top.match(/^\s*notify\s*=\s*(\[[\s\S]*?\])\s*(#.*)?$/m);
   if (!m) return [];
   try {

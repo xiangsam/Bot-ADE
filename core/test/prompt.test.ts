@@ -30,7 +30,7 @@ test("no menu", () => {
 test("codex approval: question keeps its reason and command, one line each", async () => {
   const { readFileSync } = await import("node:fs");
   const c = parsePrompt(readFileSync(new URL("./fixtures/codex-approval.txt", import.meta.url), "utf8"))!;
-  assert.deepEqual(c.question.split("\n"), [
+  assert.deepEqual(c.question.split("\n\n"), [
     "Would you like to run the following command?",
     "Environment: local",
     "Reason: Allow creating the ~/ade-approval-probe directory outside the workspace?",
@@ -39,4 +39,14 @@ test("codex approval: question keeps its reason and command, one line each", asy
   assert.deepEqual(c.options.map((o) => o.keys), [["1"], ["2"], ["3"]]);
   assert.equal(c.options[0].selected, true);
   assert.match(c.hint ?? "", /enter to confirm/);
+});
+
+test("approval with a long wrapped command keeps its title and the command's own lines", () => {
+  const cmd = Array.from({ length: 9 }, (_, i) => (i === 0 ? "  $ cat <<'EOF' > notes.txt" : `  line ${i}`));
+  const screen = ["  Would you like to run the following command?", "", "  Reason: write notes", "", ...cmd, "", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"].join("\n");
+  const c = parsePrompt(screen)!;
+  const paras = c.question.split("\n\n");
+  assert.equal(paras[0], "Would you like to run the following command?");
+  assert.equal(paras[2].split("\n").length, 9);
+  assert.ok(paras[2].startsWith("$ cat <<'EOF'"));
 });

@@ -70,12 +70,14 @@ export function parsePrompt(screen: string): PromptCard | null {
       return { label, keys, selected: i === sel };
     });
   }
-  // Question: the paragraphs just above the block. One blank line separates paragraphs (Codex
-  // spaces out "Would you like to run…", "Reason: …", "$ cmd"); two blanks or a rule end it.
+  // Question: the paragraphs just above the block, separated by blank lines in the result. One
+  // blank line separates paragraphs on screen (Codex spaces out "Would you like to run…",
+  // "Reason: …", "$ cmd"); two blanks or a rule end it. A "$ " paragraph keeps its lines as they
+  // are on screen; prose lines are joined with spaces.
   const paras: string[][] = [];
   let blanks = 0;
   let count = 0;
-  for (let i = start - 1; i >= 0 && count < 6; i--) {
+  for (let i = start - 1; i >= 0 && count < 20; i--) {
     const l = lines[i].trim();
     if (!l) {
       blanks++;
@@ -88,7 +90,7 @@ export function parsePrompt(screen: string): PromptCard | null {
     blanks = 0;
     count++;
   }
-  const question = paras.map((p) => p.join(" ")).join("\n");
+  const question = paras.map((p) => p.join(p[0]!.startsWith("$ ") ? "\n" : " ")).join("\n\n");
   const after = lines.slice(end + 1).map((l) => l.trim()).filter(Boolean);
   const hint = after.find((l) => /esc|enter|confirm|cancel/i.test(l));
   return { question, options, hint };

@@ -65,8 +65,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     });
   };
   const inert = () => answered() || !!props.leaving;
-  // First line is the question; the rest is context (Codex: "Reason: …", "$ command").
-  const questionLines = () => (card()?.question ?? "").split("\n").filter(Boolean);
+  // Paragraphs: the question, then context (Codex: "Reason: …") and "$ command" blocks.
+  const questionLines = () => (card()?.question ?? "").split("\n\n").filter(Boolean);
   const detailLines = () => questionLines().slice(1).filter((l) => !l.startsWith("$ "));
   const commandLines = () => questionLines().slice(1).filter((l) => l.startsWith("$ "));
   // 1–9 choose an option while the card shows and nothing else has the keys.
