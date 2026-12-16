@@ -268,7 +268,7 @@ export class CodexProjector {
             : typeof p.output === "string"
               ? p.output
               : (p.output?.content ?? JSON.stringify(p.output ?? ""));
-          t.status = /exit code:? [1-9]|"success":\s*false/i.test(String(out).slice(0, 300)) ? "error" : "done";
+          t.status = /exit(?:ed with)? code:? [1-9]|"exit_code":\s*[1-9]|"success":\s*false/i.test(String(out).slice(0, 300)) ? "error" : "done";
           t.result = clip(String(out), 4000);
           upserts.push({ ...t });
         }

@@ -86,3 +86,15 @@ test("codex: an exec call and its CommandExecution are one row", () => {
   assert.equal((done.upserts[0] as any).status, "done");
   assert.equal(p.push(j({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "call_1", output: "a b" } })).upserts.length, 0);
 });
+
+test("codex: a failed exec_command output marks the tool row as an error", () => {
+  const p = new CodexProjector();
+  const ts = "2026-12-16T18:20:41.439Z";
+  const call = (id: string, cmd: string) => j({ timestamp: ts, type: "response_item", payload: { type: "function_call", name: "exec_command", arguments: JSON.stringify({ cmd }), call_id: id } });
+  const out = (id: string, output: string) => j({ timestamp: ts, type: "response_item", payload: { type: "function_call_output", call_id: id, output } });
+  p.push(call("a", "mkdir /x"));
+  const failed = p.push(out("a", "Chunk ID: 5ab705\nWall time: 0.0000 seconds\nProcess exited with code 1\nOutput:\nmkdir: /x: Operation not permitted\n"));
+  assert.equal(failed.upserts.at(-1)?.status, "error");
+  p.push(call("b", "ls"));
+  assert.equal(p.push(out("b", "Process exited with code 0\nOutput:\na\n")).upserts.at(-1)?.status, "done");
+});

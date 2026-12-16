@@ -58,6 +58,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     });
   };
   const inert = () => answered() || !!props.leaving;
+  // First line is the question; the rest is context (Codex: "Reason: …", "$ command").
+  const questionLines = () => (card()?.question ?? "").split("\n").filter(Boolean);
   // 1–9 choose an option while the card shows and nothing else has the keys.
   effect(() => {
     const c = props.card;
@@ -73,9 +75,24 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       <View class="flex-row items-center gap-2">
         <Icon name="warning" size={15} tint={tint("warning")} weight={1.7} />
         <Text class="flex-1 text-[13px] font-semibold text-foreground" style={{ numberOfLines: 3 }}>
-          {card()?.question || props.agent.statusMsg || "Waiting for your answer"}
+          {questionLines()[0] || props.agent.statusMsg || "Waiting for your answer"}
         </Text>
       </View>
+      <Each of={questionLines().slice(1)} key={(l) => l}>
+        {(line) =>
+          line().startsWith("$ ") ? (
+            <View class="ml-[23px] rounded-[6px] bg-code px-2.5 py-1.5">
+              <Text class="select-text font-mono text-[12px] text-foreground" style={{ numberOfLines: 4 }}>
+                {line()}
+              </Text>
+            </View>
+          ) : (
+            <Text class="ml-[23px] text-[12px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+              {line()}
+            </Text>
+          )
+        }
+      </Each>
       <If
         when={card() && card()!.options.length > 0}
         else={

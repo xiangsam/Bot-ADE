@@ -21,6 +21,7 @@ Colours come only from tokens, never from literal hex in components. Icons are c
 - **Agent view:** a 52 pt toolbar that drags the window. It holds the sidebar toggle, mark, title, provider · path, a state pill (hidden while idle), a 24 pt Chat/Terminal segmented control and ⋯ (a native menu). The toolbar has no fill; its hairline appears only once the chat scrolls under it, and always shows over the terminal.
 - **Chat column:** max 780 pt with 28 pt padding, centred and shared by the composer, prompt card and ended bar so their edges line up. User messages are right-aligned blue bubbles. Assistant messages are left-aligned markdown with the provider mark. Tools, thinking, commands and system notes are compact rows that expand.
 - **Composer:** a 20 pt-radius field with no focus ring, pinned to the bottom, with a single send/stop control. When the CLI is blocked, the prompt card shows above it and the composer dims to 60 %.
+- **Prompt card:** the question's first line is the semibold title. Further lines (a reason, an environment) are muted 12 pt, and a `$ command` line sits in a monospaced `code` block, so an approval always shows what will run.
 
 ## Motion inventory
 

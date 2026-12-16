@@ -70,18 +70,26 @@ export function parsePrompt(screen: string): PromptCard | null {
       return { label, keys, selected: i === sel };
     });
   }
-  // Question: nearest non-empty, non-rule lines above the block.
-  const q: string[] = [];
-  for (let i = start - 1; i >= 0 && q.length < 6; i--) {
+  // Question: the paragraphs just above the block. One blank line separates paragraphs (Codex
+  // spaces out "Would you like to run…", "Reason: …", "$ cmd"); two blanks or a rule end it.
+  const paras: string[][] = [];
+  let blanks = 0;
+  let count = 0;
+  for (let i = start - 1; i >= 0 && count < 6; i--) {
     const l = lines[i].trim();
     if (!l) {
-      if (q.length) break;
+      blanks++;
+      if (paras.length && blanks >= 2) break;
       continue;
     }
     if (/^[─━═\-_]{6,}$/.test(l)) break;
-    q.unshift(l);
+    if (!paras.length || blanks > 0) paras.unshift([]);
+    paras[0].unshift(l);
+    blanks = 0;
+    count++;
   }
+  const question = paras.map((p) => p.join(" ")).join("\n");
   const after = lines.slice(end + 1).map((l) => l.trim()).filter(Boolean);
   const hint = after.find((l) => /esc|enter|confirm|cancel/i.test(l));
-  return { question: q.join(" "), options, hint };
+  return { question, options, hint };
 }

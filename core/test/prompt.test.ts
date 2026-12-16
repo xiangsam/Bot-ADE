@@ -26,3 +26,17 @@ test("numbered menu with continuation lines", () => {
 test("no menu", () => {
   assert.equal(parsePrompt("hello\nworld\n"), null);
 });
+
+test("codex approval: question keeps its reason and command, one line each", async () => {
+  const { readFileSync } = await import("node:fs");
+  const c = parsePrompt(readFileSync(new URL("./fixtures/codex-approval.txt", import.meta.url), "utf8"))!;
+  assert.deepEqual(c.question.split("\n"), [
+    "Would you like to run the following command?",
+    "Environment: local",
+    "Reason: Allow creating the ~/ade-approval-probe directory outside the workspace?",
+    "$ mkdir -p ~/ade-approval-probe",
+  ]);
+  assert.deepEqual(c.options.map((o) => o.keys), [["1"], ["2"], ["3"]]);
+  assert.equal(c.options[0].selected, true);
+  assert.match(c.hint ?? "", /enter to confirm/);
+});

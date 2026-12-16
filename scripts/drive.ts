@@ -7,15 +7,15 @@ import { spawn } from "node:child_process";
 const [provider, cwd, prompt, secs = "40"] = process.argv.slice(2);
 const core = spawn("node", [new URL("../core/src/main.ts", import.meta.url).pathname], { stdio: ["pipe", "pipe", "inherit"] });
 let buf = ""; let n = 1; const pending = new Map<number, (v: any) => void>();
-let agentId = process.env.AGENT ?? ""; let lastState = "";
+let agentId = process.env.AGENT ?? ""; let lastState = ""; let lastPrompt = "";
 core.stdout.on("data", (d) => {
   buf += d; let i;
   while ((i = buf.indexOf("\n")) >= 0) {
     const line = buf.slice(0, i); buf = buf.slice(i + 1);
     const m = JSON.parse(line);
     if (m.id && pending.has(m.id)) { pending.get(m.id)!(m); pending.delete(m.id); continue; }
-    if (m.ev === "agents") for (const a of m.d.agents) if (a.id === agentId && a.state !== lastState) {
-      lastState = a.state; console.log("STATE", a.state, a.title, a.prompt ? JSON.stringify(a.prompt) : "");
+    if (m.ev === "agents") for (const a of m.d.agents) if (a.id === agentId && (a.state !== lastState || JSON.stringify(a.prompt ?? null) !== lastPrompt)) {
+      lastState = a.state; lastPrompt = JSON.stringify(a.prompt ?? null); console.log("STATE", a.state, a.title, a.prompt ? JSON.stringify(a.prompt) : "");
       const pick = process.env.PICK && a.prompt?.options?.find((o: any) => new RegExp(process.env.PICK!, "i").test(o.label));
       if (pick) { console.log("PICK", pick.label); call("agents.keys", { id: agentId, keys: pick.keys, option: pick.label }); }
     }
