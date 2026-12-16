@@ -77,7 +77,7 @@ function InlineCode(props: { text: string; find?: RowFind }) {
         <Text
           class={[
             p().code ? "font-mono text-[13px]" : "",
-            p().mark === 2 ? "rounded-[3px] bg-[#ffd60a] text-black" : p().mark === 1 ? "rounded-[3px] bg-[#ffd60a]/45" : "",
+            p().mark === 2 ? "rounded-[3px] bg-[#ffd60a] text-black" : p().mark === 1 ? "rounded-[3px] bg-white/30" : "",
           ].join(" ")}
         >
           {p().text}
@@ -134,6 +134,9 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
           searchMatches={props.find?.ranges ?? []}
           currentSearchMatch={props.find?.current ?? null}
           classes={{
+            // The same look as matches in the user's bubbles: the current one solid yellow.
+            searchMatch: "bg-[#ffd60a]/35",
+            currentSearchMatch: "bg-[#ffd60a] text-black",
             root: "gap-2.5",
             paragraph: "text-[14px] leading-[21px] text-foreground",
             heading1: "text-[17px] font-semibold text-foreground mt-1",
@@ -285,7 +288,7 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }>; find?
           ["Copy Diff", props.item().diff, "Diff"],
           ["Copy Output", props.item().result, "Output"],
         ])}
-        class={`flex-row items-center gap-2 self-start max-w-full rounded-[6px] border px-2 py-[5px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40" : props.find?.row ? "border-line bg-find" : "border-line bg-well hover:bg-hover"}`}
+        class={`flex-row items-center gap-2 self-start max-w-full rounded-[6px] border px-2 py-[5px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-line bg-find" : "border-line bg-well hover:bg-hover"}`}
       >
         <View class="w-[14px] items-center">
           {props.item().status === "running" ? (
@@ -340,7 +343,7 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }>; find?
 function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>; find?: RowFind }) {
   return (
     <View class={`${COLUMN} items-end gap-1 py-1.5`}>
-      <View class={`rounded-full border px-2.5 py-[3px] transition-colors duration-150 ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40" : props.find?.row ? "border-border bg-find" : "border-border bg-well"}`}>
+      <View class={`rounded-full border px-2.5 py-[3px] transition-colors duration-150 ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-border bg-find" : "border-border bg-well"}`}>
         <Text class="font-mono text-[12px] text-foreground">{props.item().text}</Text>
       </View>
       <If when={props.item().output}>

@@ -19,7 +19,25 @@ function fixture() {
   put(join(home, ".codex", "prompts", "triage.md"), "Triage the issue");
   const plug = join(home, ".claude", "plugins", "cache", "official", "design", "1.0");
   put(join(plug, "skills", "polish", "SKILL.md"), "---\nname: polish\ndescription: Polish the UI\n---\n");
-  put(join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "design@official": [{ installPath: plug }] } }));
+  const plugAt = (name: string) => {
+    const dir = join(home, ".claude", "plugins", "cache", "official", name, "1.0");
+    put(join(dir, "commands", "go.md"), `# ${name} go`);
+    return dir;
+  };
+  put(
+    join(home, ".claude", "plugins", "installed_plugins.json"),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        "design@official": [{ scope: "user", installPath: plug }],
+        "off@official": [{ scope: "user", installPath: plugAt("off") }],
+        "elsewhere@official": [{ scope: "project", projectPath: "/some/other/repo", installPath: plugAt("elsewhere") }],
+        "here@official": [{ scope: "local", projectPath: cwd, installPath: plugAt("here") }],
+      },
+    }),
+  );
+  put(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "off@official": false, "here@official": false } }));
+  put(join(cwd, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { "here@official": true } }));
   put(join(home, ".pi", "agent", "skills", "rex", "SKILL.md"), "---\nname: rex\ndescription: Drive Rex\n---\n");
   put(join(home, ".agents", "skills", "captions", "SKILL.md"), "---\nname: captions\ndescription: >\n  Add captions\n  to a video.\nlicense: MIT\n---\n");
   put(join(home, ".pi", "agent", "prompts", "standup.md"), "---\ndescription: Daily standup\n---\n");
@@ -36,6 +54,10 @@ test("slash commands: skills, custom commands and prompts from disk, then the CL
   assert.equal(claude.filter((c) => c.name === "ship-it").length, 1);
   assert.equal(byName(claude, "compact")?.kind, "builtin");
   assert.equal(byName(claude, "design:polish")?.description, "Polish the UI");
+  // Disabled plugins and another project's installs are left out; the project can re-enable one.
+  assert.equal(byName(claude, "off:go"), undefined);
+  assert.equal(byName(claude, "elsewhere:go"), undefined);
+  assert.equal(byName(claude, "here:go")?.description, "here go");
   assert.ok(claude.findIndex((c) => c.kind === "builtin") > claude.findIndex((c) => c.name === "tidy"));
 
   const codex = slashCommands("codex", cwd, home);

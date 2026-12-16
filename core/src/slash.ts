@@ -226,16 +226,35 @@ function markdown(dir: string, prefix = ""): SlashCommand[] {
 
 /** Claude Code plugins (`~/.claude/plugins/installed_plugins.json`): their commands and skills,
  * as `plugin:name`. */
-function claudePlugins(home: string): SlashCommand[] {
-  let installed: Record<string, { installPath?: string }[]> = {};
+/** Plugins switched on or off in Claude's settings; project and local settings override the user's. */
+function claudeEnabled(home: string, cwd: string): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const file of [join(home, ".claude", "settings.json"), join(cwd, ".claude", "settings.json"), join(cwd, ".claude", "settings.local.json")]) {
+    try {
+      Object.assign(out, JSON.parse(readFileSync(file, "utf8")).enabledPlugins ?? {});
+    } catch {
+      // A missing or unreadable settings file changes nothing.
+    }
+  }
+  return out;
+}
+
+type PluginInstall = { installPath?: string; scope?: string; projectPath?: string };
+
+function claudePlugins(home: string, cwd: string): SlashCommand[] {
+  let installed: Record<string, PluginInstall[]> = {};
   try {
     installed = JSON.parse(readFileSync(join(home, ".claude", "plugins", "installed_plugins.json"), "utf8")).plugins ?? {};
   } catch {
     return [];
   }
+  const enabled = claudeEnabled(home, cwd);
   const out: SlashCommand[] = [];
   for (const [key, entries] of Object.entries(installed)) {
-    const dir = entries?.[0]?.installPath;
+    if (enabled[key] === false) continue;
+    // A project or local install only loads in its own folder.
+    const entry = (entries ?? []).find((e) => !e.projectPath || e.scope === "user" || e.projectPath === cwd);
+    const dir = entry?.installPath;
     if (!dir) continue;
     const prefix = `${key.split("@")[0]}:`;
     out.push(...markdown(join(dir, "commands"), prefix), ...skills(join(dir, "skills"), prefix).map((c) => ({ ...c, kind: "custom" as const })));
@@ -251,7 +270,7 @@ export function slashCommands(provider: ProviderId, cwd: string, home = homedir(
   if (provider === "claude") {
     found.push(...markdown(join(cwd, ".claude", "commands")), ...skills(join(cwd, ".claude", "skills")));
     found.push(...markdown(join(home, ".claude", "commands")), ...skills(join(home, ".claude", "skills")));
-    found.push(...claudePlugins(home));
+    found.push(...claudePlugins(home, cwd));
   } else if (provider === "codex") {
     found.push(...markdown(join(home, ".codex", "prompts"), "prompts:"));
   } else if (provider === "pi") {
