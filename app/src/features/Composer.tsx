@@ -30,14 +30,19 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const card = () => (props.card ? (lastCard = props.card) : props.leaving ? lastCard : null);
   // One answer per card: options go inert once pressed, until the CLI shows a new prompt.
   const answered = signal(false);
+  const chosen = signal<string | null>(null);
   let answeredKey = "";
   effect(() => {
     const key = props.card ? JSON.stringify(props.card) : "";
-    if (key && key !== answeredKey) answered.set(false);
+    if (key && key !== answeredKey) {
+      answered.set(false);
+      chosen.set(null);
+    }
   });
   const answer = (o: Card["options"][number]) => {
     if (answered() || props.leaving) return;
     answered.set(true);
+    chosen.set(o.label);
     answeredKey = JSON.stringify(props.card);
     pressKeys(props.agent.id, o.keys, o.label);
   };
@@ -83,7 +88,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 onPress={() => answer(option())}
                 disabled={inert()}
                 accessibilityLabel={option().label}
-                class={`flex-row items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] border ${option().selected ? "border-primary/40 bg-info-tint" : "border-transparent hover:bg-hover"} active:bg-pressed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50`}
+                class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] border transition-all duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
+                  (chosen() ? chosen() === option().label : option().selected) ? "border-primary/40 bg-info-tint" : "border-transparent"
+                } ${inert() ? (chosen() === option().label ? "" : "opacity-50") : "hover:bg-hover active:bg-pressed"}`}
               >
                 <Kbd>{String(index() + 1)}</Kbd>
                 <View class="flex-1">
@@ -101,11 +108,20 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           </Each>
         </View>
         <View class="flex-row items-center gap-2 pt-0.5">
-          <Text class="flex-1 text-[11px] text-muted-foreground">{`Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}</Text>
+          <If
+            when={answered()}
+            else={<Text class="flex-1 text-[11px] text-muted-foreground">{`Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}</Text>}
+          >
+            <View class="flex-1 flex-row items-center gap-1.5">
+              <Spinner size={11} />
+              <Text class="text-[11px] text-muted-foreground">{`Answer sent. Waiting for ${props.agent.providerLabel}…`}</Text>
+            </View>
+          </If>
           <BaseButton
             onPress={() => pressKeys(props.agent.id, ["esc"])}
+            disabled={inert()}
             accessibilityLabel="Cancel the prompt (Escape)"
-            class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+            class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           >
             <Text class="text-[11px] text-muted-foreground">Cancel</Text>
           </BaseButton>
