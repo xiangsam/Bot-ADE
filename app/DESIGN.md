@@ -9,18 +9,18 @@ ADE should feel like a native Mac app: quiet chrome, content first, and system m
 - **Lines:** `border` (control edges), `line` (hairline separators), `sidebar-border`.
 - **Interaction:** `hover`, `pressed`, `selection`, `ring`, `primary` (#007aff / #0a84ff).
 - **State:** `success` (done), `warning` (needs you), `info` (working), `destructive` (error), plus a `-tint` for each.
-- **Radii:** 6 for controls, 8 for fields, 10 for cards and rows, 14 for dialogs, and full for bubbles and pills.
-- **Type:** SF Pro. 13 is the body size in chrome, 14/21 in chat prose, 11–12 for metadata, 15 semibold for titles, and SF Mono 12 for code and tool detail.
+- **Radii:** 6 for controls and rows, 8 for fields and tiles, 10 for toasts, 14 for cards and dialogs, 18 for bubbles, 20 for the composer, and full for pills.
+- **Type:** SF Pro on the macOS ramp with no half sizes. 13 is the body size in chrome, 14/21 in chat prose, 11–12 for metadata, 15 semibold for titles, 17 for chat headings, and SF Mono 12 for code, tool detail and the terminal. Sidebar titles are regular weight, and semibold only while unread.
 
 Colours come only from tokens, never from literal hex in components. Icons are canvas line icons (`ui/Icon.tsx`), 1.5 pt stroke, tinted by token. There are no emoji or text glyphs as icons.
 
 ## Layout
 
 - The window is 1280×820 by default with a hidden title bar 52 pt tall. The traffic lights sit over the sidebar.
-- **Sidebar (280 pt):** compose button, search, then sections in this order: Needs You → Working → Review → Recent → Ended. A connection footer sits at the bottom.
-- **Agent view:** a 52 pt toolbar (mark, title, provider · path, state pill, Chat/Terminal segmented control, ⋯), then the body.
-- **Chat column:** max 760 pt, centred. User messages are right-aligned blue bubbles. Assistant messages are left-aligned markdown with the provider mark. Tools, thinking, commands and system notes are compact rows that expand.
-- **Composer:** a 12 pt-radius field pinned to the bottom with a single send/stop control. When the CLI is blocked, a prompt card takes its place above it.
+- **Sidebar (260 pt):** the vibrant `sidebar` material (window backdrop `sidebar`, token nearly clear). It holds the compose button, search, then sections in this order: Needs You → Working → Review → Recent → Ended. A connection footer sits at the bottom. Idle sessions show no dot. ⌃⌘S hides the sidebar.
+- **Agent view:** a 52 pt toolbar that drags the window. It holds the sidebar toggle, mark, title, provider · path, a state pill (hidden while idle), a 24 pt Chat/Terminal segmented control and ⋯ (a native menu). The toolbar has no fill; its hairline appears only once the chat scrolls under it, and always shows over the terminal.
+- **Chat column:** max 780 pt with 28 pt padding, centred and shared by the composer, prompt card and ended bar so their edges line up. User messages are right-aligned blue bubbles. Assistant messages are left-aligned markdown with the provider mark. Tools, thinking, commands and system notes are compact rows that expand.
+- **Composer:** a 20 pt-radius field with no focus ring, pinned to the bottom, with a single send/stop control. When the CLI is blocked, the prompt card shows above it and the composer dims to 60 %.
 
 ## Motion inventory
 
@@ -29,21 +29,26 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 | Where | What | Duration |
 |---|---|---|
 | Empty state | fade + rise 8 pt | slower |
-| Sidebar row (new agent) | fade + rise 6 pt | base |
+| Sidebar row (new agent only, not launch or search) | fade + rise 6 pt | base |
 | Status dot (working) | breathing opacity 1 → .45 loop | 1.6 s |
+| Disclosure chevron | rotate 0 → 90° | fast |
+| Toolbar hairline | colour fade on scroll | 150 ms |
+| Terminal attaching overlay | appears after a 150 ms delay | — |
+| Composer dim (blocked) | opacity 1 → .6 | 200 ms |
 | Spinner (tool running) | rotating arc | 0.9 s/turn |
 | Chat row (new item only) | fade + rise 6 pt | base |
 | Chat ⇄ Terminal | cross-fade of body | fast |
 | Segmented control | sliding thumb | base |
 | Send ⇄ Stop | glyph scale/opacity swap | fast |
 | Prompt card | fade + rise 10 pt | slow |
-| Buttons | press scale .97 | instant |
+| Buttons | press scale .97 (icons .94) | instant |
 | Dialog / palette | system fade | system |
 | Toast | fade + rise 12 pt, auto-dismiss 4 s | slow |
 
 ## Interaction
 
-- **⌘N** new agent, **⌘K** palette, **⌘J** chat ⇄ terminal, **⌘.** interrupt, **⌥⌘↑/↓** previous/next agent, **⌘L** focus the composer.
+- Every command is in the menu bar (File, View, Agent) with its shortcut: **⌘N** new agent, **⌘K** palette, **⌘1/⌘2** chat/terminal, **⌘J** toggle, **⌃⌘S** sidebar, **⌘.** interrupt, **⇧⌘R** reveal, **⌘⌫** archive, **⌥⌘↑/↓** previous/next agent. **⌘L** focuses the composer, and **⌘↩** starts from the New Agent dialog.
+- Icon buttons show a tooltip with their name and shortcut.
 - When a prompt card is showing, **1–9** answer it while focus is outside a text field.
 - Switching to the terminal never interrupts the CLI. Both views show the same herdr-core terminal.
 - Destructive actions (Archive) confirm through a system alert.
