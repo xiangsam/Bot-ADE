@@ -92,7 +92,7 @@ export function CommandPalette() {
       class="mx-auto mt-[14%] w-[560px] max-w-full overflow-hidden rounded-[14px] border border-border bg-transparent shadow-2xl"
     >
       {/* Frosted like Spotlight: a material behind a translucent fill (a Dialog takes no macos props). */}
-      <View class="bg-popover-glass" macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}>
+      <View class="overflow-hidden rounded-[13px] bg-popover-glass" macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}>
         <Command
           items={items()}
           autoFocus
