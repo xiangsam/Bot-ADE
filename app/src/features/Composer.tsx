@@ -7,6 +7,9 @@ import {
   attachmentsOf,
   attachPaths,
   clearAttachments,
+  composerFocusRequests,
+  focusComposer,
+  isListActive,
   draftOf,
   interrupt,
   pressKeys,
@@ -250,7 +253,14 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     }
     lastStop = stop;
   });
-  keymap.bind("mod+l", () => input?.focus());
+  keymap.bind("mod+l", focusComposer);
+  // Return or Tab from the sidebar list, ⌘L, or anything else that asks.
+  let lastRequest = composerFocusRequests();
+  effect(() => {
+    const n = composerFocusRequests();
+    if (n !== lastRequest) input?.focus();
+    lastRequest = n;
+  });
   return (
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
       <View class="rounded-[20px] border border-border bg-card shadow-sm">
@@ -290,7 +300,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           }}
           multiline
           submitBehavior="submit"
-          autoFocus
+          autoFocus={!isListActive()}
           placeholder={busy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
           class="max-h-[180px] min-h-[24px] flex-1 py-[5px] text-[14px] leading-[20px] text-foreground"

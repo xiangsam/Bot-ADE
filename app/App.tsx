@@ -1,5 +1,6 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
-import { effect, mount, View } from "nsh";
+import { effect, mount, signal, View } from "nsh";
+import { dur, reduced } from "./src/ui/motion";
 import { currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
 import { confirmArchive, rename } from "./src/features/actions";
@@ -7,7 +8,7 @@ import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { NewAgentDialog } from "./src/features/NewAgent";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
-import { Sidebar } from "./src/features/Sidebar";
+import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
   isNewAgentOpen,
@@ -83,15 +84,36 @@ function applicationMenu() {
   });
 }
 
+/** The sidebar slides in and out like a Mac source list (toggleSidebar animates the layout): the
+ * slot's width goes between 0 and 260 pt over a clipped sidebar, mounted until it has slid away. */
+function SidebarSlot() {
+  const mounted = signal(isSidebarShown());
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    const shown = isSidebarShown();
+    if (timer) clearTimeout(timer);
+    if (shown) mounted.set(true);
+    else timer = setTimeout(() => mounted.set(false), reduced() ? 0 : dur.base + 40);
+  });
+  return (
+    <View
+      class={`h-full overflow-hidden ${isSidebarShown() ? "w-[260px]" : "w-0"}`}
+      accessibilityElementsHidden={!isSidebarShown()}
+    >
+      <If when={mounted()}>
+        <Sidebar />
+      </If>
+    </View>
+  );
+}
+
 function App() {
   applicationMenu();
   startAttention(currentWindow());
   return (
     <View class="flex-1 flex-row">
-      <If when={isSidebarShown()}>
-        <Sidebar />
-      </If>
-      <View class="flex-1 bg-background">
+      <SidebarSlot />
+      <View class="flex-1 bg-background" onFocusIn={deactivateSidebar}>
         {selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
       </View>
       <Toasts />

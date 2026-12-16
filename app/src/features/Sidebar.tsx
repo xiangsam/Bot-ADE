@@ -1,5 +1,5 @@
 // The inbox: every agent grouped by what it needs from you.
-import { createMotion, effect, Scroll, Text, View } from "nsh";
+import { createMotion, effect, keymap, Scroll, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -7,7 +7,11 @@ import { relativeTime } from "../lib/format";
 import { agentMenu } from "./actions";
 import {
   coreStatus,
+  focusComposer,
+  isListActive,
   select,
+  selectAdjacent,
+  setListActive,
   selectedAgentId,
   sections,
   setFilter,
@@ -42,6 +46,11 @@ function subtitle(a: Agent): string {
 // only an agent that is new to the sidebar rises in.
 const seen = new Set<string>();
 let primed = false;
+// The sidebar is the active list (a row was clicked, or keyboard focus is in it): ↑/↓ move the
+// selection, as in Mail's list, and Return or Tab goes to the composer. Focus moving into the main
+// area (composer, terminal) ends it.
+const sidebarFocused = isListActive;
+export const deactivateSidebar = () => setListActive(false);
 
 function AgentRow(props: { agent: () => Agent }) {
   const selected = () => selectedAgentId() === props.agent().id;
@@ -49,13 +58,23 @@ function AgentRow(props: { agent: () => Agent }) {
   seen.add(props.agent().id);
   const m = createMotion(fresh && !reduced() ? { initial: { opacity: 0, translateY: 6 } } : undefined);
   if (fresh && !reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [6, 0] }, duration: dur.base, easing: settle });
+  let ref: ViewRef | undefined;
+  effect(() => {
+    if (selected() && sidebarFocused()) ref?.focus();
+  });
   return (
     <View
-      role="button"
-      accessibilityLabel={`${props.agent().title}, ${props.agent().providerLabel}, ${stateLabel(props.agent().state, props.agent().unread)}`}
+      ref={(r: ViewRef) => (ref = r)}
+      role="option"
+      accessibilityLabel={`${props.agent().title}, ${props.agent().providerLabel}, ${props.agent().project}, ${stateLabel(props.agent().state, props.agent().unread)}`}
       accessibilityState={{ selected: selected() }}
       focusable
-      onPress={() => select(props.agent().id)}
+      onPress={() => {
+        // The selected row pressed again (Return on it, or a second click) goes on to the composer.
+        if (selected() && isListActive()) return focusComposer();
+        setListActive(true);
+        select(props.agent().id);
+      }}
       onContextMenu={(e) => {
         Menu.popup(agentMenu(props.agent()), e.pagePosition);
       }}
@@ -130,6 +149,14 @@ export function Sidebar() {
     if ([...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended].length) primed = true;
   });
   setTimeout(() => (primed = true), 1500);
+  effect(() => {
+    if (!sidebarFocused()) return;
+    return keymap.bind(
+      // Return on a focused row presses it (see AgentRow); this covers the list without row focus.
+      { up: () => selectAdjacent(-1), down: () => selectAdjacent(1), enter: focusComposer, tab: focusComposer },
+      { when: "notEditing", repeat: true },
+    );
+  });
   return (
     <View class="h-full w-[260px] border-r border-sidebar-border bg-sidebar" macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
       {/* The title bar's row: the window's buttons sit at the left, and it drags the window. */}
@@ -148,7 +175,14 @@ export function Sidebar() {
           />
         </View>
       </View>
-      <Scroll class="flex-1" contentClass="pb-3">
+      <Scroll
+        class="flex-1"
+        contentClass="pb-3"
+        role="listbox"
+        accessibilityLabel="Agents"
+        onFocusIn={() => setListActive(true)}
+
+      >
         <If
           when={!empty()}
           else={

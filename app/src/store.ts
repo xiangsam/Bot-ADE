@@ -1,5 +1,6 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
-import { batch, computed, signal } from "nsh";
+import { batch, computed, LayoutAnimation, signal } from "nsh";
+import { dur, reduced } from "./ui/motion";
 import { core, type Agent, type ChatItem, type ProviderId } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
@@ -56,7 +57,22 @@ export const toastList = () => toasts();
 export const projects = () => recentProjects();
 export const attachmentsOf = (id: string) => attachments()[id] ?? [];
 export const isSidebarShown = () => sidebarShown();
-export const toggleSidebar = () => sidebarShown.set(!sidebarShown());
+/** The sidebar list is active (a row was clicked or arrowed to): it keeps the keys, so the composer doesn't take focus. */
+const listActive = signal(false);
+export const isListActive = () => listActive();
+export const setListActive = (on: boolean) => listActive.set(on);
+/** Asks the open composer to take the keyboard focus. */
+const composerFocus = signal(0);
+export const composerFocusRequests = () => composerFocus();
+export const focusComposer = () => {
+  listActive.set(false);
+  composerFocus.set(composerFocus() + 1);
+};
+/** Shows or hides the sidebar; the layout change slides (the sidebar, the toolbar inset and the content together). */
+export const toggleSidebar = () => {
+  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
+  sidebarShown.set(!sidebarShown());
+};
 export const isScrolled = (id: string) => !!scrolled()[id];
 export function setScrolled(id: string, on: boolean) {
   if (!!scrolled()[id] !== on) scrolled.update((s) => ({ ...s, [id]: on }));
