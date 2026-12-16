@@ -5,6 +5,7 @@ import { Menu, type MenuItem } from "nsh/desktop";
 import { TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { firstLine, messageTime } from "../lib/format";
+import { codeSpans } from "./Composer";
 import { agentById, chatOf, queuedOf, setScrolled, toast } from "../store";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderMark } from "../ui/Icon";
@@ -46,12 +47,21 @@ function copyMenu(items: Array<[label: string, text: string | undefined, what: s
 /** The reading column shared by the chat and the composer area under it. */
 export const COLUMN = "w-full max-w-[780px] self-center px-7";
 
+/** Text with `backtick` spans in mono, the backticks dropped; fenced blocks stay as typed. */
+function InlineCode(props: { text: string }) {
+  return (
+    <Each of={props.text.includes("```") ? [{ text: props.text, code: false }] : codeSpans(props.text)} key="index">
+      {(span) => (span().code ? <Text class="font-mono text-[13px]">{span().text}</Text> : <Text>{span().text}</Text>)}
+    </Each>
+  );
+}
+
 function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }> }) {
   return (
     <View class={`${COLUMN} items-end py-2`}>
       <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
         <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
-          {props.item().text}
+          <InlineCode text={props.item().text} />
         </Text>
         <If when={props.item().images}>
           <Text class="text-[11px] text-bubble-foreground/75">{`${props.item().images} image${props.item().images === 1 ? "" : "s"} attached`}</Text>
@@ -62,12 +72,14 @@ function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }> }) {
 }
 
 /** A message sent while the CLI was busy, until the transcript shows it: the user's bubble,
- * dimmed and outlined, marked Queued. */
+ * dimmed as Messages shows one not sent yet, marked Queued. */
 function QueuedRow(props: { text: string; to: string }) {
   return (
     <View class={`${COLUMN} items-end gap-1 py-2`} accessible accessibilityLabel={`Queued: ${props.text}`}>
-      <View class="max-w-[70%] rounded-[18px] border border-dashed border-border px-3.5 py-2">
-        <Text class="select-text text-[14px] leading-[20px] text-muted-foreground">{props.text}</Text>
+      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2 opacity-45">
+        <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
+          <InlineCode text={props.text} />
+        </Text>
       </View>
       <View class="flex-row items-center gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
@@ -185,7 +197,14 @@ export function diffStats(diff: string | undefined): { added: number; removed: n
 
 /** A file edit, line by line: removed lines on red, added on green, headers muted. */
 function DiffView(props: { diff: string }) {
-  const lines = () => props.diff.split("\n");
+  // The leading header repeats the pill's title (the file): only later ones, between files or
+  // hunks, are shown.
+  const lines = () => {
+    const all = props.diff.split("\n");
+    let i = 0;
+    while (i < all.length && all[i].startsWith("@@")) i++;
+    return all.slice(i);
+  };
   return (
     <View class="overflow-hidden rounded-[8px] border border-line bg-code">
       <Scroll class="max-h-[320px]" contentClass="py-1">
@@ -193,12 +212,20 @@ function DiffView(props: { diff: string }) {
           {(line) => {
             const kind = () => (line().startsWith("@@") ? "head" : line()[0] === "+" ? "add" : line()[0] === "-" ? "del" : "ctx");
             return (
-              <View class={`px-2.5 ${kind() === "add" ? "bg-success-tint" : kind() === "del" ? "bg-danger-tint" : kind() === "head" ? "pt-1" : ""}`}>
-                <Text
-                  class={`select-text font-mono text-[11.5px] leading-[17px] ${kind() === "head" ? "text-muted-foreground" : "text-foreground"}`}
+              <View class={`px-2.5 ${kind() === "add" ? "bg-diff-add" : kind() === "del" ? "bg-diff-del" : kind() === "head" ? "pt-1" : ""}`}>
+                <If
+                  when={kind() === "add" || kind() === "del"}
+                  else={
+                    <Text class={`select-text font-mono text-[11.5px] leading-[17px] ${kind() === "head" ? "text-muted-foreground" : "text-foreground"}`}>
+                      {kind() === "head" ? line().replace(/^@@ ?/, "") || "⋯" : line()}
+                    </Text>
+                  }
                 >
-                  {kind() === "head" ? line().replace(/^@@ ?/, "") || "⋯" : line()}
-                </Text>
+                  <Text class="select-text font-mono text-[11.5px] leading-[17px] text-foreground">
+                    <Text class={kind() === "add" ? "text-success" : "text-destructive"}>{line()[0]}</Text>
+                    {line().slice(1)}
+                  </Text>
+                </If>
               </View>
             );
           }}

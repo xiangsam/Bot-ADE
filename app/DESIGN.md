@@ -51,7 +51,10 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 - Every command is in the menu bar (File, View, Agent, Window, Help) with its shortcut: **⌘N** new agent, **⌘K** palette, **⌘1/⌘2** chat/terminal, **⌘J** toggle, **⌃⌘S** sidebar, **⌘.** interrupt, **⇧⌘R** reveal, **⇧⌘O** open in the first installed editor, **⌘⌫** archive, **⌥⌘↑/↓** previous/next agent, **⌘↓** jump to latest. **⌘L** focuses the composer, and **⌘↩** starts from the New Agent dialog. **⌘/** (Help ▸ Keyboard Shortcuts) lists them all.
 - **Open In** (Agent menu, the ⋯ menu and the row's context menu) lists the editors and terminals that are installed.
 - The window's title is the selected agent's, so the Window menu, Mission Control and VoiceOver name it.
-- A message sent while the CLI is busy shows as an outlined, dimmed bubble marked **Queued for <agent>** until the transcript shows it.
+- A message sent while the CLI is busy shows at once as the user's bubble, dimmed, marked **Queued for <agent>**, until the transcript shows it. Slash commands are not marked.
+- The sidebar's edge drags between 220 and 360 pt (double-click: 260); the width is kept in the core's prefs. VoiceOver adjusts it in 20 pt steps.
+- Backtick spans in the user's messages show in mono, without the backticks.
+- Diffs: quiet row tints (`diff-add`, `diff-del`), with only the `+`/`-` glyph in full colour; the file header is left out because the pill names the file.
 - Hovering a message shows when it was sent ("Today at 14:05").
 - Tool details and output scroll inside their frame (12 and 24 lines) instead of being cut off. A prompt card's command block is 124 pt tall, 88 pt in a window under 640 pt.
 - Icon buttons show a tooltip with their name and shortcut.

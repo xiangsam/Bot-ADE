@@ -19,6 +19,7 @@ import {
   setNewAgentOpen,
   sidebarFilter,
   type SectionKey,
+  sidebarWidth,
 } from "../store";
 import { IconButton } from "../ui/Button";
 import { Icon, ProviderMark } from "../ui/Icon";
@@ -158,7 +159,7 @@ export function Sidebar() {
     );
   });
   return (
-    <View class="h-full w-[260px] border-r border-sidebar-border bg-sidebar" macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
+    <View class="h-full border-r border-sidebar-border bg-sidebar" style={{ width: sidebarWidth() }} macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
       {/* The title bar's row: the window's buttons sit at the left, and it drags the window. */}
       <View class="h-[52px] flex-row items-center justify-end gap-0.5 pr-3" desktop={{ windowDrag: true }}>
         <IconButton icon="compose" label="New Agent" shortcut="⌘N" tone="muted" onPress={() => setNewAgentOpen(true)} />

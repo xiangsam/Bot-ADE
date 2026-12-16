@@ -1,7 +1,7 @@
 // Help ▸ Keyboard Shortcuts: every shortcut ADE has, grouped the way the menus are.
-import { Scroll, signal, Text, View } from "nsh";
+import { keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
-import { Kbd } from "../ui/Button";
+import { Button, Kbd } from "../ui/Button";
 
 const open = signal(false);
 export const isShortcutsOpen = () => open();
@@ -46,7 +46,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
 function Group(props: { item: () => (typeof GROUPS)[number] }) {
   return (
     <View class="gap-1">
-      <Text role="header" class="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+      <Text role="header" class="px-1 text-[13px] font-semibold text-foreground">
         {props.item().title}
       </Text>
       <View class="overflow-hidden rounded-[10px] border border-border bg-card">
@@ -68,6 +68,8 @@ function Group(props: { item: () => (typeof GROUPS)[number] }) {
 }
 
 export function ShortcutsDialog() {
+  // Done is the default button: Return closes the sheet as Escape does.
+  keymap.bind({ enter: () => open() && open.set(false) }, { when: "notEditing" });
   return (
     <Dialog
       open={open()}
@@ -81,11 +83,15 @@ export function ShortcutsDialog() {
       <Text role="header" class="text-[15px] font-semibold text-foreground">
         Keyboard Shortcuts
       </Text>
-      <Scroll class="min-h-0 shrink" contentClass="gap-4">
+      <Scroll class="min-h-0 shrink" contentClass="gap-4 pb-1">
         <Each of={GROUPS} key="index">
           {(g) => <Group item={g} />}
         </Each>
       </Scroll>
+      <View class="-mx-4 h-px bg-line" />
+      <View class="flex-row justify-end">
+        <Button label="Done" variant="prominent" onPress={() => open.set(false)} />
+      </View>
     </Dialog>
   );
 }

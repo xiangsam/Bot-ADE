@@ -270,12 +270,13 @@ function startQueuePruning() {
 export async function sendMessage(id: string, text: string) {
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
   const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
-  const busy = agentsById()[id]?.state === "working";
-  const users = userCount(id);
+  // Shown at once while the CLI is busy (hc pastes only after a moment of quiet); a slash
+  // command becomes a command row, not a user message, so it is never marked.
+  const key = agentsById()[id]?.state === "working" && !text.startsWith("/") ? ++queueKey : 0;
+  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text, users: userCount(id) + (q[id]?.length ?? 0) }] }));
   try {
     const r = await run("Couldn't send", () => core.call("agents.send", { id, text }));
-    if (r !== undefined && busy && agentsById()[id]?.state === "working" && userCount(id) === users)
-      queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key: ++queueKey, text, users: users + (q[id]?.length ?? 0) }] }));
+    if (r === undefined && key) queued.update((q) => ({ ...q, [id]: (q[id] ?? []).filter((m) => m.key !== key) }));
     return r;
   } finally {
     clearTimeout(slow);
@@ -291,6 +292,19 @@ export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("a
 export const resumeAgent = (id: string) => run("Couldn't resume", () => core.call("agents.resume", { id }));
 export const renameAgent = (id: string, title: string) => run("Couldn't rename", () => core.call("agents.rename", { id, title }));
 export const revealInFinder = (path: string) => run("Couldn't open Finder", () => core.call("fs.reveal", { path }));
+// ---- sidebar width ------------------------------------------------------------
+export const SIDEBAR_MIN = 220;
+export const SIDEBAR_MAX = 360;
+export const SIDEBAR_DEFAULT = 260;
+const sidebarW = signal(SIDEBAR_DEFAULT);
+export const sidebarWidth = () => sidebarW();
+const clampSidebar = (w: number) => Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, w)));
+/** While dragging: the width follows the pointer. `save` writes it to the core's prefs. */
+export function setSidebarWidth(w: number, save = false) {
+  sidebarW.set(clampSidebar(w));
+  if (save) core.call("prefs.set", { sidebarWidth: sidebarW() }).catch(() => {});
+}
+
 /** Where the core writes its log (Help ▸ Show Logs in Finder). */
 export const logsPath = () => coreState().logs;
 /** Installed editors and terminals, for the Open In menus (filled when the core starts). */
@@ -321,6 +335,7 @@ async function refreshAll() {
     agentsById.set(Object.fromEntries(list.map((a) => [a.id, a])));
     refreshProjects();
     core.call("fs.apps").then((a) => installedApps.set(a), () => {});
+    core.call("prefs.get").then((p) => typeof p?.sidebarWidth === "number" && sidebarW.set(clampSidebar(p.sidebarWidth)), () => {});
     const sel = selectedId();
     if (sel && list.some((a) => a.id === sel)) openChat(sel);
     else if (sel) selectedId.set(null);

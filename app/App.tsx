@@ -1,5 +1,5 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
-import { effect, mount, signal, View } from "nsh";
+import { createAnimatedValue, effect, mount, signal, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
 import { currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
@@ -21,6 +21,11 @@ import {
   selectAdjacent,
   selected,
   selectedAgentId,
+  setSidebarWidth,
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  sidebarWidth,
   setNewAgentOpen,
   setArchiveOpen,
   setPaletteOpen,
@@ -108,14 +113,58 @@ function SidebarSlot() {
     else timer = setTimeout(() => mounted.set(false), reduced() ? 0 : dur.base + 40);
   });
   return (
-    <View
-      class={`h-full overflow-hidden ${isSidebarShown() ? "w-[260px]" : "w-0"}`}
-      accessibilityElementsHidden={!isSidebarShown()}
-    >
-      <If when={mounted()}>
-        <Sidebar />
+    <View class="h-full flex-row">
+      <View class="h-full overflow-hidden" style={{ width: isSidebarShown() ? sidebarWidth() : 0 }} accessibilityElementsHidden={!isSidebarShown()}>
+        <If when={mounted()}>
+          <Sidebar />
+        </If>
+      </View>
+      <If when={isSidebarShown()}>
+        <SidebarResizer />
       </If>
     </View>
+  );
+}
+
+/** The sidebar's edge: drag to resize it (220–360 pt), double-click for the default width;
+ * VoiceOver adjusts it by 20 pt. A 6 pt band over the border. The drag drives an animated
+ * value; the width follows it each frame and is saved when the drag ends. */
+function SidebarResizer() {
+  const drag = createAnimatedValue(0);
+  let start = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let active = false;
+  const follow = async () => {
+    const v = await drag.getValue();
+    if (active) setSidebarWidth(start + v);
+  };
+  return (
+    <View
+      class="absolute bottom-0 top-0 z-10 w-[6px]"
+      style={{ left: sidebarWidth() - 3, cursor: "col-resize" }}
+      pan={{ x: drag }}
+      accessible
+      role="adjustable"
+      accessibilityLabel="Sidebar width"
+      accessibilityValue={{ now: sidebarWidth(), min: SIDEBAR_MIN, max: SIDEBAR_MAX }}
+      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+      onAccessibilityAction={(e) => setSidebarWidth(sidebarWidth() + (e.actionName === "increment" ? 20 : -20), true)}
+      onPressDown={(e) => e.clickCount === 2 && setSidebarWidth(SIDEBAR_DEFAULT, true)}
+      onPanStart={() => {
+        start = sidebarWidth();
+        active = true;
+        clearInterval(timer);
+        timer = setInterval(follow, 16);
+      }}
+      onPanEnd={async () => {
+        clearInterval(timer);
+        await follow();
+        active = false;
+        setSidebarWidth(sidebarWidth(), true);
+        // A drag adds to the value it finds: leave it at 0 for the next one.
+        drag.set(0);
+      }}
+    />
   );
 }
 

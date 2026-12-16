@@ -60,3 +60,18 @@ test("message times read like Messages: today, yesterday, then the date", async 
   expect(messageTime("not a date", now)).toBe(undefined);
   expect(messageTime(undefined, now)).toBe(undefined);
 });
+
+test("the sidebar resizes by dragging its edge, within 220–360 pt", async () => {
+  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  // The handle sits 3 pt inside the sidebar's edge.
+  const width = () => app.layout("label:Sidebar width")!.x + 3;
+  expect(width()).toBe(260);
+  await app.drag("label:Sidebar width", { x: 70, y: 0 });
+  expect(width()).toBe(330);
+  await app.drag("label:Sidebar width", { x: 400, y: 0 });
+  expect(width()).toBe(360);
+  await app.drag("label:Sidebar width", { x: -100, y: 0 });
+  expect(width()).toBe(260);
+  await app.drag("label:Sidebar width", { x: -200, y: 0 });
+  expect(width()).toBe(220);
+});

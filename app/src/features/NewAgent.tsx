@@ -23,6 +23,9 @@ export function NewAgentDialog() {
   const folder = signal<string>("");
   const prompt = signal("");
   const busy = signal(false);
+  // The fields' viewport and content heights: they overflow at small window heights.
+  const viewportH = signal(0);
+  const contentH = signal(0);
   const tried = signal(false);
 
   // Each time it opens: the current agent's project, else the most recent one.
@@ -72,7 +75,8 @@ export function NewAgentDialog() {
       </View>
 
       {/* At small window heights the fields scroll; the title and the buttons stay put. */}
-      <Scroll class="min-h-0 shrink" contentClass="gap-5">
+      <Scroll class="min-h-0 shrink" onLayout={(e) => viewportH.set(e.bounds.size.height)}>
+      <View class="gap-5" onLayout={(e) => contentH.set(e.bounds.size.height)}>
       <View class="gap-2">
         <Text class="text-[12px] font-medium text-muted-foreground">Harness</Text>
         <View class="flex-row gap-2" role="radiogroup" accessibilityLabel="Harness">
@@ -141,10 +145,11 @@ export function NewAgentDialog() {
           />
         </View>
       </If>
-
+      </View>
       </Scroll>
 
-      <View class="flex-row items-center justify-end gap-2">
+      {/* A hairline over the buttons while the fields scroll, as Mac sheets show one. */}
+      <View class={`-mx-5 -mt-2 flex-row items-center justify-end gap-2 border-t px-5 pt-3 ${contentH() > viewportH() + 1 ? "border-line" : "border-transparent"}`}>
         <Button label="Cancel" onPress={() => setNewAgentOpen(false)} />
         <Button label={busy() ? "Starting…" : "Start"} variant="prominent" disabled={busy()} onPress={start} />
       </View>
