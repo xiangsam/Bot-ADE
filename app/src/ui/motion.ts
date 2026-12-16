@@ -20,5 +20,5 @@ export const spring = { stiffness: 260, damping: 30, mass: 1 };
 export const reduced = () => reduceMotion();
 
 /** Classes for the layered press feedback on any pressable view. */
-export const pressClass = "transition-all duration-150 ease-out active:scale-[0.97] motion-reduce:active:scale-100";
-export const iconPressClass = "transition-all duration-150 ease-out active:scale-[0.94] motion-reduce:active:scale-100";
+export const pressClass = "transition-transform duration-[120ms] ease-out active:scale-[0.97] motion-reduce:active:scale-100";
+export const iconPressClass = "transition-transform duration-[120ms] ease-out active:scale-[0.94] motion-reduce:active:scale-100";

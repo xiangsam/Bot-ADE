@@ -1,6 +1,7 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
-import { keymap, mount, View } from "nsh";
-import { Window } from "nsh/desktop";
+import { effect, mount, View } from "nsh";
+import { Menu, Window } from "nsh/desktop";
+import { confirmArchive, rename } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
 import { NewAgentDialog } from "./src/features/NewAgent";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
@@ -9,32 +10,82 @@ import {
   interrupt,
   isNewAgentOpen,
   isPaletteOpen,
+  isSidebarShown,
+  revealInFinder,
+  resumeAgent,
   selectAdjacent,
+  selected,
   selectedAgentId,
   setNewAgentOpen,
   setPaletteOpen,
+  setViewMode,
   startStore,
-  toggleViewMode,
+  stopAgent,
+  toggleSidebar,
+  viewModeOf,
 } from "./src/store";
 
 startStore();
 
-function App() {
-  keymap.bind({
-    "mod+n": () => setNewAgentOpen(true),
-    "mod+k": () => setPaletteOpen(!isPaletteOpen()),
-    "mod+j": () => toggleViewMode(),
-    "mod+.": () => {
-      const id = selectedAgentId();
-      if (id) interrupt(id);
-    },
-    "mod+alt+down": () => selectAdjacent(1),
-    "mod+alt+up": () => selectAdjacent(-1),
+/** The menu bar: every command with its shortcut, so they are discoverable. */
+function applicationMenu() {
+  effect(() => {
+    const a = selected();
+    const mode = a ? viewModeOf(a.id) : "chat";
+    const noChat = !a || a.provider === "shell";
+    Menu.setApplicationMenu([
+      {
+        label: "File",
+        submenu: [
+          { label: "New Agent…", shortcut: "mod+n", onSelect: () => setNewAgentOpen(true) },
+          { label: "Command Palette…", shortcut: "mod+k", onSelect: () => setPaletteOpen(!isPaletteOpen()) },
+        ],
+      },
+      {
+        label: "View",
+        submenu: [
+          { label: "Chat", shortcut: "mod+1", checked: !!a && mode === "chat", disabled: noChat, onSelect: () => a && setViewMode(a.id, "chat") },
+          { label: "Terminal", shortcut: "mod+2", checked: !!a && mode === "terminal", disabled: !a, onSelect: () => a && setViewMode(a.id, "terminal") },
+          {
+            label: mode === "chat" ? "Switch to Terminal" : "Switch to Chat",
+            shortcut: "mod+j",
+            disabled: noChat,
+            onSelect: () => a && setViewMode(a.id, mode === "chat" ? "terminal" : "chat"),
+          },
+          { type: "separator" },
+          { label: isSidebarShown() ? "Hide Sidebar" : "Show Sidebar", shortcut: "ctrl+mod+s", onSelect: toggleSidebar },
+          { type: "separator" },
+          { role: "toggleFullScreen" },
+        ],
+      },
+      {
+        label: "Agent",
+        submenu: [
+          { label: "Interrupt", shortcut: "mod+.", disabled: a?.state !== "working", onSelect: () => a && interrupt(a.id) },
+          a?.state === "ended"
+            ? { label: "Resume", onSelect: () => resumeAgent(a.id) }
+            : { label: a ? `Stop ${a.providerLabel}` : "Stop", disabled: !a, onSelect: () => a && stopAgent(a.id) },
+          { type: "separator" },
+          { label: "Rename…", disabled: !a, onSelect: () => a && rename(a.id, a.title) },
+          { label: "Reveal in Finder", shortcut: "mod+shift+r", disabled: !a, onSelect: () => a && revealInFinder(a.cwd) },
+          { label: "Archive…", shortcut: "mod+backspace", when: "notEditing", disabled: !a, onSelect: () => a && confirmArchive(a.id, a.title, a.state !== "ended") },
+          { type: "separator" },
+          { label: "Previous Agent", shortcut: "alt+mod+up", onSelect: () => selectAdjacent(-1) },
+          { label: "Next Agent", shortcut: "alt+mod+down", onSelect: () => selectAdjacent(1) },
+        ],
+      },
+    ]);
   });
+}
+
+function App() {
+  applicationMenu();
   return (
-    <View class="flex-1 flex-row bg-background">
-      <Sidebar />
-      <View class="flex-1">
+    <View class="flex-1 flex-row">
+      <If when={isSidebarShown()}>
+        <Sidebar />
+      </If>
+      <View class="flex-1 bg-background">
         {selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
       </View>
       <Toasts />
@@ -47,7 +98,7 @@ function App() {
 }
 
 mount(() => (
-  <Window id="main" defaultSize={{ width: 1280, height: 820 }}>
+  <Window id="main" defaultSize={{ width: 1280, height: 820 }} minSize={{ width: 820, height: 520 }}>
     {App}
   </Window>
 ));

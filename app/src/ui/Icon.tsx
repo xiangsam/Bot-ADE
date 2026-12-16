@@ -1,6 +1,7 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
 import { Canvas, type CanvasRenderingContext2D } from "nsh";
+import { tint } from "./theme";
 
 export type IconName =
   | "plus"
@@ -25,7 +26,7 @@ export type IconName =
   | "copy"
   | "bolt"
   | "tool"
-  | "brain"
+  | "sparkle"
   | "reveal"
   | "command"
   | "doc"
@@ -63,9 +64,19 @@ const glyphs: Record<IconName, Draw> = {
     line(c, [4, 10, 16, 10]);
   },
   compose: (c) => {
-    roundRect(c, 3.5, 4.5, 12, 12, 3);
+    // An open-cornered square with a pencil resting in the gap (square.and.pencil).
+    c.beginPath();
+    c.moveTo(10, 4.5);
+    c.lineTo(6.5, 4.5);
+    c.arcTo(3.5, 4.5, 3.5, 7.5, 3);
+    c.lineTo(3.5, 13.5);
+    c.arcTo(3.5, 16.5, 6.5, 16.5, 3);
+    c.lineTo(12.5, 16.5);
+    c.arcTo(15.5, 16.5, 15.5, 13.5, 3);
+    c.lineTo(15.5, 10);
     c.stroke();
-    line(c, [9, 11, 16.5, 3.5]);
+    line(c, [8.6, 11.4, 15.6, 4.4]);
+    line(c, [14.4, 3.2, 16.8, 5.6]);
   },
   sidebar: (c) => {
     roundRect(c, 2.5, 4, 15, 12, 2.6);
@@ -223,19 +234,21 @@ const glyphs: Record<IconName, Draw> = {
     c.stroke();
     line(c, [10.8, 9.2, 4.4, 15.6]);
   },
-  brain: (c) => {
-    c.beginPath();
-    c.arc(10, 10, 6.5, 0, Math.PI * 2);
-    c.stroke();
-    for (const [x, y] of [
-      [7, 10],
-      [10, 10],
-      [13, 10],
-    ]) {
+  sparkle: (c) => {
+    // A four-pointed star with concave sides, and a small one beside it.
+    const star = (x: number, y: number, r: number) => {
+      const k = r * 0.28;
       c.beginPath();
-      c.arc(x, y, 0.95, 0, Math.PI * 2);
-      c.fill();
-    }
+      c.moveTo(x, y - r);
+      c.quadraticCurveTo(x + k, y - k, x + r, y);
+      c.quadraticCurveTo(x + k, y + k, x, y + r);
+      c.quadraticCurveTo(x - k, y + k, x - r, y);
+      c.quadraticCurveTo(x - k, y - k, x, y - r);
+      c.closePath();
+      c.stroke();
+    };
+    star(8.5, 11, 6);
+    star(15, 5, 2.4);
   },
   reveal: (c) => {
     roundRect(c, 3, 3, 14, 14, 3);
@@ -331,6 +344,11 @@ export function ProviderMark(props: { provider: string; size?: number }) {
           roundRect(c, 0, 0, 20, 20, 5.2);
           c.fillStyle = fill;
           c.fill();
+          // A hairline edge keeps dark tiles visible on dark surfaces.
+          roundRect(c, 0.4, 0.4, 19.2, 19.2, 4.9);
+          c.strokeStyle = tint("border");
+          c.lineWidth = 0.8;
+          c.stroke();
         };
         c.lineCap = "round";
         c.lineJoin = "round";
@@ -347,7 +365,7 @@ export function ProviderMark(props: { provider: string; size?: number }) {
             break;
           }
           case "codex": {
-            tile("#111114");
+            tile("#1c1c1f");
             c.strokeStyle = "#ffffff";
             c.lineWidth = 1.6;
             // A hexagonal knot.

@@ -15,6 +15,9 @@ const filter = signal("");
 const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error" }>>([]);
 const recentProjects = signal<Array<{ path: string; name: string }>>([]);
 const drafts = signal<Record<string, string>>({});
+const sidebarShown = signal(true);
+// Agents whose chat has scrolled away from the top (the toolbar shows its separator).
+const scrolled = signal<Record<string, boolean>>({});
 let toastId = 1;
 
 // ---- reads ---------------------------------------------------------------
@@ -31,6 +34,12 @@ export const isPaletteOpen = () => paletteOpen();
 export const sidebarFilter = () => filter();
 export const toastList = () => toasts();
 export const projects = () => recentProjects();
+export const isSidebarShown = () => sidebarShown();
+export const toggleSidebar = () => sidebarShown.set(!sidebarShown());
+export const isScrolled = (id: string) => !!scrolled()[id];
+export function setScrolled(id: string, on: boolean) {
+  if (!!scrolled()[id] !== on) scrolled.update((s) => ({ ...s, [id]: on }));
+}
 export const draftOf = (id: string) => drafts()[id] ?? "";
 
 export type SectionKey = "needs" | "working" | "review" | "recent" | "ended";

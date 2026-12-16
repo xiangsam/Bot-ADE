@@ -1,6 +1,6 @@
 // Buttons in the macOS idiom: bordered, prominent (accent), plain and icon-only.
 import { Text, View, type JSX } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
 import { iconPressClass, pressClass } from "./motion";
 import { tint } from "./theme";
@@ -10,8 +10,8 @@ export type ButtonSize = "small" | "regular" | "large";
 
 const box: Record<ButtonSize, string> = {
   small: "h-[24px] px-2.5 gap-1 rounded-[6px]",
-  regular: "h-[28px] px-3 gap-1.5 rounded-[7px]",
-  large: "h-[34px] px-4 gap-2 rounded-[9px]",
+  regular: "h-[26px] px-3 gap-1.5 rounded-[6px]",
+  large: "h-[32px] px-4 gap-2 rounded-[8px]",
 };
 
 const surface: Record<ButtonVariant, string> = {
@@ -37,7 +37,6 @@ export function Button(props: {
   size?: ButtonSize;
   icon?: IconName;
   disabled?: boolean;
-  shortcut?: string;
   accessibilityLabel?: string;
   class?: string;
 }) {
@@ -56,9 +55,6 @@ export function Button(props: {
       <Text class={`${textSize[size()]} font-medium ${ink[variant()]}`} style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
-      <If when={props.shortcut}>
-        <Text class={`${textSize[size()]} ${variant() === "prominent" ? "text-primary-foreground/70" : "text-faint"}`}>{props.shortcut}</Text>
-      </If>
     </BaseButton>
   );
 }
@@ -72,6 +68,8 @@ export function IconButton(props: {
   tone?: "default" | "muted" | "accent" | "danger";
   selected?: boolean;
   disabled?: boolean;
+  /** The shortcut shown in the tooltip, in macOS notation (⌘N). */
+  shortcut?: string;
   class?: string;
 }) {
   const dim = () => (props.size === "small" ? 24 : props.size === "large" ? 32 : 28);
@@ -90,7 +88,12 @@ export function IconButton(props: {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       selected={props.selected}
-      class={`items-center justify-center rounded-[7px] hover:bg-hover active:bg-pressed ${props.selected ? "bg-selection" : ""} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35 ${props.class ?? ""}`}
+      tooltip={
+        <Tooltip placement="bottom" class="rounded-[6px] border border-border bg-popover px-2 py-[3px] shadow-md">
+          <Text class="text-[11px] text-foreground">{props.shortcut ? `${props.label}  ${props.shortcut}` : props.label}</Text>
+        </Tooltip>
+      }
+      class={`items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed ${props.selected ? "bg-selection" : ""} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35 ${props.class ?? ""}`}
       style={{ width: dim(), height: dim() }}
     >
       <Icon name={props.icon} size={glyph()} tint={color()} weight={1.7} />

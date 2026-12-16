@@ -1,5 +1,5 @@
 // Start a CLI in a project: harness, folder and an optional first message.
-import { effect, signal, Text, View } from "nsh";
+import { effect, keymap, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import type { ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
@@ -45,6 +45,9 @@ export function NewAgentDialog() {
     if (a) setNewAgentOpen(false);
   };
 
+  // ⌘Return starts from anywhere in the dialog, the first message's field included.
+  keymap.bind("mod+enter", () => void start());
+
   const pick = async () => {
     const r = await chooseFolder();
     if (r?.path) folder.set(r.path);
@@ -63,7 +66,7 @@ export function NewAgentDialog() {
         <Text role="header" class="text-[15px] font-semibold text-foreground">
           New Agent
         </Text>
-        <Text class="text-[12.5px] text-muted-foreground">Starts the real CLI in herdr-core. Switch between chat and terminal at any time.</Text>
+        <Text class="text-[12px] text-muted-foreground">Starts the real CLI in herdr-core. Switch between chat and terminal at any time.</Text>
       </View>
 
       <View class="gap-2">
@@ -76,11 +79,11 @@ export function NewAgentDialog() {
                 accessibilityLabel={p().label}
                 role="radio"
                 accessibilityState={{ checked: provider() === p().id }}
-                class={`flex-1 items-center gap-1.5 rounded-[10px] border px-2 py-3 transition-all duration-150 active:scale-[0.97] ${provider() === p().id ? "border-primary bg-info-tint" : "border-border bg-card hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+                class={`flex-1 items-center gap-1.5 rounded-[8px] border px-2 py-3 transition-all duration-150 active:scale-[0.97] ${provider() === p().id ? "border-primary bg-info-tint" : "border-border bg-card hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
               >
                 <ProviderMark provider={p().id} size={26} />
-                <Text class="text-[12.5px] font-medium text-foreground">{p().label}</Text>
-                <Text class="text-[10.5px] text-muted-foreground">{p().note}</Text>
+                <Text class="text-[12px] font-medium text-foreground">{p().label}</Text>
+                <Text class="text-[11px] text-muted-foreground">{p().note}</Text>
               </BaseButton>
             )}
           </Each>
@@ -101,7 +104,7 @@ export function NewAgentDialog() {
           <Text class="text-[12px] text-primary">Choose…</Text>
         </BaseButton>
         <If when={folderError()}>
-          <Text class="text-[11.5px] text-destructive">{folderError()}</Text>
+          <Text class="text-[11px] text-destructive">{folderError()}</Text>
         </If>
         <If when={projects().length > 0}>
           <View class="flex-row flex-wrap gap-1.5">
@@ -110,9 +113,9 @@ export function NewAgentDialog() {
                 <BaseButton
                   onPress={() => folder.set(p().path)}
                   accessibilityLabel={`Use ${p().name}`}
-                  class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-all duration-150 active:scale-[0.97] ${folder() === p().path ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
+                  class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-ring ${folder() === p().path ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
                 >
-                  <Text class={`text-[11.5px] ${folder() === p().path ? "text-primary" : "text-muted-foreground"}`}>{p().name}</Text>
+                  <Text class={`text-[11px] ${folder() === p().path ? "text-primary" : "text-muted-foreground"}`}>{p().name}</Text>
                 </BaseButton>
               )}
             </Each>
@@ -130,7 +133,7 @@ export function NewAgentDialog() {
             submitBehavior="newline"
             placeholder="What should it work on?"
             accessibilityLabel="First message"
-            class="min-h-[72px] max-h-[160px] rounded-[8px] border border-input bg-field px-3 py-2 text-[13px] text-foreground focus-visible:border-ring"
+            class="min-h-[72px] max-h-[160px] rounded-[8px] border border-input bg-field px-3 py-2 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
           />
         </View>
       </If>

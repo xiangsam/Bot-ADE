@@ -15,6 +15,9 @@ export function TerminalPane(props: { agentId: string }) {
   const queued: string[] = [];
   const status = signal<"attaching" | "live" | "closed" | "error">("attaching");
   const error = signal("");
+  // The attaching overlay waits a beat, so a quick ⌘J never flashes a spinner.
+  const slow = signal(false);
+  const slowTimer = setTimeout(() => slow.set(true), 150);
   const agent = () => agentById(props.agentId);
 
   const offData = core.on("term.data", (d: { stream: string; data: string }) => {
@@ -46,6 +49,7 @@ export function TerminalPane(props: { agentId: string }) {
   };
 
   cleanup(() => {
+    clearTimeout(slowTimer);
     offData();
     offClosed();
     if (stream) core.notify("term.detach", { stream });
@@ -60,7 +64,7 @@ export function TerminalPane(props: { agentId: string }) {
             for (const d of queued.splice(0)) r.write(d);
           }}
           class="flex-1"
-          fontSize={12.5}
+          fontSize={12}
           lineHeight={17}
           scrollback={5000}
           cursorBlink
@@ -74,7 +78,7 @@ export function TerminalPane(props: { agentId: string }) {
           }}
         />
       </View>
-      <If when={status() !== "live"}>
+      <If when={status() !== "live" && (status() !== "attaching" || slow())}>
         <View class="absolute inset-0 items-center justify-center gap-3 bg-terminal/80">
           {status() === "attaching" ? (
             <Spinner size={18} />

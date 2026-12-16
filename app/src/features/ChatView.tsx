@@ -1,10 +1,10 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
-import { computed, createMotion, List, signal, Text, View, type JSX } from "nsh";
+import { computed, createMotion, effect, List, signal, Text, View, type JSX } from "nsh";
 import { TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { firstLine } from "../lib/format";
-import { agentById, chatOf } from "../store";
+import { agentById, chatOf, setScrolled } from "../store";
 import { Icon, ProviderMark } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
@@ -20,18 +20,19 @@ const entered = new Set<string>();
 function Enter(props: { id: string; children: JSX.Element }) {
   const fresh = !entered.has(props.id);
   entered.add(props.id);
-  const m = createMotion(fresh && !reduced() ? { initial: { opacity: 0, translateY: 8 } } : undefined);
-  if (fresh && !reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [8, 0] }, duration: dur.slow, easing: settle });
+  const m = createMotion(fresh && !reduced() ? { initial: { opacity: 0, translateY: 6 } } : undefined);
+  if (fresh && !reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [6, 0] }, duration: dur.base, easing: settle });
   return <View style={m.style}>{props.children}</View>;
 }
 
 
-const COLUMN = "w-full max-w-[780px] self-center px-7";
+/** The reading column shared by the chat and the composer area under it. */
+export const COLUMN = "w-full max-w-[780px] self-center px-7";
 
 function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }> }) {
   return (
     <View class={`${COLUMN} items-end py-2`}>
-      <View class="max-w-[82%] rounded-[18px] bg-bubble px-3.5 py-2">
+      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2">
         <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
           {props.item().text}
         </Text>
@@ -57,15 +58,15 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
           classes={{
             root: "gap-2.5",
             paragraph: "text-[14px] leading-[21px] text-foreground",
-            heading1: "text-[19px] font-semibold text-foreground mt-1",
+            heading1: "text-[17px] font-semibold text-foreground mt-1",
             heading2: "text-[16px] font-semibold text-foreground mt-1",
             heading3: "text-[14px] font-semibold text-foreground",
             listItem: "text-[14px] leading-[21px] text-foreground",
             listMarker: "text-muted-foreground",
-            code: "font-mono text-[12.5px] bg-code rounded-[4px] px-1 text-foreground",
+            code: "font-mono text-[12px] bg-code rounded-[4px] px-1 text-foreground",
             codeBlock: "rounded-[10px] bg-code border border-line",
             codeBlockHeader: "px-3 pt-2 text-[11px] text-muted-foreground",
-            codeBlockCode: "font-mono text-[12.5px] leading-[18px] px-3 py-2.5 text-foreground",
+            codeBlockCode: "font-mono text-[12px] leading-[18px] px-3 py-2.5 text-foreground",
             blockquote: "border-l-2 border-border pl-3",
           }}
         />
@@ -80,21 +81,41 @@ function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }
     <View class={`${COLUMN} py-1 pl-[60px]`}>
       <View
         role="button"
-        accessibilityLabel={open() ? "Hide thinking" : "Show thinking"}
+        focusable
+        accessibilityLabel="Thinking"
+        accessibilityState={{ expanded: open() }}
         onPress={() => toggle(props.item().id)}
-        class="flex-row items-center gap-1.5 self-start rounded-[6px] px-1.5 py-0.5 hover:bg-hover"
+        class="flex-row items-center gap-1.5 self-start rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Icon name="brain" size={13} tint={tint("faint")} />
+        <Icon name="sparkle" size={13} tint={tint("muted-foreground")} />
         <Text class="text-[12px] italic text-muted-foreground" style={{ numberOfLines: 1 }}>
           {open() ? "Thinking" : firstLine(props.item().text.replace(/\*\*/g, ""), 90)}
         </Text>
-        <Icon name={open() ? "chevron-down" : "chevron-right"} size={11} tint={tint("faint")} />
+        <Chevron open={open()} />
       </View>
       <If when={open()}>
-        <Text class="select-text mt-1 pl-2 text-[12.5px] leading-[19px] italic text-muted-foreground">
+        <Text class="select-text mt-1 pl-2 text-[12px] leading-[19px] italic text-muted-foreground">
           {props.item().text}
         </Text>
       </If>
+    </View>
+  );
+}
+
+/** A disclosure chevron that turns a quarter as its row opens. */
+function Chevron(props: { open: boolean }) {
+  const m = createMotion(props.open ? { initial: { rotate: 90 } } : undefined);
+  let last = props.open;
+  effect(() => {
+    const open = props.open;
+    if (open === last) return;
+    last = open;
+    const to = open ? 90 : 0;
+    m.play({ keyframes: { rotate: [open ? 0 : 90, to] }, duration: reduced() ? 0 : dur.fast, easing: settle });
+  });
+  return (
+    <View style={m.style}>
+      <Icon name="chevron-right" size={11} tint={tint("muted-foreground")} />
     </View>
   );
 }
@@ -116,9 +137,11 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
     <View class={`${COLUMN} py-[3px] pl-[60px]`}>
       <View
         role="button"
-        accessibilityLabel={`${props.item().title}, ${props.item().status}`}
+        focusable={hasMore()}
+        accessibilityLabel={`${props.item().title}, ${props.item().status === "running" ? "running" : props.item().status === "error" ? "failed" : "done"}`}
+        accessibilityState={hasMore() ? { expanded: open() } : undefined}
         onPress={() => hasMore() && toggle(props.item().id)}
-        class="flex-row items-center gap-2 self-start max-w-full rounded-[7px] border border-line bg-well px-2 py-[5px] hover:bg-hover active:bg-pressed transition-all duration-150"
+        class="flex-row items-center gap-2 self-start max-w-full rounded-[6px] border border-line bg-well px-2 py-[5px] transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
       >
         <View class="w-[14px] items-center">
           {props.item().status === "running" ? (
@@ -126,19 +149,18 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
           ) : props.item().status === "error" ? (
             <Icon name="close" size={12} weight={2} tint={tint("destructive")} />
           ) : (
-            <Icon name="check" size={12} weight={2} tint={tint("success")} />
+            <Icon name={toolIcon(props.item().name)} size={13} tint={tint("muted-foreground")} />
           )}
         </View>
-        <Icon name={toolIcon(props.item().name)} size={13} tint={tint("muted-foreground")} />
-        <Text class="text-[12.5px] text-foreground shrink" style={{ numberOfLines: 1 }}>
+        <Text class="text-[12px] text-foreground shrink" style={{ numberOfLines: 1 }}>
           {props.item().title}
         </Text>
         <If when={hasMore()}>
-          <Icon name={open() ? "chevron-down" : "chevron-right"} size={11} tint={tint("faint")} />
+          <Chevron open={open()} />
         </If>
       </View>
       <If when={open()}>
-        <View class="mt-1.5 gap-2 rounded-[9px] border border-line bg-code px-3 py-2.5">
+        <View class="mt-1.5 gap-2 rounded-[8px] border border-line bg-code px-3 py-2.5">
           <If when={props.item().detail}>
             <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground" style={{ numberOfLines: 12 }}>
               {props.item().detail}
@@ -146,7 +168,7 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
           </If>
           <If when={props.item().result}>
             <View class="h-px bg-line" />
-            <Text class={`select-text font-mono text-[11.5px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ numberOfLines: 24 }}>
+            <Text class={`select-text font-mono text-[11px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ numberOfLines: 24 }}>
               {props.item().result}
             </Text>
           </If>
@@ -176,7 +198,7 @@ function SystemRow(props: { item: () => Extract<ChatItem, { kind: "system" }> })
   return (
     <View class={`${COLUMN} flex-row items-center gap-3 py-2`}>
       <View class="h-px flex-1 bg-line" />
-      <Text class={`text-[11.5px] font-medium ${color()}`} style={{ numberOfLines: 2 }}>
+      <Text class={`text-[11px] font-medium ${color()}`} style={{ numberOfLines: 2 }}>
         {props.item().text}
       </Text>
       <View class="h-px flex-1 bg-line" />
@@ -210,7 +232,7 @@ function Working(props: { label: string }) {
   return (
     <View class={`${COLUMN} flex-row items-center gap-2 py-3 pl-[60px]`}>
       <Spinner size={13} role="success" />
-      <Text class="text-[12.5px] text-muted-foreground">{props.label}</Text>
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
     </View>
   );
 }
@@ -227,6 +249,8 @@ export function ChatView(props: { agentId: string }) {
         keyExtractor={(it) => it.id}
         estimatedItemSize={56}
         initialScrollAtEnd
+        scrollEventThrottle={50}
+        onScroll={(e) => setScrolled(props.agentId, e.offset.y > 4)}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120, animated: true }}
         class="flex-1"
         contentClass="pt-4 pb-6"
@@ -235,7 +259,7 @@ export function ChatView(props: { agentId: string }) {
             <ProviderMark provider={agent()?.provider ?? "shell"} size={36} />
             <Text class="mt-2 text-[15px] font-semibold text-foreground">{agent()?.providerLabel ?? ""}</Text>
             <Text class="text-[13px] text-muted-foreground">{agent()?.project ? `in ${agent()!.project}` : ""}</Text>
-            <Text class="mt-3 text-[12px] text-faint">Messages appear here as the session runs.</Text>
+            <Text class="mt-3 text-[12px] text-muted-foreground">Messages appear here as the session runs.</Text>
           </View>
         }
         footer={

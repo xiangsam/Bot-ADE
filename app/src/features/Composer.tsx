@@ -24,7 +24,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
   return (
     <View
       style={m.style}
-      class="w-full max-w-[740px] self-center gap-2.5 rounded-[14px] border border-warning/40 bg-card px-4 py-3.5 shadow-lg"
+      class="w-full gap-2.5 rounded-[14px] border border-border bg-card px-4 py-3.5 shadow-md"
       role="group"
       accessibilityLabel="The agent is waiting for you"
     >
@@ -38,7 +38,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
         when={props.card && props.card.options.length > 0}
         else={
           <View class="flex-row items-center gap-2">
-            <Text class="flex-1 text-[12.5px] text-muted-foreground">This prompt is easiest to answer in the terminal.</Text>
+            <Text class="flex-1 text-[12px] text-muted-foreground">This prompt is easiest to answer in the terminal.</Text>
             <Button label="Open Terminal" icon="terminal" size="small" onPress={() => setViewMode(props.agent.id, "terminal")} />
           </View>
         }
@@ -49,7 +49,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
               <BaseButton
                 onPress={() => pressKeys(props.agent.id, option().keys)}
                 accessibilityLabel={option().label}
-                class={`flex-row items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] ${option().selected ? "bg-selection" : ""} hover:bg-hover active:bg-pressed transition-all duration-150 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-ring`}
+                class={`flex-row items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] border ${option().selected ? "border-primary/40 bg-info-tint" : "border-transparent hover:bg-hover"} active:bg-pressed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring`}
               >
                 <Kbd>{String(index() + 1)}</Kbd>
                 <View class="flex-1">
@@ -57,7 +57,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
                     {option().label}
                   </Text>
                   <If when={option().detail}>
-                    <Text class="text-[11.5px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+                    <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
                       {option().detail}
                     </Text>
                   </If>
@@ -67,14 +67,14 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
           </Each>
         </View>
         <View class="flex-row items-center gap-2 pt-0.5">
-          <Text class="flex-1 text-[11px] text-faint">{props.card?.hint ?? ""}</Text>
+          <Text class="flex-1 text-[11px] text-muted-foreground">{`Press 1–${Math.min(9, props.card?.options.length ?? 1)} to choose`}</Text>
           <BaseButton
             onPress={() => setViewMode(props.agent.id, "terminal")}
             accessibilityLabel="Answer in terminal"
-            class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover"
+            class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
           >
             <Icon name="terminal" size={12} tint={tint("muted-foreground")} />
-            <Text class="text-[11.5px] text-muted-foreground">Answer in terminal</Text>
+            <Text class="text-[11px] text-muted-foreground">Answer in terminal</Text>
           </BaseButton>
         </View>
       </If>
@@ -82,7 +82,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined 
   );
 }
 
-export function Composer(props: { agent: Agent }) {
+export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   let input: InputRef | undefined;
   const draft = () => draftOf(props.agent.id);
   const busy = () => props.agent.state === "working" || props.agent.state === "starting";
@@ -100,14 +100,14 @@ export function Composer(props: { agent: Agent }) {
   effect(() => {
     const stop = busy() && !canSend();
     if (lastStop !== undefined && lastStop !== stop && !reduced()) {
-      glyph.play({ keyframes: { scale: [0.4, 1], opacity: [0, 1] }, duration: dur.base, easing: settle });
+      glyph.play({ keyframes: { scale: [0.4, 1], opacity: [0, 1] }, duration: dur.fast, easing: settle });
     }
     lastStop = stop;
   });
   keymap.bind("mod+l", () => input?.focus());
   return (
-    <View class="w-full max-w-[740px] self-center">
-      <View class="flex-row items-end gap-2 rounded-[18px] border border-border bg-card py-1.5 pl-4 pr-1.5 shadow-md focus-within:border-ring transition-all duration-150">
+    <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
+      <View class="flex-row items-end gap-2 rounded-[20px] border border-border bg-card py-1.5 pl-4 pr-1.5 shadow-sm">
         <Input
           ref={(r) => (input = r)}
           value={draft()}
@@ -124,7 +124,7 @@ export function Composer(props: { agent: Agent }) {
           onPress={() => (busy() && !canSend() ? interrupt(props.agent.id) : send())}
           disabled={!busy() && !canSend()}
           accessibilityLabel={busy() && !canSend() ? "Stop" : "Send"}
-          class={`h-[30px] w-[30px] items-center justify-center rounded-full ${busy() && !canSend() ? "bg-foreground" : "bg-primary"} ${iconPressClass} disabled:opacity-30`}
+          class={`h-[30px] w-[30px] items-center justify-center rounded-full ${busy() && !canSend() ? "bg-foreground" : "bg-primary"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-30`}
         >
           <View style={glyph.style}>
             <Icon
@@ -136,18 +136,18 @@ export function Composer(props: { agent: Agent }) {
           </View>
         </BaseButton>
       </View>
-      <View class="flex-row items-center justify-center gap-1.5 pt-1.5">
-        <Text class="text-[11px] text-faint">
-          {busy() ? "Return queues your message · ⌘. interrupts" : "Return sends · ⇧Return for a new line · ⌘J terminal"}
-        </Text>
-      </View>
+      <If when={busy()}>
+        <View class="flex-row items-center justify-center pt-1.5">
+          <Text class="text-[11px] text-muted-foreground">Return queues your message · ⌘. interrupts</Text>
+        </View>
+      </If>
     </View>
   );
 }
 
 export function EndedBar(props: { agent: Agent }) {
   return (
-    <View class="w-full max-w-[740px] self-center flex-row items-center gap-3 rounded-[14px] border border-border bg-card px-4 py-3">
+    <View class="w-full flex-row items-center gap-3 rounded-[14px] border border-border bg-card px-4 py-3">
       <Icon name="clock" size={15} tint={tint("muted-foreground")} />
       <View class="flex-1">
         <Text class="text-[13px] font-medium text-foreground">Session ended</Text>

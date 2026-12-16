@@ -42,14 +42,14 @@ export function stateLabel(state: AgentState, unread = false): string {
   }
 }
 
-/** A status dot; while working it breathes (opacity + scale), at rest it is still. */
+/** A status dot; while working it breathes, at rest it is still. */
 export function StatusDot(props: { state: AgentState; unread?: boolean; size?: number }) {
   const m = createMotion();
   const size = () => props.size ?? 8;
   effect(() => {
     const live = props.state === "working" || props.state === "starting";
     if (live && !reduced()) {
-      m.play({ keyframes: { opacity: [1, 0.35, 1], scale: [1, 0.82, 1] }, duration: 1600, iterations: "infinite", easing: "easeInOut" });
+      m.play({ keyframes: { opacity: [1, 0.45, 1] }, duration: 1600, iterations: "infinite", easing: "easeInOut" });
     } else {
       m.reset();
     }
@@ -100,6 +100,9 @@ export function Spinner(props: { size?: number; role?: ColorRole }) {
     </View>
   );
 }
+
+/** Whether a state is worth showing at all: quiet idle sessions show nothing. */
+export const isQuiet = (state: AgentState, unread = false) => !unread && (state === "idle" || state === "done");
 
 /** A small capsule with a dot and a word: the agent's state in the header. */
 export function StatePill(props: { state: AgentState; unread?: boolean }) {

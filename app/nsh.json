@@ -7,14 +7,44 @@
   "theme": "./theme.json",
   "window": {
     "title": "ADE",
-    "titleBar": { "style": "hidden", "height": 52 }
+    "titleBar": {
+      "style": "hidden",
+      "height": 52
+    },
+    "backdrop": "sidebar",
+    "defaultSize": {
+      "width": 1280,
+      "height": 820
+    },
+    "minSize": {
+      "width": 820,
+      "height": 520
+    }
   },
   "capabilities": {
     "windows": true,
-    "process": { "execute": ["/bin/sh"] },
+    "process": {
+      "execute": [
+        "/bin/sh"
+      ]
+    },
     "picker": true,
     "clipboard": true,
-    "openUrl": { "schemes": ["https", "http", "file"] },
-    "fs": { "read": ["${homeDir}"], "write": ["${dataDir}"] }
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http",
+        "file"
+      ]
+    },
+    "fs": {
+      "read": [
+        "${homeDir}"
+      ],
+      "write": [
+        "${dataDir}"
+      ]
+    },
+    "application": true
   }
 }

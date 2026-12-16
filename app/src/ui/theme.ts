@@ -16,7 +16,9 @@ export type ColorRole =
   | "border"
   | "terminal"
   | "terminal-foreground"
-  | "bubble-foreground";
+  | "bubble-foreground"
+  | "warning-text"
+  | "line";
 
 /** A theme color as a string, re-read in bindings when the appearance changes. */
 export function tint(role: ColorRole): string {
