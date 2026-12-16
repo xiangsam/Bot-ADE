@@ -1,10 +1,12 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
-import { computed, createMotion, effect, List, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, computed, createMotion, effect, keymap, List, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
+import { Menu, type MenuItem } from "nsh/desktop";
 import { TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { firstLine } from "../lib/format";
-import { agentById, chatOf, setScrolled } from "../store";
+import { agentById, chatOf, setScrolled, toast } from "../store";
+import { Presence } from "../ui/Presence";
 import { Icon, ProviderMark } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
@@ -26,13 +28,28 @@ function Enter(props: { id: string; children: JSX.Element }) {
 }
 
 
+/** Copies text, with a toast so the copy is seen. */
+function copy(text: string, what: string) {
+  Clipboard.writeText(text)
+    .then(() => toast(`${what} copied`))
+    .catch(() => toast(`Couldn't copy the ${what.toLowerCase()}`, "error"));
+}
+
+/** A native context menu of copy actions (empty entries are left out). */
+function copyMenu(items: Array<[label: string, text: string | undefined, what: string]>) {
+  return (e: { pagePosition: { x: number; y: number } }) => {
+    const menu: MenuItem[] = items.filter(([, t]) => !!t).map(([label, t, what]) => ({ label, onSelect: () => copy(t!, what) }));
+    if (menu.length) Menu.popup(menu, e.pagePosition);
+  };
+}
+
 /** The reading column shared by the chat and the composer area under it. */
 export const COLUMN = "w-full max-w-[780px] self-center px-7";
 
 function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }> }) {
   return (
     <View class={`${COLUMN} items-end py-2`}>
-      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2">
+      <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2" onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
         <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
           {props.item().text}
         </Text>
@@ -50,7 +67,7 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
       <View class="pt-[2px]">
         <ProviderMark provider={props.provider} size={20} />
       </View>
-      <View class="flex-1 min-w-0">
+      <View class="flex-1 min-w-0" onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
         <TextView
           markdown={props.item().text}
           selectable
@@ -130,6 +147,15 @@ function toolIcon(name: string) {
   return "tool" as const;
 }
 
+/** The fenced code blocks of a markdown text, without their fences. */
+export function codeBlocks(md: string): string[] {
+  const out: string[] = [];
+  const re = /^( {0,3})(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^\1\2[ \t]*$/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(md))) out.push(m[3].replace(/\n$/, ""));
+  return out;
+}
+
 /** Added and removed line counts of a diff ("@@" lines are headers). */
 export function diffStats(diff: string | undefined): { added: number; removed: number } {
   let added = 0;
@@ -178,6 +204,11 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
         accessibilityLabel={`${props.item().title}, ${props.item().status === "running" ? "running" : props.item().status === "error" ? "failed" : "done"}`}
         accessibilityState={hasMore() ? { expanded: open() } : undefined}
         onPress={() => hasMore() && toggle(props.item().id)}
+        onContextMenu={copyMenu([
+          [props.item().diff ? "Copy Path" : "Copy Command", props.item().detail, props.item().diff ? "Path" : "Command"],
+          ["Copy Diff", props.item().diff, "Diff"],
+          ["Copy Output", props.item().result, "Output"],
+        ])}
         class="flex-row items-center gap-2 self-start max-w-full rounded-[6px] border border-line bg-well px-2 py-[5px] transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
       >
         <View class="w-[14px] items-center">
@@ -292,15 +323,39 @@ export function ChatView(props: { agentId: string }) {
   const items = () => chatOf(props.agentId);
   // Mark the rows present when the view opens as entered: only new ones animate.
   for (const it of items()) entered.add(it.id);
+  let list: ListRef | undefined;
+  // Scrolled up past the autoscroll threshold: new rows stop following, so offer the way back.
+  const away = signal(false);
+  const missed = signal(false);
+  let seenCount = items().length;
+  effect(() => {
+    const n = items().length;
+    if (away() && n > seenCount) missed.set(true);
+    if (!away()) seenCount = n;
+  });
+  const toLatest = () => {
+    list?.scrollToEnd({ animated: !reduced() });
+    away.set(false);
+    missed.set(false);
+    seenCount = items().length;
+  };
+  keymap.bind({ "mod+down": toLatest }, { when: "notEditing" });
   return (
     <View class="flex-1">
       <List
+        ref={(r: ListRef) => (list = r)}
+        testID="chat-list"
         each={items()}
         keyExtractor={(it) => it.id}
         estimatedItemSize={56}
         initialScrollAtEnd
         scrollEventThrottle={50}
-        onScroll={(e) => setScrolled(props.agentId, e.offset.y > 4)}
+        onScroll={(e) => {
+          setScrolled(props.agentId, e.offset.y > 4);
+          const gap = e.contentSize.height - (e.offset.y + e.size.height);
+          if (away() !== gap > 120) away.set(gap > 120);
+          if (gap <= 120) missed.set(false);
+        }}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120, animated: true }}
         class="flex-1"
         contentClass="pt-4 pb-6"
@@ -322,6 +377,31 @@ export function ChatView(props: { agentId: string }) {
       >
         {(item) => <Row item={item} provider={agent()?.provider ?? "shell"} />}
       </List>
+      <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
+        <Presence when={away()} rise={6}>
+          <JumpToLatest onPress={toLatest} missed={missed()} />
+        </Presence>
+      </View>
+    </View>
+  );
+}
+
+/** The round "back to the latest" button over the end of the chat. */
+function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
+  return (
+    <View
+      role="button"
+      focusable
+      accessibilityLabel={props.missed ? "Jump to latest, new messages" : "Jump to latest"}
+      tooltip="Jump to Latest (⌘↓)"
+      onPress={props.onPress}
+      class="h-[28px] w-[28px] items-center justify-center rounded-full border border-border bg-popover-glass shadow-md transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+      macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
+    >
+      <Icon name="arrow-down" size={13} weight={1.8} tint={tint("foreground")} />
+      <If when={props.missed}>
+        <View class="absolute right-[-1px] top-[-1px] h-[8px] w-[8px] rounded-full border border-background bg-primary" />
+      </If>
     </View>
   );
 }

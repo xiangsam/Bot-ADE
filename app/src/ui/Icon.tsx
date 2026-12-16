@@ -18,6 +18,8 @@ export type IconName =
   | "close"
   | "chevron-right"
   | "chevron-down"
+  | "arrow-down"
+  | "tray"
   | "play"
   | "archive"
   | "pencil"
@@ -148,6 +150,15 @@ const glyphs: Record<IconName, Draw> = {
   },
   "chevron-right": (c) => line(c, [8, 5, 13, 10, 8, 15]),
   "chevron-down": (c) => line(c, [5, 8, 10, 13, 15, 8]),
+  "arrow-down": (c) => {
+    line(c, [10, 4, 10, 16]);
+    line(c, [5, 11, 10, 16, 15, 11]);
+  },
+  tray: (c) => {
+    line(c, [3, 11, 3, 16, 17, 16, 17, 11]);
+    line(c, [3, 11, 7, 11, 8, 13, 12, 13, 13, 11, 17, 11]);
+    line(c, [5, 11, 6.5, 4, 13.5, 4, 15, 11]);
+  },
   play: (c) => {
     c.beginPath();
     c.moveTo(6.5, 4.8);
