@@ -170,7 +170,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 onPress={() => answer(option())}
                 disabled={inert()}
                 accessibilityLabel={option().label}
-                class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] border transition-all duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
+                class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
                   (chosen() ? chosen() === option().label : option().selected) ? "border-primary/40 bg-info-tint" : "border-transparent"
                 } ${inert() ? (chosen() === option().label ? "" : "opacity-50") : "hover:bg-hover active:bg-pressed"}`}
               >

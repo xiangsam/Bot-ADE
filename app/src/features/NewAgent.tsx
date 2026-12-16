@@ -1,5 +1,6 @@
 // Start a CLI in a project: harness, folder and an optional first message.
-import { effect, keymap, signal, Text, View } from "nsh";
+import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
@@ -61,6 +62,7 @@ export function NewAgentDialog() {
       animation="fade"
       backdropClass="bg-transparent"
       class="m-auto w-[520px] max-w-full gap-5 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      style={{ maxHeight: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 32) }}
     >
       <View class="gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">
@@ -69,6 +71,8 @@ export function NewAgentDialog() {
         <Text class="text-[12px] text-muted-foreground">Starts the real CLI in herdr-core. Switch between chat and terminal at any time.</Text>
       </View>
 
+      {/* At small window heights the fields scroll; the title and the buttons stay put. */}
+      <Scroll class="min-h-0 shrink" contentClass="gap-5">
       <View class="gap-2">
         <Text class="text-[12px] font-medium text-muted-foreground">Harness</Text>
         <View class="flex-row gap-2" role="radiogroup" accessibilityLabel="Harness">
@@ -79,7 +83,7 @@ export function NewAgentDialog() {
                 accessibilityLabel={p().label}
                 role="radio"
                 accessibilityState={{ checked: provider() === p().id }}
-                class={`flex-1 items-center gap-1.5 rounded-[8px] border px-2 py-3 transition-all duration-150 active:scale-[0.97] ${provider() === p().id ? "border-primary bg-info-tint" : "border-border bg-card hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+                class={`flex-1 items-center gap-1.5 rounded-[8px] border px-2 py-3 transition-colors duration-150 active:scale-[0.97] motion-reduce:active:scale-100 ${provider() === p().id ? "border-primary bg-info-tint" : "border-border bg-card hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
               >
                 <ProviderMark provider={p().id} size={26} />
                 <Text class="text-[12px] font-medium text-foreground">{p().label}</Text>
@@ -113,7 +117,7 @@ export function NewAgentDialog() {
                 <BaseButton
                   onPress={() => folder.set(p().path)}
                   accessibilityLabel={`Use ${p().name}`}
-                  class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-ring ${folder() === p().path ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
+                  class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-colors duration-150 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-ring ${folder() === p().path ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
                 >
                   <Text class={`text-[11px] ${folder() === p().path ? "text-primary" : "text-muted-foreground"}`}>{p().name}</Text>
                 </BaseButton>
@@ -137,6 +141,8 @@ export function NewAgentDialog() {
           />
         </View>
       </If>
+
+      </Scroll>
 
       <View class="flex-row items-center justify-end gap-2">
         <Button label="Cancel" onPress={() => setNewAgentOpen(false)} />

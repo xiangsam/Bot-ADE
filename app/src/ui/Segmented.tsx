@@ -17,7 +17,7 @@ export function Segmented<T extends string>(props: {
       orientation="horizontal"
       accessibilityLabel={props.label}
       class={`h-[24px] flex-row items-center rounded-[7px] bg-selection p-[2px] ${props.class ?? ""}`}
-      indicatorClass="inset-y-[2px] rounded-[5px] bg-card shadow-sm border border-border transition-all duration-[240ms] ease-out"
+      indicatorClass="inset-y-[2px] rounded-[5px] bg-card shadow-sm border border-border transition-all duration-[240ms] ease-out motion-reduce:transition-none"
     >
       <Each of={props.options} key={(o) => o.value}>
         {(option) => (
