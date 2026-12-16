@@ -55,3 +55,8 @@ test("approval command keeps its own indentation", () => {
   const screen = ["  Would you like to run the following command?", "", "  $ if true; then", "      echo hi", "    fi", "", "› 1. Yes, proceed (y)", "  2. No (esc)"].join("\n");
   assert.equal(parsePrompt(screen)!.question.split("\n\n")[1], "$ if true; then\n    echo hi\n  fi");
 });
+
+test("approval command paragraph always starts with its $ line, even if a wrap is shallower", () => {
+  const screen = ["  Run this?", "", "    $ echo a \\", "  b", "", "› 1. Yes (y)", "  2. No (esc)"].join("\n");
+  assert.equal(parsePrompt(screen)!.question.split("\n\n")[1], "$ echo a \\\nb");
+});

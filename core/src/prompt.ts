@@ -94,8 +94,9 @@ export function parsePrompt(screen: string): PromptCard | null {
     .map((p) => {
       if (!p[0]!.trim().startsWith("$ ")) return p.map((l) => l.trim()).join(" ");
       // A command keeps its own indentation (heredocs), minus the screen's shared indent.
-      const indent = Math.min(...p.map((l) => l.length - l.trimStart().length));
-      return p.map((l) => l.slice(indent)).join("\n");
+      const lead = (l: string) => l.length - l.trimStart().length;
+      const indent = lead(p[0]!);
+      return p.map((l) => l.slice(Math.min(indent, lead(l)))).join("\n");
     })
     .join("\n\n");
   const after = lines.slice(end + 1).map((l) => l.trim()).filter(Boolean);
