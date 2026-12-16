@@ -50,3 +50,8 @@ test("approval with a long wrapped command keeps its title and the command's own
   assert.equal(paras[2].split("\n").length, 9);
   assert.ok(paras[2].startsWith("$ cat <<'EOF'"));
 });
+
+test("approval command keeps its own indentation", () => {
+  const screen = ["  Would you like to run the following command?", "", "  $ if true; then", "      echo hi", "    fi", "", "› 1. Yes, proceed (y)", "  2. No (esc)"].join("\n");
+  assert.equal(parsePrompt(screen)!.question.split("\n\n")[1], "$ if true; then\n    echo hi\n  fi");
+});

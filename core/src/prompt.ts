@@ -86,11 +86,18 @@ export function parsePrompt(screen: string): PromptCard | null {
     }
     if (/^[─━═\-_]{6,}$/.test(l)) break;
     if (!paras.length || blanks > 0) paras.unshift([]);
-    paras[0].unshift(l);
+    paras[0].unshift(lines[i].trimEnd());
     blanks = 0;
     count++;
   }
-  const question = paras.map((p) => p.join(p[0]!.startsWith("$ ") ? "\n" : " ")).join("\n\n");
+  const question = paras
+    .map((p) => {
+      if (!p[0]!.trim().startsWith("$ ")) return p.map((l) => l.trim()).join(" ");
+      // A command keeps its own indentation (heredocs), minus the screen's shared indent.
+      const indent = Math.min(...p.map((l) => l.length - l.trimStart().length));
+      return p.map((l) => l.slice(indent)).join("\n");
+    })
+    .join("\n\n");
   const after = lines.slice(end + 1).map((l) => l.trim()).filter(Boolean);
   const hint = after.find((l) => /esc|enter|confirm|cancel/i.test(l));
   return { question, options, hint };
