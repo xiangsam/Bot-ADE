@@ -1,15 +1,20 @@
 import { expect, open, test } from "nsh/test";
 
-test("find in chat: case-insensitive over messages, tool commands and output", async () => {
+test("find in chat: every occurrence in messages (as shown), once per tool row", async () => {
   const { findMatches } = await import("./src/features/ChatView");
   const items = [
-    { id: "1", kind: "user", text: "Fix the Parser" },
-    { id: "2", kind: "assistant", text: "Looking at parser.ts" },
-    { id: "3", kind: "tool", name: "Bash", title: "npm test", status: "error", result: "parser: 2 failing" },
-    { id: "4", kind: "thinking", text: "nothing here" },
+    { id: "1", kind: "user", text: "Fix the `parser` and the Parser docs" },
+    { id: "2", kind: "assistant", text: "Looking at **parser**.ts" },
+    { id: "3", kind: "tool", name: "Bash", title: "npm test", status: "error", result: "parser: 2 failing, parser again" },
+    { id: "4", kind: "thinking", text: "parser thoughts are not searched" },
   ] as const;
-  expect(findMatches(items as any, "PARSER")).toEqual([0, 1, 2]);
-  expect(findMatches(items as any, "npm")).toEqual([2]);
+  expect(findMatches(items as any, "PARSER")).toEqual([
+    { index: 0, start: 8, end: 14 },
+    { index: 0, start: 23, end: 29 },
+    { index: 1, start: 11, end: 17 },
+    { index: 2 },
+  ]);
+  expect(findMatches(items as any, "npm")).toEqual([{ index: 2 }]);
   expect(findMatches(items as any, "  ")).toEqual([]);
 });
 
@@ -23,6 +28,7 @@ test("slash suggestions: prefix matches first, then substrings; none once an arg
   expect(names("/clear")).toEqual([]);
   expect(names("/compact now")).toEqual([]);
   expect(names("hello /co")).toEqual([]);
+  expect(names("/usr/local")).toEqual([]);
 });
 
 test("shows the empty state before any agent is selected", async () => {

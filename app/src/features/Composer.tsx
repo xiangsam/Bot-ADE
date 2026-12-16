@@ -234,11 +234,14 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   );
 }
 
-/** The commands a draft like "/com" suggests: none once it has a space (an argument), else
+/** The commands a draft like "/com" suggests: none once it has a space (an argument) or a
+ * second slash (a path), else
  * names starting with the typed text, then names containing it; at most `max`. */
 export function matchSlash(draft: string, commands: readonly SlashCommand[], max = 6): SlashCommand[] {
   if (!draft.startsWith("/") || /\s/.test(draft)) return [];
   const q = draft.slice(1).toLowerCase();
+  // A path ("/usr/local/…") is not a command.
+  if (q.includes("/")) return [];
   const starts = commands.filter((c) => c.name.toLowerCase().startsWith(q));
   const inside = q ? commands.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q)) : [];
   const out = [...starts, ...inside].slice(0, max);
@@ -248,6 +251,8 @@ export function matchSlash(draft: string, commands: readonly SlashCommand[], max
 
 /** The suggestions over the composer while a slash command is typed. */
 function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c: SlashCommand) => void }) {
+  // One name column for the rows shown, so the descriptions line up (12.5 pt mono ≈ 7.6 pt a character).
+  const nameWidth = () => Math.min(300, Math.ceil(Math.max(...props.items.map((c) => c.name.length + 1)) * 7.6) + 4);
   return (
     <View role="listbox" accessibilityLabel="Commands" class="gap-[1px] border-b border-line px-1.5 py-1.5">
       <Each of={props.items} key={(c) => c.name}>
@@ -257,14 +262,16 @@ function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c:
             accessibilityLabel={`/${c().name}${c().description ? `, ${c().description}` : ""}`}
             accessibilityState={{ selected: i() === props.selected }}
             onPress={() => props.onPick(c())}
-            class={`h-[28px] flex-row items-center gap-3 rounded-[7px] px-2.5 ${i() === props.selected ? "bg-selection" : "hover:bg-hover"}`}
+            class={`h-[28px] flex-row items-center gap-3 rounded-[7px] px-2.5 ${i() === props.selected ? "bg-primary" : "hover:bg-hover"}`}
           >
-            <Text class="font-mono text-[12.5px] text-foreground">{`/${c().name}`}</Text>
-            <Text class="flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+            <Text class={`font-mono text-[12.5px] ${i() === props.selected ? "text-primary-foreground" : "text-foreground"}`} style={{ width: nameWidth(), numberOfLines: 1 }}>
+              {`/${c().name}`}
+            </Text>
+            <Text class={`flex-1 text-[12px] ${i() === props.selected ? "text-primary-foreground/80" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
               {c().description}
             </Text>
             <If when={c().kind !== "builtin"}>
-              <Text class="text-[10px] uppercase text-faint">{c().kind === "skill" ? "Skill" : "Custom"}</Text>
+              <Text class={`text-[11px] ${i() === props.selected ? "text-primary-foreground/70" : "text-faint"}`}>{c().kind === "skill" ? "Skill" : "Custom"}</Text>
             </If>
           </BaseButton>
         )}

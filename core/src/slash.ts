@@ -224,6 +224,25 @@ function markdown(dir: string, prefix = ""): SlashCommand[] {
     .map((f) => ({ name: prefix + basename(f, ".md"), description: frontMatter(readText(join(dir, f))).description ?? "", kind: "custom" as const }));
 }
 
+/** Claude Code plugins (`~/.claude/plugins/installed_plugins.json`): their commands and skills,
+ * as `plugin:name`. */
+function claudePlugins(home: string): SlashCommand[] {
+  let installed: Record<string, { installPath?: string }[]> = {};
+  try {
+    installed = JSON.parse(readFileSync(join(home, ".claude", "plugins", "installed_plugins.json"), "utf8")).plugins ?? {};
+  } catch {
+    return [];
+  }
+  const out: SlashCommand[] = [];
+  for (const [key, entries] of Object.entries(installed)) {
+    const dir = entries?.[0]?.installPath;
+    if (!dir) continue;
+    const prefix = `${key.split("@")[0]}:`;
+    out.push(...markdown(join(dir, "commands"), prefix), ...skills(join(dir, "skills"), prefix).map((c) => ({ ...c, kind: "custom" as const })));
+  }
+  return out;
+}
+
 /** What "/" offers in `provider` started in `cwd`: project entries first, then the user's, then
  * the CLI's own; a name is listed once (the first wins, as the CLIs let a project override). */
 export function slashCommands(provider: ProviderId, cwd: string, home = homedir()): SlashCommand[] {
@@ -232,6 +251,7 @@ export function slashCommands(provider: ProviderId, cwd: string, home = homedir(
   if (provider === "claude") {
     found.push(...markdown(join(cwd, ".claude", "commands")), ...skills(join(cwd, ".claude", "skills")));
     found.push(...markdown(join(home, ".claude", "commands")), ...skills(join(home, ".claude", "skills")));
+    found.push(...claudePlugins(home));
   } else if (provider === "codex") {
     found.push(...markdown(join(home, ".codex", "prompts"), "prompts:"));
   } else if (provider === "pi") {

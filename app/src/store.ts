@@ -317,14 +317,20 @@ export const findText = () => findQuery();
 export const setFindText = (q: string) => findQuery.set(q);
 export const findRequests = () => findSteps();
 export const lastFindDirection = () => findDir;
+/** The strip slides the chat down and back (skipped under Reduce Motion). */
+function animateFind(open: boolean) {
+  if (findOpen() === open) return;
+  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.fast, "easeInEaseOut", "opacity"));
+  findOpen.set(open);
+}
 export function openFind() {
-  findOpen.set(true);
+  animateFind(true);
   findSteps.update((n) => n + 1);
   findDir = 0;
 }
-export const closeFind = () => findOpen.set(false);
+export const closeFind = () => animateFind(false);
 export function findStep(dir: 1 | -1) {
-  if (!findOpen()) findOpen.set(true);
+  animateFind(true);
   findDir = dir;
   findSteps.update((n) => n + 1);
 }

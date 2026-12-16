@@ -7,7 +7,7 @@ import type { ChatItem } from "../lib/core";
 import { firstLine, messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
 import { agentById, chatOf, closeFind, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
-import { IconButton } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderMark } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -49,20 +49,50 @@ function copyMenu(items: Array<[label: string, text: string | undefined, what: s
 export const COLUMN = "w-full max-w-[780px] self-center px-7";
 
 /** Text with `backtick` spans in mono, the backticks dropped; fenced blocks stay as typed. */
-function InlineCode(props: { text: string }) {
+function InlineCode(props: { text: string; find?: RowFind }) {
+  // Pieces of the shown text: code or not, a find match or not (and the current one).
+  const pieces = () => {
+    const out: { text: string; code: boolean; mark: 0 | 1 | 2 }[] = [];
+    const ranges = props.find?.ranges ?? [];
+    let at = 0;
+    for (const span of userSpans(props.text)) {
+      const end = at + span.text.length;
+      let cut = at;
+      ranges.forEach((r, i) => {
+        const a = Math.max(r.start, at);
+        const b = Math.min(r.end, end);
+        if (a >= b) return;
+        if (a > cut) out.push({ text: span.text.slice(cut - at, a - at), code: span.code, mark: 0 });
+        out.push({ text: span.text.slice(a - at, b - at), code: span.code, mark: i === props.find!.current ? 2 : 1 });
+        cut = b;
+      });
+      if (cut < end) out.push({ text: span.text.slice(cut - at), code: span.code, mark: 0 });
+      at = end;
+    }
+    return out;
+  };
   return (
-    <Each of={props.text.includes("```") ? [{ text: props.text, code: false }] : codeSpans(props.text)} key="index">
-      {(span) => (span().code ? <Text class="font-mono text-[13px]">{span().text}</Text> : <Text>{span().text}</Text>)}
+    <Each of={pieces()} key="index">
+      {(p) => (
+        <Text
+          class={[
+            p().code ? "font-mono text-[13px]" : "",
+            p().mark === 2 ? "rounded-[3px] bg-[#ffd60a] text-black" : p().mark === 1 ? "rounded-[3px] bg-[#ffd60a]/45" : "",
+          ].join(" ")}
+        >
+          {p().text}
+        </Text>
+      )}
     </Each>
   );
 }
 
-function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }> }) {
+function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
   return (
     <View class={`${COLUMN} items-end py-2`}>
       <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
         <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
-          <InlineCode text={props.item().text} />
+          <InlineCode text={props.item().text} find={props.find} />
         </Text>
         <If when={props.item().images}>
           <Text class="text-[11px] text-bubble-foreground/75">{`${props.item().images} image${props.item().images === 1 ? "" : "s"} attached`}</Text>
@@ -90,7 +120,7 @@ function QueuedRow(props: { text: string; to: string }) {
   );
 }
 
-function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string }) {
+function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind }) {
   return (
     <View class={`${COLUMN} flex-row gap-3 py-2`}>
       <View class="pt-[2px]">
@@ -101,6 +131,8 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
           markdown={props.item().text}
           selectable
           links="open"
+          searchMatches={props.find?.ranges ?? []}
+          currentSearchMatch={props.find?.current ?? null}
           classes={{
             root: "gap-2.5",
             paragraph: "text-[14px] leading-[21px] text-foreground",
@@ -236,7 +268,7 @@ function DiffView(props: { diff: string }) {
   );
 }
 
-function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
+function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind }) {
   const open = () => !!expanded()[props.item().id];
   const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
   const stats = () => diffStats(props.item().diff);
@@ -253,7 +285,7 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
           ["Copy Diff", props.item().diff, "Diff"],
           ["Copy Output", props.item().result, "Output"],
         ])}
-        class="flex-row items-center gap-2 self-start max-w-full rounded-[6px] border border-line bg-well px-2 py-[5px] transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+        class={`flex-row items-center gap-2 self-start max-w-full rounded-[6px] border px-2 py-[5px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40" : props.find?.row ? "border-line bg-find" : "border-line bg-well hover:bg-hover"}`}
       >
         <View class="w-[14px] items-center">
           {props.item().status === "running" ? (
@@ -305,10 +337,10 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }> }) {
   );
 }
 
-function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }> }) {
+function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>; find?: RowFind }) {
   return (
     <View class={`${COLUMN} items-end gap-1 py-1.5`}>
-      <View class="rounded-full border border-border bg-well px-2.5 py-[3px]">
+      <View class={`rounded-full border px-2.5 py-[3px] transition-colors duration-150 ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40" : props.find?.row ? "border-border bg-find" : "border-border bg-well"}`}>
         <Text class="font-mono text-[12px] text-foreground">{props.item().text}</Text>
       </View>
       <If when={props.item().output}>
@@ -333,43 +365,60 @@ function SystemRow(props: { item: () => Extract<ChatItem, { kind: "system" }> })
   );
 }
 
-/** The words a chat item can be found by (⌘F). */
-export function searchText(it: ChatItem): string {
-  switch (it.kind) {
-    case "tool":
-      return [it.title, it.detail, it.result].filter(Boolean).join("\n");
-    case "command":
-      return [it.text, it.output].filter(Boolean).join("\n");
-    default:
-      return it.text;
+/** The text a user bubble shows: backtick spans without their backticks (see InlineCode). */
+const userSpans = (text: string) => (text.includes("```") ? [{ text, code: false }] : codeSpans(text));
+const plainCache = new Map<string, string>();
+/** An assistant reply's text as its TextView lays it out (what `searchMatches` ranges index). */
+function replyPlain(markdown: string): string {
+  let t = plainCache.get(markdown);
+  if (t === undefined) {
+    t = TextView.plainText(TextView.parse(markdown));
+    if (plainCache.size > 500) plainCache.clear();
+    plainCache.set(markdown, t);
   }
+  return t;
 }
 
-/** The indexes of the items `query` is found in (case-insensitive). */
-export function findMatches(items: readonly ChatItem[], query: string): number[] {
+/** One find match: in a message, the range of its shown text; in a tool or command row, the row. */
+export type FindMatch = { index: number; start?: number; end?: number };
+
+/** Where `query` is found (case-insensitive): each occurrence in user and assistant messages,
+ * once per tool or command row (title, command, output); thinking and notes are not searched. */
+export function findMatches(items: readonly ChatItem[], query: string): FindMatch[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  const out: number[] = [];
-  items.forEach((it, i) => searchText(it).toLowerCase().includes(q) && out.push(i));
+  const out: FindMatch[] = [];
+  items.forEach((it, index) => {
+    if (it.kind === "user" || it.kind === "assistant") {
+      const text = (it.kind === "user" ? userSpans(it.text).map((s) => s.text).join("") : replyPlain(it.text)).toLowerCase();
+      for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + q.length)) out.push({ index, start: at, end: at + q.length });
+    } else if (it.kind === "tool" || it.kind === "command") {
+      const text = it.kind === "tool" ? [it.title, it.detail, it.result] : [it.text, it.output];
+      if (text.filter(Boolean).join("\n").toLowerCase().includes(q)) out.push({ index });
+    }
+  });
   return out;
 }
 
-function Row(props: { item: () => ChatItem; provider: string; found?: boolean }) {
+/** What one row shows of the find: its ranges, and which of them is current (or the row). */
+type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
+
+function Row(props: { item: () => ChatItem; provider: string; find?: RowFind }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   return (
     <Enter id={id()}>
-      <View class={`w-full max-w-[800px] self-center rounded-[12px] transition-colors duration-200 ${props.found ? "bg-find" : "bg-transparent"}`}>
+      <View>
       {kind() === "user" ? (
-        <UserRow item={props.item as () => Extract<ChatItem, { kind: "user" }>} />
+        <UserRow item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
       ) : kind() === "assistant" ? (
-        <AssistantRow item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} />
+        <AssistantRow item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} />
       ) : kind() === "thinking" ? (
         <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} />
       ) : kind() === "tool" ? (
-        <ToolRow item={props.item as () => Extract<ChatItem, { kind: "tool" }>} />
+        <ToolRow item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
       ) : kind() === "command" ? (
-        <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} />
+        <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} find={props.find} />
       ) : (
         <SystemRow item={props.item as () => Extract<ChatItem, { kind: "system" }>} />
       )}
@@ -417,7 +466,7 @@ export function ChatView(props: { agentId: string }) {
     if (!m.length) return current.set(-1);
     const i = ((k % m.length) + m.length) % m.length;
     current.set(i);
-    list?.scrollToIndex({ index: m[i], animated: !reduced(), viewPosition: 0.3 });
+    list?.scrollToIndex({ index: m[i].index, animated: !reduced(), viewPosition: 0.3 });
   };
   // A new query starts from the latest match, as chats are read from the end.
   let lastQuery = "";
@@ -437,9 +486,27 @@ export function ChatView(props: { agentId: string }) {
     const dir = lastFindDirection();
     if (dir) show(current() < 0 ? (dir > 0 ? 0 : matches().length - 1) : current() + dir);
   });
-  const foundIndex = () => (current() >= 0 ? matches()[current()] : -1);
+  // Each row's share of the matches, by item index.
+  const rowFinds = computed(() => {
+    const out = new Map<number, RowFind>();
+    matches().forEach((m, k) => {
+      let f = out.get(m.index);
+      if (!f) out.set(m.index, (f = { ranges: [], current: null, row: false, rowCurrent: false }));
+      if (m.start === undefined) {
+        f.row = true;
+        if (k === current()) f.rowCurrent = true;
+      } else {
+        if (k === current()) f.current = f.ranges.length;
+        f.ranges.push({ start: m.start, end: m.end! });
+      }
+    });
+    return out;
+  });
   return (
     <View class="flex-1">
+      <If when={isFindOpen()}>
+        <FindBar count={matches().length} current={current()} />
+      </If>
       <List
         ref={(r: ListRef) => (list = r)}
         testID="chat-list"
@@ -476,13 +543,8 @@ export function ChatView(props: { agentId: string }) {
           </View>
         }
       >
-        {(item, index) => <Row item={item} provider={agent()?.provider ?? "shell"} found={index() === foundIndex()} />}
+        {(item, index) => <Row item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} />}
       </List>
-      <View class="absolute right-4 top-3 items-end" style={{ pointerEvents: "box-none" }}>
-        <Presence when={isFindOpen()} rise={-6}>
-          <FindBar count={matches().length} current={current()} />
-        </Presence>
-      </View>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away()} rise={6}>
           <JumpToLatest onPress={toLatest} missed={missed()} />
@@ -492,7 +554,8 @@ export function ChatView(props: { agentId: string }) {
   );
 }
 
-/** Find in the chat, as Safari's find bar: a field, "3 of 12", previous / next, Done. */
+/** Find in the chat, as Safari's and Xcode's find bar: a strip under the toolbar that moves the
+ * chat down, with the field, "3 of 12", previous / next and Done. */
 function FindBar(props: { count: number; current: number }) {
   keymap.bind(
     {
@@ -502,30 +565,30 @@ function FindBar(props: { count: number; current: number }) {
     { when: "always" },
   );
   return (
-    <View
-      class="h-[34px] w-[330px] flex-row items-center gap-1 rounded-[10px] border border-border bg-popover-glass pl-2.5 pr-1 shadow-lg"
-      macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
-      role="search"
-      accessibilityLabel="Find in chat"
-    >
-      <Icon name="search" size={13} tint={tint("muted-foreground")} />
-      <Input
-        autoFocus
-        value={findText()}
-        onChange={({ value }) => setFindText(value)}
-        onSubmit={() => findStep(1)}
-        submitBehavior="submit"
-        placeholder="Find in chat"
-        accessibilityLabel="Find in chat"
-        selectTextOnFocus
-        class="flex-1 text-[13px] text-foreground"
-      />
-      <Text class="px-1 text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }} accessibilityLiveRegion="polite">
-        {findText().trim() ? (props.count ? `${props.current + 1} of ${props.count}` : "No matches") : ""}
-      </Text>
-      <IconButton icon="chevron-up" label="Previous" shortcut="⇧⌘G" size="small" tone="muted" onPress={() => findStep(-1)} />
-      <IconButton icon="chevron-down" label="Next" shortcut="⌘G" size="small" tone="muted" onPress={() => findStep(1)} />
-      <IconButton icon="close" label="Done" size="small" tone="muted" onPress={closeFind} />
+    <View class="h-[40px] flex-row items-center gap-2 border-b border-line bg-background px-3" role="search" accessibilityLabel="Find in chat">
+      <View class="h-[26px] max-w-[520px] flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-selection px-2 focus-within:outline-2 focus-within:outline-ring">
+        <Icon name="search" size={13} tint={tint("muted-foreground")} />
+        <Input
+          autoFocus
+          value={findText()}
+          onChange={({ value }) => setFindText(value)}
+          onSubmit={() => findStep(1)}
+          submitBehavior="submit"
+          placeholder="Find in chat"
+          accessibilityLabel="Find in chat"
+          selectTextOnFocus
+          class="flex-1 text-[13px] text-foreground"
+        />
+        <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }} accessibilityLiveRegion="polite">
+          {findText().trim() ? (props.count ? `${props.current + 1} of ${props.count}` : "No matches") : ""}
+        </Text>
+      </View>
+      <View class="flex-row items-center">
+        <IconButton icon="chevron-up" label="Previous" shortcut="⇧⌘G" size="small" tone="muted" onPress={() => findStep(-1)} />
+        <IconButton icon="chevron-down" label="Next" shortcut="⌘G" size="small" tone="muted" onPress={() => findStep(1)} />
+      </View>
+      <View class="flex-1" />
+      <Button label="Done" size="small" onPress={closeFind} />
     </View>
   );
 }

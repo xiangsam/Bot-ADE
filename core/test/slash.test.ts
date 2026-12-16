@@ -17,6 +17,9 @@ function fixture() {
   put(join(home, ".claude", "commands", "ship-it.md"), "# Ship it now\nsteps");
   put(join(cwd, ".claude", "commands", "ship-it.md"), "---\ndescription: The project's own ship\n---\n");
   put(join(home, ".codex", "prompts", "triage.md"), "Triage the issue");
+  const plug = join(home, ".claude", "plugins", "cache", "official", "design", "1.0");
+  put(join(plug, "skills", "polish", "SKILL.md"), "---\nname: polish\ndescription: Polish the UI\n---\n");
+  put(join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "design@official": [{ installPath: plug }] } }));
   put(join(home, ".pi", "agent", "skills", "rex", "SKILL.md"), "---\nname: rex\ndescription: Drive Rex\n---\n");
   put(join(home, ".agents", "skills", "captions", "SKILL.md"), "---\nname: captions\ndescription: >\n  Add captions\n  to a video.\nlicense: MIT\n---\n");
   put(join(home, ".pi", "agent", "prompts", "standup.md"), "---\ndescription: Daily standup\n---\n");
@@ -32,6 +35,7 @@ test("slash commands: skills, custom commands and prompts from disk, then the CL
   assert.equal(byName(claude, "ship-it")?.description, "The project's own ship");
   assert.equal(claude.filter((c) => c.name === "ship-it").length, 1);
   assert.equal(byName(claude, "compact")?.kind, "builtin");
+  assert.equal(byName(claude, "design:polish")?.description, "Polish the UI");
   assert.ok(claude.findIndex((c) => c.kind === "builtin") > claude.findIndex((c) => c.name === "tidy"));
 
   const codex = slashCommands("codex", cwd, home);
