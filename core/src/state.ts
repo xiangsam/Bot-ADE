@@ -10,6 +10,8 @@ export interface ArchivedAgent {
   title?: string;
   customTitle?: string;
   sessionId?: string;
+  model?: string;
+  mode?: string;
   archivedMs: number;
   createdMs?: number;
 }

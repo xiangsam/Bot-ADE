@@ -52,3 +52,13 @@ test("codex discovery: matches the rollout holding the text ADE sent", () => {
   assert.equal(discoverCodexRollout("/w", since, new Set(["33333333-3333-3333-3333-333333333333"]), 'say "hi"\nplease'), undefined);
   assert.match(discoverCodexRollout("/w", since, new Set()) ?? "", /11111111|33333333/);
 });
+
+test("launch options become each CLI's flags; bad models and unknown modes are dropped", async () => {
+  const { launchArgs } = await import("../src/providers.ts");
+  assert.deepEqual(launchArgs("claude", { model: "opus", mode: "plan" }), ["--model", "opus", "--permission-mode", "plan"]);
+  assert.deepEqual(launchArgs("codex", { model: "gpt-5.5", mode: "read-only" }), ["-m", "gpt-5.5", "--sandbox", "read-only"]);
+  assert.deepEqual(launchArgs("pi", { model: "anthropic/claude-sonnet-5-5:high", mode: "low" }), ["--model", "anthropic/claude-sonnet-5-5:high", "--thinking", "low"]);
+  assert.deepEqual(launchArgs("claude", { model: "--dangerously-skip-permissions", mode: "bypassPermissions" }), []);
+  assert.deepEqual(launchArgs("codex", { model: "a b" }), []);
+  assert.deepEqual(launchArgs("shell", { model: "x" }), []);
+});

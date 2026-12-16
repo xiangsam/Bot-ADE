@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, resultText, toolTitle, type ChatItem, type ProjectionUpdate } from "./chat.ts";
+import { clip, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 
 export function piSessionsDir(): string {
   return join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
@@ -36,6 +36,8 @@ export function piSessionPath(cwd: string, sessionId: string): string | undefine
 const PI_TOOL: Record<string, string> = { bash: "Bash", read: "Read", write: "Write", edit: "Edit", grep: "Grep", find: "Glob", ls: "Glob" };
 
 export class PiProjector {
+  /** How full the context is after the latest reply. */
+  usage?: Usage;
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
   title?: string;
   turnState?: "working" | "done";
@@ -64,6 +66,12 @@ export class PiProjector {
       }
       this.turnState = "working";
     } else if (m.role === "assistant") {
+      const u = m.usage;
+      if (u) {
+        const context = u.totalTokens ?? (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+        const cost = (this.usage?.cost ?? 0) + (Number(u.cost?.total) || 0);
+        if (context > 0) this.usage = { context, cost: cost || undefined };
+      }
       (m.content ?? []).forEach((b: any, i: number) => {
         const id = `${o.id}:${i}`;
         if (b.type === "text" && b.text?.trim()) upserts.push({ id, kind: "assistant", text: b.text, ts });

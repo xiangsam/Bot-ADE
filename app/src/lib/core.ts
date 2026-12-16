@@ -41,6 +41,11 @@ export interface Agent {
   prompt?: PromptCard | null;
   lastText?: string;
   items: number;
+  /** The model and mode it was started with. */
+  model?: string;
+  modeLabel?: string;
+  /** How full the model's context is, from the transcript. */
+  usage?: { context: number; window?: number; cost?: number };
 }
 
 export type ChatItem =

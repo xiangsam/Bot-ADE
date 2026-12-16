@@ -37,3 +37,20 @@ export function messageTime(ts: string | number | undefined, now = new Date()): 
   const date = `${MONTHS[d.getMonth()]} ${d.getDate()}${d.getFullYear() === now.getFullYear() ? "" : `, ${d.getFullYear()}`}`;
   return `${date} at ${time}`;
 }
+
+/** A token count the short way: 950, 19.7k, 258k, 1.2M. */
+export function tokens(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 100_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+/** The context meter's text: "Context: 19.7k of 258k tokens (8%) · $0.0012 so far". */
+export function usageText(u: { context: number; window?: number; cost?: number }): string {
+  const ctx = u.window
+    ? `Context: ${tokens(u.context)} of ${tokens(u.window)} tokens (${Math.round((u.context / u.window) * 100)}%)`
+    : `Context: ${tokens(u.context)} tokens`;
+  if (!u.cost) return ctx;
+  return `${ctx} · $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)} so far`;
+}

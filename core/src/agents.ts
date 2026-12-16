@@ -3,14 +3,14 @@
 // the terminal view attaches to the same terminal.
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
-import type { ChatItem } from "./chat.ts";
+import type { ChatItem, Usage } from "./chat.ts";
 import { HcClient, HcError, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, isProvider, codexNotifyDir, sessionHookFile, type Projector, type ProviderId } from "./providers.ts";
-import { StateStore } from "./state.ts";
+import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { adeHome, StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 
 export const L = {
@@ -19,7 +19,12 @@ export const L = {
   provider: "ade-provider",
   session: "ade-session",
   title: "ade-title",
+  model: "ade-model",
+  mode: "ade-mode",
 } as const;
+
+/** The launch options a terminal's labels carry. */
+const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({ model: labels?.[L.model], mode: labels?.[L.mode] });
 
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
@@ -43,6 +48,11 @@ export interface AgentView {
   prompt?: PromptCard | null;
   lastText?: string;
   items: number;
+  /** The model and mode it was started with (labels), for the header. */
+  model?: string;
+  modeLabel?: string;
+  /** How full the model's context is, from the transcript. */
+  usage?: Usage;
 }
 
 class Session {
@@ -536,6 +546,9 @@ export class AgentManager extends EventEmitter {
       terminal: s.term.address,
       provider: s.provider,
       providerLabel: def.label,
+      model: s.term.labels?.[L.model],
+      usage: s.projector?.usage,
+      modeLabel: MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       cwd: s.term.cwd,
       project: basename(s.term.cwd) || s.term.cwd,
       title,
@@ -586,7 +599,7 @@ export class AgentManager extends EventEmitter {
 
   // ---- commands -----------------------------------------------------------
 
-  async create(p: { provider: ProviderId; cwd: string; prompt?: string; title?: string }): Promise<AgentView> {
+  async create(p: { provider: ProviderId; cwd: string; prompt?: string; title?: string; model?: string; mode?: string }): Promise<AgentView> {
     const hc = this.needHc();
     if (!isProvider(p.provider)) throw new Error(`unknown provider ${p.provider}`);
     if (!p.cwd || !existsSync(p.cwd) || !statSync(p.cwd).isDirectory()) throw new Error(`Folder not found: ${p.cwd}`);
@@ -596,7 +609,12 @@ export class AgentManager extends EventEmitter {
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: p.provider };
     if (sid) labels[L.session] = sid;
     if (p.title) labels[L.title] = p.title;
-    const argv = def.startArgv(sid, id);
+    if (p.model?.trim()) {
+      if (!validModel(p.model.trim())) throw new Error(`“${p.model.trim()}” isn't a model name.`);
+      labels[L.model] = p.model.trim();
+    }
+    if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
+    const argv = [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))];
     const t: HcTerminal = await hc.call("terminal.run", {
       argv,
       cwd: p.cwd,
@@ -623,7 +641,10 @@ export class AgentManager extends EventEmitter {
       s.sessionId = undefined;
       s.clearChat();
     }
-    const argv = s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id);
+    const argv = [
+      ...(s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id)),
+      ...launchArgs(s.provider, launchOf(s.term.labels)),
+    ];
     const labels: Record<string, string> = { ...(s.term.labels ?? {}) };
     if (s.sessionId) labels[L.session] = s.sessionId;
     else delete labels[L.session];
@@ -708,6 +729,8 @@ export class AgentManager extends EventEmitter {
       // Only a title the user gave is restored as one; automatic titles come back by themselves.
       customTitle: s.customTitle,
       sessionId: s.sessionId,
+      model: s.term.labels?.[L.model],
+      mode: s.term.labels?.[L.mode],
       archivedMs: Date.now(),
       createdMs: s.createdMs,
     });
@@ -738,10 +761,17 @@ export class AgentManager extends EventEmitter {
     this.markDirty(id);
   }
 
-  async putFile(id: string, name: string, base64: string) {
-    const hc = this.needHc();
-    const s = this.need(id);
-    return hc.call("terminal.put", { terminal: s.term.address, name, data: base64 });
+  /** A file pasted or dropped into the composer, kept under $ADE_HOME/files/<agent> so its path
+   * outlives the terminal: Resume and Restore start a new one, and the CLI may read it again. */
+  async putFile(id: string, name: string, base64: string): Promise<{ path: string }> {
+    this.need(id);
+    const dir = join(adeHome(), "files", id);
+    mkdirSync(dir, { recursive: true });
+    const safe = basename(String(name)).replace(/[^\w.@+-]+/g, "-").replace(/^[-.]+/, "").slice(-120) || "file";
+    let path = join(dir, safe);
+    for (let n = 2; existsSync(path); n++) path = join(dir, safe.replace(/(\.[^.]*)?$/, `-${n}$1`));
+    writeFileSync(path, Buffer.from(base64, "base64"));
+    return { path };
   }
 
   openChat(id: string): { items: ChatItem[]; agent: AgentView } {
@@ -836,9 +866,11 @@ export class AgentManager extends EventEmitter {
     if (a.sessionId && !this.canResume(provider, a.cwd, a.sessionId)) a.sessionId = undefined;
     if (a.sessionId) labels[L.session] = a.sessionId;
     if (a.customTitle) labels[L.title] = a.customTitle;
+    if (a.model) labels[L.model] = a.model;
+    if (a.mode) labels[L.mode] = a.mode;
     const fresh = def.presetSession ? randomUUID() : undefined;
     if (!a.sessionId && fresh) labels[L.session] = fresh;
-    const argv = a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id);
+    const argv = [...(a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id)), ...launchArgs(provider, launchOf(labels))];
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: a.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     this.state.state.archived = this.state.state.archived.filter((x) => x.id !== archivedId);
     this.state.state.seenTurn[a.id] = 0;

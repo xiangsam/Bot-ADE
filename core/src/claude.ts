@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, resultText, toolTitle, type ChatItem, type ProjectionUpdate } from "./chat.ts";
+import { clip, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 
 export function claudeProjectsDir(): string {
   return join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
@@ -51,6 +51,8 @@ function tagValue(s: string, tag: string): string | undefined {
  * entry uuid + block index.
  */
 export class ClaudeProjector {
+  /** How full the context is after the latest reply. */
+  usage?: Usage;
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
   private commands = new Map<string, Extract<ChatItem, { kind: "command" }>>();
   private lastCommand?: Extract<ChatItem, { kind: "command" }>;
@@ -65,6 +67,11 @@ export class ClaudeProjector {
     }
     const upserts: ChatItem[] = [];
     const ts: string | undefined = o.timestamp;
+    const u = o.type === "assistant" && !o.isSidechain ? o.message?.usage : undefined;
+    if (u) {
+      const context = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
+      if (context > 0) this.usage = { context };
+    }
     switch (o.type) {
       case "user": {
         if (o.isMeta || o.isSidechain) break;

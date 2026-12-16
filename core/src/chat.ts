@@ -19,6 +19,16 @@ export type ChatItem =
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
 
+/** How full the model's context is after its latest reply, from the transcript's usage. */
+export interface Usage {
+  /** Tokens in the context: the latest request's input (cached included) and its reply. */
+  context: number;
+  /** The model's context window, when the transcript says it. */
+  window?: number;
+  /** What the session has cost so far, in dollars, when the transcript says it. */
+  cost?: number;
+}
+
 export interface ProjectionUpdate {
   /** Items added or changed, in timeline order. */
   upserts: ChatItem[];

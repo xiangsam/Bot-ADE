@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { AgentManager } from "./agents.ts";
+import { MODES } from "./providers.ts";
 import { adeHome } from "./state.ts";
 
 const VERSION = "0.1.0";
@@ -62,6 +63,9 @@ const handlers: Record<string, Handler> = {
   },
   "fs.reveal": (p) => new Promise((res) => execFile("/usr/bin/open", ["-R", String(p.path)], () => res(null))),
   // Known editors and terminals that are installed, in the order they're offered.
+  // The start options each CLI offers (New Agent's Mode menu), without their flags.
+  "providers.modes": () =>
+    Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
   "fs.apps": () => {
     const roots = ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities"];
     const has = (n: string) => roots.some((r) => existsSync(join(r, `${n}.app`)));

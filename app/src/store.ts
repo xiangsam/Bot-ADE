@@ -219,7 +219,7 @@ async function run<T>(what: string, fn: () => Promise<T>): Promise<T | undefined
   }
 }
 
-export async function createAgent(p: { provider: ProviderId; cwd: string; prompt?: string }) {
+export async function createAgent(p: { provider: ProviderId; cwd: string; prompt?: string; model?: string; mode?: string }) {
   const a = await run("Couldn't start the agent", () => core.call<Agent>("agents.create", p));
   if (!a) return undefined;
   agentsById.update((m) => ({ ...m, [a.id]: a }));
@@ -305,6 +305,10 @@ export function setSidebarWidth(w: number, save = false) {
   if (save) core.call("prefs.set", { sidebarWidth: sidebarW() }).catch(() => {});
 }
 
+/** The start modes each CLI offers (New Agent), from the core. */
+export type ModeSet = { label: string; options: { id: string; label: string }[] };
+export const providerModes = signal<Partial<Record<ProviderId, ModeSet>>>({});
+
 /** Where the core writes its log (Help ▸ Show Logs in Finder). */
 export const logsPath = () => coreState().logs;
 /** Installed editors and terminals, for the Open In menus (filled when the core starts). */
@@ -335,6 +339,7 @@ async function refreshAll() {
     agentsById.set(Object.fromEntries(list.map((a) => [a.id, a])));
     refreshProjects();
     core.call("fs.apps").then((a) => installedApps.set(a), () => {});
+    core.call("providers.modes").then((m) => providerModes.set(m), () => {});
     core.call("prefs.get").then((p) => typeof p?.sidebarWidth === "number" && sidebarW.set(clampSidebar(p.sidebarWidth)), () => {});
     const sel = selectedId();
     if (sel && list.some((a) => a.id === sel)) openChat(sel);

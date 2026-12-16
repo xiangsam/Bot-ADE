@@ -4,7 +4,8 @@ import { windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { chooseFolder, createAgent, isNewAgentOpen, projects, selected, setNewAgentOpen } from "../store";
+import { chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setNewAgentOpen } from "../store";
+import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderMark } from "../ui/Icon";
 import { tint } from "../ui/theme";
@@ -17,6 +18,7 @@ const PROVIDERS: { id: ProviderId; label: string; note: string }[] = [
 ];
 
 const lastProvider = signal<ProviderId>("claude");
+const launchMemo = signal<Partial<Record<ProviderId, { model?: string; mode?: string }>>>({});
 
 export function NewAgentDialog() {
   const provider = signal<ProviderId>(lastProvider());
@@ -39,18 +41,32 @@ export function NewAgentDialog() {
 
   const folderError = () => (tried() && !folder() ? "Choose a project folder." : null);
 
+  // Model and mode, remembered per CLI while the app runs.
+  const model = () => launchMemo()[provider()]?.model ?? "";
+  const mode = () => launchMemo()[provider()]?.mode ?? "";
+  const setLaunch = (patch: { model?: string; mode?: string }) =>
+    launchMemo.set({ ...launchMemo(), [provider()]: { ...launchMemo()[provider()], ...patch } });
+  const modes = () => providerModes()[provider()];
+
   const start = async () => {
     tried.set(true);
     if (!folder() || busy()) return;
     busy.set(true);
     lastProvider.set(provider());
-    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: provider() === "shell" ? undefined : prompt() });
+    const shell = provider() === "shell";
+    const a = await createAgent({
+      provider: provider(),
+      cwd: folder(),
+      prompt: shell ? undefined : prompt(),
+      model: shell ? undefined : model().trim() || undefined,
+      mode: shell ? undefined : mode() || undefined,
+    });
     busy.set(false);
     if (a) setNewAgentOpen(false);
   };
 
   // ⌘Return starts from anywhere in the dialog, the first message's field included.
-  keymap.bind("mod+enter", () => void start());
+  keymap.bind("mod+enter", () => void start(), { when: "always" });
 
   const pick = async () => {
     const r = await chooseFolder();
@@ -132,6 +148,48 @@ export function NewAgentDialog() {
       </View>
 
       <If when={provider() !== "shell"}>
+        <View class="flex-row gap-4">
+          <View class="flex-1 gap-2">
+            <Text class="text-[12px] font-medium text-muted-foreground">Model</Text>
+            <Input
+              value={model()}
+              onChange={({ value }) => setLaunch({ model: value })}
+              placeholder={provider() === "pi" ? "Default (provider/id)" : "Default"}
+              accessibilityLabel="Model"
+              autoCorrect={false}
+              autoCapitalize="none"
+              class="h-[28px] rounded-[7px] border border-input bg-field px-2.5 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
+            />
+            <If when={provider() === "claude"}>
+              <View class="flex-row gap-1.5">
+                <Each of={["opus", "sonnet", "haiku"]} key="index">
+                  {(m) => (
+                    <BaseButton
+                      onPress={() => setLaunch({ model: model() === m() ? "" : m() })}
+                      accessibilityLabel={`Use ${m()}`}
+                      accessibilityState={{ selected: model() === m() }}
+                      class={`h-[22px] flex-row items-center rounded-full border px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${model() === m() ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
+                    >
+                      <Text class={`text-[11px] ${model() === m() ? "text-primary" : "text-muted-foreground"}`}>{m()[0].toUpperCase() + m().slice(1)}</Text>
+                    </BaseButton>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </View>
+          <If when={modes()}>
+            <View class="gap-2">
+              <Text class="text-[12px] font-medium text-muted-foreground">{modes()!.label}</Text>
+              <Segmented
+                label={modes()!.label}
+                options={[{ value: "", label: "Default" }, ...modes()!.options.map((o) => ({ value: o.id, label: o.label }))]}
+                value={mode()}
+                onChange={(v) => setLaunch({ mode: v })}
+                class="h-[28px]"
+              />
+            </View>
+          </If>
+        </View>
         <View class="gap-2">
           <Text class="text-[12px] font-medium text-muted-foreground">First message (optional)</Text>
           <Input

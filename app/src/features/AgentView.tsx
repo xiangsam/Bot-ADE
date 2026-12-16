@@ -1,7 +1,7 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
 import { createMotion, effect, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
-import { shortPath } from "../lib/format";
+import { shortPath, tokens, usageText } from "../lib/format";
 import { agentById, attachPaths, interrupt, isScrolled, isSidebarShown, setViewMode, toggleSidebar, viewModeOf } from "../store";
 import { IconButton } from "../ui/Button";
 import { ProviderMark } from "../ui/Icon";
@@ -13,6 +13,25 @@ import { ChatView, COLUMN } from "./ChatView";
 import { Composer, EndedBar, PromptCard } from "./Composer";
 import { agentMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
+
+/** How full the model's context is: a slim gauge and the share when the window is known
+ * (Codex reports it), the token count otherwise. The tooltip has the numbers and Pi's cost. */
+function ContextMeter(props: { usage: { context: number; window?: number; cost?: number } }) {
+  const share = () => (props.usage.window ? Math.min(1, props.usage.context / props.usage.window) : undefined);
+  const fill = () => ((share() ?? 0) >= 0.9 ? "bg-destructive" : (share() ?? 0) >= 0.75 ? "bg-warning" : "bg-muted-foreground");
+  return (
+    <View class="flex-row items-center gap-1.5 px-1 py-1" accessible accessibilityLabel={usageText(props.usage)} tooltip={usageText(props.usage)}>
+      <If when={share() !== undefined}>
+        <View class="h-[5px] w-[26px] overflow-hidden rounded-full bg-selection">
+          <View class={`h-full rounded-full ${fill()}`} style={{ width: Math.max(2, Math.round(26 * share()!)) }} />
+        </View>
+      </If>
+      <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+        {share() !== undefined ? `${Math.round(share()! * 100)}%` : `${tokens(props.usage.context)} tokens`}
+      </Text>
+    </View>
+  );
+}
 
 function Toolbar(props: { id: string }) {
   const a = () => agentById(props.id);
@@ -29,9 +48,12 @@ function Toolbar(props: { id: string }) {
           {a()?.title ?? ""}
         </Text>
         <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {`${a()?.providerLabel ?? ""} · ${shortPath(a()?.cwd ?? "")}`}
+          {[a()?.providerLabel ?? "", a()?.model, a()?.modeLabel, shortPath(a()?.cwd ?? "")].filter(Boolean).join(" · ")}
         </Text>
       </View>
+      <If when={a()?.usage}>
+        <ContextMeter usage={a()!.usage!} />
+      </If>
       <If when={a() && !isQuiet(a()!.state, a()!.unread)}>
         <StatePill state={a()?.state ?? "idle"} unread={a()?.unread} />
       </If>

@@ -56,6 +56,9 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 - Backtick spans in the user's messages show in mono, without the backticks.
 - Diffs: quiet row tints (`diff-add`, `diff-del`), with only the `+`/`-` glyph in full colour; the file header is left out because the pill names the file.
 - Hovering a message shows when it was sent ("Today at 14:05").
+- **New Agent** takes a model (free text; Opus/Sonnet/Haiku chips for Claude Code) and one start mode per CLI: Claude Code's permissions (Plan, Auto, Accept edits), Codex's sandbox (Read only, Ask first), Pi's thinking level. Nothing that bypasses approvals is offered. Both are kept for Resume and Restore, and the header's subtitle names them. **⌘↩** starts from any field.
+- The header shows how full the context is: a slim gauge and a percentage when the CLI reports its window (Codex), "8.8k tokens" otherwise. The tooltip has the numbers and, for Pi, the cost so far. The gauge turns orange at 75% and red at 90%.
+- Pasted and dropped files are kept in `$ADE_HOME/files/<agent>/`, so their paths still work after Resume.
 - Tool details and output scroll inside their frame (12 and 24 lines) instead of being cut off. A prompt card's command block is 124 pt tall, 88 pt in a window under 640 pt.
 - Icon buttons show a tooltip with their name and shortcut.
 - When a prompt card is showing, **1–9** answer it while focus is outside a text field.

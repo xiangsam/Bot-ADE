@@ -2,7 +2,7 @@
 import { ClaudeProjector, claudeTranscriptPath } from "./claude.ts";
 import { CodexProjector, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { PiProjector, piSessionPath } from "./pi.ts";
-import type { ProjectionUpdate } from "./chat.ts";
+import type { ProjectionUpdate, Usage } from "./chat.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -65,11 +65,55 @@ function codexNotifyArgs(adeId: string): string[] {
 
 export type ProviderId = "claude" | "codex" | "pi" | "shell";
 
+/** How an agent was started, beyond its provider: kept as terminal labels and in the archive,
+ * so Resume and Restore start the CLI the same way. */
+export interface LaunchOptions {
+  model?: string;
+  mode?: string;
+}
+
+/** The modes each CLI offers at start. None of them bypasses approvals or the sandbox. */
+export const MODES: Partial<Record<ProviderId, { label: string; options: { id: string; label: string; args: string[] }[] }>> = {
+  claude: {
+    label: "Permissions",
+    options: [
+      { id: "plan", label: "Plan", args: ["--permission-mode", "plan"] },
+      { id: "auto", label: "Auto", args: ["--permission-mode", "auto"] },
+      { id: "acceptEdits", label: "Accept edits", args: ["--permission-mode", "acceptEdits"] },
+    ],
+  },
+  codex: {
+    label: "Sandbox",
+    options: [
+      { id: "read-only", label: "Read only", args: ["--sandbox", "read-only"] },
+      { id: "untrusted", label: "Ask first", args: ["--ask-for-approval", "untrusted"] },
+    ],
+  },
+  pi: {
+    label: "Thinking",
+    options: ["low", "medium", "high"].map((l) => ({ id: l, label: l[0].toUpperCase() + l.slice(1), args: ["--thinking", l] })),
+  },
+};
+
+/** A model name as the CLIs take it: letters, digits and . _ : / - (no spaces or flags). */
+export const validModel = (m: string | undefined) => !!m && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$/.test(m);
+
+/** The flags for `o` on `provider`'s command line; unknown or invalid values are left out. */
+export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): string[] {
+  if (!o || provider === "shell") return [];
+  const out: string[] = [];
+  if (validModel(o.model)) out.push(provider === "codex" ? "-m" : "--model", o.model!);
+  const mode = MODES[provider]?.options.find((m) => m.id === o.mode);
+  if (mode) out.push(...mode.args);
+  return out;
+}
+
 export interface Projector {
   push(line: string): ProjectionUpdate;
   title?: string;
   turnState?: string;
   sessionId?: string;
+  usage?: Usage;
 }
 
 export interface ProviderDef {

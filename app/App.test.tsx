@@ -75,3 +75,18 @@ test("the sidebar resizes by dragging its edge, within 220–360 pt", async () =
   await app.drag("label:Sidebar width", { x: -200, y: 0 });
   expect(width()).toBe(220);
 });
+
+test("⌘Return starts from inside New Agent's message field (here: asks for a folder)", async () => {
+  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  await app.press("text:New Agent");
+  await app.type("label:First message", "hi");
+  await app.keyboard.press("mod+enter");
+  expect(app.texts()).toContain("Choose a project folder.");
+});
+
+test("context meter text: short token counts, share of the window, cost", async () => {
+  const { tokens, usageText } = await import("./src/lib/format");
+  expect([tokens(950), tokens(19655), tokens(258400), tokens(1_200_000)]).toEqual(["950", "19.7k", "258k", "1.2M"]);
+  expect(usageText({ context: 19655, window: 258400 })).toBe("Context: 19.7k of 258k tokens (8%)");
+  expect(usageText({ context: 8796, cost: 0.0012 })).toBe("Context: 8.8k tokens · $0.0012 so far");
+});
