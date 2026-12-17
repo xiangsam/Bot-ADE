@@ -523,6 +523,7 @@ export class AgentManager extends EventEmitter {
     }
   }
 
+  private searchGen = 0;
   private toRead: Session[] = [];
   private readTimer?: NodeJS.Timeout;
   private readLater(s: Session) {
@@ -1646,14 +1647,19 @@ export class AgentManager extends EventEmitter {
     const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
     if (needle.length < 2) return [];
     const out: Awaited<ReturnType<AgentManager["search"]>> = [];
+    // A newer query (the user still typing) stops this one: its answer is no longer wanted.
+    const gen = ++this.searchGen;
     const order = [...this.sessions.values()].filter((s) => s.provider !== "shell").sort((a, b) => this.view(b).activityMs - this.view(a).activityMs);
     for (const s of order) {
+      if (gen !== this.searchGen) return [];
       // A shelved chat is searched in its transcript (the archive search's bounded reader).
       let items: { id: string; kind: string; text?: string; ts?: string }[] = s.shelved && s.sessionId ? await said(s.provider, s.term.cwd, s.sessionId) : s.list();
       // Too big for that reader's cache: streamed through, keeping only the latest few matches.
       if (s.shelved && s.sessionId && !items.length) {
         const found: typeof items = [];
+        let n = 0;
         for await (const m of saidStream(s.provider, s.term.cwd, s.sessionId)) {
+          if (++n % 2000 === 0 && gen !== this.searchGen) return [];
           const t = exact ? m.text : m.text.toLowerCase();
           if (!t.includes(needle)) continue;
           found.push(m);
