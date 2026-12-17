@@ -361,6 +361,34 @@ export async function refreshProjects() {
   } catch {}
 }
 
+// ---- project scripts: test, lint, a dev server, each in a terminal of its own -----------------
+export interface ProjectScript {
+  name: string;
+  command: string;
+  service: boolean;
+  source: string;
+  run?: { id: string; state: "running" | "ended"; exitCode?: number; url?: string; port?: number };
+}
+const scriptsSig = signal<Record<string, ProjectScript[]>>({});
+/** The scripts of an agent's project, as last asked (empty until then). */
+export const scriptsOf = (id: string) => scriptsSig()[id] ?? [];
+export async function refreshScripts(id: string): Promise<ProjectScript[]> {
+  try {
+    const list = await core.call<ProjectScript[]>("scripts.list", { id });
+    scriptsSig.update((m) => ({ ...m, [id]: list }));
+    return list;
+  } catch {
+    return scriptsOf(id);
+  }
+}
+/** Run a script; its terminal shows in the sidebar, and the toast opens it. */
+export async function runScript(id: string, name: string) {
+  const a = await run(`Couldn't run “${name}”`, () => core.call<Agent>("scripts.run", { id, name }));
+  if (!a) return;
+  toast(`Running “${name}”`, "info", { label: "Show", run: () => select(a.id) });
+  setTimeout(() => void refreshScripts(id), 800);
+}
+
 // ---- the welcome screen: which CLIs are installed, and where the CLIs were used lately --------
 export interface CliInstall {
   id: "claude" | "codex" | "pi";
@@ -381,11 +409,14 @@ export const recentFolders = () => recentFoldersSig();
 /** For fixtures: what the core would report. */
 export const setInstalledClis = (l: CliInstall[]) => clisSig.set(l);
 let welcomeLoading: Promise<unknown> | null = null;
+let welcomeGen = 0;
 /** One look at a time: a remount while one is running shares it (Check Again starts a fresh one). */
 export function refreshWelcome(fresh = false): Promise<unknown> {
   if (welcomeLoading && !fresh) return welcomeLoading;
+  // A look older than the newest one (Check Again started after it) doesn't overwrite it.
+  const gen = ++welcomeGen;
   const p = (welcomeLoading = Promise.all([
-    core.call<CliInstall[] | null>("clis.installed", { fresh }).then((l) => l && clisSig.set(l), () => {}),
+    core.call<CliInstall[] | null>("clis.installed", { fresh }).then((l) => l && gen === welcomeGen && clisSig.set(l), () => {}),
     core.call<RecentFolder[]>("projects.recent").then((l) => recentFoldersSig.set(l), () => {}),
   ]).finally(() => {
     if (welcomeLoading === p) welcomeLoading = null;

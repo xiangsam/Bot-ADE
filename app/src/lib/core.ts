@@ -64,7 +64,7 @@ export interface Agent {
   /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree (its setup, or one of its servers), or the personal bot. */
-  role?: "setup" | "service" | "bot";
+  role?: "setup" | "service" | "bot" | "script";
   /** The bot started it. */
   dispatched?: boolean;
 }

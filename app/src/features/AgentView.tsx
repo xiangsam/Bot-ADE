@@ -1,9 +1,9 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
-import { createMotion, effect, signal, Text, View } from "nsh";
+import { createMotion, effect, openUrl, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, interrupt, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
+import { agentById, agents, attachPaths, interrupt, refreshScripts, runScript, scriptsOf, stopAgent, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -28,6 +28,13 @@ function Toolbar(props: { id: string }) {
     a()?.turn;
     if (a()?.role !== "bot" && a()?.provider !== "shell") void refreshGit(props.id);
   });
+  // The project's scripts: on opening and as each turn ends (a turn may add one).
+  effect(() => {
+    a()?.turn;
+    if (a() && !a()!.role) void refreshScripts(props.id);
+  });
+  const scripts = () => scriptsOf(props.id);
+  const anyRunning = () => scripts().some((x) => x.run?.state === "running");
   const project = () => a()?.worktree?.repoName ?? a()?.project ?? "";
   const tree = () => worktreeById(a()?.worktree?.id);
   return (
@@ -91,11 +98,50 @@ function Toolbar(props: { id: string }) {
         <IconButton icon="chat" label="Chat" shortcut="⌘1" tone="muted" selected={chat()} onPress={() => setViewMode(props.id, "chat")} />
         <IconButton icon="terminal" label="Terminal" shortcut="⌘2" tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
       </If>
+      <If when={!a()?.role && scripts().length > 0}>
+        <IconButton
+          icon="play"
+          label={anyRunning() ? "Scripts (running)" : "Run Script"}
+          tone="muted"
+          selected={anyRunning()}
+          onPress={async () => Menu.popup(scriptsMenu(props.id, await refreshScripts(props.id)))}
+        />
+      </If>
       <If when={a()?.role !== "bot"}>
         <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut="⌥⌘0" tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
       </If>
     </View>
   );
+}
+
+/** Run Script ▸ each of the project's scripts: a press runs it; a running one (or one that ran)
+ * has its own menu (open its address, show its output, stop it, run it again). */
+function scriptsMenu(id: string, list: ProjectScript[]) {
+  const status = (x: ProjectScript) => {
+    const r = x.run;
+    if (!r) return "";
+    if (r.state === "running") return r.url ? ` — Running · ${r.url.replace(/^https?:\/\//, "")}` : " — Running";
+    if (r.exitCode) return ` — Failed (exit ${r.exitCode})`;
+    return x.service ? " — Stopped" : " — Done";
+  };
+  return [
+    ...list.map((x) =>
+      x.run
+        ? {
+            label: `${x.name}${status(x)}`,
+            submenu: [
+              x.run.state === "running" && x.run.url ? { label: "Open in Browser", onSelect: () => void openUrl(x.run!.url!) } : null,
+              { label: "Show Output", onSelect: () => select(x.run!.id) },
+              x.run.state === "running"
+                ? { label: "Stop", onSelect: () => void stopAgent(x.run!.id).then(() => refreshScripts(id)) }
+                : { label: "Run Again", onSelect: () => void runScript(id, x.name) },
+            ],
+          }
+        : { label: x.name, symbol: x.service ? "server.rack" : "play", onSelect: () => void runScript(id, x.name) },
+    ),
+    { type: "separator" as const },
+    { label: `From ${list[0]?.source ?? "the project"}`, disabled: true },
+  ];
 }
 
 /** The content cross-fades when the view switches between chat and terminal. */

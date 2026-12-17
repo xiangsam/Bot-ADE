@@ -236,3 +236,16 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
     that didn't finish (a timeout, an rc file that never returns) is unknown, never "missing".
 - A missing CLI can't be started: it is greyed in the harness pop-up ("— not installed"), and
   Send is off with the reason. Settings ▸ Agents shows each CLI's version beside its name.
+
+## Scripts (v0.16.4)
+
+- A project's one-press commands, from its `ade.json` (or Paseo's `paseo.json`, T3 Code's
+  `t3.json`: their shapes are read as they are), else `package.json` with the lockfile's manager.
+  dev / start / serve / preview / watch, `type: "service"` and a T3 `previewUrl` mark a server.
+- The toolbar's ▶ (shown when the project has scripts, filled while one runs) opens a native menu,
+  as Xcode's scheme menu: a script runs on a press; one that ran has its own menu — Open in Browser
+  (the address the server printed), Show Output, Stop, Run Again.
+- Each run is a herdr-core terminal of its own in the agent's folder (a shell row in the sidebar,
+  "script · running / done / failed (exit 3)"). A server gets a free port as $ADE_PORT and
+  $ADE_URL. Running a script that runs returns that run; an ended run makes way for the new one.
+  Runs in a worktree go with it.

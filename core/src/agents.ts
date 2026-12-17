@@ -16,6 +16,7 @@ import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { listSessions, type CliSession } from "./sessions.ts";
+import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -51,6 +52,9 @@ export const L = {
   dispatcher: "ade-dispatcher",
   /** A fork's source session: its chat shows until the fork's own transcript is written. */
   forkOf: "ade-fork-of",
+  /** A project script's run: the folder it belongs to (real path), and a server's port. */
+  scriptDir: "ade-script-dir",
+  port: "ade-port",
 } as const;
 
 /** A worktree as the app shows it. */
@@ -122,7 +126,7 @@ export interface AgentView {
   /** The worktree it works in. */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree rather than one the user started. */
-  role?: "setup" | "service" | "bot";
+  role?: "setup" | "service" | "bot" | "script";
   /** The bot dispatched it. */
   dispatched?: boolean;
 }
@@ -792,7 +796,7 @@ export class AgentManager extends EventEmitter {
       cwd: s.term.cwd,
       project: wt ? basename(wt.repo) : basename(s.term.cwd) || s.term.cwd,
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
-      role: (["setup", "service", "bot"] as const).find((r) => r === s.term.labels?.[L.role]),
+      role: (["setup", "service", "bot", "script"] as const).find((r) => r === s.term.labels?.[L.role]),
       dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
       title,
       state,
@@ -1571,6 +1575,74 @@ export class AgentManager extends EventEmitter {
         return true;
       })
       .map((path) => ({ path, name: basename(path) || path }));
+  }
+
+  // ---- project scripts ----------------------------------------------------
+
+  /** The newest run of script `name` of the project at `dir`. */
+  private scriptRun(dir: string, name: string): Session | undefined {
+    const r = real(dir);
+    let found: Session | undefined;
+    for (const s of this.sessions.values()) {
+      const l = s.term.labels ?? {};
+      if (l[L.role] === "script" && l[L.scriptDir] === r && l[L.title] === name) found = s;
+    }
+    return found;
+  }
+
+  /** The scripts of an agent's project, each with its last run: running or ended (and how), and a
+   * server's address once it printed one. */
+  async scripts(id: string): Promise<(ProjectScript & { run?: { id: string; state: "running" | "ended"; exitCode?: number; url?: string; port?: number } })[]> {
+    const dir = this.cwdOf(id);
+    return Promise.all(
+      readScripts(dir).map(async (sc) => {
+        const s = this.scriptRun(dir, sc.name);
+        if (!s) return sc;
+        const live = s.term.state === "live";
+        const port = Number(s.term.labels?.[L.port]) || undefined;
+        let url: string | undefined;
+        if (live && sc.service) {
+          const text = await this.needHc()
+            .call("terminal.read", { terminal: s.term.address, lines: 300 })
+            .then((r: { text?: string }) => r.text ?? "", () => "");
+          url = serverUrl(text);
+        }
+        return { ...sc, run: { id: s.id, state: live ? ("running" as const) : ("ended" as const), exitCode: s.term.exit_code ?? undefined, url, port } };
+      }),
+    );
+  }
+
+  /** Run a script of an agent's project in a terminal of its own (a running one is returned as
+   * it is; an ended one makes way). A server gets a free port as $ADE_PORT and $ADE_URL. */
+  async runScript(id: string, name: string): Promise<AgentView> {
+    const owner = this.need(id);
+    const dir = this.cwdOf(id);
+    const sc = readScripts(dir).find((x) => x.name === name);
+    if (!sc) throw new Error(`There's no script “${name}” in this project.`);
+    const prev = this.scriptRun(dir, name);
+    if (prev?.term.state === "live") return this.view(prev);
+    if (prev) await this.archive(prev.id, { forget: true }).catch(() => {});
+    const hc = this.needHc();
+    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: randomUUID(), [L.provider]: "shell", [L.title]: sc.name, [L.role]: "script", [L.scriptDir]: real(dir) };
+    const wt = owner.term.labels?.[L.worktree];
+    if (wt) labels[L.worktree] = wt;
+    const vars: Record<string, string> = {};
+    if (sc.service) {
+      const taken = [
+        ...(this.state.state.worktrees ?? []).flatMap((x) => Object.values(x.ports ?? {})),
+        ...[...this.sessions.values()].filter((x) => x.term.state === "live").map((x) => Number(x.term.labels?.[L.port])).filter(Boolean),
+      ];
+      const port = await freePort(3000, 4000, taken);
+      labels[L.port] = String(port);
+      Object.assign(vars, { ADE_PORT: String(port), ADE_URL: `http://localhost:${port}` });
+    }
+    const shell = process.env.SHELL || "/bin/zsh";
+    const env = Object.keys(vars).length ? `export ${Object.entries(vars).map(([k, v]) => `${k}=${shq(v)}`).join(" ")}\n` : "";
+    const body = `${env}printf '\\033[2m$ %s\\033[0m\\n' ${shq(sc.command)}\n${sc.command}`;
+    const t: HcTerminal = await hc.call("terminal.run", { argv: [shell, "-ilc", body], cwd: dir, labels, no_parent: true, size: { cols: 120, rows: 36 } });
+    const s = this.adopt({ ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? dir });
+    if (!s) throw new Error("The script's terminal didn't start.");
+    return this.view(s);
   }
 
   /** Image files the loaded chats show: a cache clear keeps them, since they aren't written again. */

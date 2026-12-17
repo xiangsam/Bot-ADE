@@ -41,6 +41,7 @@ function detail(a: Agent): string {
   const where = a.worktree ? `${a.worktree.repoName} · ${a.worktree.branch}` : a.project;
   if (a.role === "setup") return `${where} · ${a.state === "ended" ? (a.exitCode ? `setup failed (exit ${a.exitCode})` : "setup done") : "running setup"}`;
   if (a.role === "service") return `${where} · server`;
+  if (a.role === "script") return `${where} · script · ${a.state === "ended" ? (a.exitCode ? `failed (exit ${a.exitCode})` : "done") : "running"}`;
   if (a.state === "blocked") return `${where} · ${a.statusMsg ? `waiting: ${a.statusMsg}` : "waiting for you"}`;
   if (a.state === "working" && a.statusMsg) return `${where} · ${a.statusMsg}`;
   return `${a.providerLabel} · ${where}`;

@@ -74,6 +74,8 @@ const handlers: Record<string, Handler> = {
   "term.detach": (p) => mgr.detach(p.stream),
   "projects.list": () => mgr.projects(),
   "projects.recent": () => mgr.recentFolders(),
+  "scripts.list": (p) => mgr.scripts(String(p.id)),
+  "scripts.run": (p) => mgr.runScript(String(p.id), String(p.name ?? "")),
   "clis.installed": (p) => installedClis(!!p?.fresh),
   // Worktrees: each agent can work on its own checkout and branch (see worktrees.ts).
   "worktrees.list": () => mgr.worktrees(),

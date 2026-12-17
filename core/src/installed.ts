@@ -38,7 +38,7 @@ export function installedClis(fresh = false): Promise<CliInstall[] | null> {
   // The names are fixed above, never taken from input.
   const script = CLIS.map((c) => `p=$(command -v ${c} 2>/dev/null) && printf '%s\\t%s\\t%s\\n' ${c} "$p" "$(${c} --version 2>/dev/null </dev/null | head -1)"`).join("\n");
   const shell = process.env.SHELL || "/bin/zsh";
-  const list = new Promise<CliInstall[]>((res) =>
+  const list = new Promise<CliInstall[] | null>((res) =>
     execFile(shell, ["-ilc", `${script}\nprintf '%s\\n' ${DONE}`], { timeout: 20_000 }, (_err, out) => res(parseInstalled(String(out ?? "")))),
   );
   cached = { at: Date.now(), list };
