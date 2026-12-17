@@ -14,6 +14,17 @@ const make = (): Card => ({
   ],
   hint: "Press enter to confirm or esc to cancel",
 });
+// Claude Code's multi-select question, as the core parses it.
+const multi = (): Card => ({
+  question: "Which fruits?",
+  options: [
+    { label: "Apple", detail: "Crisp and sweet", keys: ["1"], selected: true, checked: false },
+    { label: "Banana", detail: "Soft and creamy", keys: ["2"], selected: false, checked: true },
+    { label: "Cherry", detail: "Small and tart", keys: ["3"], selected: false, checked: false },
+  ],
+  hint: "↑/↓ to navigate · space to toggle · esc to cancel",
+  submit: { label: "Submit", keys: ["down", "down", "down", "enter"] },
+});
 const card = signal<Card>(make());
 const agent: Agent = {
   id: "fixture", terminal: "t0", provider: "codex", providerLabel: "Codex", cwd: "/tmp", project: "tmp",
@@ -25,6 +36,9 @@ mount(() => (
     <View class="flex-1 justify-end p-6 gap-3 bg-background">
       {/* An agent update: the same card, as a new object. */}
       <BaseButton testID="resend" onPress={() => card.set(make())} accessibilityLabel="Resend card">
+        <View class="h-4 w-4" />
+      </BaseButton>
+      <BaseButton testID="multi" onPress={() => card.set(multi())} accessibilityLabel="Multi-select card">
         <View class="h-4 w-4" />
       </BaseButton>
       <PromptCard agent={agent} card={card()} />

@@ -186,3 +186,12 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **Jumping**: ⌃⌘↑ / ⌃⌘↓ move between your own messages; the agent menu's Go to Message lists them.
 - **⌘K files**: a "Files in <project>" group opens a file in the editor; a leading `>` limits the
   palette to actions.
+- **Multi-select questions** (Claude Code's AskUserQuestion with multiSelect): Mac checkboxes in the
+  card; 1–9 or a click ticks an option (shown at once, then as the CLI redraws), and a prominent
+  button named as the CLI names its row ("Submit", or "Next" before another question) sends them.
+  The core reads the checkbox rows and the submit row from the screen and computes the keys.
+- **⌥↩ in ⌘K** on a file mentions it in the chosen agent's message instead of opening it; the
+  palette's footer says so while a file is highlighted.
+- **Archived search**: the Sessions dialog's Archived tab also finds agents by what was said in
+  them (three characters on; "quoted" for exact case), read from each CLI's transcript by its own
+  projector, so tool output doesn't match. The row shows the words that matched.

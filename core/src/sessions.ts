@@ -1,7 +1,7 @@
 // The CLIs' own recent sessions, ADE's or not, so one started in a terminal can be picked up in ADE.
 // Read from their transcripts: Claude Code (~/.claude/projects), Codex (~/.codex/sessions) and Pi
 // (~/.pi/agent/sessions). Only the start of each file is read.
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { claudeProjectsDir } from "./claude.ts";
 import { codexIdFromPath, codexSessionsDir } from "./codex.ts";
@@ -151,4 +151,68 @@ export function listSessions(o: { perProvider?: number; days?: number } = {}): C
   const pdir = piSessionsDir();
   take("pi", existsSync(pdir) ? list(pdir).flatMap((d) => list(join(pdir, d)).filter((f) => f.endsWith(".jsonl")).map((f) => join(pdir, d, f))) : []);
   return found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+// ---- searching what archived agents said --------------------------------------------------------
+
+type Said = { id: string; kind: "user" | "assistant"; text: string };
+/** Each transcript's messages, kept while the file is unchanged (searches run as the user types). */
+const saidCache = new Map<string, { mtimeMs: number; said: Said[] }>();
+const MAX_SEARCH_FILE = 64 * 1024 * 1024;
+
+/** The user and assistant messages of a CLI session's transcript, read by the provider's own projector. */
+function said(provider: ProviderId, cwd: string, sessionId: string): Said[] {
+  const def = PROVIDERS[provider];
+  const path = def?.transcriptPath(cwd, sessionId, 0, new Set());
+  if (!path || !existsSync(path)) return [];
+  const st = statSync(path);
+  if (st.size > MAX_SEARCH_FILE) return [];
+  const hit = saidCache.get(path);
+  if (hit && hit.mtimeMs === st.mtimeMs) return hit.said;
+  const projector = def.projector();
+  const items = new Map<string, Said>();
+  if (projector)
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      if (!line) continue;
+      try {
+        for (const it of projector.push(line).upserts)
+          if ((it.kind === "user" || it.kind === "assistant") && it.text) items.set(it.id, { id: it.id, kind: it.kind, text: it.text });
+      } catch {
+        // a line the projector can't read
+      }
+    }
+  const out = [...items.values()];
+  saidCache.set(path, { mtimeMs: st.mtimeMs, said: out });
+  return out;
+}
+
+/** Archived agents whose conversation has `q` (case-insensitive; "quoted" for exact case): the first
+ * hit of each, newest archived first, as a snippet. */
+export function searchArchived(
+  list: { id: string; provider: string; cwd: string; sessionId?: string; archivedMs: number }[],
+  q: string,
+  limit = 30,
+): { id: string; snippet: string }[] {
+  const exact = /^".+"$/.test(q.trim());
+  const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
+  if (needle.length < 3) return [];
+  const out: { id: string; snippet: string }[] = [];
+  for (const a of [...list].sort((x, y) => y.archivedMs - x.archivedMs)) {
+    if (!a.sessionId || !(a.provider in PROVIDERS) || a.provider === "shell") continue;
+    for (const m of said(a.provider as ProviderId, a.cwd, a.sessionId)) {
+      const at = exact ? m.text.indexOf(needle) : m.text.toLowerCase().indexOf(needle);
+      if (at < 0) continue;
+      // From a word's start: the first space in the 30 characters before the hit.
+      let from = Math.max(0, at - 30);
+      if (from > 0) {
+        const sp = m.text.slice(from, at).search(/\s/);
+        if (sp >= 0) from += sp + 1;
+      }
+      const end = at + needle.length + 50;
+      out.push({ id: a.id, snippet: `${from > 0 ? "…" : ""}${m.text.slice(from, end).replace(/\s+/g, " ").trim()}${end < m.text.length ? "…" : ""}` });
+      break;
+    }
+    if (out.length >= limit) break;
+  }
+  return out;
 }

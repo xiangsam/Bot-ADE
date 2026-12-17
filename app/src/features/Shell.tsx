@@ -1,13 +1,16 @@
 // Empty state, command palette and toasts.
-import { createMotion, effect, signal, Text, View } from "nsh";
+import { createMotion, effect, keymap, signal, Text, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
 import { PullDown } from "../ui/PullDown";
-import { matchFiles } from "../lib/mentions";
+import { matchFiles, mentionText } from "../lib/mentions";
 import {
   agentById,
+  draftOf,
+  focusComposer,
+  setDraft,
   agents,
   chooseFolder,
   createAgent,
@@ -138,9 +141,26 @@ export function EmptyState() {
 
 const shortName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 
+/** ⌥↩ while the palette shows (bound only then, so it never takes the key elsewhere). */
+function OptionReturn(props: { onPress: () => void }) {
+  keymap.bind("alt+enter", props.onPress, { when: "always" });
+  return null;
+}
+
 export function CommandPalette() {
   // Messages across all agents, asked of the core as the query changes (after a short pause).
   const query = signal("");
+  const highlighted = signal<string | null>(null);
+  /** ⌥↩ on a file: mention it in the chosen agent's message instead of opening it. */
+  const mentionHighlighted = () => {
+    const id = highlighted();
+    const a = selected();
+    if (!id?.startsWith("file:") || !a) return;
+    const draft = draftOf(a.id);
+    setDraft(a.id, `${draft}${draft && !/\s$/.test(draft) ? " " : ""}${mentionText(a.provider, id.slice(5))} `);
+    setPaletteOpen(false);
+    focusComposer();
+  };
   const hits = signal<MessageHit[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const onQuery = (q: string) => {
@@ -214,6 +234,7 @@ export function CommandPalette() {
           filterable={!query().startsWith(">")}
           onQueryChange={({ query: q }) => onQuery(q)}
           onSelect={({ id }) => run(id)}
+          onHighlightChange={({ highlighted: h }) => highlighted.set(h)}
           onCancel={() => setPaletteOpen(false)}
           class="max-h-[420px]"
           searchBarClass="h-[46px] flex-row items-center gap-2 border-b border-line px-4"
@@ -225,8 +246,13 @@ export function CommandPalette() {
           groupClass="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
           empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
         />
-        <If when={query() === ""}>
-          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-faint">Type &gt; to see only actions</Text>
+        <If when={query() === "" || highlighted()?.startsWith("file:")}>
+          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-faint">
+            {highlighted()?.startsWith("file:") ? "↩ opens the file · ⌥↩ mentions it in your message" : "Type > to see only actions"}
+          </Text>
+        </If>
+        <If when={isPaletteOpen()}>
+          <OptionReturn onPress={mentionHighlighted} />
         </If>
       </View>
     </Dialog>

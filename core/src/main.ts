@@ -2,6 +2,7 @@
 //   app → core: {"id":1,"m":"agents.create","p":{...}}
 //   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
 import { projectFiles, projectPath } from "./projectfiles.ts";
+import { searchArchived } from "./sessions.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -89,6 +90,7 @@ const handlers: Record<string, Handler> = {
   "archive.list": () => mgr.archived(),
   "archive.restore": (p) => mgr.restoreArchived(p.id),
   "sessions.list": () => mgr.cliSessions(),
+  "archived.search": (p) => searchArchived(mgr.state.state.archived, String(p.q ?? "")),
   "sessions.import": (p) => mgr.importSession({ provider: String(p.provider), sessionId: String(p.sessionId), cwd: String(p.cwd) }),
   "agents.fork": (p) => mgr.fork(String(p.id)),
   "fs.chooseFolder": (p) => chooseFolder(p?.prompt),

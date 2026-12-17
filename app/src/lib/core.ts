@@ -9,6 +9,8 @@ export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude Code
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
 export interface PromptOption {
+  /** A checkbox row: its keys toggle it. */
+  checked?: boolean;
   label: string;
   detail?: string;
   keys: string[];
@@ -19,6 +21,8 @@ export interface PromptCard {
   question: string;
   options: PromptOption[];
   hint?: string;
+  /** With checkbox options: the row that sends them, and the keys that press it. */
+  submit?: { label: string; keys: string[] };
 }
 
 export interface QueuedMessage {

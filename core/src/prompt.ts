@@ -6,16 +6,22 @@ export interface PromptOption {
   detail?: string;
   keys: string[];
   selected?: boolean;
+  /** A checkbox row (Claude Code's multi-select question): its keys toggle it, not answer. */
+  checked?: boolean;
 }
 
 export interface PromptCard {
   question: string;
   options: PromptOption[];
   hint?: string;
+  /** With checkbox options: the row that sends the ticked ones ("Submit", or "Next" before
+   * another question), and the keys that reach and press it. */
+  submit?: { label: string; keys: string[] };
 }
 
 const NUMBERED = /^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
 const MARKED = /^\s*([❯›>])\s+(.+?)\s*$/;
+const CHECKBOX = /^\[([ ✔✓xX×])\]\s+(.+)$/;
 
 function clean(s: string) {
   return s.replace(/[│┃]/g, "").replace(/\s+$/g, "");
@@ -45,17 +51,32 @@ export function parsePrompt(screen: string): PromptCard | null {
     if (lines[i].trim() && optionish(lines[i])) end = i;
     else break;
   }
+  // A numbered menu starts at its first number: indented lines above it are the question.
+  if (lines.slice(start, end + 1).filter((l) => NUMBERED.test(l)).length >= 2) while (!NUMBERED.test(lines[start]!)) start++;
   const block = lines.slice(start, end + 1);
   const numbered = block.filter((l) => NUMBERED.test(l));
   let options: PromptOption[] = [];
+  let submit: PromptCard["submit"];
+  let submitRow = { label: "", selected: false };
   if (numbered.length >= 2) {
+    const boxes = numbered.every((l) => CHECKBOX.test(l.match(NUMBERED)![2]));
     for (const l of block) {
       const m = l.match(NUMBERED);
-      if (m) options.push({ label: m[2].trim(), keys: [m[1]], selected: /^\s*[❯›>]/.test(l) });
+      const box = m && boxes ? m[2].match(CHECKBOX) : null;
+      // After checkbox rows, an unnumbered "Submit" / "Next" row sends them.
+      const bare = l.replace(/^\s*[❯›>]?\s*/, "").trim();
+      if (box) options.push({ label: box[2].trim(), keys: [m![1]], selected: /^\s*[❯›>]/.test(l), checked: box[1] !== " " });
+      else if (m) options.push({ label: m[2].trim(), keys: [m[1]], selected: /^\s*[❯›>]/.test(l) });
+      else if (boxes && /^(Submit|Next)$/.test(bare)) submitRow = { label: bare, selected: /^\s*[❯›>]/.test(l) };
       else if (options.length && l.trim()) {
         const o = options[options.length - 1];
         o.detail = o.detail ? `${o.detail} ${l.trim()}` : l.trim();
       }
+    }
+    if (submitRow.label) {
+      // The cursor is on one row (an option, or the submit row itself); the submit row is last.
+      const at = submitRow.selected ? options.length : Math.max(0, options.findIndex((o) => o.selected));
+      submit = { label: submitRow.label, keys: [...Array(options.length - at).fill("down"), "enter"] };
     }
   } else {
     // Arrow menu: one marked line, others indented.
@@ -90,6 +111,9 @@ export function parsePrompt(screen: string): PromptCard | null {
     blanks = 0;
     count++;
   }
+  // Claude Code's question header ("Ask · Fruit", or the tabs "Ask  Color ✔   Pets   Submit") isn't
+  // the question.
+  if (paras.length > 1 && /^Ask(\s·\s|\s{2,})\S/.test(paras[0]![0]!.trim())) paras.shift();
   const question = paras
     .map((p) => {
       if (!p[0]!.trim().startsWith("$ ")) return p.map((l) => l.trim()).join(" ");
@@ -101,5 +125,5 @@ export function parsePrompt(screen: string): PromptCard | null {
     .join("\n\n");
   const after = lines.slice(end + 1).map((l) => l.trim()).filter(Boolean);
   const hint = after.find((l) => /esc|enter|confirm|cancel/i.test(l));
-  return { question, options, hint };
+  return submit ? { question, options, hint, submit } : { question, options, hint };
 }

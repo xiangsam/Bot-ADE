@@ -68,6 +68,14 @@ test("a long command's caption survives agent updates and hides once scrolled to
   expect(caption()).toBe(false);
 });
 
+test("a multi-select question ticks options and offers its submit row", async () => {
+  const app = await open("./test/PromptCardHarness.tsx", { platform: "macos", width: 900, height: 700 } as any);
+  await app.press("multi");
+  expect(app.texts()).toContain("Press 1–3 to tick, then Submit");
+  expect(app.texts()).toContain("Submit");
+  expect(app.texts()).toContain("Cherry");
+});
+
 test("attention: notes on a change of state only, never while the user looks at that agent", async () => {
   const { attentionNotes } = await import("./src/features/attention");
   const base = { terminal: "t", provider: "codex", providerLabel: "Codex", cwd: "/w", project: "w", turn: 1, unread: false, createdMs: 0, activityMs: 0, items: 0 } as const;

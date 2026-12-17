@@ -1,9 +1,9 @@
 // Sessions to pick up: the CLIs' own (started in a terminal, or before ADE) and the archived ones.
 // A Mac list: choose a row, then Open (or double-click it, or press Return).
-import { keymap, Scroll, signal, Text, View } from "nsh";
+import { effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
-import { PROVIDER_LABEL } from "../lib/core";
+import { core, PROVIDER_LABEL } from "../lib/core";
 import { relativeTime, shortPath } from "../lib/format";
 import {
   archived,
@@ -72,6 +72,22 @@ export function ArchiveDialog() {
     return !q || text.toLowerCase().includes(q);
   };
   const tab = () => sessionsTabOf();
+  // Archived agents whose conversation has the query (asked of the core after a short pause).
+  const said = signal<Record<string, string>>({});
+  let saidTimer: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    const q = query().trim();
+    clearTimeout(saidTimer);
+    if (tab() !== "archived" || q.length < 3) return said.set({});
+    saidTimer = setTimeout(() => {
+      core
+        .call<{ id: string; snippet: string }[]>("archived.search", { q })
+        .then((hits) => {
+          if (query().trim() === q) said.set(Object.fromEntries(hits.map((h) => [h.id, h.snippet])));
+        })
+        .catch(() => {});
+    }, 250);
+  });
   const entries = (): Entry[] =>
     tab() === "cli"
       ? (cliSessions() ?? [])
@@ -85,11 +101,14 @@ export function ArchiveDialog() {
             open: () => importCliSession(s),
           }))
       : archived()
-          .filter((a) => match(`${a.title ?? ""} ${a.cwd} ${a.provider}`))
+          .filter((a) => match(`${a.title ?? ""} ${a.cwd} ${a.provider}`) || a.id in said())
           .map((a) => {
             const title = a.title || `${label(a.provider)} session`;
             const who = title === label(a.provider) ? "" : `${label(a.provider)} · `;
-            return { key: a.id, provider: a.provider, title, detail: `${who}archived ${relativeTime(a.archivedMs)} · ${shortPath(a.cwd)}`, open: () => restoreArchived(a.id) };
+            // Found by what was said: the words that matched, in place of when and where.
+            const snippet = match(`${a.title ?? ""} ${a.cwd} ${a.provider}`) ? undefined : said()[a.id];
+            const detail = snippet ? `“${snippet}”` : `${who}archived ${relativeTime(a.archivedMs)} · ${shortPath(a.cwd)}`;
+            return { key: a.id, provider: a.provider, title, detail, open: () => restoreArchived(a.id) };
           });
   const current = () => entries().find((e) => e.key === chosen()) ?? entries()[0];
   const open = async (e = current()) => {

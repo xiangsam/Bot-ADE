@@ -60,3 +60,22 @@ test("approval command paragraph always starts with its $ line, even if a wrap i
   const screen = ["  Run this?", "", "    $ echo a \\", "  b", "", "› 1. Yes (y)", "  2. No (esc)"].join("\n");
   assert.equal(parsePrompt(screen)!.question.split("\n\n")[1], "$ echo a \\\nb");
 });
+
+test("multi-select question (Claude Code AskUserQuestion): checkboxes and a Submit row", () => {
+  const screen = `──────\n  Ask · Fruit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Crisp and sweet\n    2. [✔] Banana\n           Soft and creamy\n    3. [ ] Cherry\n           Small and tart\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel\n`;
+  const c = parsePrompt(screen)!;
+  assert.equal(c.question, "Which fruits?");
+  assert.deepEqual(
+    c.options.map((o) => [o.label, o.checked, o.keys[0]]),
+    [["Apple", false, "1"], ["Banana", true, "2"], ["Cherry", false, "3"], ["Type something else", false, "4"]],
+  );
+  assert.equal(c.options[0].detail, "Crisp and sweet");
+  assert.equal(c.options[3].detail, undefined);
+  assert.deepEqual(c.submit, { label: "Submit", keys: ["down", "down", "down", "down", "enter"] });
+  // The cursor on the Next row (before another question): Enter alone.
+  const next = parsePrompt(`  Which pets?\n    1. [✔] Cat\n           Independent\n    2. [ ] Dog\n    3. [ ] Type something else\n  ❯    Next\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel\n`)!;
+  assert.deepEqual(next.submit, { label: "Next", keys: ["enter"] });
+  assert.equal(next.options.length, 3);
+  // A plain numbered menu has no submit row.
+  assert.equal(parsePrompt(`  Pick a color?\n  ❯ 1. Red\n    2. Blue\n`)!.submit, undefined);
+});

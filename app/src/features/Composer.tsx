@@ -63,6 +63,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // One answer per card: options go inert once pressed, until the CLI shows a new prompt.
   const answered = signal(false);
   const chosen = signal<string | null>(null);
+  /** Ticks pressed here that the CLI hasn't redrawn yet (shown at once, then from the screen). */
+  const toggled = signal<Record<string, boolean>>({});
+  let lastToggleKey = "";
   // Long commands: which command blocks overflow, and which have been scrolled to their end.
   const readToEnd = signal<Record<number, boolean>>({});
   /** The measured text height of each command block; rows past the visible height overflow
@@ -87,6 +90,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       answered.set(false);
       chosen.set(null);
     }
+    // The CLI redrew its checkboxes: what was ticked here is now on screen.
+    if (key !== lastToggleKey) toggled.set({});
+    lastToggleKey = key;
   });
   const answer = (o: Card["options"][number]) => {
     if (answered() || props.leaving) return;
@@ -103,19 +109,32 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     });
   };
   const inert = () => answered() || !!props.leaving;
+  // A multi-select question: the numbers tick options, and the submit row sends them.
+  const multi = () => !!card()?.submit;
+  const isChecked = (o: Card["options"][number]) => (o.label in toggled() ? toggled()[o.label]! : !!o.checked);
+  const toggle = (o: Card["options"][number]) => {
+    if (inert()) return;
+    toggled.set({ ...toggled(), [o.label]: !isChecked(o) });
+    void pressKeys(props.agent.id, o.keys, o.label);
+  };
+  const choose = (o: Card["options"][number]) => (multi() ? toggle(o) : answer(o));
+  const submit = () => {
+    const s = card()?.submit;
+    if (s) answer({ label: s.label, keys: s.keys });
+  };
   // Paragraphs: the question, then context (Codex: "Reason: …") and "$ command" blocks.
   const questionLines = () => (card()?.question ?? "").split("\n\n").filter(Boolean);
   const detailLines = () => questionLines().slice(1).filter((l) => !l.startsWith("$ "));
   const commandLines = () => questionLines().slice(1).filter((l) => l.startsWith("$ "));
   // What it asks about, from the tool it waits on; a plan shows as a document.
   const tool = () => waitingTool(chatOf(props.agent.id));
-  const kind = () => promptKind(card()?.question ?? props.agent.statusMsg ?? "", tool());
+  const kind = () => (card()?.submit ? "question" : promptKind(card()?.question ?? props.agent.statusMsg ?? "", tool()));
   const plan = () => (kind() === "plan" && tool()?.name === "ExitPlanMode" ? tool()?.detail : undefined);
   // 1–9 choose an option while the card shows and nothing else has the keys.
   effect(() => {
     const c = props.card;
     if (!c || inert()) return;
-    return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => answer(o)])), { when: "notEditing" });
+    return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => choose(o)])), { when: "notEditing" });
   });
   return (
     <View
@@ -218,14 +237,26 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           <Each of={card()?.options ?? []} key={(o) => o.label}>
             {(option, index) => (
               <BaseButton
-                onPress={() => answer(option())}
+                onPress={() => choose(option())}
                 disabled={inert()}
+                role={multi() ? "checkbox" : undefined}
                 accessibilityLabel={option().label}
+                accessibilityState={multi() ? { checked: isChecked(option()) } : undefined}
                 class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
-                  (chosen() ? chosen() === option().label : option().selected) ? "border-primary/40 bg-info-tint" : "border-transparent"
-                } ${inert() ? (chosen() === option().label ? "" : "opacity-50") : "hover:bg-hover active:bg-pressed"}`}
+                  multi() ? "border-transparent" : (chosen() ? chosen() === option().label : option().selected) ? "border-primary/40 bg-info-tint" : "border-transparent"
+                } ${inert() ? (multi() || chosen() === option().label ? "" : "opacity-50") : "hover:bg-hover active:bg-pressed"}`}
               >
                 <Kbd>{String(index() + 1)}</Kbd>
+                <If when={multi()}>
+                  {/* A Mac checkbox: a rounded square, filled with a tick when on. */}
+                  <View
+                    class={`h-[14px] w-[14px] items-center justify-center rounded-[4px] border ${isChecked(option()) ? "border-primary bg-primary" : "border-border bg-card"}`}
+                  >
+                    <If when={isChecked(option())}>
+                      <Icon name="check" size={10} tint={tint("primary-foreground")} weight={2} />
+                    </If>
+                  </View>
+                </If>
                 <View class="flex-1">
                   <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>
                     <Each of={codeSpans(option().label)} key="index">
@@ -245,7 +276,11 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
         <View class="flex-row items-center gap-2 pt-0.5">
           <If
             when={answered()}
-            else={<Text class="flex-1 text-[11px] text-muted-foreground">{`Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}</Text>}
+            else={
+              <Text class="flex-1 text-[11px] text-muted-foreground">
+                {multi() ? `Press 1–${Math.min(9, card()?.options.length ?? 1)} to tick, then ${card()?.submit?.label}` : `Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}
+              </Text>
+            }
           >
             <View class="flex-1 flex-row items-center gap-1.5">
               <Spinner size={11} />
@@ -268,6 +303,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             <Icon name="terminal" size={12} tint={tint("muted-foreground")} />
             <Text class="text-[11px] text-muted-foreground">Answer in terminal</Text>
           </BaseButton>
+          <If when={multi()}>
+            <Button label={card()?.submit?.label ?? "Submit"} variant="prominent" size="small" disabled={inert()} onPress={submit} />
+          </If>
         </View>
       </If>
     </View>
