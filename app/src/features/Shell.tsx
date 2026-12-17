@@ -4,6 +4,7 @@ import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from 
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
+import { PullDown } from "../ui/PullDown";
 import {
   agentById,
   agents,
@@ -79,7 +80,7 @@ export function EmptyState() {
         <View class="items-center gap-2">
           <Text class="text-[26px] font-semibold text-foreground">What should we work on?</Text>
           <Text class="max-w-[460px] text-center text-[14px] leading-[20px] text-muted-foreground">
-            {`${label()} runs as the real CLI. Read it as a chat, or switch to its terminal at any moment.`}
+            {`${label()} runs as the real CLI, as a chat or in its terminal.`}
           </Text>
         </View>
         <View class="w-[600px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
@@ -126,28 +127,6 @@ export function EmptyState() {
 }
 
 const shortName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
-
-/** A quiet pop-up button in a composer footer: "Claude Code ⌄", "my-app ⌄". */
-function PullDown(props: { label: string; a11y: string; glyph?: ProviderId; icon?: IconName; onPress: (e?: any) => void }) {
-  return (
-    <BaseButton
-      onPress={props.onPress}
-      accessibilityLabel={props.a11y}
-      class="h-[26px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      <If when={props.glyph}>
-        <ProviderGlyph provider={props.glyph!} size={12} active />
-      </If>
-      <If when={props.icon}>
-        <Icon name={props.icon!} size={13} tint={tint("muted-foreground")} />
-      </If>
-      <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-        {props.label}
-      </Text>
-      <Icon name="chevron-down" size={9} tint={tint("faint")} />
-    </BaseButton>
-  );
-}
 
 export function CommandPalette() {
   const items = () => {

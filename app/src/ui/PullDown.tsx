@@ -1,0 +1,28 @@
+// A quiet pop-up button for a composer footer: "Claude Code ⌄", "Opus 5.5 ⌄", "my-app ⌄".
+import { Text } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import type { ProviderId } from "../lib/core";
+import { Icon, ProviderGlyph, type IconName } from "./Icon";
+import { tint } from "./theme";
+
+export function PullDown(props: { label: string; a11y: string; glyph?: ProviderId; icon?: IconName; tooltip?: string; onPress: (e?: any) => void }) {
+  return (
+    <BaseButton
+      onPress={props.onPress}
+      accessibilityLabel={props.a11y}
+      tooltip={props.tooltip}
+      class="h-[26px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      <If when={props.glyph}>
+        <ProviderGlyph provider={props.glyph!} size={12} active />
+      </If>
+      <If when={props.icon}>
+        <Icon name={props.icon!} size={13} tint={tint("muted-foreground")} />
+      </If>
+      <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {props.label}
+      </Text>
+      <Icon name="chevron-down" size={9} tint={tint("faint")} />
+    </BaseButton>
+  );
+}

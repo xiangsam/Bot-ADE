@@ -45,7 +45,7 @@ export interface Agent {
   model?: string;
   modeLabel?: string;
   /** How full the model's context is, from the transcript. */
-  usage?: { context: number; window?: number; cost?: number };
+  usage?: { context: number; window?: number; cost?: number; model?: string };
   /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree (its setup, or one of its servers), or the personal bot. */

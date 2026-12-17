@@ -31,6 +31,8 @@ export interface Usage {
   window?: number;
   /** What the session has cost so far, in dollars, when the transcript says it. */
   cost?: number;
+  /** The model the latest reply came from, as the transcript names it. */
+  model?: string;
 }
 
 export interface ProjectionUpdate {

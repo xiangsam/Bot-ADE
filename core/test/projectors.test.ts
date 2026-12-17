@@ -152,6 +152,21 @@ test("usage: context tokens per provider, Codex's window, Pi's running cost", as
   assert.equal(p.usage?.context, 9100);
   assert.ok(Math.abs((p.usage?.cost ?? 0) - 0.0012) < 1e-9);
 });
+test("usage names the model the transcript reports", async () => {
+  const { ClaudeProjector } = await import("../src/claude.ts");
+  const { CodexProjector } = await import("../src/codex.ts");
+  const c = new ClaudeProjector();
+  c.push(JSON.stringify({ type: "assistant", uuid: "a", message: { role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "hi" }], usage: { input_tokens: 5, output_tokens: 5 } } }));
+  assert.equal(c.usage?.model, "claude-opus-5-5");
+  // A synthetic reply ("<synthetic>") keeps the last real model.
+  c.push(JSON.stringify({ type: "assistant", uuid: "b", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "x" }], usage: { input_tokens: 6, output_tokens: 6 } } }));
+  assert.equal(c.usage?.model, "claude-opus-5-5");
+  const x = new CodexProjector();
+  x.push(JSON.stringify({ type: "turn_context", payload: { model: "gpt-5.5-codex" } }));
+  x.push(JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { total_tokens: 10 } } } }));
+  assert.equal(x.usage?.model, "gpt-5.5-codex");
+});
+
 
 test("long tool output: the row carries the start, the projector keeps all of it", () => {
   const p = new ClaudeProjector();

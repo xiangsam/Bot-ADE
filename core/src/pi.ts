@@ -74,7 +74,8 @@ export class PiProjector {
       if (u) {
         const context = u.totalTokens ?? (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
         const cost = (this.usage?.cost ?? 0) + (Number(u.cost?.total) || 0);
-        if (context > 0) this.usage = { context, cost: cost || undefined };
+        const model = typeof m.model === "string" ? m.model : this.usage?.model;
+        if (context > 0) this.usage = { context, cost: cost || undefined, ...(model ? { model } : {}) };
       }
       (m.content ?? []).forEach((b: any, i: number) => {
         const id = `${o.id}:${i}`;

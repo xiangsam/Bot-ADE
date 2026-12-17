@@ -6,7 +6,7 @@ import { Input, TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, chatOf, closeFind, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, closeFind, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -96,16 +96,39 @@ function InlineCode(props: { text: string; find?: RowFind }) {
 /** A note ADE typed into the bot's terminal ("[ADE] Worker … finished"): ADE speaking, not the user. */
 export const isAdeNote = (text: string | undefined) => !!text && /^\s*\[ADE\]/.test(text);
 
+/** A note's text as shown: without its "[ADE]" mark and the command hint meant for the bot. */
+export function noteBody(text: string): string {
+  return text.replace(/^\s*\[ADE\]\s*/, "").replace(/\s*\(ade inspect [0-9a-f-]+\)\.?\s*$/, "");
+}
+/** The worker a note is about: the id (or its first characters) in "(0fe8e488, …)". */
+export function noteWorker(text: string, ids: readonly string[]): string | undefined {
+  const m = /\(([0-9a-f]{8})[,)]/.exec(text) ?? /ade inspect ([0-9a-f]{8,})/.exec(text);
+  return m ? ids.find((id) => id.startsWith(m[1])) : undefined;
+}
+
 function NoteRow(props: { text: string }) {
-  const body = () => props.text.replace(/^\s*\[ADE\]\s*/, "");
+  const open = signal(false);
+  const worker = () => noteWorker(props.text, agents().map((x) => x.id));
   return (
-    <View class={`${COLUMN} flex-row items-start gap-2 py-1.5`} accessibilityLabel={`From ADE: ${body()}`}>
-      <View class="mt-[3px]">
-        <Icon name="bolt" size={12} tint={tint("faint")} />
+    <View
+      class={`${COLUMN} py-0.5`}
+      onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}
+    >
+      <View
+        role="button"
+        focusable
+        accessibilityLabel={`From ADE: ${noteBody(props.text)}${worker() ? ". Open the worker" : ""}`}
+        onPress={() => (open() && worker() ? select(worker()!) : open.set(true))}
+        tooltip={worker() ? (open() ? "Open the worker" : "Show all") : undefined}
+        class="-ml-1.5 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <View class="mt-[3px]">
+          <Icon name="bolt" size={12} tint={tint("faint")} />
+        </View>
+        <Text class="select-text min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: open() ? 0 : 2 }}>
+          <InlineCode text={noteBody(props.text)} />
+        </Text>
       </View>
-      <Text class="select-text min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 3 }} tooltip={body()}>
-        {body()}
-      </Text>
     </View>
   );
 }
@@ -421,7 +444,9 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
   };
   const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
   const stats = () => diffStats(props.item().diff);
+  // A step that started a worker shows as that worker's live card instead.
   return (
+    <If when={!dispatchOf(props.item())} else={<View class={COLUMN}><DispatchCard id={dispatchOf(props.item())!} /></View>}>
     <View class={`${COLUMN} py-[2px]`}>
       <View
         role="button"
@@ -460,9 +485,6 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
           <Chevron open={open()} />
         </If>
       </View>
-      <If when={dispatchOf(props.item())}>
-        <DispatchCard id={dispatchOf(props.item())!} />
-      </If>
       <If when={props.item().progress}>
         <Text class="mb-1 mt-0.5 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
           {subagentLine(props.item().progress!, props.item().status === "running")}
@@ -507,6 +529,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         </View>
       </If>
     </View>
+    </If>
   );
 }
 
@@ -576,7 +599,7 @@ function DispatchCard(props: { id: string }) {
       focusable={!!a()}
       accessibilityLabel={`Worker ${a()?.title ?? ""}, ${state()}. Open`}
       onPress={() => a() && select(props.id)}
-      class={`mb-1 mt-1 flex-row items-center gap-2.5 rounded-[10px] border border-line px-3 py-2 transition-colors duration-150 ${a() ? "hover:bg-hover active:bg-pressed" : "opacity-60"} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`-ml-1.5 my-0.5 flex-row items-center gap-2.5 rounded-[8px] px-1.5 py-1.5 transition-colors duration-150 ${a() ? "hover:bg-hover active:bg-pressed" : "opacity-60"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <ProviderGlyph provider={a()?.provider ?? "shell"} size={14} active={!!a()} />
       <View class="min-w-0 flex-1">
@@ -589,6 +612,9 @@ function DispatchCard(props: { id: string }) {
       </View>
       <If when={a()?.state === "working" || a()?.state === "starting"}>
         <Spinner size={11} role="faint" />
+      </If>
+      <If when={a()?.unread && a()?.state !== "working" && a()?.state !== "blocked"}>
+        <View class="h-[6px] w-[6px] rounded-full bg-success" />
       </If>
       <Text
         class={`text-[12px] ${a()?.state === "blocked" ? "text-warning" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`}

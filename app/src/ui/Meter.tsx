@@ -5,7 +5,17 @@ import { tokens, usageText } from "../lib/format";
 /** How full the model's context is: a slim gauge and the share when the window is known
  * (Codex reports it), the token count otherwise. The tooltip has the numbers and Pi's cost. */
 /** Claude Code's model aliases read as names ("Haiku"); other model ids stay as typed. */
-export const modelLabel = (m: string | undefined) => (m && /^(opus|sonnet|haiku)(\[1m\])?$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
+/** A model as people say it: "opus" → "Opus", "claude-opus-5-5" → "Opus 5.5",
+ * "claude-sonnet-4-5-20250929" → "Sonnet 4.5"; "anthropic/x" keeps only "x"; others as they are. */
+export const modelLabel = (m: string | undefined) => {
+  if (!m) return m;
+  const id = m.includes("/") ? m.split("/").pop()! : m;
+  const short = /^(opus|sonnet|haiku)(\[1m\])?$/.exec(id);
+  if (short) return id[0].toUpperCase() + id.slice(1);
+  const full = /^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/.exec(id);
+  if (full) return `${full[1][0].toUpperCase()}${full[1].slice(1)} ${full[2]}${full[3] ? `.${full[3]}` : ""}${full[4] ?? ""}`;
+  return id;
+};
 
 export function ContextMeter(props: { usage: { context: number; window?: number; cost?: number } }) {
   const share = () => (props.usage.window ? Math.min(1, props.usage.context / props.usage.window) : undefined);

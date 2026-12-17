@@ -74,7 +74,8 @@ export class ClaudeProjector {
     const u = o.type === "assistant" && !o.isSidechain ? o.message?.usage : undefined;
     if (u) {
       const context = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
-      if (context > 0) this.usage = { context };
+      const model = typeof o.message?.model === "string" && !o.message.model.startsWith("<") ? o.message.model : this.usage?.model;
+      if (context > 0) this.usage = { context, ...(model ? { model } : {}) };
     }
     switch (o.type) {
       case "user": {

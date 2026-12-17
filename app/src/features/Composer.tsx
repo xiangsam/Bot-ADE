@@ -8,6 +8,8 @@ import {
   attachmentsOf,
   chatOf,
   chooseFiles,
+  providerModes,
+  toast,
   forgetCommand,
   attachPaths,
   clearAttachments,
@@ -33,6 +35,7 @@ import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
+import { PullDown } from "../ui/PullDown";
 
 /** The prompt card's command block: 124 pt before it scrolls, 88 pt in a window under 640 pt
  * tall so the options stay in view. */
@@ -357,11 +360,12 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     lastRequest = n;
   });
   return (
-    <View class={`w-full gap-2 transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
+    <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
+      <View class="overflow-hidden rounded-[12px] border border-input bg-card">
+      {/* As in Alma, the running step sits on the composer's top edge, part of the same box. */}
       <If when={busy()}>
         <RunningStrip agent={props.agent} />
       </If>
-      <View class="overflow-hidden rounded-[12px] border border-input bg-card">
       <If when={suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
@@ -418,9 +422,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             input?.focus();
           }}
         />
-        <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {[modelLabel(props.agent.model) ?? props.agent.providerLabel, props.agent.modeLabel].filter(Boolean).join(" · ")}
-        </Text>
+        <PullDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} onPress={(e) => Menu.popup(modelMenu(props.agent), e?.pagePosition)} />
+        <If when={props.agent.provider !== "shell" && providerModes()[props.agent.provider]}>
+          <PullDown label={modeText(props.agent)} a11y={`${modeText(props.agent)}. Change`} onPress={(e) => Menu.popup(modeMenu(props.agent), e?.pagePosition)} />
+        </If>
         <View class="flex-1" />
         <If when={props.agent.usage}>
           <ContextMeter usage={props.agent.usage!} />
@@ -444,6 +449,62 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       </View>
     </View>
   );
+}
+
+/** The model in the footer: what the CLI last answered with, else what it was started with. */
+export function modelText(a: Pick<Agent, "model" | "usage">): string {
+  return modelLabel(a.usage?.model) ?? modelLabel(a.model) ?? "Default model";
+}
+
+function modeText(a: Agent): string {
+  const set = providerModes()[a.provider];
+  return a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
+}
+
+/** Opens the agent's terminal with a hint: where a CLI's own picker does the rest. */
+function inTerminal(a: Agent, hint: string, command?: string) {
+  if (command) void sendMessage(a.id, command);
+  setViewMode(a.id, "terminal");
+  toast(hint);
+}
+
+/** Claude Code switches models by name mid-session (/model); the others pick in their own menu. */
+export function modelMenu(a: Agent) {
+  const current = (a.usage?.model ?? a.model ?? "").toLowerCase();
+  if (a.provider === "claude") {
+    return [
+      ...["opus", "sonnet", "haiku"].map((m) => ({
+        label: m[0].toUpperCase() + m.slice(1),
+        checked: current.includes(m),
+        onSelect: () => void sendMessage(a.id, `/model ${m}`),
+      })),
+      { type: "separator" as const },
+      { label: "Other Model…", onSelect: () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model") },
+    ];
+  }
+  if (a.provider === "shell") return [{ label: "A terminal has no model", disabled: true }];
+  return [
+    { label: modelText(a), checked: true, disabled: true },
+    { type: "separator" as const },
+    { label: "Choose in Terminal…", onSelect: () => inTerminal(a, `Choose a model in ${a.providerLabel}'s menu.`, "/model") },
+  ];
+}
+
+/** The start modes, the current one checked; a running CLI changes them in its own terminal. */
+function modeMenu(a: Agent) {
+  const set = providerModes()[a.provider];
+  const hint =
+    a.provider === "claude"
+      ? ["Press ⇧⇥ in the terminal to cycle the permission mode.", undefined]
+      : a.provider === "codex"
+        ? ["Choose the access level in Codex's menu.", "/approvals"]
+        : ["Press ⇧⇥ in the terminal to cycle the thinking level.", undefined];
+  return [
+    { label: `Started as: ${a.modeLabel ?? "Default"}`, disabled: true },
+    ...(set?.options ?? []).map((o) => ({ label: o.label, checked: o.label === a.modeLabel, disabled: true })),
+    { type: "separator" as const },
+    { label: "Change in Terminal…", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
+  ];
 }
 
 /** "3:07" or "12s": how long the running step has run. */
@@ -475,7 +536,7 @@ function RunningStrip(props: { agent: Agent }) {
   };
   return (
     <View
-      class="h-[30px] flex-row items-center gap-2 rounded-[10px] bg-well pl-3 pr-1"
+      class="h-[30px] flex-row items-center gap-2 border-b border-line bg-well pl-3.5 pr-1"
       accessibilityLiveRegion="polite"
       accessibilityLabel={step() ? `Running ${step()!.title}` : props.agent.statusMsg || "Working"}
     >

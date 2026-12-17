@@ -160,6 +160,7 @@ export class CodexProjector {
   turnState?: CodexTurnState;
   sessionId?: string;
   private n = 0;
+  private model?: string;
 
   push(line: string): ProjectionUpdate {
     let o: any;
@@ -172,13 +173,17 @@ export class CodexProjector {
     const ts: string | undefined = o.timestamp;
     const p = o.payload ?? {};
     this.n++;
+    if (o.type === "turn_context" && typeof p.model === "string") {
+      this.model = p.model;
+      if (this.usage) this.usage = { ...this.usage, model: p.model };
+    }
     if (o.type === "session_meta") {
       this.sessionId = p.id ?? p.session_id;
     } else if (o.type === "event_msg") {
       if (p.type === "token_count" && p.info?.last_token_usage) {
         const last = p.info.last_token_usage;
         const context = last.total_tokens ?? (last.input_tokens ?? 0) + (last.output_tokens ?? 0);
-        if (context > 0) this.usage = { context, window: p.info.model_context_window || undefined };
+        if (context > 0) this.usage = { context, window: p.info.model_context_window || undefined, ...(this.model ? { model: this.model } : {}) };
       }
       if (p.type === "task_started") this.turnState = "working";
       else if (p.type === "task_complete") this.turnState = "done";

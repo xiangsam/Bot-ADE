@@ -33,8 +33,17 @@ test("slash suggestions: prefix matches first, then substrings; none once an arg
 
 test("shows the empty state before any agent is selected", async () => {
   const app = await open("./App.tsx");
-  expect(app.texts()).toContain("Your agents, one window");
+  expect(app.texts()).toContain("What should we work on?");
+  expect(app.texts()).toContain("Claude Code");
+});
+
+test("the empty window's composer hands its text to New Agent when there is no folder yet", async () => {
+  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  await app.type("label:First message for Claude Code", "fix the login");
+  await app.press("Options…");
   expect(app.texts()).toContain("New Agent");
+  await app.keyboard.press("mod+enter");
+  expect(app.texts()).toContain("Choose a project folder.");
 });
 
 test("prompt option labels split backtick-quoted code into spans", async () => {
@@ -109,7 +118,7 @@ test("the sidebar resizes by dragging its edge, within 220–360 pt", async () =
 
 test("⌘Return starts from inside New Agent's message field (here: asks for a folder)", async () => {
   const app = await open("./App.tsx", { width: 1100, height: 760 });
-  await app.press("text:New Agent");
+  await app.press("label:New Agent");
   await app.type("label:First message", "hi");
   await app.keyboard.press("mod+enter");
   expect(app.texts()).toContain("Choose a project folder.");
@@ -249,4 +258,25 @@ test("Alma's labels: thought time, start-over dividers, running time", async () 
   expect(commandDivider("/model opus")).toBe(undefined);
   expect(elapsed(12_400)).toBe("12s");
   expect(elapsed(317_000)).toBe("5:17");
+});
+
+test("ADE notes read as text, and point at their worker", async () => {
+  const { noteBody, noteWorker } = await import("./src/features/ChatView");
+  const n = "[ADE] Worker “Haiku” (adf9ce3b, repo · ade/haiku) finished its turn. Its last reply: Added `# Worktrees`. (ade inspect adf9ce3b)";
+  expect(noteBody(n)).toBe("Worker “Haiku” (adf9ce3b, repo · ade/haiku) finished its turn. Its last reply: Added `# Worktrees`.");
+  expect(noteWorker(n, ["0fe8e488-x", "adf9ce3b-7a51"])).toBe("adf9ce3b-7a51");
+  expect(noteWorker("[ADE] nothing", ["adf9ce3b-7a51"])).toBe(undefined);
+});
+
+test("models as people say them, and what the footer shows", async () => {
+  const { modelLabel } = await import("./src/ui/Meter");
+  const { modelText } = await import("./src/features/Composer");
+  expect(modelLabel("opus")).toBe("Opus");
+  expect(modelLabel("claude-opus-5-5")).toBe("Opus 5.5");
+  expect(modelLabel("claude-sonnet-4-5-20250929")).toBe("Sonnet 4.5");
+  expect(modelLabel("anthropic/claude-haiku-5-5")).toBe("Haiku 5.5");
+  expect(modelLabel("gpt-5.5-codex")).toBe("gpt-5.5-codex");
+  expect(modelText({ model: "sonnet", usage: { context: 1, model: "claude-opus-5-5" } })).toBe("Opus 5.5");
+  expect(modelText({ model: "sonnet" })).toBe("Sonnet");
+  expect(modelText({})).toBe("Default model");
 });

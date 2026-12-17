@@ -33,10 +33,13 @@ function Toolbar(props: { id: string }) {
         <IconButton icon="sidebar" label="Show Sidebar" shortcut="⌃⌘S" tone="muted" onPress={toggleSidebar} />
       </If>
       <View class="min-w-0 shrink flex-row items-center gap-1.5">
-        <Text class="shrink-0 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {project()}
-        </Text>
-        <Text class="text-[13px] text-faint">/</Text>
+        {/* The bot's folder is its own business: its header is just "Bot ⌄". */}
+        <If when={a()?.role !== "bot"}>
+          <Text class="shrink-0 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {project()}
+          </Text>
+          <Text class="text-[13px] text-faint">/</Text>
+        </If>
         <View
           role="button"
           focusable
@@ -73,14 +76,17 @@ function Toolbar(props: { id: string }) {
         </If>
       </View>
       <View class="flex-1" />
-      <If when={a()?.state === "working"}>
+      {/* In the chat, the running strip's Stop does this; the terminal has no strip. */}
+      <If when={a()?.state === "working" && !chat()}>
         <IconButton icon="stop" label="Interrupt" shortcut="⌘." tone="muted" onPress={() => interrupt(props.id)} />
       </If>
       <If when={a()?.provider !== "shell"}>
         <IconButton icon="chat" label="Chat" shortcut="⌘1" tone="muted" selected={chat()} onPress={() => setViewMode(props.id, "chat")} />
         <IconButton icon="terminal" label="Terminal" shortcut="⌘2" tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
       </If>
-      <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut="⌥⌘0" tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
+      <If when={a()?.role !== "bot"}>
+        <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut="⌥⌘0" tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
+      </If>
     </View>
   );
 }

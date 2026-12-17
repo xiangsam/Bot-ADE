@@ -228,6 +228,8 @@ export function setWorkspace(key: string | null) {
   core.call("prefs.set", { workspace: key }).catch(() => {});
 }
 /** The repos agents work in, most recent first, for the workspace chips. */
+let workspaceKeys = "";
+let workspaceOrder: string[] = [];
 export const workspaces = computed(() => {
   const m = new Map<string, { key: string; name: string; activityMs: number; attention: number }>();
   for (const a of agents()) {
@@ -238,7 +240,14 @@ export const workspaces = computed(() => {
     if (sectionOf(a) === "needs") w.attention++;
     m.set(key, w);
   }
-  return [...m.values()].sort((a, b) => b.activityMs - a.activityMs);
+  // Most recent first, but only re-sorted when a repo comes or goes: chips don't shuffle
+  // under the pointer while agents work.
+  const keys = [...m.keys()].sort().join("\n");
+  if (keys !== workspaceKeys) {
+    workspaceKeys = keys;
+    workspaceOrder = [...m.values()].sort((a, b) => b.activityMs - a.activityMs).map((w) => w.key);
+  }
+  return workspaceOrder.map((k) => m.get(k)!);
 });
 
 export type TimeKey = "needs" | "working" | "today" | "yesterday" | "week" | "older";
@@ -262,8 +271,9 @@ export const timeSections = computed(() => {
   for (const a of agents()) {
     if (a.role === "bot" || !matches(a, q) || (ws && repoKey(a) !== ws)) continue;
     const s = sectionOf(a);
-    // A worktree's setup and servers are terminals, not agents at work: they sort by time.
-    if ((s === "needs" || s === "working") && !a.role) out[s].push(a);
+    // A worktree's setup and servers are terminals, not agents at work: they sort by time,
+    // except a setup that failed, which needs you.
+    if ((s === "needs" || s === "working") && (!a.role || (s === "needs" && a.role === "setup"))) out[s].push(a);
     else if (a.activityMs >= t0) out.today.push(a);
     else if (a.activityMs >= t0 - day) out.yesterday.push(a);
     else if (a.activityMs >= t0 - 7 * day) out.week.push(a);
