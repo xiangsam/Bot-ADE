@@ -11,6 +11,8 @@ import { tint } from "../ui/theme";
 /** How many terminal panes were made (tests: an agent's update must not make its pane again). */
 export let terminalPanesMade = 0;
 
+const HIDE_CURSOR = "\x1b[?25l";
+
 export function TerminalPane(props: { agentId: string }) {
   terminalPanesMade++;
   let term: TerminalRef | undefined;
@@ -83,6 +85,7 @@ export function TerminalPane(props: { agentId: string }) {
       if (stream) core.notify("term.detach", { stream });
       stream = null;
       term?.reset?.();
+      term?.write(HIDE_CURSOR);
       // A new terminal (Resume): an earlier error is about the old one.
       error.set("");
       status.set("attaching");
@@ -104,6 +107,9 @@ export function TerminalPane(props: { agentId: string }) {
         <Terminal
           ref={(r) => {
             term = r;
+            // No cursor until the CLI's screen says where it is (and whether it shows): an empty
+            // terminal's sits at the top left, which read as a stray cursor while attaching.
+            r.write(HIDE_CURSOR);
             for (const d of queued.splice(0)) r.write(d);
           }}
           class="flex-1"

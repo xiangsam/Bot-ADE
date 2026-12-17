@@ -941,8 +941,9 @@ export async function cycleMode(id: string) {
 export const cyclesMode = (a: { provider: string; state: string }) => (a.provider === "claude" || a.provider === "pi") && a.state !== "ended";
 
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
-export const pressKeys = (id: string, keys: string[], option?: string) =>
-  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option }));
+/** Presses a prompt option's keys; `text`, for a row that takes a typed answer, follows with Return. */
+export const pressKeys = (id: string, keys: string[], option?: string, text?: string) =>
+  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text }));
 // ---- whole tool outputs (a chat row carries the first 4,000 characters) -------
 const fullOutputs = signal<Record<string, string>>({});
 export const fullOutputOf = (agent: string, item: string): string | undefined => fullOutputs()[`${agent}\n${item}`];

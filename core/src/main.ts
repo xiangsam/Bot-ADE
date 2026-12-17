@@ -49,7 +49,7 @@ const handlers: Record<string, Handler> = {
   "agents.list": () => mgr.list(),
   "agents.create": (p) => mgr.create(p),
   "agents.send": (p) => mgr.send(p.id, p.text, Array.isArray(p.images) ? p.images.filter((x: unknown) => typeof x === "string") : []),
-  "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option),
+  "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined),
   "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
   "agents.rewind": (p) => mgr.rewind(String(p.id), String(p.item)),
   "agents.interrupt": (p) => mgr.interrupt(p.id),

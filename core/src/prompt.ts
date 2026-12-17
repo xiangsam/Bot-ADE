@@ -8,7 +8,13 @@ export interface PromptOption {
   selected?: boolean;
   /** A checkbox row (Claude Code's multi-select question): its keys toggle it, not answer. */
   checked?: boolean;
+  /** A row the user types an answer into (Claude Code's "Type something else"): its keys reach
+   * it, then the typed text is sent with Return. */
+  input?: boolean;
 }
+
+/** Rows that take a typed answer rather than being one. */
+const INPUT_ROW = /^(Type something\b|Other$)/i;
 
 export interface PromptCard {
   question: string;
@@ -66,7 +72,7 @@ export function parsePrompt(screen: string): PromptCard | null {
       // After checkbox rows, an unnumbered "Submit" / "Next" row sends them.
       const bare = l.replace(/^\s*[❯›>]?\s*/, "").trim();
       if (box) options.push({ label: box[2].trim(), keys: [m![1]], selected: /^\s*[❯›>]/.test(l), checked: box[1] !== " " });
-      else if (m) options.push({ label: m[2].trim(), keys: [m[1]], selected: /^\s*[❯›>]/.test(l) });
+      else if (m) options.push({ label: m[2].trim(), keys: [m[1]], selected: /^\s*[❯›>]/.test(l), ...(INPUT_ROW.test(m[2].trim()) ? { input: true } : {}) });
       else if (boxes && /^(Submit|Next)$/.test(bare)) submitRow = { label: bare, selected: /^\s*[❯›>]/.test(l) };
       else if (options.length && l.trim()) {
         const o = options[options.length - 1];

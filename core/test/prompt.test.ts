@@ -110,3 +110,24 @@ test("Claude Code's rewind confirmation: the question starts under the dialog's 
   assert.doesNotMatch(c.question, /Worked for|BETA|Rewind/);
   assert.deepEqual(c.options.map((o) => o.label), ["Restore conversation", "Summarize from here", "Summarize up to here", "Never mind"]);
 });
+
+test("Claude Code's \"Type something else\" row takes a typed answer", () => {
+  const screen = [
+    "  Ask · Colour",
+    "",
+    "  Pick a colour",
+    "  ❯ 1. Red",
+    "       Red",
+    "    2. Blue",
+    "       Blue",
+    "    3. Type something else",
+    "",
+    "  ↑/↓ to navigate · enter to select · esc to cancel",
+  ].join("\n");
+  const card = parsePrompt(screen)!;
+  assert.equal(card.question, "Pick a colour");
+  assert.deepEqual(
+    card.options.map((o) => [o.label, o.keys, !!o.input]),
+    [["Red", ["1"], false], ["Blue", ["2"], false], ["Type something else", ["3"], true]],
+  );
+});

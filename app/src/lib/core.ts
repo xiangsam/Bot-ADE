@@ -14,6 +14,8 @@ export interface PromptOption {
   label: string;
   detail?: string;
   keys: string[];
+  /** A row the user types an answer into (Claude Code's "Type something else"). */
+  input?: boolean;
   selected?: boolean;
 }
 

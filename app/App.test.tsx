@@ -87,6 +87,25 @@ test("a card's numbers answer it from an empty, focused message field instead of
   expect(app.value("Other field")).toBe("fix-2");
 });
 
+test("a question's \"Type something else\" row opens a field for the answer; Escape goes back to the options", async () => {
+  const app = await open("./test/PromptCardHarness.tsx", { platform: "macos", width: 900, height: 700 } as any);
+  await app.press("label:Typed-answer card");
+  await app.press("label:Type something else");
+  // Its field, focused: digits are text there, not choices.
+  await app.type("label:Your answer (Type something else)", "Green 2");
+  expect(app.value("Your answer (Type something else)")).toBe("Green 2");
+  expect(app.texts()).not.toContain("Answer sent. Waiting for Codex…");
+  await app.keyboard.press("escape");
+  expect(app.texts()).toContain("Type something else");
+  expect(app.texts()).not.toContain("Answer sent. Waiting for Codex…");
+  // Open again, what was typed is kept, and Return sends it.
+  await app.press("label:Type something else");
+  expect(app.value("Your answer (Type something else)")).toBe("Green 2");
+  // Return answers (here with no core the send fails at once and the card is answerable again).
+  await app.keyboard.press("enter");
+  expect(app.texts()).toContain("Type something else");
+});
+
 test("attention: notes on a change of state only, never while the user looks at that agent", async () => {
   const { attentionNotes } = await import("./src/features/attention");
   const base = { terminal: "t", provider: "codex", providerLabel: "Codex", cwd: "/w", project: "w", turn: 1, unread: false, createdMs: 0, activityMs: 0, items: 0 } as const;

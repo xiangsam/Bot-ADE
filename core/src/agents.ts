@@ -1535,7 +1535,7 @@ export class AgentManager extends EventEmitter {
     return { mode };
   }
 
-  async keys(id: string, keys: string[], option?: string) {
+  async keys(id: string, keys: string[], option?: string, text?: string) {
     const hc = this.needHc();
     const s = this.need(id);
     // The rewind's last step: restoring the conversation puts the message in Claude's input. ADE
@@ -1589,6 +1589,12 @@ export class AgentManager extends EventEmitter {
     // redraws the tick); anything else answers it.
     const tick = !!s.prompt?.submit && !!option && option !== s.prompt.submit.label && s.prompt.options.some((o) => o.label === option);
     const r = await hc.call("terminal.keys", { terminal: s.term.address, keys });
+    // A typed answer: the keys opened its row for typing; the text goes in with Return. Forced,
+    // since herdr-core won't type into a dialog unasked (here that is the point).
+    if (text) {
+      await new Promise((res) => setTimeout(res, 250));
+      await hc.call("terminal.send", { terminal: s.term.address, text, force: true });
+    }
     if (tick) {
       // Read again soon, and once more for a CLI slow to redraw.
       for (const ms of [150, 600]) setTimeout(() => this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus), ms);

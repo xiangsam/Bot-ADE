@@ -78,6 +78,10 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // One answer per card: options go inert once pressed, until the CLI shows a new prompt.
   const answered = signal(false);
   const chosen = signal<string | null>(null);
+  /** The row taking a typed answer ("Type something else") while its field is open, and the text. */
+  const typingRow = signal<string | null>(null);
+  const typedAnswer = signal("");
+  let answerField: InputRef | undefined;
   /** Ticks pressed here that the CLI hasn't redrawn yet (shown at once, then from the screen). */
   const toggled = signal<Record<string, boolean>>({});
   let lastToggleKey = "";
@@ -104,18 +108,21 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     if (fresh) {
       answered.set(false);
       chosen.set(null);
+      typingRow.set(null);
+      typedAnswer.set("");
     }
     // The CLI redrew its checkboxes: what was ticked here is now on screen.
     // (A card missing for a moment, between reads of the screen, keeps them.)
     if (key && key !== lastToggleKey) toggled.set({});
     if (key) lastToggleKey = key;
   });
-  const answer = (o: Card["options"][number]) => {
+  const answer = (o: Card["options"][number], text?: string) => {
     if (answered() || props.leaving) return;
     answered.set(true);
     chosen.set(o.label);
+    typingRow.set(null);
     answeredKey = JSON.stringify(props.card);
-    pressKeys(props.agent.id, o.keys, o.label).then((r) => {
+    pressKeys(props.agent.id, o.keys, o.label, text).then((r) => {
       // The keys never reached the CLI: let the user try again.
       if (r === undefined) {
         answered.set(false);
@@ -133,7 +140,26 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     toggled.set({ ...toggled(), [o.label]: !isChecked(o) });
     void pressKeys(props.agent.id, o.keys, o.label);
   };
-  const choose = (o: Card["options"][number]) => (multi() ? toggle(o) : answer(o));
+  // A row that takes a typed answer opens its field; the keys go with the text, on Return.
+  const choose = (o: Card["options"][number]) => {
+    if (multi()) return toggle(o);
+    if (o.input) {
+      if (inert()) return;
+      typingRow.set(o.label);
+      setTimeout(() => answerField?.focus(), 0);
+      return;
+    }
+    answer(o);
+  };
+  const sendTyped = (o: Card["options"][number]) => {
+    const text = typedAnswer().trim();
+    if (text) answer(o, text);
+  };
+  // Escape closes the field (back to the options), rather than cancelling the question.
+  effect(() => {
+    if (!typingRow()) return;
+    return keymap.bind({ escape: () => typingRow.set(null) }, { when: "always" });
+  });
   const submit = () => {
     const s = card()?.submit;
     if (s) answer({ label: s.label, keys: s.keys });
@@ -256,6 +282,27 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
         <View class="gap-1">
           <Each of={card()?.options ?? []} key={(o) => o.label}>
             {(option, index) => (
+              <If
+                when={typingRow() !== option().label || inert()}
+                else={
+                  <View class="flex-row items-center gap-2.5 rounded-[8px] border border-transparent bg-selection px-2.5 py-[5px]">
+                    <Kbd>{String(index() + 1)}</Kbd>
+                    <Input
+                      ref={(r: InputRef) => (answerField = r)}
+                      value={typedAnswer()}
+                      onChange={({ value }) => typedAnswer.set(value)}
+                      onSubmit={() => sendTyped(option())}
+                      submitBehavior="submit"
+                      autoFocus
+                      placeholder="Type your answer"
+                      accessibilityLabel={`Your answer (${option().label})`}
+                      class="flex-1 text-[13px] leading-[18px] text-foreground"
+                    />
+                    <IconButton icon="close" label="Back to the Options (Escape)" tone="muted" size="small" onPress={() => typingRow.set(null)} />
+                    <IconButton icon="send" label="Send Answer" size="small" disabled={!typedAnswer().trim()} onPress={() => sendTyped(option())} />
+                  </View>
+                }
+              >
               <BaseButton
                 onPress={() => choose(option())}
                 disabled={inert()}
@@ -284,6 +331,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                   </If>
                 </View>
               </BaseButton>
+              </If>
             )}
           </Each>
         </View>

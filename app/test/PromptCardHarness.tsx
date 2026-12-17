@@ -26,6 +26,16 @@ const multi = (): Card => ({
   hint: "↑/↓ to navigate · space to toggle · esc to cancel",
   submit: { label: "Submit", keys: ["down", "down", "down", "enter"] },
 });
+// Claude Code's question with its "Type something else" row.
+const typed = (): Card => ({
+  question: "Pick a colour",
+  options: [
+    { label: "Red", keys: ["1"], selected: true },
+    { label: "Blue", keys: ["2"], selected: false },
+    { label: "Type something else", keys: ["3"], selected: false, input: true },
+  ],
+  hint: "↑/↓ to navigate · enter to select · esc to cancel",
+});
 const card = signal<Card>(make());
 const agent: Agent = {
   id: "fixture", terminal: "t0", provider: "codex", providerLabel: "Codex", cwd: "/tmp", project: "tmp",
@@ -40,6 +50,9 @@ mount(() => (
         <View class="h-4 w-4" />
       </BaseButton>
       <BaseButton testID="multi" onPress={() => card.set(multi())} accessibilityLabel="Multi-select card">
+        <View class="h-4 w-4" />
+      </BaseButton>
+      <BaseButton testID="typed" onPress={() => card.set(typed())} accessibilityLabel="Typed-answer card">
         <View class="h-4 w-4" />
       </BaseButton>
       <PromptCard agent={agent} card={card()} />
