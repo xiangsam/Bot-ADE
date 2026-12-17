@@ -296,6 +296,7 @@ test("the git action follows the branch: commit, push, pull request, or why not"
   expect(nextAction(st({ remote: undefined, upstream: undefined, ahead: 1 }), null).reason).toBe("No remote to push to.");
   expect(nextAction(st({ behind: 2 }), null).reason).toMatch(/pull first/);
   expect(nextAction(st({ gh: false }), null).kind).toBe("none");
+  expect(nextAction(st({ branch: "main", upstream: "origin/main", defaultBranch: "main" }), null).kind).toBe("none");
   expect(prText(pr)).toBe("#12 Open · Checks passing");
   expect(prText({ ...pr, state: "MERGED", checks: "none" })).toBe("#12 Merged");
 });

@@ -31,6 +31,8 @@ export interface Checkpoint {
   endMs?: number;
   /** Its files were put back as they were before it. */
   restored?: boolean;
+  /** The agent was seen working in it (a message that never became a turn is let go). */
+  worked?: boolean;
 }
 
 export interface AdeState {

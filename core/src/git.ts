@@ -8,7 +8,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 
 /** git with extra environment (a temporary index, a fixed identity). */
@@ -19,7 +19,8 @@ export function gitEnv(cwd: string, args: string[], env: Record<string, string> 
       ["-c", "core.quotePath=false", "-C", cwd, ...args],
       { timeout: timeoutMs, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env } },
       (err, stdout, stderr) => {
-        if (err) rej(new Error(String(stderr || err.message).trim().split("\n").slice(-4).join("\n")));
+        // git's "hint:" lines would push the actual error (e.g. "! [rejected] … (fetch first)") out.
+        if (err) rej(new Error(String(stderr || err.message).trim().split("\n").filter((l) => !/^hint:/.test(l)).slice(-4).join("\n")));
         else res(String(stdout));
       },
     ),
@@ -59,6 +60,8 @@ export interface RepoState {
   hasCommits: boolean;
   /** Is `gh` there to open a pull request with? */
   gh: boolean;
+  /** The remote's default branch ("main"), when git knows it. */
+  defaultBranch?: string;
 }
 
 export async function repoState(cwd: string): Promise<RepoState | null> {
@@ -90,16 +93,50 @@ export async function repoState(cwd: string): Promise<RepoState | null> {
     dirty++;
     if (/^R|^C/.test(entries[i])) i++;
   }
-  return { branch: head || null, detached: !head, upstream: upstream || undefined, ahead, behind, remote, dirty, hasCommits, gh: !!ghPath() };
+  const def = remote ? (await git(top, ["symbolic-ref", "-q", "--short", `refs/remotes/${remote}/HEAD`]).catch(() => "")).trim() : "";
+  const defaultBranch = def.startsWith(`${remote}/`) ? def.slice(remote!.length + 1) : undefined;
+  return { branch: head || null, detached: !head, upstream: upstream || undefined, ahead, behind, remote, dirty, hasCommits, gh: !!ghPath(), defaultBranch };
 }
 
-/** Commit exactly `paths` (new, changed or deleted) with `message`; whatever else is staged stays. */
-export async function commitFiles(cwd: string, paths: string[], message: string): Promise<{ sha: string }> {
+/** Renamed files in the status, new path → old path (copies keep their source, so aren't here). */
+export async function renamesOf(top: string): Promise<Map<string, string>> {
+  const out = await git(top, ["status", "--porcelain", "-z"]).catch(() => "");
+  const parts = out.split("\0");
+  const map = new Map<string, string>();
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i];
+    if (!e) continue;
+    if (/^R|^.R|^C|^.C/.test(e)) {
+      if (/^R|^.R/.test(e)) map.set(e.slice(3), parts[i + 1]);
+      i++;
+    }
+  }
+  return map;
+}
+
+/** A path from the app, as one inside the repo; anything that leaves it is refused. */
+function inside(top: string, path: string): string {
+  const rel = relative(top, resolve(top, path));
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error(`${path} isn't in this repository.`);
+  return rel;
+}
+
+/** Commit exactly `paths` (new, changed or deleted) with `message`; whatever else is staged stays.
+ * A renamed file brings its old path along, so the rename is committed as one, not as a copy. */
+export async function commitFiles(cwd: string, chosen: string[], message: string): Promise<{ sha: string }> {
   const top = await topOf(cwd);
   if (!top) throw new Error("Not in a git repository.");
   if (!message.trim()) throw new Error("Write a commit message.");
-  if (!paths.length) throw new Error("Choose at least one file.");
-  await git(top, ["add", "-A", "--", ...paths]);
+  if (!chosen.length) throw new Error("Choose at least one file.");
+  const renames = await renamesOf(top);
+  const paths = [...new Set(chosen.flatMap((p) => {
+    const rel = inside(top, p);
+    const old = renames.get(rel);
+    return old ? [rel, old] : [rel];
+  }))];
+  // The chosen files are staged as they are; a rename's old path is already staged as gone, so it
+  // only joins the commit.
+  await git(top, ["add", "-A", "--", ...chosen.map((p) => inside(top, p))]);
   await git(top, ["commit", "-q", "-m", message.trim(), "--", ...paths], 120_000);
   return { sha: (await git(top, ["rev-parse", "--short", "HEAD"])).trim() };
 }
@@ -164,10 +201,17 @@ export async function createPullRequest(cwd: string, p: { title: string; body: s
   return { url: url?.trim() ?? out.trim() };
 }
 
-/** Throw away one file's changes: back to the last commit, or gone if it is new. */
-export async function discardFile(cwd: string, path: string): Promise<void> {
+/** Throw away one file's changes: back to the last commit, or gone if it is new. A renamed file
+ * goes back to its old name. */
+export async function discardFile(cwd: string, chosen: string): Promise<void> {
   const top = await topOf(cwd);
   if (!top) throw new Error("Not in a git repository.");
+  const path = inside(top, chosen);
+  const old = (await renamesOf(top)).get(path);
+  await discardOne(top, path);
+  if (old) await discardOne(top, inside(top, old));
+}
+async function discardOne(top: string, path: string): Promise<void> {
   const tracked = await git(top, ["ls-files", "--error-unmatch", "--", path]).then(() => true, () => false);
   const inHead = await git(top, ["cat-file", "-e", `HEAD:${path}`]).then(() => true, () => false);
   if (inHead) await git(top, ["restore", "--source=HEAD", "--staged", "--worktree", "--", path]);
@@ -199,35 +243,68 @@ export async function snapshot(cwd: string): Promise<string | null> {
   }
 }
 
-export const checkpointRef = (agent: string, n: number, end: "start" | "end") => `refs/ade/checkpoints/${agent}/${n}-${end}`;
+export const checkpointRef = (agent: string, n: number, end: "start" | "end" | "undo") => `refs/ade/checkpoints/${agent}/${n}-${end}`;
 
 /** Keep a snapshot from git's garbage collection. */
 export const keep = (cwd: string, ref: string, sha: string) => git(cwd, ["update-ref", ref, sha]);
 export const drop = (cwd: string, ref: string) => git(cwd, ["update-ref", "-d", ref]).catch(() => {});
 
+/** Let go of every checkpoint of an agent (it is gone for good, or its worktree is). */
+export async function dropAll(cwd: string, agent: string): Promise<void> {
+  const refs = await git(cwd, ["for-each-ref", "--format=%(refname)", `refs/ade/checkpoints/${agent}/`]).catch(() => "");
+  for (const r of refs.split("\n").filter(Boolean)) await drop(cwd, r);
+}
+
 /** What changed between two snapshots. */
 export const snapshotDiff = (cwd: string, from: string, to: string) => git(cwd, ["diff", "--no-color", "--find-renames", from, to, "--"]);
 
-/** Put the files a turn changed back as they were at `from`: those it changed are restored, those
- * it added are removed. Other files, the index and the branch are left alone. */
-export async function restoreSnapshot(cwd: string, from: string): Promise<{ restored: number; removed: number }> {
+/** Undo a turn: put the files it changed (from `start` to `end`) back as they were at `start`, those it
+ * added removed. Files it didn't touch, the index and the branch are left alone. A file changed
+ * again since the turn ended (by the user or anyone) is not overwritten: the undo is refused and
+ * names them. The working tree as it was just before is kept under `undoRef`. */
+export async function restoreSnapshot(cwd: string, start: string, end: string, undoRef?: string): Promise<{ restored: number; removed: number; skipped: string[] }> {
   const top = await topOf(cwd);
   if (!top) throw new Error("Not in a git repository.");
+  const turn = rawDiff(await git(top, ["diff", "--raw", "-z", "--no-renames", start, end]));
+  if (!turn.length) return { restored: 0, removed: 0, skipped: [] };
   const now = await snapshot(top);
   if (!now) throw new Error("Not in a git repository.");
-  const out = await git(top, ["diff", "--name-status", "-z", "--no-renames", from, now]);
-  const parts = out.split("\0").filter(Boolean);
+  const since = new Set(rawDiff(await git(top, ["diff", "--raw", "-z", "--no-renames", end, now])).map((e) => e.path));
+  const changed = turn.filter((e) => since.has(e.path)).map((e) => e.path);
+  if (changed.length) {
+    const list = changed.slice(0, 5).join(", ") + (changed.length > 5 ? ` and ${changed.length - 5} more` : "");
+    throw new Error(`Changed again since the turn ended, so they weren't put back: ${list}.`);
+  }
+  if (undoRef) await keep(top, undoRef, now);
   let restored = 0;
   let removed = 0;
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const [status, path] = [parts[i], parts[i + 1]];
-    if (status === "A") {
-      rmSync(join(top, path), { force: true });
+  const skipped: string[] = [];
+  for (const e of turn) {
+    // A nested repository (a gitlink) is a folder with its own history: never deleted or rewritten.
+    if (e.srcMode === "160000" || e.dstMode === "160000") {
+      skipped.push(e.path);
+      continue;
+    }
+    if (e.status === "A") {
+      rmSync(join(top, e.path), { force: true });
       removed++;
     } else {
-      await git(top, ["restore", `--source=${from}`, "--worktree", "--", path]);
+      await git(top, ["restore", `--source=${start}`, "--worktree", "--", e.path]);
       restored++;
     }
   }
-  return { restored, removed };
+  return { restored, removed, skipped };
+}
+
+/** `git diff --raw -z` entries: ":srcMode dstMode srcSha dstSha STATUS\0path\0". */
+export function rawDiff(out: string): { srcMode: string; dstMode: string; status: string; path: string }[] {
+  const parts = out.split("\0");
+  const r = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const head = parts[i].replace(/^\n/, "");
+    if (!head.startsWith(":")) break;
+    const [srcMode, dstMode, , , status] = head.slice(1).split(" ");
+    r.push({ srcMode, dstMode, status: status[0], path: parts[i + 1] });
+  }
+  return r;
 }

@@ -110,7 +110,7 @@ async function confirmDiscard(id: string, f: FileChange) {
 async function confirmUndo(id: string, n: number, files: number) {
   const r = await AlertDialog.show({
     title: `Undo turn ${n}?`,
-    description: `The ${files} file${files === 1 ? "" : "s"} it changed go back to how they were before it; files it added are removed. Commits, the index and other files are left alone. The conversation doesn't change: tell the agent what you undid.`,
+    description: `The ${files} file${files === 1 ? "" : "s"} it changed go back to how they were before it; files it added are removed. Commits, the index and other files are left alone, and if any of these files changed since the turn ended, nothing is undone. The conversation doesn't change: tell the agent what you undid.`,
     actions: [
       { id: "cancel", label: "Cancel", role: "cancel" },
       { id: "undo", label: "Undo Turn", role: "destructive" },

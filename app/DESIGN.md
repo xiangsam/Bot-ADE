@@ -8,7 +8,7 @@ ADE should feel like a native Mac app: quiet chrome, content first, and system m
 - **Text:** `foreground`, `muted-foreground` (secondary), `faint` (tertiary/placeholder).
 - **Lines:** `border` (control edges), `line` (hairline separators), `sidebar-border`.
 - **Interaction:** `hover`, `pressed`, `selection`, `ring`, `primary` (#007aff / #0a84ff).
-- **State:** `success` (done), `warning` (needs you), `info` (working), `destructive` (error), plus a `-tint` for each.
+- **State:** `success` (done), `warning` (needs you), `info` (working), `destructive` (error), plus a `-tint` for each; `merged` (a merged pull request, purple as on GitHub).
 - **Radii:** 6 for controls and rows, 8 for fields and tiles, 10 for toasts, 14 for cards and dialogs, 18 for bubbles, 20 for the composer, and full for pills.
 - **Type:** SF Pro on the macOS ramp with no half sizes. 13 is the body size in chrome, 14/21 in chat prose, 11–12 for metadata, 15 semibold for titles, 17 for chat headings, and SF Mono 12 for code, tool detail and the terminal. Sidebar titles are regular weight, and semibold only while unread.
 

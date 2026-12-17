@@ -21,6 +21,8 @@ export function nextAction(st: RepoState | null | undefined, pr: PullRequest | n
   if (!st.remote) return { kind: "none", reason: st.ahead ? "No remote to push to." : "Everything is committed." };
   if (st.ahead > 0) return { kind: "push" };
   if (st.behind > 0) return { kind: "none", reason: `${st.behind} behind ${st.upstream}: pull first.` };
+  // A pull request needs a branch other than the one it would merge into.
+  if (!pr && st.branch && st.branch === st.defaultBranch) return { kind: "none", reason: "Everything is committed and pushed." };
   if (st.upstream && st.gh && !pr) return { kind: "pr" };
   if (st.upstream && !st.gh && !pr) return { kind: "none", reason: "Install gh (GitHub CLI) to open a pull request." };
   return { kind: "none", reason: "Everything is committed and pushed." };
@@ -96,7 +98,7 @@ export function GitBar(props: { agent: Agent }) {
   );
 }
 
-function CheckRow(props: { on: boolean; mixed?: boolean; label: string; detail?: string; onToggle: () => void }) {
+function CheckRow(props: { on: boolean; mixed?: boolean; label: string; detail?: string; header?: boolean; onToggle: () => void }) {
   return (
     <BaseButton
       onPress={props.onToggle}
@@ -112,7 +114,7 @@ function CheckRow(props: { on: boolean; mixed?: boolean; label: string; detail?:
           <View class="h-[1.5px] w-[8px] rounded-full bg-primary-foreground" />
         </If>
       </View>
-      <Text class="shrink-0 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+      <Text class={`shrink-0 text-[12px] ${props.header ? "text-muted-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
       <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
@@ -184,6 +186,7 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
             on={picked().size === files().length && files().length > 0}
             mixed={picked().size > 0 && picked().size < files().length}
             label={`${files().length} file${files().length === 1 ? "" : "s"}`}
+            header
             onToggle={() => picked.set(picked().size === files().length ? new Set() : new Set(files().map((f) => f.path)))}
           />
         </View>

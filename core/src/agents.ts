@@ -14,7 +14,7 @@ import { adeHome, StateStore, type Checkpoint } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
-import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
+import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -1004,7 +1004,11 @@ export class AgentManager extends EventEmitter {
       })(),
     });
     // The archive keeps 200 agents; those past it go for good, with their attachments.
-    for (const gone of this.state.state.archived.slice(200)) rmSync(join(adeHome(), "files", gone.id), { recursive: true, force: true });
+    for (const gone of this.state.state.archived.slice(200)) {
+      rmSync(join(adeHome(), "files", gone.id), { recursive: true, force: true });
+      this.dropCheckpoints(gone.id, gone.cwd);
+    }
+    if (o.forget) this.dropCheckpoints(id, s.term.cwd);
     this.state.state.archived = this.state.state.archived.slice(0, 200);
     delete this.state.state.seenTurn[id];
     if (this.state.state.botSeen) delete this.state.state.botSeen[id];
@@ -1340,7 +1344,11 @@ export class AgentManager extends EventEmitter {
         throw e;
       }
     }
-    for (const s of this.inWorktree(id)) await this.archive(s.id, { forget: !!s.term.labels?.[L.role] }).catch(() => {});
+    for (const s of this.inWorktree(id)) {
+      // Its checkpoints are of a folder about to go: let them go too.
+      this.dropCheckpoints(s.id, w.repo);
+      await this.archive(s.id, { forget: !!s.term.labels?.[L.role] }).catch(() => {});
+    }
     const cfg = readConfig(w.repo);
     if (cfg.teardown.length && existsSync(w.path)) {
       const shell = process.env.SHELL || "/bin/zsh";
@@ -1543,9 +1551,10 @@ export class AgentManager extends EventEmitter {
 
   // ---- turns: checkpoints of the working tree, and git around the agent -----------------
 
-  private turnWork = new Set<string>();
-  /** Turns seen working since their checkpoint, by agent. */
-  private turnSawWork = new Set<string>();
+  /** The snapshot being taken for an agent (one at a time). */
+  private turnJobs = new Map<string, Promise<unknown>>();
+  /** Agents seen working while their turn's start snapshot was still being taken. */
+  private busyEarly = new Set<string>();
 
   private isBusy(s: Session) {
     const st = this.viewState(s);
@@ -1556,49 +1565,70 @@ export class AgentManager extends EventEmitter {
     return this.state.state.checkpoints?.[id] ?? [];
   }
 
-  /** Snapshot the working tree as a turn begins (once per turn). */
+  private job<T>(id: string, f: () => Promise<T>): Promise<T> {
+    const p = f().finally(() => {
+      if (this.turnJobs.get(id) === p) this.turnJobs.delete(id);
+    });
+    this.turnJobs.set(id, p);
+    return p;
+  }
+
+  /** Snapshot the working tree as a turn begins (once per turn). If the last turn's end snapshot
+   * is still being taken, this waits for it rather than starting mid-turn. */
   private async beginTurn(s: Session) {
+    while (this.turnJobs.has(s.id)) await this.turnJobs.get(s.id)!.catch(() => {});
     const list = this.checkpointsOf(s.id);
     if (list.at(-1) && !list.at(-1)!.end) return;
-    if (this.turnWork.has(s.id) || !existsSync(s.term.cwd)) return;
-    this.turnWork.add(s.id);
-    try {
+    if (!existsSync(s.term.cwd)) return;
+    this.busyEarly.delete(s.id);
+    await this.job(s.id, async () => {
       const sha = await snapshot(s.term.cwd);
       if (!sha) return;
       const n = (list.at(-1)?.n ?? 0) + 1;
       await keep(s.term.cwd, checkpointRef(s.id, n, "start"), sha);
       const all = (this.state.state.checkpoints ??= {});
-      const next = [...(all[s.id] ?? []), { n, start: sha, startMs: Date.now() }];
+      const cp: Checkpoint = { n, start: sha, startMs: Date.now() };
+      // Busy while the snapshot was taken: the turn may even be over already.
+      if (this.busyEarly.delete(s.id) || this.isBusy(s)) cp.worked = true;
+      const next = [...(all[s.id] ?? []), cp];
       // The latest 20 turns; older snapshots are let go.
       for (const old of next.splice(0, Math.max(0, next.length - 20))) {
-        void drop(s.term.cwd, checkpointRef(s.id, old.n, "start"));
-        void drop(s.term.cwd, checkpointRef(s.id, old.n, "end"));
+        for (const k of ["start", "end", "undo"] as const) void drop(s.term.cwd, checkpointRef(s.id, old.n, k));
       }
       all[s.id] = next;
-      this.turnSawWork.delete(s.id);
       this.state.save();
-    } finally {
-      this.turnWork.delete(s.id);
-    }
+    });
+  }
+
+  /** Let go of an agent's checkpoints: refs and records. */
+  private dropCheckpoints(id: string, cwd: string) {
+    if (this.state.state.checkpoints?.[id]) delete this.state.state.checkpoints[id];
+    if (existsSync(cwd)) void dropAll(cwd, id);
   }
 
   /** Close each turn with a snapshot when it ends; open one for a turn begun in the terminal. */
   private followTurns() {
     for (const s of this.sessions.values()) {
       if (s.provider === "shell" || s.term.labels?.[L.role]) continue;
-      const open = this.checkpointsOf(s.id).at(-1);
       const busy = this.isBusy(s);
+      if (this.turnJobs.has(s.id)) {
+        if (busy) this.busyEarly.add(s.id);
+        continue;
+      }
+      const open = this.checkpointsOf(s.id).at(-1);
       if (busy && (!open || open.end)) {
         void this.beginTurn(s).catch(() => {});
         continue;
       }
       if (!open || open.end) continue;
       if (busy) {
-        this.turnSawWork.add(s.id);
+        if (!open.worked) {
+          open.worked = true;
+          this.state.save();
+        }
         continue;
       }
-      if (this.turnWork.has(s.id)) continue;
-      if (!this.turnSawWork.has(s.id)) {
+      if (!open.worked) {
         // A message that never became a turn (refused, or still queued): after a while, forget it.
         if (Date.now() - open.startMs > 120_000) {
           void drop(s.term.cwd, checkpointRef(s.id, open.n, "start"));
@@ -1607,19 +1637,15 @@ export class AgentManager extends EventEmitter {
         }
         continue;
       }
-      this.turnWork.add(s.id);
-      snapshot(s.term.cwd)
-        .then(async (sha) => {
-          if (!sha) return;
-          await keep(s.term.cwd, checkpointRef(s.id, open.n, "end"), sha);
-          open.end = sha;
-          open.endMs = Date.now();
-          this.turnSawWork.delete(s.id);
-          this.state.save();
-          this.emit("turns", { id: s.id });
-        })
-        .catch((e) => this.emit("log", `checkpoint: ${e.message}`))
-        .finally(() => this.turnWork.delete(s.id));
+      void this.job(s.id, async () => {
+        const sha = await snapshot(s.term.cwd);
+        if (!sha) return;
+        await keep(s.term.cwd, checkpointRef(s.id, open.n, "end"), sha);
+        open.end = sha;
+        open.endMs = Date.now();
+        this.state.save();
+        this.emit("turns", { id: s.id });
+      }).catch((e) => this.emit("log", `checkpoint: ${e.message}`));
     }
   }
 
@@ -1655,7 +1681,8 @@ export class AgentManager extends EventEmitter {
       if (top && (await topOf(o.term.cwd)) === top) others.push(this.view(o).title);
     }
     if (others.length) throw new Error(`Other agents work in this checkout too (${others.join(", ")}): undoing could take back their changes.`);
-    const r = await restoreSnapshot(s.term.cwd, cp.start);
+    // Files changed again since the turn ended are never overwritten: restoreSnapshot refuses.
+    const r = await restoreSnapshot(s.term.cwd, cp.start, cp.end, checkpointRef(id, cp.n, "undo"));
     cp.restored = true;
     this.state.save();
     this.emit("turns", { id });

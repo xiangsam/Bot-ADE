@@ -719,6 +719,7 @@ export interface RepoState {
   dirty: number;
   hasCommits: boolean;
   gh: boolean;
+  defaultBranch?: string;
 }
 export interface PullRequest {
   number: number;
@@ -795,8 +796,12 @@ export async function discardChanges(id: string, path: string) {
 }
 
 export async function undoTurn(id: string, n: number) {
-  const r = await run("Couldn't undo the turn", () => core.call<{ restored: number; removed: number }>("turns.restore", { id, n }));
-  if (r) toast(`Undid turn ${n}: ${r.restored} file${r.restored === 1 ? "" : "s"} put back${r.removed ? `, ${r.removed} removed` : ""}`);
+  const r = await run("Couldn't undo the turn", () => core.call<{ restored: number; removed: number; skipped?: string[] }>("turns.restore", { id, n }));
+  if (r)
+    toast(
+      `Undid turn ${n}: ${r.restored} file${r.restored === 1 ? "" : "s"} put back${r.removed ? `, ${r.removed} removed` : ""}` +
+        (r.skipped?.length ? ` (left ${r.skipped.join(", ")}: a repository of its own)` : ""),
+    );
   bumpTurns(id);
 }
 

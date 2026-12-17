@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commitFiles, discardFile, push, repoState, restoreSnapshot, rollup, snapshot, snapshotDiff } from "../src/git.ts";
@@ -96,14 +96,63 @@ test("checkpoints: a turn's diff, and restoring its files without touching the i
   for (const f of ["a.txt", "draft.txt", "added.txt", ".gitignore"]) assert.ok(diff.includes(`b/${f}`) || diff.includes(`a/${f}`), f);
   assert.equal(git(r, "rev-parse", "HEAD"), head, "a snapshot makes no commit on the branch");
   assert.equal(git(r, "diff", "--cached", "--name-only"), "staged.txt", "the index is untouched");
-  const r2 = await restoreSnapshot(r, before);
-  assert.deepEqual(r2, { restored: 3, removed: 1 });
+  const r2 = await restoreSnapshot(r, before, after, "refs/ade/checkpoints/t/1-undo");
+  assert.deepEqual(r2, { restored: 3, removed: 1, skipped: [] });
+  assert.ok(git(r, "rev-parse", "refs/ade/checkpoints/t/1-undo"), "the tree before the undo is kept");
   assert.equal(readFileSync(join(r, "a.txt"), "utf8"), "one\n");
   assert.equal(readFileSync(join(r, "draft.txt"), "utf8"), "user's own untracked work\n");
   assert.equal(existsSync(join(r, "added.txt")), false);
   assert.equal(existsSync(join(r, ".gitignore")), true);
   assert.equal(git(r, "diff", "--cached", "--name-only"), "staged.txt");
   assert.equal(await snapshot(tmpdir()), null);
+});
+
+test("undo leaves files the turn didn't touch, and refuses when its own files changed again", async () => {
+  const r = repo();
+  writeFileSync(join(r, "b.txt"), "b\n");
+  git(r, "add", "b.txt");
+  git(r, "commit", "-qm", "b");
+  const start = (await snapshot(r))!;
+  writeFileSync(join(r, "a.txt"), "agent\n");
+  writeFileSync(join(r, "made.txt"), "m\n");
+  const end = (await snapshot(r))!;
+  // After the turn, the user edits another file and writes a note.
+  writeFileSync(join(r, "b.txt"), "user\n");
+  writeFileSync(join(r, "notes.md"), "mine\n");
+  assert.deepEqual(await restoreSnapshot(r, start, end), { restored: 1, removed: 1, skipped: [] });
+  assert.equal(readFileSync(join(r, "b.txt"), "utf8"), "user\n");
+  assert.equal(readFileSync(join(r, "notes.md"), "utf8"), "mine\n");
+  assert.equal(readFileSync(join(r, "a.txt"), "utf8"), "one\n");
+  // A turn whose file the user changed afterwards: nothing is put back.
+  const s2 = (await snapshot(r))!;
+  writeFileSync(join(r, "a.txt"), "agent again\n");
+  const e2 = (await snapshot(r))!;
+  writeFileSync(join(r, "a.txt"), "user fixed it\n");
+  await assert.rejects(restoreSnapshot(r, s2, e2), /Changed again since the turn ended.*a\.txt/);
+  assert.equal(readFileSync(join(r, "a.txt"), "utf8"), "user fixed it\n");
+  // A nested repository made in a turn is left alone.
+  const s3 = (await snapshot(r))!;
+  mkdirSync(join(r, "inner"));
+  execFileSync("git", ["-C", join(r, "inner"), "init", "-q"]);
+  execFileSync("git", ["-C", join(r, "inner"), "-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "i"]);
+  writeFileSync(join(r, "c.txt"), "c\n");
+  const e3 = (await snapshot(r))!;
+  assert.deepEqual(await restoreSnapshot(r, s3, e3), { restored: 0, removed: 1, skipped: ["inner"] });
+  assert.ok(existsSync(join(r, "inner", ".git")));
+});
+
+test("renames: commit moves the file instead of copying it; discard brings back the old name", async () => {
+  const r = repo();
+  git(r, "mv", "a.txt", "renamed.txt");
+  await commitFiles(r, ["renamed.txt"], "Rename");
+  assert.deepEqual(git(r, "ls-tree", "--name-only", "HEAD").split("\n").sort(), [".gitignore", "renamed.txt"]);
+  assert.equal(git(r, "status", "--porcelain"), "");
+  git(r, "mv", "renamed.txt", "moved.txt");
+  await discardFile(r, "moved.txt");
+  assert.equal(readFileSync(join(r, "renamed.txt"), "utf8"), "one\n");
+  assert.equal(existsSync(join(r, "moved.txt")), false);
+  assert.equal(git(r, "status", "--porcelain"), "");
+  await assert.rejects(discardFile(r, "../outside.txt"), /isn't in this repository/);
 });
 
 test("checks roll up as GitHub shows them", () => {
