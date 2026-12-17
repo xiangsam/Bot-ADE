@@ -86,7 +86,8 @@ export function NewAgentDialog() {
   const chosen = signal<ProviderId[]>([lastProvider()]);
   const provider = () => chosen()[0];
   const several = () => chosen().length > 1;
-  let shiftKeyAt = 0;
+  // Per harness: a ⇧Space toggled it, so the press it becomes is not a second toggle.
+  const keyAt: Record<string, number> = {};
   const folder = signal<string>("");
   /** No project: the core makes a folder in ~/.ade/scratch. */
   const scratch = signal(false);
@@ -283,18 +284,18 @@ export function NewAgentDialog() {
                 focusable
                 onPress={(e) => {
                   // ⇧Space / ⇧Return already toggled it in onKeyDown: the press it becomes is not a second.
-                  if (shiftKeyAt && Date.now() - shiftKeyAt < 2000) {
-                    shiftKeyAt = 0;
+                  if (keyAt[p().id] && Date.now() - keyAt[p().id] < 2000) {
+                    keyAt[p().id] = 0;
                     return;
                   }
-                  shiftKeyAt = 0;
+                  keyAt[p().id] = 0;
                   chosen.set(toggleHarness(chosen(), p().id, !!e?.modifiers?.shift));
                 }}
                 onKeyDown={(e) => {
                   if (!e.modifiers.shift || (e.key !== " " && e.key !== "Enter")) return;
                   // A held key repeats: one toggle until its press arrives.
-                  if (shiftKeyAt && Date.now() - shiftKeyAt < 2000) return;
-                  shiftKeyAt = Date.now();
+                  if (keyAt[p().id] && Date.now() - keyAt[p().id] < 2000) return;
+                  keyAt[p().id] = Date.now();
                   chosen.set(toggleHarness(chosen(), p().id, true));
                 }}
                 accessibilityLabel={p().label}

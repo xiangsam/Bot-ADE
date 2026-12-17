@@ -113,6 +113,35 @@ test("a tailer whose reader throws keeps going on the next poll", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("an ended session's tail rests (no timer) yet reads on request, and follows again on wake", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ade-perf-tail-"));
+  const file = join(dir, "t.jsonl");
+  writeFileSync(file, "one\n");
+  const got: string[] = [];
+  const tail = new JsonlTail(file, (ls) => got.push(...ls));
+  tail.start(10_000);
+  tail.rest();
+  assert.equal((tail as any).timer, undefined);
+  appendFileSync(file, "two\n");
+  tail.poll();
+  assert.deepEqual(got, ["one", "two"]);
+  tail.wake();
+  assert.ok((tail as any).timer);
+  tail.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a missing transcript is looked for less often the longer it stays missing", () => {
+  let looks = 0;
+  const tail = new JsonlTail("/nonexistent/ade/t.jsonl", () => {}, () => {
+    looks++;
+    return "/nonexistent/ade/t.jsonl";
+  });
+  for (let i = 0; i < 50; i++) tail.poll();
+  tail.stop();
+  assert.ok(looks <= 6, `looked ${looks} times in 50 polls`);
+});
+
 test("slots run at most n jobs at once, the rest in turn", async () => {
   const run = slots(2);
   let now = 0;

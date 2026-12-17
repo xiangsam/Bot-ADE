@@ -29,11 +29,36 @@ export class JsonlTail {
     this.resolvePath = resolvePath;
   }
 
+  private intervalMs = 500;
+
   start(intervalMs = 500) {
+    this.intervalMs = intervalMs;
     this.poll();
     this.timer = setInterval(() => this.poll(), intervalMs);
     this.tryWatch();
   }
+
+  /** The CLI ended: one last read, then no timer or watcher until `wake` (a resume). A read asked
+   * for meanwhile (`poll`, as a chat opening does) still works. */
+  rest() {
+    this.poll();
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    this.watcher?.close();
+    this.watcher = undefined;
+  }
+
+  /** Following again, after `rest`. */
+  wake() {
+    if (this.stopped || this.timer) return;
+    this.missedTries = 0;
+    this.nextLookMs = 0;
+    this.start(this.intervalMs);
+  }
+
+  /** While the file is missing: the next time to look for it, later each time (2 s up to a minute). */
+  private nextLookMs = 0;
+  private missedTries = 0;
 
   private tryWatch() {
     if (this.watcher || !existsSync(this.path)) return;
@@ -57,6 +82,11 @@ export class JsonlTail {
   private read() {
     if (this.stopped) return;
     if (!existsSync(this.path) && this.resolvePath) {
+      // Finding it may scan a folder of projects: not on every poll while it stays missing.
+      const now = Date.now();
+      if (now < this.nextLookMs) return;
+      this.missedTries++;
+      this.nextLookMs = this.missedTries < 5 ? 0 : now + Math.min(60_000, 2_000 * 2 ** (this.missedTries - 5));
       const p = this.resolvePath();
       if (p !== this.path) {
         this.path = p;
@@ -66,7 +96,9 @@ export class JsonlTail {
       }
     }
     if (!existsSync(this.path)) return;
-    this.tryWatch();
+    this.missedTries = 0;
+    this.nextLookMs = 0;
+    if (this.timer) this.tryWatch();
     let fd: number;
     try {
       fd = openSync(this.path, "r");

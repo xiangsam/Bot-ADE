@@ -53,7 +53,7 @@ const groups = (): { title: string; rows: [string, string][] }[] => [
       ["Jump to latest", "⌘↓"],
       ["Find in chat", k("find")],
       ["Next / previous match", `${k("findNext")}  ${k("findPrev")}`],
-      ["Answer a question (from an empty field)", "1 – 9"],
+      ["Answer a question (with the message field empty, or no field focused)", "1 – 9"],
       ["Start, in New Agent", "⌘↩"],
     ],
   },

@@ -461,6 +461,8 @@ export class AgentManager extends EventEmitter {
       return p;
     });
     s.tail.start(400);
+    // An ended session (adopted at start-up, an archive restored): read once, not followed.
+    if (s.term.state !== "live") s.tail.rest();
     if (s.provider === "claude") s.subagents = new ClaudeSubagents(() => s.tail?.file ?? "");
   }
 
@@ -578,6 +580,8 @@ export class AgentManager extends EventEmitter {
       case "lost":
         if (s) {
           s.term.state = type === "finished" ? "finished" : s.term.state;
+          // Nothing more will be written: one last read, then no polling until a resume.
+          if (s.term.state !== "live") s.tail?.rest();
           s.term.exit_code = data.exit_code;
           s.term.finished_ms = data.finished_ms ?? Date.now();
           s.term.status = null;
@@ -1226,7 +1230,7 @@ export class AgentManager extends EventEmitter {
     if (s.sessionId !== before) {
       this.startTail(s);
       if (this.openChats.has(id)) this.resetChat(s);
-    }
+    } else s.tail?.wake();
     s.lsofMisses = 0;
     s.sentAny = false;
     // The new terminal counts turns from zero.

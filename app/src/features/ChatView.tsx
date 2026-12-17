@@ -740,6 +740,22 @@ export type Fold = { head: boolean; headId: string; open: boolean; summary: stri
 
 /** Which rows fold: index → its stretch. `live`: the agent is still in a turn, so the last
  * stretch stays open while it grows. `forced`: rows a find match is in (their stretch opens). */
+/** Each folded stretch's summary, by its first step: worked out again only when one of its steps
+ * changed (a new object), not for the whole chat on each streamed update. */
+const foldCache = new WeakMap<ChatItem, { steps: readonly ChatItem[]; summary: string; failed: number }>();
+function foldText(steps: readonly ChatItem[]): { summary: string; failed: number } {
+  const hit = foldCache.get(steps[0]);
+  if (hit && hit.steps.length === steps.length && hit.steps.every((x, k) => x === steps[k])) return hit;
+  const span = spanText(steps);
+  const out = {
+    steps,
+    summary: foldSummary(steps) + (span ? ` · ${span}` : ""),
+    failed: steps.filter((s) => s.kind === "tool" && s.status === "error").length,
+  };
+  foldCache.set(steps[0], out);
+  return out;
+}
+
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
   // A dispatched worker's card stays in sight: it ends a stretch instead of folding into it.
@@ -757,9 +773,7 @@ export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Recor
       const headId = items[i].id;
       let open = !!opened[`fold:${headId}`];
       for (let k = i; k < j; k++) if (forced.has(k)) open = true;
-      const span = spanText(steps);
-      const summary = foldSummary(steps) + (span ? ` · ${span}` : "");
-      const failed = steps.filter((s) => s.kind === "tool" && s.status === "error").length;
+      const { summary, failed } = foldText(steps);
       for (let k = i; k < j; k++) out.set(k, { head: k === i, headId, open, summary, failed });
     }
     i = j;
@@ -796,18 +810,31 @@ export type FindMatch = { index: number; start?: number; end?: number };
 
 /** Where `query` is found (case-insensitive): each occurrence in user and assistant messages,
  * once per tool or command row (title, command, output); thinking and notes are not searched. */
+/** Each row's searchable text, lowercased, by the item object: a markdown reply is made plain once,
+ * not on every keystroke and streamed update. */
+const searchCache = new WeakMap<ChatItem, string>();
+function searchText(it: ChatItem): string {
+  let t = searchCache.get(it);
+  if (t !== undefined) return t;
+  if (it.kind === "user") t = userSpans(it.text).map((s) => s.text).join("");
+  else if (it.kind === "assistant") t = replyPlain(it.text);
+  else if (it.kind === "tool") t = [it.title, it.detail, it.result].filter(Boolean).join("\n");
+  else if (it.kind === "command") t = [it.text, it.output].filter(Boolean).join("\n");
+  else t = "";
+  t = t.toLowerCase();
+  searchCache.set(it, t);
+  return t;
+}
+
 export function findMatches(items: readonly ChatItem[], query: string): FindMatch[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const out: FindMatch[] = [];
   items.forEach((it, index) => {
     if (it.kind === "user" || it.kind === "assistant") {
-      const text = (it.kind === "user" ? userSpans(it.text).map((s) => s.text).join("") : replyPlain(it.text)).toLowerCase();
+      const text = searchText(it);
       for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + q.length)) out.push({ index, start: at, end: at + q.length });
-    } else if (it.kind === "tool" || it.kind === "command") {
-      const text = it.kind === "tool" ? [it.title, it.detail, it.result] : [it.text, it.output];
-      if (text.filter(Boolean).join("\n").toLowerCase().includes(q)) out.push({ index });
-    }
+    } else if ((it.kind === "tool" || it.kind === "command") && searchText(it).includes(q)) out.push({ index });
   });
   return out;
 }

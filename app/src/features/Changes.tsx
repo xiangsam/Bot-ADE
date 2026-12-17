@@ -331,13 +331,18 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   const sel = signal<{ from: number; to: number } | null>(null);
   const anchor = signal(0);
   const note = signal("");
+  // Lines chosen from the keyboard (⇧↑/⇧↓) before their note opens with Return.
+  const marked = signal<{ from: number; to: number } | null>(null);
   // Another file, or the diff changed: the note's lines may be gone. A reload that brings the same
   // diff (each turn end reloads) keeps the note being written.
   let shown = "";
   effect(() => {
     const now = `${props.path}\0${props.diff}`;
     if (now !== shown) {
-      if (shown) sel.set(null);
+      if (shown) {
+        sel.set(null);
+        marked.set(null);
+      }
       shown = now;
     }
   });
@@ -345,6 +350,7 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
     const r = sel();
     return r ? rows().slice(r.from, r.to + 1) : [];
   };
+  const shownRange = () => sel() ?? marked();
   const range = () => commentRange(chosen());
   const pick = (i: number, extend: boolean) => {
     if (extend && sel()) {
@@ -356,7 +362,13 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
       note.set("");
     }
   };
-  const cancel = () => sel.set(null);
+  let box: any;
+  const cancel = () => {
+    sel.set(null);
+    marked.set(null);
+    // Back to the diff, where the keyboard was before the note.
+    box?.focus?.();
+  };
   // The keyboard's way through the diff: one Tab stop, ↑/↓ between lines (⇧ to take in more),
   // Return to write a note on them, as the gutter's + does for the pointer.
   const cursor = signal(-1);
@@ -368,20 +380,40 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   };
   const moveTo = (i: number, extend: boolean) => {
     if (i < 0) return;
+    const was = cursor();
     cursor.set(i);
-    if (extend) pick(i, true);
+    if (extend && sel()) pick(i, true);
+    else if (extend) {
+      // A range, from where the cursor was: Return writes its note.
+      const a = marked() ? anchor() : was;
+      if (!marked()) anchor.set(was);
+      marked.set({ from: Math.min(a, i), to: Math.max(a, i) });
+    } else marked.set(null);
     scroller?.scrollTo?.({ y: Math.max(0, i * 17 - 120), animated: false });
   };
   const onKey = (e: { key: string; modifiers: { shift: boolean; platform: boolean; alt: boolean; control: boolean } }) => {
     const m = e.modifiers;
     if (m.platform || m.alt || m.control) return;
     const at = cursor() < 0 ? lineAt(0, 1) : cursor();
-    if (e.key === "ArrowDown") moveTo(cursor() < 0 ? at : lineAt(at + 1, 1), m.shift && !!sel());
-    else if (e.key === "ArrowUp") moveTo(cursor() < 0 ? at : lineAt(at - 1, -1), m.shift && !!sel());
+    if (e.key === "ArrowDown") moveTo(cursor() < 0 ? at : lineAt(at + 1, 1), m.shift);
+    else if (e.key === "ArrowUp") moveTo(cursor() < 0 ? at : lineAt(at - 1, -1), m.shift);
+    else if (e.key === "Escape" && marked()) marked.set(null);
     else if ((e.key === "Enter" || e.key === " ") && at >= 0) {
       cursor.set(at);
-      pick(at, m.shift);
+      const r = marked();
+      if (r) {
+        marked.set(null);
+        sel.set(r);
+        note.set("");
+      } else pick(at, m.shift);
     }
+  };
+  // What VoiceOver reads as the cursor moves: "Line 12, added: …".
+  const cursorText = () => {
+    const r = rows()[cursor()];
+    if (!r || r.kind === "head") return "";
+    const what = r.kind === "add" ? "added" : r.kind === "del" ? "removed" : "unchanged";
+    return `Line ${r.newNo ?? r.oldNo ?? ""}, ${what}: ${r.text.slice(1)}`;
   };
   const add = () => {
     const r = range();
@@ -405,7 +437,9 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
       focusable
       role="group"
       accessibilityLabel={`Changes in ${props.path}`}
-      accessibilityHint="Up and Down move between lines, Shift takes in more, Return writes a note on them"
+      accessibilityHint="Up and Down move between lines. Shift-Up and Shift-Down choose more. Return writes a note."
+      accessibilityValue={{ text: cursorText() }}
+      ref={(r: any) => (box = r)}
       onFocus={() => {
         keyFocus.set(true);
         if (cursor() < 0) cursor.set(lineAt(0, 1));
@@ -420,7 +454,7 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
             <>
               <DiffLine
                 row={row()}
-                chosen={!!sel() && i() >= sel()!.from && i() <= sel()!.to}
+                chosen={!!shownRange() && i() >= shownRange()!.from && i() <= shownRange()!.to}
                 cursor={keyFocus() && cursor() === i()}
                 first={i() === 0}
                 onPick={(extend) => {

@@ -92,7 +92,7 @@ export function EmptyState() {
   const pickWhere = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
       [
-        { label: "Local", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
+        { label: "Project Folder", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
         { label: "New Worktree", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
       ],
       e?.pagePosition,
@@ -159,7 +159,7 @@ export function EmptyState() {
             />
             <If when={inRepo() && provider() !== "shell"}>
               <PullDown
-                label={lastWhere() === "worktree" ? "New Worktree" : "Local"}
+                label={lastWhere() === "worktree" ? "New Worktree" : "Project Folder"}
                 icon="branch"
                 a11y={lastWhere() === "worktree" ? "Starts in a new worktree. Change" : "Starts in the folder itself. Change"}
                 onPress={pickWhere}
