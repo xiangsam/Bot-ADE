@@ -107,27 +107,28 @@ export function noteWorker(text: string, ids: readonly string[]): string | undef
 }
 
 function NoteRow(props: { text: string }) {
-  const open = signal(false);
   const worker = () => noteWorker(props.text, agents().map((x) => x.id));
   return (
-    <View
-      class={`${COLUMN} py-0.5`}
-      onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}
-    >
+    <View class={`${COLUMN} py-0.5`} onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}>
       <View
-        role="button"
-        focusable
+        role={worker() ? "button" : undefined}
+        focusable={!!worker()}
         accessibilityLabel={`From ADE: ${noteBody(props.text)}${worker() ? ". Open the worker" : ""}`}
-        onPress={() => (open() && worker() ? select(worker()!) : open.set(true))}
-        tooltip={worker() ? (open() ? "Open the worker" : "Show all") : undefined}
-        class="-ml-1.5 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+        onPress={() => worker() && select(worker()!)}
+        tooltip={worker() ? "Open the worker" : undefined}
+        class={`-ml-1.5 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
       >
         <View class="mt-[3px]">
           <Icon name="bolt" size={12} tint={tint("faint")} />
         </View>
-        <Text class="select-text min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: open() ? 0 : 2 }}>
+        <Text class="select-text min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground">
           <InlineCode text={noteBody(props.text)} />
         </Text>
+        <If when={worker()}>
+          <View class="mt-[3px]">
+            <Icon name="chevron-right" size={10} tint={tint("faint")} />
+          </View>
+        </If>
       </View>
     </View>
   );
@@ -553,9 +554,10 @@ function Divider(props: { text: string; color?: string }) {
   );
 }
 
-function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>; find?: RowFind }) {
+function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>; find?: RowFind; first?: boolean }) {
   const divider = commandDivider(props.item().text);
-  if (divider) return <Divider text={divider} />;
+  // A divider with nothing above it divides nothing.
+  if (divider) return props.first ? <View /> : <Divider text={divider} />;
   return (
     <View class={`${COLUMN} items-end gap-1 py-1.5`}>
       <View class={`rounded-full border px-2.5 py-[3px] transition-colors duration-150 ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-border bg-find" : "border-border bg-well"}`}>
@@ -758,7 +760,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string }) {
+function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   // A folded stretch: its first row shows the summary, the others nothing until it opens.
@@ -785,7 +787,7 @@ function Row(props: { agent: string; item: () => ChatItem; provider: string; fin
       ) : kind() === "tool" ? (
         <ToolRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
       ) : kind() === "command" ? (
-        <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} find={props.find} />
+        <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} find={props.find} first={props.first} />
       ) : (
         <SystemRow item={props.item as () => Extract<ChatItem, { kind: "system" }>} />
       )}
@@ -904,7 +906,7 @@ export function ChatView(props: { agentId: string }) {
           </View>
         }
       >
-        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} />}
       </List>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away()} rise={6}>

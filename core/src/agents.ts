@@ -133,6 +133,8 @@ class Session {
   /** A worktree setup's end was acted on. */
   setupHandled = false;
   lastTranscriptMs = 0;
+  /** When transcript lines last arrived (now, not their dates). */
+  lastLinesMs = 0;
   lastText?: string;
   promptTimer?: NodeJS.Timeout;
   createdMs: number;
@@ -319,9 +321,12 @@ export class AgentManager extends EventEmitter {
 
   private onLines(s: Session, lines: string[]) {
     const changed: ChatItem[] = [];
+    let latest = 0;
     for (const line of lines) {
       const upd = s.projector!.push(line);
       for (let it of upd.upserts) {
+        const t = it.ts ? Date.parse(it.ts) : NaN;
+        if (t > latest) latest = t;
         if (it.kind === "user") it = withTextImages(it);
         // Claude's command rows, but not old ones replayed from transcripts at start.
         if (it.kind === "command" && !s.items.has(it.id) && it.ts && Date.parse(it.ts) > this.startedMs) this.noteCommand(s.provider, it.text.split(" ")[0]);
@@ -333,7 +338,13 @@ export class AgentManager extends EventEmitter {
       if (upd.title) s.title = upd.title;
     }
     if (s.provider === "codex" && !s.sessionId && s.projector?.sessionId) this.setSessionId(s, s.projector.sessionId);
-    s.lastTranscriptMs = Date.now();
+    // When the transcript last moved: its own dates, so replaying it as ADE starts changes nothing.
+    // Undated lines count as now, except in that first replay.
+    s.lastLinesMs = Date.now();
+    const first = s.lastTranscriptMs === 0;
+    if (latest) s.lastTranscriptMs = Math.max(s.lastTranscriptMs, Math.min(latest, Date.now()));
+    else if (!first) s.lastTranscriptMs = Date.now();
+    else s.lastTranscriptMs = 1;
     if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
     this.markDirty(s.id);
   }
@@ -424,7 +435,7 @@ export class AgentManager extends EventEmitter {
       const def = PROVIDERS[s.provider];
       if (!def.reportsStatus && s.provider !== "shell") {
         // Codex: look for a menu on screen when the transcript is quiet.
-        if (Date.now() - s.lastTranscriptMs > 1500) this.refreshPrompt(s, true);
+        if (Date.now() - s.lastLinesMs > 1500) this.refreshPrompt(s, true);
       } else if (s.term.status?.state === "blocked") {
         this.refreshPrompt(s);
       }

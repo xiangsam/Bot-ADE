@@ -500,8 +500,7 @@ function modeMenu(a: Agent) {
         ? ["Choose the access level in Codex's menu.", "/approvals"]
         : ["Press ⇧⇥ in the terminal to cycle the thinking level.", undefined];
   return [
-    { label: `Started as: ${a.modeLabel ?? "Default"}`, disabled: true },
-    ...(set?.options ?? []).map((o) => ({ label: o.label, checked: o.label === a.modeLabel, disabled: true })),
+    { label: a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`, checked: true, onSelect: () => {} },
     { type: "separator" as const },
     { label: "Change in Terminal…", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
