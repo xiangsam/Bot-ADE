@@ -367,7 +367,8 @@ test("a prompt says what it asks about", async () => {
   expect(promptKind("Do you want to make this edit to a.ts?", { name: "Edit" })).toBe("edit");
   expect(promptKind("Would you like to proceed?", { name: "ExitPlanMode" })).toBe("plan");
   expect(promptKind("Allow this?\n\n$ rm -rf build")).toBe("command");
-  expect(promptKind("Trust this folder?")).toBe("permission");
+  expect(promptKind("Trust this folder?")).toBe("trust");
+  expect(promptKind("Allow this tool to continue?")).toBe("permission");
   expect(promptKind("Restore to the point before you sent this message:\n\nfix it", { name: "Bash" })).toBe("question");
   const items = [
     { id: "u", kind: "user", text: "go" },
@@ -452,4 +453,15 @@ test("several harnesses: ⇧-click adds and removes, the shell stays alone; each
   expect(toggleHarness(["claude"], "shell", true)).toEqual(["shell"]);
   expect(toggleHarness(["shell"], "pi", true)).toEqual(["pi"]);
   expect(compareBranches("ade/fix-login", ["claude", "codex"])).toEqual(["ade/fix-login-claude", "ade/fix-login-codex"]);
+});
+
+test("several agents again: a stem whose branches are all free; a trust prompt is Trust Folder", async () => {
+  const { freeStem } = await import("./src/features/NewAgent");
+  expect(freeStem("ade/fix", ["claude", "pi"], ["main"])).toBe("ade/fix");
+  expect(freeStem("ade/fix", ["claude", "pi"], ["main", "ade/fix-pi"])).toBe("ade/fix-2");
+  expect(freeStem("ade/fix", ["claude"], ["ade/fix-claude", "ade/fix-2-claude"])).toBe("ade/fix-3");
+  const { promptKind } = await import("./src/lib/promptkind");
+  expect(promptKind("Accessing workspace: /tmp/x Quick safety check: Is this a project you created or one you trust? Claude Code'll be able to read, edit, and execute files here.")).toBe("trust");
+  expect(promptKind("Do you trust the files in this folder?")).toBe("trust");
+  expect(promptKind("Allow this command?\n$ rm -rf build")).toBe("command");
 });

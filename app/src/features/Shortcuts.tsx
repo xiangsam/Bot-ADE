@@ -26,6 +26,8 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
       ["Move through the sidebar", "↑  ↓"],
       ["Your previous / next message", "⌃⌘↑ / ⌃⌘↓"],
       ["Mention a file", "@"],
+      ["Recall an earlier message", "↑ in an empty field"],
+      ["Start several agents on one message", "⇧-click harnesses"],
       ["Go to the message field", "⌘L"],
       ["Interrupt", "⌘."],
       ["Reveal in Finder", "⇧⌘R"],

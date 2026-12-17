@@ -51,12 +51,21 @@ const branchPreview = (text: string) =>
     .replace(/-+$/g, "") || "work");
 /** With several harnesses, each agent's branch: the stem, then the CLI ("ade/fix-login-codex"). */
 export const compareBranches = (stem: string, providers: ProviderId[]) => providers.map((p) => `${stem}-${p}`);
+/** A stem none of whose branches exists yet ("ade/fix-login-2" after a first run made ade/fix-login-claude). */
+export function freeStem(stem: string, providers: ProviderId[], branches: readonly string[]): string {
+  const taken = new Set(branches);
+  let s = stem;
+  for (let i = 2; compareBranches(s, providers).some((b) => taken.has(b)); i++) s = `${stem}-${i}`;
+  return s;
+}
 /** ⇧-click adds a harness to the run, or takes it off; a plain click picks one. The shell isn't compared. */
 export function toggleHarness(chosen: ProviderId[], p: ProviderId, shift: boolean): ProviderId[] {
   if (!shift || p === "shell" || chosen.includes("shell")) return [p];
   if (!chosen.includes(p)) return [...chosen, p];
   return chosen.length > 1 ? chosen.filter((x) => x !== p) : chosen;
 }
+/** "a, b and c" */
+const listText = (l: string[]) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`);
 const launchMemo = signal<Partial<Record<ProviderId, { model?: string; mode?: string }>>>({});
 
 export function NewAgentDialog() {
@@ -140,26 +149,29 @@ export function NewAgentDialog() {
   const setLaunch = (patch: { model?: string; mode?: string }) =>
     launchMemo.set({ ...launchMemo(), [provider()]: { ...launchMemo()[provider()], ...patch } });
   const modes = () => providerModes()[provider()];
+  /** With several: each one's branch, on a stem no earlier run took. */
+  const branchNames = () =>
+    compareBranches(freeStem(branch().trim() || branchPreview(prompt().split("\n")[0] ?? ""), chosen(), repoInfo()?.branches ?? []), chosen());
 
   const start = async () => {
     tried.set(true);
-    if (!folder() || busy() || folderError()) return;
+    if (!folder() || busy() || folderError() || (several() && !prompt().trim())) return;
     busy.set(true);
     if (several()) {
       lastProvider.set(provider());
+      // Everything read once: the dialog can't change what the later agents get while the first start.
+      const run = chosen().map((p, i) => ({
+        provider: p,
+        cwd: folder(),
+        prompt: prompt(),
+        model: modelOf(p).trim() || undefined,
+        mode: modeOf(p) || undefined,
+        worktree: { branch: branchNames()[i], base: base() || undefined },
+      }));
       // One after another: each worktree's folder and branch are free when the next one is made.
-      const stem = branch().trim() || branchPreview(prompt().split("\n")[0] ?? "");
-      const names = compareBranches(stem, chosen());
       let first: string | undefined;
-      for (const [i, p] of chosen().entries()) {
-        const a = await createAgent({
-          provider: p,
-          cwd: folder(),
-          prompt: prompt(),
-          model: modelOf(p).trim() || undefined,
-          mode: modeOf(p) || undefined,
-          worktree: { branch: names[i], base: base() || undefined },
-        });
+      for (const p of run) {
+        const a = await createAgent(p, { select: false, failure: `Couldn't start ${PROVIDER_LABEL[p.provider]}` });
         first ??= a?.id;
       }
       busy.set(false);
@@ -195,7 +207,8 @@ export function NewAgentDialog() {
   return (
     <Dialog
       open={isNewAgentOpen()}
-      onOpenChange={(e) => setNewAgentOpen(e.open)}
+      // Agents being started keep it open: closing and opening it again would reset what they get.
+      onOpenChange={(e) => (e.open || !busy()) && setNewAgentOpen(e.open)}
       accessibilityLabel="New agent"
       animation="fade"
       backdropClass="bg-transparent"
@@ -232,10 +245,12 @@ export function NewAgentDialog() {
             )}
           </Each>
         </View>
-        <Text class="text-[11px] text-muted-foreground">
+        <Text class={`text-[11px] ${several() ? "text-muted-foreground" : "text-faint"}`}>
           {several()
-            ? `${chosen().length} agents get the same first message, each in its own worktree with its default model.`
-            : "⇧-click to start several side by side."}
+            ? `${chosen().length} agents get the same first message, each in its own worktree with its default model (Settings ▸ Agents).`
+            : provider() === "shell"
+              ? " "
+              : "⇧-click another to run the same message in several, side by side."}
         </Text>
       </View>
 
@@ -312,11 +327,11 @@ export function NewAgentDialog() {
                 </BaseButton>
               </View>
               <View class="flex-1 gap-2">
-                <Text class="text-[12px] font-medium text-muted-foreground">New branch</Text>
+                <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "Branch name" : "New branch"}</Text>
                 <Input
                   value={branch()}
                   onChange={({ value }) => branch.set(value)}
-                  placeholder={several() ? `${branchPreview(prompt().split("\n")[0] ?? "")}-…` : branchPreview(prompt().split("\n")[0] ?? "")}
+                  placeholder={branchPreview(prompt().split("\n")[0] ?? "")}
                   accessibilityLabel="New branch name"
                   autoCorrect={false}
                   autoCapitalize="none"
@@ -326,7 +341,7 @@ export function NewAgentDialog() {
             </View>
             <Text class="text-[11px] leading-[15px] text-muted-foreground">
               {several()
-                ? `Each gets its own checkout in ~/.ade/worktrees, on a branch named for its CLI (…-${chosen()[0]}, …-${chosen()[1]}). The repo's ade.json setup runs first.`
+                ? `Each gets its own checkout in ~/.ade/worktrees, on ${listText(branchNames())}. The repo's ade.json setup runs first.`
                 : "Its own checkout in ~/.ade/worktrees, so it can work beside others. The repo's ade.json setup runs first."}
             </Text>
           </If>
@@ -379,8 +394,9 @@ export function NewAgentDialog() {
         </View>
         </If>
         <View class="gap-2">
-          <Text class="text-[12px] font-medium text-muted-foreground">First message (optional)</Text>
+          <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "First message" : "First message (optional)"}</Text>
           <Input
+            autoFocus
             value={prompt()}
             onChange={({ value }) => prompt.set(value)}
             multiline
@@ -398,8 +414,10 @@ export function NewAgentDialog() {
       <View class={`-mx-5 -mt-2 flex-row items-center justify-end gap-2 border-t px-5 pt-3 ${contentH() > viewportH() + 1 ? "border-line" : "border-transparent"}`}>
         <Button label="Open Existing Session…" onPress={() => setArchiveOpen(true, "cli")} />
         <View class="flex-1" />
-        <Button label="Cancel" onPress={() => setNewAgentOpen(false)} />
-        <Button label={busy() ? (worktreeOn() || several() ? (several() ? "Creating Worktrees…" : "Creating Worktree…") : "Starting…") : several() ? `Start ${chosen().length} Agents` : "Start"} variant="prominent" disabled={busy()} onPress={start} />
+        <Button label="Cancel" disabled={busy()} onPress={() => setNewAgentOpen(false)} />
+        <Button
+          tooltip={several() && !prompt().trim() ? "Type the message they'll all get" : undefined}
+          label={busy() ? (worktreeOn() || several() ? (several() ? "Creating Worktrees…" : "Creating Worktree…") : "Starting…") : several() ? `Start ${chosen().length} Agents` : "Start"} variant="prominent" disabled={busy() || (several() && !prompt().trim())} onPress={start} />
       </View>
     </Dialog>
   );

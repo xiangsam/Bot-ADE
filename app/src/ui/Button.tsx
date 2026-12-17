@@ -38,6 +38,8 @@ export function Button(props: {
   icon?: IconName;
   disabled?: boolean;
   accessibilityLabel?: string;
+  /** Says why, when it is disabled. */
+  tooltip?: string;
   class?: string;
 }) {
   const variant = () => props.variant ?? "bordered";
@@ -48,6 +50,7 @@ export function Button(props: {
     <BaseButton
       onPress={props.onPress}
       disabled={props.disabled}
+      tooltip={props.tooltip}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       class={`flex-row items-center justify-center ${box[size()]} ${surface[variant()]} ${pressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 ${props.class ?? ""}`}
     >

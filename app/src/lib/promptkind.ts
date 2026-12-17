@@ -3,12 +3,13 @@
 // on (the latest running one) and, failing that, the question's wording.
 import type { ChatItem } from "./core";
 
-export type PromptKind = "command" | "edit" | "read" | "plan" | "question" | "permission";
+export type PromptKind = "trust" | "command" | "edit" | "read" | "plan" | "question" | "permission";
 
 /** The kinds that ask for permission (to run, change or read): their glyph takes the warning tint. */
-export const ASKS_PERMISSION: ReadonlySet<PromptKind> = new Set(["command", "edit", "read", "permission"]);
+export const ASKS_PERMISSION: ReadonlySet<PromptKind> = new Set(["trust", "command", "edit", "read", "permission"]);
 
 export const PROMPT_KIND: Record<PromptKind, { label: string; icon: "terminal" | "pencil" | "doc" | "list" | "chat" | "lock" }> = {
+  trust: { label: "Trust Folder", icon: "lock" },
   command: { label: "Run Command", icon: "terminal" },
   edit: { label: "Edit File", icon: "pencil" },
   read: { label: "Read", icon: "doc" },
@@ -28,6 +29,8 @@ export function waitingTool(items: readonly ChatItem[]): Extract<ChatItem, { kin
 }
 
 export function promptKind(question: string, tool?: { name: string }): PromptKind {
+  // A CLI's first question in a new folder: whether to trust it (its wording says "execute files").
+  if (/trust this folder|do you trust|quick safety check|trust the (files|contents)/i.test(question)) return "trust";
   // Claude Code's /rewind asks what to restore: a choice, not a permission.
   if (/restore to the point before/i.test(question)) return "question";
   const n = tool?.name ?? "";

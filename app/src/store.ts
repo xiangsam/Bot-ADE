@@ -642,11 +642,11 @@ export async function createAgent(p: {
   model?: string;
   mode?: string;
   worktree?: { branch?: string; base?: string };
-}) {
-  const a = await run("Couldn't start the agent", () => core.call<Agent>("agents.create", p));
+}, o: { select?: boolean; failure?: string } = {}) {
+  const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", p));
   if (!a) return undefined;
   agentsById.update((m) => ({ ...m, [a.id]: a }));
-  select(a.id);
+  if (o.select !== false) select(a.id);
   return a;
 }
 
