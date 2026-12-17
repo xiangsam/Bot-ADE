@@ -373,3 +373,13 @@ herdr-core already reaches other machines (`hc machine add <ssh-host>`, `run --o
 - **Where it runs, always said:** every row and header of a remote agent names its machine in muted text ("repo · model · mini").
 
 To build it: add a machine with `hc machine add <host>` (one you're happy for test agents to run on), and it can be built and tried end to end.
+
+## Long and many sessions (v0.16.44–52)
+
+- A chat opens on its latest 300 items ("Show Earlier Messages" above, or scroll to the top). The app holds at most 20,000 items of a chat, and three chats. A jump to a message further back (⌘K, Go to Message) opens a window around it instead, with "Show Later Messages (N more)" below; Jump to Latest, or sending, goes back to the live end.
+- Copy Conversation is built by the core and piped to pbcopy as UTF-8, so a long chat never comes into the app whole.
+- Worktree status is cached in the core (10 s at least, then until its agents change state, a minute at most), shared between callers, four git checks at a time; the app asks when a worktree agent changes state, when one is selected, and each minute.
+- Ended agents' transcripts are read in the background one at a time, then rest (no timer, no watcher) until resumed. A missing one is looked for less often the longer it stays missing, and at once after a send.
+- Codex looks for a new thread only within two minutes of a send; one screen read at a time. hc calls time out after 30 s.
+- Tool outputs kept for Show All share one 48M-character budget across agents (8M each). The archive search keeps up to 50M characters of what it read, and a newer query stops an older one.
+- Automatic cleanup rules a worktree out without git when no rule could hold.

@@ -235,3 +235,50 @@ test("tool outputs kept for Show All share one budget across agents, oldest out 
   toolOutput(maps[39], "t3", "short");
   assert.equal(keptOutputChars(), before - (big + "393").length);
 });
+
+test("ended sessions' transcripts are read later, one per tick, not all at start-up", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ade-perf-lazy-"));
+  const mgr = new AgentManager();
+  const sessions = [0, 1, 2].map((i) => {
+    const file = join(dir, `${i}.jsonl`);
+    writeFileSync(file, "line\n");
+    const s = new Session(`e${i}`, "claude", { id: `t${i}`, address: `t${i}`, cwd: dir, state: "finished", labels: {} } as any);
+    s.tail = new JsonlTail(file, () => {});
+    (mgr as any).sessions.set(s.id, s);
+    return s;
+  });
+  for (const s of sessions) (mgr as any).readLater(s);
+  assert.ok(sessions.every((s) => !s.tail!.everRead), "nothing read synchronously");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(sessions.every((s) => s.tail!.everRead), "all read soon after");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a jump far back opens a window around the message; later pages run to the end, then it is live again", () => {
+  const { mgr, s } = managerWith(1000);
+  (mgr as any).chatWindow(s);
+  const w = mgr.chatAround("x", "u10");
+  assert.equal(w.items[0].id, "u0");
+  assert.equal(w.more, 0);
+  assert.equal(w.items.length, CHAT_WINDOW);
+  assert.equal(w.later, 1000 - CHAT_WINDOW);
+  // New items past the window wait for their page; one inside it still updates.
+  const sent: string[] = [];
+  mgr.on("chat.items", (d: any) => sent.push(...d.items.map((it: any) => it.id)));
+  s.upsert(user(1000));
+  s.upsert({ ...reply(11), text: "edited" });
+  (mgr as any).emitItems(s, [s.items.get("u1000"), s.items.get("a11")]);
+  assert.deepEqual(sent, ["a11"]);
+  // Paging forward to the end makes it live: new items go out again.
+  let after = w.items.at(-1)!.id;
+  for (;;) {
+    const p = mgr.chatLater("x", after);
+    if (!p.items.length) break;
+    after = p.items.at(-1)!.id;
+    if (!p.later) break;
+  }
+  assert.equal(after, "u1000");
+  s.upsert(reply(1001));
+  (mgr as any).emitItems(s, [s.items.get("a1001")]);
+  assert.deepEqual(sent, ["a11", "a1001"]);
+});

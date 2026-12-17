@@ -9,7 +9,7 @@ import { Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, loadEarlier, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -895,7 +895,9 @@ export function ChatView(props: { agentId: string }) {
     if (away() && n > seenCount) missed.set(true);
     if (!away()) seenCount = n;
   });
-  const toLatest = () => {
+  const toLatest = async () => {
+    // In a window opened around an old message: the latest first, then to its end.
+    if (laterCount(props.agentId)) await reopenLatest(props.agentId);
     list?.scrollToEnd({ animated: !reduced() });
     away.set(false);
     missed.set(false);
@@ -1016,7 +1018,7 @@ export function ChatView(props: { agentId: string }) {
             <If
               when={!chatFull(props.agentId)}
               else={
-                <Text class="pb-2 text-center text-[12px] text-faint">{`The latest ${CHAT_HELD_MAX.toLocaleString()} items: Copy Conversation as Markdown has all of it.`}</Text>
+                <Text class="pb-2 text-center text-[12px] text-faint">{`Showing ${CHAT_HELD_MAX.toLocaleString()} items. Copy Conversation as Markdown has all of it.`}</Text>
               }
             >
             <View class="items-center pb-2">
@@ -1035,6 +1037,19 @@ export function ChatView(props: { agentId: string }) {
         }
         footer={
           <View>
+            <If when={laterCount(props.agentId) > 0}>
+              <View class="items-center pt-2">
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel="Show later messages"
+                  onPress={() => void loadLater(props.agentId)}
+                  class="rounded-[6px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Text class="text-[12px] text-muted-foreground">{`Show Later Messages (${laterCount(props.agentId).toLocaleString()} more)`}</Text>
+                </View>
+              </View>
+            </If>
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
               {(m) => <QueuedRow agentId={props.agentId} item={m()} to={agent()?.providerLabel ?? "the agent"} />}
             </Each>
@@ -1044,7 +1059,7 @@ export function ChatView(props: { agentId: string }) {
         {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} />}
       </List>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
-        <Presence when={away()} rise={6}>
+        <Presence when={away() || laterCount(props.agentId) > 0} rise={6}>
           <JumpToLatest onPress={toLatest} missed={missed()} />
         </Presence>
       </View>

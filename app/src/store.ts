@@ -60,6 +60,9 @@ export const chatOf = (id: string) => chats()[id] ?? [];
 /** How many items came before the ones held (a long chat opens on its latest). */
 const chatMore = signal<Record<string, number>>({});
 export const earlierCount = (id: string) => chatMore()[id] ?? 0;
+/** How many items come after the ones held: a window opened around an old message (0: live). */
+const chatLaterSig = signal<Record<string, number>>({});
+export const laterCount = (id: string) => chatLaterSig()[id] ?? 0;
 /** The chats held: the selected one and the few seen before it, most recent last. */
 let chatsHeld: string[] = [];
 const CHATS_HELD = 3;
@@ -79,6 +82,7 @@ function dropChats(ids: string[]) {
   batch(() => {
     chats.update(drop);
     chatMore.update(drop);
+    chatLaterSig.update(drop);
   });
 }
 const loadingEarlier = new Set<string>();
@@ -112,8 +116,7 @@ export const chatFull = (id: string) => chatOf(id).length >= CHAT_HELD_MAX;
 /** Back to `item` (a search hit, a message in Go to Message), in one page; or say why not. */
 async function loadUntil(id: string, item: string) {
   if (chatOf(id).some((it) => it.id === item) || !earlierCount(id)) return;
-  const tooFar = "That message is too far back to show here. Copy Conversation as Markdown has it.";
-  if (chatFull(id)) return void toast(tooFar);
+  if (chatFull(id)) return void openAround(id, item);
   try {
     const before = chatOf(id)[0]?.id;
     // No more than the chat may still take: a message further back is refused, not loaded.
@@ -128,8 +131,56 @@ async function loadUntil(id: string, item: string) {
       chatMore.update((m) => ({ ...m, [id]: r.more }));
     });
   } catch (e) {
-    toast((e as { kind?: string }).kind === "too_far" ? tooFar : String((e as Error).message));
+    if ((e as { kind?: string }).kind === "too_far") await openAround(id, item);
+    else toast(String((e as Error).message));
   }
+}
+/** Far back: the chat shows a window around the message instead, and pages forward from there. */
+async function openAround(id: string, item: string) {
+  try {
+    const r = await core.call<{ items: ChatItem[]; more: number; later: number }>("chat.around", { id, item });
+    batch(() => {
+      chats.update((c) => ({ ...c, [id]: r.items }));
+      chatMore.update((m) => ({ ...m, [id]: r.more }));
+      chatLaterSig.update((m) => ({ ...m, [id]: r.later }));
+    });
+  } catch (e) {
+    toast(String((e as Error).message));
+  }
+}
+const loadingLater = new Set<string>();
+/** The page after the newest item held, in a window opened around an old message. */
+export async function loadLater(id: string): Promise<boolean> {
+  const held = chatOf(id);
+  if (!laterCount(id) || loadingLater.has(id) || !held.length) return false;
+  loadingLater.add(id);
+  try {
+    const r = await core.call<{ items: ChatItem[]; later: number }>("chat.later", { id, after: held[held.length - 1].id });
+    // Holding too much: the oldest go (they page back in), as the newest come.
+    const max = CHAT_HELD_MAX;
+    batch(() => {
+      chats.update((c) => {
+        const have = new Set((c[id] ?? []).map((it) => it.id));
+        let list = [...(c[id] ?? []), ...r.items.filter((it) => !have.has(it.id))];
+        const cut = Math.max(0, list.length - max);
+        if (cut) {
+          list = list.slice(cut);
+          chatMore.update((m) => ({ ...m, [id]: (m[id] ?? 0) + cut }));
+        }
+        return { ...c, [id]: list };
+      });
+      chatLaterSig.update((m) => ({ ...m, [id]: r.later }));
+    });
+    return r.items.length > 0;
+  } catch {
+    return false;
+  } finally {
+    loadingLater.delete(id);
+  }
+}
+/** Back to the end of the chat (Jump to Latest, or a send) from a window around an old message. */
+export async function reopenLatest(id: string) {
+  if (laterCount(id)) await openChat(id);
 }
 
 /** Tests only (test/ComposerHarness.tsx): the chat the core would send. */
@@ -219,6 +270,7 @@ function openChat(id: string): Promise<void> {
       batch(() => {
         chats.update((c) => ({ ...c, [id]: r.items }));
         chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
+        chatLaterSig.update((m) => ({ ...m, [id]: 0 }));
         agentsById.update((m) => ({ ...m, [id]: r.agent }));
       });
     } catch (e) {
@@ -805,11 +857,14 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   // while the agent works, or behind messages already waiting.
   const a = agentsById()[id];
   if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0) && !text.startsWith("/")) {
+    void reopenLatest(id);
     return run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }));
   }
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
   const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
   try {
+    // Sent from a window around an old message: back to the end, where the reply will come.
+    void reopenLatest(id);
     return await run("Couldn't send", () => core.call("agents.send", { id, text, images }));
   } finally {
     clearTimeout(slow);
@@ -1090,6 +1145,7 @@ export function startStore() {
     batch(() => {
       chats.update((c) => ({ ...c, [d.id]: d.items }));
       chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
+      chatLaterSig.update((m) => ({ ...m, [d.id]: 0 }));
     }),
   );
   // A rewound message comes back to the composer, as Claude Code puts it back in its own input.

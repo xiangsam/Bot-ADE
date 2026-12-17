@@ -323,6 +323,8 @@ export class AgentManager extends EventEmitter {
   private sessions = new Map<string, Session>();
   /** Open chats, and where the app's window of each begins (a place in its session's `order`). */
   private openChats = new Map<string, number>();
+  /** Where a window opened around an old message ends (absent: it runs to the end, live). */
+  private chatEnd = new Map<string, number>();
   /** Worktrees whose branch is being renamed from their agent's title. */
   private naming = new Set<string>();
   private streams = new Map<string, TermStream>();
@@ -469,10 +471,29 @@ export class AgentManager extends EventEmitter {
       return p;
     });
     s.tail.onError = (m) => this.emit("log", m);
-    s.tail.start(400);
-    // An ended session (adopted at start-up, an archive restored): read once, not followed.
-    if (s.term.state !== "live") s.tail.rest();
+    // An ended session (adopted at start-up, an archive restored): read once, not followed, and
+    // later, one at a time, so a start-up with many long transcripts isn't held up reading them
+    // (opening its chat reads it at once).
+    if (s.term.state !== "live") this.readLater(s);
+    else s.tail.start(400);
     if (s.provider === "claude") s.subagents = new ClaudeSubagents(() => s.tail?.file ?? "");
+  }
+
+  private toRead: Session[] = [];
+  private readTimer?: NodeJS.Timeout;
+  private readLater(s: Session) {
+    this.toRead.push(s);
+    this.readTimer ??= setTimeout(() => this.readNext(), 0);
+  }
+  private readNext() {
+    this.readTimer = undefined;
+    const s = this.toRead.shift();
+    if (!s) return;
+    if (this.sessions.get(s.id) === s && s.tail && !s.tail.everRead) {
+      s.tail.poll();
+      this.markDirty(s.id);
+    }
+    if (this.toRead.length) this.readTimer = setTimeout(() => this.readNext(), 0);
   }
 
   private setSessionId(s: Session, sid: string) {
@@ -1741,6 +1762,33 @@ export class AgentManager extends EventEmitter {
     return { items: s.list(from, to), more: from };
   }
 
+  /** A window around one message far back (a jump past what the app may hold): the app's chat is
+   * replaced by it, and later items come a page at a time (`chatLater`) until it reaches the end. */
+  chatAround(id: string, item: string): { items: ChatItem[]; more: number; later: number } {
+    const s = this.need(id);
+    const at = s.pos.get(item);
+    if (at === undefined) throw new Error("That message is no longer in the conversation.");
+    const from = Math.max(0, at - 20);
+    const to = Math.min(s.order.length, from + CHAT_WINDOW);
+    this.openChats.set(id, from);
+    if (to < s.order.length) this.chatEnd.set(id, to);
+    else this.chatEnd.delete(id);
+    return { items: s.list(from, to), more: from, later: s.order.length - to };
+  }
+
+  /** The page after the newest item the app holds, in a window opened around an old message. */
+  chatLater(id: string, after: string, limit = CHAT_WINDOW): { items: ChatItem[]; later: number } {
+    const s = this.need(id);
+    const at = s.pos.get(after);
+    if (at === undefined) return { items: [], later: 0 };
+    const from = at + 1;
+    const to = Math.min(s.order.length, from + Math.max(1, Math.min(limit, CHAT_WINDOW)));
+    // Reached the end: the window is the live one again, new items come as they are written.
+    if (to < s.order.length) this.chatEnd.set(id, to);
+    else this.chatEnd.delete(id);
+    return { items: s.list(from, to), later: s.order.length - to };
+  }
+
   /** The whole conversation, for a copy of it: the window stays as it is. */
   chatAll(id: string): ChatItem[] {
     return this.need(id).list();
@@ -1758,6 +1806,7 @@ export class AgentManager extends EventEmitter {
   private chatWindow(s: Session): { items: ChatItem[]; more: number } {
     const from = Math.max(0, s.order.length - CHAT_WINDOW);
     this.openChats.set(s.id, from);
+    this.chatEnd.delete(s.id);
     return { items: s.list(from), more: from };
   }
 
@@ -1769,12 +1818,18 @@ export class AgentManager extends EventEmitter {
   /** Changed items the app holds, or new ones; an old row outside its window waits for its page. */
   private emitItems(s: Session, changed: ChatItem[]) {
     const from = this.openChats.get(s.id) ?? 0;
-    const shown = from ? changed.filter((it) => (s.pos.get(it.id) ?? Infinity) >= from) : changed;
+    // A window opened around an old message ends where it ends: what comes after waits its page.
+    const end = this.chatEnd.get(s.id) ?? Infinity;
+    const shown = from || end < Infinity ? changed.filter((it) => {
+      const p = s.pos.get(it.id) ?? Infinity;
+      return p >= from && (p < end || end === Infinity);
+    }) : changed;
     if (shown.length) this.emit("chat.items", { id: s.id, items: shown });
   }
 
   closeChat(id: string) {
     this.openChats.delete(id);
+    this.chatEnd.delete(id);
   }
 
   /** A tool row's whole output, when its chat row carries only the start. */

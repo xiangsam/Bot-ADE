@@ -83,9 +83,16 @@ export class JsonlTail {
     } catch {}
   }
 
+  /** Whether it has read at all yet (an ended session's is read later, or on opening). */
+  get everRead(): boolean {
+    return this.offset > 0 || this.polled;
+  }
+  private polled = false;
+
   /** Read whatever was appended since last time. A failure (a file gone mid-read, a projector's
    * throw) is left for the next poll: it never stops the timer or the caller's connect. */
   poll() {
+    this.polled = true;
     try {
       this.read();
     } catch (e) {
