@@ -3,7 +3,7 @@
 //   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
 import { projectFiles, projectPath } from "./projectfiles.ts";
 import { searchArchived } from "./sessions.ts";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -146,8 +146,22 @@ const handlers: Record<string, Handler> = {
     // Only a regular file inside the agent's folder: the path comes from a link in a reply.
     const path = projectPath(mgr.cwdOf(String(p.id)), String(p.path ?? ""));
     if (!path) throw new Error("That isn't a file in this project.");
-    return openAt(path, Number(p.line) || 0);
+    return openAt(path, Number(p.line) || 0, typeof mgr.state.state.prefs.editor === "string" ? mgr.state.state.prefs.editor : undefined);
   },
+  // Settings → Advanced: where ADE keeps its things, and what they take.
+  "app.info": () => {
+    const images = join(adeHome(), "images");
+    let imageBytes = 0;
+    let imageCount = 0;
+    try {
+      for (const n of readdirSync(images)) {
+        imageBytes += statSync(join(images, n)).size;
+        imageCount++;
+      }
+    } catch {}
+    return { home: adeHome(), imageBytes, imageCount, agents: mgr.list().length, archived: mgr.state.state.archived.length };
+  },
+  "images.clear": () => pruneImages(0),
   "fs.apps": () => {
     const roots = ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities"];
     const has = (n: string) => roots.some((r) => existsSync(join(r, `${n}.app`)));
@@ -274,7 +288,7 @@ mgr.start().catch((e) => {
 
 /** Open a file in the first installed editor (the one "Open In" lists first), at a line when given;
  * without one, the default text editor (never the file's own app, which could run it). */
-function openAt(path: string, line: number): Promise<null> {
+function openAt(path: string, line: number, preferred?: string): Promise<null> {
   const app = (n: string) => [join("/Applications", `${n}.app`), join(homedir(), "Applications", `${n}.app`)].find((p) => existsSync(p));
   const at = line > 0 ? `${path}:${line}` : path;
   const editors: Array<[string, (a: string) => [string, string[]]]> = [
@@ -286,7 +300,9 @@ function openAt(path: string, line: number): Promise<null> {
     ["Sublime Text", (a) => [join(a, "Contents/SharedSupport/bin/subl"), [at]]],
   ];
   return new Promise((res) => {
-    for (const [name, cmd] of editors) {
+    // The editor chosen in Settings first, then the others in "Open In"'s order.
+    const order = preferred ? [...editors.filter(([n]) => n === preferred), ...editors.filter(([n]) => n !== preferred)] : editors;
+    for (const [name, cmd] of order) {
       const a = app(name);
       if (!a) continue;
       const [bin, args] = cmd(a);

@@ -1,0 +1,466 @@
+// Settings (⌘,): a window of its own, as System Settings is: a source list of five panes on the
+// left, grouped inset forms on the right. Each change is kept at once (no Apply button).
+import { effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Button as BaseButton, Input } from "nsh/base";
+import { Menu } from "nsh/desktop";
+import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
+import { formatBytes } from "../lib/format";
+import { core } from "../lib/core";
+import {
+  coreInfo,
+  installedApps,
+  logsPath,
+  notifyOn,
+  providerModes,
+  revealInFinder,
+  setSetting,
+  setSettingsPane,
+  settings,
+  settingsWindow,
+  toast,
+  type ChatTextSize,
+  type SettingsPane,
+} from "../store";
+import { Button } from "../ui/Button";
+import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
+import { PullDown } from "../ui/PullDown";
+import { Segmented } from "../ui/Segmented";
+import { Toggle } from "../ui/Toggle";
+import { tint } from "../ui/theme";
+
+const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
+  { id: "general", label: "General", icon: "gear" },
+  { id: "agents", label: "Agents", icon: "sparkle" },
+  { id: "notifications", label: "Notifications", icon: "bell" },
+  { id: "appearance", label: "Appearance", icon: "contrast" },
+  { id: "advanced", label: "Advanced", icon: "tool" },
+];
+const AGENT_CLIS: ProviderId[] = ["claude", "codex", "pi"];
+
+export function SettingsView() {
+  const pane = () => settingsWindow().pane;
+  return (
+    <View class="flex-1 flex-row bg-background">
+      {/* The source list. */}
+      <View
+        class="w-[180px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[46px]"
+        role="tablist"
+        accessibilityLabel="Settings"
+      >
+        <Each of={PANES} key={(p) => p.id}>
+          {(p) => (
+            <BaseButton
+              role="tab"
+              accessibilityLabel={p().label}
+              accessibilityState={{ selected: pane() === p().id }}
+              onPress={() => setSettingsPane(p().id)}
+              class={`h-[28px] flex-row items-center gap-2 rounded-[6px] px-2 focus-visible:outline-2 focus-visible:outline-ring ${pane() === p().id ? "bg-selection" : "hover:bg-hover"}`}
+            >
+              <Icon
+                name={p().icon}
+                size={14}
+                tint={tint(
+                  pane() === p().id ? "foreground" : "muted-foreground",
+                )}
+              />
+              <Text class="text-[13px] text-foreground">{p().label}</Text>
+            </BaseButton>
+          )}
+        </Each>
+      </View>
+      <Scroll class="flex-1" contentClass="gap-5 px-7 pt-[46px] pb-7">
+        <Text class="text-[20px] font-semibold text-foreground">
+          {PANES.find((p) => p.id === pane())?.label ?? ""}
+        </Text>
+        <If when={pane() === "general"}>
+          <General />
+        </If>
+        <If when={pane() === "agents"}>
+          <Agents />
+        </If>
+        <If when={pane() === "notifications"}>
+          <Notifications />
+        </If>
+        <If when={pane() === "appearance"}>
+          <Appearance />
+        </If>
+        <If when={pane() === "advanced"}>
+          <Advanced />
+        </If>
+      </Scroll>
+    </View>
+  );
+}
+
+/** A grouped inset form: rows on a card, hairlines between them, an optional footnote below. */
+function Group(props: {
+  title?: string;
+  footnote?: string;
+  children: JSX.Element;
+}) {
+  return (
+    <View class="gap-1.5">
+      <If when={props.title}>
+        <Text class="px-1 text-[12px] font-semibold text-muted-foreground">
+          {props.title}
+        </Text>
+      </If>
+      <View class="overflow-hidden rounded-[10px] border border-line bg-card">
+        {props.children}
+      </View>
+      <If when={props.footnote}>
+        <Text class="px-1 text-[11px] leading-[15px] text-muted-foreground">
+          {props.footnote}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+/** One row: the label on the left, its control on the right. */
+function Row(props: {
+  label: string;
+  detail?: string;
+  last?: boolean;
+  children: JSX.Element;
+}) {
+  return (
+    <View
+      class={`min-h-[40px] flex-row items-center gap-3 px-3.5 py-1.5 ${props.last ? "" : "border-b border-line"}`}
+    >
+      <View class="flex-1 gap-0.5">
+        <Text class="text-[13px] text-foreground">{props.label}</Text>
+        <If when={props.detail}>
+          <Text
+            class="text-[11px] text-muted-foreground"
+            style={{ numberOfLines: 2 }}
+          >
+            {props.detail}
+          </Text>
+        </If>
+      </View>
+      {props.children}
+    </View>
+  );
+}
+
+/** A pop-up button's menu of choices, the current one checked. */
+function popUp<T extends string>(
+  e: any,
+  options: { value: T; label: string }[],
+  value: T,
+  onChange: (v: T) => void,
+) {
+  Menu.popup(
+    options.map((o) => ({
+      label: o.label,
+      checked: o.value === value,
+      onSelect: () => onChange(o.value),
+    })),
+    e?.pagePosition,
+  );
+}
+
+function General() {
+  const editors = () => installedApps().editors;
+  const editor = () => settings().editor ?? "";
+  const provider = () => settings().defaultProvider ?? "claude";
+  return (
+    <>
+      <Group footnote="New Agent starts with this one, then remembers the last one you used.">
+        <Row label="Default agent" last>
+          <PullDown
+            label={PROVIDER_LABEL[provider()]}
+            glyph={provider()}
+            a11y="Default agent"
+            onPress={(e) =>
+              popUp(
+                e,
+                (["claude", "codex", "pi", "shell"] as ProviderId[]).map(
+                  (p) => ({ value: p, label: PROVIDER_LABEL[p] }),
+                ),
+                provider(),
+                (v) => setSetting("defaultProvider", v),
+              )
+            }
+          />
+        </Row>
+      </Group>
+      <Group footnote="File links in replies and ⌘K's files open here, at the line when there is one.">
+        <Row label="Open files in" last>
+          <PullDown
+            label={
+              editor() ||
+              (editors()[0] ? `Automatic (${editors()[0]})` : "Automatic")
+            }
+            a11y="Open files in"
+            onPress={(e) =>
+              popUp(
+                e,
+                [
+                  { value: "", label: "Automatic" },
+                  ...editors().map((n) => ({ value: n, label: n })),
+                ],
+                editor(),
+                (v) => setSetting("editor", v || undefined),
+              )
+            }
+          />
+        </Row>
+      </Group>
+    </>
+  );
+}
+
+function Agents() {
+  return (
+    <>
+      <Text class="px-1 text-[12px] text-muted-foreground">
+        What New Agent starts each CLI with. A model is named as the CLI names
+        it; left empty, the CLI uses its own default.
+      </Text>
+      <Each of={AGENT_CLIS} key={(p) => p}>
+        {(p) => {
+          const launch = () => settings().launch?.[p()] ?? {};
+          const set = (patch: { model?: string; mode?: string }) =>
+            setSetting("launch", {
+              ...settings().launch,
+              [p()]: { ...launch(), ...patch },
+            });
+          const modes = () => providerModes()[p()];
+          const modeLabel = () =>
+            modes()?.options.find((o) => o.id === launch().mode)?.label ??
+            "CLI default";
+          return (
+            <View class="gap-1.5">
+              <View class="flex-row items-center gap-1.5 px-1">
+                <ProviderGlyph provider={p()} size={13} active />
+                <Text class="text-[12px] font-semibold text-muted-foreground">
+                  {PROVIDER_LABEL[p()]}
+                </Text>
+              </View>
+              <View class="overflow-hidden rounded-[10px] border border-line bg-card">
+                <Row label="Model">
+                  <Input
+                    value={launch().model ?? ""}
+                    onChange={({ value }) =>
+                      set({ model: value.trim() || undefined })
+                    }
+                    placeholder="CLI default"
+                    accessibilityLabel={`${PROVIDER_LABEL[p()]} default model`}
+                    class="h-[24px] w-[180px] rounded-[6px] border border-input bg-background px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
+                  />
+                </Row>
+                <Row label={modes()?.label ?? "Mode"} last>
+                  <PullDown
+                    label={modeLabel()}
+                    a11y={`${PROVIDER_LABEL[p()]} default ${modes()?.label ?? "mode"}`}
+                    onPress={(e) =>
+                      popUp(
+                        e,
+                        [
+                          { value: "", label: "CLI default" },
+                          ...(modes()?.options ?? []).map((o) => ({
+                            value: o.id,
+                            label: o.label,
+                          })),
+                        ],
+                        launch().mode ?? "",
+                        (v) => set({ mode: v || undefined }),
+                      )
+                    }
+                  />
+                </Row>
+              </View>
+            </View>
+          );
+        }}
+      </Each>
+    </>
+  );
+}
+
+function Notifications() {
+  const n = () => settings().notify ?? {};
+  const toggle =
+    (k: "needs" | "done" | "error" | "badge") => (e: { checked: boolean }) =>
+      setSetting("notify", { ...n(), [k]: e.checked });
+  return (
+    <>
+      <Group
+        title="Notify me when an agent"
+        footnote="Not while you are looking at that agent. macOS asks once whether ADE may notify you."
+      >
+        <Row
+          label="Needs you"
+          detail="A question, a permission or a plan to approve."
+        >
+          <Toggle
+            checked={notifyOn("needs")}
+            onChange={toggle("needs")}
+            accessibilityLabel="Notify when an agent needs you"
+          />
+        </Row>
+        <Row label="Finishes">
+          <Toggle
+            checked={notifyOn("done")}
+            onChange={toggle("done")}
+            accessibilityLabel="Notify when an agent finishes"
+          />
+        </Row>
+        <Row label="Stops with an error" last>
+          <Toggle
+            checked={notifyOn("error")}
+            onChange={toggle("error")}
+            accessibilityLabel="Notify when an agent stops with an error"
+          />
+        </Row>
+      </Group>
+      <Group footnote="The number of agents that need you or have something to review.">
+        <Row label="Badge on the Dock icon" last>
+          <Toggle
+            checked={notifyOn("badge")}
+            onChange={toggle("badge")}
+            accessibilityLabel="Badge on the Dock icon"
+          />
+        </Row>
+      </Group>
+    </>
+  );
+}
+
+function Appearance() {
+  const size = () => settings().chatText ?? "default";
+  const font = () => settings().terminalFont ?? 12;
+  return (
+    <Group>
+      <Row label="Chat text">
+        <Segmented<ChatTextSize>
+          label="Chat text size"
+          value={size()}
+          onChange={(v) =>
+            setSetting("chatText", v === "default" ? undefined : v)
+          }
+          options={[
+            { value: "small", label: "Small" },
+            { value: "default", label: "Default" },
+            { value: "large", label: "Large" },
+          ]}
+        />
+      </Row>
+      <Row label="Terminal font size" last>
+        <PullDown
+          label={`${font()} pt`}
+          a11y="Terminal font size"
+          onPress={(e) =>
+            popUp(
+              e,
+              [11, 12, 13, 14, 15, 16].map((s) => ({
+                value: String(s),
+                label: `${s} pt`,
+              })),
+              String(font()),
+              (v) =>
+                setSetting(
+                  "terminalFont",
+                  Number(v) === 12 ? undefined : Number(v),
+                ),
+            )
+          }
+        />
+      </Row>
+    </Group>
+  );
+}
+
+function Advanced() {
+  const info = signal<{
+    home: string;
+    imageBytes: number;
+    imageCount: number;
+    agents: number;
+    archived: number;
+  } | null>(null);
+  const load = () =>
+    core
+      .call<{
+        home: string;
+        imageBytes: number;
+        imageCount: number;
+        agents: number;
+        archived: number;
+      }>("app.info")
+      .then(
+        (i) => info.set(i),
+        () => {},
+      );
+  effect(() => {
+    if (settingsWindow().open) void load();
+  });
+  const c = () => coreInfo();
+  return (
+    <>
+      <Group title="ADE">
+        <Row label="Data folder" detail={info()?.home ?? "…"}>
+          <Button
+            label="Show in Finder"
+            size="small"
+            disabled={!info()}
+            onPress={() => info() && revealInFinder(info()!.home)}
+          />
+        </Row>
+        <Row label="Logs" detail={logsPath() ?? "…"} last>
+          <Button
+            label="Show in Finder"
+            size="small"
+            disabled={!logsPath()}
+            onPress={() => logsPath() && revealInFinder(logsPath()!)}
+          />
+        </Row>
+      </Group>
+      <Group
+        title="herdr-core"
+        footnote="Every agent is a real CLI in a herdr-core terminal; ADE is a view of it."
+      >
+        <Row label="Status" last>
+          <View class="flex-row items-center gap-1.5">
+            <View
+              class={`h-[7px] w-[7px] rounded-full ${c().connected ? "bg-success" : "bg-destructive"}`}
+            />
+            <Text class="text-[12px] text-muted-foreground">
+              {c().connected
+                ? `Connected${c().hc ? ` · ${c().hc}` : ""}`
+                : (c().error ?? "Not connected")}
+            </Text>
+          </View>
+        </Row>
+      </Group>
+      <Group footnote="Images from transcripts, written as they are shown. They are made again when needed.">
+        <Row
+          label="Image cache"
+          detail={
+            info()
+              ? `${info()!.imageCount} image${info()!.imageCount === 1 ? "" : "s"} · ${formatBytes(info()!.imageBytes)}`
+              : "…"
+          }
+          last
+        >
+          <Button
+            label="Clear"
+            size="small"
+            disabled={!info()?.imageCount}
+            onPress={() =>
+              core.call("images.clear").then(
+                () => {
+                  toast("Image cache cleared");
+                  void load();
+                },
+                () => toast("Couldn't clear the image cache", "error"),
+              )
+            }
+          />
+        </Row>
+      </Group>
+    </>
+  );
+}

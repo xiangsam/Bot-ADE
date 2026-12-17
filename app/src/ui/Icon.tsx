@@ -28,6 +28,8 @@ export type IconName =
   | "gear"
   | "warning"
   | "lock"
+  | "bell"
+  | "contrast"
   | "copy"
   | "bolt"
   | "tool"
@@ -331,6 +333,30 @@ const glyphs: Record<IconName, Draw> = {
     c.closePath();
     c.stroke();
     line(c, [11.5, 3.5, 11.5, 7, 15, 7]);
+  },
+  bell: (c) => {
+    c.beginPath();
+    c.moveTo(4.6, 13.8);
+    c.lineTo(5.6, 12.2);
+    c.lineTo(5.6, 8.6);
+    c.bezierCurveTo(5.6, 5.9, 7.6, 4, 10, 4);
+    c.bezierCurveTo(12.4, 4, 14.4, 5.9, 14.4, 8.6);
+    c.lineTo(14.4, 12.2);
+    c.lineTo(15.4, 13.8);
+    c.closePath();
+    c.stroke();
+    c.beginPath();
+    c.arc(10, 15.4, 1.6, 0, Math.PI);
+    c.stroke();
+  },
+  contrast: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 6.4, 0, Math.PI * 2);
+    c.stroke();
+    c.beginPath();
+    c.arc(10, 10, 6.4, -Math.PI / 2, Math.PI / 2);
+    c.closePath();
+    c.fill();
   },
   globe: (c) => {
     c.beginPath();

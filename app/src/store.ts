@@ -644,6 +644,44 @@ export const providerModes = signal<Partial<Record<ProviderId, ModeSet>>>({});
 export const logsPath = () => coreState().logs;
 /** Installed editors and terminals, for the Open In menus (filled when the core starts). */
 export const installedApps = signal<{ editors: string[]; terminals: string[] }>({ editors: [], terminals: [] });
+
+// ---- Settings (⌘,): kept in the core's prefs ---------------------------------------------------
+export type ChatTextSize = "small" | "default" | "large";
+export interface Settings {
+  /** The CLI New Agent starts with (it then remembers the last one used). */
+  defaultProvider?: ProviderId;
+  /** The editor files open in ("" or unset: the first installed). */
+  editor?: string;
+  /** Each CLI's default model and mode for New Agent. */
+  launch?: Partial<Record<ProviderId, { model?: string; mode?: string }>>;
+  /** Which notifications to show; unset is on. */
+  notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean };
+  chatText?: ChatTextSize;
+  terminalFont?: number;
+}
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont"] as const;
+const settingsSig = signal<Settings>({});
+export const settings = () => settingsSig();
+export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
+  settingsSig.update((s) => ({ ...s, [key]: value }));
+  core.call("prefs.set", { [key]: value ?? null }).catch(() => {});
+}
+/** Is this notification on (unset counts as on)? */
+export const notifyOn = (k: keyof NonNullable<Settings["notify"]>) => settings().notify?.[k] !== false;
+/** The chat's reading text: size and line height for the chosen size. */
+export function chatTextClass() {
+  const t = settings().chatText;
+  return t === "small" ? "text-[14px] leading-[21px]" : t === "large" ? "text-[17px] leading-[26px]" : "text-[15px] leading-[23px]";
+}
+export const terminalFontSize = () => settings().terminalFont ?? 12;
+
+const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
+export type SettingsPane = "general" | "agents" | "notifications" | "appearance" | "advanced";
+export const settingsWindow = () => settingsOpen();
+export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
+export const closeSettings = () => settingsOpen.update((s) => ({ ...s, open: false }));
+export const setSettingsPane = (pane: SettingsPane) => settingsOpen.update((s) => ({ ...s, pane }));
+export const coreInfo = () => coreState();
 export const openIn = (path: string, app: string) => run(`Couldn't open ${app}`, () => core.call("fs.openIn", { path, app }));
 /** Open a file in its default app (an image in Preview). */
 export const openFile = (path: string) => run("Couldn't open the file", () => core.call("fs.openIn", { path }));
@@ -682,6 +720,7 @@ async function refreshAll() {
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
+      settingsSig.set(Object.fromEntries(SETTING_KEYS.filter((k) => p?.[k] != null).map((k) => [k, p[k]])) as Settings);
     }, () => {});
     refreshWorktrees();
     const sel = selectedId();

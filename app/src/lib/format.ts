@@ -80,3 +80,11 @@ export function elapsed(ms: number): string {
   if (m < 60) return `${m}:${String(s % 60).padStart(2, "0")}`;
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/** A size as Finder shows it: "Zero KB", "840 KB", "12.4 MB" (decimal units). */
+export function formatBytes(n: number): string {
+  if (n <= 0) return "Zero KB";
+  if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
+  if (n < 1e9) return `${(n / 1e6).toFixed(1)} MB`;
+  return `${(n / 1e9).toFixed(2)} GB`;
+}

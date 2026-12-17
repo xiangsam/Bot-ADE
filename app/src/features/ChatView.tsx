@@ -8,7 +8,7 @@ import { Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -157,7 +157,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
       <If when={props.item().text || unseen()}>
         <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={messageTime(props.item().ts)} onContextMenu={menu}>
           <If when={props.item().text}>
-            <Text class="select-text text-[15px] leading-[22px] text-bubble-foreground">
+            <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
               <InlineCode text={props.item().text} find={props.find} />
             </Text>
           </If>
@@ -283,7 +283,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
       </If>
       <If when={text()}>
         <View class="max-w-[70%] rounded-[12px] bg-bubble px-4 py-2.5 opacity-45">
-          <Text class="select-text text-[15px] leading-[22px] text-bubble-foreground">
+          <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
             <InlineCode text={text()} />
           </Text>
         </View>
@@ -323,11 +323,11 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
             searchMatch: "bg-[#ffd60a]/35",
             currentSearchMatch: "bg-[#ffd60a] text-black",
             root: "gap-2.5",
-            paragraph: "text-[15px] leading-[23px] text-foreground",
+            paragraph: `${chatTextClass()} text-foreground`,
             heading1: "text-[17px] font-semibold text-foreground mt-1",
             heading2: "text-[16px] font-semibold text-foreground mt-1",
             heading3: "text-[14px] font-semibold text-foreground",
-            listItem: "text-[15px] leading-[23px] text-foreground",
+            listItem: `${chatTextClass()} text-foreground`,
             listMarker: "text-muted-foreground",
             // No colour of its own: code in a file link takes the link's.
             code: "font-mono text-[12px] bg-code rounded-[4px] px-1",

@@ -1,5 +1,5 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
-import { createAnimatedValue, effect, mount, signal, View } from "nsh";
+import { createAnimatedValue, effect, mount, signal, untracked, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
 import { currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
@@ -7,7 +7,8 @@ import { confirmArchive, openInMenu, rename } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
-import { NewAgentDialog } from "./src/features/NewAgent";
+import { lastProvider, NewAgentDialog } from "./src/features/NewAgent";
+import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
@@ -38,6 +39,10 @@ import {
   stopAgent,
   toggleSidebar,
   viewModeOf,
+  closeSettings,
+  openSettings,
+  settings,
+  settingsWindow,
 } from "./src/store";
 
 startStore();
@@ -49,6 +54,21 @@ function applicationMenu() {
     const mode = a ? viewModeOf(a.id) : "chat";
     const noChat = !a || a.provider === "shell";
     Menu.setApplicationMenu([
+      // The first menu is macOS's app menu, titled with the app's name.
+      {
+        label: "ADE",
+        submenu: [
+          { role: "about" },
+          { type: "separator" },
+          { label: "Settings…", shortcut: "mod+,", onSelect: () => openSettings() },
+          { type: "separator" },
+          { role: "hide" },
+          { role: "hideOthers" },
+          { role: "showAll" },
+          { type: "separator" },
+          { role: "quit" },
+        ],
+      },
       {
         label: "File",
         submenu: [
@@ -212,9 +232,31 @@ function App() {
       <CommandPalette />
       <ArchiveDialog />
       <ShortcutsDialog />
+      <Window
+        id="settings"
+        open={settingsWindow().open}
+        onOpenChange={(e) => !e.open && closeSettings()}
+        title="Settings"
+        defaultSize={{ width: 700, height: 520 }}
+        defaultPosition="center"
+        resizable={false}
+        minimizable={false}
+        maximizable={false}
+        closeOnEscape
+        titleBar={{ style: "hidden", height: 40 }}
+        restoreBounds
+      >
+        {() => <SettingsView />}
+      </Window>
     </View>
   );
 }
+
+// The default agent in Settings: New Agent starts with it (then remembers the last one used).
+effect(() => {
+  const d = settings().defaultProvider;
+  if (d) untracked(() => lastProvider.set(d));
+});
 
 mount(() => (
   <Window id="main" defaultSize={{ width: 1280, height: 820 }} minSize={{ width: 820, height: 520 }}>

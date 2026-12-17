@@ -201,3 +201,19 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   is the prompt card. Restoring the conversation puts the message back in the composer (ADE clears
   it from Claude's input), and the chat drops what came after it: the projector sees a prompt whose
   parent is an earlier line. Cancel leaves Claude's list too.
+
+## Settings (v0.16)
+
+- ⌘, (ADE › Settings…, or "Settings" in ⌘K) opens a window of its own, 700 × 520, as System
+  Settings does: a grey source list of five panes on the left, grouped inset forms on the right. A
+  change is kept at once (prefs.set); there is no Apply button.
+- General: the default agent (New Agent starts with it, then remembers the last one used) and the
+  editor that file links and ⌘K's files open in (Automatic, or one of the installed editors).
+- Agents: per CLI, the model and the mode (Claude's permissions, Codex's access, Pi's thinking) New
+  Agent starts with. Empty means the CLI's own default.
+- Notifications: needs you / finishes / stops with an error, and the Dock badge. Switches are
+  ui/Toggle, AppKit's small switch (nsh's base Switch has no look of its own).
+- Appearance: chat text Small / Default / Large (14/21, 15/23, 17/26) and the terminal's font size.
+- Advanced: the data folder and logs (Show in Finder), herdr-core's status, the image cache (Clear).
+- The app menu is ADE's own first menu (About, Settings…, Hide, Quit). A menu shortcut is written
+  `mod+,`; nsh refuses `mod+comma`, and one bad shortcut takes the whole menu bar down with it.

@@ -13,6 +13,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     rows: [
       ["New agent", "⌘N"],
       ["Command palette", "⌘K"],
+      ["Settings", "⌘,"],
       ["Archived sessions", "⇧⌘A"],
       ["Show or hide the sidebar", "⌃⌘S"],
       ["Keyboard shortcuts", "⌘/"],

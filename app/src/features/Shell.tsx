@@ -31,6 +31,8 @@ import {
   setNewAgentOpen,
   setPaletteOpen,
   setViewMode,
+  openSettings,
+  type SettingsPane,
   toastList,
   viewModeOf,
   type ToastAction,
@@ -178,6 +180,7 @@ export function CommandPalette() {
       { id: "new", label: "New Agent…", group: "Actions", shortcut: "mod+n" },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: "mod+shift+a" },
       { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
+      ...SETTINGS_PANES.map((p) => ({ id: `settings:${p.id}`, label: `${p.label} Settings`, group: "Settings", keywords: ["settings", "preferences", ...p.keywords] })),
     ];
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: "mod+j" });
@@ -204,6 +207,7 @@ export function CommandPalette() {
     if (id === "new") setNewAgentOpen(true);
     else if (id === "archived") setArchiveOpen(true, "archived");
     else if (id === "sessions") setArchiveOpen(true, "cli");
+    else if (id.startsWith("settings:")) openSettings(id.slice(9) as SettingsPane);
     else if (id === "fork" && a) forkAgent(a.id);
     else if (id === "toggle" && a) setViewMode(a.id, viewModeOf(a.id) === "chat" ? "terminal" : "chat");
     else if (id === "interrupt" && a) interrupt(a.id);
@@ -259,6 +263,15 @@ export function CommandPalette() {
   );
 }
 
+/** Settings' panes in ⌘K, with words people look for them by. */
+const SETTINGS_PANES: { id: SettingsPane; label: string; keywords: string[] }[] = [
+  { id: "general", label: "General", keywords: ["editor", "default agent", "open in"] },
+  { id: "agents", label: "Agents", keywords: ["model", "mode", "claude", "codex", "pi"] },
+  { id: "notifications", label: "Notifications", keywords: ["notify", "badge", "dock"] },
+  { id: "appearance", label: "Appearance", keywords: ["text size", "font", "terminal"] },
+  { id: "advanced", label: "Advanced", keywords: ["data", "logs", "cache", "herdr"] },
+];
+
 const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
@@ -266,7 +279,7 @@ function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
   const agentId = props.entry.id.startsWith("go:") ? props.entry.id.slice(3) : props.hit?.id;
   const a = () => (agentId ? agentById(agentId) : undefined);
   const file = props.entry.id.startsWith("file:") ? props.entry.id.slice(5) : undefined;
-  const icon = () => (file ? "doc" : ACTION_ICONS[props.entry.id] ?? "command");
+  const icon = () => (file ? "doc" : props.entry.id.startsWith("settings:") ? "gear" : ACTION_ICONS[props.entry.id] ?? "command");
   // An agent's row says what it is doing when that matters.
   const state = () => {
     const st = a()?.state;

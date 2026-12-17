@@ -2,7 +2,7 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
-import { agentById, coreStatus } from "../store";
+import { agentById, coreStatus, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -98,8 +98,8 @@ export function TerminalPane(props: { agentId: string }) {
             for (const d of queued.splice(0)) r.write(d);
           }}
           class="flex-1"
-          fontSize={12}
-          lineHeight={17}
+          fontSize={terminalFontSize()}
+          lineHeight={Math.round(terminalFontSize() * 1.42)}
           scrollback={5000}
           cursorBlink
           palette={{ foreground: tint("terminal-foreground"), background: tint("terminal") }}

@@ -3,7 +3,7 @@
 import { effect, Notifications } from "nsh";
 import type { WindowRef } from "nsh/desktop";
 import type { Agent, AgentState } from "../lib/core";
-import { agents, sectionOf, select, selectedAgentId } from "../store";
+import { agents, notifyOn, sectionOf, select, selectedAgentId } from "../store";
 
 export interface AttentionNote {
   id: string;
@@ -11,6 +11,8 @@ export interface AttentionNote {
   body: string;
   /** Needs an answer: also bounces the Dock icon when notifications can't show. */
   urgent: boolean;
+  /** Which of Settings' notifications it is. */
+  kind: "needs" | "done" | "error";
 }
 
 const clipLine = (s: string | undefined, n = 140) => {
@@ -34,11 +36,11 @@ export function attentionNotes(
     const id = `agent:${a.id}`;
     if (a.state === "blocked") {
       const q = a.prompt?.question.split("\n")[0] || a.statusMsg;
-      out.push({ id, title: `${a.title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true });
+      out.push({ id, title: `${a.title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
     } else if (a.state === "error") {
-      out.push({ id, title: `${a.title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true });
+      out.push({ id, title: `${a.title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
     } else if (a.state === "done" && (was === "working" || was === "blocked")) {
-      out.push({ id, title: `${a.title} is done`, body: clipLine(a.lastText) || a.project, urgent: false });
+      out.push({ id, title: `${a.title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
     }
   }
   return out;
@@ -67,6 +69,8 @@ export function startAttention(win: WindowRef) {
     if (!notes.length) return;
     allowed().then((p) => {
       for (const n of notes) {
+        // Settings ▸ Notifications: each kind can be turned off.
+        if (!notifyOn(n.kind)) continue;
         if (p === "granted") Notifications.show({ id: n.id, title: n.title, body: n.body }).catch(() => {});
         else if (n.urgent) win.requestAttention();
       }
@@ -75,7 +79,7 @@ export function startAttention(win: WindowRef) {
 
   let lastBadge = -1;
   effect(() => {
-    const n = badgeCount(agents());
+    const n = notifyOn("badge") ? badgeCount(agents()) : 0;
     if (n === lastBadge) return;
     lastBadge = n;
     Notifications.setBadge(n).catch(() => {});

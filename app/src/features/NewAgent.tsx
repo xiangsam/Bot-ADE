@@ -4,7 +4,7 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setArchiveOpen, setNewAgentOpen, worktreeList } from "../store";
+import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -110,8 +110,9 @@ export function NewAgentDialog() {
   const folderError = () => (tried() && !folder() ? "Choose a project folder." : null);
 
   // Model and mode, remembered per CLI while the app runs.
-  const model = () => launchMemo()[provider()]?.model ?? "";
-  const mode = () => launchMemo()[provider()]?.mode ?? "";
+  // Unchanged here: Settings ▸ Agents' defaults.
+  const model = () => launchMemo()[provider()]?.model ?? settings().launch?.[provider()]?.model ?? "";
+  const mode = () => launchMemo()[provider()]?.mode ?? settings().launch?.[provider()]?.mode ?? "";
   const setLaunch = (patch: { model?: string; mode?: string }) =>
     launchMemo.set({ ...launchMemo(), [provider()]: { ...launchMemo()[provider()], ...patch } });
   const modes = () => providerModes()[provider()];
