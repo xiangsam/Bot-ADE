@@ -83,11 +83,13 @@ function dropChats(ids: string[]) {
 }
 const loadingEarlier = new Set<string>();
 /** The page of items before those held: false when there is none (or one is on its way). */
-export async function loadEarlier(id: string): Promise<boolean> {
-  if (!earlierCount(id) || loadingEarlier.has(id)) return false;
+export async function loadEarlier(id: string, item?: string): Promise<boolean> {
+  if (!earlierCount(id) || loadingEarlier.has(id) || chatFull(id)) return false;
   loadingEarlier.add(id);
   try {
-    const r = await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id });
+    const before = chatOf(id)[0]?.id;
+    const r = await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before });
+    const was = earlierCount(id);
     batch(() => {
       chats.update((c) => {
         const held = c[id] ?? [];
@@ -96,19 +98,22 @@ export async function loadEarlier(id: string): Promise<boolean> {
       });
       chatMore.update((m) => ({ ...m, [id]: r.more }));
     });
-    return true;
+    // No nearer the start: nothing more to ask for (whatever paged back stops here).
+    return r.items.length > 0 && r.more < was;
   } catch {
     return false;
   } finally {
     loadingEarlier.delete(id);
   }
 }
-/** Pages back until the chat holds `item` (a search hit, a message in Go to Message). */
+/** The most items a chat holds in the app: past it, no more earlier pages (its heap is small). */
+export const CHAT_HELD_MAX = 20_000;
+export const chatFull = (id: string) => chatOf(id).length >= CHAT_HELD_MAX;
+/** Back to `item` (a search hit, a message in Go to Message), in one page. */
 async function loadUntil(id: string, item: string) {
-  while (!chatOf(id).some((it) => it.id === item) && (await loadEarlier(id))) {}
+  if (!chatOf(id).some((it) => it.id === item)) await loadEarlier(id, item);
 }
-/** The whole conversation, earlier pages included (for a copy of it). */
-export const wholeChat = (id: string) => core.call<ChatItem[]>("chat.all", { id }).catch(() => chatOf(id));
+
 /** Tests only (test/ComposerHarness.tsx): the chat the core would send. */
 export const setChatFixture = (id: string, items: ChatItem[]) => chats.update((c) => ({ ...c, [id]: items }));
 export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentsById()[id]?.provider === "shell" ? "terminal" : "chat");
@@ -179,6 +184,8 @@ export function select(id: string | null) {
     const a = agentsById()[id];
     const ws = selectedWorkspace();
     if (a && ws && a.role !== "bot" && repoKey(a) !== ws) setWorkspace(null);
+    // Work done outside ADE (a commit from the user's terminal) shows once its agent is looked at.
+    if (a?.worktree) refreshWorktreesSoon();
     openChat(id);
     core.call("agents.seen", { id }).catch(() => {});
   }
@@ -1090,6 +1097,8 @@ export function startStore() {
     if (moved) refreshWorktreesSoon();
   });
   core.on("worktrees", () => refreshWorktrees());
+  // And at most a minute late otherwise, matching the core's longest reuse of a status.
+  setInterval(() => worktreeList().length && refreshWorktrees(), 60_000);
   // What the core did by itself (a worktree cleaned up).
   core.on("notice", (d: { text: string }) => toast(d.text));
   core.on("routines", () => void refreshRoutines());

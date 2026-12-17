@@ -169,15 +169,15 @@ function keepSaid(path: string, mtimeMs: number, said: Said[]) {
     saidCache.delete(path);
   }
   const chars = said.reduce((n, s) => n + s.text.length, 0);
-  if (chars > SAID_BUDGET) return;
+  // Full: the files already kept stay, rather than each scan pushing out what the next one needs
+  // (a search reads them all in the same order, so least-recently-used would never hit).
+  if (saidChars + chars > SAID_BUDGET) return;
   saidCache.set(path, { mtimeMs, said, chars });
   saidChars += chars;
-  for (const [k, v] of saidCache) {
-    if (saidChars <= SAID_BUDGET) break;
-    saidCache.delete(k);
-    saidChars -= v.chars;
-  }
 }
+
+/** Bumped by each new search: an older one still reading stops, its answer no longer wanted. */
+let searchGen = 0;
 /** What the search cache holds now, for tests. */
 export const saidCacheSize = () => ({ files: saidCache.size, chars: saidChars });
 const MAX_SEARCH_FILE = 64 * 1024 * 1024;
@@ -223,9 +223,11 @@ export async function searchArchived(
 ): Promise<{ id: string; snippet: string }[]> {
   const exact = /^".+"$/.test(q.trim());
   const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
+  const gen = ++searchGen;
   if (needle.length < 3) return [];
   const out: { id: string; snippet: string }[] = [];
   for (const a of [...list].sort((x, y) => y.archivedMs - x.archivedMs)) {
+    if (gen !== searchGen) return [];
     if (!a.sessionId || !(a.provider in PROVIDERS) || a.provider === "shell") continue;
     for (const m of await said(a.provider as ProviderId, a.cwd, a.sessionId)) {
       const at = exact ? m.text.indexOf(needle) : m.text.toLowerCase().indexOf(needle);

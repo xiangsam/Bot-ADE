@@ -320,16 +320,8 @@ test("the git action follows the branch: commit, push, pull request, or why not"
   expect(prText({ ...pr, state: "MERGED", checks: "none" })).toBe("#12 Merged");
 });
 
-test("a conversation copies as Markdown; durations read as clocks", async () => {
-  const { conversationMarkdown } = await import("./src/features/actions");
+test("durations read as clocks", async () => {
   const { elapsed } = await import("./src/lib/format");
-  const md = conversationMarkdown("Fix login", "Claude Code", [
-    { id: "u", kind: "user", text: "Fix the login page" },
-    { id: "t", kind: "tool", name: "Edit", title: "Edit", detail: "src/login.ts", status: "done" },
-    { id: "c", kind: "command", text: "/compact" },
-    { id: "a", kind: "assistant", text: "Fixed: the **form** now validates." },
-  ] as any);
-  expect(md).toBe("# Fix login\n\n## You\n\nFix the login page\n\n- Edit `src/login.ts`\n- `/compact`\n\n## Claude Code\n\nFixed: the **form** now validates.\n");
   expect(elapsed(12_000)).toBe("12s");
   expect(elapsed(187_000)).toBe("3:07");
   expect(elapsed(3_725_000)).toBe("1:02:05");

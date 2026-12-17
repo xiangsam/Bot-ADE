@@ -9,7 +9,7 @@ import { Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, earlierCount, loadEarlier, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, loadEarlier, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -982,7 +982,7 @@ export function ChatView(props: { agentId: string }) {
   return (
     <View class="flex-1">
       <If when={isFindOpen()}>
-        <FindBar count={matches().length} current={current()} />
+        <FindBar count={matches().length} current={current()} agentId={props.agentId} />
       </If>
       <List
         ref={(r: ListRef) => (list = r)}
@@ -1013,6 +1013,12 @@ export function ChatView(props: { agentId: string }) {
         }
         header={
           <If when={earlierCount(props.agentId) > 0}>
+            <If
+              when={!chatFull(props.agentId)}
+              else={
+                <Text class="pb-2 text-center text-[12px] text-faint">{`The latest ${CHAT_HELD_MAX.toLocaleString()} items: Copy Conversation as Markdown has all of it.`}</Text>
+              }
+            >
             <View class="items-center pb-2">
               <View
                 role="button"
@@ -1024,6 +1030,7 @@ export function ChatView(props: { agentId: string }) {
                 <Text class="text-[12px] text-muted-foreground">Show Earlier Messages</Text>
               </View>
             </View>
+            </If>
           </If>
         }
         footer={
@@ -1047,7 +1054,8 @@ export function ChatView(props: { agentId: string }) {
 
 /** Find in the chat, as Safari's and Xcode's find bar: a strip under the toolbar that moves the
  * chat down, with the field, "3 of 12", previous / next and Done. */
-function FindBar(props: { count: number; current: number }) {
+function FindBar(props: { count: number; current: number; agentId: string }) {
+  const earlier = () => earlierCount(props.agentId) > 0;
   keymap.bind(
     {
       "shift+enter": () => findStep(-1),
@@ -1071,9 +1079,13 @@ function FindBar(props: { count: number; current: number }) {
           class="flex-1 text-[13px] text-foreground"
         />
         <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }} accessibilityLiveRegion="polite">
-          {findText().trim() ? (props.count ? `${props.current + 1} of ${props.count}` : "No matches") : ""}
+          {findText().trim() ? (props.count ? `${props.current + 1} of ${props.count}` : earlier() ? "No matches in recent messages" : "No matches") : ""}
         </Text>
       </View>
+      {/* A long chat holds its latest items: Find searches those, and can reach further back. */}
+      <If when={earlier() && !!findText().trim() && !chatFull(props.agentId)}>
+        <Button label="Search Earlier" size="small" onPress={() => void loadEarlier(props.agentId)} />
+      </If>
       <View class="flex-row items-center">
         <IconButton icon="chevron-up" label="Previous" shortcut={keyLabel("findPrev")} size="small" tone="muted" onPress={() => findStep(-1)} />
         <IconButton icon="chevron-down" label="Next" shortcut={keyLabel("findNext")} size="small" tone="muted" onPress={() => findStep(1)} />

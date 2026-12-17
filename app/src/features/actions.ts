@@ -11,7 +11,6 @@ import {
   agents,
   archiveAgent,
   chatOf,
-  wholeChat,
   interrupt,
   forkAgent,
   rewindTo,
@@ -237,30 +236,10 @@ export function openInMenu(path: string | undefined, withShortcut = false) {
 
 /** A conversation as Markdown: each message under who said it; the steps between replies as a
  * short list of what was done. */
-export function conversationMarkdown(title: string, who: string, items: ChatItem[]): string {
-  const out: string[] = [`# ${title}`];
-  let steps: string[] = [];
-  const flush = () => {
-    if (steps.length) out.push(steps.map((s) => `- ${s}`).join("\n"));
-    steps = [];
-  };
-  for (const it of items) {
-    if (it.kind === "user") {
-      flush();
-      out.push(`## You\n\n${it.text.trim()}`);
-    } else if (it.kind === "assistant") {
-      flush();
-      out.push(`## ${who}\n\n${it.text.trim()}`);
-    } else if (it.kind === "tool") steps.push(`${it.title}${it.detail ? ` \`${it.detail.replace(/`/g, "'").slice(0, 120)}\`` : ""}`);
-    else if (it.kind === "command") steps.push(`\`${it.text}\``);
-  }
-  flush();
-  return out.join("\n\n") + "\n";
-}
-
 async function copyConversation(a: Agent) {
   try {
-    await Clipboard.writeText(conversationMarkdown(a.title, a.providerLabel, await wholeChat(a.id)));
+    // Built and copied by the core: a long chat never comes into the app whole.
+    await core.call("chat.copy", { id: a.id });
     toast("Conversation copied as Markdown");
   } catch {
     toast("Couldn't copy the conversation", "error");

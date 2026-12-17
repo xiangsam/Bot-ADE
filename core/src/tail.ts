@@ -5,6 +5,8 @@ import { closeSync, existsSync, fstatSync, openSync, readSync, watch, type FSWat
 
 /** The most read at once: a transcript of hundreds of megabytes is taken in pieces, never as one string. */
 const CHUNK = 8 * 1024 * 1024;
+/** A partial line longer than this is dropped. */
+const MAX_LINE = 64 * 1024 * 1024;
 
 export class JsonlTail {
   private offset = 0;
@@ -30,6 +32,15 @@ export class JsonlTail {
   }
 
   private intervalMs = 500;
+  private failed = false;
+  /** Where a failed read is reported (the core's log). */
+  onError?: (message: string) => void;
+
+  /** Something was sent to the CLI: a missing transcript is about to appear, so look at once. */
+  lookSoon() {
+    this.missedTries = 0;
+    this.nextLookMs = 0;
+  }
 
   start(intervalMs = 500) {
     this.intervalMs = intervalMs;
@@ -76,7 +87,11 @@ export class JsonlTail {
   poll() {
     try {
       this.read();
-    } catch {}
+    } catch (e) {
+      // Said once per tail: the lines of that read are skipped, as a projector's throw always did.
+      if (!this.failed) this.onError?.(`transcript ${this.path}: ${(e as Error)?.message ?? e}`);
+      this.failed = true;
+    }
   }
 
   private read() {
@@ -122,6 +137,8 @@ export class JsonlTail {
         const text = this.partial + this.decoder.write(buf.subarray(0, n));
         const parts = text.split("\n");
         this.partial = parts.pop() ?? "";
+        // No line is this long: a file without newlines (binary, corrupt) isn't held whole.
+        if (this.partial.length > MAX_LINE) this.partial = "";
         const lines = parts.filter((l) => l.trim().length > 0);
         if (lines.length) this.onLines(lines);
       }

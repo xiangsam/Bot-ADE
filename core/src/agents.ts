@@ -1,6 +1,7 @@
 // Agent manager: ADE agents are herdr-core terminals labelled `ade=agent`.
 // One live CLI per agent; the chat view is projected from its transcript and
 // the terminal view attaches to the same terminal.
+import { conversationMarkdown, toClipboard } from "./markdown.ts";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -460,6 +461,7 @@ export class AgentManager extends EventEmitter {
       }
       return p;
     });
+    s.tail.onError = (m) => this.emit("log", m);
     s.tail.start(400);
     // An ended session (adopted at start-up, an archive restored): read once, not followed.
     if (s.term.state !== "live") s.tail.rest();
@@ -858,6 +860,7 @@ export class AgentManager extends EventEmitter {
     try {
       await this.hc.call("terminal.send", { terminal: s.term.address, text });
       s.sentAny = true;
+      s.tail?.lookSoon();
       s.lastSent = { text, ms: Date.now() };
       this.setPending(s, undefined);
     } catch (e: any) {
@@ -1297,6 +1300,7 @@ export class AgentManager extends EventEmitter {
       r = await hc.call("terminal.send", { terminal: s.term.address, text: full, force: false });
     }
     s.sentAny = true;
+    s.tail?.lookSoon();
     s.lastSent = { text, ms: sentMs };
     return r;
   }
@@ -1688,17 +1692,32 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Up to `limit` items before the app's window (0: all of them), which then grows to include them. */
-  chatPage(id: string, limit = CHAT_WINDOW): { items: ChatItem[]; more: number } {
+  chatPage(id: string, limit = CHAT_WINDOW, item?: string, before?: string): { items: ChatItem[]; more: number } {
     const s = this.need(id);
-    const to = Math.min(this.openChats.get(id) ?? s.order.length, s.order.length);
-    const from = limit > 0 ? Math.max(0, to - limit) : 0;
-    if (this.openChats.has(id)) this.openChats.set(id, from);
+    // From the oldest item the app holds, open or not (a closed chat must not page from the end
+    // again); without it, from the window's start.
+    const held = before !== undefined ? s.pos.get(before) : undefined;
+    if (before !== undefined && held === undefined) return { items: [], more: 0 };
+    const to = Math.min(held ?? this.openChats.get(id) ?? s.order.length, s.order.length);
+    // Down to one item (a jump to an early message): in one page, with a little before it.
+    const at = item ? s.pos.get(item) : undefined;
+    const from = at !== undefined ? Math.max(0, Math.min(to, at - 20)) : limit > 0 ? Math.max(0, to - limit) : 0;
+    if (this.openChats.has(id)) this.openChats.set(id, Math.min(from, this.openChats.get(id)!));
     return { items: s.list(from, to), more: from };
   }
 
   /** The whole conversation, for a copy of it: the window stays as it is. */
   chatAll(id: string): ChatItem[] {
     return this.need(id).list();
+  }
+
+  /** Copy Conversation: the Markdown goes to the clipboard from here; the app gets its length. */
+  async copyChat(id: string): Promise<{ chars: number }> {
+    const s = this.need(id);
+    const v = this.view(s);
+    const md = conversationMarkdown(v.title, v.providerLabel, s.list());
+    await toClipboard(md);
+    return { chars: md.length };
   }
 
   private chatWindow(s: Session): { items: ChatItem[]; more: number } {

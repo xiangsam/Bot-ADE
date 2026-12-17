@@ -504,17 +504,17 @@ function DiffLine(props: { row: DiffRow; chosen: boolean; cursor?: boolean; firs
     );
   return (
     <View
-      class={`group flex-row items-start ${props.cursor ? "bg-selection" : r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : props.chosen ? "bg-selection" : ""}`}
+      class={`group flex-row items-start ${r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : props.chosen ? "bg-selection" : ""}`}
     >
       {/* Chosen lines keep their tint, marked by a bar at the gutter's edge. */}
-      <View class={`w-[2px] self-stretch ${props.chosen ? "bg-primary" : ""}`} />
+      <View class={`self-stretch ${props.cursor ? "w-[3px] bg-primary" : props.chosen ? "w-[2px] bg-primary" : "w-[2px]"}`} />
       {/* The pointer's way in: the keyboard's is the diff itself (one Tab stop, ↑/↓). */}
       <View
         role="button"
         focusable={false}
         onPress={(e) => props.onPick(!!e?.modifiers?.shift)}
         accessibilityLabel={`Comment on line ${no() ?? ""}`}
-        class={`h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5`}
+        class={`h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 ${props.cursor ? "bg-primary/30" : ""}`}
       >
         <Text class={`font-mono text-[10px] leading-[17px] text-faint group-hover:hidden ${props.chosen ? "hidden" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
           {no() != null ? String(no()) : ""}

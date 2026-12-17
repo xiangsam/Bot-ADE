@@ -159,3 +159,31 @@ test("slots run at most n jobs at once, the rest in turn", async () => {
 });
 
 test.after(() => rmSync(home, { recursive: true, force: true }));
+
+test("a conversation copies as Markdown, built in the core", async () => {
+  const { conversationMarkdown } = await import("../src/markdown.ts");
+  const md = conversationMarkdown("Fix login", "Claude Code", [
+    { id: "u", kind: "user", text: "Fix the login page" },
+    { id: "t", kind: "tool", name: "Edit", title: "Edit", detail: "src/login.ts", status: "done" },
+    { id: "c", kind: "command", text: "/compact" },
+    { id: "a", kind: "assistant", text: "Fixed: the **form** now validates." },
+  ] as any);
+  assert.equal(md, "# Fix login\n\n## You\n\nFix the login page\n\n- Edit `src/login.ts`\n- `/compact`\n\n## Claude Code\n\nFixed: the **form** now validates.\n");
+});
+
+test("paging goes back from the oldest item held, even once the chat is closed; a jump is one page", () => {
+  const { mgr, s } = managerWith(1000);
+  (mgr as any).chatWindow(s);
+  mgr.closeChat("x");
+  // Closed: paging from what the app holds still moves back, never repeats the latest page.
+  const p = mgr.chatPage("x", undefined, undefined, `u${1000 - CHAT_WINDOW}`);
+  assert.equal(p.items.at(-1)!.id, `a${1000 - CHAT_WINDOW - 1}`);
+  assert.equal(p.more, 1000 - 2 * CHAT_WINDOW);
+  // An item no longer there (rewound away): nothing, so a caller stops.
+  assert.deepEqual(mgr.chatPage("x", undefined, undefined, "gone"), { items: [], more: 0 });
+  // A jump to message 10: from just before it up to what is held, in one page.
+  const j = mgr.chatPage("x", undefined, "u10", `u${1000 - CHAT_WINDOW}`);
+  assert.equal(j.more, 0);
+  assert.equal(j.items[10].id, "u10");
+  assert.equal(j.items.length, 1000 - CHAT_WINDOW);
+});
