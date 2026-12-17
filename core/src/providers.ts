@@ -135,6 +135,8 @@ export interface ProviderDef {
   presetSession: boolean;
   startArgv(sessionId: string | undefined, adeId: string): string[];
   resumeArgv(sessionId: string, adeId: string): string[];
+  /** A new session that starts as a copy of `sessionId` (its id comes through the hook or discovery). */
+  forkArgv?(sessionId: string, adeId: string): string[];
   /** Does the CLI report session switches through the SessionStart hook file? */
   sessionHook?: boolean;
   transcriptPath(cwd: string, sessionId: string | undefined, sinceMs: number, claimed: Set<string>): string | undefined;
@@ -150,6 +152,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     sessionHook: true,
     startArgv: (sid, adeId) => ["claude", "--session-id", sid!, ...claudeHookArgs(adeId)],
     resumeArgv: (sid, adeId) => ["claude", "--resume", sid, ...claudeHookArgs(adeId)],
+    forkArgv: (sid, adeId) => ["claude", "--resume", sid, "--fork-session", ...claudeHookArgs(adeId)],
     transcriptPath: (cwd, sid) => (sid ? claudeTranscriptPath(cwd, sid) : undefined),
     projector: () => new ClaudeProjector(),
   },
@@ -160,6 +163,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     presetSession: false,
     startArgv: (_sid, adeId) => ["codex", ...codexNotifyArgs(adeId)],
     resumeArgv: (sid, adeId) => ["codex", "resume", sid, ...codexNotifyArgs(adeId)],
+    forkArgv: (sid, adeId) => ["codex", "fork", sid, ...codexNotifyArgs(adeId)],
     transcriptPath: (cwd, sid, since, claimed) => (sid ? codexRolloutPath(sid) : discoverCodexRollout(cwd, since, claimed)),
     projector: () => new CodexProjector(),
   },
@@ -171,6 +175,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     sessionHook: true,
     startArgv: (sid, adeId) => piArgs(adeId, ["--session-id", sid!]),
     resumeArgv: (sid, adeId) => piArgs(adeId, ["--session", sid]),
+    forkArgv: (sid, adeId) => piArgs(adeId, ["--fork", sid]),
     transcriptPath: (cwd, sid) => (sid ? piSessionPath(cwd, sid) : undefined),
     projector: () => new PiProjector(),
   },

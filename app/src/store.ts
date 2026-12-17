@@ -1,7 +1,9 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
 import { batch, computed, effect, LayoutAnimation, signal } from "nsh";
 import { dur, reduced } from "./ui/motion";
-import { core, type Agent, type ChatItem, type ProviderId, type Worktree } from "./lib/core";
+import { AlertDialog } from "nsh/base";
+import { relativeTime } from "./lib/format";
+import { core, type Agent, type ChatItem, type ProviderId, type QueuedMessage, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -26,7 +28,11 @@ const archivedList = signal<ArchivedAgent[]>([]);
 const worktreesSig = signal<Worktree[]>([]);
 export const worktreeList = () => worktreesSig();
 const filter = signal("");
-const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error"; leaving?: boolean }>>([]);
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error"; leaving?: boolean; action?: ToastAction }>>([]);
 const recentProjects = signal<Array<{ path: string; name: string }>>([]);
 const drafts = signal<Record<string, string>>({});
 const sidebarShown = signal(true);
@@ -109,6 +115,7 @@ export const attentionCount = computed(() => agents().filter((a) => sectionOf(a)
 export function select(id: string | null) {
   const prev = selectedId();
   if (prev === id) return;
+  keptUnread = null;
   if (prev) core.call("chat.close", { id: prev }).catch(() => {});
   selectedId.set(id);
   if (id) {
@@ -144,13 +151,105 @@ export async function refreshArchived() {
   if (list) archivedList.set(list);
 }
 
-export function setArchiveOpen(open: boolean) {
+export function setArchiveOpen(open: boolean, tab?: SessionsTab) {
   if (open) {
     paletteOpen.set(false);
     newAgentOpen.set(false);
+    if (tab) sessionsTab.set(tab);
     refreshArchived();
+    refreshCliSessions();
   }
   archiveOpen.set(open);
+}
+
+// ---- the CLIs' own sessions ---------------------------------------------------
+
+export type SessionsTab = "cli" | "archived";
+const sessionsTab = signal<SessionsTab>("archived");
+export const sessionsTabOf = () => sessionsTab();
+export const setSessionsTab = (t: SessionsTab) => sessionsTab.set(t);
+
+/** A session a CLI has that ADE doesn't: started in a terminal, or before ADE. */
+export interface CliSession {
+  provider: "claude" | "codex" | "pi";
+  sessionId: string;
+  cwd: string;
+  title: string;
+  mtimeMs: number;
+  messages: number;
+}
+const cliSessionList = signal<CliSession[] | null>(null);
+export const cliSessions = () => cliSessionList();
+
+export async function refreshCliSessions() {
+  const list = await run("Couldn't read the CLIs' sessions", () => core.call<CliSession[]>("sessions.list"));
+  if (list) cliSessionList.set(list);
+}
+
+/** Pick up a CLI's session in ADE: it resumes there, in its own folder. */
+export async function importCliSession(s: CliSession) {
+  // Written to a moment ago: it may still run in a terminal, and two CLIs on one session collide.
+  if (Date.now() - s.mtimeMs < 120_000) {
+    const r = await AlertDialog.show({
+      title: "This session may still be open",
+      description: `It changed ${relativeTime(s.mtimeMs)}, so its CLI may still be running in a terminal. Opening it here too runs the same conversation twice; quit it there first.`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "open", label: "Open Anyway" },
+      ],
+    });
+    if (r.action !== "open") return;
+  }
+  const a = await run("Couldn't open the session", () => core.call<Agent>("sessions.import", { provider: s.provider, sessionId: s.sessionId, cwd: s.cwd }));
+  if (!a) return;
+  cliSessionList.update((l) => l?.filter((x) => x.sessionId !== s.sessionId) ?? null);
+  agentsById.update((m) => ({ ...m, [a.id]: a }));
+  setArchiveOpen(false);
+  select(a.id);
+}
+
+/** A message in some agent's chat that matches a search. */
+export interface MessageHit {
+  id: string;
+  title: string;
+  item: string;
+  kind: "user" | "assistant";
+  snippet: string;
+  ts?: string;
+}
+export async function searchMessages(q: string): Promise<MessageHit[]> {
+  try {
+    return await core.call<MessageHit[]>("agents.search", { q });
+  } catch {
+    return [];
+  }
+}
+
+/** Open an agent with the find bar on `q`, at its latest match. */
+export function openAtMatch(id: string, q: string) {
+  select(id);
+  setFindText(q.trim().replace(/^"(.+)"$/, "$1"));
+  openFind();
+}
+
+/** Pin an agent to the top of the sidebar, or unpin it. */
+export async function pinAgent(id: string, pinned: boolean) {
+  await run(pinned ? "Couldn't pin" : "Couldn't unpin", () => core.call("agents.pin", { id, pinned }));
+}
+
+/** The selected agent marked unread stays so until another is chosen. */
+let keptUnread: string | null = null;
+export async function markUnread(id: string) {
+  if (selectedId() === id) keptUnread = id;
+  await run("Couldn't mark as unread", () => core.call("agents.unread", { id }));
+}
+
+/** A new agent that carries on from a copy of this one's conversation. */
+export async function forkAgent(id: string) {
+  const a = await run("Couldn't fork", () => core.call<Agent>("agents.fork", { id }));
+  if (!a) return;
+  agentsById.update((m) => ({ ...m, [a.id]: a }));
+  select(a.id);
 }
 
 /** Bring an archived session back: its CLI resumes the same conversation. */
@@ -185,10 +284,11 @@ export function setDraft(id: string, text: string) {
   drafts.update((d) => ({ ...d, [id]: text }));
 }
 
-export function toast(title: string, tone: "info" | "error" = "info") {
+/** A toast; with an `action` (e.g. Undo), it stays long enough to use it. */
+export function toast(title: string, tone: "info" | "error" = "info", action?: ToastAction) {
   const id = toastId++;
-  toasts.update((t) => [...t.slice(-2), { id, title, tone }]);
-  setTimeout(() => dismissToast(id), tone === "error" ? 6000 : 3200);
+  toasts.update((t) => [...t.slice(-2), { id, title, tone, action }]);
+  setTimeout(() => dismissToast(id), tone === "error" || action ? 6000 : 3200);
 }
 
 /** Toasts fade out before they leave the list. */
@@ -250,16 +350,24 @@ export const workspaces = computed(() => {
   return workspaceOrder.map((k) => m.get(k)!);
 });
 
-export type TimeKey = "needs" | "working" | "today" | "yesterday" | "week" | "older";
+/** Now, ticking each second while any agent works (for live durations). */
+const clockNow = signal(Date.now());
+export const clock = () => clockNow();
+setInterval(() => {
+  if (agents().some((a) => a.state === "working" || a.state === "starting")) clockNow.set(Date.now());
+}, 1000);
+
+export type TimeKey = "needs" | "pinned" | "working" | "today" | "yesterday" | "week" | "older";
 export const TIME_TITLES: Record<TimeKey, string> = {
   needs: "Needs You",
+  pinned: "Pinned",
   working: "Working",
   today: "Today",
   yesterday: "Yesterday",
   week: "Previous 7 Days",
   older: "Older",
 };
-export const TIME_ORDER: TimeKey[] = ["needs", "working", "today", "yesterday", "week", "older"];
+export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday", "week", "older"];
 
 /** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
 export const timeSections = computed(() => {
@@ -267,13 +375,17 @@ export const timeSections = computed(() => {
   const ws = selectedWorkspace();
   const t0 = today();
   const day = 86_400_000;
-  const out: Record<TimeKey, Agent[]> = { needs: [], working: [], today: [], yesterday: [], week: [], older: [] };
+  const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [] };
   for (const a of agents()) {
     if (a.role === "bot" || !matches(a, q) || (ws && repoKey(a) !== ws)) continue;
     const s = sectionOf(a);
     // A worktree's setup and servers are terminals, not agents at work: they sort by time,
     // except a setup that failed, which needs you.
-    if ((s === "needs" || s === "working") && (!a.role || (s === "needs" && a.role === "setup"))) out[s].push(a);
+    if ((s === "needs" || s === "working") && (!a.role || (s === "needs" && a.role === "setup"))) {
+      // A pinned agent stays in Pinned while it works; only needing you moves it.
+      if (s === "working" && a.pinned) out.pinned.push(a);
+      else out[s].push(a);
+    } else if (a.pinned) out.pinned.push(a);
     else if (a.activityMs >= t0) out.today.push(a);
     else if (a.activityMs >= t0 - day) out.yesterday.push(a);
     else if (a.activityMs >= t0 - 7 * day) out.week.push(a);
@@ -344,60 +456,38 @@ export async function createAgent(p: {
 }
 
 // ---- queued messages ------------------------------------------------------
-// A message sent while the CLI is busy waits in its own queue until the turn ends, and the
-// transcript shows it only then. Until it does, the chat shows it dimmed as "Queued".
+// A message sent while the agent works waits in ADE's queue (the core holds it, so it survives a
+// restart), shown dimmed as "Queued" with Edit, Send Now and Remove. The core sends each one when
+// the agent rests.
 
-/** `users`: how many user messages the transcript had before this one would show. */
-type Queued = { key: number; text: string; images: string[]; users: number };
-const queued = signal<Record<string, Queued[]>>({});
-let queueKey = 0;
-const userCount = (id: string) => chatOf(id).filter((it) => it.kind === "user").length;
-export const queuedOf = (id: string) => queued()[id] ?? [];
-
-/** Drop the queued messages the transcript has caught up with (first in, first out), and all of
- * them once the session has ended or rested idle a while without taking them. */
-function startQueuePruning() {
-  const idleSince: Record<string, number> = {};
-  const prune = () => {
-    const q = queued();
-    let changed = false;
-    const next: Record<string, Queued[]> = {};
-    for (const [id, list] of Object.entries(q)) {
-      const users = userCount(id);
-      const st = agentsById()[id]?.state;
-      const resting = st === "ended" || st === "idle" || st === "done" || st === "error";
-      if (resting) idleSince[id] ??= Date.now();
-      else delete idleSince[id];
-      const stale = resting && Date.now() - idleSince[id] > 6000;
-      const keep = stale ? [] : list.filter((m) => users <= m.users);
-      if (keep.length !== list.length) changed = true;
-      if (keep.length) next[id] = keep;
-    }
-    if (changed) queued.set(next);
-  };
-  effect(() => {
-    chats();
-    agentsById();
-    prune();
-  });
-  setInterval(() => Object.keys(queued()).length && prune(), 2000);
-}
+export const queuedOf = (id: string) => agentsById()[id]?.queued ?? [];
 
 export async function sendMessage(id: string, text: string, images: string[] = []) {
+  // A slash command goes now: the CLI handles it at once or queues it itself.
+  if (agentsById()[id]?.state === "working" && !text.startsWith("/")) {
+    return run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }));
+  }
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
   const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
-  // Shown at once while the CLI is busy (hc pastes only after a moment of quiet); a slash
-  // command becomes a command row, not a user message, so it is never marked.
-  const key = agentsById()[id]?.state === "working" && !text.startsWith("/") ? ++queueKey : 0;
-  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text, images, users: userCount(id) + (q[id]?.length ?? 0) }] }));
   try {
-    const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images }));
-    if (r === undefined && key) queued.update((q) => ({ ...q, [id]: (q[id] ?? []).filter((m) => m.key !== key) }));
-    return r;
+    return await run("Couldn't send", () => core.call("agents.send", { id, text, images }));
   } finally {
     clearTimeout(slow);
   }
 }
+
+/** Take a queued message back into the composer to change it. */
+export async function editQueued(id: string, key: string) {
+  const m = await run("Couldn't edit the message", () => core.call<QueuedMessage | null>("agents.unqueue", { id, key }));
+  if (!m) return;
+  const draft = draftOf(id).trim();
+  setDraft(id, draft ? `${draft}\n${m.text}` : m.text);
+  focusComposer();
+}
+export const removeQueued = (id: string, key: string) => run("Couldn't remove the message", () => core.call("agents.unqueue", { id, key }));
+/** Send it now: into the CLI's own queue, which runs it after the current turn. */
+export const sendQueuedNow = (id: string, key: string) => run("Couldn't send", () => core.call("agents.sendQueued", { id, key }));
+
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
 export const pressKeys = (id: string, keys: string[], option?: string) =>
   run("Couldn't answer", () => core.call("agents.keys", { id, keys, option }));
@@ -507,7 +597,9 @@ export const chooseFolder = () => run("Couldn't open the folder picker", () => c
 export async function archiveAgent(id: string) {
   const order = sidebarOrder();
   const i = order.findIndex((a) => a.id === id);
-  await run("Couldn't archive", () => core.call("agents.archive", { id }));
+  const title = agentsById()[id]?.title;
+  const ok = await run("Couldn't archive", () => core.call("agents.archive", { id }).then(() => true));
+  if (ok) toast(title ? `Archived “${title}”` : "Archived", "info", { label: "Undo", run: () => restoreArchived(id) });
   if (selectedId() === id) {
     const next = order[i + 1] ?? order[i - 1];
     selectedId.set(null);
@@ -539,8 +631,7 @@ async function refreshAll() {
 }
 
 export function startStore() {
-  startQueuePruning();
-  let coreStarts = 0;
+    let coreStarts = 0;
   core.on("core", (d) => {
     coreState.update((s) => ({ ...s, running: d.running, error: d.error, connected: d.running ? s.connected : false }));
     // A restarted core has no open chats: open the selected one again.
@@ -562,7 +653,7 @@ export function startStore() {
       return next;
     });
     const sel = selectedId();
-    if (sel && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
+    if (sel && sel !== keptUnread && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
     // An agent in a worktree that changed state may have changed its files or commits.
     if (d.agents.some((a) => a.worktree)) refreshWorktreesSoon();
   });

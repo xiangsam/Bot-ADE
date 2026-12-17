@@ -22,6 +22,13 @@ export interface ArchivedAgent {
   worktree?: { repo: string; branch: string; path: string; newBranch?: boolean; baseBranch?: string; base?: string };
 }
 
+export interface QueuedMessage {
+  key: string;
+  text: string;
+  images: string[];
+  ms: number;
+}
+
 export interface Checkpoint {
   n: number;
   /** The working tree when the turn began and when it ended (commits kept by refs). */
@@ -37,6 +44,12 @@ export interface Checkpoint {
 
 export interface AdeState {
   seenTurn: Record<string, number>;
+  /** Messages waiting for an agent's turn to end, sent one at a time when it rests. */
+  queue?: Record<string, QueuedMessage[]>;
+  /** Agents pinned to the top of the sidebar. */
+  pinned?: string[];
+  /** Agents marked unread by hand (until they are next looked at). */
+  markedUnread?: string[];
   /** Each dispatched worker's state and turn as the bot last heard of it: survives a restart, so a
    * worker that finished while ADE was closed is still reported. */
   botSeen?: Record<string, { state: string; turn: number }>;

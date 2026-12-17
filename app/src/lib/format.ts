@@ -67,3 +67,12 @@ export function listTime(ms: number, now = Date.now()): string {
   if (ms >= today.getTime() - 6 * day) return d.toLocaleDateString(undefined, { weekday: "short" });
   return d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 }
+
+/** "3:07" or "12s" (and "1:02:05" past an hour): how long something has run. */
+export function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}:${String(s % 60).padStart(2, "0")}`;
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}

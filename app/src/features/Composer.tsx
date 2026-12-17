@@ -506,11 +506,8 @@ function modeMenu(a: Agent) {
   ];
 }
 
-/** "3:07" or "12s": how long the running step has run. */
-export function elapsed(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
+export { elapsed } from "../lib/format";
+import { elapsed } from "../lib/format";
 
 /** As in Alma, above the composer while a turn runs: the step that runs now, for how long, and Stop. */
 function RunningStrip(props: { agent: Agent }) {

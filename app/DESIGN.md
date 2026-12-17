@@ -150,3 +150,22 @@ Plain git and `gh`, run by the core in the agent's folder (core/src/git.ts); the
 ## Accessibility
 
 Every icon-only control has an `accessibilityLabel`. State is conveyed by text (the state pill and section names) and never by colour alone. Focus rings use `ring`. Reduce Motion is honoured.
+
+## Sessions (v0.14)
+
+- **Sessions dialog** (⇧⌘A, File menu, ⌘K, New Agent's "Open Existing Session…"): two tabs.
+  *From the CLIs* lists Claude Code, Codex and Pi sessions of the last 30 days that ADE doesn't
+  hold, newest first, as "Provider · when · N messages · folder" (the folder last, as it is what
+  a narrow row cuts). Open resumes it in a new agent in its own folder; a session written in the
+  last two minutes asks first, as its CLI may still run in a terminal. *Archived* is as before.
+- **Fork** (agent menu, ⌘K): a new agent "<title> (fork)" from the CLI's own fork, in the same
+  folder; it shows the source conversation until its own transcript is written.
+- **Pinned** section under Needs You; a pinned agent stays there while it works. **Mark as
+  Unread** keeps the dot until another agent is chosen. **Archive** toasts with Undo.
+- **Search across agents**: ⌘K asks the core for message text from three characters on
+  ("quoted" for exact case); a hit opens the agent with the find bar on that text.
+- **Queued messages** are ADE's, not the CLI's: dimmed bubble, "Queued · sent to X when this
+  turn ends", and text actions Edit (back to the composer), Send Now (to the CLI's own queue)
+  and Remove; the same in its context menu. The core sends one each time the agent rests.
+- **Live duration**: a working row shows how long its turn has run beside the spinner.
+- **Copy Conversation as Markdown** in the agent menu.

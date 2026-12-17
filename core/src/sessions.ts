@@ -1,0 +1,141 @@
+// The CLIs' own recent sessions, ADE's or not, so one started in a terminal can be picked up in ADE.
+// Read from their transcripts: Claude Code (~/.claude/projects), Codex (~/.codex/sessions) and Pi
+// (~/.pi/agent/sessions). Only the start of each file is read.
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { claudeProjectsDir } from "./claude.ts";
+import { codexIdFromPath, codexSessionsDir } from "./codex.ts";
+import { piSessionsDir } from "./pi.ts";
+import { PROVIDERS, type ProviderId } from "./providers.ts";
+import { firstLine } from "./chat.ts";
+
+export interface CliSession {
+  provider: ProviderId;
+  sessionId: string;
+  cwd: string;
+  /** Its first message, as the title. */
+  title: string;
+  /** Last written. */
+  mtimeMs: number;
+  /** Messages in the part read (a lower bound for long sessions). */
+  messages: number;
+}
+
+const HEAD_BYTES = 512 << 10;
+
+function head(path: string): string[] {
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(HEAD_BYTES);
+    const n = readSync(fd, buf, 0, HEAD_BYTES, 0);
+    const lines = buf.subarray(0, n).toString("utf8").split("\n");
+    // A file cut short: its last line is incomplete.
+    if (n === HEAD_BYTES) lines.pop();
+    return lines.filter(Boolean);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Newest files first, from `dirs`, at most `max`. */
+function newest(files: string[], max: number): { path: string; mtimeMs: number }[] {
+  const out: { path: string; mtimeMs: number }[] = [];
+  for (const path of files) {
+    try {
+      out.push({ path, mtimeMs: statSync(path).mtimeMs });
+    } catch {}
+  }
+  return out.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, max);
+}
+
+const list = (dir: string) => {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+
+/** One transcript as a session: its folder, first message and size. Null for one with nothing said. */
+export function readSession(provider: ProviderId, path: string, mtimeMs: number): CliSession | null {
+  const lines = head(path);
+  let cwd = "";
+  let sessionId = provider === "claude" ? (path.split("/").pop() ?? "").replace(/\.jsonl$/, "") : provider === "codex" ? codexIdFromPath(path) ?? "" : "";
+  for (const l of lines.slice(0, 400)) {
+    if (cwd && sessionId) break;
+    try {
+      const j = JSON.parse(l);
+      if (provider === "claude" && typeof j.cwd === "string") cwd ||= j.cwd;
+      if (provider === "codex" && j.type === "session_meta") {
+        // Codex's own threads (sub-agents, title generation) aren't sessions anyone started.
+        if (j.payload?.thread_source && j.payload.thread_source !== "user") return null;
+        cwd ||= j.payload?.cwd ?? "";
+        sessionId ||= j.payload?.id ?? "";
+      }
+      if (provider === "pi" && j.type === "session") {
+        cwd ||= j.cwd ?? "";
+        sessionId ||= j.id ?? "";
+      }
+    } catch {}
+  }
+  if (!cwd || !sessionId) return null;
+  const projector = PROVIDERS[provider].projector();
+  if (!projector) return null;
+  let title = "";
+  let named = "";
+  const users = new Set<string>();
+  for (const l of lines) {
+    try {
+      const u = projector.push(l);
+      if (u.title) named = u.title;
+      for (const it of u.upserts) if (it.kind === "user" && it.text.trim()) {
+        users.add(it.id);
+        title ||= firstLine(it.text);
+      }
+    } catch {}
+  }
+  if (!users.size) return null;
+  return { provider, sessionId, cwd, title: (named || title).slice(0, 120), mtimeMs, messages: users.size };
+}
+
+/** The CLIs' recent sessions, newest first: up to `perProvider` of each, from the last `days`. */
+export function listSessions(o: { perProvider?: number; days?: number } = {}): CliSession[] {
+  const per = o.perProvider ?? 30;
+  const since = Date.now() - (o.days ?? 30) * 86_400_000;
+  const found: CliSession[] = [];
+  const take = (provider: ProviderId, files: string[]) => {
+    let kept = 0;
+    // Read a few more than kept: some are empty (opened and left).
+    for (const f of newest(files, per * 2)) {
+      if (kept >= per || f.mtimeMs < since) break;
+      const s = (() => {
+        try {
+          return readSession(provider, f.path, f.mtimeMs);
+        } catch {
+          return null;
+        }
+      })();
+      if (s) {
+        found.push(s);
+        kept++;
+      }
+    }
+  };
+  // Claude: one folder per project, a transcript per session (sub-agents live in sub-folders).
+  const cdir = claudeProjectsDir();
+  take("claude", list(cdir).flatMap((d) => list(join(cdir, d)).filter((f) => f.endsWith(".jsonl")).map((f) => join(cdir, d, f))));
+  // Codex: year/month/day folders, newest first, until there are enough.
+  const xdir = codexSessionsDir();
+  const codex: string[] = [];
+  const desc = (p: string) => list(p).sort().reverse();
+  outer: for (const y of desc(xdir))
+    for (const m of desc(join(xdir, y)))
+      for (const d of desc(join(xdir, y, m))) {
+        for (const f of list(join(xdir, y, m, d))) if (f.endsWith(".jsonl")) codex.push(join(xdir, y, m, d, f));
+        if (codex.length >= per * 4) break outer;
+      }
+  take("codex", codex);
+  const pdir = piSessionsDir();
+  take("pi", existsSync(pdir) ? list(pdir).flatMap((d) => list(join(pdir, d)).filter((f) => f.endsWith(".jsonl")).map((f) => join(pdir, d, f))) : []);
+  return found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}

@@ -3,10 +3,10 @@
 import { Clipboard, computed, createMotion, effect, Image, keymap, List, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Input, TextView } from "nsh/base";
-import type { ChatItem } from "../lib/core";
+import type { ChatItem, QueuedMessage } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, closeFind, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, closeFind, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -236,27 +236,53 @@ function Images(props: { count: number; alone: boolean }) {
   );
 }
 
+/** A small text action under a queued message. */
+function QueuedAction(props: { label: string; hidden?: boolean; onPress: () => void }) {
+  return (
+    <If when={!props.hidden}>
+      <View role="button" focusable accessibilityLabel={props.label} onPress={props.onPress} class="ml-1.5 rounded-[4px] px-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+        <Text class="text-[11px] font-medium text-primary">{props.label}</Text>
+      </View>
+    </If>
+  );
+}
+
 /** A message sent while the CLI was busy, until the transcript shows it: the user's bubble,
  * dimmed as Messages shows one not sent yet, marked Queued. */
-export function QueuedRow(props: { text: string; images: string[]; to: string }) {
-  const n = () => props.images.length;
+export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: string }) {
+  const n = () => props.item.images.length;
+  const text = () => props.item.text;
+  const queuedMenu = () => [
+    { label: "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
+    { label: "Send Now", onSelect: () => sendQueuedNow(props.agentId, props.item.key) },
+    { type: "separator" as const },
+    { label: "Remove", onSelect: () => removeQueued(props.agentId, props.item.key) },
+  ];
   return (
-    <View class={`${COLUMN} items-end gap-1 py-2`} accessible accessibilityLabel={`Queued: ${props.text || `${n()} image${n() === 1 ? "" : "s"}`}`}>
+    <View
+      class={`${COLUMN} items-end gap-1 py-2`}
+      accessible
+      accessibilityLabel={`Queued: ${text() || `${n()} image${n() === 1 ? "" : "s"}`}`}
+      onContextMenu={(e) => Menu.popup(queuedMenu(), e.pagePosition)}
+    >
       <If when={n()}>
         <View class="max-w-full items-end opacity-45">
-          <Thumbnails paths={props.images} />
+          <Thumbnails paths={props.item.images} />
         </View>
       </If>
-      <If when={props.text}>
-        <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2 opacity-45">
-          <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
-            <InlineCode text={props.text} />
+      <If when={text()}>
+        <View class="max-w-[70%] rounded-[12px] bg-bubble px-4 py-2.5 opacity-45">
+          <Text class="select-text text-[15px] leading-[22px] text-bubble-foreground">
+            <InlineCode text={text()} />
           </Text>
         </View>
       </If>
       <View class="flex-row items-center gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
-        <Text class="text-[11px] text-muted-foreground">{`Queued for ${props.to}`}</Text>
+        <Text class="text-[11px] text-muted-foreground">{`Queued · sent to ${props.to} when this turn ends`}</Text>
+        <QueuedAction label="Edit" hidden={n() > 0} onPress={() => editQueued(props.agentId, props.item.key)} />
+        <QueuedAction label="Send Now" onPress={() => sendQueuedNow(props.agentId, props.item.key)} />
+        <QueuedAction label="Remove" onPress={() => removeQueued(props.agentId, props.item.key)} />
       </View>
     </View>
   );
@@ -901,7 +927,7 @@ export function ChatView(props: { agentId: string }) {
         footer={
           <View>
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
-              {(m) => <QueuedRow text={m().text} images={m().images} to={agent()?.providerLabel ?? "the agent"} />}
+              {(m) => <QueuedRow agentId={props.agentId} item={m()} to={agent()?.providerLabel ?? "the agent"} />}
             </Each>
           </View>
         }

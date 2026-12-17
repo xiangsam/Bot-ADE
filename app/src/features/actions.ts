@@ -2,11 +2,15 @@
 // the command palette and the application menu.
 import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
-import type { Agent, Worktree } from "../lib/core";
+import type { Agent, ChatItem, Worktree } from "../lib/core";
 import {
   agents,
   archiveAgent,
+  chatOf,
+  forkAgent,
   installedApps,
+  markUnread,
+  pinAgent,
   mergeWorktree,
   openIn,
   refreshWorktrees,
@@ -175,18 +179,56 @@ export function openInMenu(path: string | undefined, withShortcut = false) {
   };
 }
 
+/** A conversation as Markdown: each message under who said it; the steps between replies as a
+ * short list of what was done. */
+export function conversationMarkdown(title: string, who: string, items: ChatItem[]): string {
+  const out: string[] = [`# ${title}`];
+  let steps: string[] = [];
+  const flush = () => {
+    if (steps.length) out.push(steps.map((s) => `- ${s}`).join("\n"));
+    steps = [];
+  };
+  for (const it of items) {
+    if (it.kind === "user") {
+      flush();
+      out.push(`## You\n\n${it.text.trim()}`);
+    } else if (it.kind === "assistant") {
+      flush();
+      out.push(`## ${who}\n\n${it.text.trim()}`);
+    } else if (it.kind === "tool") steps.push(`${it.title}${it.detail ? ` \`${it.detail.replace(/`/g, "'").slice(0, 120)}\`` : ""}`);
+    else if (it.kind === "command") steps.push(`\`${it.text}\``);
+  }
+  flush();
+  return out.join("\n\n") + "\n";
+}
+
+async function copyConversation(a: Agent) {
+  try {
+    await Clipboard.writeText(conversationMarkdown(a.title, a.providerLabel, chatOf(a.id)));
+    toast("Conversation copied as Markdown");
+  } catch {
+    toast("Couldn't copy the conversation", "error");
+  }
+}
+
 /** The actions on one agent, shared by the row's context menu and the toolbar's ⋯ menu. */
 export function agentMenu(a: Agent) {
   const live = a.state !== "ended";
   const w = worktreeById(a.worktree?.id);
   return [
     { label: "Rename…", onSelect: () => rename(a.id, a.title) },
+    ...(a.role === "bot" ? [] : [{ label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) }]),
+    { label: "Mark as Unread", disabled: a.unread, onSelect: () => markUnread(a.id) },
     { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },
+    ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
     { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
     openInMenu(a.cwd),
     ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),
     { type: "separator" as const },
     live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
+    ...(a.provider !== "shell" && !a.role
+      ? [{ label: "Fork", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }]
+      : []),
     { type: "separator" as const },
     { label: "Archive…", destructive: true, onSelect: () => confirmArchive(a.id, a.title, live) },
   ];

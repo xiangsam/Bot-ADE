@@ -10,11 +10,12 @@ import { toolOutput, type ChatItem, type Usage } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
-import { adeHome, StateStore, type Checkpoint } from "./state.ts";
+import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
+import { listSessions, type CliSession } from "./sessions.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -48,6 +49,8 @@ export const L = {
   role: "ade-role",
   /** The agent (ADE id) that dispatched this one: the bot, told when it finishes. */
   dispatcher: "ade-dispatcher",
+  /** A fork's source session: its chat shows until the fork's own transcript is written. */
+  forkOf: "ade-fork-of",
 } as const;
 
 /** A worktree as the app shows it. */
@@ -99,6 +102,11 @@ export interface AgentView {
   statusMsg?: string;
   turn: number;
   unread: boolean;
+  pinned?: boolean;
+  /** Messages waiting for this turn to end (ADE sends them one by one). */
+  queued?: QueuedMessage[];
+  /** While it works: since when (the turn's message, or when ADE first saw it working). */
+  workingSinceMs?: number;
   createdMs: number;
   activityMs: number;
   sessionId?: string;
@@ -125,6 +133,14 @@ class Session {
   term: HcTerminal;
   sessionId?: string;
   projector?: Projector;
+  /** Its chat is the forked-from session's, until its own transcript is written. */
+  forkPreview = false;
+  /** When ADE first saw the current turn working. */
+  workingSince?: number;
+  /** Since when it has rested (for sending the next queued message). */
+  restSince?: number;
+  /** A queued message is being sent. */
+  flushingQueue = false;
   subagents?: ClaudeSubagents;
   /** Finished Agent rows already looked up. */
   subagentsDone = new Set<string>();
@@ -306,8 +322,23 @@ export class AgentManager extends EventEmitter {
     const claimed = () => new Set([...this.sessions.values()].map((x) => x.sessionId).filter(Boolean) as string[]);
     // Codex: the open-file check (lsof) names the rollout; the time-window search, which can
     // pick another Codex's rollout in the same folder, is only the fallback after it found none twice.
-    const resolve = () =>
+    const own = () =>
       s.provider === "codex" && !s.sessionId && s.lsofMisses < 2 ? "" : (def.transcriptPath(s.term.cwd, s.sessionId, s.createdMs, claimed()) ?? "");
+    // A fork whose CLI hasn't written its own transcript yet (Claude writes it with the first
+    // message) shows the conversation it was forked from.
+    const from = s.term.labels?.[L.forkOf];
+    const resolve = () => {
+      const p = own();
+      if (from && (!p || !existsSync(p))) {
+        const src = def.transcriptPath(s.term.cwd, from, 0, new Set());
+        if (src && existsSync(src)) {
+          s.forkPreview = true;
+          return src;
+        }
+      }
+      s.forkPreview = false;
+      return p;
+    };
     s.tail?.stop();
     s.tail = new JsonlTail(resolve(), (lines) => this.onLines(s, lines), () => {
       const p = resolve();
@@ -431,6 +462,8 @@ export class AgentManager extends EventEmitter {
     this.followSetups();
     this.followWorkers();
     this.followTurns();
+    this.followForks();
+    this.followQueues();
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") {
         // Its background sub-agents ended with it: a last look, then settle what still runs.
@@ -694,6 +727,19 @@ export class AgentManager extends EventEmitter {
     const turn = s.term.turn ?? 0;
     const seen = this.state.state.seenTurn[s.id] ?? 0;
     const firstUser = s.list().find((i) => i.kind === "user") as any;
+    const working = state === "working" || state === "starting";
+    if (!working) s.workingSince = undefined;
+    else if (!s.workingSince) {
+      // The turn's message, when the transcript has it and it is recent; else now.
+      const items = s.list();
+      let last: any;
+      for (let i = items.length - 1; i >= 0 && i >= items.length - 200; i--) if (items[i].kind === "user") {
+        last = items[i];
+        break;
+      }
+      const t = last?.ts ? Date.parse(last.ts) : NaN;
+      s.workingSince = !Number.isNaN(t) && Date.now() - t < 6 * 3600_000 ? t : Date.now();
+    }
     const title =
       s.customTitle ||
       s.title ||
@@ -717,7 +763,10 @@ export class AgentManager extends EventEmitter {
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
       statusMsg: s.term.status?.msg ?? s.prompt?.question.split("\n")[0],
       turn,
-      unread: (state === "done" || state === "ended" || state === "idle") && turn > seen,
+      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen) || !!this.state.state.markedUnread?.includes(s.id),
+      pinned: this.state.state.pinned?.includes(s.id) || undefined,
+      workingSinceMs: working ? s.workingSince : undefined,
+      queued: this.state.state.queue?.[s.id]?.length ? this.state.state.queue[s.id] : undefined,
       createdMs: s.createdMs,
       activityMs: Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs, s.createdMs, s.term.finished_ms ?? 0),
       sessionId: s.sessionId,
@@ -823,6 +872,160 @@ export class AgentManager extends EventEmitter {
     // Recent projects name the repo, not its worktrees.
     this.state.touchProject(wt ? wt.repo : p.cwd);
     this.markDirty(id);
+    return this.view(s);
+  }
+
+  /** Sessions the CLIs have that ADE doesn't (started in a terminal, or before ADE), newest first,
+   * in folders that still exist. */
+  cliSessions(): CliSession[] {
+    const owned = new Set<string>();
+    for (const s of this.sessions.values()) if (s.sessionId) owned.add(s.sessionId);
+    for (const a of this.state.state.archived) if (a.sessionId) owned.add(a.sessionId);
+    const bot = botDir();
+    return listSessions().filter((x) => !owned.has(x.sessionId) && existsSync(x.cwd) && x.cwd !== bot);
+  }
+
+  /** Pick up a CLI session in ADE: a new agent that resumes it in its own folder. */
+  async importSession(p: { provider: string; sessionId: string; cwd: string; title?: string }): Promise<AgentView> {
+    if (!isProvider(p.provider) || p.provider === "shell") throw new Error(`unknown provider ${p.provider}`);
+    if (!p.sessionId || !/^[\w.-]+$/.test(p.sessionId)) throw new Error("That isn't a session id.");
+    const live = [...this.sessions.values()].find((x) => x.sessionId === p.sessionId);
+    if (live) return this.view(live);
+    const archived = this.state.state.archived.find((a) => a.sessionId === p.sessionId);
+    if (archived) return this.restoreArchived(archived.id);
+    if (!existsSync(p.cwd)) throw new Error(`Folder not found: ${p.cwd}`);
+    if (!this.canResume(p.provider, p.cwd, p.sessionId)) throw new Error("The CLI has no transcript for that session any more.");
+    const id = randomUUID();
+    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: p.provider, [L.session]: p.sessionId };
+    const wt = this.worktreeAt(p.cwd);
+    if (wt) labels[L.worktree] = wt.id;
+    return this.launch(labels, PROVIDERS[p.provider].resumeArgv(p.sessionId, id), p.cwd, wt ? wt.repo : p.cwd);
+  }
+
+  /** A new agent whose conversation starts as a copy of this one's (the CLI's own fork), in the same
+   * folder. The original goes on as it was. */
+  async fork(id: string): Promise<AgentView> {
+    const s = this.need(id);
+    const def = PROVIDERS[s.provider];
+    if (!def.forkArgv || s.term.labels?.[L.role]) throw new Error("This agent can't be forked.");
+    if (!s.sessionId || !this.canResume(s.provider, s.term.cwd, s.sessionId)) throw new Error("Nothing to fork yet: send it a message first.");
+    const nid = randomUUID();
+    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: nid, [L.provider]: s.provider };
+    for (const k of [L.worktree, L.model, L.mode]) if (s.term.labels?.[k]) labels[k] = s.term.labels[k];
+    labels[L.title] = `${this.view(s).title} (fork)`;
+    labels[L.forkOf] = s.sessionId;
+    const w = this.worktreeOf(s);
+    return this.launch(labels, def.forkArgv(s.sessionId, nid), s.term.cwd, w ? w.repo : s.term.cwd);
+  }
+
+  // ---- queued messages: held by ADE (so they can be edited or dropped), sent when the agent rests.
+
+  queueMessage(id: string, text: string, images: string[] = []): { key: string } {
+    const s = this.need(id);
+    if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
+    if (!text.trim() && !images.length) throw new Error("Nothing to queue.");
+    const q = (this.state.state.queue ??= {});
+    const key = randomUUID();
+    q[id] = [...(q[id] ?? []), { key, text, images, ms: Date.now() }];
+    this.state.save();
+    this.markDirty(id);
+    return { key };
+  }
+
+  /** Take a message out of the queue (to drop it, or to edit it in the composer). */
+  unqueue(id: string, key: string): QueuedMessage | null {
+    const list = this.state.state.queue?.[id] ?? [];
+    const m = list.find((x) => x.key === key) ?? null;
+    if (!m) return null;
+    const rest = list.filter((x) => x.key !== key);
+    if (rest.length) this.state.state.queue![id] = rest;
+    else delete this.state.state.queue![id];
+    this.state.save();
+    this.markDirty(id);
+    return m;
+  }
+
+  /** Send a queued message now, into the CLI's own queue. */
+  async sendQueuedNow(id: string, key: string) {
+    const m = this.unqueue(id, key);
+    if (!m) throw new Error("That message was already sent.");
+    try {
+      return await this.send(id, m.text, m.images);
+    } catch (e) {
+      this.requeue(id, m);
+      throw e;
+    }
+  }
+
+  private requeue(id: string, m: QueuedMessage) {
+    const q = (this.state.state.queue ??= {});
+    q[id] = [m, ...(q[id] ?? [])];
+    this.state.save();
+    this.markDirty(id);
+  }
+
+  /** Send the next queued message of each agent that has rested a moment. */
+  private followQueues() {
+    const q = this.state.state.queue;
+    if (!q) return;
+    for (const [id, list] of Object.entries(q)) {
+      const s = this.sessions.get(id);
+      if (!s || s.term.state !== "live") {
+        // Gone or ended: its queue goes with it only when it is archived; an ended one keeps it.
+        if (!s) delete q[id];
+        continue;
+      }
+      const st = this.viewState(s);
+      const resting = (st === "idle" || st === "done") && !s.prompt && !s.pendingPrompt;
+      if (!resting) {
+        s.restSince = undefined;
+        continue;
+      }
+      s.restSince ??= Date.now();
+      if (s.flushingQueue || Date.now() - s.restSince < 1500 || !list.length) continue;
+      const m = list[0];
+      s.flushingQueue = true;
+      this.unqueue(id, m.key);
+      this.send(id, m.text, m.images)
+        .catch((e) => {
+          this.requeue(id, m);
+          this.emit("log", `queue ${id}: ${e.message}`);
+        })
+        .finally(() => {
+          s.flushingQueue = false;
+          // Give the CLI a moment to report the turn it started before the next one goes.
+          s.restSince = Date.now() + 6000;
+        });
+    }
+  }
+
+  /** A fork showing its source's chat: once its own transcript is there, show that instead. */
+  private followForks() {
+    for (const s of this.sessions.values()) {
+      const from = s.term.labels?.[L.forkOf];
+      if (!from) continue;
+      const p = s.sessionId ? PROVIDERS[s.provider].transcriptPath(s.term.cwd, s.sessionId, s.createdMs, new Set()) : undefined;
+      if (!p || !existsSync(p)) continue;
+      delete s.term.labels![L.forkOf];
+      this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.forkOf]: "" } }).catch(() => {});
+      if (s.forkPreview) {
+        s.clearChat();
+        this.startTail(s);
+        if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
+        this.markDirty(s.id);
+      }
+    }
+  }
+
+  /** Start a CLI in a new terminal with these labels, and adopt it. */
+  private async launch(labels: Record<string, string>, base: string[], cwd: string, project: string): Promise<AgentView> {
+    const hc = this.needHc();
+    const provider = labels[L.provider] as ProviderId;
+    const argv = [...base, ...launchArgs(provider, launchOf(labels))];
+    const t: HcTerminal = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
+    const s = this.adopt({ ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd })!;
+    this.state.touchProject(project);
+    this.markDirty(s.id);
     return this.view(s);
   }
 
@@ -1011,6 +1214,10 @@ export class AgentManager extends EventEmitter {
     if (o.forget) this.dropCheckpoints(id, s.term.cwd);
     this.state.state.archived = this.state.state.archived.slice(0, 200);
     delete this.state.state.seenTurn[id];
+    if (this.state.state.pinned) this.state.state.pinned = this.state.state.pinned.filter((x) => x !== id);
+    if (this.state.state.queue) delete this.state.state.queue[id];
+    this.noteRetry.delete(id);
+    if (this.state.state.markedUnread) this.state.state.markedUnread = this.state.state.markedUnread.filter((x) => x !== id);
     if (this.state.state.botSeen) delete this.state.state.botSeen[id];
     if (this.state.state.pending) delete this.state.state.pending[id];
     this.state.save();
@@ -1030,9 +1237,54 @@ export class AgentManager extends EventEmitter {
     this.markDirty(id);
   }
 
+  /** Messages across every agent's chat that hold `q` (case-insensitive; "quoted" for the exact
+   * case), newest agents first: a few per agent, each with a snippet around the match. */
+  search(q: string, limit = 40): { id: string; title: string; item: string; kind: "user" | "assistant"; snippet: string; ts?: string }[] {
+    const exact = /^".+"$/.test(q.trim());
+    const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
+    if (needle.length < 2) return [];
+    const out: ReturnType<AgentManager["search"]> = [];
+    const order = [...this.sessions.values()].filter((s) => s.provider !== "shell").sort((a, b) => this.view(b).activityMs - this.view(a).activityMs);
+    for (const s of order) {
+      const items = s.list();
+      let hits = 0;
+      for (let i = items.length - 1; i >= 0 && hits < 3; i--) {
+        const it = items[i];
+        if (it.kind !== "user" && it.kind !== "assistant") continue;
+        const at = exact ? it.text.indexOf(needle) : it.text.toLowerCase().indexOf(needle);
+        if (at < 0) continue;
+        const from = Math.max(0, at - 40);
+        const snippet = `${from > 0 ? "…" : ""}${it.text.slice(from, at + needle.length + 60).replace(/\s+/g, " ").trim()}${at + needle.length + 60 < it.text.length ? "…" : ""}`;
+        out.push({ id: s.id, title: this.view(s).title, item: it.id, kind: it.kind, snippet, ts: it.ts });
+        hits++;
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  }
+
+  /** Pin an agent to the top of the sidebar, or unpin it. */
+  pin(id: string, on: boolean) {
+    this.need(id);
+    const list = (this.state.state.pinned ?? []).filter((x) => x !== id);
+    this.state.state.pinned = on ? [id, ...list] : list;
+    this.state.save();
+    this.markDirty(id);
+  }
+
+  /** Show an agent as unread again, until it is next looked at. */
+  markUnread(id: string) {
+    this.need(id);
+    const list = (this.state.state.markedUnread ?? []).filter((x) => x !== id);
+    this.state.state.markedUnread = [...list, id];
+    this.state.save();
+    this.markDirty(id);
+  }
+
   markSeen(id: string) {
     const s = this.sessions.get(id);
     if (!s) return;
+    if (this.state.state.markedUnread?.includes(id)) this.state.state.markedUnread = this.state.state.markedUnread.filter((x) => x !== id);
     this.state.state.seenTurn[id] = s.term.turn ?? 0;
     this.state.save();
     this.markDirty(id);

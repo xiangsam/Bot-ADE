@@ -11,7 +11,11 @@ import {
   chooseFolder,
   createAgent,
   dismissToast,
+  forkAgent,
   interrupt,
+  openAtMatch,
+  searchMessages,
+  type MessageHit,
   isPaletteOpen,
   projects,
   refreshProjects,
@@ -23,6 +27,7 @@ import {
   setViewMode,
   toastList,
   viewModeOf,
+  type ToastAction,
 } from "../store";
 import { Button, Kbd } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
@@ -131,29 +136,51 @@ export function EmptyState() {
 const shortName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 
 export function CommandPalette() {
+  // Messages across all agents, asked of the core as the query changes (after a short pause).
+  const query = signal("");
+  const hits = signal<MessageHit[]>([]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onQuery = (q: string) => {
+    query.set(q);
+    clearTimeout(timer);
+    if (q.trim().length < 3) return hits.set([]);
+    timer = setTimeout(async () => {
+      const r = await searchMessages(q);
+      if (query() === q) hits.set(r);
+    }, 150);
+  };
   const items = () => {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
       { id: "new", label: "New Agent…", group: "Actions", shortcut: "mod+n" },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: "mod+shift+a" },
+      { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
     ];
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: "mod+j" });
       if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: "mod+." });
+      if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork “${a.title}”`, group: "Actions" });
       list.push({ id: "archive", label: `Archive “${a.title}”…`, group: "Actions" });
     }
-    for (const x of agents()) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel] });
+    for (const x of agents()) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel, x.worktree?.branch ?? ""] });
+    hits().forEach((h, i) => list.push({ id: `msg:${i}`, label: h.snippet, group: "Messages", keywords: [query(), h.title] }));
     return list;
   };
   const run = (id: string) => {
     setPaletteOpen(false);
     const a = selected();
     if (id === "new") setNewAgentOpen(true);
-    else if (id === "archived") setArchiveOpen(true);
+    else if (id === "archived") setArchiveOpen(true, "archived");
+    else if (id === "sessions") setArchiveOpen(true, "cli");
+    else if (id === "fork" && a) forkAgent(a.id);
     else if (id === "toggle" && a) setViewMode(a.id, viewModeOf(a.id) === "chat" ? "terminal" : "chat");
     else if (id === "interrupt" && a) interrupt(a.id);
     else if (id === "archive" && a) confirmArchive(a.id, a.title, a.state !== "ended");
     else if (id.startsWith("go:")) select(id.slice(3));
+    else if (id.startsWith("msg:")) {
+      const h = hits()[Number(id.slice(4))];
+      if (h) openAtMatch(h.id, query());
+    }
   };
   return (
     <Dialog
@@ -170,7 +197,8 @@ export function CommandPalette() {
         <Command
           items={items()}
           autoFocus
-          placeholder="Search agents and actions"
+          placeholder="Search agents, messages and actions"
+          onQueryChange={({ query: q }) => onQuery(q)}
           onSelect={({ id }) => run(id)}
           onCancel={() => setPaletteOpen(false)}
           class="max-h-[420px]"
@@ -179,7 +207,7 @@ export function CommandPalette() {
           searchPrefix={<Icon name="search" size={16} tint={tint("muted-foreground")} />}
           listClass="p-1.5"
           itemClass="group rounded-[6px] px-2.5 py-[6px] focus:bg-primary"
-          renderItem={(e) => <PaletteRow entry={e} />}
+          renderItem={(e) => <PaletteRow entry={e} hit={e.id.startsWith("msg:") ? hits()[Number(e.id.slice(4))] : undefined} />}
           groupClass="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
           empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
         />
@@ -191,8 +219,8 @@ export function CommandPalette() {
 const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", toggle: "terminal", interrupt: "stop", archive: "archive" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
-function PaletteRow(props: { entry: CommandEntry }) {
-  const agentId = props.entry.id.startsWith("go:") ? props.entry.id.slice(3) : undefined;
+function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
+  const agentId = props.entry.id.startsWith("go:") ? props.entry.id.slice(3) : props.hit?.id;
   const a = () => (agentId ? agentById(agentId) : undefined);
   return (
     <View class="flex-1 flex-row items-center gap-2.5">
@@ -214,7 +242,7 @@ function PaletteRow(props: { entry: CommandEntry }) {
       </Text>
       <If when={a()}>
         <Text class="shrink text-[12px] text-muted-foreground group-focus:text-primary-foreground/80" style={{ numberOfLines: 1 }}>
-          {`${a()?.providerLabel} · ${a()?.project}`}
+          {props.hit ? `${props.hit.kind === "user" ? "You" : a()?.providerLabel} · ${a()?.title}` : `${a()?.providerLabel} · ${a()?.project}`}
         </Text>
       </If>
       <View class="flex-1" />
@@ -225,7 +253,7 @@ function PaletteRow(props: { entry: CommandEntry }) {
   );
 }
 
-function ToastView(props: { id: number; title: string; tone: "info" | "error"; leaving?: boolean }) {
+function ToastView(props: { id: number; title: string; tone: "info" | "error"; leaving?: boolean; action?: ToastAction }) {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 12 } });
   if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [12, 0] }, duration: dur.slow, easing: settle });
   effect(() => {
@@ -242,6 +270,20 @@ function ToastView(props: { id: number; title: string; tone: "info" | "error"; l
       <Text class="max-w-[420px] text-[12px] text-foreground" style={{ numberOfLines: 3 }}>
         {props.title}
       </Text>
+      <If when={props.action}>
+        <View
+          role="button"
+          focusable
+          accessibilityLabel={props.action?.label}
+          onPress={() => {
+            props.action?.run();
+            dismissToast(props.id);
+          }}
+          class="rounded-[5px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Text class="text-[12px] font-semibold text-primary">{props.action?.label}</Text>
+        </View>
+      </If>
       <View role="button" focusable accessibilityLabel="Dismiss" onPress={() => dismissToast(props.id)} class="rounded-[5px] p-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
         <Icon name="close" size={12} tint={tint("muted-foreground")} />
       </View>
@@ -253,7 +295,7 @@ export function Toasts() {
   return (
     <View class="absolute bottom-24 left-0 right-0 items-center gap-2" style={{ pointerEvents: "box-none" }}>
       <Each of={toastList()} key={(t) => t.id}>
-        {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} leaving={t().leaving} />}
+        {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} leaving={t().leaving} action={t().action} />}
       </Each>
     </View>
   );

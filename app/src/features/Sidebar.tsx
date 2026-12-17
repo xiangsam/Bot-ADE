@@ -3,9 +3,10 @@
 import { createMotion, effect, keymap, Scroll, Text, View, type ViewRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
-import { listTime, shortPath } from "../lib/format";
+import { elapsed, listTime, shortPath } from "../lib/format";
 import { agentMenu, worktreeMenu } from "./actions";
 import {
+  clock,
   botAgent,
   coreStatus,
   startBot,
@@ -61,6 +62,11 @@ function Trailing(props: { agent: Agent }) {
         <Icon name="branch" size={11} tint={tint("faint")} />
       </If>
       <If when={(a().state === "working" || a().state === "starting") && a().role !== "service"}>
+        <If when={a().workingSinceMs && !a().role}>
+          <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+            {elapsed(clock() - a().workingSinceMs!)}
+          </Text>
+        </If>
         <Spinner size={11} role="faint" />
       </If>
       {/* A server that runs is fine, not busy: a steady dot, never a ring. */}
@@ -293,7 +299,7 @@ function Footer() {
       <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined}>
         {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting ADE core…"}
       </Text>
-      <IconButton icon="archive" label="Archived Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true)} />
+      <IconButton icon="archive" label="Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
     </View>
   );
 }
@@ -335,6 +341,7 @@ export function Sidebar() {
         >
           <View>
             <Section k="needs" />
+            <Section k="pinned" />
             <Section k="working" />
             <Section k="today" />
             <Section k="yesterday" />

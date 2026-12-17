@@ -14,7 +14,7 @@ mount(() => (
       <UserRow item={user("c", "Compare all of these", 6, pics)} />
       <UserRow item={user("t", "These three", 3, pics.slice(0, 3))} />
       <UserRow item={user("d", "", 1)} />
-      <QueuedRow text="And this one?" images={pics.slice(3, 4)} to="Codex" />
+      <QueuedRow agentId="x" item={{ key: "q", text: "And this one?", images: pics.slice(3, 4), ms: 0 }} to="Codex" />
     </Scroll>
   </Window>
 ));

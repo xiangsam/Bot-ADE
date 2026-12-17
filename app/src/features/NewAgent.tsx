@@ -4,7 +4,7 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setNewAgentOpen, worktreeList } from "../store";
+import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setArchiveOpen, setNewAgentOpen, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -334,6 +334,8 @@ export function NewAgentDialog() {
 
       {/* A hairline over the buttons while the fields scroll, as Mac sheets show one. */}
       <View class={`-mx-5 -mt-2 flex-row items-center justify-end gap-2 border-t px-5 pt-3 ${contentH() > viewportH() + 1 ? "border-line" : "border-transparent"}`}>
+        <Button label="Open Existing Session…" onPress={() => setArchiveOpen(true, "cli")} />
+        <View class="flex-1" />
         <Button label="Cancel" onPress={() => setNewAgentOpen(false)} />
         <Button label={busy() ? (worktreeOn() ? "Creating Worktree…" : "Starting…") : "Start"} variant="prominent" disabled={busy()} onPress={start} />
       </View>

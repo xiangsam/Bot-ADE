@@ -21,6 +21,13 @@ export interface PromptCard {
   hint?: string;
 }
 
+export interface QueuedMessage {
+  key: string;
+  text: string;
+  images: string[];
+  ms: number;
+}
+
 export interface Agent {
   id: string;
   terminal: string;
@@ -34,6 +41,10 @@ export interface Agent {
   statusMsg?: string;
   turn: number;
   unread: boolean;
+  pinned?: boolean;
+  workingSinceMs?: number;
+  /** Messages ADE holds until the turn ends. */
+  queued?: QueuedMessage[];
   createdMs: number;
   activityMs: number;
   sessionId?: string;

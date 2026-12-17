@@ -55,7 +55,8 @@ function applicationMenu() {
           { label: "New Agent…", shortcut: "mod+n", onSelect: () => setNewAgentOpen(true) },
           { label: "Command Palette…", shortcut: "mod+k", onSelect: () => setPaletteOpen(!isPaletteOpen()) },
           { type: "separator" },
-          { label: "Archived Sessions…", shortcut: "mod+shift+a", onSelect: () => setArchiveOpen(true) },
+          { label: "Open Session from a CLI…", onSelect: () => setArchiveOpen(true, "cli") },
+          { label: "Archived Sessions…", shortcut: "mod+shift+a", onSelect: () => setArchiveOpen(true, "archived") },
         ],
       },
       {
