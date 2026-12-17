@@ -123,6 +123,10 @@ export function select(id: string | null) {
   if (prev) core.call("chat.close", { id: prev }).catch(() => {});
   selectedId.set(id);
   if (id) {
+    // An agent the workspace filter hides (from ⌘K, a notification): the sidebar shows All again.
+    const a = agentsById()[id];
+    const ws = selectedWorkspace();
+    if (a && ws && a.role !== "bot" && repoKey(a) !== ws) setWorkspace(null);
     openChat(id);
     core.call("agents.seen", { id }).catch(() => {});
   }
@@ -567,6 +571,8 @@ export const workspaces = computed(() => {
     if (sectionOf(a) === "needs") w.attention++;
     m.set(key, w);
   }
+  // A repo with only a kept worktree left: its chip stays, as selectedWorkspace keeps it chosen.
+  for (const t of worktreeList()) if (!m.has(t.repo)) m.set(t.repo, { key: t.repo, name: t.repoName, activityMs: t.createdMs, attention: 0 });
   // Most recent first, but only re-sorted when a repo comes or goes: chips don't shuffle
   // under the pointer while agents work.
   const keys = [...m.keys()].sort().join("\n");
@@ -899,6 +905,7 @@ export const canUndoArchive = () => lastArchived() !== null;
 /** Whether a message field (the composer, or the empty window's) has the focus, and what the empty window's holds. */
 const messageFocus = signal(false);
 export const setMessageFocus = (on: boolean) => messageFocus.set(on);
+export const isMessageFocused = () => messageFocus();
 export const emptyDraft = signal("");
 /** ⌘Z undoes the archive from a message field only while it is empty: typed text keeps its own undo. */
 export const undoArchiveInField = () => {
@@ -1123,6 +1130,10 @@ export async function removeWorktree(id: string, force: boolean): Promise<boolea
     toast(`Couldn't remove the worktree: ${(e as Error).message}`, "error");
     return false;
   }
+}
+/** A worktree's setup run again, after it failed or was stopped. */
+export async function rerunSetup(id: string) {
+  await run("Couldn't run the setup", () => core.call("worktrees.setup", { id }));
 }
 export async function mergeWorktree(id: string) {
   const r = await run("Couldn't merge", () => core.call<{ into: string }>("worktrees.merge", { id }));

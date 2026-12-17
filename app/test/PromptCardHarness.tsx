@@ -3,6 +3,7 @@ import { mount, signal, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { PromptCard } from "../src/features/Composer";
+import { setMessageFocus } from "../src/store";
 import type { Agent, PromptCard as Card } from "../src/lib/core";
 
 const command = ["$ cat <<'EOF' > notes.txt", ...Array.from({ length: 14 }, (_, i) => `line ${i + 1}`), "EOF"].join("\n");
@@ -43,7 +44,9 @@ mount(() => (
       </BaseButton>
       <PromptCard agent={agent} card={card()} />
       {/* The message field keeps the focus after a send, as the composer's does. */}
-      <Input accessibilityLabel="Message field" autoFocus defaultValue="" class="h-8 border border-border" />
+      <Input accessibilityLabel="Message field" autoFocus defaultValue="" onFocus={() => setMessageFocus(true)} onBlur={() => setMessageFocus(false)} class="h-8 border border-border" />
+      {/* Any other field: ⌘K's, Find's, a branch or a commit message. Its digits are its own. */}
+      <Input accessibilityLabel="Other field" defaultValue="" class="h-8 border border-border" />
     </View>
   </Window>
 ));

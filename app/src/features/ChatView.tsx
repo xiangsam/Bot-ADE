@@ -248,11 +248,11 @@ function Images(props: { count: number; alone: boolean }) {
 }
 
 /** A small, quiet text action under a queued message, after a faint "·". */
-function QueuedAction(props: { label: string; hidden?: boolean; onPress: () => void }) {
+function QueuedAction(props: { label: string; hidden?: boolean; tooltip?: string; onPress: () => void }) {
   return (
     <If when={!props.hidden}>
       <Text class="text-[11px] text-faint">·</Text>
-      <View role="button" focusable accessibilityLabel={props.label} onPress={props.onPress} class="group rounded-[4px] px-0.5 focus-visible:outline-2 focus-visible:outline-ring">
+      <View role="button" focusable accessibilityLabel={props.label} accessibilityHint={props.tooltip} tooltip={props.tooltip} onPress={props.onPress} class="group rounded-[4px] px-0.5 focus-visible:outline-2 focus-visible:outline-ring">
         <Text class="text-[11px] text-muted-foreground group-hover:text-foreground">{props.label}</Text>
       </View>
     </If>
@@ -265,8 +265,8 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   const n = () => props.item.images.length;
   const text = () => props.item.text;
   const queuedMenu = () => [
-    { label: "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
-    { label: "Send Now", onSelect: () => sendQueuedNow(props.agentId, props.item.key) },
+    { label: n() > 0 ? "Edit (not with images attached)" : "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
+    { label: `Send to ${props.to} Now`, onSelect: () => sendQueuedNow(props.agentId, props.item.key) },
     { type: "separator" as const },
     { label: "Remove", onSelect: () => removeQueued(props.agentId, props.item.key) },
   ];
@@ -291,9 +291,11 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
       </If>
       <View class="flex-row items-center gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
-        <Text class="text-[11px] text-muted-foreground">Queued · sends when this turn ends</Text>
+        <Text class="text-[11px] text-muted-foreground" tooltip={n() > 0 ? "A message with images can't go back into the message field to edit: remove it and send it again." : undefined}>
+          Queued · sends when this turn ends
+        </Text>
         <QueuedAction label="Edit" hidden={n() > 0} onPress={() => editQueued(props.agentId, props.item.key)} />
-        <QueuedAction label="Send Now" onPress={() => sendQueuedNow(props.agentId, props.item.key)} />
+        <QueuedAction label={`Send to ${props.to}`} tooltip={`Hands it to ${props.to}'s own queue now, instead of waiting for this turn to end`} onPress={() => sendQueuedNow(props.agentId, props.item.key)} />
         <QueuedAction label="Remove" onPress={() => removeQueued(props.agentId, props.item.key)} />
       </View>
     </View>

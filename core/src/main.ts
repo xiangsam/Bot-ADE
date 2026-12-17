@@ -107,6 +107,7 @@ const handlers: Record<string, Handler> = {
   "git.createPr": (p) => mgr.createPullRequest(String(p.id), { title: String(p.title ?? ""), body: String(p.body ?? ""), draft: !!p.draft }),
   "git.discard": (p) => mgr.discard(String(p.id), String(p.path ?? "")),
   "worktrees.merge": (p) => mgr.mergeWorktree(String(p.id)),
+  "worktrees.setup": (p) => mgr.rerunSetup(String(p.id)),
   "worktrees.remove": (p) => mgr.removeWorktree(String(p.id), !!p.force),
   "archive.list": () => mgr.archived(),
   "archive.restore": (p) => mgr.restoreArchived(p.id),

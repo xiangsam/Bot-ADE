@@ -18,6 +18,9 @@ import {
   focusComposer,
   isListActive,
   draftOf,
+  isMessageFocused,
+  isNewAgentOpen,
+  isPaletteOpen,
   filesOf,
   interrupt,
   pressKeys,
@@ -142,12 +145,13 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const plan = () => (kind() === "plan" && tool()?.name === "ExitPlanMode" ? tool()?.detail : undefined);
   // 1–9 choose an option while the card shows: also from the message field (which keeps its focus
   // after a send) while it is empty, since a CLI with a menu open takes no message anyway. Typed
-  // text keeps its digits.
+  // text keeps its digits, and so does every other field (⌘K, Find, New Agent, a commit message).
   const typing = () => draftOf(props.agent.id).length > 0;
+  const fromField = () => isMessageFocused() && !typing() && !isPaletteOpen() && !isNewAgentOpen();
   effect(() => {
     const c = props.card;
     if (!c || inert()) return;
-    return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => choose(o)])), { when: typing() ? "notEditing" : "always" });
+    return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => choose(o)])), { when: fromField() ? "always" : "notEditing" });
   });
   return (
     <View

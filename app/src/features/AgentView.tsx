@@ -4,7 +4,7 @@ import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
+import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -209,9 +209,22 @@ function SetupNote(props: { id: string }) {
         <If when={running()} else={<Icon name="warning" size={14} tint={tint("warning")} />}>
           <Spinner size={12} />
         </If>
-        <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-          {running() ? "Setting up the worktree… Your first message is sent when it ends." : setup()?.exitCode == null ? "The worktree's setup was stopped." : `The worktree's setup failed (exit ${setup()?.exitCode}).`}
+        <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 2 }}>
+          {running()
+            ? "Setting up the worktree… Your first message is sent when it ends."
+            : `${setup()?.exitCode == null ? "Setup was stopped." : `Setup failed (exit ${setup()?.exitCode}).`} Your first message was sent anyway, so the agent may be missing dependencies.`}
         </Text>
+        <If when={!running()}>
+          <View
+            role="button"
+            focusable
+            accessibilityLabel="Run the worktree's setup again"
+            onPress={() => a()?.worktree && void rerunSetup(a()!.worktree!.id)}
+            class="rounded-[5px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Text class="text-[12px] text-primary">Run Setup Again</Text>
+          </View>
+        </If>
         <View
           role="button"
           focusable

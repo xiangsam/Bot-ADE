@@ -88,6 +88,7 @@ export function NewAgentDialog() {
   const chosen = signal<ProviderId[]>([lastProvider()]);
   const provider = () => chosen()[0];
   const several = () => chosen().length > 1;
+  let shiftKeyAt = 0;
   const folder = signal<string>("");
   /** No project: the core makes a folder in ~/.ade/scratch. */
   const scratch = signal(false);
@@ -266,7 +267,9 @@ export function NewAgentDialog() {
         <Text role="header" class="text-[15px] font-semibold text-foreground">
           New Agent
         </Text>
-        <Text class="text-[12px] text-muted-foreground">Starts the real CLI in herdr-core. Switch between chat and terminal at any time.</Text>
+        <Text class="text-[12px] text-muted-foreground">
+          {`Runs the real CLI. Switch between chat and terminal at any time${keyLabel("chat") && keyLabel("terminal") ? ` with ${keyLabel("chat")} and ${keyLabel("terminal")}` : ""}.`}
+        </Text>
       </View>
 
       {/* At small window heights the fields scroll; the title and the buttons stay put. */}
@@ -280,9 +283,18 @@ export function NewAgentDialog() {
               <View
                 role="button"
                 focusable
-                onPress={(e) => chosen.set(toggleHarness(chosen(), p().id, !!e?.modifiers?.shift))}
+                onPress={(e) => {
+                  // ⇧Space / ⇧Return already toggled it in onKeyDown: not twice.
+                  if (Date.now() - shiftKeyAt < 150) return;
+                  chosen.set(toggleHarness(chosen(), p().id, !!e?.modifiers?.shift));
+                }}
+                onKeyDown={(e) => {
+                  if (!e.modifiers.shift || (e.key !== " " && e.key !== "Enter")) return;
+                  shiftKeyAt = Date.now();
+                  chosen.set(toggleHarness(chosen(), p().id, true));
+                }}
                 accessibilityLabel={p().label}
-                accessibilityHint={p().id === "shell" ? undefined : "Shift-click to start several side by side"}
+                accessibilityHint={p().id === "shell" ? undefined : "Shift-click, or Shift-Space, to start several side by side"}
                 accessibilityState={{ selected: chosen().includes(p().id) }}
                 class={`h-[28px] flex-row items-center gap-1.5 rounded-[7px] px-3 transition-colors duration-150 ${chosen().includes(p().id) ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
               >
@@ -297,7 +309,7 @@ export function NewAgentDialog() {
             ? `${chosen().length} agents get the same first message, each in its own worktree with its default model (Settings ▸ Agents).`
             : provider() === "shell"
               ? " "
-              : "⇧-click another to run the same message in several, side by side."}
+              : "⇧-click (or ⇧Space) another to run the same message in several, side by side."}
         </Text>
       </View>
 

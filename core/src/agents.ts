@@ -2051,6 +2051,15 @@ export class AgentManager extends EventEmitter {
     await this.runInWorktree(w, "setup", "Setup", script);
   }
 
+  /** A failed (or stopped) setup run again: its old terminal goes, a new one starts. */
+  async rerunSetup(id: string) {
+    const w = this.needWorktree(id);
+    const old = this.inWorktree(id).filter((s) => s.term.labels?.[L.role] === "setup");
+    if (old.some((s) => s.term.state === "live")) throw new Error("The setup is still running.");
+    for (const s of old) await this.archive(s.id, { forget: true }).catch(() => {});
+    await this.startSetup(w);
+  }
+
   private async startServices(w: Worktree) {
     const cfg = readConfig(w.repo);
     if (!cfg.terminals.length || this.inWorktree(w.id).some((s) => s.term.labels?.[L.role] === "service")) return;

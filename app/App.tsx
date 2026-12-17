@@ -1,5 +1,5 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
-import { createAnimatedValue, effect, mount, setColorScheme, signal, untracked, View } from "nsh";
+import { computed, createAnimatedValue, effect, mount, setColorScheme, signal, untracked, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
 import { currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
@@ -44,14 +44,26 @@ import {
   closeSettings,
   openSettings,
   settings,
-  settingsWindow, undoArchive, undoArchiveInField } from "./src/store";
+  settingsWindow, undoArchive, undoArchiveInField, chatOf, gitStateOf, pullRequestOf, worktreeList } from "./src/store";
 
 startStore();
 
 /** The menu bar: every command with its shortcut, so they are discoverable. */
 function applicationMenu() {
+  // The selected agent's own messages, as Go to Message lists them: the menu bar is rebuilt when
+  // one is sent, not on each streamed reply.
+  const sentKey = computed(() => {
+    const a = selected();
+    return a ? chatOf(a.id).filter((it) => it.kind === "user").map((it) => it.id).join(" ") : "";
+  });
   effect(() => {
     const a = selected();
+    sentKey();
+    if (a) {
+      gitStateOf(a.id);
+      pullRequestOf(a.id);
+      if (a.worktree) worktreeList();
+    }
     const mode = a ? viewModeOf(a.id) : "chat";
     const noChat = !a || a.provider === "shell";
     Menu.setApplicationMenu([
@@ -124,7 +136,7 @@ function applicationMenu() {
           { type: "separator" },
           // The same actions as the agent's own menus: Pin, Snooze, Fork, Go To… all reachable from here.
           ...(a
-            ? agentMenu(a, true)
+            ? untracked(() => agentMenu(a, true))
             : [
                 { label: "Rename…", disabled: true },
                 { label: "Reveal in Finder", shortcut: shortcutOf("reveal"), disabled: true },

@@ -32,7 +32,7 @@ const groups = (): { title: string; rows: [string, string][] }[] => [
       ["Your previous / next message", "⌃⌘↑ / ⌃⌘↓"],
       ["Mention a file", "@"],
       ["Recall an earlier message", "↑ in an empty field"],
-      ["Start several agents on one message", "⇧-click harnesses"],
+      ["Start several agents on one message", "⇧-click or ⇧Space on harnesses"],
       ["Go to the message field", k("focusComposer")],
       ["Interrupt", k("interrupt")],
       ["Reveal in Finder", k("reveal")],

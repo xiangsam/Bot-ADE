@@ -81,6 +81,10 @@ test("a card's numbers answer it from an empty, focused message field instead of
   expect(app.texts()).toContain("Press 1–2 to choose");
   await app.keyboard.press("2");
   expect(app.value("Message field")).toBe("");
+  // Any other field keeps its digits: a PR number in New Agent mustn't answer "Yes, proceed".
+  await app.type("Other field", "fix-");
+  await app.keyboard.press("2");
+  expect(app.value("Other field")).toBe("fix-2");
 });
 
 test("attention: notes on a change of state only, never while the user looks at that agent", async () => {

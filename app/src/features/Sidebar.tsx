@@ -328,7 +328,7 @@ function Workspaces() {
     return last.key === selectedWorkspace() ? list[0].key : last.key;
   };
   return (
-    <If when={workspaces().length > 1}>
+    <If when={workspaces().length > 1 || !!selectedWorkspace()}>
       <View class="pb-1">
         <SectionTitle title="Workspaces" />
         <View class="flex-row items-center gap-0.5 overflow-hidden px-2" role="radiogroup" accessibilityLabel="Workspaces">
@@ -436,10 +436,22 @@ export function Sidebar() {
         <If
           when={!empty()}
           else={
-            <View class="items-center gap-1 px-6 pt-10">
-              <Text class="text-[13px] font-medium text-muted-foreground">No agents yet</Text>
-              <Text class="text-center text-[12px] text-faint">{keyLabel("newAgent") ? `Start one with ${keyLabel("newAgent")}.` : "Start one with File ▸ New Agent."}</Text>
-            </View>
+            <If
+              when={!selectedWorkspace()}
+              else={
+                <View class="items-center gap-1 px-6 pt-6">
+                  <Text class="text-center text-[13px] font-medium text-muted-foreground">No agents in {workspaces().find((w) => w.key === selectedWorkspace())?.name ?? "this workspace"}</Text>
+                  <View role="button" focusable accessibilityLabel="Show All" onPress={() => setWorkspace(null)} class="rounded-[5px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+                    <Text class="text-[12px] text-primary">Show All</Text>
+                  </View>
+                </View>
+              }
+            >
+              <View class="items-center gap-1 px-6 pt-10">
+                <Text class="text-[13px] font-medium text-muted-foreground">No agents yet</Text>
+                <Text class="text-center text-[12px] text-faint">{keyLabel("newAgent") ? `Start one with ${keyLabel("newAgent")}.` : "Start one with File ▸ New Agent."}</Text>
+              </View>
+            </If>
           }
         >
           <View>

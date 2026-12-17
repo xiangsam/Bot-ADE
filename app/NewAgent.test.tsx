@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 test("⇧-click picks several harnesses; Start names how many; a plain click goes back to one", async () => {
   const app = await open("test/NewAgentHarness.tsx", { platform: "macos", width: 720, height: 760 });
-  expect(app.texts()).toContain("⇧-click another to run the same message in several, side by side.");
+  expect(app.texts()).toContain("⇧-click (or ⇧Space) another to run the same message in several, side by side.");
   await app.keyboard.down("shift");
   await app.press("Codex");
   await app.press("Pi");
