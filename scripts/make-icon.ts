@@ -1,4 +1,4 @@
-// Writes app/icon.svg, Shepherd's app icon: the dog from app/src/ui/shepherd.ts on a macOS icon
+// Writes app/icon.svg, Shepherd's app icon: the sitting dog from app/src/ui/shepherd.ts on a macOS icon
 // tile (an 824-point rounded square inside 1024, with a soft shadow), a sky over a meadow.
 //   node scripts/make-icon.ts
 import { writeFileSync } from "node:fs";
@@ -24,8 +24,8 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" wid
 </g>
 <g clip-path="url(#tile)">
   <path d="M60 760 C260 650 480 690 620 720 C760 750 880 700 980 660 L980 980 L60 980 Z" fill="url(#meadow)"/>
-  <g transform="translate(167 190) scale(6.9)">
-${shepherdSvg()}
+  <g transform="translate(172 178) scale(6.8)">
+${shepherdSvg("sit")}
   </g>
 </g>
 </svg>

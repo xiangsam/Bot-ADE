@@ -7,7 +7,7 @@ import { modelLabel } from "../ui/Meter";
 import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
-import { Icon, ShepherdAvatar } from "../ui/Icon";
+import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
@@ -52,7 +52,7 @@ function Toolbar(props: { id: string }) {
       <View class="min-w-0 shrink flex-row items-center gap-1.5">
         {/* The bot's folder is its own business: its header is its face and "Shepherd ⌄". */}
         <If when={a()?.role === "bot"}>
-          <ShepherdAvatar size={18} />
+          <ShepherdAvatar size={22} mood={moodOf(a())} />
         </If>
         <If when={a()?.role !== "bot"}>
           <Text class="shrink-0 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>

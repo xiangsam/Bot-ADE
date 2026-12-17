@@ -1,7 +1,8 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
-import { Canvas, Path2D, type CanvasRenderingContext2D } from "nsh";
-import { SHEPHERD } from "./shepherd";
+import { Canvas, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
+import { drawShepherd, type Mood } from "./shepherd";
+import { reduced } from "./motion";
 import { tint } from "./theme";
 
 export type IconName =
@@ -576,33 +577,40 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
   );
 }
 
-/** Shepherd, the personal bot: the collie of the app icon (the same shapes, ui/shepherd.ts).
- * `quiet` draws it faded, for a bot that isn't running. */
-export function ShepherdAvatar(props: { size?: number; quiet?: boolean }) {
+/** Shepherd, the personal bot: the sitting collie of the app icon (the same shapes,
+ * ui/shepherd.ts), acting out its state. Working or done, its tail wags; needing you, its raised
+ * paw bobs (still with Reduce Motion). `quiet` fades it, for a bot that isn't running. */
+export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean }) {
   const size = () => props.size ?? 16;
+  const mood = () => props.mood ?? "sit";
+  const phase = signal(0);
+  effect(() => {
+    const m = mood();
+    if (reduced() || (m !== "work" && m !== "happy" && m !== "alert")) return phase.set(0);
+    const id = setInterval(() => phase.set(phase() + (m === "alert" ? 0.35 : 0.55)), 60);
+    return () => clearInterval(id);
+  });
   return (
     <Canvas
       style={{ pointerEvents: "none", width: size(), height: size(), opacity: props.quiet ? 0.45 : 1 }}
       accessibilityElementsHidden
       draw={(c, { width }) => {
-        // The head fills the square: the grid's 100 points, a little past the ears and chin.
-        const s = width / 92;
-        c.scale(s, s);
-        c.translate(-4, -6);
-        c.lineCap = "round";
-        c.lineJoin = "round";
-        for (const p of SHEPHERD) {
-          const path = new Path2D(p.d);
-          if (p.stroke) {
-            c.strokeStyle = p.stroke;
-            c.lineWidth = p.width ?? 1.5;
-            c.stroke(path);
-          } else {
-            c.fillStyle = p.fill!;
-            c.fill(path);
-          }
-        }
+        c.scale(width / 100, width / 100);
+        drawShepherd(c as any, pathOf, mood(), phase());
       }}
     />
   );
+}
+
+/** Parsed once: the dog redraws each frame while it wags. */
+const paths = new Map<string, Path2D>();
+const pathOf = (d: string) => paths.get(d) ?? (paths.set(d, new Path2D(d)), paths.get(d)!);
+
+/** The mood an agent's state puts Shepherd in. */
+export function moodOf(a: { state: string; unread?: boolean } | undefined): Mood {
+  if (!a || a.state === "ended") return "sleep";
+  if (a.state === "error") return "sad";
+  if (a.state === "blocked") return "alert";
+  if (a.state === "working" || a.state === "starting") return "work";
+  return a.unread ? "happy" : "sit";
 }

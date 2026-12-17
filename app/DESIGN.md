@@ -446,3 +446,18 @@ The app is **Shepherd**, and its personal bot is Shepherd too: a tricolour borde
 - `ShepherdAvatar`, a Canvas drawn with `Path2D`. It is the bot's mark in the sidebar row, Start Shepherd, the bot's header and ⌘K, and it is faded while the bot isn't running.
 
 A bot started before the rename is still labelled "Bot", and the view calls it Shepherd. Paths and ids keep the old name (`~/.ade`, `ade-core`, `dev.ade.app`, the `[ADE]` note prefix), so existing state, permissions and notifications carry over.
+
+## Shepherd sits, and acts out the state (v0.16.63)
+
+Shepherd is now a sitting collie, drawn from parts (`shepherd(mood, phase)` in `ui/shepherd.ts`). Its mood follows the bot's state (`moodOf`):
+
+| State | Mood | What it does |
+|---|---|---|
+| idle | sit | sits, tongue out |
+| working, starting | work | tilts its head, looks down at its work, wags its tail |
+| needs you | alert | raises a front paw (it bobs), brows up, mouth open |
+| done, unread | happy | happy eyes, tongue out, wags its tail |
+| error | sad | ears and tail down, sad brows |
+| ended | sleep | eyes closed, head lowered, "z z" |
+
+The wag and the paw bob redraw the canvas about every 60 ms, only in those moods, and not at all with Reduce Motion. The SVG paths are parsed once and cached. Today's tab shows a 56-point Shepherd over the herd: asleep when the bot is stopped, a paw up while agents need you, at work while they run, pleased once they've finished. The app icon is the sitting dog in its "sit" mood.

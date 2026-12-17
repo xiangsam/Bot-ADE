@@ -22,7 +22,8 @@ import {
   type Schedule,
 } from "../store";
 import { Button } from "../ui/Button";
-import { Icon, ProviderGlyph } from "../ui/Icon";
+import { Icon, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
+import type { Mood } from "../ui/shepherd";
 import { PullDown } from "../ui/PullDown";
 import { stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -49,6 +50,18 @@ export function TodayView() {
       stale: l.filter((a) => isStale(a, now)).length,
     };
   };
+  // Shepherd over its herd: asleep with the bot stopped; a paw up while agents need you; at
+  // work while they run; pleased once they've all finished.
+  const herd = (): { mood: Mood; line: string } => {
+    const c = counts();
+    const n = (k: number) => `${k} agent${k === 1 ? "" : "s"}`;
+    if (!botAgent() || botAgent()!.state === "ended") return { mood: "sleep", line: "Shepherd is asleep. Start it from the sidebar to hand it work." };
+    if (botAgent()!.state === "error") return { mood: "sad", line: "Shepherd stopped with an error. Its terminal (⌘2) says why." };
+    if (c.needs) return { mood: "alert", line: `${n(c.needs)} need${c.needs === 1 ? "s" : ""} you.` };
+    if (c.running) return { mood: "work", line: `Herding ${n(c.running)} at work.` };
+    if (c.idle) return { mood: "happy", line: `${n(c.idle)} finished. Nothing needs you.` };
+    return { mood: "sit", line: "All quiet. Ask Shepherd for anything." };
+  };
   const groups = () => {
     const today = workers().filter((a) => a.activityMs >= startOfDay);
     const by = new Map<string, Agent[]>();
@@ -66,6 +79,10 @@ export function TodayView() {
   };
   return (
     <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-6 px-6 pb-10 pt-6">
+      <View class="flex-row items-center gap-3 px-1" accessibilityLabel={herd().line}>
+        <ShepherdAvatar size={56} mood={herd().mood} />
+        <Text class="flex-1 text-[14px] leading-[20px] text-foreground">{herd().line}</Text>
+      </View>
       <View class="flex-row overflow-hidden rounded-[10px] border border-line bg-card" accessibilityLabel="Agents now">
         <Stat label="Running" value={counts().running} />
         <Stat label="Needs You" value={counts().needs} tone={counts().needs ? "warning" : undefined} />

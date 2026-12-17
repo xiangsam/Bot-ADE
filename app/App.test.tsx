@@ -636,3 +636,24 @@ test("a CLI's model menu: its default, its models by group (submenus when long),
   expect(modelPickLabel("codex", "b")).toBe("Model B");
   providerModels.set({});
 });
+
+test("Shepherd acts out the bot's state", async () => {
+  const { moodOf } = await import("./src/ui/Icon");
+  const { shepherd, shepherdSvg } = await import("./src/ui/shepherd");
+  expect(moodOf(undefined)).toBe("sleep");
+  expect(moodOf({ state: "ended" })).toBe("sleep");
+  expect(moodOf({ state: "error" })).toBe("sad");
+  expect(moodOf({ state: "blocked" })).toBe("alert");
+  expect(moodOf({ state: "working" })).toBe("work");
+  expect(moodOf({ state: "done", unread: true })).toBe("happy");
+  expect(moodOf({ state: "idle" })).toBe("sit");
+  // A paw goes up only when it needs you; the tail wags (moves with the phase) only working or happy.
+  const raised = (m: any) => shepherd(m).some((g) => g.rotate && g.ox === 43.3);
+  expect(raised("alert")).toBe(true);
+  expect(raised("sit")).toBe(false);
+  const tail = (m: any, p: number) => shepherd(m, p)[0]!.rotate ?? 0;
+  expect(tail("work", 0)).not.toBe(tail("work", 1));
+  expect(tail("sit", 0)).toBe(tail("sit", 1));
+  expect(shepherdSvg("sleep")).toContain("#8E8E93");
+  expect(shepherdSvg("sit")).not.toContain("#8E8E93");
+});

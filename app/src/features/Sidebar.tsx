@@ -38,7 +38,7 @@ import {
   type TimeKey,
 } from "../store";
 import { IconButton } from "../ui/Button";
-import { Icon, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
+import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -143,7 +143,7 @@ function AgentRow(props: { agent: () => Agent }) {
       class={`mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <If when={a().role === "bot"} else={<ProviderGlyph provider={a().provider} size={13} active={active()} />}>
-        <ShepherdAvatar size={15} quiet={!active()} />
+        <ShepherdAvatar size={20} mood={moodOf(a())} />
       </If>
       <Text
         class={`min-w-0 flex-1 text-[13px] ${a().unread ? "font-semibold text-foreground" : a().state === "ended" ? "text-muted-foreground" : "text-foreground"}`}
@@ -377,7 +377,7 @@ function BotRow() {
             onPress={startBot}
             class="mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <ShepherdAvatar size={15} quiet />
+            <ShepherdAvatar size={20} mood="sleep" quiet />
             <Text class="flex-1 text-[13px] text-muted-foreground">Start Shepherd</Text>
           </View>
         }
