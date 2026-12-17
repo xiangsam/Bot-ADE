@@ -246,9 +246,10 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   fill, which would read as a third view mode beside Chat and Terminal) drops a native menu from
   itself, as Xcode's scheme menu: a script runs on a press; one that ran has its own menu — Open
   in Browser (the address the server printed), Show Output, Stop, Run Again. A config's script
-  shows its command beside its name.
+  shows its command beside its name ("test — make check").
 - Running doesn't leave the chat: a toast offers Show. A one-shot run says how it ended — "“test”
-  passed", or "“test” failed (exit 3)" as an error — with Show Output, and its row turns unread.
+  finished" (the menu's "Done"), or "“test” failed (exit 3)" as an error — with Show Output, and
+  its row turns unread. A run the user stopped, or one killed without an exit status, says nothing.
 - Each run is a herdr-core terminal of its own in the agent's folder (a shell row in the sidebar,
   "script · running / done / failed (exit 3)"). A server gets a free port as $ADE_PORT, $ADE_URL
   and PORT. Two presses at once start one run. Running a script that runs returns that run; an ended run makes way for the new one.

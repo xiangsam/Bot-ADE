@@ -102,7 +102,7 @@ export function IconButton(props: {
     >
       <Icon name={props.icon} size={glyph()} tint={color()} weight={1.7} />
       <If when={props.dot}>
-        <View class="absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full bg-success" />
+        <View class="absolute right-[2px] top-[2px] h-[7.5px] w-[7.5px] rounded-full border-[1.5px] border-background bg-success" />
       </If>
     </BaseButton>
   );

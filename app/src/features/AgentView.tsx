@@ -3,7 +3,7 @@ import { createMotion, effect, openUrl, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, interrupt, refreshScripts, runScript, scriptsOf, stopAgent, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
+import { agentById, agents, attachPaths, interrupt, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -122,7 +122,7 @@ function Toolbar(props: { id: string }) {
 /** A config's script shows what it runs (a cloned repo's "test" could be anything); package.json's
  * are `npm run name`, which says nothing more. */
 const withCommand = (x: ProjectScript) =>
-  x.source === "package.json" ? x.name : `${x.name}    ${x.command.length > 44 ? `${x.command.slice(0, 43)}…` : x.command}`;
+  x.source === "package.json" ? x.name : `${x.name} — ${x.command.length > 44 ? `${x.command.slice(0, 43)}…` : x.command}`;
 
 /** Run Script ▸ each of the project's scripts: a press runs it; a running one (or one that ran)
  * has its own menu (open its address, show its output, stop it, run it again). */
@@ -144,7 +144,7 @@ function scriptsMenu(id: string, list: ProjectScript[]) {
               x.run.state === "running" && x.run.url ? { label: "Open in Browser", onSelect: () => void openUrl(x.run!.url!) } : null,
               { label: "Show Output", onSelect: () => select(x.run!.id) },
               x.run.state === "running"
-                ? { label: "Stop", onSelect: () => void stopAgent(x.run!.id).then(() => refreshScripts(id)) }
+                ? { label: "Stop", onSelect: () => void stopScriptRun(id, x.run!.id) }
                 : { label: "Run Again", onSelect: () => void runScript(id, x.name) },
             ],
           }

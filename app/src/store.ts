@@ -371,16 +371,23 @@ export interface ProjectScript {
 }
 const scriptsSig = signal<Record<string, ProjectScript[]>>({});
 /** Runs started here: when a one-shot one ends, it says how (a server's end needs no word). */
-const watchedRuns = new Map<string, { owner: string; name: string; service: boolean }>();
+const watchedRuns = new Map<string, { owner: string; name: string; service: boolean; stopped?: boolean }>();
+/** Stop a script's run: it ends without a word (the user knows why). */
+export function stopScriptRun(owner: string, runId: string) {
+  const w = watchedRuns.get(runId);
+  if (w) w.stopped = true;
+  return stopAgent(runId).then(() => refreshScripts(owner));
+}
 function noteRunEnded(a: Agent) {
   const w = watchedRuns.get(a.id);
   if (!w || a.state !== "ended") return;
   watchedRuns.delete(a.id);
   void refreshScripts(w.owner);
-  if (w.service) return;
+  // A server, a run the user stopped, or one with no exit status (killed): nothing to report.
+  if (w.service || w.stopped || a.exitCode == null) return;
   const show = { label: "Show Output", run: () => select(a.id) };
-  if (a.exitCode) toast(`“${w.name}” failed (exit ${a.exitCode})`, "error", show);
-  else toast(`“${w.name}” passed`, "info", show);
+  if (a.exitCode !== 0) toast(`“${w.name}” failed (exit ${a.exitCode})`, "error", show);
+  else toast(`“${w.name}” finished`, "info", show);
   if (selectedId() !== a.id) void core.call("agents.unread", { id: a.id }).catch(() => {});
 }
 /** The scripts of an agent's project, as last asked (empty until then). */
@@ -400,6 +407,9 @@ export async function runScript(id: string, name: string) {
   if (!a) return;
   const sc = scriptsOf(id).find((x) => x.name === name);
   watchedRuns.set(a.id, { owner: id, name, service: !!sc?.service });
+  // A quick script may have ended before the call came back.
+  const now = agentsById()[a.id];
+  if (now) noteRunEnded(now);
   toast(`Running “${name}”`, "info", { label: "Show", run: () => select(a.id) });
   setTimeout(() => void refreshScripts(id), 800);
 }
