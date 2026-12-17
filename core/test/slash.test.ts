@@ -88,8 +88,8 @@ test("slash commands: the installed Pi's own list, and commands used before that
   assert.equal(byName("quit")?.description, "Quit Pi");
   assert.equal(byName("settings"), undefined, "the installed release's list replaces the one here");
   const codex = slashCommands("codex", cwd, home, ["daybreak", "review"]);
-  assert.deepEqual(codex.find((c) => c.name === "daybreak"), { name: "daybreak", description: "Used before", kind: "builtin" });
+  assert.deepEqual(codex.find((c) => c.name === "daybreak"), { name: "daybreak", description: "", kind: "recent" });
   // A listed command keeps its own description.
-  assert.notEqual(codex.find((c) => c.name === "review")?.description, "Used before");
+  assert.notEqual(codex.find((c) => c.name === "review")?.kind, "recent");
   assert.equal(codex.filter((c) => c.name === "review").length, 1);
 });

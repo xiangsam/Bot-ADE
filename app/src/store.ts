@@ -349,9 +349,16 @@ export function findStep(dir: 1 | -1) {
 }
 
 /** What "/" offers in an agent's composer, fetched once per agent. */
-export type SlashCommand = { name: string; description: string; kind: "builtin" | "skill" | "custom" };
+export type SlashCommand = { name: string; description: string; kind: "builtin" | "skill" | "custom" | "recent" };
 const commandCache = signal<Record<string, SlashCommand[]>>({});
 const commandFetches = new Set<string>();
+/** Forget a remembered command (tagged Recent) for `id`'s CLI, everywhere that CLI runs. */
+export async function forgetCommand(id: string, name: string) {
+  const provider = agentsById()[id]?.provider;
+  if (!provider) return;
+  await run("Couldn't forget the command", () => core.call("commands.forget", { provider, name }));
+  commandCache.update((c) => Object.fromEntries(Object.entries(c).map(([k, list]) => [k, agentsById()[k]?.provider === provider ? list.filter((x) => !(x.kind === "recent" && x.name === name)) : list])));
+}
 export function slashCommandsOf(id: string): SlashCommand[] {
   if (!commandFetches.has(id)) {
     commandFetches.add(id);

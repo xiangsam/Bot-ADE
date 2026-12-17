@@ -74,6 +74,7 @@ const handlers: Record<string, Handler> = {
     const a = mgr.list().find((x) => x.id === p.id);
     return a ? slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider)) : [];
   },
+  "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
   "providers.modes": () =>
     Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
   "fs.apps": () => {

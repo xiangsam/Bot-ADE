@@ -10,7 +10,7 @@ export interface SlashCommand {
   name: string;
   description: string;
   /** Where it comes from: the CLI itself, a skill, or a custom command or prompt. */
-  kind: "builtin" | "skill" | "custom";
+  kind: "builtin" | "skill" | "custom" | "recent";
 }
 
 const BUILTIN: Record<"claude" | "codex" | "pi", [string, string][]> = {
@@ -312,7 +312,8 @@ export function slashCommands(provider: ProviderId, cwd: string, home = homedir(
   const all = [
     ...found,
     ...builtin.map(([name, description]) => ({ name, description, kind: "builtin" as const })),
-    ...used.map((name) => ({ name, description: "Used before", kind: "builtin" as const })),
+    // ADE doesn't know what they do: no description, tagged Recent.
+    ...used.map((name) => ({ name, description: "", kind: "recent" as const })),
   ];
   const seen = new Set<string>();
   return all.filter((c) => !seen.has(c.name) && !!seen.add(c.name));

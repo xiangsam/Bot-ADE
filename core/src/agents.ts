@@ -278,7 +278,8 @@ export class AgentManager extends EventEmitter {
       const upd = s.projector!.push(line);
       for (let it of upd.upserts) {
         if (it.kind === "user") it = withTextImages(it);
-        if (it.kind === "command" && !s.items.has(it.id)) this.noteCommand(s.provider, it.text);
+        // Claude's command rows, but not old ones replayed from transcripts at start.
+        if (it.kind === "command" && !s.items.has(it.id) && it.ts && Date.parse(it.ts) > this.startedMs) this.noteCommand(s.provider, it.text.split(" ")[0]);
         // The projector knows nothing of sub-agent progress: keep what the row had.
         const prev = it.kind === "tool" && !it.progress ? s.items.get(it.id) : undefined;
         if (prev?.kind === "tool" && prev.progress) it = { ...it, progress: prev.progress };
@@ -767,13 +768,26 @@ export class AgentManager extends EventEmitter {
   /** Send a message. `images` are image files to attach: Codex gets each one pasted on its own,
    * which its composer turns into a real attachment ("[Image #1]"); Claude Code and Pi get the
    * paths after the text, as their own paste does, and open them with their image-reading tools. */
+  private startedMs = Date.now();
+
+  /** Forget a remembered slash command. */
+  forgetCommand(provider: string, name: string) {
+    const all = { ...(this.state.state.usedCommands ?? {}) };
+    if (!all[provider]?.includes(name)) return;
+    all[provider] = all[provider].filter((n) => n !== name);
+    this.state.state.usedCommands = all;
+    this.state.save();
+  }
+
   /** Slash commands sent to `provider`'s CLI. */
   usedCommands(provider: string): string[] {
     return this.state.state.usedCommands?.[provider] ?? [];
   }
 
+  /** Remember a slash command sent to a CLI. Only a bare "/name" counts (a message that merely
+   * starts with a slash, "/tmp is full", does not), and only one sent or recorded from now on. */
   private noteCommand(provider: ProviderId, text: string) {
-    const name = /^\/([A-Za-z0-9][\w:.-]{0,63})(?=\s|$)/.exec(text.trim())?.[1];
+    const name = /^\/([A-Za-z0-9][\w:.-]{0,63})$/.exec(text.trim())?.[1];
     if (!name) return;
     const all = { ...(this.state.state.usedCommands ?? {}) };
     const before = all[provider] ?? [];

@@ -1,11 +1,12 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
 import { createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { windowState } from "nsh/desktop";
+import { Menu, windowState } from "nsh/desktop";
 import type { Agent, PromptCard as Card } from "../lib/core";
 import {
   attachData,
   attachmentsOf,
+  forgetCommand,
   attachPaths,
   clearAttachments,
   composerFocusRequests,
@@ -250,7 +251,7 @@ export function matchSlash(draft: string, commands: readonly SlashCommand[], max
 }
 
 /** The suggestions over the composer while a slash command is typed. */
-function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c: SlashCommand) => void }) {
+function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c: SlashCommand) => void; onForget: (c: SlashCommand) => void }) {
   // One name column for the rows shown, so the descriptions line up (12.5 pt mono ≈ 7.6 pt a character).
   const nameWidth = () => Math.min(300, Math.ceil(Math.max(...props.items.map((c) => c.name.length + 1)) * 7.6) + 4);
   return (
@@ -262,6 +263,9 @@ function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c:
             accessibilityLabel={`/${c().name}${c().description ? `, ${c().description}` : ""}`}
             accessibilityState={{ selected: i() === props.selected }}
             onPress={() => props.onPick(c())}
+            onContextMenu={(e: { pagePosition: { x: number; y: number } }) =>
+              c().kind === "recent" && Menu.popup([{ label: `Forget /${c().name}`, onSelect: () => props.onForget(c()) }], e.pagePosition)
+            }
             class={`h-[28px] flex-row items-center gap-3 rounded-[7px] px-2.5 ${i() === props.selected ? "bg-primary" : "hover:bg-hover"}`}
           >
             <Text class={`font-mono text-[12.5px] ${i() === props.selected ? "text-primary-foreground" : "text-foreground"}`} style={{ width: nameWidth(), numberOfLines: 1 }}>
@@ -271,7 +275,7 @@ function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c:
               {c().description}
             </Text>
             <If when={c().kind !== "builtin"}>
-              <Text class={`text-[11px] ${i() === props.selected ? "text-primary-foreground/70" : "text-faint"}`}>{c().kind === "skill" ? "Skill" : "Custom"}</Text>
+              <Text class={`text-[11px] ${i() === props.selected ? "text-primary-foreground/70" : "text-faint"}`}>{c().kind === "skill" ? "Skill" : c().kind === "recent" ? "Recent" : "Custom"}</Text>
             </If>
           </BaseButton>
         )}
@@ -353,7 +357,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
       <View class="overflow-hidden rounded-[20px] border border-border bg-card shadow-sm">
       <If when={suggestions().length > 0}>
-        <SlashList items={suggestions()} selected={slashSel()} onPick={complete} />
+        <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
       <If when={files().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5">
