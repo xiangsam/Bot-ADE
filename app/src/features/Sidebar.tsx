@@ -230,6 +230,14 @@ function Workspaces() {
     return chosen ? [top[0], chosen] : top;
   };
   const more = () => workspaces().filter((w) => !shown().some((s) => s.key === w.key));
+  // The chip that gives way when the row is short: the last repo shown, unless it is the chosen
+  // one (a chosen name always shows whole); then the other.
+  const squeezed = () => {
+    const list = shown();
+    if (list.length < 2) return undefined;
+    const last = list[list.length - 1];
+    return last.key === selectedWorkspace() ? list[0].key : last.key;
+  };
   return (
     <If when={workspaces().length > 1}>
       <View class="pb-1">
@@ -237,7 +245,7 @@ function Workspaces() {
         <View class="flex-row items-center gap-0.5 overflow-hidden px-2" role="radiogroup" accessibilityLabel="Workspaces">
           <Chip k={null} name="All" />
           <Each of={shown()} key={(w) => w.key}>
-            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={shown().indexOf(w()) === shown().length - 1 && shown().length > 1} />}
+            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={squeezed() === w().key} />}
           </Each>
           <If when={more().length > 0}>
             <View
