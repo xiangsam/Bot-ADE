@@ -863,6 +863,21 @@ export const chooseFolder = () => run("Couldn't open the folder picker", () => c
 const lastArchived = signal<string | null>(null);
 let lastArchivedTimer: ReturnType<typeof setTimeout> | undefined;
 export const canUndoArchive = () => lastArchived() !== null;
+/** Whether a message field (the composer, or the empty window's) has the focus, and what the empty window's holds. */
+const messageFocus = signal(false);
+export const setMessageFocus = (on: boolean) => messageFocus.set(on);
+export const emptyDraft = signal("");
+/** ⌘Z undoes the archive from a message field only while it is empty: typed text keeps its own undo. */
+export const undoArchiveInField = () => {
+  if (!canUndoArchive() || !messageFocus()) return false;
+  const sel = selectedId();
+  return (sel ? draftOf(sel) : emptyDraft()) === "";
+};
+/** The archive the toast names: its own agent, even when a later archive came after it. */
+export function undoArchiveOf(id: string) {
+  if (lastArchived() === id) undoArchive();
+  else void restoreArchived(id);
+}
 export function undoArchive(): boolean {
   const id = lastArchived();
   if (!id) return false;
@@ -880,7 +895,7 @@ export async function archiveAgent(id: string) {
     lastArchived.set(id);
     clearTimeout(lastArchivedTimer);
     lastArchivedTimer = setTimeout(() => lastArchived() === id && lastArchived.set(null), 30_000);
-    toast(title ? `Archived “${title}”` : "Archived", "info", { label: "Undo", run: () => undoArchive() || restoreArchived(id) });
+    toast(title ? `Archived “${title}”` : "Archived", "info", { label: "Undo", run: () => undoArchiveOf(id) });
   }
   if (selectedId() === id) {
     const next = order[i + 1] ?? order[i - 1];

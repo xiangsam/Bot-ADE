@@ -320,8 +320,8 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 
 ## Undo archive and notification sound (v0.16.24)
 
-- **⌘Z brings back the agent just archived**, as T3 and Paseo undo an archive. It works for 30 seconds, alongside the toast's Undo. The binding exists only during that window. The message field usually has the focus right after an archive, so ⌘Z works there too, but only while it is empty; a field with typed text keeps its own undo. Archiving keeps the worktree and the conversation (removing a worktree is its own step), so Undo is a full restore: the CLI resumes the same session.
-- **Settings ▸ Notifications ▸ Play a sound**, on by default, completes the T3 "Off / On / On with sound" choice. Off posts notifications silently; on uses the sound macOS uses for them.
+- **⌘Z brings back the agent just archived**, as T3 and Paseo undo an archive. It works for 30 seconds, alongside the toast's Undo. It works only during that window. With no text field focused, a binding takes ⌘Z. From an empty message field (where the focus usually is right after an archive), the Edit menu's Undo becomes "Undo Archive ⌘Z", so the menu bar says what the key will do. Any other field (find, rename, a dialog, a note) keeps its own undo. Each toast's Undo brings back its own agent, even when a later archive came after it. Archiving keeps the worktree and the conversation (removing a worktree is its own step), so Undo is a full restore: the CLI resumes the same session.
+- **Settings ▸ Notifications ▸ Play a sound**, on by default, completes the T3 "Off / On / On with sound" choice. Off posts notifications silently; on uses the sound macOS plays for them. It is dimmed while every kind of notification is off. The badge row says what it counts in its own detail.
 
 ## Deferred: other machines (gap #15)
 

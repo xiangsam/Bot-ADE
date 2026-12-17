@@ -309,11 +309,16 @@ function Notifications() {
           <Toggle checked={notifyOn("error")} onChange={toggle("error")} accessibilityLabel="Notify when an agent stops with an error" />
         </Row>
       </Group>
-      <Group footnote="The number of agents that need you or have something to review.">
-        <Row label="Play a sound" detail="The sound macOS uses for notifications.">
-          <Toggle checked={notifyOn("sound")} onChange={toggle("sound")} accessibilityLabel="Play a sound with notifications" />
+      <Group>
+        <Row label="Play a sound" detail="Uses the sound macOS plays for notifications.">
+          <Toggle
+            checked={notifyOn("sound")}
+            disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}
+            onChange={toggle("sound")}
+            accessibilityLabel="Play a sound with notifications"
+          />
         </Row>
-        <Row label="Badge on the Dock icon" last>
+        <Row label="Badge on the Dock icon" detail="Agents that need you or have something to review." last>
           <Toggle checked={notifyOn("badge")} onChange={toggle("badge")} accessibilityLabel="Badge on the Dock icon" />
         </Row>
       </Group>

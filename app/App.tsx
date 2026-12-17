@@ -45,8 +45,7 @@ import {
   closeSettings,
   openSettings,
   settings,
-  settingsWindow,
-} from "./src/store";
+  settingsWindow, undoArchive, undoArchiveInField } from "./src/store";
 
 startStore();
 
@@ -86,7 +85,8 @@ function applicationMenu() {
       {
         label: "Edit",
         submenu: [
-          { role: "undo" },
+          // Right after an archive, from an empty message field: ⌘Z brings the agent back, and says so.
+          undoArchiveInField() ? { label: "Undo Archive", shortcut: "mod+z", onSelect: () => void undoArchive() } : { role: "undo" },
           { role: "redo" },
           { type: "separator" },
           { role: "cut" },

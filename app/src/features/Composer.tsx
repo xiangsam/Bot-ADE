@@ -25,6 +25,7 @@ import {
   resumeAgent,
   resumeAgentAt,
   sendMessage,
+  setMessageFocus,
   setDraft,
   slashCommandsOf,
   type SlashCommand,
@@ -563,8 +564,14 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           value={draft()}
           onChange={({ value }) => setDraft(props.agent.id, value)}
           onSubmit={submit}
-          onFocus={() => focused.set(true)}
-          onBlur={() => focused.set(false)}
+          onFocus={() => {
+            focused.set(true);
+            setMessageFocus(true);
+          }}
+          onBlur={() => {
+            focused.set(false);
+            setMessageFocus(false);
+          }}
           onSelectionChange={(s) => caret.set(s)}
           onCompositionChange={(e) => composing.set(e.composing)}
           pasteBehavior="report"

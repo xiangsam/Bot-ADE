@@ -36,17 +36,13 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction,
-} from "../store";
+  type ToastAction, emptyDraft, setMessageFocus } from "../store";
 import { Button, Kbd } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { confirmArchive } from "./actions";
 import { cliMissing, showInstall, Welcome } from "./Welcome";
-
-/** What the empty window's field holds (⌘Z leaves a field with text to its own undo). */
-export const emptyDraft = signal("");
 
 export function EmptyState() {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
@@ -124,6 +120,8 @@ export function EmptyState() {
             multiline
             submitBehavior="submit"
             autoFocus
+            onFocus={() => setMessageFocus(true)}
+            onBlur={() => setMessageFocus(false)}
             ref={(r: any) => (field = r)}
             placeholder={missing() ? `${label()} isn't installed on this Mac` : `Message ${label()}`}
             accessibilityLabel={`First message for ${label()}`}
