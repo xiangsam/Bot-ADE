@@ -1492,11 +1492,13 @@ export class AgentManager extends EventEmitter {
     if (!all) return;
     let changed = false;
     for (const [id, r] of Object.entries(all)) {
-      if (r.at > now) continue;
+      const due = resumeDue(r.at, now);
+      if (due === "wait") continue;
       delete all[id];
       changed = true;
       const s = this.sessions.get(id);
-      if (!s) continue;
+      // Long past (ADE was closed through it): dropped rather than sent days late.
+      if (!s || due === "stale") continue;
       const state = this.viewState(s);
       try {
         if (state === "working" || state === "blocked" || state === "starting") this.queueMessage(id, r.text);
@@ -2433,4 +2435,10 @@ export class AgentManager extends EventEmitter {
 export function snoozeLeft(z: { until: number; turn: number } | undefined, turn: number, state: string, now = Date.now(), shell = false): number | undefined {
   if (!z || z.until <= now || (!shell && turn > z.turn) || state === "blocked" || state === "error") return undefined;
   return z.until;
+}
+
+/** A planned resume: not yet, send now, or too long past to send (over 12 hours: ADE was closed). */
+export function resumeDue(at: number, now: number): "wait" | "send" | "stale" {
+  if (at > now) return "wait";
+  return now - at > 12 * 3_600_000 ? "stale" : "send";
 }

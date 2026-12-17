@@ -42,10 +42,11 @@ export function usageSummary(list: readonly Agent[]): { rows: UsageRow[]; input:
 /** "$0.42", or "<$0.01". */
 export const dollars = (n: number) => (n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`);
 
-function Stat(props: { label: string; value: string; last?: boolean }) {
+/** A total as a figure over its label, as Get Info sets them: type, not a tile. */
+function Stat(props: { label: string; value: string }) {
   return (
-    <View class={`flex-1 gap-0.5 px-4 py-3 ${props.last ? "" : "border-r border-line"}`} accessible accessibilityLabel={`${props.label}: ${props.value}`}>
-      <Text class="text-[20px] font-semibold leading-[24px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+    <View class="gap-0.5 py-1" accessible accessibilityLabel={`${props.label}: ${props.value}`}>
+      <Text class="text-[17px] font-medium leading-[22px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
         {props.value}
       </Text>
       <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
@@ -72,12 +73,12 @@ export function UsageSheet() {
         </Text>
         <Text class="text-[12px] text-muted-foreground">Tokens each open agent's session has used, from its transcript.</Text>
       </View>
-      <View class="flex-row overflow-hidden rounded-[10px] border border-line bg-card">
+      <View class="flex-row gap-6 px-1">
         <Stat label="Input" value={tokens(sum().input)} />
         <Stat label="Cached" value={tokens(sum().cached)} />
-        <Stat label="Output" value={tokens(sum().output)} last={sum().cost === undefined} />
+        <Stat label="Output" value={tokens(sum().output)} />
         <If when={sum().cost !== undefined}>
-          <Stat label="Cost" value={dollars(sum().cost!)} last />
+          <Stat label="Cost" value={dollars(sum().cost!)} />
         </If>
       </View>
       <If
@@ -89,12 +90,16 @@ export function UsageSheet() {
           <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Input</Text>
           <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Cached</Text>
           <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Output</Text>
+          <If when={sum().cost !== undefined}>
+            <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Cost</Text>
+          </If>
         </View>
         <Scroll class="max-h-[300px]" contentClass="gap-[1px]" role="list" accessibilityLabel="Usage by agent">
           <Each of={sum().rows} key={(r) => r.agent.id}>
             {(r) => (
               <View
                 role="button"
+                focusable={false}
                 onPress={() => {
                   open.set(false);
                   select(r().agent.id);
@@ -108,7 +113,7 @@ export function UsageSheet() {
                     {r().agent.title}
                   </Text>
                   <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                    {[r().agent.worktree?.repoName ?? r().agent.project, modelLabel(r().agent.usage?.model), r().cost !== undefined ? dollars(r().cost!) : ""].filter(Boolean).join(" · ")}
+                    {[r().agent.worktree?.repoName ?? r().agent.project, modelLabel(r().agent.usage?.model)].filter(Boolean).join(" · ")}
                   </Text>
                 </View>
                 <Text class="w-[56px] text-right text-[12px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
@@ -120,6 +125,11 @@ export function UsageSheet() {
                 <Text class="w-[56px] text-right text-[12px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
                   {tokens(r().output)}
                 </Text>
+                <If when={sum().cost !== undefined}>
+                  <Text class="w-[56px] text-right text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                    {r().cost !== undefined ? dollars(r().cost!) : "—"}
+                  </Text>
+                </If>
               </View>
             )}
           </Each>

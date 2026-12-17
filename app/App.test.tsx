@@ -529,4 +529,11 @@ test("usage limits: when each CLI's wording says the limit resets", async () => 
   expect(limitReset("I'll add a rate limit to the API that resets every hour.", now)).toBe(null);
   expect(limitReset("The test passed.", now)).toBe(null);
   expect(limitReset("Our API's rate limit resets at 5pm each day.", now)).toBe(null);
+  expect(limitReset("The rate limit reached its cap; it resets 3pm, so I'll wait.", now)).toBe(null);
+  expect(limitReset("Context limit reached · /compact or /clear to continue", now)).toBe(null);
+  // Dates, for the longer waits.
+  expect(limitReset("Opus weekly limit reached ∙ resets Dec 21, 6am", now)).toBe(at(21, 6));
+  expect(limitReset("Weekly limit reached ∙ resets Dec 21 at 9am", now)).toBe(at(21, 9));
+  expect(limitReset("You've hit your usage limit. Try again at Dec 19th, 2026 3:45 PM.", now)).toBe(at(19, 15, 45));
+  expect(limitReset("Weekly limit reached ∙ resets Jan 2, 9am", now)).toBe(new Date(2027, 0, 2, 9, 0).getTime());
 });

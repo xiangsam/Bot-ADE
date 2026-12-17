@@ -6,6 +6,16 @@
 // A time names the Mac's own clock; a time zone in parentheses is read as a hint and ignored.
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** "Oct 9, 6am" (this year, or next once it has passed), "Dec 19th, 2026 3:45 PM". */
+function onDate(now: Date, month: number, day: number, year: number | undefined, h: number, m: number, ap: string): number | null {
+  if (h < 1 || h > 12 || m > 59 || day < 1 || day > 31) return null;
+  const hour = (h % 12) + (ap === "p" ? 12 : 0);
+  const d = new Date(year ?? now.getFullYear(), month, day, hour, m, 0, 0);
+  if (year === undefined && d.getTime() <= now.getTime()) d.setFullYear(d.getFullYear() + 1);
+  return d.getTime();
+}
 
 /** The next moment, after `now`, at `h:m` (on `weekday`, when given). */
 function nextAt(now: Date, h: number, m: number, weekday?: number): number {
@@ -34,10 +44,12 @@ function parseClock(s: string, now: Date): number | null {
 
 /** When the limit a message reports resets (ms), or null when it reports none. */
 export function limitReset(text: string, now = new Date()): number | null {
-  // Only the CLI's own notice: a reply that talks about some limit resetting is not one.
-  if (!/limit reached|hit your (usage )?limit/i.test(text)) return null;
+  // Only the CLI's own notice, which starts the message: a reply that talks about a limit is not one.
+  if (!/^\s*(?:(?:claude ai |\d+-hour |(?:opus |sonnet )?weekly )?(?:usage )?limit reached|you've hit your (?:usage )?limit)/i.test(text)) return null;
   const epoch = /usage limit reached\|(\d{10})/i.exec(text);
   if (epoch) return Number(epoch[1]) * 1000;
+  const dated = /(?:\bresets?|try again)\s+(?:at\s+|on\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?/i.exec(text);
+  if (dated) return onDate(now, MONTHS.indexOf(dated[1].slice(0, 3).toLowerCase()), Number(dated[2]), dated[3] ? Number(dated[3]) : undefined, Number(dated[4]), Number(dated[5] ?? 0), dated[6].toLowerCase());
   const resets = /limit\b[^\n]*?\bresets?\s+(?:at\s+)?([A-Za-z]{3,9},?\s+)?(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)/i.exec(text);
   if (resets) return parseClock(`${resets[1] ?? ""}${resets[2]}`, now);
   const at = /try again at\s+(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)/i.exec(text);

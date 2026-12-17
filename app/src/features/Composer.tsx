@@ -699,6 +699,9 @@ import { elapsed } from "../lib/format";
 
 /** As in Alma, above the composer while a turn runs: the step that runs now, for how long, and Stop. */
 /** When the usage limit the agent's latest reply reports resets: only from what it said since your last message. */
+/** Now, each minute: a reset that passes takes its strip away. */
+const limitNow = signal(Date.now());
+setInterval(() => limitNow.set(Date.now()), 60_000);
 function limitResetOf(id: string): number | null {
   const items = chatOf(id);
   for (let i = items.length - 1; i >= 0 && i >= items.length - 8; i--) {
@@ -708,7 +711,7 @@ function limitResetOf(id: string): number | null {
       // Read against when it was said: a reset that has passed offers nothing.
       const said = it.ts ? new Date(it.ts) : new Date();
       const at = limitReset(it.text, Number.isNaN(said.getTime()) ? new Date() : said);
-      if (at) return at > Date.now() ? at : null;
+      if (at) return at > limitNow() ? at : null;
     }
   }
   return null;
@@ -722,11 +725,12 @@ function LimitStrip(props: { agent: Agent }) {
     <View class="min-h-[34px] flex-row items-center gap-2 border-b border-line bg-well py-1 pl-3.5 pr-1.5" accessibilityLiveRegion="polite">
       <Icon name="clock" size={11} tint={tint("muted-foreground")} />
       <Text class="flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-        {props.agent.resumeAtMs ? `ADE sends “continue” at ${time()}` : `Usage limit reached · resets ${time()}`}
+        {props.agent.resumeAtMs ? `ADE sends “continue” at ${time()}` : "Usage limit reached"}
       </Text>
       <If
         when={props.agent.resumeAtMs}
-        else={<Button label={`Continue at ${time()}`} size="small" onPress={() => resumeAgentAt(props.agent.id, at())} />}
+        // A minute after the reset: one sent while the limit still holds is used up.
+        else={<Button label={`Continue at ${time()}`} size="small" onPress={() => resumeAgentAt(props.agent.id, at()! + 60_000)} />}
       >
         <Button label="Cancel" size="small" onPress={() => resumeAgentAt(props.agent.id, null)} />
       </If>
