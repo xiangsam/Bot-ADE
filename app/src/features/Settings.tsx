@@ -180,7 +180,7 @@ const unusedText = (d: number) => (d ? `After ${d} days` : "Never");
 function Worktrees() {
   const c = () => settings().cleanup ?? {};
   return (
-    <Group title="Worktrees" footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Its branch stays.">
+    <Group title="Worktrees" footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.">
       <Row label="Clean up after merged pull requests" detail="Once its agents are idle, archives them and removes the worktree.">
         <Toggle
           checked={!!c().merged}
@@ -203,7 +203,15 @@ function Worktrees() {
           }
         />
       </Row>
-      <Row label="Clean up now" detail={`Both rules once, unused meaning ${c().unusedDays || 7} days. Shows what would go first.`} last>
+      <Row
+        label="Check now"
+        detail={
+          c().unusedDays
+            ? "Checks for merged and unused worktrees now, and lists them before removing any."
+            : "Checks for merged worktrees, and ones unused for 7 days, now. Lists them before removing any."
+        }
+        last
+      >
         <Button label="Clean Up Now…" size="small" onPress={() => void cleanUpNow(c().unusedDays || 7)} />
       </Row>
     </Group>
