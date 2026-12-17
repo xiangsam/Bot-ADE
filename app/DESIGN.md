@@ -254,3 +254,14 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   "script · running / done / failed (exit 3)"). A server gets a free port as $ADE_PORT, $ADE_URL
   and PORT. Two presses at once start one run. Running a script that runs returns that run; an ended run makes way for the new one.
   Runs in a worktree go with it.
+
+## Declined: Codex status hooks (v0.16)
+
+- gaps.md suggested per-launch Codex hooks (PermissionRequest → needs you) through `-c`. Codex
+  0.174 accepts a `hooks` table, but runs a hook only once the user has trusted it in Codex's own
+  "Hooks need review" screen; trust is a `hooks.state."<file>:<event>:<i>:<j>".trusted_hash` that
+  Codex writes into ~/.codex/config.toml. The silent ways round it — forging that hash, or
+  `--dangerously-bypass-hook-trust` (which would also run a cloned repo's hooks unreviewed) — get
+  around a consent gate, so ADE doesn't. Codex's turn end already comes from `notify` and its
+  questions from the screen. If wanted later: an opt-in in Settings that adds the hook and lets
+  the user trust it once in Codex's own screen.

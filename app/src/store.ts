@@ -384,7 +384,8 @@ function noteRunEnded(a: Agent) {
   watchedRuns.delete(a.id);
   void refreshScripts(w.owner);
   // A server, a run the user stopped, or one with no exit status (killed): nothing to report.
-  if (w.service || w.stopped || a.exitCode == null) return;
+  // 130 / 143: ended by Ctrl-C or a kill (a Stop from the sidebar), not a failure.
+  if (w.service || w.stopped || a.exitCode == null || a.exitCode === 130 || a.exitCode === 143) return;
   const show = { label: "Show Output", run: () => select(a.id) };
   if (a.exitCode !== 0) toast(`“${w.name}” failed (exit ${a.exitCode})`, "error", show);
   else toast(`“${w.name}” finished`, "info", show);
