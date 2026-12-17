@@ -361,6 +361,32 @@ export async function refreshProjects() {
   } catch {}
 }
 
+// ---- the welcome screen: which CLIs are installed, and where the CLIs were used lately --------
+export interface CliInstall {
+  id: "claude" | "codex" | "pi";
+  path?: string;
+  version?: string;
+}
+export interface RecentFolder {
+  path: string;
+  name: string;
+  provider: ProviderId;
+  lastUsed: number;
+}
+const clisSig = signal<CliInstall[] | null>(null);
+const recentFoldersSig = signal<RecentFolder[]>([]);
+/** null until the core has looked. */
+export const installedClis = () => clisSig();
+export const recentFolders = () => recentFoldersSig();
+/** For fixtures: what the core would report. */
+export const setInstalledClis = (l: CliInstall[]) => clisSig.set(l);
+export async function refreshWelcome(fresh = false) {
+  await Promise.all([
+    core.call<CliInstall[]>("clis.installed", { fresh }).then((l) => clisSig.set(l), () => {}),
+    core.call<RecentFolder[]>("projects.recent").then((l) => recentFoldersSig.set(l), () => {}),
+  ]);
+}
+
 // ---- the sidebar: workspaces (repos) to narrow it to, and sections by time -------------
 /** The repo an agent belongs to: its worktree's repo, else its folder. */
 export const repoKey = (a: Agent) => a.worktree?.repo ?? a.cwd;

@@ -222,3 +222,17 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   picked is kept. The hidden title bar's 40 pt strip drags the window.
 - The app menu is ADE's own first menu (About, Settings…, Hide, Quit). A menu shortcut is written
   `mod+,`; nsh refuses `mod+comma`, and one bad shortcut takes the whole menu bar down with it.
+
+## Welcome (v0.16.2)
+
+- The empty state keeps its glyph, question and composer; under them, in the same 600 pt column:
+  - **Recent**: up to five git folders the CLIs were used in lately (their own session stores,
+    not /tmp, the bot's folder or ADE's worktrees), plain 28 pt rows with no card, as the sidebar's
+    sections. A press picks the folder in the composer and puts the cursor back in the field; it
+    starts nothing.
+  - **Agents on this Mac**, only while one of the three CLIs is missing (found as a login shell
+    finds them, aliases too): the version, or "Not found" with How to Install…, a sheet with the
+    command in a mono well, Copy, the docs and Check Again. Pi's installer is its own: the sheet
+    sends to pi.dev rather than guess a command.
+- A missing CLI can't be started: it is greyed in the harness pop-up ("— not installed"), and
+  Send is off with the reason. Settings ▸ Agents shows each CLI's version beside its name.

@@ -8,6 +8,8 @@ import { formatBytes, shortPath } from "../lib/format";
 import { core } from "../lib/core";
 import {
   coreInfo,
+  installedClis,
+  refreshWelcome,
   installedApps,
   logsPath,
   notifyOn,
@@ -169,6 +171,7 @@ function General() {
 }
 
 function Agents() {
+  void refreshWelcome();
   return (
     <>
       <Text class="px-1 text-[12px] text-muted-foreground">
@@ -189,6 +192,7 @@ function Agents() {
               <View class="flex-row items-center gap-1.5 px-1">
                 <ProviderGlyph provider={p()} size={13} active />
                 <Text class="text-[12px] font-semibold text-muted-foreground">{PROVIDER_LABEL[p()]}</Text>
+                <Text class="text-[12px] text-faint">{installNote(p())}</Text>
               </View>
               <View class="overflow-hidden rounded-[10px] border border-line bg-card">
                 <Row label="Model">
@@ -222,6 +226,13 @@ function Agents() {
       </Each>
     </>
   );
+}
+
+/** "2.1.351", "Not installed", or nothing before the core has looked. */
+function installNote(id: ProviderId): string {
+  const c = installedClis()?.find((x) => x.id === id);
+  if (!c) return "";
+  return c.path ? (c.version ?? "Installed") : "Not installed";
 }
 
 const CLAUDE_MODELS = [

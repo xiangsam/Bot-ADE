@@ -42,6 +42,7 @@ import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { confirmArchive } from "./actions";
+import { cliMissing, showInstall, Welcome } from "./Welcome";
 
 export function EmptyState() {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
@@ -50,12 +51,20 @@ export function EmptyState() {
   const text = signal("");
   const busy = signal(false);
   const chosen = signal<string | null>(null);
+  // Picking a recent folder puts the cursor back in the field.
+  const focusField = signal(0);
+  let field: { focus(): void } | undefined;
+  effect(() => {
+    if (focusField()) field?.focus();
+  });
   const folder = () => chosen() ?? projects()[0]?.path ?? "";
   const provider = () => lastProvider();
   const label = () => PROVIDER_LABEL[provider()];
+  const missing = () => cliMissing(provider());
   const start = async () => {
     const prompt = text().trim();
     if (busy() || !prompt) return;
+    if (missing()) return showInstall(provider() as "claude" | "codex" | "pi");
     // Without a folder (a first run), New Agent asks for one and keeps what was typed.
     if (!folder()) return openNewAgentWith({ prompt });
     busy.set(true);
@@ -67,7 +76,11 @@ export function EmptyState() {
   };
   const pickHarness = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
-      PROVIDERS.map((p) => ({ label: p.label, checked: p.id === provider(), onSelect: () => lastProvider.set(p.id) })),
+      PROVIDERS.map((p) =>
+        cliMissing(p.id)
+          ? { label: `${p.label} — not installed`, disabled: true }
+          : { label: p.label, checked: p.id === provider(), onSelect: () => lastProvider.set(p.id) },
+      ),
       e?.pagePosition,
     );
   const pickProject = (e?: { pagePosition?: { x: number; y: number } }) =>
@@ -106,7 +119,8 @@ export function EmptyState() {
             multiline
             submitBehavior="submit"
             autoFocus
-            placeholder={`Message ${label()}`}
+            ref={(r: any) => (field = r)}
+            placeholder={missing() ? `${label()} isn't installed on this Mac` : `Message ${label()}`}
             accessibilityLabel={`First message for ${label()}`}
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
           />
@@ -128,14 +142,16 @@ export function EmptyState() {
             </BaseButton>
             <BaseButton
               onPress={start}
-              disabled={busy() || !text().trim()}
-              accessibilityLabel={`Start ${label()}`}
+              disabled={busy() || !text().trim() || missing()}
+              accessibilityLabel={missing() ? `${label()} isn't installed` : `Start ${label()}`}
+              tooltip={missing() ? `${label()} isn't installed` : undefined}
               class={`h-[26px] w-[26px] items-center justify-center rounded-full ${text().trim() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
             >
               <Icon name="send" size={13} weight={2.2} tint={text().trim() ? tint("background") : tint("faint")} />
             </BaseButton>
           </View>
         </View>
+        <Welcome folder={folder()} onPick={(path) => (chosen.set(path), focusField.set(focusField() + 1))} />
       </View>
     </View>
   );

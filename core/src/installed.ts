@@ -21,7 +21,9 @@ export function parseInstalled(out: string): CliInstall[] {
   const found = new Map<string, CliInstall>();
   for (const line of out.split("\n")) {
     const [id, path, ver = ""] = line.split("\t");
-    if (CLIS.includes(id as CliId) && path?.startsWith("/")) found.set(id, { id: id as CliId, path, version: parseVersion(ver) });
+    // A path, or what an alias or function stands for ("alias claude=…"): the login shell agents
+    // start in finds those too.
+    if (CLIS.includes(id as CliId) && path?.trim()) found.set(id, { id: id as CliId, path: path.trim(), version: parseVersion(ver) });
   }
   return CLIS.map((id) => found.get(id) ?? { id });
 }

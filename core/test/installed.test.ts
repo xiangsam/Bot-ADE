@@ -10,10 +10,16 @@ test("versions from each CLI's --version line", () => {
 });
 
 test("installed CLIs: shell noise ignored, missing ones without a path", () => {
-  const out = "Last login: today\nclaude\t/Users/x/.local/bin/claude\t2.1.351 (Claude Code)\npi\t/opt/bin/pi\t\nzsh: junk\n";
+  const out = "Last login: today\ncodex\t\t\nclaude\t/Users/x/.local/bin/claude\t2.1.351 (Claude Code)\npi\t/opt/bin/pi\t\nzsh: junk\n";
   assert.deepEqual(parseInstalled(out), [
     { id: "claude", path: "/Users/x/.local/bin/claude", version: "2.1.351" },
     { id: "codex" },
     { id: "pi", path: "/opt/bin/pi", version: undefined },
   ]);
+});
+
+test("a CLI that is an alias counts as installed", () => {
+  const [claude] = parseInstalled("claude\talias claude='~/bin/claude --x'\t2.1.351 (Claude Code)\n");
+  assert.equal(claude.version, "2.1.351");
+  assert.ok(claude.path);
 });
