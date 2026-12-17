@@ -8,6 +8,10 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+/** How long, and how much, frames for a channel not yet registered are held. */
+const EARLY_HOLD_MS = 10_000;
+const EARLY_HOLD_BYTES = 8 << 20;
+
 export const Kind = {
   DATA: 0,
   CREDIT: 1,
@@ -124,6 +128,11 @@ export class HcClient extends EventEmitter {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private streams = new Map<number, StreamHandler>();
+  // Frames for a channel nobody has registered yet. herdr-core opens a stream (an attach's history
+  // and screen) right after its reply, often in the same read: they come before the caller, which
+  // registers once the reply's promise resolves, can. Held here for a moment, they are handed over
+  // when it registers; before this they were dropped, and an attached terminal had no history.
+  private early = new Map<number, { at: number; bytes: number; frames: [number, Buffer][] }>();
   private decoder = new FrameDecoder();
   private framed = false;
   private plainBuf = "";
@@ -175,7 +184,7 @@ export class HcClient extends EventEmitter {
       return;
     }
     const s = this.streams.get(channel);
-    if (!s) return;
+    if (!s) return this.holdEarly(channel, kind, payload);
     switch (kind) {
       case Kind.DATA:
         s.onData(payload);
@@ -240,6 +249,20 @@ export class HcClient extends EventEmitter {
 
   registerStream(channel: number, handler: StreamHandler) {
     this.streams.set(channel, handler);
+    const held = this.early.get(channel);
+    this.early.delete(channel);
+    for (const [kind, payload] of held?.frames ?? []) this.onFrame(channel, kind, payload);
+  }
+
+  private holdEarly(channel: number, kind: number, payload: Buffer) {
+    const now = Date.now();
+    // A channel never claimed (its caller failed or went away) is let go after a while.
+    for (const [ch, h] of this.early) if (now - h.at > EARLY_HOLD_MS) this.early.delete(ch);
+    const h = this.early.get(channel) ?? { at: now, bytes: 0, frames: [] };
+    if (h.bytes + payload.length > EARLY_HOLD_BYTES) return;
+    h.bytes += payload.length;
+    h.frames.push([kind, Buffer.from(payload)]);
+    this.early.set(channel, h);
   }
 
   sendData(channel: number, data: Buffer | string, kind: number = Kind.DATA) {
