@@ -62,7 +62,7 @@ export function packageScripts(dir: string): ProjectScript[] {
   const names = Object.keys(scripts).filter((n) => typeof scripts[n] === "string");
   return names
     .filter((n) => !(/^(pre|post)./.test(n) && names.includes(n.replace(/^(pre|post)/, ""))))
-    .filter((n) => /^[\w:.@/-]+$/.test(n))
+    .filter((n) => /^(?!-)[\w:.@/-]+$/.test(n))
     .slice(0, MAX)
     .map((n) => ({ name: n, command: `${pm} run ${n}`, service: SERVICE_NAME.test(n), source: "package.json" as const }));
 }

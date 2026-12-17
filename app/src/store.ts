@@ -370,6 +370,19 @@ export interface ProjectScript {
   run?: { id: string; state: "running" | "ended"; exitCode?: number; url?: string; port?: number };
 }
 const scriptsSig = signal<Record<string, ProjectScript[]>>({});
+/** Runs started here: when a one-shot one ends, it says how (a server's end needs no word). */
+const watchedRuns = new Map<string, { owner: string; name: string; service: boolean }>();
+function noteRunEnded(a: Agent) {
+  const w = watchedRuns.get(a.id);
+  if (!w || a.state !== "ended") return;
+  watchedRuns.delete(a.id);
+  void refreshScripts(w.owner);
+  if (w.service) return;
+  const show = { label: "Show Output", run: () => select(a.id) };
+  if (a.exitCode) toast(`“${w.name}” failed (exit ${a.exitCode})`, "error", show);
+  else toast(`“${w.name}” passed`, "info", show);
+  if (selectedId() !== a.id) void core.call("agents.unread", { id: a.id }).catch(() => {});
+}
 /** The scripts of an agent's project, as last asked (empty until then). */
 export const scriptsOf = (id: string) => scriptsSig()[id] ?? [];
 export async function refreshScripts(id: string): Promise<ProjectScript[]> {
@@ -385,6 +398,8 @@ export async function refreshScripts(id: string): Promise<ProjectScript[]> {
 export async function runScript(id: string, name: string) {
   const a = await run(`Couldn't run “${name}”`, () => core.call<Agent>("scripts.run", { id, name }));
   if (!a) return;
+  const sc = scriptsOf(id).find((x) => x.name === name);
+  watchedRuns.set(a.id, { owner: id, name, service: !!sc?.service });
   toast(`Running “${name}”`, "info", { label: "Show", run: () => select(a.id) });
   setTimeout(() => void refreshScripts(id), 800);
 }
@@ -825,6 +840,7 @@ export function startStore() {
     });
     const sel = selectedId();
     if (sel && sel !== keptUnread && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
+    for (const a of d.agents) if (a.role === "script") noteRunEnded(a);
     // An agent in a worktree that changed state may have changed its files or commits.
     if (d.agents.some((a) => a.worktree)) refreshWorktreesSoon();
   });

@@ -242,10 +242,14 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - A project's one-press commands, from its `ade.json` (or Paseo's `paseo.json`, T3 Code's
   `t3.json`: their shapes are read as they are), else `package.json` with the lockfile's manager.
   dev / start / serve / preview / watch, `type: "service"` and a T3 `previewUrl` mark a server.
-- The toolbar's ▶ (shown when the project has scripts, filled while one runs) opens a native menu,
-  as Xcode's scheme menu: a script runs on a press; one that ran has its own menu — Open in Browser
-  (the address the server printed), Show Output, Stop, Run Again.
+- The toolbar's ▶ (shown when the project has scripts; a 6 pt green dot while one runs, not a
+  fill, which would read as a third view mode beside Chat and Terminal) drops a native menu from
+  itself, as Xcode's scheme menu: a script runs on a press; one that ran has its own menu — Open
+  in Browser (the address the server printed), Show Output, Stop, Run Again. A config's script
+  shows its command beside its name.
+- Running doesn't leave the chat: a toast offers Show. A one-shot run says how it ended — "“test”
+  passed", or "“test” failed (exit 3)" as an error — with Show Output, and its row turns unread.
 - Each run is a herdr-core terminal of its own in the agent's folder (a shell row in the sidebar,
-  "script · running / done / failed (exit 3)"). A server gets a free port as $ADE_PORT and
-  $ADE_URL. Running a script that runs returns that run; an ended run makes way for the new one.
+  "script · running / done / failed (exit 3)"). A server gets a free port as $ADE_PORT, $ADE_URL
+  and PORT. Two presses at once start one run. Running a script that runs returns that run; an ended run makes way for the new one.
   Runs in a worktree go with it.

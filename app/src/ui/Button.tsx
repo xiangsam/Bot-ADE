@@ -63,8 +63,12 @@ export function Button(props: {
 export function IconButton(props: {
   icon: IconName;
   label: string;
-  onPress: () => void;
+  onPress: (e?: any) => void;
   size?: "small" | "regular" | "large";
+  /** A 6 pt green dot at the top-right corner: something it controls is running. */
+  dot?: boolean;
+  /** What VoiceOver says, when more than the tooltip's label. */
+  a11y?: string;
   tone?: "default" | "muted" | "accent" | "danger";
   selected?: boolean;
   disabled?: boolean;
@@ -86,7 +90,7 @@ export function IconButton(props: {
     <BaseButton
       onPress={props.onPress}
       disabled={props.disabled}
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.a11y ?? props.label}
       selected={props.selected}
       tooltip={
         <Tooltip placement="bottom" class="rounded-[6px] border border-border bg-popover px-2 py-[3px] shadow-md">
@@ -97,6 +101,9 @@ export function IconButton(props: {
       style={{ width: dim(), height: dim() }}
     >
       <Icon name={props.icon} size={glyph()} tint={color()} weight={1.7} />
+      <If when={props.dot}>
+        <View class="absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full bg-success" />
+      </If>
     </BaseButton>
   );
 }

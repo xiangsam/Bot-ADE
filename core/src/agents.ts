@@ -54,6 +54,8 @@ export const L = {
   forkOf: "ade-fork-of",
   /** A project script's run: the folder it belongs to (real path), and a server's port. */
   scriptDir: "ade-script-dir",
+  /** The script's name (the row's title can be renamed). */
+  script: "ade-script",
   port: "ade-port",
 } as const;
 
@@ -1585,7 +1587,7 @@ export class AgentManager extends EventEmitter {
     let found: Session | undefined;
     for (const s of this.sessions.values()) {
       const l = s.term.labels ?? {};
-      if (l[L.role] === "script" && l[L.scriptDir] === r && l[L.title] === name) found = s;
+      if (l[L.role] === "script" && l[L.scriptDir] === r && (l[L.script] ?? l[L.title]) === name) found = s;
     }
     return found;
   }
@@ -1614,7 +1616,18 @@ export class AgentManager extends EventEmitter {
 
   /** Run a script of an agent's project in a terminal of its own (a running one is returned as
    * it is; an ended one makes way). A server gets a free port as $ADE_PORT and $ADE_URL. */
+  private startingScripts = new Map<string, Promise<AgentView>>();
   async runScript(id: string, name: string): Promise<AgentView> {
+    // Two presses at once share one start (one run, one port).
+    const key = `${real(this.cwdOf(id))}\0${name}`;
+    const going = this.startingScripts.get(key);
+    if (going) return going;
+    const p = this.startScript(id, name).finally(() => this.startingScripts.delete(key));
+    this.startingScripts.set(key, p);
+    return p;
+  }
+
+  private async startScript(id: string, name: string): Promise<AgentView> {
     const owner = this.need(id);
     const dir = this.cwdOf(id);
     const sc = readScripts(dir).find((x) => x.name === name);
@@ -1623,7 +1636,7 @@ export class AgentManager extends EventEmitter {
     if (prev?.term.state === "live") return this.view(prev);
     if (prev) await this.archive(prev.id, { forget: true }).catch(() => {});
     const hc = this.needHc();
-    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: randomUUID(), [L.provider]: "shell", [L.title]: sc.name, [L.role]: "script", [L.scriptDir]: real(dir) };
+    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: randomUUID(), [L.provider]: "shell", [L.title]: sc.name, [L.script]: sc.name, [L.role]: "script", [L.scriptDir]: real(dir) };
     const wt = owner.term.labels?.[L.worktree];
     if (wt) labels[L.worktree] = wt;
     const vars: Record<string, string> = {};
@@ -1634,7 +1647,8 @@ export class AgentManager extends EventEmitter {
       ];
       const port = await freePort(3000, 4000, taken);
       labels[L.port] = String(port);
-      Object.assign(vars, { ADE_PORT: String(port), ADE_URL: `http://localhost:${port}` });
+      // PORT too: most dev servers (Next, Express, Rails…) take it; ADE_* for the rest.
+      Object.assign(vars, { ADE_PORT: String(port), ADE_URL: `http://localhost:${port}`, PORT: String(port) });
     }
     const shell = process.env.SHELL || "/bin/zsh";
     const env = Object.keys(vars).length ? `export ${Object.entries(vars).map(([k, v]) => `${k}=${shq(v)}`).join(" ")}\n` : "";

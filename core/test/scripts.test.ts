@@ -20,7 +20,7 @@ test("ade.json and paseo.json scripts, object and array shapes", () => {
 test("package.json: the lockfile's manager, hooks left out, dev servers marked", () => {
   const dir = mkdtempSync(join(tmpdir(), "ade-scripts-"));
   try {
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { pretest: "x", test: "vitest", dev: "vite", "build:web": "vite build", prepare: "husky", "bad name;rm": "x" } }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { pretest: "x", test: "vitest", dev: "vite", "build:web": "vite build", prepare: "husky", "bad name;rm": "x", "--version": "x" } }));
     writeFileSync(join(dir, "pnpm-lock.yaml"), "");
     assert.deepEqual(
       packageScripts(dir).map((s) => [s.name, s.command, s.service]),

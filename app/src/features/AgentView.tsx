@@ -101,10 +101,15 @@ function Toolbar(props: { id: string }) {
       <If when={!a()?.role && scripts().length > 0}>
         <IconButton
           icon="play"
-          label={anyRunning() ? "Scripts (running)" : "Run Script"}
+          label="Run Script"
+          a11y={anyRunning() ? `Run Script, ${scripts().filter((x) => x.run?.state === "running").length} running` : "Run Script"}
           tone="muted"
-          selected={anyRunning()}
-          onPress={async () => Menu.popup(scriptsMenu(props.id, await refreshScripts(props.id)))}
+          dot={anyRunning()}
+          onPress={async (e?: { pagePosition?: { x: number; y: number }; position?: { x: number; y: number } }) => {
+            // Down from the button, as Xcode's scheme menu drops from its own.
+            const at = e?.pagePosition && e.position ? { x: e.pagePosition.x - e.position.x, y: e.pagePosition.y - e.position.y + 30 } : e?.pagePosition;
+            Menu.popup(scriptsMenu(props.id, await refreshScripts(props.id)), at);
+          }}
         />
       </If>
       <If when={a()?.role !== "bot"}>
@@ -114,13 +119,18 @@ function Toolbar(props: { id: string }) {
   );
 }
 
+/** A config's script shows what it runs (a cloned repo's "test" could be anything); package.json's
+ * are `npm run name`, which says nothing more. */
+const withCommand = (x: ProjectScript) =>
+  x.source === "package.json" ? x.name : `${x.name}    ${x.command.length > 44 ? `${x.command.slice(0, 43)}…` : x.command}`;
+
 /** Run Script ▸ each of the project's scripts: a press runs it; a running one (or one that ran)
  * has its own menu (open its address, show its output, stop it, run it again). */
 function scriptsMenu(id: string, list: ProjectScript[]) {
   const status = (x: ProjectScript) => {
     const r = x.run;
     if (!r) return "";
-    if (r.state === "running") return r.url ? ` — Running · ${r.url.replace(/^https?:\/\//, "")}` : " — Running";
+    if (r.state === "running") return r.url ? ` — Running · ${r.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}` : " — Running";
     if (r.exitCode) return ` — Failed (exit ${r.exitCode})`;
     return x.service ? " — Stopped" : " — Done";
   };
@@ -129,6 +139,7 @@ function scriptsMenu(id: string, list: ProjectScript[]) {
       x.run
         ? {
             label: `${x.name}${status(x)}`,
+            symbol: x.service ? "server.rack" : "play",
             submenu: [
               x.run.state === "running" && x.run.url ? { label: "Open in Browser", onSelect: () => void openUrl(x.run!.url!) } : null,
               { label: "Show Output", onSelect: () => select(x.run!.id) },
@@ -137,7 +148,7 @@ function scriptsMenu(id: string, list: ProjectScript[]) {
                 : { label: "Run Again", onSelect: () => void runScript(id, x.name) },
             ],
           }
-        : { label: x.name, symbol: x.service ? "server.rack" : "play", onSelect: () => void runScript(id, x.name) },
+        : { label: withCommand(x), symbol: x.service ? "server.rack" : "play", onSelect: () => void runScript(id, x.name) },
     ),
     { type: "separator" as const },
     { label: `From ${list[0]?.source ?? "the project"}`, disabled: true },
