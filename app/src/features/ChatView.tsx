@@ -5,16 +5,17 @@ import { Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl
 import { keyLabel } from "../lib/commands";
 import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { Input, TextView } from "nsh/base";
-import type { ChatItem, QueuedMessage } from "../lib/core";
+import { Button as BaseButton, Input, TextView } from "nsh/base";
+import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
+import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
 
 // Expanded tool / thinking rows, keyed by item id (cells are recycled).
@@ -42,14 +43,15 @@ function copy(text: string, what: string) {
 
 /** A native context menu of copy actions (empty entries are left out). A text may be loaded
  * when chosen (a tool's whole output). */
-function copyMenu(items: Array<[label: string, text: string | undefined | (() => Promise<string | undefined>), what: string]>) {
+function copyMenu(items: Array<[label: string, text: string | undefined | (() => Promise<string | undefined>), what: string]>, first: MenuItem[] = []) {
   return (e: { pagePosition: { x: number; y: number } }) => {
-    const menu: MenuItem[] = items
+    const copies: MenuItem[] = items
       .filter(([, t]) => !!t)
       .map(([label, t, what]) => ({
         label,
         onSelect: () => (typeof t === "function" ? t().then((x) => x && copy(x, what)) : copy(t!, what)),
       }));
+    const menu: MenuItem[] = first.length && copies.length ? [...first, { type: "separator" }, ...copies] : [...first, ...copies];
     if (menu.length) Menu.popup(menu, e.pagePosition);
   };
 }
@@ -152,6 +154,9 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
   return (
     <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
     <View class={`${COLUMN} items-end gap-1 py-2`}>
+      <If when={props.item().from === "parent"}>
+        <Text class="text-[11px] text-faint">From the parent agent</Text>
+      </If>
       <If when={shots().length}>
         <Thumbnails paths={shots()} />
       </If>
@@ -305,11 +310,13 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
 
 function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind }) {
   // Paths of the project's files become links that open in the editor (at the line, if given).
-  const cwd = () => agentById(props.agent)?.cwd ?? "";
-  const shown = () => (props.find?.ranges.length ? props.item().text : linkFiles(props.item().text, cwd(), fileSetOf(props.agent)));
+  // In a sub-agent's sheet the files are its agent's: its chat key starts with that agent's id.
+  const owner = () => ownerOf(props.agent);
+  const cwd = () => agentById(owner())?.cwd ?? "";
+  const shown = () => (props.find?.ranges.length ? props.item().text : linkFiles(props.item().text, cwd(), fileSetOf(owner())));
   const onLink = ({ url }: { url: string }) => {
     const f = parseFileLink(url);
-    if (f) return openProjectFile(props.agent, f.path, f.line);
+    if (f) return openProjectFile(owner(), f.path, f.line);
     if (/^(https?|mailto):/i.test(url)) void openUrl(url);
   };
   return (
@@ -402,11 +409,12 @@ function Chevron(props: { open: boolean }) {
 }
 
 function toolIcon(name: string) {
+  // To-do tools first: "TodoWrite" would read as a file write, "TaskCreate" as a sub-agent.
+  if (/todo|plan|^Task(Create|Update|List|Get)$/i.test(name)) return "list" as const;
   if (/bash|shell|exec|command/i.test(name)) return "terminal" as const;
   if (/read|write|edit|patch|notebook/i.test(name)) return "doc" as const;
   if (/grep|glob|search|find/i.test(name)) return "search" as const;
   if (/web|fetch/i.test(name)) return "globe" as const;
-  if (/todo|plan/i.test(name)) return "list" as const;
   if (/task|agent/i.test(name)) return "bolt" as const;
   return "tool" as const;
 }
@@ -481,26 +489,40 @@ export function subagentLine(p: { tools: number; last?: string }, running: boole
 const SHOWN_CHARS = 200_000;
 const count = (n: number) => n.toLocaleString("en-US");
 
+/** "Open ›" after a row whose sub-agent has a chat of its own: it opens in the sheet. */
+function OpenSub(props: { label: string; onPress: () => void }) {
+  return (
+    <BaseButton
+      onPress={props.onPress}
+      accessibilityLabel={props.label}
+      class="h-[20px] shrink-0 flex-row items-center gap-0.5 rounded-[5px] pl-1.5 pr-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      <Text class="text-[12px] text-muted-foreground">Open</Text>
+      <Icon name="chevron-right" size={10} tint={tint("faint")} />
+    </BaseButton>
+  );
+}
+
+/** What a sub-agent's Open button says to VoiceOver and tests: "Open Sub-agent Review the parser". */
+export const openSubLabel = (title: string) => `Open Sub-agent ${title.replace(/^Agent · /, "")}`;
+
 export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind }) {
   const open = () => !!expanded()[props.item().id];
+  const sub = computed(() => props.item().sub?.ref);
   const full = () => (props.item().resultChars ? fullOutputOf(props.agent, props.item().id) : undefined);
-  const loading = signal(false);
-  const output = () => {
-    const f = full();
-    if (!f) return props.item().result;
-    return f.length > SHOWN_CHARS ? `${f.slice(0, SHOWN_CHARS)}…` : f;
-  };
-  const showAll = async () => {
-    loading.set(true);
-    await loadFullOutput(props.agent, props.item().id);
-    loading.set(false);
-  };
-  const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
+  // A to-do call: TodoWrite and update_plan send the whole list, so it shows under the row; a change
+  // to one item (Task*, Pi) shows its line, the list once opened.
+  const todos = computed(() => props.item().todos);
+  const todosInline = () => !!todos() && /^(TodoWrite|update_plan)$/.test(props.item().name);
+  const hasMore = () => !todosInline() && !!(props.item().detail || props.item().result || props.item().diff || todos());
   const stats = () => diffStats(props.item().diff);
-  // A step that started a worker shows as that worker's live card instead.
+  const isWorkflow = computed(() => !!props.item().workflow);
+  // A step that started a worker shows as that worker's live card instead; a workflow as its run.
   return (
+    <If when={!isWorkflow()} else={<WorkflowCard agent={props.agent} item={props.item} find={props.find} />}>
     <If when={!dispatchOf(props.item())} else={<View class={COLUMN}><DispatchCard id={dispatchOf(props.item())!} /></View>}>
     <View class={`${COLUMN} py-[2px]`}>
+      <View class="max-w-full flex-row items-center gap-1 self-start">
       <View
         role="button"
         focusable={hasMore()}
@@ -515,8 +537,8 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
             props.item().resultChars ? () => (full() ? Promise.resolve(full()) : loadFullOutput(props.agent, props.item().id)) : props.item().result,
             "Output",
           ],
-        ])}
-        class={`-ml-1.5 flex-row items-center gap-1.5 self-start max-w-full rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "bg-find" : "hover:bg-hover"}`}
+        ], sub() ? [{ label: "Open Sub-agent", onSelect: () => void openSubagent(props.agent, sub()!) }] : [])}
+        class={`-ml-1.5 min-w-0 shrink flex-row items-center gap-1.5 rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "bg-find" : "hover:bg-hover"}`}
       >
         <View class="w-[14px] items-center">
           {props.item().status === "running" ? (
@@ -538,12 +560,24 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
           <Chevron open={open()} />
         </If>
       </View>
+      <If when={sub()}>
+        <OpenSub label={openSubLabel(props.item().title)} onPress={() => void openSubagent(props.agent, sub()!)} />
+      </If>
+      </View>
       <If when={props.item().progress}>
         <Text class="mb-1 mt-0.5 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
           {subagentLine(props.item().progress!, props.item().status === "running")}
         </Text>
       </If>
-      <If when={open()}>
+      <If when={todos() && (todosInline() || open())}>
+        <View class="mb-1 mt-0.5 gap-1 pl-[9px]">
+          <If when={todosInline() && props.item().detail}>
+            <Text class="select-text text-[12px] leading-[17px] text-muted-foreground">{props.item().detail}</Text>
+          </If>
+          <TodoChecklist items={todos()!} />
+        </View>
+      </If>
+      <If when={open() && !todos()}>
         <View class={props.item().diff ? "mt-1.5 gap-1.5" : "mt-1.5 gap-2 rounded-[8px] border border-line bg-code px-3 py-2.5"}>
           <If when={props.item().diff} else={
             <If when={props.item().detail}>
@@ -561,28 +595,211 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
           </If>
           <If when={props.item().result}>
             <View class="h-px bg-line" />
-            <Scroll class="max-h-[388px]">
-              <Text class={`select-text font-mono text-[11px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
-                {output()}
-              </Text>
-            </Scroll>
-            <If when={props.item().resultChars && (!full() || full()!.length > SHOWN_CHARS)}>
-              <View class="mt-1 flex-row items-center justify-between gap-3 border-t border-line pt-2">
-                <Text class="text-[11px] text-muted-foreground">
-                  {full()
-                    ? `Showing the first ${count(SHOWN_CHARS)} of ${count(props.item().resultChars!)} characters · Copy Output copies ${full()!.length < props.item().resultChars! ? `the first ${count(full()!.length)}` : "all of it"}`
-                    : `Showing the first ${count(4000)} of ${count(props.item().resultChars!)} characters`}
-                </Text>
-                <If when={!full()}>
-                  <Button label={loading() ? "Loading…" : "Show All"} size="small" disabled={loading()} onPress={showAll} />
-                </If>
-              </View>
-            </If>
+            <ToolOutput agent={props.agent} item={props.item} />
           </If>
         </View>
       </If>
     </View>
     </If>
+    </If>
+  );
+}
+
+/** A tool row's output: its start, or all of it once loaded (Show All asks the core). */
+function ToolOutput(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }> }) {
+  const full = () => (props.item().resultChars ? fullOutputOf(props.agent, props.item().id) : undefined);
+  const loading = signal(false);
+  const output = () => {
+    const f = full();
+    if (!f) return props.item().result;
+    return f.length > SHOWN_CHARS ? `${f.slice(0, SHOWN_CHARS)}…` : f;
+  };
+  const showAll = async () => {
+    loading.set(true);
+    await loadFullOutput(props.agent, props.item().id);
+    loading.set(false);
+  };
+  return (
+    <View class="gap-2">
+      <Scroll class="max-h-[388px]">
+        <Text class={`select-text font-mono text-[11px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+          {output()}
+        </Text>
+      </Scroll>
+      <If when={props.item().resultChars && (!full() || full()!.length > SHOWN_CHARS)}>
+        <View class="mt-1 flex-row items-center justify-between gap-3 border-t border-line pt-2">
+          <Text class="text-[11px] text-muted-foreground">
+            {full()
+              ? `Showing the first ${count(SHOWN_CHARS)} of ${count(props.item().resultChars!)} characters · Copy Output copies ${full()!.length < props.item().resultChars! ? `the first ${count(full()!.length)}` : "all of it"}`
+              : `Showing the first ${count(4000)} of ${count(props.item().resultChars!)} characters`}
+          </Text>
+          <If when={!full()}>
+            <Button label={loading() ? "Loading…" : "Show All"} size="small" disabled={loading()} onPress={showAll} />
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** "42s", "8m 19s", "1h 4m". */
+export function shortDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/** "950 tokens", "468k tokens", "1.2M tokens". */
+export function tokenCount(n: number): string {
+  if (n < 1000) return `${n} tokens`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k tokens`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M tokens`;
+}
+
+/** What the card's line says after the name: progress while it runs, totals once it ends. */
+export function workflowStatus(wf: WorkflowRun): string {
+  const n = wf.agents.length;
+  const done = wf.agents.filter((a) => a.state !== "running").length;
+  const failed = wf.agents.filter((a) => a.state === "error").length;
+  const agents = `${n} agent${n === 1 ? "" : "s"}`;
+  const stopped = failed ? ` · ${failed} stopped` : "";
+  switch (wf.status) {
+    case "starting":
+      return "Starting…";
+    case "running":
+      return n ? `${done} of ${agents} done${stopped}` : "Running";
+    case "completed": {
+      const parts = n ? [agents + stopped] : [];
+      if (wf.durationMs) parts.push(shortDuration(wf.durationMs));
+      if (wf.tokens) parts.push(tokenCount(wf.tokens));
+      return parts.join(" · ") || "Done";
+    }
+    case "failed":
+      return "Failed";
+    default:
+      return "Stopped";
+  }
+}
+
+/** An agent's work: "3 tools · Read main.ts" while it runs, "22 tools · 4m 24s" once done. */
+export function workflowAgentLine(a: WorkflowAgent): string {
+  const tools = a.tools ? `${a.tools} tool${a.tools === 1 ? "" : "s"}` : "";
+  if (a.state === "running") return [tools || "Starting…", a.last].filter(Boolean).join(" · ");
+  if (a.state === "error") return "Stopped";
+  return [tools, a.durationMs ? shortDuration(a.durationMs) : ""].filter(Boolean).join(" · ");
+}
+
+/** The run's agents under their phases, in the script's order (a phase no agent reached yet is
+ * empty); agents of a phase the script didn't name come after. */
+export function workflowGroups(wf: WorkflowRun): { title: string; detail?: string; agents: WorkflowAgent[] }[] {
+  const groups = wf.phases.map((p) => ({ title: p.title, detail: p.detail, agents: [] as WorkflowAgent[] }));
+  for (const a of wf.agents) {
+    const title = a.phase ?? "";
+    let g = groups.find((x) => x.title === title);
+    if (!g) groups.push((g = { title, detail: undefined, agents: [] }));
+    g.agents.push(a);
+  }
+  return groups;
+}
+
+/** A Claude Code workflow run: one quiet line like any tool row (name, then progress or totals);
+ * opened, its phases with their agents, then the run's result. */
+function WorkflowCard(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind }) {
+  const id = () => props.item().id;
+  const open = () => !!expanded()[id()];
+  const wf = () => props.item().workflow!;
+  const status = computed(() => props.item().status);
+  const line = computed(() => workflowStatus(wf()));
+  // While it runs, the busiest agent's latest step shows under the line.
+  const live = computed(() => {
+    if (status() !== "running") return "";
+    const a = wf().agents.filter((x) => x.state === "running").pop();
+    return a ? `${a.label} · ${workflowAgentLine(a)}` : "";
+  });
+  const groups = computed(() => workflowGroups(wf()));
+  const full = () => (props.item().resultChars ? fullOutputOf(props.agent, id()) : undefined);
+  return (
+    <View class={`${COLUMN} py-[2px]`}>
+      <View
+        role="button"
+        focusable
+        accessibilityLabel={`Workflow ${wf().name}, ${line()}`}
+        accessibilityState={{ expanded: open() }}
+        onPress={() => toggle(id())}
+        onContextMenu={copyMenu([
+          ["Copy Output", props.item().resultChars ? () => (full() ? Promise.resolve(full()) : loadFullOutput(props.agent, id())) : props.item().result, "Output"],
+          ["Copy Run ID", wf().runId, "Run ID"],
+        ])}
+        class={`-ml-1.5 flex-row items-center gap-1.5 self-start max-w-full rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "bg-find" : "hover:bg-hover"}`}
+      >
+        <View class="w-[14px] items-center">
+          <If when={status() === "running"} else={<Icon name={status() === "error" ? "close" : "flow"} size={status() === "error" ? 12 : 13} weight={status() === "error" ? 2 : undefined} tint={tint(status() === "error" ? "destructive" : "faint")} />}>
+            <Spinner size={12} />
+          </If>
+        </View>
+        <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {wf().name}
+        </Text>
+        <Text class={`text-[12px] ${status() === "error" ? "text-destructive" : "text-faint"}`} style={{ numberOfLines: 1 }}>
+          {line()}
+        </Text>
+        <Chevron open={open()} />
+      </View>
+      <If when={live() && !open()}>
+        <Text class="mb-1 mt-0.5 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
+          {live()}
+        </Text>
+      </If>
+      <If when={open()}>
+        <View class="mb-2 mt-1.5 gap-2.5 pl-[9px]">
+          <If when={wf().summary}>
+            <Text class="select-text text-[12px] leading-[17px] text-muted-foreground">{wf().summary}</Text>
+          </If>
+          <Each of={groups()} key={(g) => g.title}>
+            {(g) => (
+              <View class="gap-0.5">
+                <View class="flex-row items-baseline gap-1.5">
+                  <Text class="text-[12px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                    {g().title || "Agents"}
+                  </Text>
+                  <If when={g().detail}>
+                    <Text class="shrink text-[11px] text-faint" style={{ numberOfLines: 1 }}>
+                      {g().detail}
+                    </Text>
+                  </If>
+                </View>
+                <If when={g().agents.length} else={<Text class="pl-5 text-[12px] text-faint">{status() === "running" ? "Waiting" : "Not reached"}</Text>}>
+                  <Each of={g().agents} key={(a) => a.id}>
+                    {(a) => (
+                      <View class="h-[22px] flex-row items-center gap-1.5" accessibilityLabel={`${a().label}, ${a().state === "running" ? "running" : a().state === "error" ? "stopped" : "done"}`}>
+                        <View class="w-[14px] items-center">
+                          <If when={a().state === "running"} else={<Icon name={a().state === "error" ? "close" : "check"} size={11} weight={a().state === "error" ? 2 : undefined} tint={tint(a().state === "error" ? "destructive" : "success")} />}>
+                            <Spinner size={10} />
+                          </If>
+                        </View>
+                        <Text class="text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+                          {a().label}
+                        </Text>
+                        <Text class="shrink text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                          {workflowAgentLine(a())}
+                        </Text>
+                        <OpenSub label={openSubLabel(a().label)} onPress={() => void openSubagent(props.agent, `claude:${a().id}`)} />
+                      </View>
+                    )}
+                  </Each>
+                </If>
+              </View>
+            )}
+          </Each>
+          <If when={props.item().result}>
+            <View class="rounded-[8px] border border-line bg-code px-3 py-2.5">
+              <ToolOutput agent={props.agent} item={props.item} />
+            </View>
+          </If>
+        </View>
+      </If>
+    </View>
   );
 }
 
@@ -626,7 +843,26 @@ function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>;
 
 function SystemRow(props: { item: () => Extract<ChatItem, { kind: "system" }> }) {
   const color = () => (props.item().tone === "error" ? "text-destructive" : props.item().tone === "warn" ? "text-warning" : "text-muted-foreground");
-  return <Divider text={props.item().text} color={color()} />;
+  return (
+    <If when={props.item().tone === "recap"} else={<Divider text={props.item().text} color={color()} />}>
+      <View class={COLUMN}>
+        <RecapCard text={props.item().text} />
+      </View>
+    </If>
+  );
+}
+
+/** Claude Code's recap of where the session stands, as Alma shows it: a quiet card, "Recap" on top. */
+function RecapCard(props: { text: string }) {
+  return (
+    <View class="my-1.5 gap-1 rounded-[10px] border border-line bg-card px-3.5 py-2.5" accessibilityLabel={`Recap: ${props.text}`}>
+      <View class="flex-row items-center gap-1.5">
+        <Icon name="history" size={12} tint={tint("muted-foreground")} />
+        <Text class="text-[12px] font-medium text-muted-foreground">Recap</Text>
+      </View>
+      <Text class="select-text text-[13px] leading-[20px] text-foreground">{props.text}</Text>
+    </View>
+  );
 }
 
 /** The worker an `ade dispatch` step started: its id, from the JSON the command printed. */
@@ -759,8 +995,8 @@ function foldText(steps: readonly ChatItem[]): { summary: string; failed: number
 
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
-  // A dispatched worker's card stays in sight: it ends a stretch instead of folding into it.
-  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it)) || it.kind === "thinking";
+  // A dispatched worker's card, or a workflow's, stays in sight: it ends a stretch instead of folding into it.
+  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !it.workflow) || it.kind === "thinking";
   for (let i = 0; i < items.length; ) {
     if (!isStep(items[i])) {
       i++;
@@ -843,7 +1079,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean }) {
+export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   // A folded stretch: its first row shows the summary, the others nothing until it opens.
@@ -930,7 +1166,13 @@ export function ChatView(props: { agentId: string }) {
     const j = jumpRequest();
     if (!j || j.agent !== props.agentId) return;
     const index = items().findIndex((it) => it.id === j.item);
-    if (index >= 0) setTimeout(() => toIndex(index), 50);
+    if (index >= 0)
+      setTimeout(() => {
+        // A row folded into a stretch of steps (a to-do call) opens its fold to be seen.
+        const f = folds().get(index);
+        if (f && !f.open) toggle(`fold:${f.headId}`);
+        toIndex(index);
+      }, 50);
   });
   // Find: matches follow the items and the query; the current one is scrolled to and tinted.
   const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));

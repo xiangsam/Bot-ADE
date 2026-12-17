@@ -16,7 +16,7 @@ export interface SubagentProgress {
   summary?: string;
 }
 
-interface Followed {
+export interface Followed {
   path: string;
   offset: number;
   partial: string;
@@ -53,9 +53,15 @@ export class ClaudeSubagents {
     if ([...want].some((c) => !this.byCall.has(c))) this.match(dir, want);
     for (const call of want) {
       const f = this.byCall.get(call);
-      if (f && this.read(f)) out.set(call, { ...f.progress });
+      if (f && readProgress(f)) out.set(call, { ...f.progress });
     }
     return out;
+  }
+
+  /** The sub-agent id behind `call`, once its meta file named the call. */
+  agentOf(call: string): string | undefined {
+    const p = this.byCall.get(call)?.path;
+    return p?.match(/agent-([\w-]+)\.jsonl$/)?.[1];
   }
 
   /** How long the sub-agent behind `call` has written nothing (since it was first followed). */
@@ -86,56 +92,62 @@ export class ClaudeSubagents {
       }
       // A call not wanted yet may be one whose row the transcript has not shown yet: kept for later.
       if (!call || this.byCall.has(call) || !want.has(call)) continue;
-      this.byCall.set(call, { path: join(dir, name.replace(/\.meta\.json$/, ".jsonl")), offset: 0, partial: "", decoder: new StringDecoder("utf8"), grewMs: Date.now(), progress: { tools: 0 } });
+      this.byCall.set(call, followed(join(dir, name.replace(/\.meta\.json$/, ".jsonl"))));
     }
   }
+}
 
-  /** Read what the sub-agent wrote since the last look; true when its progress changed. */
-  private read(f: Followed): boolean {
-    let size: number;
-    try {
-      size = statSync(f.path).size;
-    } catch {
-      return false;
-    }
-    if (size <= f.offset) return false;
-    f.grewMs = Date.now();
-    const fd = openSync(f.path, "r");
-    let text: string;
-    try {
-      const buf = Buffer.alloc(Math.min(size - f.offset, 8 << 20));
-      const n = readSync(fd, buf, 0, buf.length, f.offset);
-      f.offset += n;
-      text = f.partial + f.decoder.write(buf.subarray(0, n));
-    } finally {
-      closeSync(fd);
-    }
-    const lines = text.split("\n");
-    f.partial = lines.pop() ?? "";
-    const before = JSON.stringify(f.progress);
-    for (const line of lines) {
-      if (!line.includes('"assistant"')) continue;
-      let o: any;
-      try {
-        o = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (o.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
-      const texts: string[] = [];
-      for (const b of o.message.content) {
-        if (b?.type === "text" && typeof b.text === "string") texts.push(b.text);
-        if (b?.type !== "tool_use") continue;
-        f.progress.tools++;
-        f.progress.last = toolTitle(String(b.name ?? ""), b.input).title;
-        f.progress.done = false;
-        f.progress.summary = undefined;
-      }
-      if (o.message.stop_reason === "end_turn" && texts.length) {
-        f.progress.done = true;
-        f.progress.summary = texts.join("\n");
-      }
-    }
-    return JSON.stringify(f.progress) !== before;
+/** A sub-agent transcript to follow from the start. */
+export function followed(path: string): Followed {
+  return { path, offset: 0, partial: "", decoder: new StringDecoder("utf8"), grewMs: Date.now(), progress: { tools: 0 } };
+}
+
+/** Read what the sub-agent wrote since the last look; true when its progress changed. */
+export function readProgress(f: Followed): boolean {
+  let size: number;
+  try {
+    size = statSync(f.path).size;
+  } catch {
+    return false;
   }
+  if (size <= f.offset) return false;
+  f.grewMs = Date.now();
+  const fd = openSync(f.path, "r");
+  let text: string;
+  try {
+    const buf = Buffer.alloc(Math.min(size - f.offset, 8 << 20));
+    const n = readSync(fd, buf, 0, buf.length, f.offset);
+    f.offset += n;
+    text = f.partial + f.decoder.write(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  const lines = text.split("\n");
+  f.partial = lines.pop() ?? "";
+  const before = JSON.stringify(f.progress);
+  for (const line of lines) {
+    // The request logs are large and never replies: skipped before parsing.
+    if (!line.includes('"assistant"') || line.slice(0, 40).includes("api-request")) continue;
+    let o: any;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (o.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
+    const texts: string[] = [];
+    for (const b of o.message.content) {
+      if (b?.type === "text" && typeof b.text === "string") texts.push(b.text);
+      if (b?.type !== "tool_use") continue;
+      f.progress.tools++;
+      f.progress.last = toolTitle(String(b.name ?? ""), b.input).title;
+      f.progress.done = false;
+      f.progress.summary = undefined;
+    }
+    if (o.message.stop_reason === "end_turn" && texts.length) {
+      f.progress.done = true;
+      f.progress.summary = texts.join("\n");
+    }
+  }
+  return JSON.stringify(f.progress) !== before;
 }

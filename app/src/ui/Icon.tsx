@@ -44,11 +44,14 @@ export type IconName =
   | "list"
   | "clock"
   | "circle"
+  | "circle-half"
   | "branch"
   | "diff"
   | "refresh"
   | "target"
-  | "bars";
+  | "bars"
+  | "flow"
+  | "history";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -379,6 +382,14 @@ const glyphs: Record<IconName, Draw> = {
       c.fill();
     }
   },
+  // A clock face drawn as an arc running back to an arrowhead at its start (SF's clock.arrow.circlepath).
+  history: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 6.6, Math.PI * 1.05, Math.PI * 2.85);
+    c.stroke();
+    line(c, [2.6, 7.2, 3.4, 10.3, 6.3, 9.1]);
+    line(c, [10, 6.6, 10, 10, 12.6, 11.5]);
+  },
   clock: (c) => {
     c.beginPath();
     c.arc(10, 10, 6.6, 0, Math.PI * 2);
@@ -389,6 +400,16 @@ const glyphs: Record<IconName, Draw> = {
     c.beginPath();
     c.arc(10, 10, 6, 0, Math.PI * 2);
     c.stroke();
+  },
+  // A to-do in progress: a ring with its right half filled (◐ turned, as Reminders' partial state).
+  "circle-half": (c) => {
+    c.beginPath();
+    c.arc(10, 10, 6, 0, Math.PI * 2);
+    c.stroke();
+    c.beginPath();
+    c.arc(10, 10, 6, -Math.PI / 2, Math.PI / 2);
+    c.closePath();
+    c.fill();
   },
   // A branch: a trunk with a side line curving off it, rings at the ends (SF's arrow.triangle.branch family).
   branch: (c) => {
@@ -426,6 +447,23 @@ const glyphs: Record<IconName, Draw> = {
     c.beginPath();
     c.arc(10, 10, 1.1, 0, Math.PI * 2);
     c.fill();
+  },
+  // A workflow: two steps fanning into a third, as a small graph.
+  flow: (c) => {
+    for (const [x, y] of [[4.6, 5.5], [4.6, 14.5], [15.4, 10]]) {
+      c.beginPath();
+      c.arc(x, y, 2, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.beginPath();
+    c.moveTo(6.6, 5.5);
+    c.lineTo(8, 5.5);
+    c.arcTo(10, 5.5, 10, 7.5, 2);
+    c.lineTo(10, 12.5);
+    c.arcTo(10, 14.5, 8, 14.5, 2);
+    c.lineTo(6.6, 14.5);
+    c.stroke();
+    line(c, [10, 10, 13.4, 10]);
   },
   // Effort: three rising bars, as a signal-strength meter.
   bars: (c) => {

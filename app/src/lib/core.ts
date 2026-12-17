@@ -79,6 +79,8 @@ export interface Agent {
   goal?: { text: string; status: "active" | "paused" | "achieved" };
   /** Codex is in Plan mode. */
   plan?: boolean;
+  /** Its to-do list as the latest to-do call left it (`current`: written this turn). */
+  todos?: { items: TodoItem[]; toolId: string; done: number; total: number; current: boolean; stale?: boolean };
   /** How full the model's context is, from the transcript. */
   usage?: { context: number; window?: number; cost?: number; model?: string; input?: number; cached?: number; output?: number };
   /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */
@@ -102,12 +104,55 @@ export interface Worktree {
   status?: { dirty: number; ahead: number; merged: boolean; exists: boolean; detached?: boolean };
 }
 
+/** One item of an agent's to-do list; `active` is what it says while doing it. */
+export interface TodoItem { id?: string; text: string; active?: string; status: "pending" | "in_progress" | "completed" }
+
+/** One agent of a Claude Code workflow run. */
+export interface WorkflowAgent { id: string; label: string; phase?: string; state: "running" | "done" | "error"; tools?: number; last?: string; tokens?: number; durationMs?: number }
+
+/** A Claude Code Workflow run, on its tool row (its result is the row's `result`). */
+export interface WorkflowRun {
+  name: string;
+  summary?: string;
+  runId?: string;
+  taskId?: string;
+  dir?: string;
+  status: "starting" | "running" | "completed" | "failed" | "killed" | "stopped";
+  phases: { title: string; detail?: string }[];
+  agents: WorkflowAgent[];
+  durationMs?: number;
+  tokens?: number;
+  toolCalls?: number;
+  startMs?: number;
+  final?: boolean;
+}
+
+/** The sub-agent a row started: "claude:<agentId>" or "codex:<thread>"; its chat opens in a sheet. */
+export interface SubRef {
+  ref: string;
+  type?: string;
+  name?: string;
+  depth?: number;
+  status?: "running" | "done" | "stopped";
+  tokens?: number;
+  durationMs?: number;
+}
+
+/** A sub-agent chat's header (`chat.subagent`); `missing`: no transcript written yet. */
+export interface SubHeader extends SubRef {
+  title: string;
+  description?: string;
+  model?: string;
+  phase?: string;
+  missing?: boolean;
+}
+
 export type ChatItem =
-  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[] }
+  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent" }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
-  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; ts?: string }
-  | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error"; ts?: string }
+  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; ts?: string }
+  | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
 
 type Listener = (d: any) => void;

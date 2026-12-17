@@ -51,6 +51,7 @@ import { Icon } from "../ui/Icon";
 import { Checkbox } from "../ui/Checkbox";
 import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
+import { TodoStrip, todoStripShown } from "./Todos";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PullDown } from "../ui/PullDown";
@@ -618,6 +619,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       </If>
       <If when={!busy() && (props.agent.resumeAtMs || limitResetOf(props.agent.id))}>
         <LimitStrip agent={props.agent} />
+      </If>
+      <If when={todoStripShown(props.agent)}>
+        <TodoStrip agent={props.agent} />
       </If>
       <If when={goalOpen() || goalShown(props.agent)}>
         <GoalStrip

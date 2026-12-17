@@ -3,7 +3,7 @@ import { batch, computed, effect, LayoutAnimation, signal, untracked } from "nsh
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime } from "./lib/format";
-import { core, type Agent, type ChatItem, type ProviderId, type QueuedMessage, type Worktree } from "./lib/core";
+import { core, type Agent, type ChatItem, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -276,6 +276,7 @@ export function select(id: string | null) {
   if (prev === id) return;
   keptUnread = null;
   if (prev) core.call("chat.close", { id: prev }).catch(() => {});
+  closeSubSheet();
   selectedId.set(id);
   if (id) {
     // An agent the workspace filter hides (from ⌘K, a notification): the sidebar shows All again.
@@ -1021,6 +1022,92 @@ export async function loadFullOutput(agent: string, item: string): Promise<strin
   if (r) fullOutputs.update((m) => Object.fromEntries([...Object.entries(m).filter(([k]) => k !== `${agent}\n${item}`), [`${agent}\n${item}`, r.text]].slice(-12)));
   return r?.text;
 }
+// ---- sub-agent chats (a sheet over the chat) ------------------------------
+// The sheet shows one sub-agent's own chat, read-only; a sub-agent it started opens on top of it,
+// with breadcrumbs back. Each chat is held under its core key ("<agent>/sub/<ref>") like any chat.
+export interface SubSheetEntry {
+  key: string;
+  ref: string;
+  title: string;
+  sub: SubHeader;
+}
+const subSheet = signal<{ agent: string; stack: SubSheetEntry[] } | null>(null);
+export const subSheetState = () => subSheet();
+/** The agent a chat belongs to: a sub-agent chat's key starts with it. */
+export const ownerOf = (chatId: string) => chatId.split("/sub/")[0];
+const subOpening = new Set<string>();
+
+/** Open the sub-agent behind `ref`; from inside the sheet (`from` a sub-agent chat's key) it goes on
+ * top, with a breadcrumb back; from the agent's own chat it starts the sheet afresh. */
+export async function openSubagent(from: string, ref: string) {
+  const agent = ownerOf(from);
+  const key = `${agent}/sub/${ref}`;
+  if (subOpening.has(key)) return;
+  subOpening.add(key);
+  try {
+    const r = await run("Couldn't open the sub-agent", () => core.call<{ key: string; items: ChatItem[]; more: number; title: string; sub: SubHeader }>("chat.subagent", { id: agent, ref }));
+    if (!r) return;
+    // The user moved to another agent while it opened: its sheet would land over the wrong chat.
+    if (selectedId() !== agent) {
+      core.call("chat.subagent.close", { key: r.key }).catch(() => {});
+      return;
+    }
+    const entry: SubSheetEntry = { key: r.key, ref, title: r.title, sub: r.sub };
+    const was = subSheet();
+    const nested = from !== agent && was?.agent === agent;
+    // A fresh sheet: whatever the old one held is let go.
+    const keep = nested ? was!.stack.slice(0, Math.max(0, was!.stack.findIndex((e) => e.key === from)) + 1) : [];
+    const drop = (was?.stack ?? []).filter((e) => !keep.some((k) => k.key === e.key) && e.key !== r.key).map((e) => e.key);
+    batch(() => {
+      chats.update((c) => ({ ...c, [r.key]: r.items }));
+      chatMore.update((m) => ({ ...m, [r.key]: r.more }));
+      subSheet.set({ agent, stack: [...keep.filter((e) => e.key !== r.key), entry] });
+    });
+    releaseSubChats(drop);
+  } finally {
+    subOpening.delete(key);
+  }
+}
+
+/** Back to the breadcrumb at `index`: the chats above it close. */
+export function subSheetBack(index: number) {
+  const s = subSheet();
+  if (!s || index >= s.stack.length - 1) return;
+  subSheet.set({ ...s, stack: s.stack.slice(0, index + 1) });
+  releaseSubChats(s.stack.slice(index + 1).map((e) => e.key));
+}
+
+export function closeSubSheet() {
+  const s = subSheet();
+  if (!s) return;
+  subSheet.set(null);
+  releaseSubChats(s.stack.map((e) => e.key));
+}
+
+function releaseSubChats(keys: string[]) {
+  if (!keys.length) return;
+  for (const key of keys) core.call("chat.subagent.close", { key }).catch(() => {});
+  // After the sheet has let go of their rows: dropping them as it re-renders tears rows down twice.
+  setTimeout(() => dropChats(keys.filter((k) => !subSheet()?.stack.some((e) => e.key === k))), 0);
+}
+
+/** The page before the items the sheet holds. */
+export async function loadEarlierSub(key: string): Promise<void> {
+  if (!earlierCount(key) || loadingEarlier.has(key)) return;
+  loadingEarlier.add(key);
+  try {
+    const before = chatOf(key)[0]?.id;
+    const r = await run("Couldn't load earlier messages", () => core.call<{ items: ChatItem[]; more: number }>("chat.subagent.page", { key, before }));
+    if (!r) return;
+    batch(() => {
+      chats.update((c) => ({ ...c, [key]: [...r.items, ...(c[key] ?? [])] }));
+      chatMore.update((m) => ({ ...m, [key]: r.more }));
+    });
+  } finally {
+    loadingEarlier.delete(key);
+  }
+}
+
 export const putFile = (id: string, name: string, data: string) =>
   run("Couldn't attach the file", () => core.call<{ path: string }>("agents.put", { id, name, data }));
 export const interrupt = (id: string) => run("Couldn't interrupt", () => core.call("agents.interrupt", { id }));
@@ -1328,11 +1415,14 @@ export function startStore() {
       if (sel) openChat(sel);
     }
   });
-  core.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number }) =>
+  core.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number; sub?: SubHeader }) =>
     batch(() => {
       chats.update((c) => ({ ...c, [d.id]: d.items }));
       chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
       chatLaterSig.update((m) => ({ ...m, [d.id]: 0 }));
+      // A sub-agent's transcript came after its sheet opened: the header learns it.
+      const s = subSheet();
+      if (d.sub && s?.stack.some((e) => e.key === d.id)) subSheet.set({ ...s, stack: s.stack.map((e) => (e.key === d.id ? { ...e, sub: d.sub! } : e)) });
     }),
   );
   // A rewound message comes back to the composer, as Claude Code puts it back in its own input.
@@ -1380,10 +1470,13 @@ export function startStore() {
       });
       if (selectedId() === d.id) selectedId.set(null);
     });
+    if (subSheet()?.agent === d.id) closeSubSheet();
     chatsHeld = chatsHeld.filter((x) => x !== d.id);
     dropChats([d.id]);
   });
   core.on("chat.items", (d: { id: string; items: ChatItem[] }) => {
+    // A sub-agent sheet closed meanwhile: its late rows have nowhere to go.
+    if (d.id.includes("/sub/") && !untracked(() => chats()[d.id])) return;
     chats.update((c) => {
       const list = c[d.id] ? [...c[d.id]] : [];
       const index = new Map(list.map((it, i) => [it.id, i]));

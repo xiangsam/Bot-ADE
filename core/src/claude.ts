@@ -1,9 +1,12 @@
 // Claude Code transcript (~/.claude/projects/<slug>/<session>.jsonl) → chat items.
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type TodoItem, type Usage } from "./chat.ts";
+import { TODO_MAX, Todos, todoItem, todoItems, todoTitle } from "./todos.ts";
 import { inlineImage } from "./images.ts";
+import { isTaskNotification, parseTaskNotification } from "./notifications.ts";
+import { nameFromScriptPath, parseWorkflowMeta } from "./workflows.ts";
 import type { Goal } from "./providers.ts";
 
 export function claudeProjectsDir(): string {
@@ -54,15 +57,48 @@ function tagValue(s: string, tag: string): string | undefined {
  */
 /** A message the user typed (not a tool's result, not Claude's own note). */
 function isPrompt(o: any): boolean {
-  if (o.type !== "user" || o.isMeta) return false;
+  if (o.type !== "user" || o.isMeta || o.isCompactSummary) return false;
   const c = o.message?.content;
-  return typeof c === "string" || (Array.isArray(c) && !c.some((b: any) => b?.type === "tool_result"));
+  if (typeof c === "string") return !isTaskNotification(c);
+  return Array.isArray(c) && !c.some((b: any) => b?.type === "tool_result");
 }
+
+/** A Workflow call's card as its launch shows it: the script's name and phases. */
+function workflowOf(input: any): NonNullable<Extract<ChatItem, { kind: "tool" }>["workflow"]> {
+  let script = typeof input?.script === "string" ? input.script : "";
+  const path = typeof input?.scriptPath === "string" ? input.scriptPath : "";
+  if (!script && path) {
+    // The model picks this path: only an absolute, regular, small file is read (a FIFO or a device would hang the core).
+    try {
+      const st = path.startsWith("/") ? statSync(path) : undefined;
+      if (st?.isFile() && st.size < 1 << 20) script = readFileSync(path, "utf8");
+    } catch {}
+  }
+  const meta = parseWorkflowMeta(script);
+  return { name: meta.name ?? (path ? nameFromScriptPath(path) : undefined) ?? "Workflow", summary: meta.description, status: "starting", phases: meta.phases, agents: [] };
+}
+
+/** Claude Code's to-do tools (TaskList and TaskGet change nothing). */
+const TODO_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate"]);
+
+/** A launch note's "Label: value" line. */
+const noteLine = (text: string, label: string) => text.match(new RegExp(`^${label}: (.+)$`, "m"))?.[1]?.trim();
 
 export class ClaudeProjector {
   full = new Map<string, string>();
+  /** It projects a sub-agent's own transcript (every line `isSidechain`), not a session's. */
+  readonly sidechain: boolean;
+  constructor(opts?: { sidechain?: boolean }) {
+    this.sidechain = !!opts?.sidechain;
+  }
+  /** A line of the thread this projects: the session's main thread, or the sub-agent's own. */
+  private ours = (o: any) => !!o?.isSidechain === this.sidechain;
+  /** Agent calls' sub-agent types, until their results name the sub-agent. */
+  private agentTypes = new Map<string, string>();
   /** Agent calls whose sub-agent runs in the background: the core settles their rows. */
   background = new Set<string>();
+  /** Workflow rows the core settled from the run's own final file: a later notification changes nothing. */
+  finalized = new Set<string>();
   /** How full the context is after the latest reply. */
   usage?: Usage;
   private tallied = new Map<string, { input: number; cached: number; output: number }>();
@@ -77,20 +113,27 @@ export class ClaudeProjector {
   /** The main thread's lines in order, each with the items it first made: a prompt whose parent is
    * an earlier line (Claude Code's /rewind) drops what came after that line. */
   private chain: { uuid: string; items: string[] }[] = [];
+  /** The to-do list: TodoWrite sends it whole; the Task tools change it one task at a time. */
+  todos = new Todos();
+  private tasks = new Map<string, TodoItem>();
+  /** Task calls' inputs until their results (which give a new task its id). */
+  private taskInputs = new Map<string, any>();
   private seen = new Set<string>();
   private prompts = new Set<string>();
 
   push(line: string): ProjectionUpdate {
+    // A sub-agent's request logs are large and never shown: skipped before parsing.
+    if (this.sidechain && line.slice(0, 80).includes('"api-request')) return { upserts: [] };
     let o: any;
     try {
       o = JSON.parse(line);
     } catch {
       return { upserts: [] };
     }
-    const main = typeof o?.uuid === "string" && !o.isSidechain;
+    const main = typeof o?.uuid === "string" && this.ours(o);
     let removes: string[] | undefined;
     // (Claude writes parentUuid on every line, null at the start; a line without it says nothing.)
-    if (main && "parentUuid" in o && isPrompt(o) && this.chain.length && o.parentUuid !== this.chain[this.chain.length - 1]!.uuid) {
+    if (main && !this.sidechain && "parentUuid" in o && isPrompt(o) && this.chain.length && o.parentUuid !== this.chain[this.chain.length - 1]!.uuid) {
       const at = o.parentUuid == null ? -1 : this.chain.findIndex((c) => c.uuid === o.parentUuid);
       if (o.parentUuid == null || at >= 0) {
         const dropped = this.chain.slice(at + 1).flatMap((c) => c.items);
@@ -102,7 +145,11 @@ export class ClaudeProjector {
             this.seen.delete(id);
             this.prompts.delete(id);
             this.tools.delete(id);
+            this.taskInputs.delete(id);
           }
+          // The list is the latest one left; the Task tools go on from it.
+          this.todos.drop(dropped);
+          this.tasks = new Map((this.todos.list?.items ?? []).filter((t) => t.id).map((t) => [t.id!, t]));
         }
       }
     }
@@ -110,7 +157,11 @@ export class ClaudeProjector {
     if (main) {
       const fresh = upd.upserts.filter((u) => !this.seen.has(u.id)).map((u) => u.id);
       for (const id of fresh) this.seen.add(id);
-      for (const u of upd.upserts) if (u.kind === "user") this.prompts.add(u.id);
+      for (const u of upd.upserts)
+        if (u.kind === "user") {
+          this.prompts.add(u.id);
+          this.todos.user(u.id);
+        }
       if (this.goal?.status === "achieved" && upd.upserts.some((u) => u.kind === "user")) this.goal = undefined;
       this.chain.push({ uuid: o.uuid, items: fresh });
     }
@@ -120,7 +171,7 @@ export class ClaudeProjector {
   private project(o: any): ProjectionUpdate {
     const upserts: ChatItem[] = [];
     const ts: string | undefined = o.timestamp;
-    const u = o.type === "assistant" && !o.isSidechain ? o.message?.usage : undefined;
+    const u = o.type === "assistant" && this.ours(o) ? o.message?.usage : undefined;
     if (u) {
       const context = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
       const model = typeof o.message?.model === "string" && !o.message.model.startsWith("<") ? o.message.model : this.usage?.model;
@@ -135,7 +186,12 @@ export class ClaudeProjector {
     }
     switch (o.type) {
       case "user": {
-        if (o.isMeta || o.isSidechain) break;
+        // The summary that opens a compacted conversation is Claude's, not the user's.
+        if (!this.ours(o) || o.isCompactSummary) break;
+        if (o.isMeta) {
+          if (this.sidechain) this.sideMeta(o, ts, upserts);
+          break;
+        }
         const c = o.message?.content;
         if (typeof c === "string") {
           this.userText(o.uuid, c, ts, upserts, 0);
@@ -148,10 +204,34 @@ export class ClaudeProjector {
               const t = this.tools.get(b.tool_use_id);
               if (t) {
                 const text = resultText(b.content);
+                const r = o.toolUseResult;
+                if (t.workflow && !b.is_error && (r?.status === "async_launched" || /^Workflow launched/.test(text))) {
+                  // The run goes on in the background: the core follows its folder, and the
+                  // launch note is not output.
+                  this.background.add(t.id);
+                  const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+                  t.workflow = {
+                    ...t.workflow,
+                    name: str(r?.workflowName) ?? t.workflow.name,
+                    summary: str(r?.summary) ?? t.workflow.summary,
+                    runId: str(r?.runId) ?? noteLine(text, "Run ID"),
+                    taskId: str(r?.taskId) ?? noteLine(text, "Task ID"),
+                    dir: str(r?.transcriptDir) ?? noteLine(text, "Transcript dir"),
+                    status: "running",
+                    startMs: ts ? Date.parse(ts) || undefined : undefined,
+                  };
+                  upserts.push({ ...t });
+                  continue;
+                }
+                if (t.workflow) t.workflow = { ...t.workflow, status: b.is_error ? "failed" : "completed" };
+                if (TODO_TOOLS.has(t.name)) this.todoResult(t, !!b.is_error, o.toolUseResult, text);
+                const agentId = (t.name === "Agent" || t.name === "Task") && !b.is_error ? (typeof r?.agentId === "string" ? r.agentId : text.match(/agentId: (\w+)/)?.[1]) : undefined;
+                if (agentId) t.sub = { ...t.sub, ref: `claude:${agentId}`, type: t.sub?.type ?? this.agentTypes.get(t.id) };
                 if (!b.is_error && /^Async agent launched/.test(text)) {
                   // A background sub-agent: the row runs on (the core follows the sub-agent's own
                   // transcript) and its internal launch note is not output.
                   this.background.add(t.id);
+                  if (agentId) upserts.push({ ...t });
                   continue;
                 }
                 t.status = b.is_error ? "error" : "done";
@@ -173,20 +253,25 @@ export class ClaudeProjector {
         const at = o.attachment;
         // /goal's state: set (not met, a sentinel), achieved (met, with the hook's reason), or
         // cleared (met, a sentinel without a reason).
-        if (!o.isSidechain && at?.type === "goal_status" && typeof at.condition === "string") {
+        if (this.ours(o) && at?.type === "goal_status" && typeof at.condition === "string") {
           if (!at.met) this.goal = { text: at.condition, status: "active" };
           else if (at.sentinel && at.reason == null) this.goal = undefined;
           else this.goal = { text: at.condition, status: "achieved" };
           break;
         }
         // A message typed while Claude was working: it waits in Claude's queue.
-        if (o.isSidechain || at?.type !== "queued_command" || typeof at.prompt !== "string") break;
+        if (!this.ours(o) || at?.type !== "queued_command" || typeof at.prompt !== "string") break;
+        // A background task ended while Claude was busy: it settles its row, it isn't a message.
+        if (at.commandMode === "task-notification" || isTaskNotification(at.prompt)) {
+          this.notified(at.prompt, upserts);
+          break;
+        }
         if (at.commandMode && at.commandMode !== "prompt") break;
         this.userText(at.source_uuid ?? o.uuid, at.prompt, ts, upserts, 0);
         break;
       }
       case "assistant": {
-        if (o.isSidechain) break;
+        if (!this.ours(o)) break;
         const c = o.message?.content;
         if (!Array.isArray(c)) break;
         c.forEach((b: any, i: number) => {
@@ -198,6 +283,7 @@ export class ClaudeProjector {
             upserts.push({ id, kind: "thinking", text: b.thinking, ts });
           } else if (b?.type === "tool_use") {
             const { title, detail, diff } = toolTitle(b.name, b.input);
+            const workflow = b.name === "Workflow" ? workflowOf(b.input) : undefined;
             const item: Extract<ChatItem, { kind: "tool" }> = {
               id: b.id ?? id,
               kind: "tool",
@@ -208,6 +294,14 @@ export class ClaudeProjector {
               status: "running",
               ts,
             };
+            // The script is long and the card shows what it says: name and phases.
+            if (workflow) Object.assign(item, { title: workflow.name, detail: workflow.summary, workflow });
+            if (b.name === "TodoWrite" && b.id) {
+              // A whole list each call: it is the list from now (an error takes it back).
+              item.todos = todoItems(b.input?.todos, (x) => todoItem(x.content, x.status, x.activeForm));
+              this.todos.set(item.id, item.todos);
+            } else if ((b.name === "TaskCreate" || b.name === "TaskUpdate") && b.id) this.taskInputs.set(b.id, b.input ?? {});
+            else if ((b.name === "Agent" || b.name === "Task") && typeof b.input?.subagent_type === "string") this.agentTypes.set(item.id, b.input.subagent_type);
             this.tools.set(item.id, item);
             upserts.push({ ...item });
           }
@@ -218,6 +312,7 @@ export class ClaudeProjector {
         break;
       }
       case "system": {
+        if (!this.ours(o)) break;
         if (o.subtype === "local_command" && typeof o.content === "string") {
           const name = tagValue(o.content, "command-name");
           const out = tagValue(o.content, "local-command-stdout");
@@ -236,6 +331,10 @@ export class ClaudeProjector {
             this.lastCommand.output = clip(out, 2000);
             upserts.push({ ...this.lastCommand });
           }
+        } else if (o.subtype === "away_summary" && typeof o.content === "string") {
+          // Its recap when you come back: the hint to turn recaps off is Claude's own setting, not news.
+          const text = o.content.replace(/\s*\(turn off recaps in \/config\)\s*$/i, "").trim();
+          if (text) upserts.push({ id: o.uuid, kind: "system", text: clip(text, 2000), tone: "recap", ts });
         } else if (o.subtype === "compact_boundary") {
           upserts.push({ id: o.uuid, kind: "system", text: "Conversation compacted", tone: "info", ts });
         } else if (o.level === "error" && typeof o.content === "string") {
@@ -257,9 +356,88 @@ export class ClaudeProjector {
     return { upserts, title: this.title };
   }
 
+  /** A to-do call's result: an error takes TodoWrite's list back; a Task call changes the list. */
+  private todoResult(t: Extract<ChatItem, { kind: "tool" }>, error: boolean, r: any, text: string) {
+    const input = this.taskInputs.get(t.id);
+    this.taskInputs.delete(t.id);
+    if (t.name === "TodoWrite") {
+      if (error) {
+        this.todos.drop([t.id]);
+        t.todos = undefined;
+      }
+      return;
+    }
+    if (error || !input) return;
+    let id: string | undefined;
+    if (t.name === "TaskCreate") {
+      // The result names the new task's id (its text too: "Task #1 created successfully: …").
+      const raw = r?.task?.id ?? text.match(/^Task #(\d+) created/)?.[1];
+      id = raw != null ? String(raw) : undefined;
+      const item = id ? todoItem(input.subject ?? r?.task?.subject, "pending", input.activeForm, id) : undefined;
+      if (!item || (this.tasks.size >= TODO_MAX && !this.tasks.has(id!))) return;
+      this.tasks.set(id!, item);
+    } else if (t.name === "TaskUpdate") {
+      id = input.taskId != null ? String(input.taskId) : undefined;
+      const was = id ? this.tasks.get(id) : undefined;
+      if (!was || r?.success === false) return;
+      const status = r?.statusChange?.to ?? input.status;
+      if (status === "deleted") this.tasks.delete(id!);
+      else {
+        const next = todoItem(input.subject ?? was.text, status ?? was.status, input.activeForm ?? was.active, id);
+        if (next) this.tasks.set(id!, next);
+      }
+    } else return;
+    t.todos = [...this.tasks.values()];
+    t.title = todoTitle(t.title, t.todos, id);
+    this.todos.set(t.id, t.todos);
+  }
+
+  /** A background task's end: its row (Workflow, Agent) settles, with the task's result. */
+  private notified(text: string, out: ChatItem[]) {
+    const n = parseTaskNotification(text);
+    const t = n?.toolUseId ? this.tools.get(n.toolUseId) : undefined;
+    if (!n || !t || this.finalized.has(t.id)) return;
+    const ok = n.status === "completed";
+    t.status = ok ? "done" : "error";
+    if (ok) {
+      if (n.result) Object.assign(t, toolOutput(this.full, t.id, n.result));
+    } else Object.assign(t, toolOutput(this.full, t.id, "Stopped"));
+    if (t.sub && n.usage) t.sub = { ...t.sub, tokens: n.usage.tokens ?? t.sub.tokens, durationMs: n.usage.durationMs ?? t.sub.durationMs };
+    if (t.workflow) {
+      const u = n.usage;
+      t.workflow = {
+        ...t.workflow,
+        status: ok ? "completed" : n.status === "killed" ? "killed" : "failed",
+        durationMs: u?.durationMs ?? t.workflow.durationMs,
+        tokens: u?.tokens ?? t.workflow.tokens,
+        toolCalls: u?.toolUses ?? t.workflow.toolCalls,
+      };
+    }
+    out.push({ ...t });
+  }
+
+  /** A sub-agent's meta line: a message its parent sent it (SendMessage) shows; a notice that one of
+   * its own background children ended settles that child's row; the rest (images, reminders) stays hidden. */
+  private sideMeta(o: any, ts: string | undefined, out: ChatItem[]) {
+    const c = o.message?.content;
+    const text = typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => (b?.type === "text" ? b.text : "")).join("\n") : "";
+    const kind = o.origin?.kind;
+    if (kind === "coordinator" && o.uuid) {
+      const t = text.replace(/^The coordinator sent a message while you were working:\n?/, "").trim();
+      if (t) out.push({ id: o.uuid, kind: "user", text: t, ts, from: "parent" });
+    } else if (kind === "task-notification") {
+      const at = text.indexOf("<task-notification>");
+      if (at >= 0) this.notified(text.slice(at), out);
+    }
+  }
+
   private userText(uuid: string, text: string, ts: string | undefined, out: ChatItem[], images: number, paths: string[] = []) {
     const t = text.trim();
     if (!t && !images) return;
+    if (isTaskNotification(t)) {
+      this.notified(t, out);
+      return;
+    }
     if (HIDDEN_USER_PREFIXES.some((p) => t.startsWith(p))) {
       const stdout = tagValue(t, "local-command-stdout");
       if (stdout != null && this.lastCommand) {
@@ -282,6 +460,7 @@ export class ClaudeProjector {
       for (const tool of this.tools.values()) {
         // A background sub-agent outlives its parent's turn.
         if (tool.status === "running" && !this.background.has(tool.id)) {
+          if (TODO_TOOLS.has(tool.name)) this.todos.stale(tool.id);
           tool.status = "error";
           tool.result = "Interrupted";
           out.push({ ...tool });

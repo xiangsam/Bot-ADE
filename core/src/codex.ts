@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, firstLine, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { Todos, todoItem, todoItems } from "./todos.ts";
 import type { Goal } from "./providers.ts";
 
 export function codexSessionsDir(): string {
@@ -171,7 +172,8 @@ export function codexForkPrefix(line: string, depth = 0): string[] {
   return out;
 }
 
-export function codexRolloutPath(id: string): string | undefined {
+/** A thread's rollout; with `compressed`, a finished one Codex packed to .jsonl.zst counts too. */
+export function codexRolloutPath(id: string, compressed = false): string | undefined {
   const root = codexSessionsDir();
   if (!existsSync(root)) return undefined;
   // Newest first: walk years/months/days descending.
@@ -180,7 +182,7 @@ export function codexRolloutPath(id: string): string | undefined {
     for (const m of desc(join(root, y)))
       for (const d of desc(join(root, y, m)))
         for (const f of readdirSync(join(root, y, m, d)))
-          if (f.endsWith(`${id}.jsonl`)) return join(root, y, m, d, f);
+          if (f.endsWith(`${id}.jsonl`) || (compressed && f.endsWith(`${id}.jsonl.zst`))) return join(root, y, m, d, f);
   return undefined;
 }
 
@@ -195,6 +197,14 @@ export function execCommand(input: string): string | undefined {
   } catch {
     return m[1];
   }
+}
+
+/** A sub-agent message's text after its "Payload:" line, unless it is encrypted. */
+function agentPayload(p: any): string | undefined {
+  const text = (Array.isArray(p.content) ? p.content : []).map((b: any) => (typeof b?.text === "string" ? b.text : "")).join("\n");
+  const at = text.indexOf("\nPayload:\n");
+  const body = (at < 0 ? "" : text.slice(at + 10)).trim();
+  return body && !/^gAAAA/.test(body) ? body : undefined;
 }
 
 export type CodexTurnState = "working" | "done" | "idle" | "error";
@@ -215,8 +225,23 @@ export class CodexProjector {
    * (shown until the next message), none once the user clears it. */
   goal?: Goal;
   private goalCalls = new Set<string>();
+  /** update_plan's list: each call sends it whole. */
+  todos = new Todos();
   private n = 0;
   private model?: string;
+  /** It projects a sub-agent's own rollout: a forked child first replays its parent's turn, which
+   * is skipped up to the child's own first turn. */
+  readonly child: boolean;
+  private metas = 0;
+  private replaying = false;
+  /** spawn_agent rows by call id, and by the child's thread and path once it started. */
+  private spawns = new Set<string>();
+  private spawnByThread = new Map<string, string>();
+  private spawnByPath = new Map<string, string>();
+
+  constructor(opts?: { child?: boolean }) {
+    this.child = !!opts?.child;
+  }
 
   push(line: string): ProjectionUpdate {
     let o: any;
@@ -229,6 +254,15 @@ export class CodexProjector {
     const ts: string | undefined = o.timestamp;
     const p = o.payload ?? {};
     this.n++;
+    if (this.child) {
+      // A second session_meta is the parent's: its replayed turn follows, until the child's own
+      // first turn starts (one its parent began).
+      if (o.type === "session_meta" && ++this.metas === 2) this.replaying = true;
+      if (this.replaying) {
+        if (o.type === "event_msg" && p.type === "task_started" && p.turn_attribution?.initiating_agent_path) this.replaying = false;
+        else return { upserts };
+      }
+    }
     if (o.type === "turn_context" && typeof p.model === "string") {
       this.model = p.model;
       if (this.usage) this.usage = { ...this.usage, model: p.model };
@@ -252,6 +286,9 @@ export class CodexProjector {
         upserts.push({ id: `abort:${this.n}`, kind: "system", text: "Interrupted", tone: "warn", ts });
         for (const t of this.tools.values())
           if (t.status === "running") {
+            // A started sub-agent outlives its parent's turn: its end settles the row.
+            if (t.sub) continue;
+            if (t.todos) this.todos.stale(t.id);
             t.status = "error";
             t.result = "Interrupted";
             upserts.push({ ...t });
@@ -280,6 +317,7 @@ export class CodexProjector {
           if ((text || images) && !HIDDEN_USER.some((h) => text.startsWith(h))) {
             this.seenUser.add(text);
             if (this.goal?.status === "achieved") this.goal = undefined;
+            this.todos.user(it.id ?? `u:${this.n}`);
             upserts.push({ id: it.id ?? `u:${this.n}`, kind: "user", text, ts, images: images || undefined, imagePaths: imagePaths.length ? imagePaths : undefined });
             if (!this.title) this.title = clip(text.split("\n")[0], 60);
           }
@@ -323,6 +361,8 @@ export class CodexProjector {
           };
           this.tools.delete(id);
           upserts.push(item);
+        } else if (it.type === "SubAgentActivity") {
+          this.subActivity(it, upserts);
         } else if (it.type === "WebSearch") {
           upserts.push({ id: it.id ?? `w:${this.n}`, kind: "tool", name: "WebSearch", title: `Search web “${clip(String(it.query ?? ""), 48)}”`, status: "done", ts });
         }
@@ -332,6 +372,8 @@ export class CodexProjector {
         // Codex's note to the model of what the user did to the goal; its clear has no event.
         const text = (p.content ?? []).map((b: any) => b?.text ?? "").join("\n");
         if (/^<codex_internal_context source="user_goal">/.test(text) && /User cleared the goal\./.test(text)) this.goal = undefined;
+      } else if (p.type === "agent_message") {
+        this.agentMessage(p, ts, upserts);
       } else if (p.type === "message" && p.role === "assistant") {
         const text = (p.content ?? [])
           .filter((b: any) => b.type === "output_text")
@@ -362,6 +404,11 @@ export class CodexProjector {
           // apply_patch is a custom tool: its input is the patch text itself.
           ({ title, detail, diff } = toolTitle(name ?? "tool", typeof input === "string" ? { input } : input));
           if (input?.title) title = String(input.title);
+          // Its message is encrypted: the task's name is all there is to show.
+          if (p.name === "spawn_agent") {
+            title = `Agent · ${clip(String(input?.task_name ?? input?.agent_type ?? "task"), 60)}`;
+            detail = undefined;
+          }
         }
         const item: Extract<ChatItem, { kind: "tool" }> = {
           id: p.call_id ?? p.id ?? `t:${this.n}`,
@@ -373,7 +420,13 @@ export class CodexProjector {
           status: "running",
           ts,
         };
+        if (p.name === "update_plan" && p.type === "function_call") {
+          // The whole plan each call: it is the list from now (an error takes it back).
+          item.todos = todoItems(input?.plan, (x) => todoItem(x.step, x.status));
+          this.todos.set(item.id, item.todos);
+        }
         this.tools.set(item.id, item);
+        if (p.name === "spawn_agent") this.spawns.add(item.id);
         if (p.name === "update_goal") this.goalCalls.add(item.id);
         if (p.name === "exec" && detail) this.execByCmd.set(detail.trim(), item.id);
         upserts.push({ ...item });
@@ -386,18 +439,71 @@ export class CodexProjector {
           } catch {}
         }
         const t = this.tools.get(p.call_id);
-        if (t) {
+        if (t && this.spawns.has(t.id)) {
+          // Spawned: the child works on; its end (SubAgentActivity "completed") settles the row.
+          const out = typeof p.output === "string" ? p.output : JSON.stringify(p.output ?? "");
+          if (/"?error"?|fail/i.test(out.slice(0, 200)) && !/task_name/.test(out)) {
+            t.status = "error";
+            Object.assign(t, toolOutput(this.full, t.id, out));
+            upserts.push({ ...t });
+          }
+        } else if (t) {
           const out = Array.isArray(p.output)
             ? p.output.map((b: any) => b.text ?? "").join("\n")
             : typeof p.output === "string"
               ? p.output
               : (p.output?.content ?? JSON.stringify(p.output ?? ""));
           t.status = /exit(?:ed with)? code:? [1-9]|"exit_code":\s*[1-9]|"success":\s*false/i.test(String(out).slice(0, 300)) ? "error" : "done";
+          // update_plan answers "Plan updated"; in Plan mode it refuses.
+          if (t.todos && (t.status === "error" || (!/^Plan updated/.test(String(out)) && /error|fail|not (allowed|available)|unavailable|plan mode/i.test(String(out).slice(0, 300))))) {
+            t.status = "error";
+            t.todos = undefined;
+            this.todos.drop([t.id]);
+          }
           Object.assign(t, toolOutput(this.full, t.id, String(out)));
           upserts.push({ ...t });
         }
       }
     }
     return { upserts, title: this.title };
+  }
+
+  /** A sub-agent started (its activity's id is the spawn call's) or ended. */
+  private subActivity(it: any, out: ChatItem[]) {
+    const thread = typeof it.agent_thread_id === "string" ? it.agent_thread_id : undefined;
+    if (!thread) return;
+    if (it.kind === "started") {
+      const t = this.tools.get(String(it.id ?? ""));
+      if (!t || !this.spawns.has(t.id)) return;
+      this.spawnByThread.set(thread, t.id);
+      if (typeof it.agent_path === "string") this.spawnByPath.set(it.agent_path, t.id);
+      t.sub = { ref: `codex:${thread}`, name: it.agent_nickname ?? it.agent_path ?? undefined, type: it.agent_role ?? undefined };
+      if (t.status !== "running") t.status = "running";
+      out.push({ ...t });
+    } else if (it.kind === "completed") {
+      const t = this.tools.get(this.spawnByThread.get(thread) ?? "");
+      if (!t) return;
+      t.status = "done";
+      out.push({ ...t });
+    }
+  }
+
+  /** A message between agents: a child's final answer is its spawn row's result; in a child's own
+   * rollout, the task its parent gave it shows as the prompt (its text is encrypted). */
+  private agentMessage(p: any, ts: string | undefined, out: ChatItem[]) {
+    const head = (Array.isArray(p.content) ? p.content : [])[0]?.text;
+    const type = typeof head === "string" ? firstLine(head).replace(/^Message Type:\s*/, "") : "";
+    if (this.child && type === "NEW_TASK") {
+      const text = agentPayload(p);
+      out.push({ id: `task:${this.n}`, kind: "user", text: text ?? `Task from ${p.author ?? "the parent"}`, ts, from: "parent" });
+      return;
+    }
+    if (type !== "FINAL_ANSWER") return;
+    const t = this.tools.get(this.spawnByPath.get(String(p.author ?? "")) ?? "");
+    const text = agentPayload(p);
+    if (!t || text === undefined) return;
+    t.status = "done";
+    Object.assign(t, toolOutput(this.full, t.id, text));
+    out.push({ ...t });
   }
 }

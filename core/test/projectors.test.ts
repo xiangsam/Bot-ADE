@@ -209,7 +209,8 @@ test("claude: a background Agent call keeps running after its launch note", () =
   const p = new ClaudeProjector();
   p.push(j({ type: "assistant", uuid: "a", message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "Review", prompt: "x" } }] } }));
   const r = p.push(j({ type: "user", uuid: "u", message: { content: [{ type: "tool_result", tool_use_id: "ag", content: [{ type: "text", text: "Async agent launched successfully.\nagentId: a1" }] }] } }));
-  assert.equal(r.upserts.length, 0);
+  // The row names its sub-agent (to open its chat), still running, with no output.
+  assert.deepEqual(r.upserts.map((u: any) => [u.status, u.sub?.ref, u.result]), [["running", "claude:a1", undefined]]);
   assert.ok(p.background.has("ag"));
   // Interrupting the parent's turn leaves the background row alone.
   const i = p.push(j({ type: "user", uuid: "i", message: { content: "[Request interrupted by user]" } }));
@@ -254,4 +255,11 @@ test("claude /rewind: a prompt that branches from an earlier line drops what cam
   // Nor is a prompt whose parent is a recent line with no prompt between.
   const n = q.push(JSON.stringify(user("v3", "b2", "next")));
   assert.equal(n.removes, undefined);
+});
+
+test("Claude Code's recap (its away summary) is a recap card, without the hint to turn recaps off", () => {
+  const p = new ClaudeProjector();
+  const r = p.push(j({ type: "system", subtype: "away_summary", uuid: "r1", content: "You're fixing the login flow; next, run the tests. (turn off recaps in /config)", isMeta: false }));
+  assert.deepEqual(r.upserts.map((x: any) => [x.kind, x.tone, x.text]), [["system", "recap", "You're fixing the login flow; next, run the tests."]]);
+  assert.equal(p.push(j({ type: "system", subtype: "away_summary", uuid: "r2", content: " (turn off recaps in /config)" })).upserts.length, 0);
 });

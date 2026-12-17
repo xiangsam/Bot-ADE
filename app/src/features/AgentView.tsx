@@ -11,6 +11,7 @@ import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
+import { SubagentSheet } from "./Subagent";
 import { worktreeSummary } from "./Sidebar";
 import { dur, reduced, settle } from "../ui/motion";
 import { Presence } from "../ui/Presence";
@@ -306,6 +307,7 @@ export function AgentView(props: { id: string }) {
           <ChangesPanel id={props.id} />
         </If>
       </View>
+      <SubagentSheet />
     </View>
   );
 }

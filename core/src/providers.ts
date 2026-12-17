@@ -3,6 +3,7 @@ import { ClaudeProjector, claudeTranscriptPath } from "./claude.ts";
 import { CodexProjector, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { PiProjector, piSessionPath } from "./pi.ts";
 import type { ProjectionUpdate, Usage } from "./chat.ts";
+import type { Todos } from "./todos.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -227,8 +228,12 @@ export interface Projector {
   full?: Map<string, string>;
   /** Claude Code: Agent calls whose sub-agent runs in the background. */
   background?: Set<string>;
+  /** Claude Code: Workflow rows settled from their run's final file. */
+  finalized?: Set<string>;
   /** The goal (/goal) as the transcript last set it: none once cleared. */
   goal?: Goal;
+  /** The agent's to-do list as its latest to-do call left it. */
+  todos?: Todos;
 }
 
 export interface ProviderDef {

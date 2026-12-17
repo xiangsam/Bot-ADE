@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
-import { releaseOutputs, toolOutput, type ChatItem, type Usage } from "./chat.ts";
+import { releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
@@ -15,6 +15,8 @@ import { codexEfforts, knownModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
+import { ClaudeWorkflows } from "./workflows.ts";
+import { SubChat, claudeSubagentFile, claudeSubagentMeta, codexChildPath, parseSubRef, type SubHeader, type SubSource } from "./subchat.ts";
 import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
 import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
@@ -87,6 +89,17 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** The launch options a terminal's labels carry. */
 /** A user's message with the image files its text names: shown as thumbnails, and the paths of
  * files ADE attached taken out of the text. */
+/** A Workflow row as the transcript shows it again (launched, ended), over what the core followed:
+ * the agents and totals it found stay, and a run settled from its final file stays as it is. */
+export function mergeWorkflow(prev: WorkflowRun, next: WorkflowRun): WorkflowRun {
+  if (prev.final) return prev;
+  const out: WorkflowRun = { ...prev };
+  for (const [k, v] of Object.entries(next)) if (v !== undefined) (out as any)[k] = v;
+  if (!next.agents.length) out.agents = prev.agents;
+  if (!next.phases.length) out.phases = prev.phases;
+  return out;
+}
+
 function withTextImages(it: Extract<ChatItem, { kind: "user" }>): ChatItem {
   if (!/\.(png|jpe?g|gif|webp|heic|tiff?|bmp)\b/i.test(it.text)) return it;
   const found = textImages(it.text);
@@ -170,6 +183,9 @@ export interface AgentView {
   goal?: Goal;
   /** Codex: Plan mode is on. */
   plan?: boolean;
+  /** Its to-do list as the latest to-do call left it, for the composer to pin; gone once every
+   * item is done and a later message was sent. `current`: written in the turn now (or last) running. */
+  todos?: { items: TodoItem[]; toolId: string; done: number; total: number; current: boolean; stale?: boolean };
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
   /** The worktree it works in. */
@@ -234,6 +250,9 @@ export class Session {
   subagentsDone = new Set<string>();
   /** Background sub-agent rows were settled after the CLI ended. */
   subagentsSettled = false;
+  workflows?: ClaudeWorkflows;
+  /** Ended Workflow rows already looked up (for their final file). */
+  workflowsDone = new Set<string>();
   tail?: JsonlTail;
   items = new Map<string, ChatItem>();
   order: string[] = [];
@@ -428,6 +447,7 @@ export class AgentManager extends EventEmitter {
     for (const s of all ? [...this.sessions.values()] : []) {
       if (!seen.has(s.term.address)) {
         s.tail?.stop();
+        this.closeSubagents(s.id);
         this.sessions.delete(s.id);
         this.openChats.delete(s.id);
         this.emit("agent.removed", { id: s.id });
@@ -525,7 +545,10 @@ export class AgentManager extends EventEmitter {
     // (opening its chat reads it at once).
     if (s.term.state !== "live") this.readLater(s);
     else s.tail.start(400);
-    if (s.provider === "claude") s.subagents = new ClaudeSubagents(() => s.tail?.file ?? "");
+    if (s.provider === "claude") {
+      s.subagents = new ClaudeSubagents(() => s.tail?.file ?? "");
+      s.workflows = new ClaudeWorkflows();
+    }
   }
 
   /** Put an ended agent's long chat away when nobody is looking at it: forty of them, held whole,
@@ -561,6 +584,7 @@ export class AgentManager extends EventEmitter {
    * "running"), so they are settled, and their progress looked up, afresh. */
   private resettle(s: Session) {
     s.subagentsDone.clear();
+    s.workflowsDone.clear();
     s.subagentsSettled = false;
     if (s.term.state !== "live" && s.subagents) {
       s.subagentsSettled = true;
@@ -615,8 +639,14 @@ export class AgentManager extends EventEmitter {
         // Claude's command rows, but not old ones replayed from transcripts at start.
         if (it.kind === "command" && !s.items.has(it.id) && it.ts && Date.parse(it.ts) > this.startedMs) this.noteCommand(s.provider, it.text.split(" ")[0]);
         // The projector knows nothing of sub-agent progress: keep what the row had.
-        const prev = it.kind === "tool" && !it.progress ? s.items.get(it.id) : undefined;
-        if (prev?.kind === "tool" && prev.progress) it = { ...it, progress: prev.progress };
+        const prev = it.kind === "tool" && (!it.progress || it.workflow) ? s.items.get(it.id) : undefined;
+        if (it.kind === "tool" && prev?.kind === "tool") {
+          if (prev.progress && !it.progress) it = { ...it, progress: prev.progress };
+          if (prev.workflow && it.workflow) it = { ...it, workflow: mergeWorkflow(prev.workflow, it.workflow) };
+          // A sub-agent the core paired by its meta file.
+          if (prev.sub && !it.sub) it = { ...it, sub: prev.sub };
+        }
+        it = syncSub(it);
         if (s.upsert(it)) changed.push(it);
       }
       if (upd.title) s.title = upd.title;
@@ -781,6 +811,7 @@ export class AgentManager extends EventEmitter {
   /** Put each running Agent call's sub-agent progress on its row. With `settle`, background rows
    * still running afterwards end as stopped; they also do after 15 quiet minutes. */
   private followSubagents(s: Session, settle?: string) {
+    if (s.workflows) this.followWorkflows(s, settle && "The CLI ended before its workflow finished");
     // Running calls, and finished ones once (a quick sub-agent, or rows rebuilt after a restart).
     const calls: string[] = [];
     for (const it of s.items.values()) {
@@ -794,18 +825,22 @@ export class AgentManager extends EventEmitter {
     if (!calls.length) return;
     const changed: ChatItem[] = [];
     const stop = (row: Extract<ChatItem, { kind: "tool" }>, why: string) => {
-      const next: ChatItem = { ...row, status: "error", result: why, resultChars: undefined };
+      const next: ChatItem = syncSub({ ...row, status: "error", result: why, resultChars: undefined });
       if (s.upsert(next)) changed.push(next);
     };
     for (const [call, p] of s.subagents!.scan(calls)) {
       const row = s.items.get(call);
       if (row?.kind !== "tool") continue;
-      const next: ChatItem = { ...row, progress: { tools: p.tools, last: p.last } };
+      let next: Extract<ChatItem, { kind: "tool" }> = { ...row, progress: { tools: p.tools, last: p.last } };
       // A background sub-agent's row runs until the sub-agent ends its turn; its reply is the result.
       if (p.done && row.status === "running") {
         next.status = "done";
         Object.assign(next, toolOutput(s.projector?.full ?? new Map(), call, p.summary ?? ""));
       }
+      // Its result named no sub-agent (an older CLI): the meta file that names the call does.
+      const agentId = next.sub ? undefined : s.subagents!.agentOf(call);
+      if (agentId) next.sub = { ref: `claude:${agentId}` };
+      next = syncSub(next);
       if (s.upsert(next)) changed.push(next);
     }
     for (const call of calls) {
@@ -813,6 +848,40 @@ export class AgentManager extends EventEmitter {
       if (row?.kind !== "tool" || row.status !== "running" || !s.projector?.background?.has(call)) continue;
       if (settle) stop(row, settle);
       else if ((s.subagents!.quietMs(call) ?? 0) > 15 * 60_000) stop(row, "Its sub-agent stopped writing for 15 minutes");
+    }
+    if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
+  }
+
+  /** Put each running Workflow call's phases and agents on its row, from the run's folder; the run's
+   * final file, once written, settles it. With `settle`, rows still running afterwards end as
+   * stopped; they also do after 15 quiet minutes. */
+  private followWorkflows(s: Session, settle?: string) {
+    const changed: ChatItem[] = [];
+    for (const it of s.items.values()) {
+      if (it.kind !== "tool" || !it.workflow || it.workflow.final) continue;
+      const running = it.status === "running";
+      // An ended one is looked at once: its final file has the totals and the whole result.
+      if (!running) {
+        if (s.workflowsDone.has(it.id)) continue;
+        s.workflowsDone.add(it.id);
+      }
+      const look = s.workflows!.look(it.id, it.workflow, running);
+      let next: Extract<ChatItem, { kind: "tool" }> = look ? { ...it, workflow: look.workflow } : it;
+      if (look?.workflow.final) {
+        const ok = look.workflow.status === "completed";
+        next.status = ok ? "done" : "error";
+        // No result in the file: the notification's stays.
+        const result = look.result ?? (ok ? undefined : "Stopped");
+        if (result !== undefined) Object.assign(next, toolOutput(s.projector?.full ?? new Map(), it.id, result));
+        s.projector?.finalized?.add(it.id);
+      } else if (running && s.projector?.background?.has(it.id)) {
+        const why = settle ?? ((s.workflows!.quietMs(it.id) ?? 0) > 15 * 60_000 ? "Its workflow stopped writing for 15 minutes" : undefined);
+        if (why) {
+          const last = s.workflows!.look(it.id, next.workflow!, false) ?? { workflow: next.workflow! };
+          next = { ...next, status: "error", result: why, resultChars: undefined, workflow: { ...last.workflow, status: "stopped" } };
+        }
+      }
+      if (next !== it && s.upsert(next)) changed.push(next);
     }
     if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
   }
@@ -1068,6 +1137,7 @@ export class AgentManager extends EventEmitter {
       effort: s.provider === "claude" || s.provider === "codex" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
       fast: (s.provider === "codex" && s.term.labels?.[L.fast] === "1") || undefined,
       goal: this.goalOf(s),
+      todos: this.todosOf(s),
       plan: (s.provider === "codex" && s.planNow) || undefined,
       cwd: s.term.cwd,
       project: wt ? basename(wt.repo) : scratch ? "Scratch" : projectName(s.term.cwd),
@@ -1663,6 +1733,13 @@ export class AgentManager extends EventEmitter {
     return { effort: seen };
   }
 
+  private todosOf(s: Session): AgentView["todos"] {
+    const l = s.projector?.todos?.current();
+    if (!l) return undefined;
+    const done = l.items.filter((t) => t.status === "completed").length;
+    return { items: l.items, toolId: l.toolId, done, total: l.items.length, current: l.current, stale: l.stale || undefined };
+  }
+
   /** The goal as the transcript has it; Codex's footer (with the text ADE sent) until then. */
   private goalOf(s: Session): Goal | undefined {
     if (s.provider !== "claude" && s.provider !== "codex") return undefined;
@@ -1893,6 +1970,7 @@ export class AgentManager extends EventEmitter {
     rmSync(sessionHookFile(id), { force: true });
     rmSync(codexNotifyDir(id), { recursive: true, force: true });
     s.tail?.stop();
+    this.closeSubagents(id);
     this.sessions.delete(id);
     this.openChats.delete(id);
     this.emit("agent.removed", { id });
@@ -2177,8 +2255,93 @@ export class AgentManager extends EventEmitter {
     if (s) this.shelve(s);
   }
 
+  // ---- sub-agent chats ----------------------------------------------------
+  // A sheet over the chat shows a sub-agent's own transcript. Its key ("<agent>/sub/<ref>") is the
+  // id its chat.items / chat.reset events and chat.output use; it is followed only while open.
+  private subChats = new Map<string, SubChat>();
+
+  /** Open a sub-agent's chat (`ref` from a row's `sub`, or "claude:<id>" for a workflow's agent). */
+  openSubagent(id: string, ref: string, limit = CHAT_WINDOW): { key: string; items: ChatItem[]; more: number; title: string; sub: SubHeader } {
+    const s = this.need(id);
+    const key = `${id}/sub/${ref}`;
+    let c = this.subChats.get(key);
+    if (!c) {
+      c = new SubChat(key, this.subSource(s, ref));
+      c.start();
+      // Set after the first read: the route's answer has those items.
+      const chat = c;
+      chat.onChange = (changed, reset) => {
+        if (this.subChats.get(key) !== chat) return;
+        if (reset) this.emit("chat.reset", { id: key, ...chat.window(CHAT_WINDOW), sub: chat.header });
+        else if (changed.length) this.emit("chat.items", { id: key, items: changed });
+      };
+      this.subChats.set(key, c);
+    }
+    const n = Number(limit);
+    return { key, ...c.window(Number.isFinite(n) && n > 0 ? Math.min(n, CHAT_HELD_LIMIT) : CHAT_WINDOW), title: c.header.title, sub: { ...c.header } };
+  }
+
+  subagentPage(key: string, before?: string, limit = CHAT_WINDOW): { items: ChatItem[]; more: number } {
+    const c = this.subChats.get(key);
+    if (!c) throw new Error("That sub-agent's chat isn't open.");
+    const n = Number(limit);
+    return c.page(before, Number.isFinite(n) && n > 0 ? Math.min(n, CHAT_HELD_LIMIT) : CHAT_WINDOW);
+  }
+
+  /** The sheet closed: no more following, and its kept outputs leave the budget. */
+  closeSubagent(key: string) {
+    const c = this.subChats.get(key);
+    if (!c) return;
+    this.subChats.delete(key);
+    c.close();
+  }
+
+  private closeSubagents(id: string) {
+    for (const key of [...this.subChats.keys()]) if (key.startsWith(`${id}/sub/`)) this.closeSubagent(key);
+  }
+
+  /** Where a sub-agent's chat comes from, and what its parent's rows already say of it. */
+  private subSource(s: Session, ref: string): SubSource {
+    const r = parseSubRef(ref);
+    if (!r) throw new Error("That isn't a sub-agent this app can open.");
+    const header: SubHeader = { ref, title: "Sub-agent" };
+    const dirs: string[] = [];
+    // The row that started it, or the workflow it is one agent of.
+    for (const it of s.items.values()) {
+      if (it.kind !== "tool") continue;
+      if (it.sub?.ref === ref) {
+        Object.assign(header, it.sub, { title: it.title.replace(/^Agent · /, "") });
+      }
+      const a = it.workflow?.agents.find((x) => x.id === r.id);
+      if (a && r.provider === "claude") {
+        if (it.workflow!.dir) dirs.push(it.workflow!.dir);
+        Object.assign(header, { title: a.label, phase: a.phase, type: "workflow-subagent", name: it.workflow!.name, status: a.state === "running" ? "running" : a.state === "done" ? "done" : "stopped" });
+      }
+    }
+    if (r.provider === "codex") {
+      const path = codexChildPath(r.id);
+      return { provider: "codex", path, resolve: () => codexChildPath(r.id), header };
+    }
+    const session = () => s.tail?.file ?? "";
+    const path = claudeSubagentFile(session(), r.id, dirs);
+    const meta = path ? claudeSubagentMeta(path) : undefined;
+    if (meta) {
+      if (typeof meta.description === "string") header.description = meta.description;
+      if (typeof meta.agentType === "string") header.type ??= meta.agentType;
+      if (typeof meta.model === "string") header.model = meta.model;
+      if (typeof meta.spawnDepth === "number") header.depth = meta.spawnDepth;
+      if (typeof meta.workflowPhase === "string") header.phase ??= meta.workflowPhase;
+      // A nested one has no row in the session: its meta says whether it ended.
+      header.status ??= meta.finished ? "done" : "running";
+      if (header.title === "Sub-agent" && header.description) header.title = header.description;
+    }
+    return { provider: "claude", path, resolve: () => claudeSubagentFile(session(), r.id, dirs), header };
+  }
+
   /** A tool row's whole output, when its chat row carries only the start. */
   toolOutput(id: string, item: string): { text: string; kept: boolean } {
+    const sub = this.subChats.get(id);
+    if (sub) return sub.output(item);
     const s = this.need(id);
     this.unshelve(s);
     const full = s.projector?.full?.get(item);

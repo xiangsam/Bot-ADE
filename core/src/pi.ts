@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 import { inlineImage } from "./images.ts";
+import { Todos, todoItem, todoItems, todoTitle } from "./todos.ts";
 
 export function piSessionsDir(): string {
   return join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
@@ -43,6 +44,8 @@ export class PiProjector {
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
   title?: string;
   turnState?: "working" | "done";
+  /** Pi's todo tool: each result has the whole list after it. */
+  todos = new Todos();
 
   push(line: string): ProjectionUpdate {
     let o: any;
@@ -66,6 +69,7 @@ export class PiProjector {
       const paths = blocks.map((b: any) => inlineImage(b.mimeType, b.data)).filter((x: string | undefined): x is string => !!x);
       if (text.trim() || images) {
         upserts.push({ id: o.id, kind: "user", text: text.trim(), ts, images: images || undefined, imagePaths: paths.length ? paths : undefined });
+        this.todos.user(o.id);
         if (!this.title) this.title = clip(text.trim().split("\n")[0], 60);
       }
       this.turnState = "working";
@@ -103,6 +107,12 @@ export class PiProjector {
       const t = this.tools.get(m.toolCallId);
       if (t) {
         t.status = m.isError ? "error" : "done";
+        // Only the tasks (never the result text, which grows with the list); not their descriptions.
+        if (t.name === "todo" && !m.isError && Array.isArray(m.details?.tasks)) {
+          t.todos = todoItems(m.details.tasks, (x) => todoItem(x.subject, x.status, x.activeForm, x.id));
+          t.title = todoTitle(t.title, t.todos, m.details.params?.id != null ? String(m.details.params.id) : undefined);
+          this.todos.set(t.id, t.todos);
+        }
         Object.assign(t, toolOutput(this.full, t.id, resultText(m.content)));
         upserts.push({ ...t });
       }

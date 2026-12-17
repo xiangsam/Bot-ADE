@@ -1,7 +1,17 @@
 // Normalized chat model shared by all harness projectors.
 
 export type ChatItem =
-  | { id: string; kind: "user"; text: string; ts?: string; images?: number; /** Image files to show as thumbnails. */ imagePaths?: string[] }
+  | {
+      id: string;
+      kind: "user";
+      text: string;
+      ts?: string;
+      images?: number;
+      /** Image files to show as thumbnails. */
+      imagePaths?: string[];
+      /** In a sub-agent's chat: a message its parent sent it, not its prompt. */
+      from?: "parent";
+    }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
   | {
@@ -18,10 +28,89 @@ export type ChatItem =
       resultChars?: number;
       /** A Claude Code sub-agent's work so far (Agent rows). */
       progress?: { tools: number; last?: string };
+      /** A Claude Code Workflow run (Workflow rows): its phases and agents. */
+      workflow?: WorkflowRun;
+      /** A to-do tool's list after this call (TodoWrite, update_plan, Task*, Pi's todo). */
+      todos?: TodoItem[];
+      /** The sub-agent this call started: its own chat opens with chat.subagent. */
+      sub?: SubRef;
       ts?: string;
     }
-  | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error"; ts?: string }
+  /** tone "recap": Claude Code's recap of the session (its away summary), shown as a card. */
+  | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
+
+/** A sub-agent a row started: "claude:<agentId>" or "codex:<thread id>", what kind it is, and how
+ * it is doing (the row's status, kept in step by `syncSub`). */
+export interface SubRef {
+  ref: string;
+  type?: string;
+  name?: string;
+  depth?: number;
+  status?: "running" | "done" | "stopped";
+  /** From its end notice: tokens it used and how long it took. */
+  tokens?: number;
+  durationMs?: number;
+}
+
+/** A row's `sub.status` follows the row's own status, whoever changed it. */
+export function syncSub<T extends ChatItem>(it: T): T {
+  if (it.kind !== "tool" || !it.sub) return it;
+  const status = it.status === "running" ? "running" : it.status === "done" ? "done" : "stopped";
+  return it.sub.status === status ? it : { ...it, sub: { ...it.sub, status } };
+}
+
+export type TodoStatus ="pending" | "in_progress" | "completed";
+/** One to-do: its text, what the agent says while doing it ("Running tests"), and its id (Task, Pi). */
+export interface TodoItem {
+  id?: string;
+  text: string;
+  active?: string;
+  status: TodoStatus;
+}
+/** The agent's list as one call left it. */
+export interface TodoList {
+  items: TodoItem[];
+  /** The row that wrote it. */
+  toolId: string;
+  /** The prompt of the turn it was written in. */
+  turnUserId?: string;
+  /** Its call never got a result (an interrupted turn). */
+  stale?: boolean;
+}
+
+/** One agent of a workflow run, from its journal (live) or its run file (at the end). */
+export interface WorkflowAgent {
+  id: string;
+  label: string;
+  phase?: string;
+  state: "running" | "done" | "error";
+  /** Tool calls so far, and what the latest does ("Read main.ts"), while it runs. */
+  tools?: number;
+  last?: string;
+  tokens?: number;
+  durationMs?: number;
+}
+
+/** A Claude Code Workflow run. Its result goes on the row (`result`, Show All), never here. */
+export interface WorkflowRun {
+  name: string;
+  summary?: string;
+  runId?: string;
+  taskId?: string;
+  /** Its transcript folder: the journal and each agent's transcript. */
+  dir?: string;
+  status: "starting" | "running" | "completed" | "failed" | "killed" | "stopped";
+  phases: { title: string; detail?: string }[];
+  agents: WorkflowAgent[];
+  durationMs?: number;
+  tokens?: number;
+  toolCalls?: number;
+  /** When the run started (ms), for a live duration. */
+  startMs?: number;
+  /** Filled from the run's own final file: nothing later overrides it. */
+  final?: boolean;
+}
 
 /** How full the model's context is after its latest reply, from the transcript's usage. */
 export interface Usage {
@@ -202,13 +291,30 @@ export function toolTitle(name: string, input: any): { title: string; detail?: s
     case "Task":
     case "Agent":
       return { title: `Agent · ${clip(String(i.description ?? i.subagent_type ?? "task"), 60)}`, detail: i.prompt };
-    case "TodoWrite": {
-      const todos = Array.isArray(i.todos) ? i.todos : [];
-      const done = todos.filter((t: any) => t.status === "completed").length;
-      return {
-        title: `Update plan · ${done}/${todos.length}`,
-        detail: todos.map((t: any) => `${t.status === "completed" ? "✓" : t.status === "in_progress" ? "▸" : "○"} ${t.content}`).join("\n"),
-      };
+    // The to-do tools: the row shows the list itself (`todos`), set by the projector.
+    case "TodoWrite":
+    case "update_plan": {
+      const todos = Array.isArray(i.todos) ? i.todos : Array.isArray(i.plan) ? i.plan : [];
+      const done = todos.filter((t: any) => t?.status === "completed").length;
+      const why = typeof i.explanation === "string" && i.explanation.trim() ? clip(i.explanation.trim(), 400) : undefined;
+      return { title: `${name === "TodoWrite" ? "To-dos" : "Updated plan"} · ${done}/${todos.length}`, detail: why };
+    }
+    case "TaskCreate":
+      return { title: `Added “${clip(String(i.subject ?? "to-do"), 60)}”` };
+    case "TaskUpdate":
+      return { title: todoChange(`#${i.taskId ?? "?"}`, i.status) };
+    case "TaskList":
+      return { title: "Listed to-dos" };
+    case "TaskGet":
+      return { title: `Read to-do #${i.taskId ?? "?"}` };
+    case "todo": {
+      // Pi's: one tool, its action an argument.
+      const a = String(i.action ?? "");
+      if (a === "create") return { title: `Added “${clip(String(i.subject ?? "to-do"), 60)}”` };
+      if (a === "update") return { title: todoChange(`#${i.id ?? "?"}`, i.status) };
+      if (a === "delete") return { title: `Removed to-do #${i.id ?? "?"}` };
+      if (a === "clear") return { title: "Cleared the to-dos" };
+      return { title: a === "get" ? `Read to-do #${i.id ?? "?"}` : "Listed to-dos" };
     }
     case "apply_patch": {
       const files = String(i.input ?? i.patch ?? "")
@@ -223,6 +329,12 @@ export function toolTitle(name: string, input: any): { title: string; detail?: s
       return { title: name.replace(/^mcp__/, "").replace(/__/g, " · "), detail: s && s !== "{}" ? clip(s, 400) : undefined };
     }
   }
+}
+
+/** A to-do's change, before its result names the item: "Started #2". */
+export function todoChange(what: string, status: unknown): string {
+  const verb = status === "completed" ? "Completed" : status === "in_progress" ? "Started" : status === "deleted" ? "Removed" : status === "pending" ? "Reopened" : "Updated";
+  return `${verb} ${what}`;
 }
 
 export function resultText(content: any): string {
