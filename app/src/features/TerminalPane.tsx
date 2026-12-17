@@ -7,7 +7,11 @@ import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 
+/** How many terminal panes were made (tests: an agent's update must not make its pane again). */
+export let terminalPanesMade = 0;
+
 export function TerminalPane(props: { agentId: string }) {
+  terminalPanesMade++;
   let term: TerminalRef | undefined;
   let stream: string | null = null;
   let attaching = false;

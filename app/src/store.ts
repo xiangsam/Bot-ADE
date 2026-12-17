@@ -1,5 +1,5 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
-import { batch, computed, effect, LayoutAnimation, signal } from "nsh";
+import { batch, computed, effect, LayoutAnimation, signal, untracked } from "nsh";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime } from "./lib/format";
@@ -7,7 +7,30 @@ import { core, type Agent, type ChatItem, type ProviderId, type QueuedMessage, t
 
 export type ViewMode = "chat" | "terminal";
 
-const agentsById = signal<Record<string, Agent>>({});
+const agentsMap = signal<Record<string, Agent>>({});
+// One signal per agent a view reads (`agentById`), set when the map changes: a view of one agent
+// runs again when that agent changes, not when any agent does. A working agent changes every
+// 60 ms, and before this every view of every agent followed it: the chat and the terminal were
+// made again (the terminal reattached and repainted) many times a second.
+const agentSigs = new Map<string, ReturnType<typeof signal<Agent | undefined>>>();
+const syncAgents = () => {
+  const m = untracked(agentsMap);
+  batch(() => {
+    for (const [id, s] of agentSigs) s.set(m[id]);
+  });
+};
+const agentsById = Object.assign(() => agentsMap(), {
+  set(v: Record<string, Agent>) {
+    agentsMap.set(v);
+    syncAgents();
+  },
+  update(f: (m: Record<string, Agent>) => Record<string, Agent>) {
+    agentsMap.update(f);
+    syncAgents();
+  },
+});
+/** The same agent object while nothing in it changed (the core sends every agent it touched). */
+const sameAgent = (prev: Agent | undefined, next: Agent): Agent => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
 const selectedId = signal<string | null>(null);
 const chats = signal<Record<string, ChatItem[]>>({});
 const viewModes = signal<Record<string, ViewMode>>({});
@@ -53,9 +76,13 @@ let toastId = 1;
 // ---- reads ---------------------------------------------------------------
 
 export const agents = computed(() => Object.values(agentsById()).sort((a, b) => b.activityMs - a.activityMs));
-export const selected = () => (selectedId() ? agentsById()[selectedId()!] : undefined);
+export const agentById = (id: string): Agent | undefined => {
+  let s = agentSigs.get(id);
+  if (!s) agentSigs.set(id, (s = signal<Agent | undefined>(untracked(() => agentsMap()[id]))));
+  return s();
+};
+export const selected = () => (selectedId() ? agentById(selectedId()!) : undefined);
 export const selectedAgentId = () => selectedId();
-export const agentById = (id: string) => agentsById()[id];
 export const chatOf = (id: string) => chats()[id] ?? [];
 /** How many items came before the ones held (a long chat opens on its latest). */
 const chatMore = signal<Record<string, number>>({});
@@ -185,7 +212,9 @@ export async function reopenLatest(id: string) {
 
 /** Tests only (test/ComposerHarness.tsx): the chat the core would send. */
 export const setChatFixture = (id: string, items: ChatItem[]) => chats.update((c) => ({ ...c, [id]: items }));
-export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentsById()[id]?.provider === "shell" ? "terminal" : "chat");
+/** Tests: an agent as the core would send it (`agents`), without a core. */
+export const setAgentFixture = (a: Agent) => agentsById.update((m) => ({ ...m, [a.id]: sameAgent(m[a.id], a) }));
+export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentById(id)?.provider === "shell" ? "terminal" : "chat");
 export const coreStatus = () => coreState();
 export const isNewAgentOpen = () => newAgentOpen();
 export const isPaletteOpen = () => paletteOpen();
@@ -1217,9 +1246,14 @@ export function startStore() {
     const before = agentsById();
     const moved = d.agents.some((a) => a.worktree && before[a.id]?.state !== a.state);
     agentsById.update((m) => {
-      const next = d.full ? {} : { ...m };
-      for (const a of d.agents) next[a.id] = a;
-      return next;
+      const next: Record<string, Agent> = d.full ? {} : { ...m };
+      let changed = !!d.full && Object.keys(m).length !== d.agents.length;
+      for (const a of d.agents) {
+        next[a.id] = sameAgent(m[a.id], a);
+        if (next[a.id] !== m[a.id]) changed = true;
+      }
+      // Nothing changed: the same map, so nothing that lists agents runs again.
+      return changed ? next : m;
     });
     const sel = selectedId();
     if (sel && sel !== keptUnread && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});

@@ -1,5 +1,5 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
-import { createMotion, effect, openUrl, signal, Text, View } from "nsh";
+import { computed, createMotion, effect, openUrl, signal, Text, View } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
@@ -190,6 +190,8 @@ function scriptsMenu(id: string, list: ProjectScript[]) {
 /** The content cross-fades when the view switches between chat and terminal. */
 function Body(props: { id: string }) {
   const m = createMotion();
+  const isBot = computed(() => agentById(props.id)?.role === "bot");
+  const view = computed(() => (isBot() && botTab() === "today" ? "today" : isBot() && botTab() === "routines" ? "routines" : viewModeOf(props.id)));
   let last: string | undefined;
   effect(() => {
     const mode = viewModeOf(props.id);
@@ -198,15 +200,9 @@ function Body(props: { id: string }) {
   });
   return (
     <View class="flex-1" style={m.style}>
-      {agentById(props.id)?.role === "bot" && botTab() === "today" ? (
-        <TodayView />
-      ) : agentById(props.id)?.role === "bot" && botTab() === "routines" ? (
-        <RoutinesView />
-      ) : viewModeOf(props.id) === "terminal" ? (
-        <TerminalPane agentId={props.id} />
-      ) : (
-        <ChatBody id={props.id} />
-      )}
+      {/* Only a change of what shows makes it again: an agent's update must not (it remade the
+          terminal, which reattached and repainted, as often as the agent changed). */}
+      {view() === "today" ? <TodayView /> : view() === "routines" ? <RoutinesView /> : view() === "terminal" ? <TerminalPane agentId={props.id} /> : <ChatBody id={props.id} />}
     </View>
   );
 }
@@ -256,6 +252,7 @@ function SetupNote(props: { id: string }) {
 
 function ChatBody(props: { id: string }) {
   const a = () => agentById(props.id);
+  const ended = computed(() => a()?.state === "ended");
   const dragging = signal(false);
   return (
     <View
@@ -278,7 +275,10 @@ function ChatBody(props: { id: string }) {
         <Presence when={a()?.state === "blocked"}>
           <PromptCard agent={a()!} card={a()?.prompt} leaving={a()?.state !== "blocked"} />
         </Presence>
-        {a()?.state === "ended" ? <EndedBar agent={a()!} /> : <Composer agent={a()!} dimmed={a()?.state === "blocked"} />}
+        {/* As in Body: the composer stays the same one while the agent changes (its field, focus and draft). */}
+        <If when={!ended()} else={<EndedBar agent={a()!} />}>
+          <Composer agent={a()!} dimmed={a()?.state === "blocked"} />
+        </If>
       </View>
     </View>
   );

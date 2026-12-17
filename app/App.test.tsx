@@ -135,6 +135,12 @@ test("the sidebar resizes by dragging its edge, within 220–360 pt", async () =
   expect(width()).toBe(220);
 });
 
+test("a working agent's updates don't make its terminal again (no flicker)", async () => {
+  const app = await open("./test/FlickerHarness.tsx", { width: 900, height: 600 });
+  for (let k = 0; k < 40 && !app.texts().some((t) => t.startsWith("made ")); k++) await new Promise((r) => setTimeout(r, 25));
+  expect(app.texts()).toContain("made 1; same true");
+});
+
 test("closing the window keeps the app; a Dock click opens it again", async () => {
   const app = await open("./App.tsx", { width: 1100, height: 760, platform: "macos" } as any);
   await app.window("main").pressClose();
