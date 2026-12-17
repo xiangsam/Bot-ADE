@@ -1195,8 +1195,12 @@ export function startStore() {
     chats.update((c) => {
       const list = c[d.id] ? [...c[d.id]] : [];
       const index = new Map(list.map((it, i) => [it.id, i]));
+      // In a window around an old message nothing new comes (the core holds it back): an unknown
+      // row is one trimmed from the top, not one to add at the bottom.
+      const detached = laterCount(d.id) > 0;
       for (const it of d.items) {
         const i = index.get(it.id);
+        if (i === undefined && detached) continue;
         if (i === undefined) {
           index.set(it.id, list.length);
           list.push(it);

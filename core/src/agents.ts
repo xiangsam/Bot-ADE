@@ -1780,7 +1780,11 @@ export class AgentManager extends EventEmitter {
   chatLater(id: string, after: string, limit = CHAT_WINDOW): { items: ChatItem[]; later: number } {
     const s = this.need(id);
     const at = s.pos.get(after);
-    if (at === undefined) return { items: [], later: 0 };
+    if (at === undefined) {
+      // Lost its place: live again, rather than a window that holds back everything new.
+      this.chatEnd.delete(id);
+      return { items: [], later: 0 };
+    }
     const from = at + 1;
     const to = Math.min(s.order.length, from + Math.max(1, Math.min(limit, CHAT_WINDOW)));
     // Reached the end: the window is the live one again, new items come as they are written.
