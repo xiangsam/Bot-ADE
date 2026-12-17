@@ -5,6 +5,7 @@ import { Dialog } from "nsh/base";
 import type { Agent } from "../lib/core";
 import { tokens } from "../lib/format";
 import { agents, select } from "../store";
+import { bindCommand } from "../lib/commands";
 import { Button } from "../ui/Button";
 import { ProviderGlyph } from "../ui/Icon";
 import { modelLabel } from "../ui/Meter";
@@ -55,7 +56,7 @@ function Stat(props: { label: string; value: string }) {
 }
 
 export function UsageSheet() {
-  keymap.bind("mod+u", () => open.set(!open()));
+  bindCommand("usage", () => open.set(!open()));
   const sum = () => usageSummary(agents().filter((a) => a.role !== "bot" || !!a.usage));
   return (
     <Dialog

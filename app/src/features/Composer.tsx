@@ -44,6 +44,7 @@ import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions"
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { limitReset } from "../lib/limits";
+import { bindCommand } from "../lib/commands";
 import { wakeText } from "../lib/snooze";
 import { ASKS_PERMISSION, PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
@@ -432,7 +433,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     }
     lastStop = stop;
   });
-  keymap.bind("mod+l", focusComposer);
+  bindCommand("focusComposer", focusComposer);
   // Slash commands: suggestions while "/name" is typed; ↑↓ move, Tab or Return complete, Esc hides.
   const slashSel = signal(0);
   const slashHidden = signal<string | null>(null);

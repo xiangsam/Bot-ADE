@@ -5,6 +5,7 @@ import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
 import { wakeText } from "../lib/snooze";
+import { keyLabel } from "../lib/commands";
 import { agentMenu, worktreeMenu } from "./actions";
 import {
   clock,
@@ -359,7 +360,7 @@ function Footer() {
       <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined}>
         {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting ADE core…"}
       </Text>
-      <IconButton icon="archive" label="Archived Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
+      <IconButton icon="archive" label="Archived Sessions" shortcut={keyLabel("archived")} tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
     </View>
   );
 }
@@ -387,10 +388,10 @@ export function Sidebar() {
     <View class="h-full border-r border-sidebar-border bg-sidebar" style={{ width: sidebarWidth() }} macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
       {/* The title bar's row: the window's buttons, then the sidebar's own tools; it drags the window. */}
       <View class="h-[52px] flex-row items-center gap-0.5 pl-[84px] pr-3" desktop={{ windowDrag: true }}>
-        <IconButton icon="sidebar" label="Hide Sidebar" shortcut="⌃⌘S" tone="muted" onPress={toggleSidebar} />
-        <IconButton icon="search" label="Search" shortcut="⌘K" tone="muted" onPress={() => setPaletteOpen(true)} />
+        <IconButton icon="sidebar" label="Hide Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
+        <IconButton icon="search" label="Search" shortcut={keyLabel("palette")} tone="muted" onPress={() => setPaletteOpen(true)} />
         <View class="flex-1" />
-        <IconButton icon="compose" label="New Agent" shortcut="⌘N" tone="muted" onPress={() => setNewAgentOpen(true)} />
+        <IconButton icon="compose" label="New Agent" shortcut={keyLabel("newAgent")} tone="muted" onPress={() => setNewAgentOpen(true)} />
       </View>
       <Scroll class="flex-1" contentClass="pb-3" role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>
         <BotRow />

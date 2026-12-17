@@ -842,8 +842,10 @@ export interface Settings {
   terminalFont?: number;
   /** Automatic worktree cleanup (core cleanup.ts); unset is off. */
   cleanup?: { merged?: boolean; unusedDays?: number };
+  /** Shortcuts the user changed (lib/commands.ts): command id → key, "" for none. */
+  keys?: Record<string, string>;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup", "keys"] as const;
 const settingsSig = signal<Settings>({});
 export const settings = () => settingsSig();
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -860,7 +862,7 @@ export function chatTextClass() {
 export const terminalFontSize = () => settings().terminalFont ?? 12;
 
 const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
-export type SettingsPane = "general" | "agents" | "notifications" | "appearance" | "advanced";
+export type SettingsPane = "general" | "agents" | "notifications" | "appearance" | "shortcuts" | "advanced";
 export const settingsWindow = () => settingsOpen();
 export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
 export const closeSettings = () => settingsOpen.update((s) => ({ ...s, open: false }));

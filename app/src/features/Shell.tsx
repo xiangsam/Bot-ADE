@@ -7,6 +7,7 @@ import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
 import { PullDown } from "../ui/PullDown";
 import { matchFiles, mentionText } from "../lib/mentions";
+import { shortcutOf } from "../lib/commands";
 import {
   agentById,
   draftOf,
@@ -197,17 +198,17 @@ export function CommandPalette() {
   const items = () => {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
-      { id: "new", label: "New Agent…", group: "Actions", shortcut: "mod+n" },
+      { id: "new", label: "New Agent…", group: "Actions", shortcut: shortcutOf("newAgent") },
       { id: "pr", label: "Check Out Pull Request…", group: "Actions", keywords: ["pr", "github", "review", "worktree"] },
-      { id: "scratch", label: "New Scratch Agent…", group: "Actions", shortcut: "alt+mod+n", keywords: ["no project", "scratch", "temporary"] },
-      { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: "mod+shift+a" },
-      { id: "usage", label: "Usage", group: "Actions", shortcut: "mod+u", keywords: ["tokens", "cost", "limits"] },
+      { id: "scratch", label: "New Scratch Agent…", group: "Actions", shortcut: shortcutOf("newScratch"), keywords: ["no project", "scratch", "temporary"] },
+      { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: shortcutOf("archived") },
+      { id: "usage", label: "Usage", group: "Actions", shortcut: shortcutOf("usage"), keywords: ["tokens", "cost", "limits"] },
       { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
       ...SETTINGS_PANES.map((p) => ({ id: `settings:${p.id}`, label: `${p.label} Settings`, group: "Settings", keywords: ["settings", "preferences", ...p.keywords] })),
     ];
     if (a) {
-      list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: "mod+j" });
-      if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: "mod+." });
+      list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: shortcutOf("switchView") });
+      if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: shortcutOf("interrupt") });
       if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
       list.push({ id: "archive", label: `Archive “${a.title}”…`, group: "Actions" });
     }

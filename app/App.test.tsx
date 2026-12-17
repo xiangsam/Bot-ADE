@@ -548,3 +548,43 @@ test("a pull request checked out as pr/N says a push won't reach it", async () =
   expect(prBranchNote("feature/login")).toBe("");
   expect(prBranchNote(null)).toBe("");
 });
+
+test("shortcuts: one spelling, what a key press records, conflicts and defaults", async () => {
+  const { normalizeKey, keystrokeOf, keyOf, setKey, conflictsOf, resetKeys } = await import("./src/lib/commands");
+  expect(normalizeKey("shift+mod+A")).toBe(normalizeKey("mod+shift+a"));
+  expect(normalizeKey("cmd+alt+n")).toBe("alt+mod+n");
+  const mods = (o: Partial<{ control: boolean; alt: boolean; shift: boolean; platform: boolean }>) => ({ control: false, alt: false, shift: false, platform: false, ...o });
+  expect(keystrokeOf({ key: "k", code: "KeyK", modifiers: mods({ platform: true }) })).toBe("mod+k");
+  // ⌥N types "˜": the physical key names it.
+  expect(keystrokeOf({ key: "˜", code: "KeyN", modifiers: mods({ alt: true, platform: true }) })).toBe("alt+mod+n");
+  expect(keystrokeOf({ key: "ArrowUp", code: "ArrowUp", modifiers: mods({ control: true }) })).toBe("ctrl+up");
+  expect(keystrokeOf({ key: "F5", code: "F5", modifiers: mods({}) })).toBe("f5");
+  expect(keystrokeOf({ key: "k", code: "KeyK", modifiers: mods({ shift: true }) })).toBe(null);
+  expect(keystrokeOf({ key: "Shift", code: "ShiftLeft", modifiers: mods({ shift: true }) })).toBe(null);
+  setKey("newAgent", "mod+k");
+  expect(keyOf("newAgent")).toBe("mod+k");
+  expect(conflictsOf("newAgent").map((c) => c.id)).toEqual(["palette"]);
+  expect(conflictsOf("palette").map((c) => c.id)).toEqual(["newAgent"]);
+  setKey("palette", "");
+  expect(keyOf("palette")).toBe("");
+  expect(conflictsOf("newAgent")).toEqual([]);
+  // Set back to its default: nothing kept for it.
+  setKey("newAgent", "mod+n");
+  resetKeys();
+  expect(keyOf("palette")).toBe("mod+k");
+});
+
+test("Settings ▸ Shortcuts: a clash is shown on both rows, Restore Defaults clears it; a press starts recording", async () => {
+  const app = await open("test/ShortcutsHarness.tsx", { platform: "macos", width: 640, height: 900 });
+  expect(app.texts()).toContain("Also command palette: only one of them runs.");
+  expect(app.texts()).toContain("Also new agent: only one of them runs.");
+  await app.press("Restore Defaults");
+  expect(app.texts()).not.toContain("Also command palette: only one of them runs.");
+  expect(app.texts()).toContain("⌘N");
+  expect(app.texts()).not.toContain("Restore Defaults");
+  // A press records; another gives up (the keys themselves reach it only from a real keyboard).
+  await app.press("New agent: ⌘N");
+  expect(app.texts()).toContain("Type shortcut…");
+  await app.press("New agent: type the new shortcut");
+  expect(app.texts()).not.toContain("Type shortcut…");
+});

@@ -2,40 +2,44 @@
 import { keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { Button, Kbd } from "../ui/Button";
+import { keyLabel } from "../lib/commands";
 
 const open = signal(false);
 export const isShortcutsOpen = () => open();
 export const setShortcutsOpen = (v: boolean) => open.set(v);
 
-const GROUPS: { title: string; rows: [string, string][] }[] = [
+/** The rows, with each changeable command's key as it is now (Settings ▸ Shortcuts). */
+const k = (id: string) => keyLabel(id) || "—";
+const groups = (): { title: string; rows: [string, string][] }[] => [
   {
     title: "General",
     rows: [
-      ["New agent", "⌘N"],
-      ["New scratch agent (no project)", "⌥⌘N"],
-      ["Command palette", "⌘K"],
-      ["Settings", "⌘,"],
-      ["Archived sessions", "⇧⌘A"],
-      ["Usage", "⌘U"],
-      ["Show or hide the sidebar", "⌃⌘S"],
-      ["Keyboard shortcuts", "⌘/"],
+      ["New agent", k("newAgent")],
+      ["New scratch agent (no project)", k("newScratch")],
+      ["Command palette", k("palette")],
+      ["Settings", k("settings")],
+      ["Archived sessions", k("archived")],
+      ["Usage", k("usage")],
+      ["Show or hide the sidebar", k("sidebar")],
+      ["Keyboard shortcuts", k("shortcuts")],
     ],
   },
   {
     title: "Agent",
     rows: [
-      ["Previous / next agent", "⌥⌘↑  ⌥⌘↓"],
+      ["Previous / next agent", `${k("prevAgent")}  ${k("nextAgent")}`],
       ["Move through the sidebar", "↑  ↓"],
       ["Your previous / next message", "⌃⌘↑ / ⌃⌘↓"],
       ["Mention a file", "@"],
       ["Recall an earlier message", "↑ in an empty field"],
       ["Start several agents on one message", "⇧-click harnesses"],
-      ["Go to the message field", "⌘L"],
-      ["Interrupt", "⌘."],
-      ["Reveal in Finder", "⇧⌘R"],
-      ["Open in editor", "⇧⌘O"],
-      ["Archive", "⌘⌫"],
+      ["Go to the message field", k("focusComposer")],
+      ["Interrupt", k("interrupt")],
+      ["Reveal in Finder", k("reveal")],
+      ["Open in editor", k("openEditor")],
+      ["Archive", k("archive")],
       ["Undo archive", "⌘Z"],
+      ["Show or hide changes", k("changes")],
     ],
   },
   {
@@ -43,17 +47,17 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     rows: [
       ["Send", "↩"],
       ["New line", "⇧↩"],
-      ["Chat / terminal", "⌘1  ⌘2"],
-      ["Switch view", "⌘J"],
+      ["Chat / terminal", `${k("chat")}  ${k("terminal")}`],
+      ["Switch view", k("switchView")],
       ["Jump to latest", "⌘↓"],
-      ["Find in chat", "⌘F"],
-      ["Next / previous match", "⌘G  ⇧⌘G"],
+      ["Find in chat", k("find")],
+      ["Next / previous match", `${k("findNext")}  ${k("findPrev")}`],
       ["Answer a question", "1 – 9"],
     ],
   },
 ];
 
-function Group(props: { item: () => (typeof GROUPS)[number] }) {
+function Group(props: { item: () => ReturnType<typeof groups>[number] }) {
   return (
     <View class="gap-1">
       <Text role="header" class="px-1 text-[13px] font-semibold text-foreground">
@@ -93,8 +97,9 @@ export function ShortcutsDialog() {
       <Text role="header" class="text-[15px] font-semibold text-foreground">
         Keyboard Shortcuts
       </Text>
+      <Text class="-mt-1 text-[12px] text-muted-foreground">Change them in Settings ▸ Shortcuts.</Text>
       <Scroll class="min-h-0 shrink" contentClass="gap-4 pb-1">
-        <Each of={GROUPS} key="index">
+        <Each of={groups()} key="index">
           {(g) => <Group item={g} />}
         </Each>
       </Scroll>

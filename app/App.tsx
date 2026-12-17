@@ -8,6 +8,7 @@ import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
 import { lastProvider, NewAgentDialog, openNewAgentWith } from "./src/features/NewAgent";
+import { shortcutOf } from "./src/lib/commands";
 import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
@@ -62,7 +63,7 @@ function applicationMenu() {
         submenu: [
           { role: "about" },
           { type: "separator" },
-          { label: "Settings…", shortcut: "mod+,", onSelect: () => openSettings() },
+          { label: "Settings…", shortcut: shortcutOf("settings"), onSelect: () => openSettings() },
           { type: "separator" },
           { role: "hide" },
           { role: "hideOthers" },
@@ -74,13 +75,13 @@ function applicationMenu() {
       {
         label: "File",
         submenu: [
-          { label: "New Agent…", shortcut: "mod+n", onSelect: () => setNewAgentOpen(true) },
-          { label: "New Scratch Agent…", shortcut: "alt+mod+n", onSelect: () => openNewAgentWith({ scratch: true }) },
-          { label: "Command Palette…", shortcut: "mod+k", onSelect: () => setPaletteOpen(!isPaletteOpen()) },
+          { label: "New Agent…", shortcut: shortcutOf("newAgent"), onSelect: () => setNewAgentOpen(true) },
+          { label: "New Scratch Agent…", shortcut: shortcutOf("newScratch"), onSelect: () => openNewAgentWith({ scratch: true }) },
+          { label: "Command Palette…", shortcut: shortcutOf("palette"), onSelect: () => setPaletteOpen(!isPaletteOpen()) },
           { type: "separator" },
           { label: "Open Session from a CLI…", onSelect: () => setArchiveOpen(true, "cli") },
-          { label: "Archived Sessions…", shortcut: "mod+shift+a", onSelect: () => setArchiveOpen(true, "archived") },
-          { label: "Usage", shortcut: "mod+u", onSelect: openUsage },
+          { label: "Archived Sessions…", shortcut: shortcutOf("archived"), onSelect: () => setArchiveOpen(true, "archived") },
+          { label: "Usage", shortcut: shortcutOf("usage"), onSelect: openUsage },
         ],
       },
       {
@@ -95,25 +96,25 @@ function applicationMenu() {
           { role: "paste" },
           { role: "selectAll" },
           { type: "separator" },
-          { label: "Find…", shortcut: "mod+f", disabled: noChat || mode !== "chat", onSelect: openFind },
-          { label: "Find Next", shortcut: "mod+g", disabled: noChat || mode !== "chat", onSelect: () => findStep(1) },
-          { label: "Find Previous", shortcut: "mod+shift+g", disabled: noChat || mode !== "chat", onSelect: () => findStep(-1) },
+          { label: "Find…", shortcut: shortcutOf("find"), disabled: noChat || mode !== "chat", onSelect: openFind },
+          { label: "Find Next", shortcut: shortcutOf("findNext"), disabled: noChat || mode !== "chat", onSelect: () => findStep(1) },
+          { label: "Find Previous", shortcut: shortcutOf("findPrev"), disabled: noChat || mode !== "chat", onSelect: () => findStep(-1) },
         ],
       },
       {
         label: "View",
         submenu: [
-          { label: "Chat", shortcut: "mod+1", checked: !!a && mode === "chat", disabled: noChat, onSelect: () => a && setViewMode(a.id, "chat") },
-          { label: "Terminal", shortcut: "mod+2", checked: !!a && mode === "terminal", disabled: !a, onSelect: () => a && setViewMode(a.id, "terminal") },
+          { label: "Chat", shortcut: shortcutOf("chat"), checked: !!a && mode === "chat", disabled: noChat, onSelect: () => a && setViewMode(a.id, "chat") },
+          { label: "Terminal", shortcut: shortcutOf("terminal"), checked: !!a && mode === "terminal", disabled: !a, onSelect: () => a && setViewMode(a.id, "terminal") },
           {
             label: mode === "chat" ? "Switch to Terminal" : "Switch to Chat",
-            shortcut: "mod+j",
+            shortcut: shortcutOf("switchView"),
             disabled: noChat,
             onSelect: () => a && setViewMode(a.id, mode === "chat" ? "terminal" : "chat"),
           },
           { type: "separator" },
-          { label: isSidebarShown() ? "Hide Sidebar" : "Show Sidebar", shortcut: "ctrl+mod+s", onSelect: toggleSidebar },
-          { label: isChangesShown() ? "Hide Changes" : "Show Changes", shortcut: "alt+mod+0", disabled: !a, onSelect: () => toggleChanges() },
+          { label: isSidebarShown() ? "Hide Sidebar" : "Show Sidebar", shortcut: shortcutOf("sidebar"), onSelect: toggleSidebar },
+          { label: isChangesShown() ? "Hide Changes" : "Show Changes", shortcut: shortcutOf("changes"), disabled: !a, onSelect: () => toggleChanges() },
           { type: "separator" },
           { role: "toggleFullScreen" },
         ],
@@ -121,25 +122,25 @@ function applicationMenu() {
       {
         label: "Agent",
         submenu: [
-          { label: "Interrupt", shortcut: "mod+.", disabled: a?.state !== "working", onSelect: () => a && interrupt(a.id) },
+          { label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: a?.state !== "working", onSelect: () => a && interrupt(a.id) },
           a?.state === "ended"
             ? { label: "Resume", onSelect: () => resumeAgent(a.id) }
             : { label: a ? `Stop ${a.providerLabel}` : "Stop", disabled: !a, onSelect: () => a && stopAgent(a.id) },
           { type: "separator" },
           { label: "Rename…", disabled: !a, onSelect: () => a && rename(a.id, a.title) },
-          { label: "Reveal in Finder", shortcut: "mod+shift+r", disabled: !a, onSelect: () => a && revealInFinder(a.cwd) },
+          { label: "Reveal in Finder", shortcut: shortcutOf("reveal"), disabled: !a, onSelect: () => a && revealInFinder(a.cwd) },
           openInMenu(a?.cwd, true),
-          { label: "Archive…", shortcut: "mod+backspace", when: "notEditing", disabled: !a, onSelect: () => a && confirmArchive(a.id, a.title, a.state !== "ended") },
+          { label: "Archive…", shortcut: shortcutOf("archive"), when: "notEditing", disabled: !a, onSelect: () => a && confirmArchive(a.id, a.title, a.state !== "ended") },
           { type: "separator" },
-          { label: "Previous Agent", shortcut: "alt+mod+up", onSelect: () => selectAdjacent(-1) },
-          { label: "Next Agent", shortcut: "alt+mod+down", onSelect: () => selectAdjacent(1) },
+          { label: "Previous Agent", shortcut: shortcutOf("prevAgent"), onSelect: () => selectAdjacent(-1) },
+          { label: "Next Agent", shortcut: shortcutOf("nextAgent"), onSelect: () => selectAdjacent(1) },
         ],
       },
       { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }] },
       {
         label: "Help",
         submenu: [
-          { label: "Keyboard Shortcuts", shortcut: "mod+/", onSelect: () => setShortcutsOpen(!isShortcutsOpen()) },
+          { label: "Keyboard Shortcuts", shortcut: shortcutOf("shortcuts"), onSelect: () => setShortcutsOpen(!isShortcutsOpen()) },
           { type: "separator" },
           { label: "Show Logs in Finder", disabled: !logsPath(), onSelect: () => revealInFinder(logsPath()!) },
         ],

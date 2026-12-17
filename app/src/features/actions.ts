@@ -5,6 +5,7 @@ import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { Agent, ChatItem, Worktree } from "../lib/core";
 import { core } from "../lib/core";
+import { shortcutOf } from "../lib/commands";
 import {
   setViewMode,
   agents,
@@ -199,7 +200,7 @@ export function openInMenu(path: string | undefined, withShortcut = false) {
   const { editors, terminals } = installedApps();
   const item = (app: string, i: number) => ({
     label: app,
-    shortcut: withShortcut && i === 0 ? "mod+shift+o" : undefined,
+    shortcut: withShortcut && i === 0 ? shortcutOf("openEditor") : undefined,
     disabled: !path,
     onSelect: () => path && openIn(path, app),
   });
@@ -285,7 +286,7 @@ export function agentMenu(a: Agent) {
   return [
     { label: "Rename…", onSelect: () => rename(a.id, a.title) },
     ...(a.role === "bot"
-      ? [{ label: "Show Terminal", shortcut: "mod+2", onSelect: () => setViewMode(a.id, "terminal") }]
+      ? [{ label: "Show Terminal", shortcut: shortcutOf("terminal"), onSelect: () => setViewMode(a.id, "terminal") }]
       : [
           { label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) },
           isSnoozed(a)
@@ -298,7 +299,7 @@ export function agentMenu(a: Agent) {
         ]),
     a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     // A scratch folder has no repository: nothing to show until it is a project.
-    ...(a.scratch ? [] : [{ label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) }]),
+    ...(a.scratch ? [] : [{ label: "Show Changes", shortcut: shortcutOf("changes"), onSelect: () => showChanges(a.id) }]),
     ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
     ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
     ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),

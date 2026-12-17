@@ -1,6 +1,6 @@
 // Settings (⌘,): a window of its own, as System Settings is: a source list of five panes on the
 // left, grouped inset forms on the right. Each change is kept at once (no Apply button).
-import { effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -29,6 +29,7 @@ import { PullDown } from "../ui/PullDown";
 import { Segmented } from "../ui/Segmented";
 import { Toggle } from "../ui/Toggle";
 import { cleanUpNow } from "./actions";
+import { COMMANDS, conflictsOf, keyLabel, keystrokeOf, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
 import { tint } from "../ui/theme";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
@@ -36,6 +37,7 @@ const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "agents", label: "Agents", icon: "sparkle" },
   { id: "notifications", label: "Notifications", icon: "bell" },
   { id: "appearance", label: "Appearance", icon: "contrast" },
+  { id: "shortcuts", label: "Shortcuts", icon: "command" },
   { id: "advanced", label: "Advanced", icon: "tool" },
 ];
 const AGENT_CLIS: ProviderId[] = ["claude", "codex", "pi"];
@@ -75,6 +77,9 @@ export function SettingsView() {
         <If when={pane() === "appearance"}>
           <Appearance />
         </If>
+        <If when={pane() === "shortcuts"}>
+          <ShortcutsPane />
+        </If>
         <If when={pane() === "advanced"}>
           <Advanced />
         </If>
@@ -101,7 +106,7 @@ function Group(props: { title?: string; footnote?: string; children: JSX.Element
 }
 
 /** One row: the label on the left, its control on the right. */
-function Row(props: { label: string; detail?: string; last?: boolean; disabled?: boolean; children: JSX.Element }) {
+function Row(props: { label: string; detail?: string; warn?: string; last?: boolean; disabled?: boolean; children: JSX.Element }) {
   return (
     <View class={`min-h-[40px] flex-row items-center gap-3 px-3.5 py-1.5 ${props.last ? "" : "border-b border-line"}`}>
       {/* A disabled row greys as a whole, as macOS settings do. */}
@@ -110,6 +115,11 @@ function Row(props: { label: string; detail?: string; last?: boolean; disabled?:
         <If when={props.detail}>
           <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
             {props.detail}
+          </Text>
+        </If>
+        <If when={props.warn}>
+          <Text class="text-[11px] text-destructive" style={{ numberOfLines: 2 }}>
+            {props.warn}
           </Text>
         </If>
       </View>
@@ -170,6 +180,83 @@ function General() {
       </Group>
       <Worktrees />
     </>
+  );
+}
+
+/** Settings ▸ Shortcuts: each command's key; a click records a new one. */
+export function ShortcutsPane() {
+  const recording = signal<string | null>(null);
+  const record = (id: string | null) => {
+    recording.set(id);
+    recordingKey.set(!!id);
+  };
+  cleanup(() => recordingKey.set(false));
+  const groups = (["General", "Agent", "Chat"] as const).map((g) => ({ title: g, list: COMMANDS.filter((c) => c.group === g) }));
+  return (
+    <>
+      <View class="flex-row items-center gap-3">
+        <Text class="flex-1 px-1 text-[12px] text-muted-foreground">Click a shortcut, then press the new keys. Esc keeps it; ⌫ leaves the command with none.</Text>
+        <If when={!!settings().keys}>
+          <Button label="Restore Defaults" size="small" onPress={resetKeys} />
+        </If>
+      </View>
+      <Each of={groups} key={(g) => g.title}>
+        {(g) => (
+          <Group title={g().title}>
+            <Each of={g().list} key={(c) => c.id}>
+              {(c, i) => (
+                <Row
+                  label={c().label}
+                  warn={conflictsOf(c().id).length ? `Also ${conflictsOf(c().id).map((x) => x.label.toLowerCase()).join(", ")}: only one of them runs.` : undefined}
+                  last={i() === g().list.length - 1}
+                >
+                  <KeyRecorder command={c()} recording={recording() === c().id} onRecord={(on) => record(on ? c().id : null)} />
+                </Row>
+              )}
+            </Each>
+          </Group>
+        )}
+      </Each>
+    </>
+  );
+}
+
+/** A command's key as a chip; pressed, it takes the next keystroke as the new one. */
+function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (on: boolean) => void }) {
+  let ref: any;
+  return (
+    <View
+      ref={(r: any) => (ref = r)}
+      role="button"
+      focusable
+      captureKeys={props.recording ? "all" : "none"}
+      accessibilityLabel={`${props.command.label}: ${props.recording ? "type the new shortcut" : keyLabel(props.command.id) || "none"}`}
+      accessibilityHint="Press to change"
+      onPress={() => {
+        props.onRecord(!props.recording);
+        ref?.focus?.();
+      }}
+      onBlur={() => props.recording && props.onRecord(false)}
+      onKeyDown={(e) => {
+        if (!props.recording) return;
+        const m = e.modifiers;
+        const bare = !m.platform && !m.control && !m.alt && !m.shift;
+        if (e.key === "Escape") return props.onRecord(false);
+        if (bare && (e.key === "Backspace" || e.key === "Delete")) {
+          setKey(props.command.id, "");
+          return props.onRecord(false);
+        }
+        const k = keystrokeOf(e);
+        if (!k) return;
+        setKey(props.command.id, k);
+        props.onRecord(false);
+      }}
+      class={`h-[24px] min-w-[72px] flex-row items-center justify-center rounded-[6px] border px-2 focus-visible:outline-2 focus-visible:outline-ring ${props.recording ? "border-ring bg-field" : "border-input bg-well hover:bg-hover"}`}
+    >
+      <Text class={`text-[12px] ${props.recording ? "text-muted-foreground" : keyLabel(props.command.id) ? "font-medium text-foreground" : "text-faint"}`}>
+        {props.recording ? "Type shortcut…" : keyLabel(props.command.id) || "None"}
+      </Text>
+    </View>
   );
 }
 

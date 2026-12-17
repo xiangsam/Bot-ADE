@@ -310,8 +310,9 @@ export async function ignoredWork(w: Worktree): Promise<number> {
       if (n >= 50) break;
       continue;
     }
-    // A file inside a folder builds make again is theirs too.
+    // A file inside a folder builds make again is theirs too; Finder's and editors' litter is no work.
     if (rel.split("/").slice(0, -1).some((d) => REBUILT.has(d))) continue;
+    if (/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$|\.sw[op]$|~$/.test(rel)) continue;
     try {
       const mine = readFileSync(join(w.path, rel));
       const theirs = existsSync(join(w.repo, rel)) ? readFileSync(join(w.repo, rel)) : null;
