@@ -1,5 +1,6 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
 import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { keyLabel } from "../lib/commands";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, PromptCard as Card } from "../lib/core";
@@ -139,11 +140,14 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const tool = () => waitingTool(chatOf(props.agent.id));
   const kind = () => (card()?.submit ? "question" : promptKind(card()?.question ?? props.agent.statusMsg ?? "", tool()));
   const plan = () => (kind() === "plan" && tool()?.name === "ExitPlanMode" ? tool()?.detail : undefined);
-  // 1–9 choose an option while the card shows and nothing else has the keys.
+  // 1–9 choose an option while the card shows: also from the message field (which keeps its focus
+  // after a send) while it is empty, since a CLI with a menu open takes no message anyway. Typed
+  // text keeps its digits.
+  const typing = () => draftOf(props.agent.id).length > 0;
   effect(() => {
     const c = props.card;
     if (!c || inert()) return;
-    return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => choose(o)])), { when: "notEditing" });
+    return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => choose(o)])), { when: typing() ? "notEditing" : "always" });
   });
   return (
     <View
@@ -281,7 +285,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             when={answered()}
             else={
               <Text class="flex-1 text-[11px] text-muted-foreground">
-                {multi() ? `Press 1–${Math.min(9, card()?.options.length ?? 1)} to tick, then ${card()?.submit?.label}` : `Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}
+                {`${multi() ? `Press 1–${Math.min(9, card()?.options.length ?? 1)} to tick, then ${card()?.submit?.label}` : `Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}${typing() ? " (once the message field is empty)" : ""}`}
               </Text>
             }
           >
@@ -795,8 +799,8 @@ function RunningStrip(props: { agent: Agent }) {
       </If>
       <BaseButton
         onPress={() => interrupt(props.agent.id)}
-        accessibilityLabel="Stop (⌘.)"
-        tooltip="Stop · ⌘."
+        accessibilityLabel={keyLabel("interrupt") ? `Stop (${keyLabel("interrupt")})` : "Stop"}
+        tooltip={keyLabel("interrupt") ? `Stop · ${keyLabel("interrupt")}` : "Stop"}
         class="h-[24px] flex-row items-center gap-1 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Icon name="stop" size={9} tint={tint("muted-foreground")} />

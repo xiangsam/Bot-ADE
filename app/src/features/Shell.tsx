@@ -8,6 +8,9 @@ import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
 import { PullDown } from "../ui/PullDown";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { shortcutOf } from "../lib/commands";
+import { choiceText, snoozeChoices } from "../lib/snooze";
+import { gitStep } from "./Git";
+import { setShortcutsOpen } from "./Shortcuts";
 import {
   agentById,
   draftOf,
@@ -37,12 +40,12 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, emptyDraft, setMessageFocus } from "../store";
+  type ToastAction, emptyDraft, setMessageFocus, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent } from "../store";
 import { Button, Kbd } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
-import { confirmArchive } from "./actions";
+import { archiveAsks, confirmArchive } from "./actions";
 import { cliMissing, showInstall, Welcome } from "./Welcome";
 
 export function EmptyState() {
@@ -204,13 +207,24 @@ export function CommandPalette() {
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: shortcutOf("archived") },
       { id: "usage", label: "Usage", group: "Actions", shortcut: shortcutOf("usage"), keywords: ["tokens", "cost", "limits"] },
       { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
+      { id: "shortcuts", label: "Keyboard Shortcuts", group: "Actions", shortcut: shortcutOf("shortcuts"), keywords: ["keys", "keyboard", "help"] },
       ...SETTINGS_PANES.map((p) => ({ id: `settings:${p.id}`, label: `${p.label} Settings`, group: "Settings", keywords: ["settings", "preferences", ...p.keywords] })),
     ];
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: shortcutOf("switchView") });
       if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: shortcutOf("interrupt") });
       if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
-      list.push({ id: "archive", label: `Archive “${a.title}”…`, group: "Actions" });
+      if (!a.scratch) list.push({ id: "changes", label: "Show Changes", group: "Actions", shortcut: shortcutOf("changes"), keywords: ["diff", "git"] });
+      const step = gitStep(a);
+      if (step) list.push({ id: "git", label: step.label, group: "Actions", keywords: ["git", "commit", "push", "pull request"] });
+      if (a.provider !== "shell") list.push({ id: "find", label: "Find in Conversation…", group: "Actions", shortcut: shortcutOf("find"), keywords: ["search"] });
+      if (!a.role) {
+        list.push({ id: "pin", label: a.pinned ? `Unpin “${a.title}”` : `Pin “${a.title}”`, group: "Actions" });
+        const resting = !(a.state === "working" || a.state === "starting" || a.state === "blocked" || a.state === "error");
+        if (isSnoozed(a)) list.push({ id: "unsnooze", label: `Unsnooze “${a.title}”`, group: "Actions" });
+        else if (resting) snoozeChoices().forEach((c, i) => list.push({ id: `snooze:${i}`, label: `Snooze ${choiceText(c)}`, group: "Actions", keywords: ["later", "hide"] }));
+      }
+      list.push({ id: "archive", label: `Archive “${a.title}”${archiveAsks(a) ? "…" : ""}`, group: "Actions" });
     }
     // ">": actions only, as Xcode's Open Quickly reads a prefix (filtered here, not by the list).
     const q = query();
@@ -229,8 +243,8 @@ export function CommandPalette() {
     setPaletteOpen(false);
     const a = selected();
     if (id === "new") setNewAgentOpen(true);
-    if (id === "scratch") openNewAgentWith({ scratch: true });
-    if (id === "pr") openNewAgentWith({ pullRequest: true });
+    else if (id === "scratch") openNewAgentWith({ scratch: true });
+    else if (id === "pr") openNewAgentWith({ pullRequest: true });
     else if (id === "archived") setArchiveOpen(true, "archived");
     else if (id === "sessions") setArchiveOpen(true, "cli");
     else if (id === "usage") openUsage();
@@ -238,6 +252,16 @@ export function CommandPalette() {
     else if (id === "fork" && a) forkAgent(a.id);
     else if (id === "toggle" && a) setViewMode(a.id, viewModeOf(a.id) === "chat" ? "terminal" : "chat");
     else if (id === "interrupt" && a) interrupt(a.id);
+    else if (id === "shortcuts") setShortcutsOpen(true);
+    else if (id === "changes" && a) showChanges(a.id);
+    else if (id === "git" && a) gitStep(a)?.onSelect();
+    else if (id === "find" && a) openFind();
+    else if (id === "pin" && a) void pinAgent(a.id, !a.pinned);
+    else if (id === "unsnooze" && a) void snoozeAgent(a.id, null);
+    else if (id.startsWith("snooze:") && a) {
+      const c = snoozeChoices()[Number(id.slice(7))];
+      if (c) void snoozeAgent(a.id, c.until);
+    }
     else if (id === "archive" && a) confirmArchive(a.id, a.title, a.state !== "ended");
     else if (id.startsWith("go:")) select(id.slice(3));
     else if (id.startsWith("file:") && a) openProjectFile(a.id, id.slice(5));
@@ -292,14 +316,15 @@ export function CommandPalette() {
 
 /** Settings' panes in ⌘K, with words people look for them by. */
 const SETTINGS_PANES: { id: SettingsPane; label: string; keywords: string[] }[] = [
-  { id: "general", label: "General", keywords: ["editor", "default agent", "open in"] },
+  { id: "general", label: "General", keywords: ["editor", "default agent", "open in", "worktree", "branch prefix", "cleanup"] },
   { id: "agents", label: "Agents", keywords: ["model", "mode", "claude", "codex", "pi"] },
   { id: "notifications", label: "Notifications", keywords: ["notify", "badge", "dock"] },
   { id: "appearance", label: "Appearance", keywords: ["text size", "font", "terminal"] },
+  { id: "shortcuts", label: "Shortcuts", keywords: ["keys", "keyboard", "rebind"] },
   { id: "advanced", label: "Advanced", keywords: ["data", "logs", "cache", "herdr"] },
 ];
 
-const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive" };
+const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive", changes: "diff", find: "search", shortcuts: "command", unsnooze: "bell" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
 function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {

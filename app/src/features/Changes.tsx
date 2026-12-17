@@ -2,6 +2,7 @@
 // the whole branch against where it started; anywhere, what isn't committed yet. Plain git, run by
 // the core in the agent's folder: the CLI is never involved.
 import { Clipboard, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { AlertDialog, Input } from "nsh/base";
@@ -241,7 +242,7 @@ export function ChangesPanel(props: { id: string }) {
           <If when={!loading()} else={<View class="h-[24px] w-[24px] items-center justify-center"><Spinner size={12} /></View>}>
             <IconButton icon="refresh" label="Refresh" size="small" tone="muted" onPress={load} />
           </If>
-          <IconButton icon="close" label="Hide Changes" shortcut="⌥⌘0" size="small" tone="muted" onPress={() => toggleChanges(false)} />
+          <IconButton icon="close" label="Hide Changes" shortcut={keyLabel("changes")} size="small" tone="muted" onPress={() => toggleChanges(false)} />
         </View>
         <If when={files()?.length}>
           <View class="flex-row items-center gap-2">

@@ -3,7 +3,7 @@ import { createAnimatedValue, effect, mount, setColorScheme, signal, untracked, 
 import { dur, reduced } from "./src/ui/motion";
 import { currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
-import { confirmArchive, openInMenu, rename } from "./src/features/actions";
+import { agentMenu } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
@@ -26,7 +26,6 @@ import {
   logsPath,
   openFind,
   revealInFinder,
-  resumeAgent,
   selectAdjacent,
   selected,
   selectedAgentId,
@@ -40,7 +39,6 @@ import {
   setPaletteOpen,
   setViewMode,
   startStore,
-  stopAgent,
   toggleSidebar,
   viewModeOf,
   closeSettings,
@@ -123,14 +121,15 @@ function applicationMenu() {
         label: "Agent",
         submenu: [
           { label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: a?.state !== "working", onSelect: () => a && interrupt(a.id) },
-          a?.state === "ended"
-            ? { label: "Resume", onSelect: () => resumeAgent(a.id) }
-            : { label: a ? `Stop ${a.providerLabel}` : "Stop", disabled: !a, onSelect: () => a && stopAgent(a.id) },
           { type: "separator" },
-          { label: "Rename…", disabled: !a, onSelect: () => a && rename(a.id, a.title) },
-          { label: "Reveal in Finder", shortcut: shortcutOf("reveal"), disabled: !a, onSelect: () => a && revealInFinder(a.cwd) },
-          openInMenu(a?.cwd, true),
-          { label: "Archive…", shortcut: shortcutOf("archive"), when: "notEditing", disabled: !a, onSelect: () => a && confirmArchive(a.id, a.title, a.state !== "ended") },
+          // The same actions as the agent's own menus: Pin, Snooze, Fork, Go To… all reachable from here.
+          ...(a
+            ? agentMenu(a, true)
+            : [
+                { label: "Rename…", disabled: true },
+                { label: "Reveal in Finder", shortcut: shortcutOf("reveal"), disabled: true },
+                { label: "Archive…", shortcut: shortcutOf("archive"), when: "notEditing" as const, disabled: true },
+              ]),
           { type: "separator" },
           { label: "Previous Agent", shortcut: shortcutOf("prevAgent"), onSelect: () => selectAdjacent(-1) },
           { label: "Next Agent", shortcut: shortcutOf("nextAgent"), onSelect: () => selectAdjacent(1) },

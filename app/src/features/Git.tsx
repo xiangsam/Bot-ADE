@@ -1,11 +1,11 @@
 // Git around an agent, at the foot of the Changes inspector: one action that follows the branch's
 // state (Commit… / Push / Create Pull Request / the pull request itself), the commit sheet with a
 // file checklist, the pull request sheet, and the pull request's pill in the header.
-import { signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
-import { commitChanges, createPullRequest, gitStateOf, loadChanges, openFile, pullRequestOf, pushBranch, type PullRequest, type RepoState } from "../store";
+import { commitChanges, createPullRequest, gitStateOf, loadChanges, openFile, pullRequestOf, pushBranch, showChanges, type PullRequest, type RepoState } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Checkbox } from "../ui/Checkbox";
@@ -27,6 +27,30 @@ export function nextAction(st: RepoState | null | undefined, pr: PullRequest | n
   if (st.upstream && st.gh && !pr) return { kind: "pr" };
   if (st.upstream && !st.gh && !pr) return { kind: "none", reason: "Install gh (GitHub CLI) to open a pull request." };
   return { kind: "none", reason: "Everything is committed and pushed." };
+}
+
+/** "Push", or "Push to origin/main" when it is the default branch itself that goes out. */
+export function pushLabel(st: RepoState | null | undefined): string {
+  return st?.branch && st.branch === st.defaultBranch && st.upstream ? `Push to ${st.upstream}` : "Push";
+}
+
+// A request from a menu or ⌘K, answered by the agent's GitBar once the inspector shows it.
+const gitAsk = signal<{ id: string; kind: "commit" | "push" | "pr" } | null>(null);
+
+/** The branch's next step for the menus and ⌘K: Commit…, Push or Create Pull Request…, or none. */
+export function gitStep(a: Agent): { label: string; onSelect: () => void } | null {
+  if (a.scratch || a.provider === "shell") return null;
+  const st = gitStateOf(a.id);
+  const kind = nextAction(st, pullRequestOf(a.id)).kind;
+  if (kind !== "commit" && kind !== "push" && kind !== "pr") return null;
+  const label = kind === "commit" ? "Commit…" : kind === "push" ? pushLabel(st) : "Create Pull Request…";
+  return {
+    label,
+    onSelect: () => {
+      showChanges(a.id);
+      gitAsk.set({ id: a.id, kind });
+    },
+  };
 }
 
 /** A pull request checked out as pr/N (a fork's): a push from it goes elsewhere. */
@@ -77,6 +101,14 @@ export function GitBar(props: { agent: Agent }) {
     await pushBranch(props.agent.id);
     busy.set(false);
   };
+  effect(() => {
+    const q = gitAsk();
+    if (!q || q.id !== props.agent.id) return;
+    gitAsk.set(null);
+    if (q.kind === "commit") commitOpen.set(true);
+    else if (q.kind === "pr") prOpen.set(true);
+    else if (!busy()) void doPush();
+  });
   return (
     <View class="min-h-[44px] flex-row items-center gap-2 border-t border-line px-3 py-2">
       <View class="min-w-0 flex-1">
@@ -91,7 +123,7 @@ export function GitBar(props: { agent: Agent }) {
         <Button label="Commit…" size="small" onPress={() => commitOpen.set(true)} />
       </If>
       <If when={next().kind === "push"}>
-        <Button label={busy() ? "Pushing…" : "Push"} size="small" disabled={busy()} onPress={doPush} />
+        <Button label={busy() ? "Pushing…" : pushLabel(st())} size="small" disabled={busy()} onPress={doPush} />
       </If>
       <If when={next().kind === "pr"}>
         <Button label="Create Pull Request…" size="small" onPress={() => prOpen.set(true)} />

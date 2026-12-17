@@ -165,7 +165,7 @@ function General() {
           />
         </Row>
       </Group>
-      <Group footnote="File links in replies and ⌘K's files open here, at the line when there is one.">
+      <Group footnote={`File links in replies and the command palette's files open here, at the line when there is one.`}>
         <Row label="Open files in" last>
           <PullDown
             flush

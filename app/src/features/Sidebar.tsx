@@ -1,6 +1,6 @@
 // The sidebar, in the manner of Alma and Mail: a quiet grey column of one-line rows. Workspace
 // chips narrow it to one repo; sections say what needs you, what works, then when the rest last moved.
-import { createMotion, effect, keymap, Scroll, Text, View, type ViewRef } from "nsh";
+import { createMotion, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
@@ -224,7 +224,44 @@ export function worktreeSummary(w: Worktree): string {
   return parts.join(" · ");
 }
 
-function WorktreeRow(props: { tree: () => Worktree }) {
+/** ADE's worktrees, agents or none (one kept on archive is found here). In a workspace: open.
+ * Under All: folded at the end, each row with its repo. */
+const worktreesOpen = signal(false);
+function WorktreesSection() {
+  const list = () => workspaceWorktrees();
+  const all = () => !selectedWorkspace();
+  const open = () => !all() || worktreesOpen();
+  return (
+    <If when={list().length > 0}>
+      <View class="gap-[1px]">
+        <If when={all()} else={<SectionTitle title="Worktrees" />}>
+          <View
+            role="button"
+            focusable
+            onPress={() => worktreesOpen.set(!worktreesOpen())}
+            accessibilityLabel={`Worktrees, ${list().length}. ${worktreesOpen() ? "Hide" : "Show"}`}
+            accessibilityState={{ expanded: worktreesOpen() }}
+            class="mx-2 flex-row items-center gap-1 rounded-[6px] px-2 pb-1 pt-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Text class="text-[11px] font-medium text-faint">Worktrees</Text>
+            <Icon name={worktreesOpen() ? "chevron-down" : "chevron-right"} size={9} tint={tint("faint")} />
+            <View class="flex-1" />
+            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+              {String(list().length)}
+            </Text>
+          </View>
+        </If>
+        <If when={open()}>
+          <Each of={list()} key={(w) => w.id}>
+            {(w) => <WorktreeRow tree={w} repo={all()} />}
+          </Each>
+        </If>
+      </View>
+    </If>
+  );
+}
+
+function WorktreeRow(props: { tree: () => Worktree; repo?: boolean }) {
   const w = () => props.tree();
   return (
     <View
@@ -238,7 +275,7 @@ function WorktreeRow(props: { tree: () => Worktree }) {
     >
       <Icon name="branch" size={13} tint={tint("faint")} />
       <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-        {w().branch}
+        {props.repo ? `${w().repoName} · ${w().branch}` : w().branch}
       </Text>
       <Text class={`text-[11px] ${w().status?.merged ? "text-success" : "text-faint"}`} style={{ fontVariant: ["tabular-nums"] }}>
         {worktreeSummary(w())}
@@ -401,7 +438,7 @@ export function Sidebar() {
           else={
             <View class="items-center gap-1 px-6 pt-10">
               <Text class="text-[13px] font-medium text-muted-foreground">No agents yet</Text>
-              <Text class="text-center text-[12px] text-faint">Start one with ⌘N.</Text>
+              <Text class="text-center text-[12px] text-faint">{keyLabel("newAgent") ? `Start one with ${keyLabel("newAgent")}.` : "Start one with File ▸ New Agent."}</Text>
             </View>
           }
         >
@@ -416,14 +453,7 @@ export function Sidebar() {
             <SnoozedSection />
           </View>
         </If>
-        <If when={selectedWorkspace() && workspaceWorktrees().length > 0}>
-          <View class="gap-[1px]">
-            <SectionTitle title="Worktrees" />
-            <Each of={workspaceWorktrees()} key={(w) => w.id}>
-              {(w) => <WorktreeRow tree={w} />}
-            </Each>
-          </View>
-        </If>
+        <WorktreesSection />
       </Scroll>
       <Footer />
     </View>

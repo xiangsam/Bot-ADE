@@ -1,5 +1,6 @@
 // Start a CLI in a project: harness, folder and an optional first message.
 import { effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
+import { keyLabel } from "../lib/commands";
 import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -348,7 +349,7 @@ export function NewAgentDialog() {
               folder.set("");
             }}
             accessibilityLabel="No project"
-            accessibilityHint="Start in a new scratch folder (⌥⌘N)"
+            accessibilityHint={`Start in a new scratch folder${keyLabel("newScratch") ? ` (${keyLabel("newScratch")})` : ""}`}
             class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${scratch() ? "bg-selection" : "hover:bg-hover"}`}
           >
             <Text class={`text-[12px] ${scratch() ? "font-medium text-foreground" : "text-muted-foreground"}`}>No Project</Text>

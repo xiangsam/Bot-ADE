@@ -2,6 +2,7 @@
 // and notes, newest at the bottom.
 import { mentionSpans } from "../lib/mentions";
 import { Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
+import { keyLabel } from "../lib/commands";
 import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Input, TextView } from "nsh/base";
@@ -1027,8 +1028,8 @@ function FindBar(props: { count: number; current: number }) {
         </Text>
       </View>
       <View class="flex-row items-center">
-        <IconButton icon="chevron-up" label="Previous" shortcut="⇧⌘G" size="small" tone="muted" onPress={() => findStep(-1)} />
-        <IconButton icon="chevron-down" label="Next" shortcut="⌘G" size="small" tone="muted" onPress={() => findStep(1)} />
+        <IconButton icon="chevron-up" label="Previous" shortcut={keyLabel("findPrev")} size="small" tone="muted" onPress={() => findStep(-1)} />
+        <IconButton icon="chevron-down" label="Next" shortcut={keyLabel("findNext")} size="small" tone="muted" onPress={() => findStep(1)} />
       </View>
       <View class="flex-1" />
       <Button label="Done" size="small" onPress={closeFind} />

@@ -1,6 +1,6 @@
 // A PromptCard on its own, with a fixture card, for headless tests (no core needed).
 import { mount, signal, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Button as BaseButton, Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { PromptCard } from "../src/features/Composer";
 import type { Agent, PromptCard as Card } from "../src/lib/core";
@@ -42,6 +42,8 @@ mount(() => (
         <View class="h-4 w-4" />
       </BaseButton>
       <PromptCard agent={agent} card={card()} />
+      {/* The message field keeps the focus after a send, as the composer's does. */}
+      <Input accessibilityLabel="Message field" autoFocus defaultValue="" class="h-8 border border-border" />
     </View>
   </Window>
 ));

@@ -31,6 +31,7 @@ import {
   worktreeById,
   worktreeList, isSnoozed, snoozeAgent, promoteScratch } from "../store";
 import { openNewAgentIn } from "./NewAgent";
+import { gitStep } from "./Git";
 
 export async function rename(id: string, current: string) {
   const r = await AlertDialog.show({
@@ -163,16 +164,29 @@ export async function cleanUpNow(days: number) {
   }
 }
 
+/** The last agent in a worktree: archiving it asks what becomes of the worktree. */
+const lastInTree = (a: Agent | undefined) =>
+  a?.worktree && !a.role && workersIn(a.worktree.id).length === 1 ? worktreeList().find((w) => w.id === a.worktree!.id) : undefined;
+
+/** Whether archiving asks first: mid-turn, a shell or bot whose process would stop, or the last agent
+ * in a worktree. A resting agent goes at once: ⌘Z (or the toast's Undo) brings it back. */
+export function archiveAsks(a: Agent): boolean {
+  const busy = a.state === "working" || a.state === "starting" || a.state === "blocked";
+  const process = a.state !== "ended" && (a.provider === "shell" || !!a.role);
+  return busy || process || !!lastInTree(a);
+}
+
 export async function confirmArchive(id: string, title: string, live: boolean) {
   const a = agents().find((x) => x.id === id);
+  if (a && !archiveAsks(a)) return void archiveAgent(id);
   // The last agent in a worktree: say what the worktree holds, and offer to remove it too.
-  const tree = a?.worktree && !a.role && workersIn(a.worktree.id).length === 1 ? worktreeList().find((w) => w.id === a.worktree!.id) : undefined;
+  const tree = lastInTree(a);
   if (tree) {
     await refreshWorktrees();
     const w = worktreeById(tree.id) ?? tree;
     const r = await AlertDialog.show({
       title: `Archive “${title}”?`,
-      description: `${live ? "The CLI is still running; archiving stops it. " : ""}It works in the worktree “${w.branch}”. Keep the worktree to come back to it, or remove it. ${stakeText(w)}`.trim(),
+      description: `${live ? "The CLI is still running; archiving stops it. " : ""}It works in the worktree “${w.branch}”. Keep it to come back to it: it stays under Worktrees in the sidebar, and restoring this agent from Archived Sessions reopens it there. Or remove it. ${stakeText(w)}`.trim(),
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "remove", label: "Remove Worktree", role: "destructive" },
@@ -185,7 +199,11 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
   }
   const r = await AlertDialog.show({
     title: `Archive “${title}”?`,
-    description: live ? "The CLI is still running. Archiving stops it; you can resume the conversation later from the archive." : "You can resume the conversation later from the archive.",
+    description: a?.provider === "shell" && live
+      ? "The shell is still running. Archiving stops it and whatever it runs."
+      : a && (a.state === "working" || a.state === "starting")
+        ? `${a.providerLabel} is in the middle of a turn. Archiving stops it; you can resume the conversation later from the archive.`
+        : live ? "The CLI is still running. Archiving stops it; you can resume the conversation later from the archive." : "You can resume the conversation later from the archive.",
     actions: [
       { id: "cancel", label: "Cancel", role: "cancel" },
       { id: "archive", label: "Archive", role: "destructive" },
@@ -279,8 +297,9 @@ function goBackMenu(a: Agent) {
   };
 }
 
-/** The actions on one agent, shared by the row's context menu and the toolbar's ⋯ menu. */
-export function agentMenu(a: Agent) {
+/** The actions on one agent, shared by the row's context menu, the toolbar's ⋯ menu and the menu
+ * bar's Agent menu (`bar`: with their shortcuts, and without Show Changes, which View has). */
+export function agentMenu(a: Agent, bar = false) {
   const live = a.state !== "ended";
   const w = worktreeById(a.worktree?.id);
   return [
@@ -299,17 +318,23 @@ export function agentMenu(a: Agent) {
         ]),
     a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     // A scratch folder has no repository: nothing to show until it is a project.
-    ...(a.scratch ? [] : [{ label: "Show Changes", shortcut: shortcutOf("changes"), onSelect: () => showChanges(a.id) }]),
+    ...(a.scratch || bar ? [] : [{ label: "Show Changes", shortcut: shortcutOf("changes"), onSelect: () => showChanges(a.id) }]),
+    ...(gitStep(a) ? [gitStep(a)!] : []),
     ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
     ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
     ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
     ...(a.scratch ? [{ label: "Turn Into Project", onSelect: () => void promoteScratch(a) }] : []),
-    { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
-    openInMenu(a.cwd),
+    { label: "Reveal in Finder", shortcut: bar ? shortcutOf("reveal") : undefined, onSelect: () => revealInFinder(a.cwd) },
+    openInMenu(a.cwd, bar),
     ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),
     { type: "separator" as const },
     live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
     { type: "separator" as const },
-    { label: "Archive…", destructive: true, onSelect: () => confirmArchive(a.id, a.title, live) },
+    {
+      label: archiveAsks(a) ? "Archive…" : "Archive",
+      destructive: true,
+      ...(bar ? { shortcut: shortcutOf("archive"), when: "notEditing" as const } : {}),
+      onSelect: () => confirmArchive(a.id, a.title, live),
+    },
   ];
 }

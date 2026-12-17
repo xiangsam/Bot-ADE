@@ -529,7 +529,8 @@ const workspaceSel = signal<string | null>(null);
 /** The chosen workspace while some agent is in it; else All, so a filter never hides everything. */
 export const selectedWorkspace = computed(() => {
   const ws = workspaceSel();
-  return ws && agents().some((a) => a.role !== "bot" && repoKey(a) === ws) ? ws : null;
+  // Kept while an agent or one of ADE's worktrees is in it: a kept worktree stays reachable.
+  return ws && (agents().some((a) => a.role !== "bot" && repoKey(a) === ws) || worktreeList().some((w) => w.repo === ws)) ? ws : null;
 });
 // The day the sections measure from: checked every minute, so "Today" rolls over at midnight.
 const dayStart = () => {
@@ -927,7 +928,7 @@ export async function archiveAgent(id: string) {
     lastArchived.set(id);
     clearTimeout(lastArchivedTimer);
     lastArchivedTimer = setTimeout(() => lastArchived() === id && lastArchived.set(null), 30_000);
-    toast(title ? `Archived “${title}”` : "Archived", "info", { label: "Undo", run: () => undoArchiveOf(id) });
+    toast(title ? `Archived “${title}” · ⌘Z to undo` : "Archived · ⌘Z to undo", "info", { label: "Undo", run: () => undoArchiveOf(id) });
   }
   if (selectedId() === id) {
     const next = order[i + 1] ?? order[i - 1];

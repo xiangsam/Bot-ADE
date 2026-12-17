@@ -1,5 +1,6 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
 import { createMotion, effect, openUrl, signal, Text, View } from "nsh";
+import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
@@ -45,7 +46,7 @@ function Toolbar(props: { id: string }) {
       class={`h-[52px] flex-row items-center gap-1 border-b bg-background pr-3 transition-colors duration-150 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"} ${chat() && !isScrolled(props.id) ? "border-transparent" : "border-line"}`}
     >
       <If when={!isSidebarShown()}>
-        <IconButton icon="sidebar" label="Show Sidebar" shortcut="⌃⌘S" tone="muted" onPress={toggleSidebar} />
+        <IconButton icon="sidebar" label="Show Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
       </If>
       <View class="min-w-0 shrink flex-row items-center gap-1.5">
         {/* The bot's folder is its own business: its header is just "Bot ⌄". */}
@@ -94,7 +95,7 @@ function Toolbar(props: { id: string }) {
       <View class="flex-1" />
       {/* In the chat, the running strip's Stop does this; the terminal has no strip. */}
       <If when={a()?.state === "working" && !chat()}>
-        <IconButton icon="stop" label="Interrupt" shortcut="⌘." tone="muted" onPress={() => interrupt(props.id)} />
+        <IconButton icon="stop" label="Interrupt" shortcut={keyLabel("interrupt")} tone="muted" onPress={() => interrupt(props.id)} />
       </If>
       {/* The bot's view is a hub: its chat, today's agents, its routines (⌘2 still shows its terminal). */}
       <If when={a()?.role === "bot"}>
@@ -113,8 +114,8 @@ function Toolbar(props: { id: string }) {
         />
       </If>
       <If when={a()?.provider !== "shell" && a()?.role !== "bot"}>
-        <IconButton icon="chat" label="Chat" shortcut="⌘1" tone="muted" selected={chat()} onPress={() => setViewMode(props.id, "chat")} />
-        <IconButton icon="terminal" label="Terminal" shortcut="⌘2" tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
+        <IconButton icon="chat" label="Chat" shortcut={keyLabel("chat")} tone="muted" selected={chat()} onPress={() => setViewMode(props.id, "chat")} />
+        <IconButton icon="terminal" label="Terminal" shortcut={keyLabel("terminal")} tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
       </If>
       <If when={!a()?.role && scripts().length > 0}>
         <IconButton
@@ -131,7 +132,7 @@ function Toolbar(props: { id: string }) {
         />
       </If>
       <If when={a()?.role !== "bot"}>
-        <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut="⌥⌘0" tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
+        <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut={keyLabel("changes")} tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
       </If>
     </View>
   );

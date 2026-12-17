@@ -76,6 +76,13 @@ test("a multi-select question ticks options and offers its submit row", async ()
   expect(app.texts()).toContain("Cherry");
 });
 
+test("a card's numbers answer it from an empty, focused message field instead of typing there", async () => {
+  const app = await open("./test/PromptCardHarness.tsx", { platform: "macos", width: 900, height: 700 } as any);
+  expect(app.texts()).toContain("Press 1–2 to choose");
+  await app.keyboard.press("2");
+  expect(app.value("Message field")).toBe("");
+});
+
 test("attention: notes on a change of state only, never while the user looks at that agent", async () => {
   const { attentionNotes } = await import("./src/features/attention");
   const base = { terminal: "t", provider: "codex", providerLabel: "Codex", cwd: "/w", project: "w", turn: 1, unread: false, createdMs: 0, activityMs: 0, items: 0 } as const;
@@ -593,4 +600,19 @@ test("Settings ▸ Shortcuts: a clash is shown on both rows, Restore Defaults cl
   expect(app.texts()).toContain("Type shortcut…");
   await app.press("New agent: type the new shortcut");
   expect(app.texts()).not.toContain("Type shortcut…");
+});
+
+test("archiving asks only when something would be lost; Push names the default branch it sends", async () => {
+  const { archiveAsks } = await import("./src/features/actions");
+  const { pushLabel } = await import("./src/features/Git");
+  const agent = (over: object) => ({ id: "x", title: "T", provider: "claude", providerLabel: "Claude Code", state: "idle", ...over }) as any;
+  expect(archiveAsks(agent({}))).toBe(false);
+  expect(archiveAsks(agent({ state: "ended" }))).toBe(false);
+  expect(archiveAsks(agent({ state: "working" }))).toBe(true);
+  expect(archiveAsks(agent({ state: "blocked" }))).toBe(true);
+  expect(archiveAsks(agent({ provider: "shell" }))).toBe(true);
+  expect(archiveAsks(agent({ provider: "shell", state: "ended" }))).toBe(false);
+  expect(pushLabel({ branch: "main", defaultBranch: "main", upstream: "origin/main" } as any)).toBe("Push to origin/main");
+  expect(pushLabel({ branch: "ade/fix", defaultBranch: "main", upstream: "origin/ade/fix" } as any)).toBe("Push");
+  expect(pushLabel(null)).toBe("Push");
 });
