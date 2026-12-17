@@ -296,6 +296,13 @@ export async function markUnread(id: string) {
 }
 
 /** A new agent that carries on from a copy of this one's conversation. */
+/** Claude Code: go back to before one of your messages (its own /rewind). The CLI then asks what to
+ * restore; restoring the conversation puts the message back in the composer. */
+export async function rewindTo(id: string, item: string) {
+  if (viewModeOf(id) !== "chat") setViewMode(id, "chat");
+  await run("Couldn't go back", () => core.call("agents.rewind", { id, item }));
+}
+
 export async function forkAgent(id: string) {
   const a = await run("Couldn't fork", () => core.call<Agent>("agents.fork", { id }));
   if (!a) return;
@@ -699,6 +706,11 @@ export function startStore() {
     }
   });
   core.on("chat.reset", (d: { id: string; items: ChatItem[] }) => chats.update((c) => ({ ...c, [d.id]: d.items })));
+  // A rewound message comes back to the composer, as Claude Code puts it back in its own input.
+  core.on("composer.fill", (d: { id: string; text: string }) => {
+    if (!draftOf(d.id).trim()) setDraft(d.id, d.text);
+    if (selectedId() === d.id) focusComposer();
+  });
   core.on("agents", (d: { agents: Agent[]; full?: boolean }) => {
     agentsById.update((m) => {
       const next = d.full ? {} : { ...m };

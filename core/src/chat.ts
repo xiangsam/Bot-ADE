@@ -38,6 +38,8 @@ export interface Usage {
 export interface ProjectionUpdate {
   /** Items added or changed, in timeline order. */
   upserts: ChatItem[];
+  /** Items no longer in the conversation (Claude Code's /rewind went back before them). */
+  removes?: string[];
   /** Session title, when the harness named it. */
   title?: string;
 }

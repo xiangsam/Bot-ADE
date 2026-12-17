@@ -202,3 +202,34 @@ test("claude: a pasted image's [Image #1] marker leaves the text; the image is a
   const u = r.upserts[0] as any;
   assert.deepEqual([u.text, u.images, u.imagePaths.length], ["what is this?", 1, 1]);
 });
+
+test("claude /rewind: a prompt that branches from an earlier line drops what came after it", () => {
+  const p = new ClaudeProjector();
+  const L = (o: object) => p.push(JSON.stringify(o));
+  const user = (uuid: string, parentUuid: string | null, content: string) => ({ type: "user", uuid, parentUuid, message: { role: "user", content } });
+  const said = (uuid: string, parentUuid: string, text: string) => ({ type: "assistant", uuid, parentUuid, message: { content: [{ type: "text", text }] } });
+  L(user("u1", null, "Reply with just: ALPHA"));
+  L({ type: "attachment", uuid: "x1", parentUuid: "u1", attachment: { type: "other" } });
+  L(said("a1", "x1", "ALPHA"));
+  L({ type: "system", uuid: "s1", parentUuid: "a1", subtype: "turn_duration" });
+  L(user("u2", "s1", "Reply with just: BETA"));
+  L(said("a2", "u2", "BETA"));
+  L({ type: "system", uuid: "s2", parentUuid: "a2", subtype: "turn_duration" });
+  // Rewound to before BETA: the next prompt's parent is the line before u2.
+  const r = L(user("u3", "s1", "Reply with just: GAMMA"));
+  assert.deepEqual(r.removes, ["u2", "a2:0"]);
+  assert.deepEqual(r.upserts.map((u) => u.id), ["u3"]);
+  // Back to the very start (a null parent) drops everything.
+  const r2 = L(user("u4", null, "start over"));
+  assert.deepEqual(r2.removes, ["u1", "a1:0", "u3"]);
+  // A tool's result whose parent isn't the last line is not a rewind.
+  const q = new ClaudeProjector();
+  q.push(JSON.stringify(user("v1", null, "go")));
+  q.push(JSON.stringify({ type: "assistant", uuid: "b1", parentUuid: "v1", message: { content: [{ type: "tool_use", id: "T1", name: "Bash", input: { command: "ls" } }] } }));
+  q.push(JSON.stringify({ type: "assistant", uuid: "b2", parentUuid: "b1", message: { content: [{ type: "text", text: "running" }] } }));
+  const t = q.push(JSON.stringify({ type: "user", uuid: "v2", parentUuid: "b1", message: { content: [{ type: "tool_result", tool_use_id: "T1", content: "ok" }] } }));
+  assert.equal(t.removes, undefined);
+  // Nor is a prompt whose parent is a recent line with no prompt between.
+  const n = q.push(JSON.stringify(user("v3", "b2", "next")));
+  assert.equal(n.removes, undefined);
+});

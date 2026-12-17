@@ -51,6 +51,13 @@ function tagValue(s: string, tag: string): string | undefined {
  * id are separate lines (one per content block), so blocks are keyed by the
  * entry uuid + block index.
  */
+/** A message the user typed (not a tool's result, not Claude's own note). */
+function isPrompt(o: any): boolean {
+  if (o.type !== "user" || o.isMeta) return false;
+  const c = o.message?.content;
+  return typeof c === "string" || (Array.isArray(c) && !c.some((b: any) => b?.type === "tool_result"));
+}
+
 export class ClaudeProjector {
   full = new Map<string, string>();
   /** Agent calls whose sub-agent runs in the background: the core settles their rows. */
@@ -61,6 +68,11 @@ export class ClaudeProjector {
   private commands = new Map<string, Extract<ChatItem, { kind: "command" }>>();
   private lastCommand?: Extract<ChatItem, { kind: "command" }>;
   title?: string;
+  /** The main thread's lines in order, each with the items it first made: a prompt whose parent is
+   * an earlier line (Claude Code's /rewind) drops what came after that line. */
+  private chain: { uuid: string; items: string[] }[] = [];
+  private seen = new Set<string>();
+  private prompts = new Set<string>();
 
   push(line: string): ProjectionUpdate {
     let o: any;
@@ -69,6 +81,36 @@ export class ClaudeProjector {
     } catch {
       return { upserts: [] };
     }
+    const main = typeof o?.uuid === "string" && !o.isSidechain;
+    let removes: string[] | undefined;
+    // (Claude writes parentUuid on every line, null at the start; a line without it says nothing.)
+    if (main && "parentUuid" in o && isPrompt(o) && this.chain.length && o.parentUuid !== this.chain[this.chain.length - 1]!.uuid) {
+      const at = o.parentUuid == null ? -1 : this.chain.findIndex((c) => c.uuid === o.parentUuid);
+      if (o.parentUuid == null || at >= 0) {
+        const dropped = this.chain.slice(at + 1).flatMap((c) => c.items);
+        // Only a real rewind: it goes back before a message the user sent, never just a line or two.
+        if (dropped.some((id) => this.prompts.has(id))) {
+          removes = dropped;
+          this.chain = this.chain.slice(0, at + 1);
+          for (const id of dropped) {
+            this.seen.delete(id);
+            this.prompts.delete(id);
+            this.tools.delete(id);
+          }
+        }
+      }
+    }
+    const upd = this.project(o);
+    if (main) {
+      const fresh = upd.upserts.filter((u) => !this.seen.has(u.id)).map((u) => u.id);
+      for (const id of fresh) this.seen.add(id);
+      for (const u of upd.upserts) if (u.kind === "user") this.prompts.add(u.id);
+      this.chain.push({ uuid: o.uuid, items: fresh });
+    }
+    return removes ? { ...upd, removes } : upd;
+  }
+
+  private project(o: any): ProjectionUpdate {
     const upserts: ChatItem[] = [];
     const ts: string | undefined = o.timestamp;
     const u = o.type === "assistant" && !o.isSidechain ? o.message?.usage : undefined;

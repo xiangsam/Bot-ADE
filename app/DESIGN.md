@@ -195,3 +195,9 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **Archived search**: the Sessions dialog's Archived tab also finds agents by what was said in
   them (three characters on; "quoted" for exact case), read from each CLI's transcript by its own
   projector, so tool output doesn't match. The row shows the words that matched.
+- **Go back (Claude Code)**: a message's context menu has "Go Back to Before This Message…", and
+  the agent menu has "Go Back To" (newest first). ADE opens Claude's own /rewind, moves to that
+  message and presses Enter; Claude's next step (restore the conversation, summarize, never mind)
+  is the prompt card. Restoring the conversation puts the message back in the composer (ADE clears
+  it from Claude's input), and the chat drops what came after it: the projector sees a prompt whose
+  parent is an earlier line. Cancel leaves Claude's list too.

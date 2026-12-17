@@ -8,7 +8,7 @@ import { Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -136,7 +136,15 @@ function NoteRow(props: { text: string }) {
   );
 }
 
-export function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
+export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
+  // Claude Code can go back to before a message (its /rewind); the others can't.
+  const menu = (e: { pagePosition: { x: number; y: number } }) => {
+    const a = props.agent ? agentById(props.agent) : undefined;
+    const items: MenuItem[] = [{ label: "Copy Message", onSelect: () => copy(props.item().text, "Message") }];
+    if (a?.provider === "claude" && a.state !== "ended")
+      items.push({ type: "separator" }, { label: "Go Back to Before This Message…", disabled: a.state !== "idle" && a.state !== "done", onSelect: () => void rewindTo(a.id, props.item().id) });
+    Menu.popup(items, e.pagePosition);
+  };
   const shots = () => props.item().imagePaths ?? [];
   // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
@@ -147,7 +155,7 @@ export function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>
         <Thumbnails paths={shots()} />
       </If>
       <If when={props.item().text || unseen()}>
-        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
+        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={messageTime(props.item().ts)} onContextMenu={menu}>
           <If when={props.item().text}>
             <Text class="select-text text-[15px] leading-[22px] text-bubble-foreground">
               <InlineCode text={props.item().text} find={props.find} />
@@ -823,7 +831,7 @@ function Row(props: { agent: string; item: () => ChatItem; provider: string; fin
         <FoldRow fold={props.fold!} />
       </If>
       {kind() === "user" ? (
-        <UserRow item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
+        <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
       ) : kind() === "assistant" ? (
         <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} />
       ) : kind() === "thinking" ? (

@@ -135,6 +135,9 @@ class Session {
   projector?: Projector;
   /** Its chat is the forked-from session's, until its own transcript is written. */
   forkPreview = false;
+  /** Claude Code's /rewind, opened by ADE at this message: its text goes back to the composer once
+   * the user restores the conversation (Claude puts it in its own input, which ADE clears). */
+  rewinding?: { text: string };
   /** When ADE first saw the current turn working. */
   workingSince?: number;
   /** Since when it has rested (for sending the next queued message). */
@@ -372,8 +375,15 @@ export class AgentManager extends EventEmitter {
     let latest = 0;
     // A Codex fork: the parent's conversation up to the fork comes first.
     const lines = s.provider === "codex" ? raw.flatMap((l) => [...codexForkPrefix(l), l]) : raw;
+    let reset = false;
     for (const line of lines) {
       const upd = s.projector!.push(line);
+      if (upd.removes?.length) {
+        // Claude Code's /rewind: what came after the point it went back to is gone.
+        for (const id of upd.removes) s.items.delete(id);
+        s.order = s.order.filter((id) => s.items.has(id));
+        reset = true;
+      }
       for (let it of upd.upserts) {
         const t = it.ts ? Date.parse(it.ts) : NaN;
         if (t > latest) latest = t;
@@ -396,7 +406,8 @@ export class AgentManager extends EventEmitter {
     if (latest) s.lastTranscriptMs = Math.max(s.lastTranscriptMs, Math.min(latest, Date.now()));
     else if (!first) s.lastTranscriptMs = Date.now();
     else s.lastTranscriptMs = 1;
-    if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
+    if (reset && this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
+    else if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
     this.markDirty(s.id);
   }
 
@@ -721,7 +732,8 @@ export class AgentManager extends EventEmitter {
 
   viewState(s: Session): AgentState {
     if (s.term.state !== "live") return "ended";
-    if (s.prompt && (s.term.status?.state === "blocked" || !PROVIDERS[s.provider].reportsStatus)) return "blocked";
+    // (Claude Code's own menus, like the /rewind ADE opened, don't report as blocked.)
+    if (s.prompt && (s.term.status?.state === "blocked" || !PROVIDERS[s.provider].reportsStatus || s.rewinding)) return "blocked";
     const st = s.term.status?.state;
     if (st === "working" || st === "blocked" || st === "idle" || st === "done" || st === "error") return st as AgentState;
     if (!PROVIDERS[s.provider].reportsStatus) {
@@ -1165,9 +1177,79 @@ export class AgentManager extends EventEmitter {
     return hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
   }
 
+  /** Claude Code: go back to before one of the user's messages, with its own /rewind. ADE opens
+   * the menu and moves to that message; the CLI's next step (restore the conversation, the code,
+   * or both) shows as the prompt card. */
+  async rewind(id: string, item: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.provider !== "claude") throw new Error("Only Claude Code can go back in its conversation.");
+    const it = s.items.get(item);
+    if (it?.kind !== "user") throw new Error("Choose one of your messages.");
+    if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
+    const t = await hc.call("terminal.get", { terminal: s.term.address });
+    if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer Claude Code's question first.");
+    if (this.isBusy(s)) throw new Error("Wait until Claude Code finishes this turn.");
+    const norm = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
+    const target = norm(it.text.split("\n").find((l) => l.trim()) ?? "").slice(0, 40);
+    const read = async () => (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    await hc.call("terminal.send", { terminal: s.term.address, text: "/rewind", force: false });
+    let screen = "";
+    for (let i = 0; i < 20 && !/Restore the code and\/or conversation/.test(screen); i++) {
+      await sleep(150);
+      screen = await read();
+    }
+    if (!/Restore the code and\/or conversation/.test(screen)) throw new Error("Claude Code didn't open its rewind list.");
+    // The list starts at "(current)"; go up, one message at a time, until the highlighted one is it.
+    const cursor = (text: string) => {
+      const m = text.split("\n").reverse().find((l) => /^\s*[❯›]\s/.test(l.replace(/[│┃]/g, "")));
+      return m ? norm(m.replace(/[│┃]/g, "").replace(/^\s*[❯›]\s*/, "").replace(/…$/, "")) : "";
+    };
+    for (let i = 0; i < 80; i++) {
+      const at = cursor(screen);
+      if (at && at !== "(current)" && (target.startsWith(at.slice(0, 40)) || at.startsWith(target))) {
+        s.rewinding = { text: it.text };
+        await hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
+        await sleep(400);
+        await this.refreshPrompt(s);
+        return { ok: true };
+      }
+      const before = at;
+      await hc.call("terminal.keys", { terminal: s.term.address, keys: ["up"] });
+      await sleep(120);
+      screen = await read();
+      if (i > 0 && cursor(screen) === before) break; // the top of the list
+    }
+    await hc.call("terminal.keys", { terminal: s.term.address, keys: ["esc"] });
+    throw new Error("That message isn't in Claude Code's rewind list.");
+  }
+
   async keys(id: string, keys: string[], option?: string) {
     const hc = this.needHc();
     const s = this.need(id);
+    // The rewind's last step: restoring the conversation puts the message in Claude's input. ADE
+    // clears it there (so the next message isn't typed after it) and hands it to the composer.
+    const rewinding = s.rewinding;
+    s.rewinding = undefined;
+    const restoring = rewinding && !!option && /^Restore\b/i.test(option) && !/code$/i.test(option) && /point before/i.test(s.prompt?.question ?? "");
+    const restoredText = restoring ? rewinding.text : undefined;
+    if (rewinding && !option && keys.length === 1 && keys[0] === "esc") {
+      // Cancelled: Esc goes back to Claude's list of messages; a second one leaves it.
+      setTimeout(async () => {
+        const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
+        if (/Restore the code and\/or conversation/.test(screen)) await hc.call("terminal.keys", { terminal: s.term.address, keys: ["esc"] }).catch(() => {});
+      }, 400);
+    }
+    if (restoredText) {
+      setTimeout(async () => {
+        const lines = restoredText.split("\n").length;
+        const clear: string[] = [];
+        for (let i = 0; i < lines; i++) clear.push("ctrl+u", ...(i < lines - 1 ? ["backspace"] : []));
+        await hc.call("terminal.keys", { terminal: s.term.address, keys: clear }).catch(() => {});
+        this.emit("composer.fill", { id: s.id, text: restoredText });
+      }, 900);
+    }
     // Arrow menus: the selection may have moved in the terminal since the card was drawn;
     // re-read the screen and use the keys for the option as it stands now.
     if (option && keys.some((k) => k === "up" || k === "down")) {

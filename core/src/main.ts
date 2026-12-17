@@ -35,7 +35,7 @@ function out(msg: unknown) {
 const mgr = new AgentManager();
 // After the agents' transcripts have been read once, which touches the images they still use.
 setTimeout(() => pruneImages(), 60_000).unref();
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
 mgr.on("log", (s) => log(s));
@@ -47,6 +47,7 @@ const handlers: Record<string, Handler> = {
   "agents.create": (p) => mgr.create(p),
   "agents.send": (p) => mgr.send(p.id, p.text, Array.isArray(p.images) ? p.images.filter((x: unknown) => typeof x === "string") : []),
   "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option),
+  "agents.rewind": (p) => mgr.rewind(String(p.id), String(p.item)),
   "agents.interrupt": (p) => mgr.interrupt(p.id),
   "agents.stop": (p) => mgr.stop(p.id),
   "agents.resume": (p) => mgr.resume(p.id),

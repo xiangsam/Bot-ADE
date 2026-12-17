@@ -8,6 +8,7 @@ import {
   archiveAgent,
   chatOf,
   forkAgent,
+  rewindTo,
   goToItem,
   installedApps,
   markSeen,
@@ -226,6 +227,19 @@ function goToMenu(a: Agent) {
   };
 }
 
+/** Claude Code: go back to before one of your messages (newest first, as its own /rewind lists them). */
+function goBackMenu(a: Agent) {
+  const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user").slice(-25).reverse();
+  return {
+    label: "Go Back To",
+    disabled: users.length === 0 || (a.state !== "idle" && a.state !== "done"),
+    submenu: users.map((u) => ({
+      label: (u.text.split("\n")[0] || "(attachment)").slice(0, 60) + (u.text.length > 60 ? "…" : ""),
+      onSelect: () => void rewindTo(a.id, u.id),
+    })),
+  };
+}
+
 /** The actions on one agent, shared by the row's context menu and the toolbar's ⋯ menu. */
 export function agentMenu(a: Agent) {
   const live = a.state !== "ended";
@@ -236,6 +250,7 @@ export function agentMenu(a: Agent) {
     a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },
     ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
+    ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
     ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
     { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
     openInMenu(a.cwd),
