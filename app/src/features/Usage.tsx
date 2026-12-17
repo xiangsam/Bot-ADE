@@ -73,7 +73,7 @@ export function UsageSheet() {
         </Text>
         <Text class="text-[12px] text-muted-foreground">Tokens each open agent's session has used, from its transcript.</Text>
       </View>
-      <View class="flex-row gap-6 px-1">
+      <View class="flex-row gap-6">
         <Stat label="Input" value={tokens(sum().input)} />
         <Stat label="Cached" value={tokens(sum().cached)} />
         <Stat label="Output" value={tokens(sum().output)} />

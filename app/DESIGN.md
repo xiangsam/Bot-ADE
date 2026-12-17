@@ -326,6 +326,8 @@ herdr-core already reaches other machines (`hc machine add <ssh-host>`, `run --o
 - **Transcripts:** `JsonlTail` reads with `fs`. A remote tail would poll `hc file read --on m` from a byte offset (or `hc exec --on m tail -c +N`), and the session finders (`listSessions`, Claude's project slug, Codex's sessions folder, Pi's) would run there.
 - **Git and worktrees:** `git.ts` and `worktrees.ts` call `git` locally. Each call would go through `hc exec --on m git …`. Worktrees would live in that machine's `~/.ade/worktrees`.
 - **Attachments and images:** `putFile` would become `hc put` (which already copies beside the terminal), and inline images would be read back with `file read --on`.
-- **What stays local:** state.json, the bot and its routines, and the UI. An agent's row shows its machine.
+- **Also local today, and to change:** file links and Open In / Reveal in Finder (local paths); scripts (`freePort` checks the Mac's ports, a server's `localhost` URL points at the Mac, `readScripts` reads config files here); `recentFolders` and `clis.installed`, which look only at this Mac.
+- **What stays local:** state.json, the bot and its routines, the image cache, and the UI.
+- **Where it runs, always said:** every row and header of a remote agent names its machine in muted text ("repo · model · mini").
 
 To build it: add a machine with `hc machine add <host>` (one you're happy for test agents to run on), and it can be built and tried end to end.
