@@ -199,9 +199,9 @@ test("folded steps: a finished stretch of two or more becomes one summary line",
     t("solo", "Bash"),
     t("live1", "Read"),
   ];
-  expect(foldSummary(items.slice(1, 6))).toBe("Ran 2 commands, edited 1 file, 1 other step");
+  expect(foldSummary(items.slice(1, 6))).toBe("Ran 2 commands, edited 1 file, thought");
   const f = foldsOf(items, true, {});
-  expect(f.get(1)).toEqual({ head: true, headId: "th", open: false, summary: "Ran 2 commands, edited 1 file, 1 other step · 1m 12s", failed: 1 });
+  expect(f.get(1)).toEqual({ head: true, headId: "th", open: false, summary: "Ran 2 commands, edited 1 file, thought · 1m 12s", failed: 1 });
   expect(f.get(5)?.head).toBe(false);
   expect(f.has(0) || f.has(6)).toBe(false);
   // The last stretch is still growing while the agent works; once it rests, it folds too.
@@ -211,4 +211,42 @@ test("folded steps: a finished stretch of two or more becomes one summary line",
   expect(foldsOf(items, true, { "fold:th": true }).get(3)?.open).toBe(true);
   expect(foldsOf(items, true, {}, new Set([4])).get(1)?.open).toBe(true);
   expect(foldSummary([{ id: "x", kind: "thinking", text: "" }, { id: "y", kind: "thinking", text: "" }] as any)).toBe("Thought 2 times");
+});
+
+test("the bot's chat: ADE notes, dispatched workers, and steps that stay in sight", async () => {
+  const { dispatchOf, isAdeNote, foldsOf } = await import("./src/features/ChatView");
+  expect(isAdeNote("[ADE] Worker “x” finished its turn.")).toBe(true);
+  expect(isAdeNote("please [ADE] this")).toBe(false);
+  const d = {
+    id: "d",
+    kind: "tool",
+    name: "Bash",
+    title: "Start a worker",
+    status: "done",
+    detail: '/Users/me/.ade/bin/ade dispatch --repo ~/app --worktree "Fix login"',
+    result: '{\n  "id": "0fe8e488-fb61-4e8f-a17c-44498e3cdc1e",\n  "title": "Fix login"\n}',
+  };
+  expect(dispatchOf(d as any)).toBe("0fe8e488-fb61-4e8f-a17c-44498e3cdc1e");
+  expect(dispatchOf({ ...d, detail: "echo ade dispatcher" } as any)).toBe(undefined);
+  expect(dispatchOf({ ...d, result: "ADE isn't running" } as any)).toBe(undefined);
+  // A dispatch between steps splits them: its card is never folded away.
+  const t = (id: string) => ({ id, kind: "tool", name: "Bash", title: id, status: "done" });
+  const items: any[] = [t("a"), t("b"), d, t("c"), { id: "z", kind: "assistant", text: "ok" }];
+  const f = foldsOf(items, false, {});
+  expect(f.has(2)).toBe(false);
+  expect(f.get(0)?.summary).toBe("Ran 2 commands");
+  expect(f.has(3)).toBe(false);
+});
+
+test("Alma's labels: thought time, start-over dividers, running time", async () => {
+  const { thoughtLabel, commandDivider } = await import("./src/features/ChatView");
+  const { elapsed } = await import("./src/features/Composer");
+  expect(thoughtLabel("2026-01-01T00:00:00Z", "2026-01-01T00:00:11Z")).toBe("Thought for 11s");
+  expect(thoughtLabel("2026-01-01T00:00:00Z", "2026-01-01T00:02:05Z")).toBe("Thought for 2m 5s");
+  expect(thoughtLabel("2026-01-01T00:00:00Z", undefined)).toBe("Thought");
+  expect(commandDivider("/clear")).toBe("New");
+  expect(commandDivider(" /compact keep the plan")).toBe("Context compacted");
+  expect(commandDivider("/model opus")).toBe(undefined);
+  expect(elapsed(12_400)).toBe("12s");
+  expect(elapsed(317_000)).toBe("5:17");
 });

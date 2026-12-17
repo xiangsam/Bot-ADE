@@ -5,6 +5,7 @@ import { tint } from "./theme";
 
 export type IconName =
   | "plus"
+  | "paperclip"
   | "compose"
   | "sidebar"
   | "search"
@@ -250,6 +251,19 @@ const glyphs: Record<IconName, Draw> = {
     c.arc(13, 7, 3.2, Math.PI * 0.75, Math.PI * 2.25);
     c.stroke();
     line(c, [10.8, 9.2, 4.4, 15.6]);
+  },
+  paperclip: (c) => {
+    // A clip leaning right: an outer loop, and the inner leg that holds the page.
+    c.beginPath();
+    c.moveTo(13.5, 7);
+    c.lineTo(13.5, 13.5);
+    c.arc(10.5, 13.5, 3, 0, Math.PI);
+    c.lineTo(7.5, 5.5);
+    c.arc(9.75, 5.5, 2.25, Math.PI, 0);
+    c.lineTo(12, 13);
+    c.arc(10.5, 13, 1.5, 0, Math.PI);
+    c.lineTo(9, 7.5);
+    c.stroke();
   },
   sparkle: (c) => {
     // A four-pointed star with concave sides, and a small one beside it.

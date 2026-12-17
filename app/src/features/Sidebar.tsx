@@ -6,7 +6,9 @@ import type { Agent, Worktree } from "../lib/core";
 import { listTime, shortPath } from "../lib/format";
 import { agentMenu, worktreeMenu } from "./actions";
 import {
+  botAgent,
   coreStatus,
+  startBot,
   focusComposer,
   isListActive,
   select,
@@ -58,8 +60,12 @@ function Trailing(props: { agent: Agent }) {
       <If when={a().worktree && !a().role}>
         <Icon name="branch" size={11} tint={tint("faint")} />
       </If>
-      <If when={a().state === "working" || a().state === "starting"}>
+      <If when={(a().state === "working" || a().state === "starting") && a().role !== "service"}>
         <Spinner size={11} role="faint" />
+      </If>
+      {/* A server that runs is fine, not busy: a steady dot, never a ring. */}
+      <If when={a().role === "service" && a().state !== "ended" && a().state !== "error"}>
+        <View class="h-[6px] w-[6px] rounded-full bg-success" />
       </If>
       <If when={a().state === "blocked"}>
         <View class="h-[7px] w-[7px] rounded-full bg-warning" />
@@ -70,7 +76,7 @@ function Trailing(props: { agent: Agent }) {
       <If when={a().unread && a().state !== "working" && a().state !== "blocked" && a().state !== "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
-      <If when={quiet()}>
+      <If when={quiet() && a().role !== "service"}>
         <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
           {listTime(a().activityMs)}
         </Text>
@@ -193,9 +199,9 @@ function Chip(props: { k: string | null; name: string; attention?: number }) {
       accessibilityState={{ checked: on() }}
       tooltip={props.k ? shortPath(props.k) : undefined}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
-      class={`h-[26px] flex-row items-center gap-1 rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`h-[24px] max-w-[96px] flex-row items-center gap-1 rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
-      <Text class={`text-[13px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+      <Text class={`text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.name}
       </Text>
       <If when={(props.attention ?? 0) > 0}>
@@ -205,20 +211,73 @@ function Chip(props: { k: string | null; name: string; attention?: number }) {
   );
 }
 
-/** Workspace chips: All, then each repo, as text that sits on a white pill when chosen. */
+/** Workspace chips on one line: All and the two latest repos, the rest in a "More" menu. */
 function Workspaces() {
+  const shown = () => {
+    const all = workspaces();
+    // Two fit beside All and More in the sidebar's width; the rest are in More.
+    const top = all.slice(0, 2);
+    const sel = selectedWorkspace();
+    // The chosen repo stays visible even when it is no longer among the latest.
+    const chosen = sel && !top.some((w) => w.key === sel) ? all.find((w) => w.key === sel) : undefined;
+    return chosen ? [top[0], chosen] : top;
+  };
+  const more = () => workspaces().filter((w) => !shown().some((s) => s.key === w.key));
   return (
     <If when={workspaces().length > 1}>
       <View class="pb-1">
         <SectionTitle title="Workspaces" />
-        <View class="flex-row flex-wrap gap-0.5 px-2" role="radiogroup" accessibilityLabel="Workspaces">
+        <View class="flex-row items-center gap-0.5 overflow-hidden px-2" role="radiogroup" accessibilityLabel="Workspaces">
           <Chip k={null} name="All" />
-          <Each of={workspaces().slice(0, 12)} key={(w) => w.key}>
+          <Each of={shown()} key={(w) => w.key}>
             {(w) => <Chip k={w().key} name={w().name} attention={w().attention} />}
           </Each>
+          <If when={more().length > 0}>
+            <View
+              role="button"
+              focusable
+              accessibilityLabel={`${more().length} more workspaces`}
+              onPress={(e) =>
+                Menu.popup(
+                  more().map((w) => ({ label: w.attention ? `${w.name} ●` : w.name, onSelect: () => setWorkspace(w.key) })),
+                  e?.pagePosition,
+                )
+              }
+              class="h-[24px] flex-row items-center gap-0.5 rounded-[7px] px-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Text class="text-[12px] text-muted-foreground">More</Text>
+              <Icon name="chevron-down" size={9} tint={tint("faint")} />
+            </View>
+          </If>
         </View>
       </View>
     </If>
+  );
+}
+
+/** The personal bot, pinned above everything: its row, or a way to start it. */
+function BotRow() {
+  return (
+    <View class="pb-1 pt-1">
+      <If
+        when={botAgent()}
+        else={
+          <View
+            role="button"
+            focusable
+            accessibilityLabel="Start the bot, an agent that runs the others"
+            tooltip="An agent that hands work to the others and tells you when they finish"
+            onPress={startBot}
+            class="mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Icon name="sparkle" size={13} tint={tint("faint")} />
+            <Text class="flex-1 text-[13px] text-muted-foreground">Start Bot</Text>
+          </View>
+        }
+      >
+        <AgentRow agent={() => botAgent()!} />
+      </If>
+    </View>
   );
 }
 
@@ -227,9 +286,12 @@ function Footer() {
   const ok = () => s().running && s().connected;
   return (
     <View class="h-[36px] flex-row items-center gap-2 pl-4 pr-2">
-      <View class={`h-[6px] w-[6px] rounded-full ${ok() ? "bg-success" : "bg-warning"}`} />
-      <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }}>
-        {ok() ? `herdr-core ${s().hc ?? ""}`.trim() : s().running ? "Connecting to herdr-core…" : s().error || "Starting ADE core…"}
+      {/* Only trouble is worth a word here; a healthy connection says nothing. */}
+      <If when={!ok()}>
+        <View class="h-[6px] w-[6px] rounded-full bg-warning" />
+      </If>
+      <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined}>
+        {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting ADE core…"}
       </Text>
       <IconButton icon="archive" label="Archived Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true)} />
     </View>
@@ -260,6 +322,7 @@ export function Sidebar() {
         <IconButton icon="compose" label="New Agent" shortcut="⌘N" tone="muted" onPress={() => setNewAgentOpen(true)} />
       </View>
       <Scroll class="flex-1" contentClass="pb-3" role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>
+        <BotRow />
         <Workspaces />
         <If
           when={!empty()}

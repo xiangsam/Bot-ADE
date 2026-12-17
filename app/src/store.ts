@@ -207,7 +207,22 @@ export async function refreshProjects() {
 /** The repo an agent belongs to: its worktree's repo, else its folder. */
 export const repoKey = (a: Agent) => a.worktree?.repo ?? a.cwd;
 const workspaceSel = signal<string | null>(null);
-export const selectedWorkspace = () => workspaceSel();
+/** The chosen workspace while some agent is in it; else All, so a filter never hides everything. */
+export const selectedWorkspace = computed(() => {
+  const ws = workspaceSel();
+  return ws && agents().some((a) => a.role !== "bot" && repoKey(a) === ws) ? ws : null;
+});
+// The day the sections measure from: checked every minute, so "Today" rolls over at midnight.
+const dayStart = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+const today = signal(dayStart());
+setInterval(() => {
+  const t = dayStart();
+  if (t !== today()) today.set(t);
+}, 60_000);
 export function setWorkspace(key: string | null) {
   workspaceSel.set(key);
   core.call("prefs.set", { workspace: key }).catch(() => {});
@@ -216,6 +231,7 @@ export function setWorkspace(key: string | null) {
 export const workspaces = computed(() => {
   const m = new Map<string, { key: string; name: string; activityMs: number; attention: number }>();
   for (const a of agents()) {
+    if (a.role === "bot") continue;
     const key = repoKey(a);
     const w = m.get(key) ?? { key, name: a.worktree?.repoName ?? a.project, activityMs: 0, attention: 0 };
     w.activityMs = Math.max(w.activityMs, a.activityMs);
@@ -239,19 +255,18 @@ export const TIME_ORDER: TimeKey[] = ["needs", "working", "today", "yesterday", 
 /** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
 export const timeSections = computed(() => {
   const q = filter().trim().toLowerCase();
-  const ws = workspaceSel();
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  const today = start.getTime();
+  const ws = selectedWorkspace();
+  const t0 = today();
   const day = 86_400_000;
   const out: Record<TimeKey, Agent[]> = { needs: [], working: [], today: [], yesterday: [], week: [], older: [] };
   for (const a of agents()) {
-    if (!matches(a, q) || (ws && repoKey(a) !== ws)) continue;
+    if (a.role === "bot" || !matches(a, q) || (ws && repoKey(a) !== ws)) continue;
     const s = sectionOf(a);
-    if (s === "needs" || s === "working") out[s].push(a);
-    else if (a.activityMs >= today) out.today.push(a);
-    else if (a.activityMs >= today - day) out.yesterday.push(a);
-    else if (a.activityMs >= today - 7 * day) out.week.push(a);
+    // A worktree's setup and servers are terminals, not agents at work: they sort by time.
+    if ((s === "needs" || s === "working") && !a.role) out[s].push(a);
+    else if (a.activityMs >= t0) out.today.push(a);
+    else if (a.activityMs >= t0 - day) out.yesterday.push(a);
+    else if (a.activityMs >= t0 - 7 * day) out.week.push(a);
     else out.older.push(a);
   }
   return out;
@@ -259,14 +274,27 @@ export const timeSections = computed(() => {
 
 /** The worktrees of the chosen workspace (all of them under All), to see and tidy those no agent uses. */
 export const workspaceWorktrees = computed(() => {
-  const ws = workspaceSel();
+  const ws = selectedWorkspace();
   return worktreeList().filter((w) => !ws || w.repo === ws);
 });
 
 /** The agents in the order the sidebar shows them. */
 export function sidebarOrder(): Agent[] {
   const s = timeSections();
-  return TIME_ORDER.flatMap((k) => s[k]);
+  const bot = botAgent();
+  return [...(bot ? [bot] : []), ...TIME_ORDER.flatMap((k) => s[k])];
+}
+
+// ---- the personal bot -----------------------------------------------------
+/** The bot: one Claude Code agent in ~/.ade/bot that dispatches and watches the others. */
+export const botAgent = computed(() => agents().find((a) => a.role === "bot"));
+
+/** Start the bot (or resume it) and open it. */
+export async function startBot() {
+  const a = await run("Couldn't start the bot", () => core.call<Agent>("bot.ensure"));
+  if (!a) return;
+  agentsById.update((m) => ({ ...m, [a.id]: a }));
+  select(a.id);
 }
 
 /** Moves the selection to the next or previous agent in sidebar order. */
@@ -274,7 +302,8 @@ export function selectAdjacent(delta: 1 | -1) {
   const order = sidebarOrder();
   if (!order.length) return;
   const i = order.findIndex((a) => a.id === selectedId());
-  const next = order[(i + delta + order.length) % order.length] ?? order[0];
+  // From a selection the list doesn't show, ↓ starts at the top and ↑ at the bottom.
+  const next = i < 0 ? order[delta > 0 ? 0 : order.length - 1] : order[(i + delta + order.length) % order.length];
   select(next.id);
 }
 
@@ -458,6 +487,11 @@ export const installedApps = signal<{ editors: string[]; terminals: string[] }>(
 export const openIn = (path: string, app: string) => run(`Couldn't open ${app}`, () => core.call("fs.openIn", { path, app }));
 /** Open a file in its default app (an image in Preview). */
 export const openFile = (path: string) => run("Couldn't open the file", () => core.call("fs.openIn", { path }));
+/** Files to attach, from the Open panel. */
+export async function chooseFiles(): Promise<string[]> {
+  const r = await run("Couldn't open the file picker", () => core.call<{ paths: string[] }>("fs.chooseFiles", {}));
+  return r?.paths ?? [];
+}
 export const chooseFolder = () => run("Couldn't open the folder picker", () => core.call<{ path: string | null }>("fs.chooseFolder", {}));
 
 export async function archiveAgent(id: string) {

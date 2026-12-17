@@ -4,9 +4,9 @@ import { Clipboard, computed, createMotion, effect, Image, keymap, List, Scroll,
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Input, TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
-import { firstLine, messageTime } from "../lib/format";
+import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, chatOf, closeFind, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
+import { agentById, chatOf, closeFind, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -93,19 +93,37 @@ function InlineCode(props: { text: string; find?: RowFind }) {
   );
 }
 
+/** A note ADE typed into the bot's terminal ("[ADE] Worker … finished"): ADE speaking, not the user. */
+export const isAdeNote = (text: string | undefined) => !!text && /^\s*\[ADE\]/.test(text);
+
+function NoteRow(props: { text: string }) {
+  const body = () => props.text.replace(/^\s*\[ADE\]\s*/, "");
+  return (
+    <View class={`${COLUMN} flex-row items-start gap-2 py-1.5`} accessibilityLabel={`From ADE: ${body()}`}>
+      <View class="mt-[3px]">
+        <Icon name="bolt" size={12} tint={tint("faint")} />
+      </View>
+      <Text class="select-text min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 3 }} tooltip={body()}>
+        {body()}
+      </Text>
+    </View>
+  );
+}
+
 export function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
   const shots = () => props.item().imagePaths ?? [];
   // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
+    <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
     <View class={`${COLUMN} items-end gap-1 py-2`}>
       <If when={shots().length}>
         <Thumbnails paths={shots()} />
       </If>
       <If when={props.item().text || unseen()}>
-        <View class="max-w-[70%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
+        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
           <If when={props.item().text}>
-            <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
+            <Text class="select-text text-[15px] leading-[22px] text-bubble-foreground">
               <InlineCode text={props.item().text} find={props.find} />
             </Text>
           </If>
@@ -113,6 +131,7 @@ export function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>
         </View>
       </If>
     </View>
+    </If>
   );
 }
 
@@ -234,11 +253,11 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
             searchMatch: "bg-[#ffd60a]/35",
             currentSearchMatch: "bg-[#ffd60a] text-black",
             root: "gap-2.5",
-            paragraph: "text-[14px] leading-[21px] text-foreground",
+            paragraph: "text-[15px] leading-[23px] text-foreground",
             heading1: "text-[17px] font-semibold text-foreground mt-1",
             heading2: "text-[16px] font-semibold text-foreground mt-1",
             heading3: "text-[14px] font-semibold text-foreground",
-            listItem: "text-[14px] leading-[21px] text-foreground",
+            listItem: "text-[15px] leading-[23px] text-foreground",
             listMarker: "text-muted-foreground",
             code: "font-mono text-[12px] bg-code rounded-[4px] px-1 text-foreground",
             codeBlock: "rounded-[10px] bg-code border border-line",
@@ -252,7 +271,16 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
   );
 }
 
-function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }> }) {
+/** "Thought for 11s" when the next row dates the thought's end, else "Thought". */
+export function thoughtLabel(start: string | undefined, end: string | undefined): string {
+  const s = start ? Date.parse(start) : NaN;
+  const e = end ? Date.parse(end) : NaN;
+  const sec = Math.round((e - s) / 1000);
+  if (!Number.isFinite(sec) || sec < 1) return "Thought";
+  return sec < 60 ? `Thought for ${sec}s` : `Thought for ${Math.floor(sec / 60)}m ${sec % 60}s`;
+}
+
+function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }>; endTs?: string }) {
   const open = () => !!expanded()[props.item().id];
   return (
     <View class={`${COLUMN} py-[2px]`}>
@@ -266,7 +294,7 @@ function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }
       >
         <Icon name="sparkle" size={13} tint={tint("faint")} />
         <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {open() ? "Thinking" : firstLine(props.item().text.replace(/\*\*/g, ""), 90)}
+          {thoughtLabel(props.item().ts, props.endTs)}
         </Text>
         <Chevron open={open()} />
       </View>
@@ -432,6 +460,9 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
           <Chevron open={open()} />
         </If>
       </View>
+      <If when={dispatchOf(props.item())}>
+        <DispatchCard id={dispatchOf(props.item())!} />
+      </If>
       <If when={props.item().progress}>
         <Text class="mb-1 mt-0.5 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
           {subagentLine(props.item().progress!, props.item().status === "running")}
@@ -479,7 +510,29 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
   );
 }
 
+/** A slash command that starts over, as the divider Alma draws for it ("New", "Context compacted"). */
+export function commandDivider(text: string): string | undefined {
+  const cmd = text.trim().split(/\s/)[0];
+  if (cmd === "/clear" || cmd === "/new" || cmd === "/reset") return "New";
+  if (cmd === "/compact") return "Context compacted";
+  return undefined;
+}
+
+function Divider(props: { text: string; color?: string }) {
+  return (
+    <View class={`${COLUMN} flex-row items-center gap-3 py-2`}>
+      <View class="h-px flex-1 bg-line" />
+      <Text class={`text-[11px] font-medium ${props.color ?? "text-muted-foreground"}`} style={{ numberOfLines: 2 }}>
+        {props.text}
+      </Text>
+      <View class="h-px flex-1 bg-line" />
+    </View>
+  );
+}
+
 function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>; find?: RowFind }) {
+  const divider = commandDivider(props.item().text);
+  if (divider) return <Divider text={divider} />;
   return (
     <View class={`${COLUMN} items-end gap-1 py-1.5`}>
       <View class={`rounded-full border px-2.5 py-[3px] transition-colors duration-150 ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-border bg-find" : "border-border bg-well"}`}>
@@ -496,13 +549,53 @@ function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>;
 
 function SystemRow(props: { item: () => Extract<ChatItem, { kind: "system" }> }) {
   const color = () => (props.item().tone === "error" ? "text-destructive" : props.item().tone === "warn" ? "text-warning" : "text-muted-foreground");
+  return <Divider text={props.item().text} color={color()} />;
+}
+
+/** The worker an `ade dispatch` step started: its id, from the JSON the command printed. */
+export function dispatchOf(it: ChatItem): string | undefined {
+  if (it.kind !== "tool" || !/bash|shell|exec|command/i.test(it.name)) return undefined;
+  if (!/(^|[\s/])ade\s+dispatch\b/.test(it.detail ?? "")) return undefined;
+  return /"id":\s*"([0-9a-f-]{8,})"/.exec(it.result ?? "")?.[1];
+}
+
+/** A worker the bot dispatched, live: what it is, where it works, how it is doing; press to open it. */
+function DispatchCard(props: { id: string }) {
+  const a = () => agentById(props.id);
+  const state = () => {
+    const x = a();
+    if (!x) return "Archived";
+    if (x.state === "blocked") return "Needs you";
+    if (x.state === "error") return "Failed";
+    if (x.state === "working" || x.state === "starting") return x.statusMsg || "Working";
+    return x.state === "ended" ? "Ended" : "Done";
+  };
   return (
-    <View class={`${COLUMN} flex-row items-center gap-3 py-2`}>
-      <View class="h-px flex-1 bg-line" />
-      <Text class={`text-[11px] font-medium ${color()}`} style={{ numberOfLines: 2 }}>
-        {props.item().text}
+    <View
+      role="button"
+      focusable={!!a()}
+      accessibilityLabel={`Worker ${a()?.title ?? ""}, ${state()}. Open`}
+      onPress={() => a() && select(props.id)}
+      class={`mb-1 mt-1 flex-row items-center gap-2.5 rounded-[10px] border border-line px-3 py-2 transition-colors duration-150 ${a() ? "hover:bg-hover active:bg-pressed" : "opacity-60"} focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <ProviderGlyph provider={a()?.provider ?? "shell"} size={14} active={!!a()} />
+      <View class="min-w-0 flex-1">
+        <Text class="text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+          {a()?.title ?? "Worker"}
+        </Text>
+        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {a() ? (a()!.worktree ? `${a()!.worktree!.repoName} · ${a()!.worktree!.branch}` : `${a()!.providerLabel} · ${a()!.project}`) : props.id.slice(0, 8)}
+        </Text>
+      </View>
+      <If when={a()?.state === "working" || a()?.state === "starting"}>
+        <Spinner size={11} role="faint" />
+      </If>
+      <Text
+        class={`text-[12px] ${a()?.state === "blocked" ? "text-warning" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`}
+        style={{ numberOfLines: 1 }}
+      >
+        {state()}
       </Text>
-      <View class="h-px flex-1 bg-line" />
     </View>
   );
 }
@@ -546,9 +639,8 @@ export function foldSummary(steps: readonly ChatItem[]): string {
   if (edits) parts.push(`${parts.length ? "edited" : "Edited"} ${n(files.size || edits, "file")}`);
   if (reads) parts.push(`${parts.length ? "read" : "Read"} ${n(reads, "file")}`);
   if (searches) parts.push(`${parts.length ? "searched" : "Searched"} ${searches === 1 ? "once" : `${searches} times`}`);
-  const rest = other + (parts.length ? thoughts : 0);
-  if (!parts.length && thoughts && !other) parts.push(thoughts === 1 ? "Thought" : `Thought ${thoughts} times`);
-  else if (rest) parts.push(parts.length ? n(rest, "other step") : n(rest, "step"));
+  if (other) parts.push(parts.length ? n(other, "other step") : n(other, "step"));
+  if (thoughts) parts.push(parts.length ? (thoughts === 1 ? "thought" : `thought ${thoughts} times`) : thoughts === 1 ? "Thought" : `Thought ${thoughts} times`);
   return parts.join(", ");
 }
 
@@ -567,7 +659,8 @@ export type Fold = { head: boolean; headId: string; open: boolean; summary: stri
  * stretch stays open while it grows. `forced`: rows a find match is in (their stretch opens). */
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
-  const isStep = (it: ChatItem) => it.kind === "tool" || it.kind === "thinking";
+  // A dispatched worker's card stays in sight: it ends a stretch instead of folding into it.
+  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it)) || it.kind === "thinking";
   for (let i = 0; i < items.length; ) {
     if (!isStep(items[i])) {
       i++;
@@ -639,7 +732,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold }) {
+function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   // A folded stretch: its first row shows the summary, the others nothing until it opens.
@@ -662,7 +755,7 @@ function Row(props: { agent: string; item: () => ChatItem; provider: string; fin
       ) : kind() === "assistant" ? (
         <AssistantRow item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} />
       ) : kind() === "thinking" ? (
-        <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} />
+        <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
       ) : kind() === "tool" ? (
         <ToolRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
       ) : kind() === "command" ? (
@@ -673,15 +766,6 @@ function Row(props: { agent: string; item: () => ChatItem; provider: string; fin
       </View>
     </Enter>
     </If>
-  );
-}
-
-function Working(props: { label: string }) {
-  return (
-    <View class={`${COLUMN} flex-row items-center gap-2 py-3`}>
-      <Spinner size={13} role="success" />
-      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
-    </View>
   );
 }
 
@@ -791,13 +875,10 @@ export function ChatView(props: { agentId: string }) {
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
               {(m) => <QueuedRow text={m().text} images={m().images} to={agent()?.providerLabel ?? "the agent"} />}
             </Each>
-            <If when={agent()?.state === "working" || agent()?.state === "starting"}>
-              <Working label={agent()?.state === "starting" ? "Starting…" : (agent()?.statusMsg || "Working…")} />
-            </If>
           </View>
         }
       >
-        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} />}
       </List>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away()} rise={6}>

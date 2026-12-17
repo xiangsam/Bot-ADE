@@ -1,0 +1,107 @@
+// `ade`: ADE from a shell, for the personal bot (and the user). It talks to the running ADE core
+// over $ADE_HOME/core.sock and prints JSON.
+//   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects
+import { connect } from "node:net";
+import { createInterface } from "node:readline";
+import { socketPath } from "./bot.ts";
+
+const USAGE = `usage:
+  ade overview
+  ade dispatch --repo <path> [--worktree] [--branch <name>] [--provider claude|codex|pi] [--model <m>] [--title <t>] "<task>"
+  ade inspect <id> [--items 20]
+  ade message <id> "<text>"
+  ade answer <id> <option number>
+  ade archive <id>
+  ade worktrees
+  ade projects`;
+
+/** Flags (--name value, or --name alone for true) and the words left over. */
+export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
+  const flags: Record<string, string | true> = {};
+  const rest: string[] = [];
+  const bool = new Set(["worktree"]);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--") && a.length > 2) {
+      const [k, v] = a.slice(2).split("=", 2);
+      if (v !== undefined) flags[k] = v;
+      else if (bool.has(k) || i + 1 >= argv.length || argv[i + 1].startsWith("--")) flags[k] = true;
+      else flags[k] = argv[++i];
+    } else rest.push(a);
+  }
+  return { flags, rest };
+}
+
+/** The core method and its parameters for a command line. */
+export function toRequest(argv: string[], env: Record<string, string | undefined> = process.env): { m: string; p: Record<string, unknown> } {
+  const [cmd, ...args] = argv;
+  const { flags, rest } = parseArgs(args);
+  const need = (v: unknown, what: string) => {
+    if (v === undefined || v === "" || v === true) throw new Error(`${cmd}: ${what} is missing.\n${USAGE}`);
+    return v;
+  };
+  switch (cmd) {
+    case "overview":
+      return { m: "bot.overview", p: {} };
+    case "dispatch":
+      return {
+        m: "cli.dispatch",
+        p: {
+          repo: need(flags.repo, "--repo"),
+          task: need(rest.join(" ").trim(), "the task"),
+          worktree: !!flags.worktree,
+          branch: typeof flags.branch === "string" ? flags.branch : undefined,
+          provider: typeof flags.provider === "string" ? flags.provider : "claude",
+          model: typeof flags.model === "string" ? flags.model : undefined,
+          title: typeof flags.title === "string" ? flags.title : undefined,
+          // herdr-core tells a program which terminal it runs in: the bot, when the bot calls.
+          caller: env.HC_TERMINAL_ID,
+        },
+      };
+    case "inspect":
+      return { m: "agents.inspect", p: { id: need(rest[0], "the id"), items: Number(flags.items) || 20 } };
+    case "message":
+      return { m: "cli.message", p: { id: need(rest[0], "the id"), text: need(rest.slice(1).join(" ").trim(), "the text") } };
+    case "answer":
+      return { m: "agents.answer", p: { id: need(rest[0], "the id"), option: Number(need(rest[1], "the option number")) } };
+    case "archive":
+      return { m: "cli.archive", p: { id: need(rest[0], "the id") } };
+    case "worktrees":
+      return { m: "worktrees.list", p: {} };
+    case "projects":
+      return { m: "projects.list", p: {} };
+    default:
+      throw new Error(USAGE);
+  }
+}
+
+function call(m: string, p: Record<string, unknown>): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const sock = connect(socketPath());
+    sock.once("error", () => reject(new Error("ADE isn't running (no core socket). Open ADE first.")));
+    sock.setTimeout(120_000, () => {
+      sock.destroy();
+      reject(new Error("ADE didn't answer in time."));
+    });
+    sock.once("connect", () => sock.write(JSON.stringify({ id: 1, m, p }) + "\n"));
+    const lines = createInterface({ input: sock });
+    lines.on("error", () => {}); // the socket's own error handler says what went wrong
+    lines.once("line", (line) => {
+      sock.end();
+      const msg = JSON.parse(line);
+      if (msg.e) reject(new Error(msg.e.message));
+      else resolve(msg.r);
+    });
+  });
+}
+
+if (import.meta.main) {
+  try {
+    const { m, p } = toRequest(process.argv.slice(2));
+    const r = await call(m, p);
+    process.stdout.write(JSON.stringify(r, null, 2) + "\n");
+  } catch (e: any) {
+    process.stderr.write(`${e.message}\n`);
+    process.exit(1);
+  }
+}

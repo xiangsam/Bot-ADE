@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const home = mkdtempSync(join(tmpdir(), "ade-bot-home-"));
+process.env.ADE_HOME = home;
+process.env.ADE_BOT_DIR = join(home, "bot-here");
+const { botAllow, prepareBotFolder, snippet, wakeNote, cliPath } = await import("../src/bot.ts");
+const { parseArgs, toRequest } = await import("../src/cli.ts");
+
+test("snippet keeps short text and marks what a long one drops", () => {
+  assert.equal(snippet("  hi  "), "hi");
+  const long = "a".repeat(500) + "MIDDLE" + "z".repeat(500);
+  const s = snippet(long, 200);
+  assert.ok(s.length < 260);
+  assert.ok(s.startsWith("aaa") && s.endsWith("zzz"));
+  assert.match(s, /chars\]/);
+  assert.ok(!s.includes("MIDDLE"));
+});
+
+test("wakeNote says what happened, where, and how to look", () => {
+  const n = wakeNote({ event: "blocked", id: "0123456789abcdef", title: "Fix login", where: "app · ade/login", question: "Run the migration?" });
+  assert.equal(n, "[ADE] Worker “Fix login” (01234567, app · ade/login) is waiting for an answer: Run the migration?. (ade inspect 01234567)");
+  const f = wakeNote({ event: "finished", id: "0123456789abcdef", title: "T", where: "w", reply: "Done.\n\nAll tests pass." });
+  assert.match(f, /^\[ADE\] Worker .* finished its turn\. Its last reply: Done\. All tests pass\. \(ade inspect 01234567\)$/);
+});
+
+test("prepareBotFolder writes instructions and keeps the bot's notes; ade is allowed on the command line", async () => {
+  const dir = prepareBotFolder();
+  assert.equal(dir, join(home, "bot-here"));
+  const md = readFileSync(join(dir, "CLAUDE.md"), "utf8");
+  assert.ok(md.includes(`${cliPath()} dispatch`));
+  writeFileSync(join(dir, "PROJECTS.md"), "mine");
+  prepareBotFolder();
+  assert.equal(readFileSync(join(dir, "PROJECTS.md"), "utf8"), "mine");
+  // No settings file that pre-approves tools: Claude Code would ask to trust the folder again.
+  assert.equal(existsSync(join(dir, ".claude", "settings.json")), false);
+  const { launchArgs } = await import("../src/providers.ts");
+  assert.deepEqual(launchArgs("claude", { allow: botAllow() }), ["--allowedTools", `Bash(${cliPath()}:*)`, `Bash(${cliPath()} *)`]);
+  assert.deepEqual(launchArgs("codex", { allow: botAllow() }), []);
+  const bin = readFileSync(cliPath(), "utf8");
+  assert.ok(bin.includes("cli.ts") && bin.includes(home));
+  assert.ok(statSync(cliPath()).mode & 0o100);
+});
+
+test("ade's arguments become core requests", () => {
+  assert.deepEqual(parseArgs(["--worktree", "fix", "--branch=x", "--repo", "~/r", "it"]), {
+    flags: { worktree: true, branch: "x", repo: "~/r" },
+    rest: ["fix", "it"],
+  });
+  const d = toRequest(["dispatch", "--repo", "/r", "--worktree", "--provider", "codex", "Fix", "the", "bug"], { HC_TERMINAL_ID: "t7" });
+  assert.equal(d.m, "cli.dispatch");
+  assert.deepEqual(
+    { repo: d.p.repo, task: d.p.task, worktree: d.p.worktree, provider: d.p.provider, caller: d.p.caller },
+    { repo: "/r", task: "Fix the bug", worktree: true, provider: "codex", caller: "t7" },
+  );
+  assert.deepEqual(toRequest(["answer", "abcd1234", "2"]), { m: "agents.answer", p: { id: "abcd1234", option: 2 } });
+  assert.deepEqual(toRequest(["message", "abcd", "go", "on"]), { m: "cli.message", p: { id: "abcd", text: "go on" } });
+  assert.deepEqual(toRequest(["inspect", "abcd", "--items", "5"]), { m: "agents.inspect", p: { id: "abcd", items: 5 } });
+  assert.throws(() => toRequest(["dispatch", "do it"]), /--repo is missing/);
+  assert.throws(() => toRequest(["message", "abcd"]), /the text is missing/);
+  assert.throws(() => toRequest(["nope"]), /usage/);
+});

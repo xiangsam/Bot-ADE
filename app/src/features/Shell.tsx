@@ -1,12 +1,19 @@
 // Empty state, command palette and toasts.
-import { createMotion, effect, Text, View } from "nsh";
-import { Command, Dialog, type CommandEntry } from "nsh/base";
+import { createMotion, effect, signal, Text, View } from "nsh";
+import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
+import { Menu } from "nsh/desktop";
+import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
+import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
 import {
   agentById,
   agents,
+  chooseFolder,
+  createAgent,
   dismissToast,
   interrupt,
   isPaletteOpen,
+  projects,
+  refreshProjects,
   select,
   selected,
   setArchiveOpen,
@@ -25,34 +32,120 @@ import { confirmArchive } from "./actions";
 export function EmptyState() {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
   if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [8, 0] }, duration: dur.slower, easing: settle });
+  refreshProjects();
+  const text = signal("");
+  const busy = signal(false);
+  const chosen = signal<string | null>(null);
+  const folder = () => chosen() ?? projects()[0]?.path ?? "";
+  const provider = () => lastProvider();
+  const label = () => PROVIDER_LABEL[provider()];
+  const start = async () => {
+    if (busy()) return;
+    const prompt = text().trim();
+    // Without a folder (a first run), New Agent asks for one and keeps what was typed.
+    if (!folder()) return openNewAgentWith({ prompt });
+    busy.set(true);
+    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: provider() === "shell" ? undefined : prompt || undefined });
+    busy.set(false);
+    if (a) text.set("");
+  };
+  const pickHarness = (e?: { pagePosition?: { x: number; y: number } }) =>
+    Menu.popup(
+      PROVIDERS.map((p) => ({ label: p.label, checked: p.id === provider(), onSelect: () => lastProvider.set(p.id) })),
+      e?.pagePosition,
+    );
+  const pickProject = (e?: { pagePosition?: { x: number; y: number } }) =>
+    Menu.popup(
+      [
+        ...projects()
+          .slice(0, 10)
+          .map((p) => ({ label: p.name, checked: p.path === folder(), onSelect: () => chosen.set(p.path) })),
+        { type: "separator" as const },
+        {
+          label: "Choose Folder…",
+          onSelect: async () => {
+            const r = await chooseFolder();
+            if (r?.path) chosen.set(r.path);
+          },
+        },
+      ],
+      e?.pagePosition,
+    );
   return (
     <View class="flex-1 bg-background">
       <View class="h-[52px]" desktop={{ windowDrag: true }} />
-      <View class="flex-1 items-center justify-center gap-5 pb-16" style={m.style}>
-        <View class="flex-row gap-2">
-          <ProviderGlyph provider="claude" size={26} active />
-          <ProviderGlyph provider="codex" size={26} active />
-          <ProviderGlyph provider="pi" size={26} active />
-        </View>
-        <View class="items-center gap-1.5">
-          <Text class="text-[20px] font-semibold text-foreground">Your agents, one window</Text>
-          <Text class="max-w-[380px] text-center text-[13px] leading-[19px] text-muted-foreground">
-            Run Claude Code, Codex or Pi as real CLIs. Read them as a chat, drop into the terminal at any moment.
+      <View class="flex-1 items-center justify-center gap-6 px-8 pb-20" style={m.style}>
+        <ProviderGlyph provider={provider()} size={36} active />
+        <View class="items-center gap-2">
+          <Text class="text-[26px] font-semibold text-foreground">What should we work on?</Text>
+          <Text class="max-w-[460px] text-center text-[14px] leading-[20px] text-muted-foreground">
+            {`${label()} runs as the real CLI. Read it as a chat, or switch to its terminal at any moment.`}
           </Text>
         </View>
-        <Button label="New Agent" icon="plus" variant="prominent" size="large" onPress={() => setNewAgentOpen(true)} />
-        <View class="flex-row items-center gap-4 pt-2">
-          <View class="flex-row items-center gap-1.5">
-            <Kbd>⌘K</Kbd>
-            <Text class="text-[11px] text-muted-foreground">Command palette</Text>
-          </View>
-          <View class="flex-row items-center gap-1.5">
-            <Kbd>⌘J</Kbd>
-            <Text class="text-[11px] text-muted-foreground">Chat ⇄ Terminal</Text>
+        <View class="w-[600px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
+          <Input
+            value={text()}
+            onChange={({ value }) => text.set(value)}
+            onSubmit={start}
+            multiline
+            submitBehavior="submit"
+            autoFocus
+            placeholder={`Message ${label()}`}
+            accessibilityLabel={`First message for ${label()}`}
+            class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
+          />
+          <View class="h-[36px] flex-row items-center gap-1 pl-1.5 pr-1.5">
+            <PullDown label={label()} glyph={provider()} a11y={`Harness ${label()}. Change`} onPress={pickHarness} />
+            <PullDown
+              label={folder() ? shortName(folder()) : "Choose a project"}
+              icon="folder"
+              a11y={folder() ? `Project ${folder()}. Change` : "Choose a project"}
+              onPress={pickProject}
+            />
+            <View class="flex-1" />
+            <BaseButton
+              onPress={() => openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined })}
+              accessibilityLabel="More options: worktree, model, mode"
+              class="h-[24px] flex-row items-center rounded-[7px] px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Text class="text-[12px] text-muted-foreground">Options…</Text>
+            </BaseButton>
+            <BaseButton
+              onPress={start}
+              disabled={busy()}
+              accessibilityLabel={`Start ${label()}`}
+              class={`h-[26px] w-[26px] items-center justify-center rounded-full ${text().trim() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
+            >
+              <Icon name="send" size={13} weight={2.2} tint={text().trim() ? tint("background") : tint("faint")} />
+            </BaseButton>
           </View>
         </View>
       </View>
     </View>
+  );
+}
+
+const shortName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
+
+/** A quiet pop-up button in a composer footer: "Claude Code ⌄", "my-app ⌄". */
+function PullDown(props: { label: string; a11y: string; glyph?: ProviderId; icon?: IconName; onPress: (e?: any) => void }) {
+  return (
+    <BaseButton
+      onPress={props.onPress}
+      accessibilityLabel={props.a11y}
+      class="h-[26px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      <If when={props.glyph}>
+        <ProviderGlyph provider={props.glyph!} size={12} active />
+      </If>
+      <If when={props.icon}>
+        <Icon name={props.icon!} size={13} tint={tint("muted-foreground")} />
+      </If>
+      <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {props.label}
+      </Text>
+      <Icon name="chevron-down" size={9} tint={tint("faint")} />
+    </BaseButton>
   );
 }
 

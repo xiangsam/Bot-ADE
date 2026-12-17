@@ -185,3 +185,28 @@ test("restoring keeps what the worktree was", async () => {
 test("slugs drop accents instead of splitting on them", () => {
   assert.equal(slugify("Résumé café"), "resume-cafe");
 });
+
+test("a folder an archived conversation will come back to isn't given to a new worktree", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "Restore me" });
+  await removeWorktree(w, true).catch(() => {});
+  const next = await createWorktree({ repo: r, name: "Restore me", reserved: [w.path] });
+  assert.notEqual(next.path, w.path);
+  assert.ok(next.path.endsWith("restore-me-2"));
+});
+
+test("a detached worktree is never called merged", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "detach" });
+  writeFileSync(join(w.path, "b.txt"), "b\n");
+  git(w.path, "add", ".");
+  git(w.path, "commit", "-qm", "b");
+  git(r, "merge", "-q", "--no-ff", "-m", "m", w.branch);
+  git(w.path, "checkout", "-q", "--detach");
+  writeFileSync(join(w.path, "c.txt"), "c\n");
+  git(w.path, "add", ".");
+  git(w.path, "commit", "-qm", "c");
+  const st = await worktreeStatus(w);
+  assert.equal(st.detached, true);
+  assert.equal(st.merged, false);
+});

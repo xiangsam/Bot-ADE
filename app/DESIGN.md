@@ -104,6 +104,33 @@ An agent can work in its own git worktree: its own checkout and branch beside th
   - It refreshes when the scope changes and at each turn's start and end, plus a refresh button.
   - Untracked files are diffed with `--no-index`, so the index the agent commits from is never touched.
 
+## The personal bot (v0.12)
+
+One Claude Code agent that runs the others. It lives in `~/.ade/bot` (ADE_BOT_DIR overrides it), with its instructions (CLAUDE.md) and its notes (PROJECTS.md).
+- **Driving ADE:** it uses the `ade` command (`~/.ade/bin/ade`): overview, dispatch, inspect, message, answer, archive and worktrees. The command talks to the running core over `~/.ade/core.sock`, a user-only (0600) socket that accepts only those methods. The bot may run `ade` without asking, through `--allowedTools` on its command line. A settings file in its folder would make Claude Code ask to trust the folder again.
+- **Dispatching:** `ade dispatch --repo … --worktree "<task>"` starts a worker labelled with the bot's id, usually in its own worktree. The bot's terminal is found from `HC_TERMINAL_ID`.
+- **Wake notes:** when a dispatched worker finishes a turn, asks a question, fails or ends, ADE types one line into the bot's terminal: `[ADE] Worker "Fix login" (0fe8e488, app · ade/fix-login) finished its turn. Its last reply: … (ade inspect 0fe8e488)`. What the bot last heard about each worker is kept in state.json. A worker that finished while ADE or the bot was away is still reported when it comes back.
+- **Sidebar:** the bot sits pinned above the workspaces, outside the time sections and the workspace chips. Before it exists, the row reads "Start Bot".
+- **Bot chat:**
+  - `[ADE]` messages are quiet notices: a bolt and 12 pt muted text, not a bubble.
+  - Each `ade dispatch` step carries a card for its worker: glyph, title, "repo · branch", live state (spinner, "Needs you", "Done"). Pressing the card opens the worker.
+  - A dispatch step never folds, so its card stays in sight.
+
+## Alma pass 2 (v0.12)
+
+- **Empty window:** the last harness's glyph (36 pt), "What should we work on?" (26 pt semibold) and a muted line. Below them, a composer: "Message Claude Code", with pull-downs for the harness and the project in its footer, "Options…" (which opens New Agent with the text filled in), and send. Return starts the agent in the chosen folder.
+- **Running strip:** while a turn runs, a 30 pt strip sits above the composer. It shows a faint spinner, the running tool's name, its command in mono, the elapsed time ("5:17") and "■ Stop". It replaces the in-list "Working" row and the hint under the composer.
+- **Composer footer:** a paperclip first (the standard Open panel), then the model and mode. The context meter reads "34.8k".
+- **New Agent:** the harness is one segmented row (glyph and name, the chosen one on a white pill). Chosen project and model chips sit on `selection`, with no blue outline. Projects are listed once per real folder, and the bot's folder and ADE's worktree checkouts are left out.
+- **Sidebar:**
+  - Workspace chips stay on one line: All, the two latest repos, then More ⌄. A chosen workspace with no agents left falls back to All.
+  - A worktree's setup and servers never count as Working. A running server shows a steady green dot.
+  - The footer says nothing while herdr-core is healthy.
+- **Chat:**
+  - Replies at 15/23 pt. The user's bubble is a 12 pt-radius box.
+  - Thoughts read "Thought for 11s".
+  - `/clear` and `/compact` show as the "New" and "Context compacted" dividers.
+
 ## Accessibility
 
 Every icon-only control has an `accessibilityLabel`. State is conveyed by text (the state pill and section names) and never by colour alone. Focus rings use `ring`. Reduce Motion is honoured.

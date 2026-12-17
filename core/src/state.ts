@@ -21,6 +21,9 @@ export interface ArchivedAgent {
 
 export interface AdeState {
   seenTurn: Record<string, number>;
+  /** Each dispatched worker's state and turn as the bot last heard of it: survives a restart, so a
+   * worker that finished while ADE was closed is still reported. */
+  botSeen?: Record<string, { state: string; turn: number }>;
   projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;
   archived: ArchivedAgent[];
   prefs: Record<string, unknown>;

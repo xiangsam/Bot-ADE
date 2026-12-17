@@ -197,6 +197,8 @@ export async function createWorktree(o: {
   path?: string;
   /** Coming back from the archive: what the worktree was (its branch is ADE's, its base branch). */
   restore?: { newBranch: boolean; baseBranch?: string; base: string };
+  /** Folders not to take though free: those archived conversations will come back to. */
+  reserved?: readonly string[];
 }): Promise<Worktree> {
   const repo = await repoOf(o.repo);
   if (!repo) throw new Error(`${o.repo} isn't in a git repository.`);
@@ -207,7 +209,8 @@ export async function createWorktree(o: {
   const existing = wanted ? await branchExists(repo, wanted) : false;
   const stem = slugify(wanted ? wanted.replace(/^ade\//, "") : o.name);
   let slug = stem;
-  for (let i = 2; existsSync(join(root, slug)); i++) slug = `${stem}-${i}`;
+  const taken = (p: string) => existsSync(p) || !!o.reserved?.includes(p);
+  for (let i = 2; taken(join(root, slug)); i++) slug = `${stem}-${i}`;
   // A given folder (one a removed worktree had) is used when it is free.
   const path = o.path && !existsSync(o.path) ? o.path : join(root, slug);
   let branch = wanted || `ade/${slug}`;
@@ -261,9 +264,9 @@ export async function worktreeStatus(w: Worktree): Promise<WorktreeStatus> {
   ]);
   const n = Number(ahead.trim()) || 0;
   // Merged: in its base branch, and with work of its own since it started (a branch that never
-  // moved is "in" main too).
+  // moved is "in" main too). A detached HEAD isn't the branch, so it is never called merged.
   const own = merged ? Number((await git(w.path, ["rev-list", "--count", `${w.base}..HEAD`]).catch(() => "0")).trim()) || 0 : 0;
-  return { dirty: porcelain.split("\n").filter(Boolean).length, ahead: n, merged: merged && own > 0, exists: true, detached };
+  return { dirty: porcelain.split("\n").filter(Boolean).length, ahead: n, merged: merged && own > 0 && !detached, exists: true, detached };
 }
 
 /** The changes in the checkout `cwd` is in, against `base` (a commit; default HEAD, so only

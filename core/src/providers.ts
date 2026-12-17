@@ -70,6 +70,9 @@ export type ProviderId = "claude" | "codex" | "pi" | "shell";
 export interface LaunchOptions {
   model?: string;
   mode?: string;
+  /** Claude Code tools allowed without asking, given on the command line (the bot's `ade`):
+   * unlike a folder's settings file, this needs no extra folder trust. */
+  allow?: string[];
 }
 
 /** The modes each CLI offers at start. None of them bypasses approvals or the sandbox. */
@@ -107,6 +110,7 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
   if (validModel(o.model)) out.push(provider === "codex" ? "-m" : "--model", o.model!);
   const mode = MODES[provider]?.options.find((m) => m.id === o.mode);
   if (mode) out.push(...mode.args);
+  if (provider === "claude" && o.allow?.length) out.push("--allowedTools", ...o.allow);
   return out;
 }
 

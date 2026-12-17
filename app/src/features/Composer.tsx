@@ -6,6 +6,8 @@ import type { Agent, PromptCard as Card } from "../lib/core";
 import {
   attachData,
   attachmentsOf,
+  chatOf,
+  chooseFiles,
   forgetCommand,
   attachPaths,
   clearAttachments,
@@ -25,7 +27,7 @@ import {
   setViewMode,
   withAttachments,
 } from "../store";
-import { Button, Kbd } from "../ui/Button";
+import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
@@ -355,7 +357,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     lastRequest = n;
   });
   return (
-    <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
+    <View class={`w-full gap-2 transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
+      <If when={busy()}>
+        <RunningStrip agent={props.agent} />
+      </If>
       <View class="overflow-hidden rounded-[12px] border border-input bg-card">
       <If when={suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
@@ -401,7 +406,18 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
       {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
-      <View class="h-[36px] flex-row items-center gap-2 pl-3.5 pr-1.5">
+      <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5">
+        <IconButton
+          icon="paperclip"
+          label="Attach Files"
+          size="small"
+          tone="muted"
+          onPress={async () => {
+            const paths = await chooseFiles();
+            attachPaths(props.agent.id, paths.map((p) => "file://" + p.split("/").map(encodeURIComponent).join("/")));
+            input?.focus();
+          }}
+        />
         <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
           {[modelLabel(props.agent.model) ?? props.agent.providerLabel, props.agent.modeLabel].filter(Boolean).join(" · ")}
         </Text>
@@ -426,14 +442,76 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         </BaseButton>
       </View>
       </View>
-      <If when={busy()}>
-        <View class="flex-row items-center justify-center pt-1.5">
-          <Text class="text-[11px] text-muted-foreground">Return queues your message · ⌘. interrupts</Text>
-        </View>
-      </If>
     </View>
   );
 }
+
+/** "3:07" or "12s": how long the running step has run. */
+export function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** As in Alma, above the composer while a turn runs: the step that runs now, for how long, and Stop. */
+function RunningStrip(props: { agent: Agent }) {
+  const now = signal(Date.now());
+  effect(() => {
+    const timer = setInterval(() => now.set(Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  const step = () => {
+    const items = chatOf(props.agent.id);
+    for (let i = items.length - 1; i >= 0 && i >= items.length - 30; i--) {
+      const it = items[i];
+      if (it.kind === "tool" && it.status === "running") return it;
+      if (it.kind === "user") break;
+    }
+    return undefined;
+  };
+  const since = () => {
+    const ts = step()?.ts;
+    const t = ts ? Date.parse(ts) : NaN;
+    return Number.isNaN(t) ? undefined : now() - t;
+  };
+  return (
+    <View
+      class="h-[30px] flex-row items-center gap-2 rounded-[10px] bg-well pl-3 pr-1"
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={step() ? `Running ${step()!.title}` : props.agent.statusMsg || "Working"}
+    >
+      <Spinner size={11} role="faint" />
+      <If
+        when={step()}
+        else={
+          <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {props.agent.state === "starting" ? "Starting…" : props.agent.statusMsg || "Working…"}
+          </Text>
+        }
+      >
+        <Text class="text-[12px] font-medium text-foreground">{step()?.name ?? ""}</Text>
+        <Text class="min-w-0 flex-1 font-mono text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {firstLineOf(step()?.detail || step()?.title || "")}
+        </Text>
+      </If>
+      <If when={since() !== undefined}>
+        <Text class="text-[12px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+          {elapsed(since()!)}
+        </Text>
+      </If>
+      <BaseButton
+        onPress={() => interrupt(props.agent.id)}
+        accessibilityLabel="Stop (⌘.)"
+        tooltip="Stop · ⌘."
+        class="h-[24px] flex-row items-center gap-1 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Icon name="stop" size={9} tint={tint("muted-foreground")} />
+        <Text class="text-[12px] text-muted-foreground">Stop</Text>
+      </BaseButton>
+    </View>
+  );
+}
+
+const firstLineOf = (s: string) => s.split("\n")[0];
 
 export function EndedBar(props: { agent: Agent }) {
   return (

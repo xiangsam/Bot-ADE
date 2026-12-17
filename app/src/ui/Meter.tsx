@@ -18,7 +18,7 @@ export function ContextMeter(props: { usage: { context: number; window?: number;
         </View>
       </If>
       <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-        {share() !== undefined ? `${Math.round(share()! * 100)}%` : `${tokens(props.usage.context)} tokens`}
+        {share() !== undefined ? `${Math.round(share()! * 100)}%` : tokens(props.usage.context)}
       </Text>
     </View>
   );

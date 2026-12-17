@@ -12,6 +12,9 @@ import { MODES } from "./providers.ts";
 import { slashCommands } from "./slash.ts";
 import { pruneImages } from "./images.ts";
 import { adeHome } from "./state.ts";
+import { createServer } from "node:net";
+import { chmodSync, rmSync } from "node:fs";
+import { installCli, socketPath } from "./bot.ts";
 
 const VERSION = "0.1.0";
 const logDir = join(adeHome(), "logs");
@@ -69,6 +72,7 @@ const handlers: Record<string, Handler> = {
   "archive.list": () => mgr.archived(),
   "archive.restore": (p) => mgr.restoreArchived(p.id),
   "fs.chooseFolder": (p) => chooseFolder(p?.prompt),
+  "fs.chooseFiles": (p) => chooseFiles(p?.prompt),
   "fs.isDir": (p) => {
     const path = expandHome(String(p.path ?? ""));
     return { path, ok: !!path && existsSync(path) && statSync(path).isDirectory() };
@@ -81,6 +85,26 @@ const handlers: Record<string, Handler> = {
     const a = mgr.list().find((x) => x.id === p.id);
     return a ? slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider)) : [];
   },
+  // The personal bot, and what its `ade` command calls (see bot.ts and cli.ts).
+  "bot.ensure": () => mgr.ensureBot(),
+  "bot.overview": () => mgr.overview(),
+  "agents.inspect": (p) => mgr.inspect(String(p.id), Number(p.items) || 20),
+  "agents.answer": (p) => mgr.answer(String(p.id), Number(p.option)),
+  "cli.dispatch": async (p) => {
+    const cwd = expandHome(String(p.repo ?? ""));
+    const a = await mgr.create({
+      provider: (p.provider ?? "claude") as any,
+      cwd,
+      prompt: String(p.task ?? ""),
+      title: p.title ? String(p.title) : undefined,
+      model: p.model ? String(p.model) : undefined,
+      worktree: p.worktree || p.branch ? { branch: p.branch ? String(p.branch) : undefined, base: p.base ? String(p.base) : undefined } : undefined,
+      dispatcher: mgr.agentOfTerminal(p.caller),
+    });
+    return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state };
+  },
+  "cli.message": (p) => mgr.send(mgr.resolve(p.id), String(p.text ?? "")).then(() => ({ sent: true })),
+  "cli.archive": (p) => mgr.archive(mgr.resolve(p.id)).then(() => ({ archived: true })),
   "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
   "providers.modes": () =>
     Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
@@ -115,8 +139,26 @@ function chooseFolder(prompt?: string): Promise<{ path: string | null }> {
   });
 }
 
-const rl = createInterface({ input: process.stdin });
-rl.on("line", async (line) => {
+/** Files to attach, from the standard Open panel; none when it is cancelled. */
+function chooseFiles(prompt?: string): Promise<{ paths: string[] }> {
+  const script = [
+    `set fs to choose file with prompt ${JSON.stringify(prompt ?? "Attach files")} with multiple selections allowed`,
+    `set out to ""`,
+    `repeat with f in fs`,
+    `set out to out & POSIX path of f & linefeed`,
+    `end repeat`,
+    `return out`,
+  ];
+  return new Promise((res) => {
+    execFile("/usr/bin/osascript", script.flatMap((l) => ["-e", l]), { timeout: 600000 }, (err, stdout) => {
+      if (err) return res({ paths: [] });
+      res({ paths: stdout.split("\n").map((l) => l.trim()).filter(Boolean) });
+    });
+  });
+}
+
+/** One request line, answered through `reply` (the app's stdout, or a CLI's socket). */
+async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set<string>) {
   if (!line.trim()) return;
   let msg: any;
   try {
@@ -125,20 +167,52 @@ rl.on("line", async (line) => {
     log("bad line", line.slice(0, 200));
     return;
   }
-  const h = handlers[msg.m];
+  const h = allowed && !allowed.has(msg.m) ? undefined : handlers[msg.m];
   if (!h) {
-    if (msg.id != null) out({ id: msg.id, e: { message: `unknown method ${msg.m}`, kind: "unknown_method" } });
+    if (msg.id != null) reply({ id: msg.id, e: { message: `unknown method ${msg.m}`, kind: "unknown_method" } });
     return;
   }
   try {
     const r = await h(msg.p ?? {});
-    if (msg.id != null) out({ id: msg.id, r: r ?? null });
+    if (msg.id != null) reply({ id: msg.id, r: r ?? null });
   } catch (e: any) {
     log("error", msg.m, e?.message);
-    if (msg.id != null) out({ id: msg.id, e: { message: String(e?.message ?? e), kind: e?.kind ?? "error" } });
+    if (msg.id != null) reply({ id: msg.id, e: { message: String(e?.message ?? e), kind: e?.kind ?? "error" } });
   }
-});
+}
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => handle(line, out));
+
+// The `ade` command's way in: a socket only this user can open, with what the bot may do.
+const CLI_METHODS = new Set([
+  "hello",
+  "bot.overview",
+  "agents.inspect",
+  "agents.answer",
+  "cli.dispatch",
+  "cli.message",
+  "cli.archive",
+  "worktrees.list",
+  "worktrees.branches",
+  "projects.list",
+]);
+try {
+  installCli();
+  const sock = socketPath();
+  rmSync(sock, { force: true });
+  const server = createServer((conn) => {
+    const lines = createInterface({ input: conn });
+    lines.on("line", (line) => handle(line, (m) => conn.write(JSON.stringify(m) + "\n"), CLI_METHODS));
+    conn.on("error", () => {});
+  });
+  server.listen(sock, () => chmodSync(sock, 0o600));
+  server.unref();
+} catch (e: any) {
+  log("cli socket", e?.message);
+}
 rl.on("close", () => {
+  rmSync(socketPath(), { force: true });
   mgr.state.flush();
   process.exit(0);
 });

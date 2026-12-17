@@ -10,20 +10,28 @@ import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
-const PROVIDERS: { id: ProviderId; label: string; note: string }[] = [
-  { id: "claude", label: PROVIDER_LABEL.claude, note: "Anthropic" },
-  { id: "codex", label: PROVIDER_LABEL.codex, note: "OpenAI" },
-  { id: "pi", label: PROVIDER_LABEL.pi, note: "pi-mono" },
-  { id: "shell", label: PROVIDER_LABEL.shell, note: "Your shell" },
+export const PROVIDERS: { id: ProviderId; label: string }[] = [
+  { id: "claude", label: PROVIDER_LABEL.claude },
+  { id: "codex", label: PROVIDER_LABEL.codex },
+  { id: "pi", label: PROVIDER_LABEL.pi },
+  { id: "shell", label: PROVIDER_LABEL.shell },
 ];
 
-const lastProvider = signal<ProviderId>("claude");
+export const lastProvider = signal<ProviderId>("claude");
 /** Where the last agent started: in the folder itself, or in a new worktree of its repo. */
 const lastWhere = signal<"local" | "worktree">("local");
 /** A folder New Agent opens with (a worktree's "New Agent in This Worktree…"). */
 const presetFolder = signal<string | null>(null);
 export function openNewAgentIn(path: string) {
   presetFolder.set(path);
+  setNewAgentOpen(true);
+}
+/** A first message New Agent opens with (typed in the empty window's composer). */
+const presetPrompt = signal<string | null>(null);
+export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; folder?: string }) {
+  if (p.prompt) presetPrompt.set(p.prompt);
+  if (p.provider) lastProvider.set(p.provider);
+  if (p.folder) presetFolder.set(p.folder);
   setNewAgentOpen(true);
 }
 
@@ -63,13 +71,15 @@ export function NewAgentDialog() {
     if (!isNewAgentOpen()) return;
     untracked(() => {
       tried.set(false);
-      prompt.set("");
+      prompt.set(presetPrompt() ?? "");
+      presetPrompt.set(null);
       branch.set("");
       provider.set(lastProvider());
       where.set(lastWhere());
       const preset = presetFolder();
       presetFolder.set(null);
-      const sel = selected();
+      // The bot's own folder is no project: start from the latest one instead.
+      const sel = selected()?.role === "bot" ? undefined : selected();
       folder.set(preset ?? (sel?.worktree ? sel.worktree.repo : sel?.cwd) ?? projects()[0]?.path ?? "");
     });
   });
@@ -155,7 +165,7 @@ export function NewAgentDialog() {
       <View class="gap-5" onLayout={(e) => contentH.set(e.bounds.size.height)}>
       <View class="gap-2">
         <Text class="text-[12px] font-medium text-muted-foreground">Harness</Text>
-        <View class="flex-row gap-2" role="radiogroup" accessibilityLabel="Harness">
+        <View class="flex-row gap-[2px] self-start rounded-[9px] bg-selection p-[2px]" role="radiogroup" accessibilityLabel="Harness">
           <Each of={PROVIDERS} key={(p) => p.id}>
             {(p) => (
               <BaseButton
@@ -163,11 +173,10 @@ export function NewAgentDialog() {
                 accessibilityLabel={p().label}
                 role="radio"
                 accessibilityState={{ checked: provider() === p().id }}
-                class={`flex-1 items-center gap-1.5 rounded-[8px] border px-2 py-3 transition-colors duration-150 active:scale-[0.97] motion-reduce:active:scale-100 ${provider() === p().id ? "border-primary bg-info-tint" : "border-border bg-card hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+                class={`h-[28px] flex-row items-center gap-1.5 rounded-[7px] px-3 transition-colors duration-150 ${provider() === p().id ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
               >
-                <ProviderGlyph provider={p().id} size={22} active={provider() === p().id} />
-                <Text class="text-[12px] font-medium text-foreground">{p().label}</Text>
-                <Text class="text-[11px] text-muted-foreground">{p().note}</Text>
+                <ProviderGlyph provider={p().id} size={13} active={provider() === p().id} />
+                <Text class={`text-[13px] ${provider() === p().id ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().label}</Text>
               </BaseButton>
             )}
           </Each>
@@ -181,11 +190,11 @@ export function NewAgentDialog() {
           accessibilityLabel={folder() ? `Project folder ${folder()}. Choose another` : "Choose a project folder"}
           class={`h-[34px] flex-row items-center gap-2 rounded-[8px] border bg-field px-3 hover:bg-hover active:bg-pressed ${folderError() ? "border-destructive" : "border-input"}`}
         >
-          <Icon name="folder" size={15} tint={tint("primary")} />
+          <Icon name="folder" size={15} tint={tint("muted-foreground")} />
           <Text class={`flex-1 text-[13px] ${folder() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
             {folder() ? shortPath(folder()) : "Choose a folder…"}
           </Text>
-          <Text class="text-[12px] text-primary">Choose…</Text>
+          <Text class="text-[12px] text-muted-foreground">Choose…</Text>
         </BaseButton>
         <If when={folderError()}>
           <Text class="text-[11px] text-destructive">{folderError()}</Text>
@@ -205,9 +214,9 @@ export function NewAgentDialog() {
                 <BaseButton
                   onPress={() => folder.set(p().path)}
                   accessibilityLabel={`Use ${p().name}`}
-                  class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-colors duration-150 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-ring ${folder() === p().path ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
+                  class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${folder() === p().path ? "bg-selection" : "hover:bg-hover"}`}
                 >
-                  <Text class={`text-[11px] ${folder() === p().path ? "text-primary" : "text-muted-foreground"}`}>{p().name}</Text>
+                  <Text class={`text-[12px] ${folder() === p().path ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().name}</Text>
                 </BaseButton>
               )}
             </Each>
@@ -285,9 +294,9 @@ export function NewAgentDialog() {
                       onPress={() => setLaunch({ model: model() === m() ? "" : m() })}
                       accessibilityLabel={`Use ${m()}`}
                       accessibilityState={{ selected: model() === m() }}
-                      class={`h-[24px] flex-row items-center rounded-full border px-2.5 transition-colors duration-150 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-ring ${model() === m() ? "border-primary bg-info-tint" : "border-border hover:bg-hover"}`}
+                      class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${model() === m() ? "bg-selection" : "hover:bg-hover"}`}
                     >
-                      <Text class={`text-[11px] ${model() === m() ? "text-primary" : "text-muted-foreground"}`}>{m()[0].toUpperCase() + m().slice(1)}</Text>
+                      <Text class={`text-[12px] ${model() === m() ? "font-medium text-foreground" : "text-muted-foreground"}`}>{m()[0].toUpperCase() + m().slice(1)}</Text>
                     </BaseButton>
                   )}
                 </Each>

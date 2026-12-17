@@ -3,7 +3,7 @@
 // the terminal view attaches to the same terminal.
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { toolOutput, type ChatItem, type Usage } from "./chat.ts";
@@ -14,6 +14,16 @@ import { adeHome, StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
+import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
+
+/** A folder's real path (symlinks resolved), or the path itself when it can't be read. */
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
 import { changesDiff, copyIncluded, createWorktree, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
 
@@ -29,6 +39,8 @@ export const L = {
   worktree: "ade-worktree",
   /** A terminal ADE runs for a worktree: \"setup\" or \"service\" (a dev server). */
   role: "ade-role",
+  /** The agent (ADE id) that dispatched this one: the bot, told when it finishes. */
+  dispatcher: "ade-dispatcher",
 } as const;
 
 /** A worktree as the app shows it. */
@@ -58,7 +70,12 @@ function withTextImages(it: Extract<ChatItem, { kind: "user" }>): ChatItem {
 
 /** A path as a CLI's composer reads it: quoted when it has spaces. */
 export const pathArg = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
-const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({ model: labels?.[L.model], mode: labels?.[L.mode] });
+const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({
+  model: labels?.[L.model],
+  mode: labels?.[L.mode],
+  // The bot runs `ade` without asking each time.
+  allow: labels?.[L.role] === "bot" ? botAllow() : undefined,
+});
 
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
@@ -90,7 +107,9 @@ export interface AgentView {
   /** The worktree it works in. */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree rather than one the user started. */
-  role?: "setup" | "service";
+  role?: "setup" | "service" | "bot";
+  /** The bot dispatched it. */
+  dispatched?: boolean;
 }
 
 class Session {
@@ -392,6 +411,7 @@ export class AgentManager extends EventEmitter {
   private housekeeping() {
     if (!this.connected) return;
     this.followSetups();
+    this.followWorkers();
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") {
         // Its background sub-agents ended with it: a last look, then settle what still runs.
@@ -671,7 +691,8 @@ export class AgentManager extends EventEmitter {
       cwd: s.term.cwd,
       project: wt ? basename(wt.repo) : basename(s.term.cwd) || s.term.cwd,
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
-      role: (["setup", "service"] as const).find((r) => r === s.term.labels?.[L.role]),
+      role: (["setup", "service", "bot"] as const).find((r) => r === s.term.labels?.[L.role]),
+      dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
       title,
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
@@ -729,6 +750,10 @@ export class AgentManager extends EventEmitter {
     mode?: string;
     /** Work in a new worktree of the repo `cwd` is in: on a new branch from `base`, or on `branch`. */
     worktree?: { branch?: string; base?: string; name?: string };
+    /** "bot": the personal bot. */
+    role?: "bot";
+    /** The agent that dispatched it (the bot), told when it finishes or needs the user. */
+    dispatcher?: string;
   }): Promise<AgentView> {
     const hc = this.needHc();
     if (!isProvider(p.provider)) throw new Error(`unknown provider ${p.provider}`);
@@ -743,7 +768,8 @@ export class AgentManager extends EventEmitter {
     if (joined) wt = joined;
     else if (p.worktree) {
       const name = p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim().split("\n")[0] || "work";
-      wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base });
+      const reserved = this.state.state.archived.flatMap((x) => (x.worktree ? [x.cwd] : []));
+      wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved });
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
       this.state.save();
@@ -759,6 +785,8 @@ export class AgentManager extends EventEmitter {
     if (sid) labels[L.session] = sid;
     if (p.title) labels[L.title] = p.title;
     if (wt) labels[L.worktree] = wt.id;
+    if (p.role) labels[L.role] = p.role;
+    if (p.dispatcher) labels[L.dispatcher] = p.dispatcher;
     if (p.model?.trim()) labels[L.model] = p.model.trim();
     if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
     const argv = [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))];
@@ -955,6 +983,7 @@ export class AgentManager extends EventEmitter {
     for (const gone of this.state.state.archived.slice(200)) rmSync(join(adeHome(), "files", gone.id), { recursive: true, force: true });
     this.state.state.archived = this.state.state.archived.slice(0, 200);
     delete this.state.state.seenTurn[id];
+    if (this.state.state.botSeen) delete this.state.state.botSeen[id];
     if (this.state.state.pending) delete this.state.state.pending[id];
     this.state.save();
     rmSync(sessionHookFile(id), { force: true });
@@ -1078,7 +1107,19 @@ export class AgentManager extends EventEmitter {
     const fromAgents = [...this.sessions.values()].map((s) => s.term.cwd);
     const known = this.state.state.projects.map((p) => p.path);
     const all = [...known, ...fromAgents.filter((p) => !known.includes(p))];
-    return all.filter((p) => existsSync(p)).map((path) => ({ path, name: basename(path) || path }));
+    // One entry per real folder (/tmp and /private/tmp are one), and not the bot's folder or
+    // ADE's own worktree checkouts: those are reached through their repo.
+    const skip = new Set([botDir(), ...(this.state.state.worktrees ?? []).map((w) => w.path)].map(real));
+    const seen = new Set<string>();
+    return all
+      .filter((p) => existsSync(p))
+      .filter((p) => {
+        const r = real(p);
+        if (seen.has(r) || skip.has(r)) return false;
+        seen.add(r);
+        return true;
+      })
+      .map((path) => ({ path, name: basename(path) || path }));
   }
 
   archived() {
@@ -1093,23 +1134,31 @@ export class AgentManager extends EventEmitter {
     const def = PROVIDERS[provider];
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: a.id, [L.provider]: provider };
     let wt = this.worktreeAt(a.cwd);
+    if (a.worktree && existsSync(a.cwd)) {
+      // The folder is there: it must still be this conversation's worktree, on its branch. A new
+      // worktree may have taken the freed folder, or something else sits there now.
+      const branch = wt?.branch ?? (await git(a.cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).then((x) => x.trim()).catch(() => ""));
+      if (branch !== a.worktree.branch) {
+        throw new Error(
+          branch
+            ? `${a.cwd} now holds the branch “${branch}”, not “${a.worktree.branch}”. Archive or remove what works there, then restore again.`
+            : `${a.cwd} is in the way (it isn't the worktree of “${a.worktree.branch}”): move it, then restore again.`,
+        );
+      }
+    }
     if (!wt && a.worktree && !existsSync(a.cwd)) {
       // Its worktree was removed: made again on the same branch, where it was (the CLI finds its
       // conversation by folder).
       if (!existsSync(a.worktree.repo)) throw new Error(`${a.worktree.repo} is gone.`);
       const aw = a.worktree;
+      // The folder is free (checked above), so it is made right where the conversation was.
       wt = await createWorktree({
         repo: aw.repo,
         name: a.title ?? "work",
         branch: aw.branch,
-        path: aw.path,
+        path: a.cwd,
         restore: aw.base ? { newBranch: !!aw.newBranch, baseBranch: aw.baseBranch, base: aw.base } : undefined,
       });
-      if (wt.path !== a.cwd) {
-        // Somewhere else than where the conversation was: take it back rather than start lost.
-        await removeWorktree(wt, true).catch(() => {});
-        throw new Error(`${a.cwd} is in the way: move it, then restore again.`);
-      }
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
       this.state.save();
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
@@ -1294,5 +1343,132 @@ export class AgentManager extends EventEmitter {
     const r = await mergeWorktree(this.needWorktree(id));
     this.emit("worktrees", {});
     return r;
+  }
+
+  // ---- the personal bot ---------------------------------------------------
+
+  /** An agent by its id or the id's first characters (as the bot writes them). */
+  resolve(idOrPrefix: string): string {
+    const q = String(idOrPrefix ?? "").trim();
+    if (this.sessions.has(q)) return q;
+    const hits = [...this.sessions.keys()].filter((k) => q.length >= 4 && k.startsWith(q));
+    if (hits.length === 1) return hits[0];
+    throw new HcError(hits.length ? `“${q}” matches ${hits.length} agents; give more of the id.` : `No agent ${q}.`, "not_found");
+  }
+
+  /** The agent whose herdr-core terminal this is (the bot calling \`ade\` from its terminal). */
+  agentOfTerminal(terminal: string | undefined): string | undefined {
+    if (!terminal) return undefined;
+    return [...this.sessions.values()].find((s) => s.term.address === terminal || s.term.address.endsWith(`/${terminal}`))?.id;
+  }
+
+  bot(): Session | undefined {
+    return [...this.sessions.values()].find((s) => s.term.labels?.[L.role] === "bot");
+  }
+
+  /** The bot, started (or resumed) when it isn't running. */
+  async ensureBot(): Promise<AgentView> {
+    const s = this.bot();
+    const dir = prepareBotFolder();
+    if (s) return s.term.state === "live" ? this.view(s) : this.resume(s.id);
+    return this.create({ provider: "claude", cwd: dir, title: "Bot", role: "bot" });
+  }
+
+  /** Every agent as the bot reads it. */
+  async overview() {
+    const trees = await this.worktrees();
+    return this.list()
+      .filter((a) => a.role !== "bot")
+      .map((a) => {
+        const w = a.worktree ? trees.find((t) => t.id === a.worktree!.id) : undefined;
+        return {
+          id: a.id,
+          title: a.title,
+          harness: a.providerLabel,
+          state: a.state,
+          unread: a.unread,
+          project: a.project,
+          folder: a.cwd,
+          worktree: w ? { branch: w.branch, ...w.status } : undefined,
+          role: a.role,
+          dispatchedByBot: !!a.dispatched,
+          waitingFor: a.prompt ? { question: a.prompt.question, options: a.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
+          lastReply: a.lastText,
+          activity: new Date(a.activityMs).toISOString(),
+        };
+      });
+  }
+
+  /** One agent's state and its latest chat rows, shortened. */
+  inspect(id: string, n = 20) {
+    const s = this.need(this.resolve(id));
+    const v = this.view(s);
+    const items = s
+      .list()
+      .slice(-Math.max(1, Math.min(200, n)))
+      .map((it: ChatItem) =>
+        it.kind === "tool"
+          ? { kind: "step", title: it.title, status: it.status, output: it.result ? snippet(it.result, 400) : undefined }
+          : it.kind === "user" || it.kind === "assistant"
+            ? { kind: it.kind, text: snippet(it.text, 2000) }
+            : { kind: it.kind, text: snippet((it as any).text ?? "", 300) },
+      );
+    return {
+      id: v.id,
+      title: v.title,
+      harness: v.providerLabel,
+      state: v.state,
+      folder: v.cwd,
+      worktree: v.worktree ? { branch: v.worktree.branch, repo: v.worktree.repo } : undefined,
+      prompt: s.prompt ? { question: s.prompt.question, options: s.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
+      items,
+    };
+  }
+
+  /** Answer a worker's question by its option's number. */
+  async answer(id: string, option: number) {
+    const s = this.need(this.resolve(id));
+    const o = s.prompt?.options[option - 1];
+    if (!o) throw new Error(s.prompt ? `There is no option ${option}.` : "It isn't waiting for an answer.");
+    await this.keys(s.id, o.keys, o.label);
+    return { answered: o.label };
+  }
+
+  /** Tell the bot about its workers: a turn that ended, a question, a failure, an exit. Each change
+   * once; the first look at a worker only records where it is. */
+  private followWorkers() {
+    const bot = this.bot();
+    for (const s of this.sessions.values()) {
+      const by = s.term.labels?.[L.dispatcher];
+      if (!by) continue;
+      const state = this.viewState(s);
+      const turn = s.term.turn ?? 0;
+      const seen = (this.state.state.botSeen ??= {});
+      const was = seen[s.id];
+      const listening = !!bot && bot.id === by && bot.term.state === "live";
+      // What the bot heard moves on only while it can hear: a change while it is away waits for it.
+      if (was && !listening) continue;
+      if (was?.state !== state || was?.turn !== turn) {
+        seen[s.id] = { state, turn };
+        this.state.save();
+      }
+      if (!was || !bot) continue;
+      let event: WorkerEvent | undefined;
+      if (state === "blocked" && was.state !== "blocked") event = "blocked";
+      else if (state === "error" && was.state !== "error") event = "failed";
+      else if (state === "ended" && was.state !== "ended") event = "ended";
+      else if ((state === "idle" || state === "done") && (was.state === "working" || turn > was.turn)) event = "finished";
+      if (!event) continue;
+      const v = this.view(s);
+      const note = wakeNote({
+        event,
+        id: s.id,
+        title: v.title,
+        where: v.worktree ? `${v.worktree.repoName} · ${v.worktree.branch}` : v.project,
+        question: s.prompt?.question.split("\n")[0],
+        reply: event === "blocked" ? undefined : s.lastText,
+      });
+      this.send(bot.id, note).catch((e) => this.emit("log", `bot note: ${e.message}`));
+    }
   }
 }
