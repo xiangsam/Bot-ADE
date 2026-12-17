@@ -57,7 +57,7 @@ export const selected = () => (selectedId() ? agentsById()[selectedId()!] : unde
 export const selectedAgentId = () => selectedId();
 export const agentById = (id: string) => agentsById()[id];
 export const chatOf = (id: string) => chats()[id] ?? [];
-/** For fixtures: the chat the core would send. */
+/** Tests only (test/ComposerHarness.tsx): the chat the core would send. */
 export const setChatFixture = (id: string, items: ChatItem[]) => chats.update((c) => ({ ...c, [id]: items }));
 export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentsById()[id]?.provider === "shell" ? "terminal" : "chat");
 export const coreStatus = () => coreState();

@@ -12,6 +12,13 @@ test("↑ in an empty composer walks back through sent prompts; ↓ comes forwar
   expect(app.value("Message")).toBe("third prompt");
   await app.keyboard.press("down");
   expect(app.value("Message")).toBe("");
+  // An input method composing in the empty field keeps ↑ ↓ for its candidates.
+  await app.compose("Message", "ni");
+  await app.keyboard.press("up");
+  // macOS shows the marked "ni" in the value, headless doesn't: either way no prompt came back.
+  expect(["", "ni"]).toContain(app.value("Message"));
+  await app.compose("Message", "");
+  await app.clear("Message");
   // A typed draft keeps ↑ for the caret.
   await app.type("Message", "draft");
   await app.keyboard.press("up");

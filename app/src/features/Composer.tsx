@@ -478,11 +478,13 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   // past the newest to an empty draft. Bound only while the composer has the focus and the draft is
   // empty or still the recalled prompt, so ↑ and ↓ move the caret everywhere else.
   const focused = signal(false);
+  // While an input method composes (pinyin, kana), ↑ ↓ choose its candidates: hands off.
+  const composing = signal(false);
   const caret = signal({ start: 0, end: 0 });
   const recall = signal<{ id: string; at: number } | null>(null);
   const history = () => promptHistory(chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [i.text] : [])));
   effect(() => {
-    if (!focused() || suggestions().length || fileSuggestions().length) return;
+    if (!focused() || composing() || suggestions().length || fileSuggestions().length) return;
     const hist = history();
     const d = draft();
     const r = recall();
@@ -558,6 +560,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           onFocus={() => focused.set(true)}
           onBlur={() => focused.set(false)}
           onSelectionChange={(s) => caret.set(s)}
+          onCompositionChange={(e) => composing.set(e.composing)}
           pasteBehavior="report"
           onPaste={(e) => {
             // Files become attachments; only plain text goes into the message.
@@ -572,8 +575,11 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
                 label: "Paste as Text",
                 run: () => {
                   removeAttachment(id, key);
-                  input?.focus();
-                  input?.insertText(text);
+                  // At the caret while this composer still shows that agent; else onto that agent's own draft.
+                  if (props.agent.id === id && input) {
+                    input.focus();
+                    input.insertText(text);
+                  } else setDraft(id, draftOf(id) + text);
                 },
               });
             } else input?.insertText(e.text);

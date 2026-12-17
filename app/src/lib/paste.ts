@@ -6,7 +6,8 @@ export const LARGE_PASTE = 32 * 1024;
 /** Lines past which the 200 pt field can't show or edit it well, however short they are. */
 export const LONG_PASTE_LINES = 200;
 
-const lineCount = (text: string) => text.split("\n").length;
+/** Lines as an editor counts them: a final newline ends the last line, it doesn't start one. */
+const lineCount = (text: string) => text.replace(/\r?\n$/, "").split("\n").length;
 
 export function isLargePaste(text: string): boolean {
   // A UTF-16 unit is 1 to 3 bytes of UTF-8 (a pair, 4): encode only when it could be either side.
@@ -24,5 +25,5 @@ export function pasteFileName(text: string): string {
 /** What the chip says. "Pasted text · 412 lines" */
 export function pasteLabel(text: string): string {
   const n = lineCount(text);
-  return `Pasted text · ${n.toLocaleString("en-US")} ${n === 1 ? "line" : "lines"}`;
+  return `Pasted text · ${n.toLocaleString()} ${n === 1 ? "line" : "lines"}`;
 }
