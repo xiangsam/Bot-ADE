@@ -2,16 +2,20 @@
 import { createMotion, effect, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { shortPath, tokens, usageText } from "../lib/format";
-import { agentById, attachPaths, interrupt, isScrolled, isSidebarShown, setViewMode, toggleSidebar, viewModeOf } from "../store";
+import { agentById, agents, attachPaths, interrupt, isChangesShown, isScrolled, isSidebarShown, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
 import { IconButton } from "../ui/Button";
-import { ProviderMark } from "../ui/Icon";
+import { Icon, ProviderMark } from "../ui/Icon";
+import { Spinner } from "../ui/Status";
+import { tint } from "../ui/theme";
+import { ChangesPanel } from "./Changes";
+import { worktreeSummary } from "./Sidebar";
 import { dur, reduced, settle } from "../ui/motion";
 import { Presence } from "../ui/Presence";
 import { Segmented } from "../ui/Segmented";
 import { isQuiet, StatePill } from "../ui/Status";
 import { ChatView, COLUMN } from "./ChatView";
 import { Composer, EndedBar, PromptCard } from "./Composer";
-import { agentMenu } from "./actions";
+import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 
 /** How full the model's context is: a slim gauge and the share when the window is known
@@ -50,9 +54,30 @@ function Toolbar(props: { id: string }) {
         <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
           {a()?.title ?? ""}
         </Text>
-        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {[a()?.providerLabel ?? "", modelLabel(a()?.model), a()?.modeLabel, shortPath(a()?.cwd ?? "")].filter(Boolean).join(" · ")}
-        </Text>
+        <View class="flex-row items-center gap-1.5">
+          <Text class="shrink text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {[a()?.providerLabel ?? "", modelLabel(a()?.model), a()?.modeLabel, a()?.worktree ? a()!.worktree!.repoName : shortPath(a()?.cwd ?? "")].filter(Boolean).join(" · ")}
+          </Text>
+          {/* In a worktree: its branch, a pull-down with the worktree's actions. */}
+          <If when={a()?.worktree}>
+            <View
+              role="button"
+              focusable
+              accessibilityLabel={`Branch ${a()?.worktree?.branch}. Worktree actions`}
+              tooltip={worktreeSummary(worktreeById(a()?.worktree?.id) ?? ({} as any)) || "Worktree actions"}
+              onPress={() => {
+                const w = worktreeById(a()?.worktree?.id);
+                if (w) Menu.popup(worktreeMenu(w));
+              }}
+              class="shrink flex-row items-center gap-1 rounded-[4px] px-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Icon name="branch" size={11} tint={tint("muted-foreground")} />
+              <Text class="shrink text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                {a()?.worktree?.branch ?? ""}
+              </Text>
+            </View>
+          </If>
+        </View>
       </View>
       <If when={a()?.usage}>
         <ContextMeter usage={a()!.usage!} />
@@ -74,6 +99,7 @@ function Toolbar(props: { id: string }) {
       <If when={a()?.state === "working"}>
         <IconButton icon="stop" label="Interrupt" shortcut="⌘." tone="muted" onPress={() => interrupt(props.id)} />
       </If>
+      <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut="⌥⌘0" tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
       <IconButton
         icon="more"
         label="More"
@@ -103,6 +129,34 @@ function Body(props: { id: string }) {
   );
 }
 
+/** A new worktree's setup, while it runs and when it failed: the agent's first message waits for it. */
+function SetupNote(props: { id: string }) {
+  const a = () => agentById(props.id);
+  const setup = () => (a()?.worktree && !a()?.role ? agents().find((x) => x.role === "setup" && x.worktree?.id === a()!.worktree!.id) : undefined);
+  const running = () => setup() && setup()!.state !== "ended";
+  return (
+    <If when={setup() && (running() || setup()!.exitCode)}>
+      <View role="status" accessibilityLiveRegion="polite" class="flex-row items-center gap-2 rounded-[10px] border border-line bg-card px-3 py-2">
+        <If when={running()} else={<Icon name="warning" size={14} tint={tint("warning")} />}>
+          <Spinner size={12} />
+        </If>
+        <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+          {running() ? "Setting up the worktree… The first message waits for it." : `The worktree's setup failed (exit ${setup()?.exitCode}).`}
+        </Text>
+        <View
+          role="button"
+          focusable
+          accessibilityLabel="Show the setup's log"
+          onPress={() => setup() && select(setup()!.id)}
+          class="rounded-[5px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Text class="text-[12px] text-primary">Show Log</Text>
+        </View>
+      </View>
+    </If>
+  );
+}
+
 function ChatBody(props: { id: string }) {
   const a = () => agentById(props.id);
   const dragging = signal(false);
@@ -123,6 +177,7 @@ function ChatBody(props: { id: string }) {
       </If>
       <ChatView agentId={props.id} />
       <View class={`${COLUMN} gap-2.5 pb-4 pt-1`}>
+        <SetupNote id={props.id} />
         <Presence when={a()?.state === "blocked"}>
           <PromptCard agent={a()!} card={a()?.prompt} leaving={a()?.state !== "blocked"} />
         </Presence>
@@ -136,7 +191,12 @@ export function AgentView(props: { id: string }) {
   return (
     <View class="flex-1 bg-background">
       <Toolbar id={props.id} />
-      <Body id={props.id} />
+      <View class="min-h-0 flex-1 flex-row">
+        <Body id={props.id} />
+        <If when={isChangesShown()}>
+          <ChangesPanel id={props.id} />
+        </If>
+      </View>
     </View>
   );
 }

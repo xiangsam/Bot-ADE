@@ -37,7 +37,10 @@ export type IconName =
   | "globe"
   | "list"
   | "clock"
-  | "circle";
+  | "circle"
+  | "branch"
+  | "diff"
+  | "refresh";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -331,6 +334,32 @@ const glyphs: Record<IconName, Draw> = {
     c.beginPath();
     c.arc(10, 10, 6, 0, Math.PI * 2);
     c.stroke();
+  },
+  // A branch: a trunk with a side line curving off it, rings at the ends (SF's arrow.triangle.branch family).
+  branch: (c) => {
+    line(c, [6.5, 6.8, 6.5, 13.2]);
+    c.beginPath();
+    c.moveTo(13.5, 6.8);
+    c.bezierCurveTo(13.5, 10.5, 6.5, 9.5, 6.5, 13.2);
+    c.stroke();
+    for (const [x, y] of [[6.5, 4.8], [13.5, 4.8], [6.5, 15.2]]) {
+      c.beginPath();
+      c.arc(x, y, 2, 0, Math.PI * 2);
+      c.stroke();
+    }
+  },
+  // Refresh: an open circle with an arrowhead at its end (arrow.clockwise).
+  refresh: (c) => {
+    c.beginPath();
+    c.arc(10, 10.5, 5.6, -Math.PI * 0.35, Math.PI * 1.45);
+    c.stroke();
+    line(c, [13.2, 3.6, 13.7, 6.3, 11, 6.9]);
+  },
+  // Changes: a plus over a minus, as in a diff.
+  diff: (c) => {
+    line(c, [10, 3.8, 10, 10.2]);
+    line(c, [6.8, 7, 13.2, 7]);
+    line(c, [6.8, 14.6, 13.2, 14.6]);
   },
 };
 

@@ -30,7 +30,7 @@ function out(msg: unknown) {
 const mgr = new AgentManager();
 // After the agents' transcripts have been read once, which touches the images they still use.
 setTimeout(() => pruneImages(), 60_000).unref();
-for (const ev of ["agents", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
+for (const ev of ["agents", "worktrees", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
 mgr.on("log", (s) => log(s));
@@ -59,6 +59,13 @@ const handlers: Record<string, Handler> = {
   "term.focus": (p) => mgr.termFocus(p.stream, p.focused),
   "term.detach": (p) => mgr.detach(p.stream),
   "projects.list": () => mgr.projects(),
+  // Worktrees: each agent can work on its own checkout and branch (see worktrees.ts).
+  "worktrees.list": () => mgr.worktrees(),
+  "worktrees.branches": (p) => mgr.branches(String(p.cwd ?? "")),
+  "worktrees.diff": (p) => mgr.worktreeDiff(String(p.id)),
+  "changes.diff": (p) => mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted"),
+  "worktrees.merge": (p) => mgr.mergeWorktree(String(p.id)),
+  "worktrees.remove": (p) => mgr.removeWorktree(String(p.id), !!p.force),
   "archive.list": () => mgr.archived(),
   "archive.restore": (p) => mgr.restoreArchived(p.id),
   "fs.chooseFolder": (p) => chooseFolder(p?.prompt),

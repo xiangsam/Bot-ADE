@@ -1,7 +1,7 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
 import { batch, computed, effect, LayoutAnimation, signal } from "nsh";
 import { dur, reduced } from "./ui/motion";
-import { core, type Agent, type ChatItem, type ProviderId } from "./lib/core";
+import { core, type Agent, type ChatItem, type ProviderId, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -22,6 +22,9 @@ export interface ArchivedAgent {
   archivedMs: number;
 }
 const archivedList = signal<ArchivedAgent[]>([]);
+/** The worktrees ADE made, with their status (changes, commits, merged). */
+const worktreesSig = signal<Worktree[]>([]);
+export const worktreeList = () => worktreesSig();
 const filter = signal("");
 const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error"; leaving?: boolean }>>([]);
 const recentProjects = signal<Array<{ path: string; name: string }>>([]);
@@ -89,9 +92,11 @@ export function sectionOf(a: Agent): SectionKey {
   return "recent";
 }
 
+const matches = (a: Agent, q: string) => !q || `${a.title} ${a.project} ${a.providerLabel} ${a.worktree?.branch ?? ""}`.toLowerCase().includes(q);
+
 export const sections = computed(() => {
   const q = filter().trim().toLowerCase();
-  const list = agents().filter((a) => !q || `${a.title} ${a.project} ${a.providerLabel}`.toLowerCase().includes(q));
+  const list = agents().filter((a) => matches(a, q));
   const out: Record<SectionKey, Agent[]> = { needs: [], working: [], review: [], recent: [], ended: [] };
   for (const a of list) out[sectionOf(a)].push(a);
   return out;
@@ -198,10 +203,80 @@ export async function refreshProjects() {
   } catch {}
 }
 
+// ---- the sidebar's grouping: by what agents need (status), or by repo and worktree ----
+export type Grouping = "status" | "projects";
+const grouping = signal<Grouping>("status");
+export const sidebarGrouping = () => grouping();
+export function setGrouping(g: Grouping) {
+  grouping.set(g);
+  core.call("prefs.set", { sidebarGrouping: g }).catch(() => {});
+}
+/** Repos folded closed in the projects grouping. */
+const folded = signal<Record<string, boolean>>({});
+export const isFolded = (key: string) => !!folded()[key];
+export const toggleFolded = (key: string) => folded.update((f) => ({ ...f, [key]: !f[key] }));
+
+export interface ProjectGroup {
+  key: string;
+  name: string;
+  path: string;
+  /** Agents in the folder itself, not in a worktree. */
+  local: Agent[];
+  worktrees: { tree: Worktree; agents: Agent[] }[];
+  activityMs: number;
+}
+
+/** Agents by repo, then by worktree; worktrees without agents are listed too, to be removed or used. */
+export const projectGroups = computed((): ProjectGroup[] => {
+  const q = filter().trim().toLowerCase();
+  const groups = new Map<string, ProjectGroup>();
+  const group = (path: string, name: string) => {
+    let g = groups.get(path);
+    if (!g) groups.set(path, (g = { key: path, name, path, local: [], worktrees: [], activityMs: 0 }));
+    return g;
+  };
+  const trees = worktreeList();
+  for (const t of trees) if (!q || `${t.branch} ${t.repoName}`.toLowerCase().includes(q)) group(t.repo, t.repoName).worktrees.push({ tree: t, agents: [] });
+  for (const a of agents()) {
+    if (!matches(a, q)) continue;
+    const repo = a.worktree?.repo ?? a.cwd;
+    const g = group(repo, a.worktree?.repoName ?? a.project);
+    g.activityMs = Math.max(g.activityMs, a.activityMs);
+    if (!a.worktree) {
+      g.local.push(a);
+      continue;
+    }
+    let w = g.worktrees.find((x) => x.tree.id === a.worktree!.id);
+    if (!w) {
+      const tree = trees.find((t) => t.id === a.worktree!.id);
+      if (!tree) {
+        g.local.push(a);
+        continue;
+      }
+      g.worktrees.push((w = { tree, agents: [] }));
+    }
+    w.agents.push(a);
+  }
+  for (const g of groups.values()) {
+    g.activityMs = Math.max(g.activityMs, ...g.worktrees.map((w) => w.tree.createdMs));
+    g.worktrees.sort((a, b) => b.tree.createdMs - a.tree.createdMs);
+    // In a worktree, its agents come first, then the terminals ADE runs for it (setup, servers).
+    for (const w of g.worktrees) w.agents.sort((a, b) => Number(!!a.role) - Number(!!b.role));
+  }
+  return [...groups.values()].sort((a, b) => b.activityMs - a.activityMs);
+});
+
+/** The agents in the order the sidebar shows them. */
+export function sidebarOrder(): Agent[] {
+  if (grouping() === "projects")
+    return projectGroups().flatMap((g) => (isFolded(g.key) ? [] : [...g.local, ...g.worktrees.flatMap((w) => w.agents)]));
+  const s = sections();
+  return [...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended];
+}
+
 /** Moves the selection to the next or previous agent in sidebar order. */
 export function selectAdjacent(delta: 1 | -1) {
-  const s = sections();
-  const order = [...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended];
+  const order = sidebarOrder();
   if (!order.length) return;
   const i = order.findIndex((a) => a.id === selectedId());
   const next = order[(i + delta + order.length) % order.length] ?? order[0];
@@ -219,7 +294,14 @@ async function run<T>(what: string, fn: () => Promise<T>): Promise<T | undefined
   }
 }
 
-export async function createAgent(p: { provider: ProviderId; cwd: string; prompt?: string; model?: string; mode?: string }) {
+export async function createAgent(p: {
+  provider: ProviderId;
+  cwd: string;
+  prompt?: string;
+  model?: string;
+  mode?: string;
+  worktree?: { branch?: string; base?: string };
+}) {
   const a = await run("Couldn't start the agent", () => core.call<Agent>("agents.create", p));
   if (!a) return undefined;
   agentsById.update((m) => ({ ...m, [a.id]: a }));
@@ -384,8 +466,7 @@ export const openFile = (path: string) => run("Couldn't open the file", () => co
 export const chooseFolder = () => run("Couldn't open the folder picker", () => core.call<{ path: string | null }>("fs.chooseFolder", {}));
 
 export async function archiveAgent(id: string) {
-  const s = sections();
-  const order = [...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended];
+  const order = sidebarOrder();
   const i = order.findIndex((a) => a.id === id);
   await run("Couldn't archive", () => core.call("agents.archive", { id }));
   if (selectedId() === id) {
@@ -407,7 +488,11 @@ async function refreshAll() {
     refreshProjects();
     core.call("fs.apps").then((a) => installedApps.set(a), () => {});
     core.call("providers.modes").then((m) => providerModes.set(m), () => {});
-    core.call("prefs.get").then((p) => typeof p?.sidebarWidth === "number" && sidebarW.set(clampSidebar(p.sidebarWidth)), () => {});
+    core.call("prefs.get").then((p) => {
+      if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
+      if (p?.sidebarGrouping === "projects" || p?.sidebarGrouping === "status") grouping.set(p.sidebarGrouping);
+    }, () => {});
+    refreshWorktrees();
     const sel = selectedId();
     if (sel && list.some((a) => a.id === sel)) openChat(sel);
     else if (sel) selectedId.set(null);
@@ -439,7 +524,10 @@ export function startStore() {
     });
     const sel = selectedId();
     if (sel && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
+    // An agent in a worktree that changed state may have changed its files or commits.
+    if (d.agents.some((a) => a.worktree)) refreshWorktreesSoon();
   });
+  core.on("worktrees", () => refreshWorktrees());
   core.on("agent.removed", (d: { id: string }) => {
     batch(() => {
       agentsById.update((m) => {
@@ -522,4 +610,62 @@ export function withAttachments(text: string, list: Attachment[]): { text: strin
   const ready = list.filter((a) => a.path);
   const paths = ready.filter((a) => !a.image).map((a) => (/\s/.test(a.path!) ? `"${a.path}"` : a.path!));
   return { text: [text, paths.join(" ")].filter((x) => x.trim()).join("\n"), images: ready.filter((a) => a.image).map((a) => a.path!) };
+}
+
+// ---- worktrees ---------------------------------------------------------------
+export const worktreeById = (id: string | undefined) => (id ? worktreesSig().find((w) => w.id === id) : undefined);
+let worktreesTimer: ReturnType<typeof setTimeout> | undefined;
+export async function refreshWorktrees() {
+  try {
+    worktreesSig.set(await core.call<Worktree[]>("worktrees.list"));
+  } catch {}
+}
+function refreshWorktreesSoon() {
+  if (worktreesTimer) return;
+  worktreesTimer = setTimeout(() => {
+    worktreesTimer = undefined;
+    refreshWorktrees();
+  }, 1500);
+}
+/** Where a new worktree can branch from, for the repo `cwd` is in (null: not a git repository). */
+export const branchesOf = (cwd: string) =>
+  core.call<{ repo: string; current: string; branches: string[] } | null>("worktrees.branches", { cwd }).catch(() => null);
+/** Remove a worktree with its agents. Without `force`, uncommitted changes refuse it ("dirty"). */
+export async function removeWorktree(id: string, force: boolean): Promise<boolean> {
+  try {
+    const r = await core.call<{ branchDeleted: boolean }>("worktrees.remove", { id, force });
+    const w = worktreeById(id);
+    toast(w ? `Removed ${w.branch}${r.branchDeleted ? " and its merged branch" : ""}` : "Worktree removed");
+    worktreesSig.update((l) => l.filter((x) => x.id !== id));
+    return true;
+  } catch (e) {
+    toast(`Couldn't remove the worktree: ${(e as Error).message}`, "error");
+    return false;
+  }
+}
+export async function mergeWorktree(id: string) {
+  const r = await run("Couldn't merge", () => core.call<{ into: string }>("worktrees.merge", { id }));
+  if (r) toast(`Merged ${worktreeById(id)?.branch ?? "the branch"} into ${r.into}`);
+  refreshWorktrees();
+  return r;
+}
+
+// ---- the changes inspector (⌥⌘0) -------------------------------------------------
+export type ChangeScope = "uncommitted" | "branch";
+const changesShown = signal(false);
+const changeScope = signal<Record<string, ChangeScope>>({});
+export const isChangesShown = () => changesShown();
+export const toggleChanges = (on = !changesShown()) => {
+  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
+  changesShown.set(on);
+};
+/** A worktree agent's changes are its branch's by default; other agents', what isn't committed. */
+export const changeScopeOf = (id: string): ChangeScope => changeScope()[id] ?? (agentsById()[id]?.worktree ? "branch" : "uncommitted");
+export const setChangeScope = (id: string, scope: ChangeScope) => changeScope.update((m) => ({ ...m, [id]: scope }));
+export const loadChanges = (id: string, scope: ChangeScope) => core.call<{ diff: string | null; base?: string }>("changes.diff", { id, scope });
+/** Open an agent's changes in the inspector. */
+export function showChanges(id: string, scope?: ChangeScope) {
+  select(id);
+  if (scope) setChangeScope(id, scope);
+  toggleChanges(true);
 }

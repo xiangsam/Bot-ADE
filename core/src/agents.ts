@@ -14,6 +14,8 @@ import { adeHome, StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
+import { changesDiff, copyIncluded, createWorktree, freePort, git, mergeWorktree, readConfig, removeWorktree, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
+import { execFile } from "node:child_process";
 
 export const L = {
   kind: "ade",
@@ -23,7 +25,25 @@ export const L = {
   title: "ade-title",
   model: "ade-model",
   mode: "ade-mode",
+  /** The ADE worktree (id) it works in. */
+  worktree: "ade-worktree",
+  /** A terminal ADE runs for a worktree: \"setup\" or \"service\" (a dev server). */
+  role: "ade-role",
 } as const;
+
+/** A worktree as the app shows it. */
+export interface WorktreeView extends Worktree {
+  repoName: string;
+  status?: WorktreeStatus;
+}
+
+/** What scripts in a worktree are told about it. */
+const worktreeEnv = (w: Worktree): Record<string, string> => ({
+  ADE_WORKTREE_PATH: w.path,
+  ADE_SOURCE_CHECKOUT_PATH: w.repo,
+  ADE_BRANCH: w.branch,
+});
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** The launch options a terminal's labels carry. */
 /** A user's message with the image files its text names: shown as thumbnails, and the paths of
@@ -67,6 +87,10 @@ export interface AgentView {
   modeLabel?: string;
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
+  /** The worktree it works in. */
+  worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
+  /** A terminal ADE runs for its worktree rather than one the user started. */
+  role?: "setup" | "service";
 }
 
 class Session {
@@ -87,6 +111,8 @@ class Session {
   customTitle?: string;
   prompt: PromptCard | null = null;
   pendingPrompt?: string;
+  /** A worktree setup's end was acted on. */
+  setupHandled = false;
   lastTranscriptMs = 0;
   lastText?: string;
   promptTimer?: NodeJS.Timeout;
@@ -365,6 +391,7 @@ export class AgentManager extends EventEmitter {
   /** Periodic work: prompt detection for CLIs without status, session switches, initial prompts. */
   private housekeeping() {
     if (!this.connected) return;
+    this.followSetups();
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") {
         // Its background sub-agents ended with it: a last look, then settle what still runs.
@@ -593,6 +620,8 @@ export class AgentManager extends EventEmitter {
   private async flushPending(s: Session) {
     const text = s.pendingPrompt;
     if (!text || !this.hc) return;
+    // In a new worktree the first message waits for its setup (installs and the like) to end.
+    if (this.setupRunning(this.worktreeOf(s)?.id)) return;
     s.pendingPrompt = undefined;
     try {
       await this.hc.call("terminal.send", { terminal: s.term.address, text });
@@ -622,6 +651,7 @@ export class AgentManager extends EventEmitter {
   view(s: Session): AgentView {
     const def = PROVIDERS[s.provider];
     const state = this.viewState(s);
+    const wt = this.worktreeOf(s);
     const turn = s.term.turn ?? 0;
     const seen = this.state.state.seenTurn[s.id] ?? 0;
     const firstUser = s.list().find((i) => i.kind === "user") as any;
@@ -639,7 +669,9 @@ export class AgentManager extends EventEmitter {
       usage: s.projector?.usage,
       modeLabel: MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       cwd: s.term.cwd,
-      project: basename(s.term.cwd) || s.term.cwd,
+      project: wt ? basename(wt.repo) : basename(s.term.cwd) || s.term.cwd,
+      worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
+      role: (["setup", "service"] as const).find((r) => r === s.term.labels?.[L.role]),
       title,
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
@@ -688,33 +720,61 @@ export class AgentManager extends EventEmitter {
 
   // ---- commands -----------------------------------------------------------
 
-  async create(p: { provider: ProviderId; cwd: string; prompt?: string; title?: string; model?: string; mode?: string }): Promise<AgentView> {
+  async create(p: {
+    provider: ProviderId;
+    cwd: string;
+    prompt?: string;
+    title?: string;
+    model?: string;
+    mode?: string;
+    /** Work in a new worktree of the repo `cwd` is in: on a new branch from `base`, or on `branch`. */
+    worktree?: { branch?: string; base?: string; name?: string };
+  }): Promise<AgentView> {
     const hc = this.needHc();
     if (!isProvider(p.provider)) throw new Error(`unknown provider ${p.provider}`);
     if (!p.cwd || !existsSync(p.cwd) || !statSync(p.cwd).isDirectory()) throw new Error(`Folder not found: ${p.cwd}`);
+    if (p.model?.trim() && !validModel(p.model.trim())) throw new Error(`“${p.model.trim()}” isn't a model name.`);
     const def = PROVIDERS[p.provider];
+    let wt = this.worktreeAt(p.cwd);
+    let fresh = false;
+    // A branch one of ADE's worktrees already has out: the new agent joins that worktree.
+    const repo = p.worktree?.branch?.trim() ? await repoOf(p.cwd) : null;
+    const joined = repo ? this.state.state.worktrees?.find((w) => w.repo === repo && w.branch === p.worktree!.branch!.trim() && existsSync(w.path)) : undefined;
+    if (joined) wt = joined;
+    else if (p.worktree) {
+      const name = p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim().split("\n")[0] || "work";
+      wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base });
+      copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
+      this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
+      this.state.save();
+      fresh = true;
+      // Its setup first, so the agent's first message can wait for it.
+      await this.startSetup(wt).catch((e) => this.emit("log", `worktree setup: ${e.message}`));
+      this.emit("worktrees", {});
+    }
+    const cwd = wt && p.worktree ? wt.path : p.cwd;
     const id = randomUUID();
     const sid = def.presetSession ? randomUUID() : undefined;
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: p.provider };
     if (sid) labels[L.session] = sid;
     if (p.title) labels[L.title] = p.title;
-    if (p.model?.trim()) {
-      if (!validModel(p.model.trim())) throw new Error(`“${p.model.trim()}” isn't a model name.`);
-      labels[L.model] = p.model.trim();
-    }
+    if (wt) labels[L.worktree] = wt.id;
+    if (p.model?.trim()) labels[L.model] = p.model.trim();
     if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
     const argv = [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))];
-    const t: HcTerminal = await hc.call("terminal.run", {
-      argv,
-      cwd: p.cwd,
-      labels,
-      no_parent: true,
-      size: { cols: 120, rows: 36 },
-    });
-    const full: HcTerminal = { ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? p.cwd };
+    let t: HcTerminal;
+    try {
+      t = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
+    } catch (e) {
+      // Nothing works in the worktree it just made: take it back (the setup with it).
+      if (fresh && wt) await this.removeWorktree(wt.id, true).catch(() => {});
+      throw e;
+    }
+    const full: HcTerminal = { ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd };
     const s = this.adopt(full)!;
     if (p.prompt?.trim()) this.setPending(s, p.prompt.trim());
-    this.state.touchProject(p.cwd);
+    // Recent projects name the repo, not its worktrees.
+    this.state.touchProject(wt ? wt.repo : p.cwd);
     this.markDirty(id);
     return this.view(s);
   }
@@ -867,13 +927,14 @@ export class AgentManager extends EventEmitter {
     this.markDirty(id);
   }
 
-  async archive(id: string) {
+  /** Stop an agent and keep it in the archive; with `forget` (a worktree's own terminals), it just goes. */
+  async archive(id: string, o: { forget?: boolean } = {}) {
     const hc = this.needHc();
     const s = this.need(id);
     const v = this.view(s);
     if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address }).catch(() => {});
     await hc.call("terminal.rm", { terminal: s.term.address }).catch(() => {});
-    this.state.state.archived.unshift({
+    if (!o.forget) this.state.state.archived.unshift({
       id,
       provider: s.provider,
       cwd: s.term.cwd,
@@ -885,6 +946,7 @@ export class AgentManager extends EventEmitter {
       mode: s.term.labels?.[L.mode],
       archivedMs: Date.now(),
       createdMs: s.createdMs,
+      worktree: v.worktree ? { repo: v.worktree.repo, branch: v.worktree.branch, path: v.worktree.path } : undefined,
     });
     // The archive keeps 200 agents; those past it go for good, with their attachments.
     for (const gone of this.state.state.archived.slice(200)) rmSync(join(adeHome(), "files", gone.id), { recursive: true, force: true });
@@ -1027,6 +1089,17 @@ export class AgentManager extends EventEmitter {
     const provider = a.provider as ProviderId;
     const def = PROVIDERS[provider];
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: a.id, [L.provider]: provider };
+    let wt = this.worktreeAt(a.cwd);
+    if (!wt && a.worktree && !existsSync(a.cwd)) {
+      // Its worktree was removed: made again on the same branch, where it was (the CLI finds its
+      // conversation by folder).
+      if (!existsSync(a.worktree.repo)) throw new Error(`${a.worktree.repo} is gone.`);
+      wt = await createWorktree({ repo: a.worktree.repo, name: a.title ?? "work", branch: a.worktree.branch, path: a.worktree.path });
+      this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
+      this.emit("worktrees", {});
+    }
+    if (!existsSync(a.cwd)) throw new Error(`Folder not found: ${a.cwd}`);
+    if (wt) labels[L.worktree] = wt.id;
     if (a.sessionId && !this.canResume(provider, a.cwd, a.sessionId)) a.sessionId = undefined;
     if (a.sessionId) labels[L.session] = a.sessionId;
     if (a.customTitle) labels[L.title] = a.customTitle;
@@ -1041,5 +1114,166 @@ export class AgentManager extends EventEmitter {
     this.state.save();
     const s = this.adopt({ ...t, labels, cwd: t.cwd ?? a.cwd })!;
     return this.view(s);
+  }
+
+  // ---- worktrees ----------------------------------------------------------
+
+  private worktreeAt(path: string): Worktree | undefined {
+    return this.state.state.worktrees?.find((w) => w.path === path);
+  }
+
+  worktreeOf(s: Session): Worktree | undefined {
+    const id = s.term.labels?.[L.worktree];
+    const list = this.state.state.worktrees ?? [];
+    return (id && list.find((w) => w.id === id)) || list.find((w) => w.path === s.term.cwd);
+  }
+
+  private needWorktree(id: string): Worktree {
+    const w = this.state.state.worktrees?.find((x) => x.id === id);
+    if (!w) throw new Error("No such worktree.");
+    return w;
+  }
+
+  private inWorktree(id: string): Session[] {
+    return [...this.sessions.values()].filter((s) => this.worktreeOf(s)?.id === id);
+  }
+
+  private setupRunning(id: string | undefined): boolean {
+    if (!id) return false;
+    const w = this.state.state.worktrees?.find((x) => x.id === id);
+    if (w && readConfig(w.repo).setupAsync) return false;
+    return this.inWorktree(id).some((s) => s.term.labels?.[L.role] === "setup" && s.term.state === "live");
+  }
+
+  /** A shell terminal for a worktree (its setup, or one of its servers), shown with its agents. */
+  private async runInWorktree(w: Worktree, role: "setup" | "service", title: string, script: string, extra: Record<string, string> = {}): Promise<void> {
+    const hc = this.needHc();
+    const id = randomUUID();
+    const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: "shell", [L.title]: title, [L.worktree]: w.id, [L.role]: role };
+    const shell = process.env.SHELL || "/bin/zsh";
+    const vars = { ...worktreeEnv(w), ...extra };
+    const env = `export ${Object.entries(vars).map(([k, v]) => `${k}=${shq(v)}`).join(" ")}`;
+    // A server's terminal stays a shell after it stops, so it can be started again.
+    const body = role === "service" ? `${env}\n${script}\nexec ${shq(shell)} -l` : `${env}\nset -e\n${script}`;
+    const t: HcTerminal = await hc.call("terminal.run", { argv: [shell, "-ilc", body], cwd: w.path, labels, no_parent: true, size: { cols: 120, rows: 36 } });
+    this.adopt({ ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? w.path });
+  }
+
+  /** The repo's setup commands, in a terminal of the new worktree; its servers start once it ends. */
+  private async startSetup(w: Worktree) {
+    const cfg = readConfig(w.repo);
+    if (!cfg.setup.length) return this.startServices(w);
+    const script = cfg.setup.map((c) => `printf '\\033[2m$ %s\\033[0m\\n' ${shq(c)}\n${c}`).join("\n");
+    await this.runInWorktree(w, "setup", "Setup", script);
+  }
+
+  private async startServices(w: Worktree) {
+    const cfg = readConfig(w.repo);
+    if (!cfg.terminals.length || this.inWorktree(w.id).some((s) => s.term.labels?.[L.role] === "service")) return;
+    const names = cfg.terminals.map((t, i) => t.name ?? (cfg.terminals.length > 1 ? `Server ${i + 1}` : "Server"));
+    // Each server gets its own port, the same one each time; others' ports are in reach too.
+    const taken = (this.state.state.worktrees ?? []).filter((x) => x.id !== w.id).flatMap((x) => Object.values(x.ports ?? {}));
+    const ports: Record<string, number> = {};
+    for (const n of names) {
+      const kept = w.ports?.[n];
+      ports[n] = kept && !taken.includes(kept) ? kept : await freePort(3000, 4000, [...taken, ...Object.values(ports)]);
+    }
+    w.ports = ports;
+    this.state.save();
+    const siblings = Object.fromEntries(names.map((n) => [`ADE_SERVICE_${n.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_PORT`, String(ports[n])]));
+    for (const [i, t] of cfg.terminals.entries()) {
+      const port = String(ports[names[i]]);
+      await this.runInWorktree(w, "service", names[i], t.command, { ...siblings, ADE_PORT: port, ADE_URL: `http://localhost:${port}` }).catch((e) =>
+        this.emit("log", `worktree terminal: ${e.message}`),
+      );
+    }
+  }
+
+  /** A finished setup: when it worked it goes (its servers start); when it failed it stays, to be read. */
+  private followSetups() {
+    for (const s of [...this.sessions.values()]) {
+      if (s.term.labels?.[L.role] !== "setup" || s.term.state === "live" || s.setupHandled) continue;
+      s.setupHandled = true;
+      const w = this.worktreeOf(s);
+      if (s.term.exit_code !== 0 || !w) continue;
+      this.archive(s.id, { forget: true })
+        .catch(() => {})
+        .then(() => this.startServices(w))
+        .catch((e) => this.emit("log", `worktree terminal: ${e.message}`));
+    }
+  }
+
+  async worktrees(): Promise<WorktreeView[]> {
+    const list = this.state.state.worktrees ?? [];
+    return Promise.all(list.map(async (w) => ({ ...w, repoName: basename(w.repo), status: await worktreeStatus(w).catch(() => undefined) })));
+  }
+
+  worktreeDiff(id: string): Promise<string> {
+    return worktreeDiff(this.needWorktree(id));
+  }
+
+  /** What an agent changed: "uncommitted" (against HEAD) or, in a worktree, "branch" (against the
+   * commit it started from). */
+  async changes(id: string, scope: "uncommitted" | "branch"): Promise<{ diff: string | null; base?: string }> {
+    const s = this.need(id);
+    const w = this.worktreeOf(s);
+    if (scope === "branch") {
+      if (!w) throw new Error("This agent isn't in a worktree.");
+      return { diff: await worktreeDiff(w), base: w.baseBranch ?? w.base.slice(0, 7) };
+    }
+    return { diff: existsSync(s.term.cwd) ? await changesDiff(s.term.cwd) : null };
+  }
+
+  /** The branches a new worktree can start from, for the repo `cwd` is in. */
+  async branches(cwd: string): Promise<{ repo: string; current: string; branches: string[] } | null> {
+    const repo = await repoOf(cwd);
+    if (!repo) return null;
+    const [current, refs] = await Promise.all([
+      git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).then((x) => x.trim()).catch(() => ""),
+      git(repo, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"]).catch(() => ""),
+    ]);
+    return { repo, current, branches: refs.split("\n").filter(Boolean).slice(0, 200) };
+  }
+
+  /** Remove a worktree: its agents and terminals are archived, its teardown runs, and the folder
+   * goes. With uncommitted changes it refuses (kind "dirty") unless `force`. */
+  async removeWorktree(id: string, force = false): Promise<{ branchDeleted: boolean }> {
+    const w = this.needWorktree(id);
+    if (!force) {
+      const st = await worktreeStatus(w);
+      if (st.dirty) {
+        const e: any = new Error(`${w.branch} has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"}.`);
+        e.kind = "dirty";
+        throw e;
+      }
+    }
+    for (const s of this.inWorktree(id)) await this.archive(s.id, { forget: !!s.term.labels?.[L.role] }).catch(() => {});
+    const cfg = readConfig(w.repo);
+    if (cfg.teardown.length && existsSync(w.path)) {
+      const shell = process.env.SHELL || "/bin/zsh";
+      const failed = await new Promise<string | null>((res) =>
+        execFile(shell, ["-ilc", `set -e\n${cfg.teardown.join("\n")}`], { cwd: w.path, timeout: 120_000, env: { ...process.env, ...worktreeEnv(w) } }, (err, _out, stderr) =>
+          res(err ? String(stderr || err.message).trim().split("\n").slice(-2).join(" ") : null),
+        ),
+      );
+      // Its agents are archived; the folder stays, for what teardown didn't do to be done by hand.
+      if (failed) {
+        this.emit("log", `worktree teardown: ${failed}`);
+        this.emit("worktrees", {});
+        throw new Error(`Teardown failed, so the folder was kept: ${failed}`);
+      }
+    }
+    const r = await removeWorktree(w, true);
+    this.state.state.worktrees = (this.state.state.worktrees ?? []).filter((x) => x.id !== id);
+    this.state.save();
+    this.emit("worktrees", {});
+    return r;
+  }
+
+  /** Merge a worktree's branch into the branch it started from, in the repo's own checkout. */
+  async mergeWorktree(id: string): Promise<{ into: string }> {
+    const r = await mergeWorktree(this.needWorktree(id));
+    this.emit("worktrees", {});
+    return r;
   }
 }

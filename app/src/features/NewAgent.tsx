@@ -1,10 +1,10 @@
 // Start a CLI in a project: harness, folder and an optional first message.
-import { effect, keymap, Scroll, signal, Text, View } from "nsh";
-import { windowState } from "nsh/desktop";
+import { effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
+import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setNewAgentOpen } from "../store";
+import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setNewAgentOpen, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderMark } from "../ui/Icon";
@@ -18,6 +18,25 @@ const PROVIDERS: { id: ProviderId; label: string; note: string }[] = [
 ];
 
 const lastProvider = signal<ProviderId>("claude");
+/** Where the last agent started: in the folder itself, or in a new worktree of its repo. */
+const lastWhere = signal<"local" | "worktree">("local");
+/** A folder New Agent opens with (a worktree's "New Agent in This Worktree…"). */
+const presetFolder = signal<string | null>(null);
+export function openNewAgentIn(path: string) {
+  presetFolder.set(path);
+  setNewAgentOpen(true);
+}
+
+/** The branch a new worktree gets when none is typed, as the core names it. */
+const branchPreview = (text: string) =>
+  "ade/" +
+  (text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/g, "") || "work");
 const launchMemo = signal<Partial<Record<ProviderId, { model?: string; mode?: string }>>>({});
 
 export function NewAgentDialog() {
@@ -29,15 +48,53 @@ export function NewAgentDialog() {
   const viewportH = signal(0);
   const contentH = signal(0);
   const tried = signal(false);
+  const where = signal<"local" | "worktree">(lastWhere());
+  const base = signal("");
+  const branch = signal("");
+  const repoInfo = signal<{ repo: string; current: string; branches: string[] } | null>(null);
+  /** The folder is one of ADE's worktrees: a new agent joins it. */
+  const inWorktree = () => worktreeList().find((w) => w.path === folder());
 
-  // Each time it opens: the current agent's project, else the most recent one.
+  // Each time it opens: the current agent's project (its repo, for a worktree agent), else the most recent one.
+  // Only the opening is tracked: Start remembers the harness and place (lastProvider, lastWhere),
+  // and that must not reset the fields it is still reading.
   effect(() => {
     if (!isNewAgentOpen()) return;
-    tried.set(false);
-    prompt.set("");
-    provider.set(lastProvider());
-    folder.set(selected()?.cwd ?? projects()[0]?.path ?? "");
+    untracked(() => {
+      tried.set(false);
+      prompt.set("");
+      branch.set("");
+      provider.set(lastProvider());
+      where.set(lastWhere());
+      const preset = presetFolder();
+      presetFolder.set(null);
+      const sel = selected();
+      folder.set(preset ?? (sel?.worktree ? sel.worktree.repo : sel?.cwd) ?? projects()[0]?.path ?? "");
+    });
   });
+
+  // Is the folder in a git repository (a worktree can be made), and what can it branch from?
+  effect(() => {
+    const f = folder();
+    if (!isNewAgentOpen() || !f) return repoInfo.set(null);
+    let live = true;
+    branchesOf(f).then((r) => {
+      if (!live) return;
+      repoInfo.set(r);
+      base.set(r?.current && r.current !== "HEAD" ? r.current : r?.branches[0] ?? "");
+    });
+    return () => (live = false);
+  });
+  const worktreeOn = () => where() === "worktree" && !!repoInfo() && !inWorktree();
+
+  const pickBase = () =>
+    Menu.popup(
+      (repoInfo()?.branches ?? []).slice(0, 40).map((b) => ({
+        label: b,
+        checked: b === base(),
+        onSelect: () => base.set(b),
+      })),
+    );
 
   const folderError = () => (tried() && !folder() ? "Choose a project folder." : null);
 
@@ -54,12 +111,14 @@ export function NewAgentDialog() {
     busy.set(true);
     lastProvider.set(provider());
     const shell = provider() === "shell";
+    if (repoInfo() && !inWorktree()) lastWhere.set(where());
     const a = await createAgent({
       provider: provider(),
       cwd: folder(),
       prompt: shell ? undefined : prompt(),
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
+      worktree: worktreeOn() ? { branch: branch().trim() || undefined, base: base() || undefined } : undefined,
     });
     busy.set(false);
     if (a) setNewAgentOpen(false);
@@ -130,6 +189,14 @@ export function NewAgentDialog() {
         <If when={folderError()}>
           <Text class="text-[11px] text-destructive">{folderError()}</Text>
         </If>
+        <If when={inWorktree()}>
+          <View class="flex-row items-center gap-1.5">
+            <Icon name="branch" size={13} tint={tint("muted-foreground")} />
+            <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {`Joins the worktree ${inWorktree()?.branch ?? ""}`}
+            </Text>
+          </View>
+        </If>
         <If when={projects().length > 0}>
           <View class="flex-row flex-wrap gap-1.5">
             <Each of={projects().slice(0, 6)} key={(p) => p.path}>
@@ -146,6 +213,55 @@ export function NewAgentDialog() {
           </View>
         </If>
       </View>
+
+      <If when={repoInfo() && !inWorktree()}>
+        <View class="gap-2">
+          <Text class="text-[12px] font-medium text-muted-foreground">Work in</Text>
+          <Segmented
+            label="Work in"
+            options={[
+              { value: "local", label: "Project Folder", icon: "folder" },
+              { value: "worktree", label: "New Worktree", icon: "branch" },
+            ]}
+            value={where()}
+            onChange={(v) => where.set(v)}
+            class="self-start"
+          />
+          <If when={where() === "worktree"}>
+            <View class="flex-row gap-4">
+              <View class="gap-2">
+                <Text class="text-[12px] font-medium text-muted-foreground">Branch from</Text>
+                <BaseButton
+                  onPress={pickBase}
+                  accessibilityLabel={`Branch from ${base() || "the current branch"}. Choose another`}
+                  class="h-[28px] min-w-[120px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] border border-input bg-field px-2.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Icon name="branch" size={13} tint={tint("muted-foreground")} />
+                  <Text class="flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+                    {base() || "HEAD"}
+                  </Text>
+                  <Icon name="chevron-down" size={11} tint={tint("muted-foreground")} />
+                </BaseButton>
+              </View>
+              <View class="flex-1 gap-2">
+                <Text class="text-[12px] font-medium text-muted-foreground">New branch</Text>
+                <Input
+                  value={branch()}
+                  onChange={({ value }) => branch.set(value)}
+                  placeholder={branchPreview(prompt().split("\n")[0] ?? "")}
+                  accessibilityLabel="New branch name"
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  class="h-[28px] rounded-[7px] border border-input bg-field px-2.5 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
+                />
+              </View>
+            </View>
+            <Text class="text-[11px] leading-[15px] text-muted-foreground">
+              Its own checkout in ~/.ade/worktrees, so it can work beside others. The repo's ade.json setup runs first.
+            </Text>
+          </If>
+        </View>
+      </If>
 
       <If when={provider() !== "shell"}>
         <View class="flex-row gap-4">
@@ -209,7 +325,7 @@ export function NewAgentDialog() {
       {/* A hairline over the buttons while the fields scroll, as Mac sheets show one. */}
       <View class={`-mx-5 -mt-2 flex-row items-center justify-end gap-2 border-t px-5 pt-3 ${contentH() > viewportH() + 1 ? "border-line" : "border-transparent"}`}>
         <Button label="Cancel" onPress={() => setNewAgentOpen(false)} />
-        <Button label={busy() ? "Starting…" : "Start"} variant="prominent" disabled={busy()} onPress={start} />
+        <Button label={busy() ? (worktreeOn() ? "Creating Worktree…" : "Starting…") : "Start"} variant="prominent" disabled={busy()} onPress={start} />
       </View>
     </Dialog>
   );

@@ -46,6 +46,23 @@ export interface Agent {
   modeLabel?: string;
   /** How full the model's context is, from the transcript. */
   usage?: { context: number; window?: number; cost?: number };
+  /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */
+  worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
+  /** A terminal ADE runs for its worktree: its setup, or one of its servers. */
+  role?: "setup" | "service";
+}
+
+export interface Worktree {
+  id: string;
+  repo: string;
+  repoName: string;
+  path: string;
+  branch: string;
+  base: string;
+  baseBranch?: string;
+  newBranch: boolean;
+  createdMs: number;
+  status?: { dirty: number; ahead: number; merged: boolean; exists: boolean };
 }
 
 export type ChatItem =
@@ -65,11 +82,13 @@ class CoreClient {
   private listeners = new Map<string, Set<Listener>>();
   private restarts = 0;
   running = false;
+  /** The shell line that starts the core (a test harness may point it at a scratch ADE_HOME). */
+  command = 'exec "$HOME/.ade/bin/ade-core"';
 
   start() {
     if (this.running) return;
     try {
-      this.child = process.spawn("/bin/sh", ["-c", 'exec "$HOME/.ade/bin/ade-core"'], { stdin: "pipe", lines: true });
+      this.child = process.spawn("/bin/sh", ["-c", this.command], { stdin: "pipe", lines: true });
     } catch (e) {
       this.emit("core", { running: false, error: String(e) });
       return;

@@ -71,6 +71,27 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 - Destructive actions (Archive) confirm through a system alert. Archived sessions live in **Archived Sessions** (⇧⌘A, the palette, or the sidebar footer), where Resume brings the CLI back on the same conversation. A session with nothing in it starts fresh.
 - A prompt card takes one answer. Its options go inert and the chosen one stays tinted, while the footer says the answer was sent, until the CLI shows its next prompt.
 
+## Worktrees (v0.11)
+
+An agent can work in its own git worktree: its own checkout and branch beside the other agents on the same repo. ADE's core owns the git side; everything that runs in a worktree (the agents, its setup, its servers) is a herdr-core terminal labelled with the worktree (`ade-worktree`, `ade-role`).
+
+- **Where:** `~/.ade/worktrees/<repo>-<hash6>/<slug>` (the hash keeps two repos called `app` apart). The branch is `ade/<slug>`, named from the first message unless one is typed, from the chosen base (default: what the repo has checked out). An existing branch can be used instead. A branch one of ADE's worktrees already has out joins that worktree.
+- **New Agent:** once the folder is in a git repo, a "Work in" segmented control offers **Project Folder** or **New Worktree**. New Worktree shows a "Branch from" pull-down and a "New branch" field whose placeholder is the name it will get. The choice is remembered. A folder that is one of ADE's worktrees says "Joins the worktree …".
+- **ade.json** (else `paseo.json`), read from the repo's own checkout so a worktree can't change what runs when the next one is made: `worktree.setup`, `teardown`, `include` (plus `.worktreeinclude`: files git doesn't carry, such as `.env`, copied in when missing), `terminals` (servers) and `setupAsync`. Scripts get `ADE_WORKTREE_PATH`, `ADE_SOURCE_CHECKOUT_PATH` and `ADE_BRANCH`. Each server also gets `ADE_PORT`/`ADE_URL` (a free port from 3000–4000, kept per worktree) and its siblings' `ADE_SERVICE_<NAME>_PORT`.
+- **Setup:** runs first in a "Setup" terminal (each command echoed dim, `set -e`). The agent's first message waits for it unless `setupAsync`. When setup succeeds its terminal goes and the servers start. When it fails it stays, and the chat shows "The worktree's setup failed (exit N) · Show Log". While it runs the chat shows "Setting up the worktree…".
+- **Sidebar:** the search field's group button (Mail's filter button) switches **Group by Status** (the inbox sections) and **Group by Project**. By project, each repo is a disclosure header (chevron, folder, name). Its own agents come first, then each worktree as a 24 pt branch row (branch glyph, name, and "2 changed · 3 ahead", "Merged" in green, or "Folder missing"), with its agents indented 22 pt beneath, the agents before the setup and server terminals. The branch row's ⋯ (on hover) and context menu hold the worktree actions. In the status grouping, a worktree agent's subtitle is its branch.
+- **Toolbar:** a worktree agent's subtitle reads "Claude Code · Opus · repo" followed by a branch token (glyph and name). The token is a pull-down with the worktree actions; its tooltip is the status.
+- **Worktree actions:** Show Changes · New Agent in This Worktree… · Merge into <base>… · Copy Branch Name · Reveal in Finder · Open In · Remove Worktree…
+  - **Merge** is offered only when the branch has commits, nothing uncommitted and isn't merged. It confirms, then merges `--no-ff` in the repo's own checkout. That checkout must have the base checked out, with no uncommitted tracked changes. A merge that conflicts is aborted, leaving everything as it was, with a message to have the agent merge the base first.
+  - **Remove** confirms with what is at stake ("2 uncommitted files and 3 commits not merged"). It archives the worktree's agents, ends its terminals, runs teardown and deletes the folder. The branch is deleted only when ADE made it and it is merged (`git branch -d`). If teardown fails, the folder is kept and the reason shown.
+- **Archive:** archiving the last agent in a worktree says what the worktree holds and offers **Keep Worktree** or **Remove Worktree**. An archived agent remembers its worktree. Restoring it after the worktree was removed makes it again on the same branch at the same path, so the CLI finds its conversation.
+- **Changes inspector (⌥⌘0, the ± toolbar button, View ▸ Show Changes):** a 360 pt panel on the `sidebar` material to the right of chat or terminal. A worktree agent gets a **Branch / Uncommitted** segmented control (default Branch: everything since it started, committed or not); others show "Uncommitted Changes".
+  - A summary line ("2 files · +5 −1 · since main").
+  - A file list: an A/M/D/R mark (green added, red deleted), name, muted folder, and +n −n in tabular figures. Its context menu offers Open, Reveal in Finder and Copy Path.
+  - Below the list, the selected file's diff in the chat's diff style, capped at 4,000 lines.
+  - It refreshes when the scope changes and at each turn's start and end, plus a refresh button.
+  - Untracked files are diffed with `--no-index`, so the index the agent commits from is never touched.
+
 ## Accessibility
 
 Every icon-only control has an `accessibilityLabel`. State is conveyed by text (the state pill and section names) and never by colour alone. Focus rings use `ring`. Reduce Motion is honoured.

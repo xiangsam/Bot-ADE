@@ -132,3 +132,47 @@ test("attachments: files follow the text as paths, images go apart for the CLI t
   expect(withAttachments("Look", list)).toEqual({ text: 'Look\n"/f/a b.pdf"', images: ["/f/shot.png"] });
   expect(withAttachments("", [list[1]])).toEqual({ text: "", images: ["/f/shot.png"] });
 });
+
+test("changes: git diff output becomes files with status, counts and hunks", async () => {
+  const { parseDiff } = await import("./src/features/Changes");
+  const diff = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "index 1..2 100644",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -1,2 +1,2 @@",
+    " keep",
+    "-old",
+    "+new",
+    "\\ No newline at end of file",
+    "diff --git a/new.txt b/new.txt",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/new.txt",
+    "@@ -0,0 +1 @@",
+    "+fresh",
+    "diff --git a/gone.md b/gone.md",
+    "deleted file mode 100644",
+    "--- a/gone.md",
+    "+++ /dev/null",
+    "@@ -1 +0,0 @@",
+    "-bye",
+    "diff --git a/x.png b/y.png",
+    "similarity index 100%",
+    "rename from x.png",
+    "rename to y.png",
+    "diff --git a/logo.png b/logo.png",
+    "Binary files a/logo.png and b/logo.png differ",
+  ].join("\n");
+  const files = parseDiff(diff);
+  expect(files.map((f) => [f.path, f.status, f.added, f.removed, f.binary])).toEqual([
+    ["src/a.ts", "modified", 1, 1, false],
+    ["new.txt", "added", 1, 0, false],
+    ["gone.md", "deleted", 0, 1, false],
+    ["y.png", "renamed", 0, 0, false],
+    ["logo.png", "modified", 0, 0, true],
+  ]);
+  expect(files[0].hunks).toBe("@@ -1,2 +1,2 @@\n keep\n-old\n+new");
+  expect(files[3].from).toBe("x.png");
+  expect(parseDiff("")).toEqual([]);
+});

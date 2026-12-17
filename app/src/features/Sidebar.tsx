@@ -2,11 +2,17 @@
 import { createMotion, effect, keymap, Scroll, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import type { Agent } from "../lib/core";
-import { relativeTime } from "../lib/format";
-import { agentMenu } from "./actions";
+import type { Agent, Worktree } from "../lib/core";
+import { relativeTime, shortPath } from "../lib/format";
+import { agentMenu, worktreeMenu } from "./actions";
 import {
   coreStatus,
+  isFolded,
+  projectGroups,
+  setGrouping,
+  sidebarGrouping,
+  toggleFolded,
+  type ProjectGroup,
   focusComposer,
   isListActive,
   select,
@@ -36,11 +42,17 @@ const TITLES: Record<SectionKey, string> = {
   ended: "Ended",
 };
 
-function subtitle(a: Agent): string {
+/** Where it works: the project, or in a worktree its branch (in the projects grouping the
+ * headers already say so, and the row says what it is doing). */
+function subtitle(a: Agent, grouped = false): string {
+  const where = grouped ? "" : a.worktree ? a.worktree.branch : a.project;
+  const ended = a.role === "setup" ? (a.exitCode ? `failed (exit ${a.exitCode})` : "done") : "ended";
+  if (a.role === "setup" && a.state !== "ended") return [where, "Running setup…"].filter(Boolean).join(" · ");
   if (a.state === "blocked") return a.statusMsg ? `Waiting · ${a.statusMsg}` : "Waiting for you";
-  if (a.state === "working") return a.statusMsg || `${a.project} · working`;
-  if (a.state === "ended") return `${a.project} · ended`;
-  return a.project;
+  if (a.state === "working") return a.statusMsg || [where, "working"].filter(Boolean).join(" · ");
+  if (a.state === "ended") return [where, ended].filter(Boolean).join(" · ");
+  if (a.role === "service") return [where, "server"].filter(Boolean).join(" · ");
+  return where || a.providerLabel;
 }
 
 // Rows that already played their entrance. Launch and search filtering never animate;
@@ -53,7 +65,7 @@ let primed = false;
 const sidebarFocused = isListActive;
 export const deactivateSidebar = () => setListActive(false);
 
-function AgentRow(props: { agent: () => Agent }) {
+function AgentRow(props: { agent: () => Agent; indent?: boolean; grouped?: boolean }) {
   const selected = () => selectedAgentId() === props.agent().id;
   const fresh = primed && !seen.has(props.agent().id);
   seen.add(props.agent().id);
@@ -80,7 +92,7 @@ function AgentRow(props: { agent: () => Agent }) {
         Menu.popup(agentMenu(props.agent()), e.pagePosition);
       }}
       style={m.style}
-      class={`mx-2 flex-row items-center gap-2.5 rounded-[6px] px-2 py-[6px] transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`mx-2 flex-row items-center gap-2.5 rounded-[6px] ${props.indent ? "pl-[22px]" : "pl-2"} pr-2 py-[6px] transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <ProviderMark provider={props.agent().provider} size={20} />
       <View class="min-w-0 flex-1">
@@ -88,7 +100,7 @@ function AgentRow(props: { agent: () => Agent }) {
           {props.agent().title}
         </Text>
         <Text class={`text-[11px] ${props.agent().state === "blocked" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
-          {subtitle(props.agent())}
+          {subtitle(props.agent(), props.grouped)}
         </Text>
       </View>
       <View class="items-end gap-1">
@@ -124,6 +136,92 @@ function Section(props: { k: SectionKey }) {
   );
 }
 
+/** "2 changed · 3 ahead", "Merged", or nothing: what a worktree holds that its base doesn't. */
+export function worktreeSummary(w: Worktree): string {
+  const st = w.status;
+  if (!st) return "";
+  if (!st.exists) return "Folder missing";
+  const parts: string[] = [];
+  if (st.dirty) parts.push(`${st.dirty} changed`);
+  if (st.merged) parts.push("Merged");
+  else if (st.ahead) parts.push(`${st.ahead} ahead`);
+  return parts.join(" · ");
+}
+
+function WorktreeRow(props: { tree: () => Worktree; count: number }) {
+  return (
+    <View
+      role="group"
+      accessible
+      accessibilityLabel={`Worktree ${props.tree().branch}${worktreeSummary(props.tree()) ? `, ${worktreeSummary(props.tree())}` : ""}`}
+      accessibilityActions={[{ name: "menu", label: "Show worktree actions" }]}
+      onAccessibilityAction={() => Menu.popup(worktreeMenu(props.tree()))}
+      onContextMenu={(e) => Menu.popup(worktreeMenu(props.tree()), e.pagePosition)}
+      tooltip={shortPath(props.tree().path)}
+      class="group mx-2 h-[24px] flex-row items-center gap-1.5 rounded-[6px] pl-[22px] pr-1 hover:bg-hover"
+    >
+      <Icon name="branch" size={12} tint={tint("muted-foreground")} />
+      <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {props.tree().branch}
+      </Text>
+      <Text class={`text-[11px] ${props.tree().status?.merged ? "text-success" : "text-faint"}`} style={{ fontVariant: ["tabular-nums"] }}>
+        {worktreeSummary(props.tree())}
+      </Text>
+      <View class="opacity-0 group-hover:opacity-100">
+        <IconButton icon="more" label={`Actions for ${props.tree().branch}`} size="small" tone="muted" onPress={() => Menu.popup(worktreeMenu(props.tree()))} />
+      </View>
+    </View>
+  );
+}
+
+/** One repo: a disclosure header, its own agents, then each worktree's branch and agents. */
+function ProjectSection(props: { group: () => ProjectGroup }) {
+  const open = () => !isFolded(props.group().key);
+  return (
+    <View class="gap-[1px] pb-1.5">
+      <View
+        role="button"
+        focusable
+        accessibilityLabel={`${props.group().name}, ${open() ? "expanded" : "collapsed"}`}
+        accessibilityState={{ expanded: open() }}
+        onPress={() => toggleFolded(props.group().key)}
+        tooltip={shortPath(props.group().path)}
+        class="mx-2 h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <View class={`transition-transform duration-150 motion-reduce:transition-none ${open() ? "rotate-90" : "rotate-0"}`}>
+          <Icon name="chevron-right" size={10} weight={2} tint={tint("muted-foreground")} />
+        </View>
+        <Icon name="folder" size={13} tint={tint("muted-foreground")} />
+        <Text class="flex-1 text-[11px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {props.group().name}
+        </Text>
+      </View>
+      <If when={open()}>
+        <Each of={props.group().local} key={(a) => a.id}>
+          {(a) => <AgentRow agent={a} grouped />}
+        </Each>
+        <Each of={props.group().worktrees} key={(w) => w.tree.id}>
+          {(w) => (
+            <View class="gap-[1px]">
+              <WorktreeRow tree={() => w().tree} count={w().agents.length} />
+              <Each of={w().agents} key={(a) => a.id}>
+                {(a) => <AgentRow agent={a} indent grouped />}
+              </Each>
+            </View>
+          )}
+        </Each>
+      </If>
+    </View>
+  );
+}
+
+function groupingMenu() {
+  return [
+    { label: "Group by Status", checked: sidebarGrouping() === "status", onSelect: () => setGrouping("status") },
+    { label: "Group by Project", checked: sidebarGrouping() === "projects", onSelect: () => setGrouping("projects") },
+  ];
+}
+
 function Connection() {
   const s = () => coreStatus();
   const ok = () => s().running && s().connected;
@@ -139,6 +237,7 @@ function Connection() {
 
 export function Sidebar() {
   const empty = () => {
+    if (sidebarGrouping() === "projects") return projectGroups().length === 0;
     const s = sections();
     return !s.needs.length && !s.working.length && !s.review.length && !s.recent.length && !s.ended.length;
   };
@@ -147,7 +246,7 @@ export function Sidebar() {
   effect(() => {
     if (primed) return;
     const s = sections();
-    if ([...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended].length) primed = true;
+    if ([...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended].length || projectGroups().length) primed = true;
   });
   setTimeout(() => (primed = true), 1500);
   effect(() => {
@@ -174,6 +273,17 @@ export function Sidebar() {
             accessibilityLabel="Search agents"
             class="flex-1 text-[13px] text-foreground"
           />
+          {/* Mail's filter button: how the list is grouped. */}
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={sidebarGrouping() === "projects" ? "Grouped by project. Change grouping" : "Grouped by status. Change grouping"}
+            tooltip="Group by Status or Project"
+            onPress={(e) => Menu.popup(groupingMenu(), e?.pagePosition)}
+            class="h-[20px] w-[20px] items-center justify-center rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Icon name={sidebarGrouping() === "projects" ? "folder" : "list"} size={13} tint={sidebarGrouping() === "projects" ? tint("primary") : tint("muted-foreground")} />
+          </View>
         </View>
       </View>
       <Scroll
@@ -193,11 +303,24 @@ export function Sidebar() {
             </View>
           }
         >
-          <Section k="needs" />
-          <Section k="working" />
-          <Section k="review" />
-          <Section k="recent" />
-          <Section k="ended" />
+          <If
+            when={sidebarGrouping() === "projects"}
+            else={
+              <View>
+                <Section k="needs" />
+                <Section k="working" />
+                <Section k="review" />
+                <Section k="recent" />
+                <Section k="ended" />
+              </View>
+            }
+          >
+            <View class="pt-1">
+              <Each of={projectGroups()} key={(g) => g.key}>
+                {(g) => <ProjectSection group={g} />}
+              </Each>
+            </View>
+          </If>
         </If>
       </Scroll>
       <View class="flex-row items-center border-t border-sidebar-border pr-2">

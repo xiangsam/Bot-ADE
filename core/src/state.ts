@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { Worktree } from "./worktrees.ts";
 
 export interface ArchivedAgent {
   id: string;
@@ -14,6 +15,8 @@ export interface ArchivedAgent {
   mode?: string;
   archivedMs: number;
   createdMs?: number;
+  /** The worktree it worked in, to make again if it was removed when the agent comes back. */
+  worktree?: { repo: string; branch: string; path: string };
 }
 
 export interface AdeState {
@@ -26,6 +29,8 @@ export interface AdeState {
   pending?: Record<string, string>;
   /** Slash commands sent to each CLI (names, newest last), offered even when no list has them. */
   usedCommands?: Record<string, string[]>;
+  /** Worktrees ADE made (see worktrees.ts). */
+  worktrees?: Worktree[];
 }
 
 export function adeHome(): string {

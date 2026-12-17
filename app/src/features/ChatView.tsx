@@ -331,7 +331,7 @@ export function diffStats(diff: string | undefined): { added: number; removed: n
 }
 
 /** A file edit, line by line: removed lines on red, added on green, headers muted. */
-function DiffView(props: { diff: string }) {
+export function DiffView(props: { diff: string; fill?: boolean }) {
   // The leading header repeats the pill's title (the file): only later ones, between files or
   // hunks, are shown.
   const lines = () => {
@@ -341,8 +341,8 @@ function DiffView(props: { diff: string }) {
     return all.slice(i);
   };
   return (
-    <View class="overflow-hidden rounded-[8px] border border-line bg-code">
-      <Scroll class="max-h-[320px]" contentClass="py-1">
+    <View class={`overflow-hidden rounded-[8px] border border-line bg-code ${props.fill ? "min-h-0 shrink" : ""}`}>
+      <Scroll class={props.fill ? "min-h-0 shrink" : "max-h-[320px]"} contentClass="py-1">
         <Each of={lines()} key="index">
           {(line) => {
             const kind = () => (line().startsWith("@@") ? "head" : line()[0] === "+" ? "add" : line()[0] === "-" ? "del" : "ctx");

@@ -1,8 +1,26 @@
 // Agent actions shared by the sidebar's context menu, the toolbar's ⋯ menu,
 // the command palette and the application menu.
+import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
-import type { Agent } from "../lib/core";
-import { archiveAgent, installedApps, openIn, renameAgent, resumeAgent, revealInFinder, stopAgent } from "../store";
+import type { Agent, Worktree } from "../lib/core";
+import {
+  agents,
+  archiveAgent,
+  installedApps,
+  mergeWorktree,
+  openIn,
+  refreshWorktrees,
+  removeWorktree,
+  renameAgent,
+  resumeAgent,
+  revealInFinder,
+  showChanges,
+  stopAgent,
+  toast,
+  worktreeById,
+  worktreeList,
+} from "../store";
+import { openNewAgentIn } from "./NewAgent";
 
 export async function rename(id: string, current: string) {
   const r = await AlertDialog.show({
@@ -16,7 +34,100 @@ export async function rename(id: string, current: string) {
   if (r.action === "rename" && typeof r.value === "string") renameAgent(id, r.value);
 }
 
+/** What removing a worktree would lose, in words ("2 uncommitted files and 3 commits not merged"). */
+function atStake(w: Worktree): string | undefined {
+  const st = w.status;
+  if (!st?.exists) return undefined;
+  const parts: string[] = [];
+  if (st.dirty) parts.push(`${st.dirty} uncommitted file${st.dirty === 1 ? "" : "s"}`);
+  if (st.ahead && !st.merged) parts.push(`${st.ahead} commit${st.ahead === 1 ? "" : "s"} not merged`);
+  return parts.length ? parts.join(" and ") : undefined;
+}
+
+/** The agents working in a worktree (not its setup or server terminals). */
+const workersIn = (id: string) => agents().filter((a) => a.worktree?.id === id && !a.role);
+
+export async function confirmRemoveWorktree(id: string) {
+  await refreshWorktrees();
+  const w = worktreeById(id);
+  if (!w) return;
+  const lose = atStake(w);
+  const n = agents().filter((a) => a.worktree?.id === id).length;
+  const r = await AlertDialog.show({
+    title: `Remove the worktree “${w.branch}”?`,
+    description: [
+      lose
+        ? `It has ${lose}. Removing it deletes the folder; ${w.status?.ahead && !w.status.merged ? "its branch and commits stay in the repo." : "uncommitted work is lost."}`
+        : `Its folder is deleted${w.newBranch ? "; its branch goes too once it is merged." : "; its branch stays."}`,
+      n ? `Its ${n === 1 ? "agent is" : `${n} agents and terminals are`} archived.` : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "remove", label: "Remove Worktree", role: "destructive" },
+    ],
+  });
+  // The user saw what is at stake: uncommitted changes go with it.
+  if (r.action === "remove") await removeWorktree(id, true);
+}
+
+export async function confirmMerge(id: string) {
+  const w = worktreeById(id);
+  if (!w?.baseBranch) return;
+  const r = await AlertDialog.show({
+    title: `Merge “${w.branch}” into ${w.baseBranch}?`,
+    description: `Merges its ${w.status?.ahead ?? 0} commit${w.status?.ahead === 1 ? "" : "s"} in ${w.repoName}'s own checkout, which must have ${w.baseBranch} checked out. A merge that conflicts is taken back.`,
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "merge", label: "Merge" },
+    ],
+  });
+  if (r.action === "merge") await mergeWorktree(id);
+}
+
+/** The actions on a worktree: the sidebar's branch row and the toolbar's branch menu. */
+export function worktreeMenu(w: Worktree) {
+  const first = workersIn(w.id)[0] ?? agents().find((a) => a.worktree?.id === w.id);
+  const canMerge = !!w.baseBranch && !!w.status?.ahead && !w.status.merged && !w.status.dirty;
+  return [
+    { label: "Show Changes", disabled: !first, onSelect: () => first && showChanges(first.id, "branch") },
+    { label: "New Agent in This Worktree…", onSelect: () => openNewAgentIn(w.path) },
+    { type: "separator" as const },
+    {
+      label: w.baseBranch ? `Merge into ${w.baseBranch}…` : "Merge…",
+      disabled: !canMerge,
+      onSelect: () => confirmMerge(w.id),
+    },
+    { label: "Copy Branch Name", onSelect: () => Clipboard.writeText(w.branch).then(() => toast(`Copied ${w.branch}`), () => {}) },
+    { label: "Reveal in Finder", onSelect: () => revealInFinder(w.path) },
+    openInMenu(w.path),
+    { type: "separator" as const },
+    { label: "Remove Worktree…", destructive: true, onSelect: () => confirmRemoveWorktree(w.id) },
+  ];
+}
+
 export async function confirmArchive(id: string, title: string, live: boolean) {
+  const a = agents().find((x) => x.id === id);
+  // The last agent in a worktree: say what the worktree holds, and offer to remove it too.
+  const tree = a?.worktree && !a.role && workersIn(a.worktree.id).length === 1 ? worktreeList().find((w) => w.id === a.worktree!.id) : undefined;
+  if (tree) {
+    await refreshWorktrees();
+    const w = worktreeById(tree.id) ?? tree;
+    const lose = atStake(w);
+    const r = await AlertDialog.show({
+      title: `Archive “${title}”?`,
+      description: `${live ? "The CLI is still running; archiving stops it. " : ""}It works in the worktree “${w.branch}”${lose ? `, which has ${lose}` : ""}. Keep the worktree to come back to it, or remove it${lose ? " and lose what isn't committed" : ""}.`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "remove", label: "Remove Worktree", role: "destructive" },
+        { id: "keep", label: "Keep Worktree" },
+      ],
+    });
+    if (r.action === "keep") archiveAgent(id);
+    else if (r.action === "remove") removeWorktree(w.id, true);
+    return;
+  }
   const r = await AlertDialog.show({
     title: `Archive “${title}”?`,
     description: live ? "The CLI is still running. Archiving stops it; you can resume the conversation later from the archive." : "You can resume the conversation later from the archive.",
@@ -52,10 +163,13 @@ export function openInMenu(path: string | undefined, withShortcut = false) {
 /** The actions on one agent, shared by the row's context menu and the toolbar's ⋯ menu. */
 export function agentMenu(a: Agent) {
   const live = a.state !== "ended";
+  const w = worktreeById(a.worktree?.id);
   return [
     { label: "Rename…", onSelect: () => rename(a.id, a.title) },
+    { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },
     { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
     openInMenu(a.cwd),
+    ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),
     { type: "separator" as const },
     live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
     { type: "separator" as const },

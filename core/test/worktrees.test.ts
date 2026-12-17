@@ -1,0 +1,134 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Worktrees go under ADE_HOME: a temporary one, never the user's.
+const home = mkdtempSync(join(tmpdir(), "ade-wt-home-"));
+process.env.ADE_HOME = home;
+const { copyIncluded, createWorktree, freePort, mergeWorktree, readConfig, removeWorktree, repoOf, slugify, worktreeDiff, worktreeStatus, worktreesRoot } = await import(
+  "../src/worktrees.ts"
+);
+
+function repo(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ade-wt-repo-")));
+  const g = (...a: string[]) => execFileSync("git", ["-C", dir, ...a], { stdio: "pipe" });
+  g("init", "-q", "-b", "main");
+  g("config", "user.email", "t@example.com");
+  g("config", "user.name", "T");
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  g("add", ".");
+  g("commit", "-qm", "first");
+  return dir;
+}
+const git = (dir: string, ...a: string[]) => execFileSync("git", ["-C", dir, ...a], { stdio: "pipe" }).toString().trim();
+
+test("slugify", () => {
+  assert.equal(slugify("Fix the login bug!"), "fix-the-login-bug");
+  assert.equal(slugify("  "), "work");
+  assert.equal(slugify("修复 登录"), "修复-登录");
+  assert.ok(slugify("x".repeat(80)).length <= 40);
+});
+
+test("a new worktree on its own branch, under ADE_HOME", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "Fix login" });
+  assert.equal(w.repo, r);
+  assert.equal(w.branch, "ade/fix-login");
+  assert.equal(w.baseBranch, "main");
+  assert.ok(w.newBranch);
+  assert.ok(w.path.startsWith(join(home, "worktrees")));
+  assert.equal(w.path, join(worktreesRoot(r), "fix-login"));
+  assert.equal(git(w.path, "rev-parse", "--abbrev-ref", "HEAD"), "ade/fix-login");
+  // From inside the worktree, the repo is still the main checkout.
+  assert.equal(await repoOf(w.path), r);
+  // The same name again gets its own folder and branch.
+  const w2 = await createWorktree({ repo: r, name: "Fix login" });
+  assert.equal(w2.branch, "ade/fix-login-2");
+  assert.notEqual(w2.path, w.path);
+});
+
+test("status, diff (untracked included), merge and remove", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "feature" });
+  assert.deepEqual(await worktreeStatus(w), { dirty: 0, ahead: 0, merged: false, exists: true });
+  writeFileSync(join(w.path, "a.txt"), "two\n");
+  writeFileSync(join(w.path, "new.txt"), "fresh\n");
+  const st = await worktreeStatus(w);
+  assert.equal(st.dirty, 2);
+  const diff = await worktreeDiff(w);
+  assert.match(diff, /\+two/);
+  assert.match(diff, /new\.txt/);
+  assert.match(diff, /\+fresh/);
+  // The index the agent commits from is left as it was.
+  assert.equal(git(w.path, "status", "--porcelain"), "M a.txt\n?? new.txt");
+  await assert.rejects(removeWorktree(w), /uncommitted/);
+  await assert.rejects(mergeWorktree(w), /uncommitted/);
+  git(w.path, "add", ".");
+  git(w.path, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "work");
+  assert.equal((await worktreeStatus(w)).ahead, 1);
+  assert.deepEqual(await mergeWorktree(w), { into: "main" });
+  assert.equal(execFileSync("cat", [join(r, "a.txt")]).toString(), "two\n");
+  assert.equal((await worktreeStatus(w)).merged, true);
+  const gone = await removeWorktree(w);
+  assert.equal(gone.branchDeleted, true);
+  assert.ok(!existsSync(w.path));
+});
+
+test("merge refuses a repo on another branch, and takes back a conflict", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "clash" });
+  writeFileSync(join(w.path, "a.txt"), "theirs\n");
+  git(w.path, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qam", "theirs");
+  writeFileSync(join(r, "a.txt"), "ours\n");
+  git(r, "commit", "-qam", "ours");
+  await assert.rejects(mergeWorktree(w), /doesn't merge cleanly/);
+  assert.equal(git(r, "status", "--porcelain"), "");
+  git(r, "checkout", "-qb", "other");
+  await assert.rejects(mergeWorktree(w), /has other checked out/);
+  // Unmerged: the worktree goes, its branch stays.
+  const gone = await removeWorktree(w);
+  assert.equal(gone.branchDeleted, false);
+  assert.equal(git(r, "rev-parse", "--verify", "--quiet", "refs/heads/ade/clash").length > 0, true);
+});
+
+test("an existing branch, and a bad branch name", async () => {
+  const r = repo();
+  git(r, "branch", "topic");
+  const w = await createWorktree({ repo: r, name: "x", branch: "topic" });
+  assert.equal(w.branch, "topic");
+  assert.equal(w.newBranch, false);
+  await assert.rejects(createWorktree({ repo: r, name: "x", branch: "bad..name" }), /valid branch/);
+  await assert.rejects(createWorktree({ repo: tmpdir(), name: "x" }), /git repository/);
+});
+
+test("config: ade.json first, then paseo.json; .worktreeinclude adds files", () => {
+  const r = repo();
+  const none = { setup: [], teardown: [], terminals: [], include: [], setupAsync: false };
+  assert.deepEqual(readConfig(r), none);
+  writeFileSync(join(r, "paseo.json"), JSON.stringify({ worktree: { setup: "npm i", terminals: [{ name: "web", command: "npm run dev" }, { command: " " }] } }));
+  assert.deepEqual(readConfig(r), { ...none, setup: ["npm i"], terminals: [{ name: "web", command: "npm run dev" }] });
+  writeFileSync(join(r, "ade.json"), JSON.stringify({ worktree: { setup: ["a", "b"], teardown: "c", include: ".env", setupAsync: true } }));
+  writeFileSync(join(r, ".worktreeinclude"), "# secrets\n.env.local\n");
+  assert.deepEqual(readConfig(r), { ...none, setup: ["a", "b"], teardown: ["c"], include: [".env", ".env.local"], setupAsync: true });
+});
+
+test("included files: copied once, only from inside the repo", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "inc" });
+  writeFileSync(join(r, ".env"), "KEY=1\n");
+  writeFileSync(join(w.path, "a.txt"), "theirs\n");
+  const copied = copyIncluded(r, w.path, [".env", "a.txt", "../outside", "missing"]);
+  assert.deepEqual(copied, [".env"]);
+  assert.equal(readFileSync(join(w.path, ".env"), "utf8"), "KEY=1\n");
+  assert.equal(readFileSync(join(w.path, "a.txt"), "utf8"), "theirs\n");
+});
+
+test("free ports skip taken ones", async () => {
+  const p = await freePort(3900, 3999);
+  assert.ok(p >= 3900 && p <= 3999);
+  const q = await freePort(3900, 3999, [p]);
+  assert.notEqual(q, p);
+});

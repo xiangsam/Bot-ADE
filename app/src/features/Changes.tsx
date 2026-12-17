@@ -1,0 +1,233 @@
+// The changes inspector (⌥⌘0): what an agent changed, as files and their diffs. In a worktree,
+// the whole branch against where it started; anywhere, what isn't committed yet. Plain git, run by
+// the core in the agent's folder: the CLI is never involved.
+import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
+import { Menu } from "nsh/desktop";
+import type { Agent } from "../lib/core";
+import { agentById, changeScopeOf, loadChanges, openFile, revealInFinder, setChangeScope, toast, toggleChanges, type ChangeScope } from "../store";
+import { IconButton } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { Segmented } from "../ui/Segmented";
+import { Spinner } from "../ui/Status";
+import { tint } from "../ui/theme";
+import { DiffView } from "./ChatView";
+
+export interface FileChange {
+  path: string;
+  /** A renamed file's old path. */
+  from?: string;
+  status: "added" | "deleted" | "renamed" | "modified";
+  binary: boolean;
+  added: number;
+  removed: number;
+  /** Its hunks: "@@" headers and lines. */
+  hunks: string;
+}
+
+/** `git diff` output, file by file. */
+export function parseDiff(diff: string): FileChange[] {
+  const files: FileChange[] = [];
+  let cur: (FileChange & { lines: string[]; inHunks: boolean }) | undefined;
+  const done = () => {
+    if (!cur) return;
+    const { lines, inHunks: _, ...f } = cur;
+    files.push({ ...f, hunks: lines.join("\n") });
+  };
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      done();
+      const m = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
+      cur = { path: m?.[2] ?? line.slice(11), status: "modified", binary: false, added: 0, removed: 0, hunks: "", lines: [], inHunks: false };
+      continue;
+    }
+    if (!cur) continue;
+    if (!cur.inHunks) {
+      if (line.startsWith("new file mode")) cur.status = "added";
+      else if (line.startsWith("deleted file mode")) cur.status = "deleted";
+      else if (line.startsWith("rename from ")) {
+        cur.status = "renamed";
+        cur.from = line.slice(12);
+      } else if (line.startsWith("rename to ")) cur.path = line.slice(10);
+      else if (line.startsWith("Binary files ")) cur.binary = true;
+      else if (line.startsWith("+++ ") && line !== "+++ /dev/null") cur.path = line.slice(4).replace(/^b\//, "");
+      else if (line.startsWith("--- ") && line !== "--- /dev/null" && cur.status === "deleted") cur.path = line.slice(4).replace(/^a\//, "");
+      if (!line.startsWith("@@")) continue;
+      cur.inHunks = true;
+    }
+    if (line.startsWith("+")) cur.added++;
+    else if (line.startsWith("-")) cur.removed++;
+    else if (line.startsWith("\\")) continue;
+    cur.lines.push(line);
+  }
+  done();
+  return files;
+}
+
+const MAX_LINES = 4000;
+const STATUS_MARK: Record<FileChange["status"], string> = { added: "A", deleted: "D", renamed: "R", modified: "M" };
+const STATUS_WORD: Record<FileChange["status"], string> = { added: "added", deleted: "deleted", renamed: "renamed", modified: "modified" };
+
+function FileRow(props: { file: () => FileChange; root: string; selected: boolean; onPress: () => void }) {
+  const name = () => props.file().path.split("/").pop() ?? props.file().path;
+  const dir = () => props.file().path.split("/").slice(0, -1).join("/");
+  const full = () => `${props.root}/${props.file().path}`;
+  return (
+    <View
+      role="option"
+      focusable
+      accessibilityState={{ selected: props.selected }}
+      accessibilityLabel={`${props.file().path}, ${STATUS_WORD[props.file().status]}, ${props.file().added} added, ${props.file().removed} removed`}
+      onPress={props.onPress}
+      onContextMenu={(e) =>
+        Menu.popup(
+          [
+            { label: "Open", disabled: props.file().status === "deleted", onSelect: () => openFile(full()) },
+            { label: "Reveal in Finder", disabled: props.file().status === "deleted", onSelect: () => revealInFinder(full()) },
+            { label: "Copy Path", onSelect: () => Clipboard.writeText(props.file().path).then(() => toast("Copied the path"), () => {}) },
+          ],
+          e.pagePosition,
+        )
+      }
+      class={`mx-1.5 h-[26px] flex-row items-center gap-2 rounded-[5px] px-2 ${props.selected ? "bg-selection" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <Text
+        class={`w-[12px] text-center font-mono text-[10px] font-semibold ${props.file().status === "added" ? "text-success" : props.file().status === "deleted" ? "text-destructive" : "text-muted-foreground"}`}
+      >
+        {STATUS_MARK[props.file().status]}
+      </Text>
+      <Text class="shrink-0 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+        {name()}
+      </Text>
+      <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {dir()}
+      </Text>
+      <If when={!props.file().binary} else={<Text class="text-[11px] text-muted-foreground">Binary</Text>}>
+        <Text class="text-[11px]" style={{ fontVariant: ["tabular-nums"] }}>
+          <Text class="text-success">{props.file().added ? `+${props.file().added}` : ""}</Text>
+          {props.file().added && props.file().removed ? " " : ""}
+          <Text class="text-destructive">{props.file().removed ? `−${props.file().removed}` : ""}</Text>
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+export function ChangesPanel(props: { id: string }) {
+  const a = () => agentById(props.id) as Agent | undefined;
+  const files = signal<FileChange[] | null>(null);
+  const loading = signal(false);
+  const error = signal<string | null>(null);
+  const base = signal<string | undefined>(undefined);
+  const chosen = signal<string | null>(null);
+  const scope = () => changeScopeOf(props.id);
+  let seq = 0;
+
+  const load = async () => {
+    const my = ++seq;
+    loading.set(true);
+    try {
+      const r = await loadChanges(props.id, scope());
+      if (my !== seq) return;
+      error.set(r.diff === null ? "Not in a git repository." : null);
+      base.set(r.base);
+      const list = parseDiff(r.diff ?? "");
+      files.set(list);
+      if (!list.some((f) => f.path === chosen())) chosen.set(list[0]?.path ?? null);
+    } catch (e) {
+      if (my === seq) error.set((e as Error).message);
+    } finally {
+      if (my === seq) loading.set(false);
+    }
+  };
+
+  // Again when the scope changes, and when a turn ends (the agent may have edited or committed).
+  effect(() => {
+    scope();
+    a()?.turn;
+    a()?.state === "working";
+    load();
+  });
+
+  const file = () => files()?.find((f) => f.path === chosen());
+  const totals = () => (files() ?? []).reduce((t, f) => ({ added: t.added + f.added, removed: t.removed + f.removed }), { added: 0, removed: 0 });
+  const hunks = () => {
+    const lines = (file()?.hunks ?? "").split("\n");
+    return lines.length > MAX_LINES ? lines.slice(0, MAX_LINES).join("\n") : file()?.hunks ?? "";
+  };
+  const cut = () => (file()?.hunks ?? "").split("\n").length > MAX_LINES;
+
+  return (
+    <View
+      role="region"
+      accessibilityLabel="Changes"
+      class="h-full w-[360px] border-l border-sidebar-border bg-sidebar"
+      macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
+    >
+      <View class="gap-2 border-b border-line px-3 pb-2.5 pt-2.5">
+        <View class="flex-row items-center gap-2">
+          <If when={a()?.worktree} else={<Text class="flex-1 text-[13px] font-semibold text-foreground">Uncommitted Changes</Text>}>
+            <View class="flex-1">
+              <Segmented<ChangeScope>
+                label="Changes"
+                value={scope()}
+                onChange={(v) => setChangeScope(props.id, v)}
+                options={[
+                  { value: "branch", label: "Branch" },
+                  { value: "uncommitted", label: "Uncommitted" },
+                ]}
+                class="self-start"
+              />
+            </View>
+          </If>
+          <If when={loading()}>
+            <Spinner size={12} />
+          </If>
+          <IconButton icon="refresh" label="Refresh" size="small" tone="muted" onPress={load} />
+          <IconButton icon="close" label="Hide Changes" shortcut="⌥⌘0" size="small" tone="muted" onPress={() => toggleChanges(false)} />
+        </View>
+        <If when={files()?.length}>
+          <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+            {`${files()!.length} file${files()!.length === 1 ? "" : "s"} · +${totals().added} −${totals().removed}${scope() === "branch" && base() ? ` · since ${base()}` : ""}`}
+          </Text>
+        </If>
+      </View>
+      <If
+        when={files()?.length}
+        else={
+          <View class="flex-1 items-center justify-center gap-1 px-6 pb-10">
+            <Icon name="check" size={20} tint={tint("muted-foreground")} />
+            <Text class="text-[13px] font-medium text-muted-foreground">{error() ?? (files() ? "No changes" : "Loading…")}</Text>
+            <If when={!error() && files()}>
+              <Text class="text-center text-[12px] text-muted-foreground">
+                {scope() === "branch" ? "Nothing on this branch yet." : "Everything is committed."}
+              </Text>
+            </If>
+          </View>
+        }
+      >
+        <Scroll class="max-h-[38%] shrink-0 border-b border-line" contentClass="py-1.5" role="listbox" accessibilityLabel="Changed files">
+          <Each of={files() ?? []} key={(f) => f.path}>
+            {(f) => <FileRow file={f} root={a()?.cwd ?? ""} selected={chosen() === f().path} onPress={() => chosen.set(f().path)} />}
+          </Each>
+        </Scroll>
+        <View class="min-h-0 flex-1 gap-2 p-3">
+          <If when={file()}>
+            <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {file()!.from ? `${file()!.from} → ${file()!.path}` : file()!.path}
+            </Text>
+            <If
+              when={!file()!.binary && hunks()}
+              else={<Text class="text-[12px] text-muted-foreground">{file()!.binary ? "A binary file: no text to compare." : "Only its mode changed."}</Text>}
+            >
+              <DiffView diff={hunks()} fill />
+            </If>
+            <If when={cut()}>
+              <Text class="text-[11px] text-muted-foreground">{`Showing the first ${MAX_LINES.toLocaleString()} lines.`}</Text>
+            </If>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
