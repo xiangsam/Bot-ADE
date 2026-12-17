@@ -1,12 +1,13 @@
 {
-  "name": "ADE",
+  "name": "Shepherd",
   "id": "dev.ade.app",
   "version": "0.1.0",
   "build": 1,
+  "icon": "./icon.svg",
   "appearance": "system",
   "theme": "./theme.json",
   "window": {
-    "title": "ADE",
+    "title": "Shepherd",
     "titleBar": {
       "style": "hidden",
       "height": 52

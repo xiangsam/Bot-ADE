@@ -1,6 +1,8 @@
-# ADE
+# Shepherd
 
-An agentic development environment for macOS. Claude Code, Codex and Pi run as **real CLIs** inside [herdr-core](https://github.com/herdrdev/herdr-core) PTYs. The app shows each one either as a native chat or as the live terminal, and you can switch at any moment, even mid-turn. There is no ACP or headless protocol: the chat is a projection of the CLI's own session transcript, and its status comes from OSC 7501 (or is synthesized for Codex).
+<img src="app/icon.svg" width="128" alt="Shepherd's icon: a border collie in a blue bandana">
+
+An agentic development environment (ADE) for macOS. Its personal bot, a border collie, herds the other agents. Claude Code, Codex and Pi run as **real CLIs** inside [herdr-core](https://github.com/herdrdev/herdr-core) PTYs. The app shows each one either as a native chat or as the live terminal, and you can switch at any moment, even mid-turn. There is no ACP or headless protocol: the chat is a projection of the CLI's own session transcript, and its status comes from OSC 7501 (or is synthesized for Codex).
 
 ```
 NSH app (app/)  ──line JSON/stdio──  ade-core (core/, Node 24)  ──framed hc connect──  herdr-core
@@ -14,8 +16,8 @@ scripts/install-core.sh            # installs ~/.ade/bin/ade-core
 cd app && nsh run --target macos
 ```
 
-To install it as an app: `scripts/build-dmg.sh` builds `dist/ADE-<version>.dmg`, with the core
-inside `ADE.app`; open it and drag ADE to Applications. It needs Node 24 or later, herdr-core
+To install it as an app: `scripts/build-dmg.sh` builds `dist/Shepherd-<version>.dmg`, with the core
+inside `Shepherd.app`; open it and drag Shepherd to Applications. It needs Node 24 or later, herdr-core
 (`hc`) and the CLIs on the machine; it finds them through your login shell. It is signed ad hoc,
 so on another Mac, right-click ▸ Open the first time.
 

@@ -43,7 +43,7 @@ import {
   viewModeOf,
   type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
-import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
+import { Icon, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { archiveAsks, confirmArchive } from "./actions";
@@ -408,7 +408,7 @@ function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
   return (
     <View class="flex-1 flex-row items-center gap-2.5">
       {agentId ? (
-        <ProviderGlyph provider={a()?.provider ?? "shell"} size={14} active />
+        a()?.role === "bot" ? <ShepherdAvatar size={15} /> : <ProviderGlyph provider={a()?.provider ?? "shell"} size={14} active />
       ) : (
         <View class="h-[16px] w-[16px] items-center justify-center">
           {/* Canvas icons take one tint: a white copy shows on the highlighted row. */}

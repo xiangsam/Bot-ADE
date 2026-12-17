@@ -324,7 +324,7 @@ function Worktrees() {
         />
       </Row>
     </Group>
-    <Group footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.">
+    <Group footnote="Only worktrees Shepherd made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.">
       <Row label="Clean up after merged pull requests" detail="Once its agents are idle, archives them and removes the worktree.">
         <Toggle
           checked={!!c().merged}
@@ -542,7 +542,7 @@ function Advanced() {
   const c = () => coreInfo();
   return (
     <>
-      <Group title="ADE">
+      <Group title="Shepherd">
         <Row label="Data folder" detail={info() ? shortPath(info()!.home) : "…"}>
           <Button label="Show in Finder" size="small" disabled={!info()} onPress={() => info() && revealInFinder(info()!.home)} />
         </Row>
@@ -550,7 +550,7 @@ function Advanced() {
           <Button label="Show in Finder" size="small" disabled={!logsPath()} onPress={() => logsPath() && revealInFinder(logsPath()!)} />
         </Row>
       </Group>
-      <Group title="herdr-core" footnote="Every agent is a real CLI in a herdr-core terminal; ADE is a view of it.">
+      <Group title="herdr-core" footnote="Every agent is a real CLI in a herdr-core terminal; Shepherd is a view of it.">
         <Row label="Status" last>
           <View class="flex-row items-center gap-1.5">
             <View class={`h-[7px] w-[7px] rounded-full ${c().connected ? "bg-success" : "bg-destructive"}`} />

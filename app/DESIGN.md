@@ -438,3 +438,11 @@ Each CLI's models are read from the CLI itself (core `models.ts`, RPC `providers
 - **Pi:** `pi --list-models`, as `provider/model`. Its default comes from its `settings.json`. A Pi model starts with `--provider p --model rest`, because its own id may contain slashes.
 
 The empty window's composer has Model and Mode pull-downs beside the harness and project, so starting an agent never needs another dialog. The "…" button there still opens New Agent for a branch, base or pull request. New Agent, Settings ▸ Agents and the chat's Claude model menu use the same pop-up (`ModelPicker.tsx`). Its first row is the default the CLI's own config names, and the models follow under their group, in a submenu per group when the list is long. "Other…" takes any name. A typed field shows only when that is chosen, or when the CLI lists nothing.
+
+## Shepherd: the name and the character (v0.16.62)
+
+The app is **Shepherd**, and its personal bot is Shepherd too: a tricolour border collie in a blue bandana that herds the other agents. That fits herdr-core and the bot's job. `app/src/ui/shepherd.ts` holds the dog as SVG paths on a 100-point grid, and those same shapes draw two things:
+- The app icon. `scripts/make-icon.ts` writes `app/icon.svg`, with a sky over a meadow on the macOS tile, and `build-dmg.sh` regenerates it.
+- `ShepherdAvatar`, a Canvas drawn with `Path2D`. It is the bot's mark in the sidebar row, Start Shepherd, the bot's header and ⌘K, and it is faded while the bot isn't running.
+
+A bot started before the rename is still labelled "Bot", and the view calls it Shepherd. Paths and ids keep the old name (`~/.ade`, `ade-core`, `dev.ade.app`, the `[ADE]` note prefix), so existing state, permissions and notifications carry over.

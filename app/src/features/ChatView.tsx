@@ -116,7 +116,7 @@ function NoteRow(props: { text: string }) {
       <View
         role={worker() ? "button" : undefined}
         focusable={!!worker()}
-        accessibilityLabel={`From ADE: ${noteBody(props.text)}${worker() ? ". Open the worker" : ""}`}
+        accessibilityLabel={`From Shepherd: ${noteBody(props.text)}${worker() ? ". Open the worker" : ""}`}
         onPress={() => worker() && select(worker()!)}
         tooltip={worker() ? "Open the worker" : undefined}
         class={`-ml-1.5 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}

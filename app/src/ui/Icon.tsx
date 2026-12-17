@@ -1,6 +1,7 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
-import { Canvas, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, Path2D, type CanvasRenderingContext2D } from "nsh";
+import { SHEPHERD } from "./shepherd";
 import { tint } from "./theme";
 
 export type IconName =
@@ -568,6 +569,37 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
             c.lineWidth = 2;
             line(c, [4, 5.6, 8.6, 10, 4, 14.4]);
             line(c, [10.6, 14.6, 16, 14.6]);
+          }
+        }
+      }}
+    />
+  );
+}
+
+/** Shepherd, the personal bot: the collie of the app icon (the same shapes, ui/shepherd.ts).
+ * `quiet` draws it faded, for a bot that isn't running. */
+export function ShepherdAvatar(props: { size?: number; quiet?: boolean }) {
+  const size = () => props.size ?? 16;
+  return (
+    <Canvas
+      style={{ pointerEvents: "none", width: size(), height: size(), opacity: props.quiet ? 0.45 : 1 }}
+      accessibilityElementsHidden
+      draw={(c, { width }) => {
+        // The head fills the square: the grid's 100 points, a little past the ears and chin.
+        const s = width / 92;
+        c.scale(s, s);
+        c.translate(-4, -6);
+        c.lineCap = "round";
+        c.lineJoin = "round";
+        for (const p of SHEPHERD) {
+          const path = new Path2D(p.d);
+          if (p.stroke) {
+            c.strokeStyle = p.stroke;
+            c.lineWidth = p.width ?? 1.5;
+            c.stroke(path);
+          } else {
+            c.fillStyle = p.fill!;
+            c.fill(path);
           }
         }
       }}

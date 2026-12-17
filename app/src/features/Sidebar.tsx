@@ -38,7 +38,7 @@ import {
   type TimeKey,
 } from "../store";
 import { IconButton } from "../ui/Button";
-import { Icon, ProviderGlyph } from "../ui/Icon";
+import { Icon, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -142,7 +142,9 @@ function AgentRow(props: { agent: () => Agent }) {
       style={m.style}
       class={`mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
     >
-      <ProviderGlyph provider={a().provider} size={13} active={active()} />
+      <If when={a().role === "bot"} else={<ProviderGlyph provider={a().provider} size={13} active={active()} />}>
+        <ShepherdAvatar size={15} quiet={!active()} />
+      </If>
       <Text
         class={`min-w-0 flex-1 text-[13px] ${a().unread ? "font-semibold text-foreground" : a().state === "ended" ? "text-muted-foreground" : "text-foreground"}`}
         style={{ numberOfLines: 1 }}
@@ -370,13 +372,13 @@ function BotRow() {
           <View
             role="button"
             focusable
-            accessibilityLabel="Start the bot, an agent that runs the others"
+            accessibilityLabel="Start Shepherd, the bot that runs the other agents"
             tooltip="An agent that hands work to the others and tells you when they finish"
             onPress={startBot}
             class="mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <Icon name="sparkle" size={13} tint={tint("faint")} />
-            <Text class="flex-1 text-[13px] text-muted-foreground">Start Bot</Text>
+            <ShepherdAvatar size={15} quiet />
+            <Text class="flex-1 text-[13px] text-muted-foreground">Start Shepherd</Text>
           </View>
         }
       >
@@ -396,7 +398,7 @@ function Footer() {
         <View class="h-[6px] w-[6px] rounded-full bg-warning" />
       </If>
       <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined}>
-        {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting ADE core…"}
+        {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting Shepherd’s core…"}
       </Text>
       <IconButton icon="archive" label="Archived Sessions" shortcut={keyLabel("archived")} tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
     </View>

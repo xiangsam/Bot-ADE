@@ -15,5 +15,5 @@ for n in "${ADE_NODE:-}" "$(command -v node 2>/dev/null)" \
     exec "$n" --no-warnings "$here/src/main.ts" "$@"
   fi
 done
-echo "ADE needs Node 24 or later: install it (brew install node) or set ADE_NODE" >&2
+echo "Shepherd needs Node 24 or later: install it (brew install node) or set ADE_NODE" >&2
 exit 1

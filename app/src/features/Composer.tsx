@@ -766,7 +766,7 @@ function LimitStrip(props: { agent: Agent }) {
     <View class="min-h-[34px] flex-row items-center gap-2 border-b border-line bg-well py-1 pl-3.5 pr-1.5" accessibilityLiveRegion="polite">
       <Icon name="clock" size={11} tint={tint("muted-foreground")} />
       <Text class="flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-        {props.agent.resumeAtMs ? `ADE sends “continue” at ${time()}` : "Usage limit reached"}
+        {props.agent.resumeAtMs ? `Shepherd sends “continue” at ${time()}` : "Usage limit reached"}
       </Text>
       <If
         when={props.agent.resumeAtMs}

@@ -106,7 +106,7 @@ export function InstallSheet() {
           <Text role="header" class="text-[15px] font-semibold text-foreground">{`Install ${PROVIDER_LABEL[id()!]}`}</Text>
         </View>
         <If when={info()?.command}>
-          <Text class="text-[12px] text-muted-foreground">Run this in Terminal, then come back; ADE finds it on its own.</Text>
+          <Text class="text-[12px] text-muted-foreground">Run this in Terminal, then come back; Shepherd finds it on its own.</Text>
           <CommandWell command={info()!.command!} />
         </If>
         <If when={info()?.alt}>

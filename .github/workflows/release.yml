@@ -1,4 +1,4 @@
-# Builds ADE.app and its DMG on macOS. A pushed tag (v0.16.60) publishes them as that tag's
+# Builds Shepherd.app and its DMG on macOS. A pushed tag (v0.16.60) publishes them as that tag's
 # GitHub release; a manual run (Actions ▸ Release ▸ Run workflow) only keeps the DMG as an artifact.
 name: Release
 
@@ -45,7 +45,7 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: ADE-dmg
+          name: Shepherd-dmg
           path: dist/*.dmg
           if-no-files-found: error
 
@@ -58,5 +58,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.dmg --clobber
           else
-            gh release create "$TAG" dist/*.dmg --title "ADE ${TAG#v}" --generate-notes
+            gh release create "$TAG" dist/*.dmg --title "Shepherd ${TAG#v}" --generate-notes
           fi

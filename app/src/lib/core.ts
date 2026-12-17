@@ -129,9 +129,9 @@ class CoreClient {
     this.child.on("stderr", (line: string) => console.log("[core]", line));
     this.child.on("exit", (r) => {
       this.running = false;
-      for (const p of this.pending.values()) p.reject(new Error("ADE core stopped"));
+      for (const p of this.pending.values()) p.reject(new Error("Shepherd’s core stopped"));
       this.pending.clear();
-      this.emit("core", { running: false, error: `ADE core exited (${r.code ?? r.signal})` });
+      this.emit("core", { running: false, error: `Shepherd’s core exited (${r.code ?? r.signal})` });
       // Restart with backoff.
       const delay = Math.min(500 * 2 ** this.restarts++, 10000);
       setTimeout(() => this.start(), delay);
@@ -162,7 +162,7 @@ class CoreClient {
   }
 
   call<T = any>(m: string, p: Record<string, unknown> = {}): Promise<T> {
-    if (!this.child || !this.running) return Promise.reject(new Error("ADE core is not running"));
+    if (!this.child || !this.running) return Promise.reject(new Error("Shepherd’s core is not running"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });

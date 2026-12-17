@@ -75,7 +75,7 @@ function applicationMenu() {
     Menu.setApplicationMenu([
       // The first menu is macOS's app menu, titled with the app's name.
       {
-        label: "ADE",
+        label: "Shepherd",
         submenu: [
           { role: "about" },
           { type: "separator" },
@@ -244,7 +244,7 @@ function App() {
   // The window's title names the selected agent (the Window menu, Mission Control, VoiceOver).
   effect(() => {
     const a = selected();
-    win.set({ title: a ? `${a.title} — ${a.providerLabel}` : "ADE" });
+    win.set({ title: a ? `${a.title} — ${a.providerLabel}` : "Shepherd" });
   });
   return (
     <View class="flex-1 flex-row">

@@ -168,7 +168,7 @@ export function ArchiveDialog() {
         />
       </View>
       <If when={tab() === "cli"}>
-        <Text class="text-[12px] text-muted-foreground">Sessions started outside ADE. Opening one resumes it here.</Text>
+        <Text class="text-[12px] text-muted-foreground">Sessions started outside Shepherd. Opening one resumes it here.</Text>
       </If>
       <View class="h-[28px] flex-row items-center gap-1.5 rounded-[6px] bg-well px-2 focus-within:outline-2 focus-within:outline-ring">
         <Icon name="search" size={13} tint={tint("muted-foreground")} />

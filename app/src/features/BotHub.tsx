@@ -114,7 +114,7 @@ export function TodayView() {
         </View>
       </If>
       <View class="flex-row">
-        <Button label="Ask Bot to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended"} />
+        <Button label="Ask Shepherd to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended"} />
       </View>
     </Scroll>
   );
@@ -215,7 +215,7 @@ export function RoutinesView() {
   return (
     <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-3 px-6 pb-10 pt-6">
       <View class="flex-row items-center px-1">
-        <Text class="flex-1 text-[12px] text-muted-foreground">The bot gets each prompt at its time, while ADE is open.</Text>
+        <Text class="flex-1 text-[12px] text-muted-foreground">The bot gets each prompt at its time, while Shepherd is open.</Text>
         <Button label="New Routine" size="small" onPress={() => editRoutine({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
       </View>
       <If

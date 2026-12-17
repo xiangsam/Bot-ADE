@@ -7,7 +7,7 @@ import { modelLabel } from "../ui/Meter";
 import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
-import { Icon } from "../ui/Icon";
+import { Icon, ShepherdAvatar } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
@@ -50,7 +50,10 @@ function Toolbar(props: { id: string }) {
         <IconButton icon="sidebar" label="Show Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
       </If>
       <View class="min-w-0 shrink flex-row items-center gap-1.5">
-        {/* The bot's folder is its own business: its header is just "Bot ⌄". */}
+        {/* The bot's folder is its own business: its header is its face and "Shepherd ⌄". */}
+        <If when={a()?.role === "bot"}>
+          <ShepherdAvatar size={18} />
+        </If>
         <If when={a()?.role !== "bot"}>
           <Text class="shrink-0 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
             {project()}
@@ -101,7 +104,7 @@ function Toolbar(props: { id: string }) {
       {/* The bot's view is a hub: its chat, today's agents, its routines (⌘2 still shows its terminal). */}
       <If when={a()?.role === "bot"}>
         <Segmented<BotTab>
-          label="Bot"
+          label="Shepherd"
           value={botTab() === "chat" && !chat() ? "chat" : botTab()}
           onChange={(v) => {
             setBotTab(v);

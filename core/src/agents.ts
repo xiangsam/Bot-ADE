@@ -996,7 +996,10 @@ export class AgentManager extends EventEmitter {
       s.workingSince = !Number.isNaN(t) && Date.now() - t < 6 * 3600_000 ? t : Date.now();
     }
     const scratch = !wt && this.isScratch(s.term.cwd);
+    // The bot is Shepherd (one started before it had that name is still labelled "Bot").
+    const botTitle = s.term.labels?.[L.role] === "bot" && s.customTitle === "Bot" ? "Shepherd" : undefined;
     const title =
+      botTitle ||
       s.customTitle ||
       s.title ||
       (firstUser?.text ? firstUser.text.split("\n")[0].slice(0, 60) : "") ||
@@ -2614,7 +2617,7 @@ export class AgentManager extends EventEmitter {
     // An archived bot comes back with its conversation rather than a second one starting.
     const archived = this.state.state.archived.find((a) => a.role === "bot" && existsSync(a.cwd));
     if (archived) return this.restoreArchived(archived.id);
-    return this.create({ provider: "claude", cwd: dir, title: "Bot", role: "bot" });
+    return this.create({ provider: "claude", cwd: dir, title: "Shepherd", role: "bot" });
   }
 
   // ---- the bot's routines ---------------------------------------------------
