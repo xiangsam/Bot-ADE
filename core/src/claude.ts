@@ -64,6 +64,8 @@ export class ClaudeProjector {
   background = new Set<string>();
   /** How full the context is after the latest reply. */
   usage?: Usage;
+  private tallied = new Map<string, { input: number; cached: number; output: number }>();
+  private totals = { input: 0, cached: 0, output: 0 };
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
   private commands = new Map<string, Extract<ChatItem, { kind: "command" }>>();
   private lastCommand?: Extract<ChatItem, { kind: "command" }>;
@@ -117,7 +119,14 @@ export class ClaudeProjector {
     if (u) {
       const context = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
       const model = typeof o.message?.model === "string" && !o.message.model.startsWith("<") ? o.message.model : this.usage?.model;
-      if (context > 0) this.usage = { context, ...(model ? { model } : {}) };
+      // Each content block's line repeats its message's usage: count a message once, at its latest.
+      const t = { input: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), cached: u.cache_read_input_tokens ?? 0, output: u.output_tokens ?? 0 };
+      const key = String(o.message?.id ?? o.uuid ?? this.tallied.size);
+      const was = this.tallied.get(key);
+      this.tallied.set(key, t);
+      for (const k of ["input", "cached", "output"] as const) this.totals[k] += t[k] - (was?.[k] ?? 0);
+      if (context > 0) this.usage = { context, ...(model ? { model } : {}), ...this.totals };
+      else if (this.usage) this.usage = { ...this.usage, ...this.totals };
     }
     switch (o.type) {
       case "user": {

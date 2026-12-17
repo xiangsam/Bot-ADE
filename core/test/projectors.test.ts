@@ -138,7 +138,7 @@ test("usage: context tokens per provider, Codex's window, Pi's running cost", as
   const { PiProjector } = await import("../src/pi.ts");
   const c = new ClaudeProjector();
   c.push(JSON.stringify({ type: "assistant", uuid: "a", message: { role: "assistant", content: [{ type: "text", text: "hi" }], usage: { input_tokens: 2, cache_creation_input_tokens: 30000, cache_read_input_tokens: 1000, output_tokens: 700 } } }));
-  assert.deepEqual(c.usage, { context: 31702 });
+  assert.deepEqual(c.usage, { context: 31702, input: 30002, cached: 1000, output: 700 });
   const x = new CodexProjector();
   x.push(JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 19463, output_tokens: 192, total_tokens: 19655 }, model_context_window: 258400 } } }));
   assert.deepEqual(x.usage, { context: 19655, window: 258400 });
@@ -151,6 +151,28 @@ test("usage: context tokens per provider, Codex's window, Pi's running cost", as
   turn("2", 9100, 0.0007);
   assert.equal(p.usage?.context, 9100);
   assert.ok(Math.abs((p.usage?.cost ?? 0) - 0.0012) < 1e-9);
+});
+test("usage totals: Claude counts a message once across its blocks; Codex's running total; Pi sums", async () => {
+  const { ClaudeProjector } = await import("../src/claude.ts");
+  const { CodexProjector } = await import("../src/codex.ts");
+  const { PiProjector } = await import("../src/pi.ts");
+  const c = new ClaudeProjector();
+  const block = (uuid: string, id: string, out: number) =>
+    c.push(JSON.stringify({ type: "assistant", uuid, message: { id, role: "assistant", content: [{ type: "text", text: "x" }], usage: { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: out } } }));
+  block("a1", "m1", 5);
+  block("a2", "m1", 50); // the same message's next block: its latest usage replaces the first
+  block("a3", "m2", 7);
+  assert.equal(c.usage?.input, 220);
+  assert.equal(c.usage?.cached, 2000);
+  assert.equal(c.usage?.output, 57);
+  const x = new CodexProjector();
+  x.push(JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { total_tokens: 500 }, total_token_usage: { input_tokens: 9000, cached_input_tokens: 6000, output_tokens: 400 } } } }));
+  assert.deepEqual([x.usage?.input, x.usage?.cached, x.usage?.output], [3000, 6000, 400]);
+  const p = new PiProjector();
+  const turn = (id: string) => p.push(JSON.stringify({ type: "message", id, message: { role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input: 10, output: 3, cacheRead: 100, cacheWrite: 20, totalTokens: 133 } } }));
+  turn("1");
+  turn("2");
+  assert.deepEqual([p.usage?.input, p.usage?.cached, p.usage?.output], [60, 200, 6]);
 });
 test("usage names the model the transcript reports", async () => {
   const { ClaudeProjector } = await import("../src/claude.ts");

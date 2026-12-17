@@ -98,7 +98,7 @@ function Trailing(props: { agent: Agent }) {
           }
         >
           <View class="flex-row items-center gap-1" accessible accessibilityLabel={`Snoozed until ${wakeText(a().snoozedUntil!)}`}>
-            <Icon name="clock" size={10} tint={tint("faint")} />
+            <Icon name="clock" size={9} tint={tint("faint")} />
             <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
               {wakeText(a().snoozedUntil!)}
             </Text>

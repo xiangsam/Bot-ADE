@@ -475,9 +475,11 @@ test("snooze: an hour, this evening before 5 PM, tomorrow and next Monday at 9; 
   expect(c[1].until).toBe(new Date(2026, 11, 16, 18, 0).getTime());
   expect(c[2].until).toBe(new Date(2026, 11, 17, 9, 0).getTime());
   expect(c[3].until).toBe(new Date(2026, 11, 21, 9, 0).getTime());
-  // After 5 PM, no evening; on a Sunday, next week is a week from tomorrow's Monday.
+  // After 5 PM, no evening; on a Sunday, next week is tomorrow's Monday (and "Tomorrow" isn't offered twice).
   expect(snoozeChoices(new Date(2026, 11, 16, 18, 0)).map((x) => x.label)).not.toContain("Until This Evening");
-  expect(snoozeChoices(new Date(2026, 11, 20, 10, 0))[3].until).toBe(new Date(2026, 11, 28, 9, 0).getTime());
+  const sun = snoozeChoices(new Date(2026, 11, 20, 18, 0));
+  expect(sun.map((x) => x.label)).toEqual(["For 1 Hour", "Until Next Week"]);
+  expect(sun[1].until).toBe(new Date(2026, 11, 21, 9, 0).getTime());
   // On a Monday, next week is the Monday after.
   expect(snoozeChoices(new Date(2026, 11, 21, 10, 0))[3].until).toBe(new Date(2026, 11, 28, 9, 0).getTime());
   const t = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -486,4 +488,7 @@ test("snooze: an hour, this evening before 5 PM, tomorrow and next Monday at 9; 
   expect(wakeText(nine.getTime(), wed.getTime())).toBe(`Tomorrow ${t(nine)}`);
   const mon = new Date(2026, 11, 21, 9, 0);
   expect(wakeText(mon.getTime(), wed.getTime())).toBe(`${mon.toLocaleDateString(undefined, { weekday: "short" })} ${t(mon)}`);
+  // A week out, from a Monday: still the weekday.
+  const nextMon = new Date(2026, 11, 28, 9, 0);
+  expect(wakeText(nextMon.getTime(), new Date(2026, 11, 21, 10, 0).getTime())).toBe(`${nextMon.toLocaleDateString(undefined, { weekday: "short" })} ${t(nextMon)}`);
 });

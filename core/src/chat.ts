@@ -33,6 +33,10 @@ export interface Usage {
   cost?: number;
   /** The model the latest reply came from, as the transcript names it. */
   model?: string;
+  /** The session's tokens so far: input not read from a cache (cache writes included), input read from one, and output. */
+  input?: number;
+  cached?: number;
+  output?: number;
 }
 
 export interface ProjectionUpdate {

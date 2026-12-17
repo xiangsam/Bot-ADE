@@ -17,10 +17,9 @@ const at = (base: Date, days: number, hour: number) => {
 export function snoozeChoices(now = new Date()): SnoozeChoice[] {
   const out: SnoozeChoice[] = [{ label: "For 1 Hour", until: now.getTime() + 3_600_000 }];
   if (now.getHours() < 17) out.push({ label: "Until This Evening", until: at(now, 0, 18) });
-  out.push({ label: "Until Tomorrow", until: at(now, 1, 9) });
-  // Next Monday; on a Sunday, tomorrow is Monday already, so a week later.
-  const toMonday = ((8 - now.getDay()) % 7) || 7;
-  out.push({ label: "Until Next Week", until: at(now, toMonday === 1 ? 8 : toMonday, 9) });
+  // Next week is the coming Monday; on a Sunday that is tomorrow, so "Tomorrow" would say it twice.
+  if (now.getDay() !== 0) out.push({ label: "Until Tomorrow", until: at(now, 1, 9) });
+  out.push({ label: "Until Next Week", until: at(now, ((8 - now.getDay()) % 7) || 7, 9) });
   return out;
 }
 
@@ -33,6 +32,6 @@ export function wakeText(until: number, now = Date.now()): string {
   const days = Math.floor((until - day0.getTime()) / 86_400_000);
   if (days <= 0) return time;
   if (days === 1) return `Tomorrow ${time}`;
-  if (days < 7) return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
+  if (days <= 7) return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
   return `${d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time}`;
 }

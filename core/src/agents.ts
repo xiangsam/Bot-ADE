@@ -810,7 +810,7 @@ export class AgentManager extends EventEmitter {
       turn,
       unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
-      snoozedUntil: snoozeLeft(this.state.state.snoozed?.[s.id], turn, state),
+      snoozedUntil: this.snoozedUntil(s.id, turn, state, s.provider === "shell"),
       workingSinceMs: working ? s.workingSince : undefined,
       queued: this.state.state.queue?.[s.id]?.length ? this.state.state.queue[s.id] : undefined,
       createdMs: s.createdMs,
@@ -1452,6 +1452,18 @@ export class AgentManager extends EventEmitter {
     this.state.state.pinned = on ? [id, ...list] : list;
     this.state.save();
     this.markDirty(id);
+  }
+
+  /** A view's snooze. Needing you wakes it for good: the entry goes, so a cancelled prompt doesn't send it back. */
+  private snoozedUntil(id: string, turn: number, state: string, shell: boolean): number | undefined {
+    const z = this.state.state.snoozed?.[id];
+    if (!z) return undefined;
+    if (state === "blocked" || state === "error") {
+      delete this.state.state.snoozed![id];
+      this.state.save();
+      return undefined;
+    }
+    return snoozeLeft(z, turn, state, Date.now(), shell);
   }
 
   /** Snooze an agent until `until` (ms), or wake it (null). A turn that ends after this wakes it too. */
@@ -2372,8 +2384,9 @@ export class AgentManager extends EventEmitter {
   }
 }
 
-/** When a snooze ends, while it still holds: not once its time passed, a later turn ended, or the agent needs you. */
-export function snoozeLeft(z: { until: number; turn: number } | undefined, turn: number, state: string, now = Date.now()): number | undefined {
-  if (!z || z.until <= now || turn > z.turn || state === "blocked" || state === "error") return undefined;
+/** When a snooze ends, while it still holds: not once its time passed, a later turn ended, or the agent
+ * needs you. A shell's "turn" is only a command ending, so only the time wakes it. */
+export function snoozeLeft(z: { until: number; turn: number } | undefined, turn: number, state: string, now = Date.now(), shell = false): number | undefined {
+  if (!z || z.until <= now || (!shell && turn > z.turn) || state === "blocked" || state === "error") return undefined;
   return z.until;
 }
