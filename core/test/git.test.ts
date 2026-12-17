@@ -176,6 +176,39 @@ test("a snapshot from a copy of the index leaves the index and staged work alone
   assert.equal(git(r, "show", `${snap}:s.txt`), "s");
 });
 
+test("snapshots see edits to files git was told not to watch, and files outside a sparse cone", async () => {
+  const r = repo();
+  mkdirSync(join(r, "in"));
+  mkdirSync(join(r, "out"));
+  writeFileSync(join(r, "in", "x.txt"), "x\n");
+  writeFileSync(join(r, "out", "y.txt"), "y\n");
+  writeFileSync(join(r, "conf.local"), "orig\n");
+  writeFileSync(join(r, "skip.local"), "orig\n");
+  git(r, "add", ".");
+  git(r, "commit", "-qm", "files");
+  git(r, "update-index", "--assume-unchanged", "conf.local");
+  git(r, "update-index", "--skip-worktree", "skip.local");
+  const idx = readFileSync(join(r, ".git", "index"));
+  const start = (await snapshot(r))!;
+  writeFileSync(join(r, "conf.local"), "agent\n");
+  writeFileSync(join(r, "skip.local"), "agent\n");
+  const end = (await snapshot(r))!;
+  assert.equal(git(r, "show", `${end}:conf.local`), "agent");
+  assert.equal(git(r, "show", `${end}:skip.local`), "agent");
+  assert.deepEqual(readFileSync(join(r, ".git", "index")), idx, "the user's flags stay");
+  assert.deepEqual(await restoreSnapshot(r, start, end), { restored: 2, removed: 0, skipped: [] });
+  assert.equal(readFileSync(join(r, "conf.local"), "utf8"), "orig\n");
+  // Sparse: out/ isn't checked out; the agent writes a file there anyway.
+  git(r, "sparse-checkout", "set", "--cone", "in");
+  const s2 = (await snapshot(r))!;
+  assert.equal(git(r, "show", `${s2}:out/y.txt`), "y", "files not checked out aren't taken as deleted");
+  mkdirSync(join(r, "out"), { recursive: true });
+  writeFileSync(join(r, "out", "new.txt"), "n\n");
+  const e2 = (await snapshot(r))!;
+  assert.equal(git(r, "show", `${e2}:out/new.txt`), "n");
+  assert.equal(git(r, "show", `${e2}:out/y.txt`), "y");
+});
+
 test("renames: commit moves the file instead of copying it; discard brings back the old name", async () => {
   const r = repo();
   git(r, "mv", "a.txt", "renamed.txt");

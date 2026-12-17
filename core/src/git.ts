@@ -250,12 +250,32 @@ export async function snapshot(cwd: string): Promise<string | null> {
       }
     }
     if (!copied && head) await gitEnv(top, ["read-tree", head], env);
-    await gitEnv(top, ["add", "-A", "--", "."], env, 120_000);
+    if (copied) await unflag(top, env);
+    // --sparse: a file the agent writes outside a sparse checkout's cone is taken too; files not
+    // checked out keep their skip-worktree bit, so they aren't read as deleted.
+    await gitEnv(top, ["add", "-A", ...(copied ? ["--sparse"] : []), "--", "."], env, 120_000);
     const tree = (await gitEnv(top, ["write-tree"], env)).trim();
     return (await gitEnv(top, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "ADE checkpoint"], env)).trim();
   } finally {
     rmSync(index, { force: true });
   }
+}
+
+/** In the copied index, let `add -A` see every file on disk: clear assume-unchanged everywhere, and
+ * skip-worktree where the file is there (only one that isn't checked out keeps it). */
+async function unflag(top: string, env: Record<string, string>) {
+  const out = await gitEnv(top, ["ls-files", "-v", "-z"], env);
+  const assumed: string[] = [];
+  const skipped: string[] = [];
+  for (const e of out.split("\0")) {
+    if (e.length < 3) continue;
+    const tag = e[0];
+    const path = e.slice(2);
+    if (tag !== tag.toUpperCase()) assumed.push(path);
+    if (tag.toUpperCase() === "S" && existsSync(join(top, path))) skipped.push(path);
+  }
+  for (const [flag, paths] of [["--no-assume-unchanged", assumed], ["--no-skip-worktree", skipped]] as const)
+    for (let i = 0; i < paths.length; i += 200) await gitEnv(top, ["update-index", flag, "--", ...paths.slice(i, i + 200)], env);
 }
 
 export const checkpointRef = (agent: string, n: number, end: "start" | "end" | "undo") => `refs/ade/checkpoints/${agent}/${n}-${end}`;
@@ -322,9 +342,18 @@ export async function restoreSnapshot(cwd: string, start: string, end: string, u
     }
     removed++;
   }
-  for (const e of own.filter((e) => e.status !== "A")) {
-    await git(top, ["restore", `--source=${start}`, "--worktree", "--", e.path]);
-    restored++;
+  // Restored through a temporary index of the start snapshot: the user's index may mark a path
+  // skip-worktree, or put it outside a sparse cone, and git would refuse it.
+  const index = join(tmpdir(), `ade-index-${randomUUID()}`);
+  try {
+    const env = { GIT_INDEX_FILE: index };
+    await gitEnv(top, ["read-tree", start], env);
+    for (const e of own.filter((e) => e.status !== "A")) {
+      await gitEnv(top, ["restore", `--source=${start}`, "--worktree", "--", e.path], env);
+      restored++;
+    }
+  } finally {
+    rmSync(index, { force: true });
   }
   return { restored, removed, skipped };
 }
