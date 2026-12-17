@@ -110,7 +110,11 @@ class CoreClient {
   private restarts = 0;
   running = false;
   /** The shell line that starts the core (a test harness may point it at a scratch ADE_HOME). */
-  command = 'exec "$HOME/.ade/bin/ade-core"';
+  // Inside ADE.app the core ships in Contents/Resources/core (found from the app's own
+  // executable, this shell's parent); a development run uses the one install-core.sh set up.
+  command =
+    'app="$(ps -o comm= -p $PPID)"; c="${app%/MacOS/*}/Resources/core/bin/ade-core"; ' +
+    'case "$app" in */Contents/MacOS/*) [ -x "$c" ] && exec "$c";; esac; exec "$HOME/.ade/bin/ade-core"';
 
   start() {
     if (this.running) return;

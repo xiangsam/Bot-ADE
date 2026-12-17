@@ -1,0 +1,19 @@
+#!/bin/sh
+# Starts the core that ships beside this file (inside ADE.app, or in the repo) with Node 24 or
+# later. An app opened from the Dock doesn't get the login shell's PATH, so Node is looked for
+# in $ADE_NODE, the login shell, Homebrew, and nvm's newest version.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+ok() { [ -x "$1" ] && [ "$("$1" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 24 ]; }
+for n in "${ADE_NODE:-}" "$(command -v node 2>/dev/null)" \
+  "$("${SHELL:-/bin/zsh}" -ilc 'command -v node' 2>/dev/null | tail -1)" \
+  /opt/homebrew/bin/node /usr/local/bin/node \
+  $(ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -rV); do
+  if [ -n "$n" ] && ok "$n"; then
+    # The CLIs (claude, codex, pi, hc) are found on the login shell's PATH too.
+    PATH="$("${SHELL:-/bin/zsh}" -ilc 'printf %s "$PATH"' 2>/dev/null | tail -1):$PATH"
+    export PATH
+    exec "$n" --no-warnings "$here/src/main.ts" "$@"
+  fi
+done
+echo "ADE needs Node 24 or later: install it (brew install node) or set ADE_NODE" >&2
+exit 1

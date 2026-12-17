@@ -14,6 +14,12 @@ scripts/install-core.sh            # installs ~/.ade/bin/ade-core
 cd app && nsh run --target macos
 ```
 
+To install it as an app: `scripts/build-dmg.sh` builds `dist/ADE-<version>.dmg`, with the core
+inside `ADE.app`; open it and drag ADE to Applications. It needs Node 24 or later, herdr-core
+(`hc`) and the CLIs on the machine; it finds them through your login shell. It is signed ad hoc,
+so on another Mac, right-click ▸ Open the first time.
+
+
 Requires `hc` (herdr-core), Node 24, and whichever of `claude`, `codex`, `pi` you use.
 
 ## Following sessions

@@ -4,3 +4,4 @@ app/.nsh/
 app/dist/
 *.log
 /shots/
+dist/
