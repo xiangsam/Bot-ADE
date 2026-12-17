@@ -76,10 +76,10 @@ export const resetKeys = () => setSetting("keys", undefined);
  * they apply (a recorded one would take them over, or never run). What has each, for the refusal. */
 const TAKEN: Record<string, string> = {
   "mod+q": "Quit", "mod+h": "Hide", "alt+mod+h": "Hide Others", "mod+m": "Minimize", "mod+w": "Close Window",
-  "mod+tab": "the app switcher", "mod+space": "Spotlight", "mod+`": "window switching", "ctrl+mod+f": "Full Screen",
+  "mod+tab": "App switcher", "mod+space": "Spotlight", "mod+`": "Window switching", "ctrl+mod+f": "Full Screen",
   "mod+c": "Copy", "mod+v": "Paste", "mod+x": "Cut", "mod+a": "Select All", "mod+z": "Undo", "shift+mod+z": "Redo",
-  "mod+enter": "Start (New Agent, routines)", "alt+enter": "the empty window's Start",
-  "ctrl+mod+up": "your previous message", "ctrl+mod+down": "your next message", "mod+down": "jump to latest", "mod+up": "jump to top",
+  "mod+enter": "Start (New Agent)", "alt+enter": "Start (empty window)",
+  "ctrl+mod+up": "Previous message", "ctrl+mod+down": "Next message", "mod+down": "Jump to latest", "mod+up": "Jump to top",
 };
 /** What already has `key` outside the registry ("Copy"), or null. */
 export function takenBy(key: string): string | null {

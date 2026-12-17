@@ -41,7 +41,10 @@ export function cleanPrefix(p: unknown): string {
   if (typeof p !== "string") return "ade/";
   const s = p.trim();
   if (!s) return "";
-  return /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(s) && !s.includes("..") && !s.includes("//") ? s : "ade/";
+  // Git's rules for each part of a branch name too: none starts with "." or ends with ".lock".
+  const parts = s.split("/").filter(Boolean);
+  const valid = /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(s) && !s.includes("..") && !s.includes("//") && parts.every((c) => !c.startsWith(".") && !c.endsWith(".lock"));
+  return valid ? s : "ade/";
 }
 
 /** The branch a provisional worktree's branch becomes once its agent has a title, or null. */
@@ -246,7 +249,7 @@ export async function createWorktree(o: {
   /** What a new branch's name starts with (default "ade/"). */
   prefix?: string;
 }): Promise<Worktree> {
-  const prefix = o.prefix ?? "ade/";
+  let prefix = o.prefix ?? "ade/";
   const repo = await repoOf(o.repo);
   if (!repo) throw new Error(`${o.repo} isn't in a git repository.`);
   const root = worktreesRoot(repo);
@@ -254,6 +257,10 @@ export async function createWorktree(o: {
   const wanted = o.branch?.trim();
   if (wanted) await git(repo, ["check-ref-format", "--branch", wanted]).catch(() => Promise.reject(new Error(`“${wanted}” isn't a valid branch name.`)));
   const existing = wanted ? await branchExists(repo, wanted) : false;
+  // A prefix's folder that is itself a branch here ("main/" beside main): git can't make
+  // "main/x", so ADE's own prefix is used instead.
+  const dirs = prefix.split("/").slice(0, -1);
+  for (let i = 1; i <= dirs.length; i++) if (await branchExists(repo, dirs.slice(0, i).join("/"))) prefix = "ade/";
   const stem = slugify(wanted ? (prefix && wanted.startsWith(prefix) ? wanted.slice(prefix.length) : wanted.replace(/^ade\//, "")) : o.name);
   let slug = stem;
   const taken = (p: string) => existsSync(p) || !!o.reserved?.includes(p);

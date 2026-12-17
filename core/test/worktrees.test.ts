@@ -295,10 +295,15 @@ test("a branch prefix of the user's", async () => {
   assert.equal(cleanPrefix(" sam/ "), "sam/");
   assert.equal(cleanPrefix("bad prefix"), "ade/");
   assert.equal(cleanPrefix("../x"), "ade/");
+  assert.equal(cleanPrefix("a/.b/"), "ade/");
+  assert.equal(cleanPrefix("x.lock/"), "ade/");
+  assert.equal(cleanPrefix("feat."), "feat.");
   assert.equal(titledBranch("Fix login", "sam/"), "sam/fix-login");
   const r = repo();
   const w = await createWorktree({ repo: r, name: "Fix login", prefix: "sam/" });
   assert.equal(w.branch, "sam/fix-login");
+  // "main/" beside a branch main: git can't make main/x, so ade/ it is.
+  assert.equal((await createWorktree({ repo: r, name: "Beside", prefix: "main/" })).branch, "ade/beside");
   const bare = await createWorktree({ repo: r, name: "Plain", prefix: "" });
   assert.equal(bare.branch, "plain");
   // A typed name with the prefix doesn't get it twice in its folder's name.

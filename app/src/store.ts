@@ -854,7 +854,10 @@ export function branchPrefix(): string {
   if (typeof p !== "string") return "ade/";
   const s = p.trim();
   if (!s) return "";
-  return /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(s) && !s.includes("..") && !s.includes("//") ? s : "ade/";
+  // Git's rules for each part of a branch name too: none starts with "." or ends with ".lock".
+  const parts = s.split("/").filter(Boolean);
+  const valid = /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(s) && !s.includes("..") && !s.includes("//") && parts.every((c) => !c.startsWith(".") && !c.endsWith(".lock"));
+  return valid ? s : "ade/";
 }
 const settingsSig = signal<Settings>({});
 export const settings = () => settingsSig();

@@ -211,7 +211,7 @@ export function ShortcutsPane() {
               {(c, i) => (
                 <Row
                   label={c().label}
-                  warn={refused()?.id === c().id ? refused()!.text : clashText(c().id)}
+                  warn={refused()?.id === c().id ? refused()!.text : takenText(c().id) ?? clashText(c().id)}
                   last={i() === g().list.length - 1}
                 >
                   <KeyRecorder
@@ -228,6 +228,13 @@ export function ShortcutsPane() {
       </Each>
     </>
   );
+}
+
+/** A key saved before it was refused (an older ADE): "⌘C is taken by Copy: choose another." */
+function takenText(id: string): string | undefined {
+  const k = keyOf(id);
+  const owner = k ? takenBy(k) : null;
+  return owner ? `${keymap.label(k)} is taken by ${owner}: choose another.` : undefined;
 }
 
 /** "Command palette uses it too: only one of them runs." */
@@ -275,7 +282,7 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
         // macOS's, the Edit menu's or a fixed one of ADE's: it would never run, or take theirs.
         const owner = takenBy(k);
         if (owner) {
-          props.onRefuse(`${keymap.label(k)} is ${owner}'s. Choose another.`);
+          props.onRefuse(`${keymap.label(k)} is taken by ${owner}. Choose another.`);
           return props.onRecord(false);
         }
         setKey(props.command.id, k);
@@ -302,7 +309,7 @@ function Worktrees() {
       <Row
         last
         label="Branch prefix"
-        detail={`New branches are named like ${branchPrefix()}fix-login.`}
+        detail={`New branches are named like ${branchPrefix()}fix-login.${branchPrefix() && !/[\/-]$/.test(branchPrefix()) ? " End it with / to keep them in a folder." : ""}`}
         warn={typeof settings().branchPrefix === "string" && branchPrefix() !== settings().branchPrefix!.trim() ? "Only letters, digits and . _ - / work here, so ade/ is used." : undefined}
       >
         <Input
