@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- 1. 暖中灰植绒质感渐变 -->
+    <radialGradient id="greyFur" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#8B8681"/>
+      <stop offset="48%" stop-color="#6B6661"/>
+      <stop offset="85%" stop-color="#514D49"/>
+      <stop offset="100%" stop-color="#403C39"/>
+    </radialGradient>
+
+    <!-- 竖耳柔光渐变 -->
+    <radialGradient id="rightEarGrad" cx="40%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#7E7974"/>
+      <stop offset="60%" stop-color="#5E5A55"/>
+      <stop offset="100%" stop-color="#44403D"/>
+    </radialGradient>
+
+    <!-- 折耳受光渐变（比头部略亮一点以拉开层次） -->
+    <radialGradient id="flopEarGrad" cx="36%" cy="28%" r="70%">
+      <stop offset="0%" stop-color="#8E8984"/>
+      <stop offset="55%" stop-color="#6A6560"/>
+      <stop offset="100%" stop-color="#474340"/>
+    </radialGradient>
+
+    <!-- 2. 奶油白额纹与下巴底色（带暖调，不惨白） -->
+    <radialGradient id="creamFur" cx="50%" cy="36%" r="65%">
+      <stop offset="0%" stop-color="#F8F5EE"/>
+      <stop offset="68%" stop-color="#EBE5D9"/>
+      <stop offset="100%" stop-color="#D4CCB9"/>
+    </radialGradient>
+
+    <!-- 3. 鼻子下方鼓起的双瓣嘴套渐变（打造憨态立体层次） -->
+    <radialGradient id="muzzlePadGrad" cx="50%" cy="28%" r="68%">
+      <stop offset="0%" stop-color="#FCF9F2"/>
+      <stop offset="58%" stop-color="#EFE9DC"/>
+      <stop offset="100%" stop-color="#CFC6B5"/>
+    </radialGradient>
+
+    <!-- 头部底部微弱环境暗部（增强球体感） -->
+    <linearGradient id="headAO" x1="0%" y1="55%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2E2A26" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#2E2A26" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- 暖焦糖小眉毛 -->
+    <radialGradient id="browGrad" cx="40%" cy="28%" r="70%">
+      <stop offset="0%" stop-color="#EBB47A"/>
+      <stop offset="62%" stop-color="#CE8C4E"/>
+      <stop offset="100%" stop-color="#A66A33"/>
+    </radialGradient>
+
+    <!-- 亮面黑豆眼 / 鼻头 -->
+    <radialGradient id="glossyBlack" cx="35%" cy="26%" r="68%">
+      <stop offset="0%" stop-color="#525252"/>
+      <stop offset="32%" stop-color="#1C1C1C"/>
+      <stop offset="100%" stop-color="#050505"/>
+    </radialGradient>
+
+    <!-- 滤镜：整体柔和悬浮投影 -->
+    <filter id="softDrop" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#2B2724" flood-opacity="0.14"/>
+    </filter>
+
+    <!-- 滤镜：折耳压在额头上的阴影 -->
+    <filter id="earShadow" x="-20%" y="-20%" width="145%" height="145%">
+      <feDropShadow dx="4" dy="8" stdDeviation="7" flood-color="#1F1C1A" flood-opacity="0.34"/>
+    </filter>
+
+    <!-- 滤镜：嘴套鼓起投射在下巴上的层次阴影 -->
+    <filter id="muzzleShadow" x="-25%" y="-20%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="6.5" flood-color="#6E6454" flood-opacity="0.36"/>
+    </filter>
+
+    <!-- 滤镜：小五官微阴影 -->
+    <filter id="beadShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3.5" flood-color="#1A1715" flood-opacity="0.32"/>
+    </filter>
+
+    <!-- 滤镜：毛色过渡柔化（去掉生硬矢量切割线） -->
+    <filter id="furSoft" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+
+    <!-- 头部云朵状蓬松轮廓（左右各三簇软圆颊毛） -->
+    <clipPath id="headClip">
+      <path d="M 256 130
+               C 295 130, 336 146, 368 186
+               C 386 210, 396 232, 412 254
+               C 420 266, 416 278, 404 284
+               C 418 296, 420 314, 406 328
+               C 402 332, 398 336, 394 338
+               C 396 356, 382 370, 360 368
+               C 332 384, 294 394, 256 394
+               C 218 394, 180 384, 152 368
+               C 130 370, 116 356, 118 338
+               C 114 336, 110 332, 106 328
+               C 92 314, 94 296, 108 284
+               C 96 278, 92 266, 100 254
+               C 116 232, 126 210, 144 186
+               C 176 146, 217 130, 256 130 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- 纯白圆角图标底（若需要透明背景，删掉这一行即可） -->
+  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
+
+  <g filter="url(#softDrop)">
+    <!-- 1. 右耳（圆润竖耳，在头部后方） -->
+    <g>
+      <path d="M 304 148
+               C 334 102, 376 70, 396 82
+               C 414 94, 412 162, 386 218
+               L 354 202 Z" fill="url(#rightEarGrad)"/>
+      <!-- 耳廓内部柔和凹陷暗部 -->
+      <path d="M 326 154
+               C 348 118, 376 96, 388 104
+               C 398 112, 394 156, 374 196 Z" fill="#3C3835" opacity="0.45" filter="url(#furSoft)"/>
+    </g>
+
+    <!-- 2. 头部主体 + 奶油白额纹与下巴 -->
+    <g clip-path="url(#headClip)">
+      <!-- 暖灰毛发底色 -->
+      <rect x="88" y="120" width="336" height="284" fill="url(#greyFur)"/>
+
+      <!-- 奶油白通天额纹 + 下巴（边缘微柔化，模拟植绒过渡） -->
+      <g filter="url(#furSoft)">
+        <path d="M 256 122
+                 C 278 122, 294 134, 294 162
+                 C 294 194, 282 224, 284 252
+                 C 286 270, 304 276, 330 288
+                 C 360 302, 370 332, 356 364
+                 C 340 392, 298 402, 256 402
+                 C 214 402, 172 392, 156 364
+                 C 142 332, 152 302, 182 288
+                 C 208 276, 226 270, 228 252
+                 C 230 224, 218 194, 218 162
+                 C 218 134, 234 122, 256 122 Z" fill="url(#creamFur)"/>
+      </g>
+
+      <!-- 头部整体底部柔和环境遮蔽（让脸颊和下巴有圆球体积感） -->
+      <rect x="88" y="250" width="336" height="154" fill="url(#headAO)"/>
+    </g>
+
+    <!-- 3. 左耳（圆润折耳，盖在头顶左侧并投射阴影） -->
+    <g filter="url(#earShadow)">
+      <!-- 折耳下方暗面 -->
+      <path d="M 212 146
+               C 186 112, 148 104, 120 128
+               C 102 144, 114 190, 144 206 Z" fill="#3D3936"/>
+      <!-- 折耳正面软膨耳瓣 -->
+      <path d="M 214 144
+               C 192 104, 152 100, 122 126
+               C 90 154, 78 182, 92 206
+               C 104 226, 134 218, 154 192
+               C 170 172, 188 152, 214 144 Z" fill="url(#flopEarGrad)"/>
+    </g>
+
+    <!-- 4. 暖焦糖豆豆眉 -->
+    <g filter="url(#beadShadow)">
+      <ellipse cx="204" cy="210" rx="15" ry="9.5" transform="rotate(-8 204 210)" fill="url(#browGrad)"/>
+      <ellipse cx="308" cy="210" rx="15" ry="9.5" transform="rotate(8 308 210)" fill="url(#browGrad)"/>
+    </g>
+
+    <!-- 5. 亮面黑豆眼（带极微弱眼窝凹陷感） -->
+    <g>
+      <!-- 眼窝柔和阴影 -->
+      <ellipse cx="204" cy="254" rx="16" ry="20" fill="#2E2A27" opacity="0.28" filter="url(#furSoft)"/>
+      <ellipse cx="308" cy="254" rx="16" ry="20" fill="#2E2A27" opacity="0.28" filter="url(#furSoft)"/>
+
+      <!-- 左眼 -->
+      <g filter="url(#beadShadow)">
+        <ellipse cx="204" cy="252" rx="12.5" ry="17.5" fill="url(#glossyBlack)"/>
+        <ellipse cx="199.5" cy="244.5" rx="3.5" ry="5.5" transform="rotate(-14 199.5 244.5)" fill="#FFFFFF" opacity="0.82"/>
+        <circle cx="208" cy="261" r="1.8" fill="#FFFFFF" opacity="0.25"/>
+      </g>
+
+      <!-- 右眼 -->
+      <g filter="url(#beadShadow)">
+        <ellipse cx="308" cy="252" rx="12.5" ry="17.5" fill="url(#glossyBlack)"/>
+        <ellipse cx="303.5" cy="244.5" rx="3.5" ry="5.5" transform="rotate(-14 303.5 244.5)" fill="#FFFFFF" opacity="0.82"/>
+        <circle cx="312" cy="261" r="1.8" fill="#FFFFFF" opacity="0.25"/>
+      </g>
+    </g>
+
+    <!-- 6. 重点：鼻子下方鼓起的 3D 双瓣小嘴套（ω 憨态层次） -->
+    <g filter="url(#muzzleShadow)">
+      <!-- 双瓣圆润主体 -->
+      <path d="M 256 278
+               C 282 278, 315 292, 315 316
+               C 315 338, 295 352, 275 348
+               C 265 346, 259 340, 256 333
+               C 253 340, 247 346, 237 348
+               C 217 352, 197 338, 197 316
+               C 197 292, 230 278, 256 278 Z" fill="url(#muzzlePadGrad)"/>
+
+      <!-- 左右小肉垫顶部柔和提亮 -->
+      <ellipse cx="231" cy="312" rx="22" ry="16" fill="#FFFFFF" opacity="0.4" filter="url(#furSoft)"/>
+      <ellipse cx="281" cy="312" rx="22" ry="16" fill="#FFFFFF" opacity="0.4" filter="url(#furSoft)"/>
+
+      <!-- 中间人中柔和凹槽线 -->
+      <path d="M 256 302 L 256 333" stroke="#9B9080" stroke-width="3.5" stroke-linecap="round" opacity="0.48" filter="url(#furSoft)"/>
+    </g>
+
+    <!-- 7. 亮面小黑鼻头（压在双瓣嘴套上方） -->
+    <g filter="url(#beadShadow)">
+      <path d="M 256 273
+               C 272 273, 278 281, 276 291
+               C 274 300, 264 307, 256 307
+               C 248 307, 238 300, 236 291
+               C 234 281, 240 273, 256 273 Z" fill="url(#glossyBlack)"/>
+      <!-- 鼻头高光 -->
+      <ellipse cx="249" cy="281" rx="7" ry="3" transform="rotate(-10 249 281)" fill="#FFFFFF" opacity="0.62"/>
+    </g>
+  </g>
+</svg>
