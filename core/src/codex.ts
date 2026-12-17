@@ -4,6 +4,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, r
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clip, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import type { Goal } from "./providers.ts";
 
 export function codexSessionsDir(): string {
   return join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
@@ -210,6 +211,10 @@ export class CodexProjector {
   title?: string;
   turnState?: CodexTurnState;
   sessionId?: string;
+  /** The thread's goal (/goal): from its goal events, achieved when the agent marks it complete
+   * (shown until the next message), none once the user clears it. */
+  goal?: Goal;
+  private goalCalls = new Set<string>();
   private n = 0;
   private model?: string;
 
@@ -253,6 +258,10 @@ export class CodexProjector {
           }
       } else if (p.type === "error" || p.type === "stream_error") {
         upserts.push({ id: `err:${this.n}`, kind: "system", text: clip(String(p.message ?? "Error"), 400), tone: "error", ts });
+      } else if (p.type === "thread_goal_updated" && typeof p.goal?.objective === "string") {
+        const st = String(p.goal.status ?? "");
+        const status = st === "active" ? "active" : st === "paused" ? "paused" : /^(complete|completed|achieved)$/.test(st) ? "achieved" : undefined;
+        if (status) this.goal = { text: p.goal.objective, status };
       } else if (p.type === "thread_name_updated" || p.type === "thread_renamed") {
         if (p.name || p.thread_name) this.title = String(p.name ?? p.thread_name);
       } else if (p.type === "item_completed") {
@@ -270,6 +279,7 @@ export class CodexProjector {
           const imagePaths = imageBlocks.map((b: any) => b.path).filter((p: unknown): p is string => typeof p === "string" && existsSync(p));
           if ((text || images) && !HIDDEN_USER.some((h) => text.startsWith(h))) {
             this.seenUser.add(text);
+            if (this.goal?.status === "achieved") this.goal = undefined;
             upserts.push({ id: it.id ?? `u:${this.n}`, kind: "user", text, ts, images: images || undefined, imagePaths: imagePaths.length ? imagePaths : undefined });
             if (!this.title) this.title = clip(text.split("\n")[0], 60);
           }
@@ -318,7 +328,11 @@ export class CodexProjector {
         }
       }
     } else if (o.type === "response_item") {
-      if (p.type === "message" && p.role === "assistant") {
+      if (p.type === "message" && p.role === "user") {
+        // Codex's note to the model of what the user did to the goal; its clear has no event.
+        const text = (p.content ?? []).map((b: any) => b?.text ?? "").join("\n");
+        if (/^<codex_internal_context source="user_goal">/.test(text) && /User cleared the goal\./.test(text)) this.goal = undefined;
+      } else if (p.type === "message" && p.role === "assistant") {
         const text = (p.content ?? [])
           .filter((b: any) => b.type === "output_text")
           .map((b: any) => b.text)
@@ -360,9 +374,17 @@ export class CodexProjector {
           ts,
         };
         this.tools.set(item.id, item);
+        if (p.name === "update_goal") this.goalCalls.add(item.id);
         if (p.name === "exec" && detail) this.execByCmd.set(detail.trim(), item.id);
         upserts.push({ ...item });
       } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
+        // The agent marked the goal complete: Codex writes no goal event for that.
+        if (this.goalCalls.delete(p.call_id) && typeof p.output === "string") {
+          try {
+            const g = JSON.parse(p.output)?.goal;
+            if (g?.status === "complete" && typeof g.objective === "string") this.goal = { text: g.objective, status: "achieved" };
+          } catch {}
+        }
         const t = this.tools.get(p.call_id);
         if (t) {
           const out = Array.isArray(p.output)

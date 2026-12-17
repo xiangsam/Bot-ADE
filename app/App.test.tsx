@@ -34,7 +34,8 @@ test("slash suggestions: prefix matches first, then substrings; none once an arg
 test("shows the empty state before any agent is selected", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("What should we work on?");
-  expect(app.texts()).toContain("Claude Code");
+  // The harness chip is its glyph alone; the line under the title names it.
+  expect(app.texts()).toContain("Claude Code runs as the real CLI, as a chat or in its terminal.");
 });
 
 test("the empty window's composer hands its text to New Agent when there is no folder yet", async () => {

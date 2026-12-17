@@ -14,6 +14,8 @@ import {
   logsPath,
   notifyOn,
   providerModes,
+  effortsFor,
+  fastOffered,
   revealInFinder,
   setSetting,
   branchPrefix,
@@ -373,13 +375,17 @@ function Agents() {
       <Each of={AGENT_CLIS} key={(p) => p}>
         {(p) => {
           const launch = () => settings().launch?.[p()] ?? {};
-          const set = (patch: { model?: string; mode?: string }) =>
+          const set = (patch: { model?: string; mode?: string; effort?: string; fast?: boolean }) =>
             setSetting("launch", {
               ...settings().launch,
               [p()]: { ...launch(), ...patch },
             });
           const modes = () => providerModes()[p()];
           const modeLabel = () => modes()?.options.find((o) => o.id === launch().mode)?.label ?? "CLI default";
+          // The levels the default model takes (Codex's differ by model).
+          const efforts = () => effortsFor(p(), launch().model ?? "");
+          const effortText = () => efforts().find((o) => o.id === launch().effort)?.label ?? "CLI default";
+          const fast = () => fastOffered(p(), launch().model ?? "");
           return (
             <View class="gap-1.5">
               <View class="flex-row items-center gap-1.5 px-1">
@@ -391,7 +397,7 @@ function Agents() {
                 <Row label="Model">
                   <ModelPicker flush provider={p()} value={launch().model} onCommit={(model) => set({ model })} />
                 </Row>
-                <Row label={modes()?.label ?? "Mode"} last>
+                <Row label={modes()?.label ?? "Mode"} last={!efforts().length && !fast()}>
                   <PullDown
             flush
                     label={modeLabel()}
@@ -412,6 +418,26 @@ function Agents() {
                     }
                   />
                 </Row>
+                <If when={efforts().length > 0}>
+                  <Row label="Effort" last={!fast()}>
+                    <PullDown
+                      flush
+                      icon="bars"
+                      label={effortText()}
+                      a11y={`${PROVIDER_LABEL[p()]} default effort`}
+                      onPress={(e) =>
+                        popUp(e, [{ value: "", label: "CLI default" }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], launch().effort ?? "", (v) =>
+                          set({ effort: v || undefined }),
+                        )
+                      }
+                    />
+                  </Row>
+                </If>
+                <If when={fast()}>
+                  <Row label="Fast" detail="Codex's fast service tier, for the models that offer it" last>
+                    <Toggle checked={!!launch().fast} onChange={(e) => set({ fast: e.checked || undefined })} accessibilityLabel={`${PROVIDER_LABEL[p()]} fast mode`} />
+                  </Row>
+                </If>
               </View>
             </View>
           );

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 import { inlineImage } from "./images.ts";
+import type { Goal } from "./providers.ts";
 
 export function claudeProjectsDir(): string {
   return join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
@@ -70,6 +71,9 @@ export class ClaudeProjector {
   private commands = new Map<string, Extract<ChatItem, { kind: "command" }>>();
   private lastCommand?: Extract<ChatItem, { kind: "command" }>;
   title?: string;
+  /** The goal /goal set: active until Claude's Stop hook finds it met (achieved, shown until the
+   * next message) or /goal clear takes it away. */
+  goal?: Goal;
   /** The main thread's lines in order, each with the items it first made: a prompt whose parent is
    * an earlier line (Claude Code's /rewind) drops what came after that line. */
   private chain: { uuid: string; items: string[] }[] = [];
@@ -107,6 +111,7 @@ export class ClaudeProjector {
       const fresh = upd.upserts.filter((u) => !this.seen.has(u.id)).map((u) => u.id);
       for (const id of fresh) this.seen.add(id);
       for (const u of upd.upserts) if (u.kind === "user") this.prompts.add(u.id);
+      if (this.goal?.status === "achieved" && upd.upserts.some((u) => u.kind === "user")) this.goal = undefined;
       this.chain.push({ uuid: o.uuid, items: fresh });
     }
     return removes ? { ...upd, removes } : upd;
@@ -165,8 +170,16 @@ export class ClaudeProjector {
         break;
       }
       case "attachment": {
-        // A message typed while Claude was working: it waits in Claude's queue.
         const at = o.attachment;
+        // /goal's state: set (not met, a sentinel), achieved (met, with the hook's reason), or
+        // cleared (met, a sentinel without a reason).
+        if (!o.isSidechain && at?.type === "goal_status" && typeof at.condition === "string") {
+          if (!at.met) this.goal = { text: at.condition, status: "active" };
+          else if (at.sentinel && at.reason == null) this.goal = undefined;
+          else this.goal = { text: at.condition, status: "achieved" };
+          break;
+        }
+        // A message typed while Claude was working: it waits in Claude's queue.
         if (o.isSidechain || at?.type !== "queued_command" || typeof at.prompt !== "string") break;
         if (at.commandMode && at.commandMode !== "prompt") break;
         this.userText(at.source_uuid ?? o.uuid, at.prompt, ts, upserts, 0);

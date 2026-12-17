@@ -5,9 +5,11 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList, lastWhere, setLastWhere, launchModelOf, launchModeOf, setLaunchFor, loadModels } from "../store";
+import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList, lastWhere, setLastWhere, launchModelOf, launchModeOf, setLaunchFor, loadModels, launchEffortOf, launchFastOf, effortsFor, fastOffered } from "../store";
 import { ModelPicker } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
+import { PullDown } from "../ui/PullDown";
+import { Toggle } from "../ui/Toggle";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
 import { tint } from "../ui/theme";
@@ -183,8 +185,23 @@ export function NewAgentDialog() {
   const modeOf = launchModeOf;
   const model = () => modelOf(provider());
   const mode = () => modeOf(provider());
-  const setLaunch = (patch: { model?: string; mode?: string }) => setLaunchFor(provider(), patch);
+  const setLaunch = (patch: { model?: string; mode?: string; effort?: string; fast?: boolean }) => setLaunchFor(provider(), patch);
   const modes = () => providerModes()[provider()];
+  // The effort levels (and Codex's fast tier) the chosen model takes.
+  const efforts = () => effortsFor(provider(), model());
+  const effort = () => launchEffortOf(provider(), model());
+  const fast = () => launchFastOf(provider(), model());
+  const effortText = () => efforts().find((o) => o.id === effort())?.label ?? "Default";
+  const modeText = () => modes()?.options.find((o) => o.id === mode())?.label ?? "Default";
+  const popUp = (e: any, options: { id: string; label: string }[], value: string, pick: (v: string) => void) =>
+    Menu.popup(
+      [
+        { label: "Default", checked: !value, onSelect: () => pick("") },
+        { type: "separator" as const },
+        ...options.map((o) => ({ label: o.label, checked: o.id === value, onSelect: () => pick(o.id) })),
+      ],
+      e?.pagePosition,
+    );
   /** With several: each one's branch, on a stem no earlier run took. */
   const wantedStem = () => branch().trim() || branchPreview(prompt().split("\n")[0] ?? "", branchPrefix());
   const stem = () => freeStem(wantedStem(), chosen(), repoInfo()?.branches ?? []);
@@ -214,6 +231,8 @@ export function NewAgentDialog() {
         prompt: prompt(),
         model: modelOf(p).trim() || undefined,
         mode: modeOf(p) || undefined,
+        effort: launchEffortOf(p) || undefined,
+        fast: launchFastOf(p) || undefined,
         worktree: { branch: branchNames()[i], base: base() || undefined },
       }));
       // One after another: each worktree's folder and branch are free when the next one is made.
@@ -244,6 +263,8 @@ export function NewAgentDialog() {
       prompt: shell ? undefined : prompt(),
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
+      effort: shell ? undefined : effort() || undefined,
+      fast: fast() || undefined,
       worktree: worktreeOn() && !scratch() ? (prBranch ? { branch: prBranch.branch } : { branch: branch().trim() || undefined, base: base() || undefined }) : undefined,
     }, { select: !behind });
     busy.set(false);
@@ -455,19 +476,50 @@ export function NewAgentDialog() {
               <ModelPicker provider={provider()} value={model() || undefined} onCommit={(v) => setLaunch({ model: v ?? "" })} />
             </View>
           </View>
-          <If when={modes()}>
+          <If when={efforts().length > 0}>
             <View class="gap-2">
-              <Text class="text-[12px] font-medium text-muted-foreground">{modes()!.label}</Text>
-              <Segmented
-                label={modes()!.label}
-                options={[{ value: "", label: "Default" }, ...modes()!.options.map((o) => ({ value: o.id, label: o.label }))]}
-                value={mode()}
-                onChange={(v) => setLaunch({ mode: v })}
-                class="h-[28px]"
-              />
+              <Text class="text-[12px] font-medium text-muted-foreground">Effort</Text>
+              <View class="flex-row">
+                <PullDown icon="bars" label={effortText()} a11y={`Effort: ${effortText()}. Change`} onPress={(e) => popUp(e, efforts(), effort(), (v) => setLaunch({ effort: v }))} />
+              </View>
             </View>
           </If>
         </View>
+        {/* The mode on its own row, so its segments have the sheet's width; a long set (Pi's
+            thinking levels) is a pop-up instead, so it never overflows. */}
+        <If when={modes() || fastOffered(provider(), model())}>
+          <View class="gap-3">
+            {/* Fast on a row of its own: beside Codex's five access segments it would overlap them. */}
+            <If when={modes()}>
+              <View class="min-w-0 shrink gap-2">
+                <Text class="text-[12px] font-medium text-muted-foreground">{modes()!.label}</Text>
+                <If
+                  when={modes()!.options.length > 4}
+                  else={
+                    <Segmented
+                      label={modes()!.label}
+                      options={[{ value: "", label: "Default" }, ...modes()!.options.map((o) => ({ value: o.id, label: o.label }))]}
+                      value={mode()}
+                      onChange={(v) => setLaunch({ mode: v })}
+                      class="h-[28px] self-start"
+                    />
+                  }
+                >
+                  <View class="flex-row">
+                    <PullDown label={modeText()} a11y={`${modes()!.label}: ${modeText()}. Change`} onPress={(e) => popUp(e, modes()!.options, mode(), (v) => setLaunch({ mode: v }))} />
+                  </View>
+                </If>
+              </View>
+            </If>
+            <If when={fastOffered(provider(), model())}>
+              <View class="h-[28px] flex-row items-center gap-2">
+                <Icon name="bolt" size={13} tint={tint("muted-foreground")} />
+                <Text class="text-[12px] text-foreground">Fast</Text>
+                <Toggle checked={fast()} onChange={(e) => setLaunch({ fast: e.checked })} accessibilityLabel="Fast" />
+              </View>
+            </If>
+          </View>
+        </If>
         </If>
         <View class="gap-2">
           <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "First message" : "First message (optional)"}</Text>

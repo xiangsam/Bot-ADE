@@ -53,3 +53,19 @@ test("a pull request typed as the branch: its number or link", async () => {
   expect(prNumber("fix-12")).toBe(null);
   expect(prNumber("#")).toBe(null);
 });
+
+test("Effort beside the model; Pi's seven thinking levels are a pop-up; Codex's fast tier where its model has it", async () => {
+  const app = await open("test/NewAgentModesHarness.tsx", { platform: "macos", width: 720, height: 760 });
+  expect(app.texts()).toContain("Effort");
+  // Claude Code's four permission modes and Default stay a segmented control.
+  expect(app.texts()).toContain("AcceptEdits");
+  expect(app.texts()).not.toContain("Fast");
+  await app.press("Pi");
+  expect(app.texts()).toContain("Thinking");
+  expect(app.texts()).not.toContain("Minimal");
+  expect(app.texts()).not.toContain("Effort");
+  await app.press("Thinking: Default. Change");
+  await app.press("Codex");
+  expect(app.texts()).toContain("Effort");
+  expect(app.texts()).toContain("Fast");
+});

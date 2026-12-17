@@ -907,6 +907,9 @@ export async function createAgent(p: {
   prompt?: string;
   model?: string;
   mode?: string;
+  /** A reasoning effort level id; `fast`: Codex's fast service tier. */
+  effort?: string;
+  fast?: boolean;
   worktree?: { branch?: string; base?: string };
   /** No project: the core makes a scratch folder (`cwd` is ignored). */
   scratch?: boolean;
@@ -967,11 +970,36 @@ export async function setMode(id: string, mode: string) {
   const r = await run("Couldn't change the mode", () => core.call("agents.setMode", { id, mode }));
   if (r?.mode) toast(`Now ${r.mode}`);
 }
+/** What a route just reported about an agent, shown before its next update arrives. */
+const patchAgent = (id: string, patch: Partial<Agent>) =>
+  agentsById.update((m) => (m[id] ? { ...m, [id]: { ...m[id], ...patch } } : m));
+/** Claude Code's effort, by /effort (which Claude also keeps as its default for new sessions). */
+export async function setEffort(id: string, effort: string) {
+  const r = await run("Couldn't change the effort", () => core.call<{ effort?: string }>("agents.setEffort", { id, effort }));
+  if (!r) return;
+  if (r.effort) patchAgent(id, { effort: r.effort });
+  toast(`Now ${effortLabel(r.effort ?? effort)}`);
+}
+/** /goal: set one (the agent starts on it), clear it, or (Codex) pause and resume it. */
+export async function setGoal(id: string, action: "set" | "clear" | "pause" | "resume", text?: string) {
+  const r = await run("Couldn't change the goal", () => core.call<{ goal?: Agent["goal"] | null }>("agents.goal", { id, action, text }));
+  if (!r) return undefined;
+  patchAgent(id, { goal: r.goal ?? undefined });
+  toast(action === "set" ? "Goal set" : action === "clear" ? "Goal cleared" : action === "pause" ? "Goal paused" : "Goal resumed");
+  return r;
+}
+/** Codex's Plan mode, on or off. */
+export async function setPlan(id: string, on: boolean) {
+  const r = await run("Couldn't change Plan mode", () => core.call<{ plan?: boolean }>("agents.setPlan", { id, on }));
+  if (!r) return;
+  patchAgent(id, { plan: !!r.plan });
+  toast(r.plan ? "Plan mode on" : "Plan mode off");
+}
 /** The modes a running CLI's ⇧⇥ goes through, as its screen names them (core's modeOnScreen).
  * Claude Code's cycle has Auto (and Bypass) only where enabled: those not there say so when picked. */
 export const RUNNING_MODES: Partial<Record<string, string[]>> = {
   claude: ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"],
-  pi: ["Thinking off", "Minimal", "Low", "Medium", "High", "Xhigh"],
+  pi: ["Thinking off", "Minimal", "Low", "Medium", "High", "Xhigh", "Max"],
 };
 /** The CLIs whose mode ⇧⇥ cycles in place. */
 export const cyclesMode = (a: { provider: string; state: string }) => (a.provider === "claude" || a.provider === "pi") && a.state !== "ended";
@@ -1083,6 +1111,10 @@ export interface ModelChoice {
   id: string;
   label: string;
   group?: string;
+  /** Codex: the effort levels the model takes, its default one, and whether it offers the fast tier. */
+  efforts?: string[];
+  defaultEffort?: string;
+  fast?: boolean;
 }
 export interface ModelList {
   models: ModelChoice[];
@@ -1097,12 +1129,44 @@ export function loadModels(fresh = false) {
   core.call("providers.models", { fresh }).then((m) => providerModels.set(m ?? {}), () => (modelsAt = 0));
 }
 
+/** The effort levels each CLI takes at launch, from the core: Claude Code's, and Codex's for a
+ * model its catalog doesn't describe. */
+export type EffortChoice = { id: string; label: string };
+export const providerEfforts = signal<Partial<Record<ProviderId, EffortChoice[]>>>({});
+/** "xhigh" → "Xhigh", "persistent" → "Persistent", as the core labels them. */
+export const effortLabel = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+/** The model a launch runs: the one chosen, else the CLI's default. */
+const launchModelChoice = (p: ProviderId, model: string) => {
+  const list = providerModels()[p];
+  const id = model.trim() || list?.default;
+  return id ? list?.models.find((m) => m.id === id) : undefined;
+};
+/** The levels a new agent can start with: Codex's are the chosen model's (it accepts any word, so
+ * only what the model lists); none for Pi (its thinking is its mode) or a terminal. */
+export function effortsFor(p: ProviderId, model = ""): EffortChoice[] {
+  if (p === "claude") return providerEfforts().claude ?? CLAUDE_EFFORTS.map((id) => ({ id, label: effortLabel(id) }));
+  if (p !== "codex") return [];
+  const levels = launchModelChoice(p, model)?.efforts;
+  return levels?.length ? levels.map((id) => ({ id, label: effortLabel(id) })) : providerEfforts().codex ?? [];
+}
+/** Codex's fast tier, only for a model that advertises it (Codex ignores it for the others). */
+export const fastOffered = (p: ProviderId, model = "") => p === "codex" && !!launchModelChoice(p, model)?.fast;
+
 /** The model and mode a new agent of each CLI starts with: what was last picked while the app
  * runs (New Agent, the empty window), else Settings ▸ Agents' defaults. */
-const launchMemo = signal<Partial<Record<ProviderId, { model?: string; mode?: string }>>>({});
+type Launch = { model?: string; mode?: string; effort?: string; fast?: boolean };
+const launchMemo = signal<Partial<Record<ProviderId, Launch>>>({});
 export const launchModelOf = (p: ProviderId) => launchMemo()[p]?.model ?? settings().launch?.[p]?.model ?? "";
 export const launchModeOf = (p: ProviderId) => launchMemo()[p]?.mode ?? settings().launch?.[p]?.mode ?? "";
-export const setLaunchFor = (p: ProviderId, patch: { model?: string; mode?: string }) =>
+/** The effort a launch passes: the one picked, if the model still takes it; "" is the CLI's default. */
+export const launchEffortOf = (p: ProviderId, model = launchModelOf(p)) => {
+  const e = launchMemo()[p]?.effort ?? settings().launch?.[p]?.effort ?? "";
+  return effortsFor(p, model).some((o) => o.id === e) ? e : "";
+};
+export const launchFastOf = (p: ProviderId, model = launchModelOf(p)) =>
+  fastOffered(p, model) && !!(launchMemo()[p]?.fast ?? settings().launch?.[p]?.fast);
+export const setLaunchFor = (p: ProviderId, patch: Launch) =>
   launchMemo.set({ ...launchMemo(), [p]: { ...launchMemo()[p], ...patch } });
 
 /** Where the core writes its log (Help ▸ Show Logs in Finder). */
@@ -1118,7 +1182,7 @@ export interface Settings {
   /** The editor files open in ("" or unset: the first installed). */
   editor?: string;
   /** Each CLI's default model and mode for New Agent. */
-  launch?: Partial<Record<ProviderId, { model?: string; mode?: string }>>;
+  launch?: Partial<Record<ProviderId, { model?: string; mode?: string; effort?: string; fast?: boolean }>>;
   /** Which notifications to show; unset is on. */
   notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean; sound?: boolean };
   chatText?: ChatTextSize;
@@ -1234,6 +1298,7 @@ async function refreshAll() {
     refreshProjects();
     core.call("fs.apps").then((a) => installedApps.set(a), () => {});
     core.call("providers.modes").then((m) => providerModes.set(m), () => {});
+    core.call("providers.efforts").then((e) => providerEfforts.set(e ?? {}), () => {});
     loadModels(true);
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));

@@ -14,6 +14,9 @@ export interface ArchivedAgent {
   sessionId?: string;
   model?: string;
   mode?: string;
+  /** The reasoning effort it was started with, and Codex's fast tier. */
+  effort?: string;
+  fast?: boolean;
   /** The bot, or a worker the bot dispatched (its id): kept so they come back as they were. */
   role?: string;
   dispatcher?: string;

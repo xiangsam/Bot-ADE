@@ -33,6 +33,11 @@ import {
   cycleMode,
   cyclesMode,
   setMode,
+  setEffort,
+  setGoal,
+  setPlan,
+  effortLabel,
+  effortsFor,
   RUNNING_MODES,
   setMessageFocus,
   setDraft,
@@ -583,6 +588,20 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     else if (files.length) completeFile(files[slashSel()]);
     else void send();
   };
+  // The goal's field, open from the target button or Edit; another agent's composer starts closed.
+  const goalOpen = signal(false);
+  let goalOf = props.agent.id;
+  effect(() => {
+    if (props.agent.id !== goalOf) goalOpen.set(false);
+    goalOf = props.agent.id;
+  });
+  // A closed achieved goal is forgotten once a goal is live again, so the same text achieved
+  // later shows its banner.
+  effect(() => {
+    const g = props.agent.goal;
+    const id = props.agent.id;
+    if (g?.status !== "achieved" && untracked(() => id in hiddenAchieved())) hiddenAchieved.set(without(untracked(hiddenAchieved), id));
+  });
   // Return or Tab from the sidebar list, ⌘L, or anything else that asks.
   let lastRequest = composerFocusRequests();
   effect(() => {
@@ -599,6 +618,17 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       </If>
       <If when={!busy() && (props.agent.resumeAtMs || limitResetOf(props.agent.id))}>
         <LimitStrip agent={props.agent} />
+      </If>
+      <If when={goalOpen() || goalShown(props.agent)}>
+        <GoalStrip
+          agent={props.agent}
+          editing={goalOpen()}
+          onEdit={() => goalOpen.set(true)}
+          onClose={() => {
+            goalOpen.set(false);
+            input?.focus();
+          }}
+        />
       </If>
       <If when={suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
@@ -688,7 +718,31 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             input?.focus();
           }}
         />
+        <If when={hasGoals(props.agent)}>
+          <IconButton
+            icon="target"
+            label="Goal"
+            a11y={props.agent.goal ? `Goal: ${GOAL_STATUS[props.agent.goal.status]}` : "Add a Goal"}
+            size="small"
+            tone={props.agent.goal?.status === "active" ? "accent" : "muted"}
+            selected={goalOpen()}
+            onPress={() => {
+              // An achieved goal makes way for the next one.
+              if (props.agent.goal?.status === "achieved") hideAchieved(props.agent);
+              goalOpen.set(!goalOpen());
+            }}
+          />
+        </If>
         <PullDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} onPress={(e) => Menu.popup(modelMenu(props.agent), e?.pagePosition)} />
+        <If when={hasEffort(props.agent)}>
+          <PullDown
+            keep
+            icon="bars"
+            label={props.agent.fast ? `${effortText(props.agent)} · Fast` : effortText(props.agent)}
+            a11y={`Effort: ${effortText(props.agent)}${props.agent.fast ? ", fast mode" : ""}. Change`}
+            onPress={(e) => Menu.popup(effortMenu(props.agent), e?.pagePosition)}
+          />
+        </If>
         <If when={props.agent.provider !== "shell" && providerModes()[props.agent.provider]}>
           <PullDown label={modeText(props.agent)} a11y={`${modeText(props.agent)}. Change`} onPress={(e) => Menu.popup(modeMenu(props.agent), e?.pagePosition)} />
         </If>
@@ -724,7 +778,9 @@ export function modelText(a: Pick<Agent, "model" | "usage">): string {
 
 function modeText(a: Agent): string {
   const set = providerModes()[a.provider];
-  return a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
+  const mode = a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
+  // Codex's Plan mode sits beside its access level: shown, so a planning agent reads as one.
+  return a.provider === "codex" && a.plan ? `${mode} · Plan` : mode;
 }
 
 /** Opens the agent's terminal with a hint: where a CLI's own picker does the rest. */
@@ -765,14 +821,51 @@ export function modelMenu(a: Agent) {
   ];
 }
 
+/** Claude Code and Codex take an effort level (Pi's thinking is its mode). */
+const hasEffort = (a: Agent) => a.provider === "claude" || a.provider === "codex";
+const hasGoals = hasEffort;
+
+/** The effort in the footer: the level its screen or launch names, else "Effort". */
+function effortText(a: Agent): string {
+  if (!a.effort) return "Effort";
+  return effortsFor(a.provider).find((o) => o.id === a.effort)?.label ?? effortLabel(a.effort);
+}
+
+/** Claude Code switches effort by /effort (and keeps it as its default: the menu says so); Codex
+ * picks it after the model in its own /model menu. */
+export function effortMenu(a: Agent): any[] {
+  const sep = { type: "separator" as const };
+  if (a.provider === "claude")
+    return [
+      ...effortsFor("claude").map((o) => ({
+        label: o.label,
+        checked: o.id === a.effort,
+        disabled: !!a.prompt,
+        onSelect: () => o.id !== a.effort && void setEffort(a.id, o.id),
+      })),
+      sep,
+      { label: "Claude Code keeps it as its default for new sessions", disabled: true },
+      sep,
+      { label: "Fast Mode…", onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") },
+    ];
+  if (a.provider === "codex")
+    return [
+      { label: a.effort ? effortText(a) : "Model default", checked: true, disabled: true },
+      sep,
+      { label: "Change in Terminal…", onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
+      ...(a.fast ? [{ label: "Fast mode on (set at start)", disabled: true }] : []),
+    ];
+  return [];
+}
+
 /** The start modes, the current one checked; a running CLI changes them in its own terminal. */
-function modeMenu(a: Agent) {
+export function modeMenu(a: Agent) {
   const set = providerModes()[a.provider];
   const hint =
     a.provider === "claude"
       ? ["Press ⇧⇥ in the terminal to cycle the permission mode.", undefined]
       : a.provider === "codex"
-        ? ["Choose the access level in Codex's menu.", "/approvals"]
+        ? ["Choose the access level in Codex's menu.", "/permissions"]
         : ["Press ⇧⇥ in the terminal to cycle the thinking level.", undefined];
   const current = a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
   // Claude Code and Pi: pick one (the core steps ⇧⇥ to it); the one it's on stays listed even if
@@ -784,8 +877,97 @@ function modeMenu(a: Agent) {
       ? list.map((m) => ({ label: m, checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
       : [{ label: current, checked: true, onSelect: () => {} }]),
     { type: "separator" as const },
+    // Codex's Plan mode sits beside its access level, toggled in place.
+    ...(a.provider === "codex" && a.state !== "ended"
+      ? [{ label: "Plan Mode", checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
+      : []),
     { label: "Change in Terminal…", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
+}
+
+const GOAL_STATUS = { active: "Active", paused: "Paused", achieved: "Achieved" } as const;
+/** Achieved goals closed here, by agent (its text): they stay hidden until another one comes. */
+const hiddenAchieved = signal<Record<string, string>>({});
+const hideAchieved = (a: Agent) => a.goal && hiddenAchieved.set({ ...hiddenAchieved(), [a.id]: a.goal.text });
+/** A goal is a banner while it's there; an achieved one until it's closed. */
+const goalShown = (a: Agent) => !!a.goal && !(a.goal.status === "achieved" && hiddenAchieved()[a.id] === a.goal.text);
+/** One line, as the core sends it on. */
+const goalLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** On the composer's top edge: the agent's goal and what to do with it, or a field to set one. */
+function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; onClose: () => void }) {
+  const goal = () => (goalShown(props.agent) ? props.agent.goal : undefined);
+  const live = () => goal() && goal()!.status !== "achieved";
+  // Edit opens the field on the goal's text; a new goal starts empty.
+  const text = signal("");
+  let field: InputRef | undefined;
+  // Each time the field opens (or the composer moves to another agent while open): this agent's
+  // live goal to edit, else empty. Never a goal left from another agent.
+  effect(() => {
+    if (!props.editing) return;
+    props.agent.id;
+    untracked(() => text.set(live() ? goal()!.text : ""));
+    setTimeout(() => field?.focus(), 0);
+  });
+  effect(() => {
+    if (!props.editing) return;
+    return keymap.bind({ escape: props.onClose }, { when: "always" });
+  });
+  // The core takes up to 4,000 characters.
+  const ready = () => !!goalLine(text()) && goalLine(text()).length <= 4000 && !props.agent.prompt;
+  // Closes once the core took it: on an error the text stays to try again.
+  const submit = async () => {
+    if (!ready()) return;
+    if (await setGoal(props.agent.id, "set", goalLine(text()))) props.onClose();
+  };
+  // A question waits in the CLI: /goal would be typed into it.
+  const asking = () => !!props.agent.prompt;
+  return (
+    <View class="min-h-[34px] flex-row items-center gap-2 border-b border-line bg-well py-1 pl-3.5 pr-1.5" role="group" accessibilityLabel="The agent's goal" accessibilityLiveRegion="polite">
+      <Icon
+        name={goal()?.status === "achieved" && !props.editing ? "check" : "target"}
+        size={12}
+        tint={tint(goal()?.status === "active" && !props.editing ? "primary" : "muted-foreground")}
+      />
+      <If
+        when={props.editing}
+        else={
+          <>
+            <Text class="text-[12px] font-medium text-foreground">{`Goal · ${goal() ? GOAL_STATUS[goal()!.status] : ""}`}</Text>
+            <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={goal()?.text}>
+              {goal()?.text ?? ""}
+            </Text>
+            <If
+              when={live()}
+              else={<IconButton icon="close" label="Close" tone="muted" size="small" onPress={() => hideAchieved(props.agent)} />}
+            >
+              <If when={props.agent.provider === "codex" && goal()?.status === "active"}>
+                <Button label="Pause" size="small" disabled={asking()} onPress={() => void setGoal(props.agent.id, "pause")} />
+              </If>
+              <If when={props.agent.provider === "codex" && goal()?.status === "paused"}>
+                <Button label="Resume" size="small" disabled={asking()} onPress={() => void setGoal(props.agent.id, "resume")} />
+              </If>
+              <Button label="Edit" size="small" onPress={props.onEdit} />
+              <Button label="Clear" size="small" disabled={asking()} onPress={() => void setGoal(props.agent.id, "clear")} />
+            </If>
+          </>
+        }
+      >
+        <Input
+          ref={(r: InputRef) => (field = r)}
+          value={text()}
+          onChange={({ value }) => text.set(value)}
+          onSubmit={submit}
+          submitBehavior="submit"
+          placeholder="When is the work done?"
+          accessibilityLabel="Goal"
+          class="min-w-0 flex-1 text-[12px] leading-[18px] text-foreground"
+        />
+        <Button label="Set Goal" size="small" variant="prominent" disabled={!ready()} tooltip={asking() ? "Answer the question first" : "The agent keeps going until it is done"} onPress={submit} />
+        <IconButton icon="close" label="Close (Escape)" tone="muted" size="small" onPress={props.onClose} />
+      </If>
+    </View>
+  );
 }
 
 export { elapsed } from "../lib/format";

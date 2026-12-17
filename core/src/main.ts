@@ -12,13 +12,13 @@ import { createInterface } from "node:readline";
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { AgentManager, checkBotText } from "./agents.ts";
-import { MODES } from "./providers.ts";
+import { EFFORTS, MODES } from "./providers.ts";
 import { slashCommands } from "./slash.ts";
 import { pruneImages } from "./images.ts";
 import { adeHome } from "./state.ts";
 import { createServer } from "node:net";
 import { chmodSync, rmSync } from "node:fs";
-import { installCli, socketPath } from "./bot.ts";
+import { dispatchOptions, installCli, socketPath } from "./bot.ts";
 
 const VERSION = "0.1.0";
 const logDir = join(adeHome(), "logs");
@@ -52,6 +52,10 @@ const handlers: Record<string, Handler> = {
   "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined),
   "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
   "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
+  // Effort (Claude Code's /effort), /goal, and Codex's Plan mode: typed into the CLI as a message is.
+  "agents.setEffort": (p) => mgr.setEffort(String(p.id), String(p.effort ?? "")),
+  "agents.goal": (p) => mgr.goal(String(p.id), String(p.action ?? ""), p.text),
+  "agents.setPlan": (p) => mgr.setPlan(String(p.id), !!p.on),
   "agents.rewind": (p) => mgr.rewind(String(p.id), String(p.item)),
   "agents.interrupt": (p) => mgr.interrupt(p.id),
   "agents.stop": (p) => mgr.stop(p.id),
@@ -149,15 +153,7 @@ const handlers: Record<string, Handler> = {
     checkBotText(String(p.task ?? ""));
     const cwd = expandHome(String(p.repo ?? ""));
     if (!cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
-    const a = await mgr.create({
-      provider: provider as any,
-      cwd,
-      prompt: String(p.task ?? ""),
-      title: p.title ? String(p.title) : undefined,
-      model: p.model ? String(p.model) : undefined,
-      worktree: p.worktree || p.branch ? { branch: p.branch ? String(p.branch) : undefined, base: p.base ? String(p.base) : undefined } : undefined,
-      dispatcher: mgr.agentOfTerminal(p.caller),
-    });
+    const a = await mgr.create(dispatchOptions(p, cwd, mgr.agentOfTerminal(p.caller)));
     return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state };
   },
   "cli.message": (p) => {
@@ -169,6 +165,7 @@ const handlers: Record<string, Handler> = {
   "cli.archive": (p) => mgr.archive(mgr.resolve(p.id)).then(() => ({ archived: true })),
   "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
   "providers.models": (p) => listModels(!!p?.fresh),
+  "providers.efforts": () => EFFORTS,
   "providers.modes": () =>
     Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
   "fs.openAt": (p) => {

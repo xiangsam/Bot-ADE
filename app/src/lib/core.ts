@@ -71,6 +71,14 @@ export interface Agent {
   /** The model and mode it was started with. */
   model?: string;
   modeLabel?: string;
+  /** Its reasoning effort (a level id): what its screen last showed, else what it was started with. */
+  effort?: string;
+  /** Codex started on the fast service tier. */
+  fast?: boolean;
+  /** A goal it pursues (/goal); an achieved one shows until the next message or a clear. */
+  goal?: { text: string; status: "active" | "paused" | "achieved" };
+  /** Codex is in Plan mode. */
+  plan?: boolean;
   /** How full the model's context is, from the transcript. */
   usage?: { context: number; window?: number; cost?: number; model?: string; input?: number; cached?: number; output?: number };
   /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */

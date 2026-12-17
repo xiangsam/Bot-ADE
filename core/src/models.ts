@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { EFFORTS, validEffort } from "./providers.ts";
 
 export interface ModelChoice {
   /** What the CLI is started with (`--model`, `-m`). */
@@ -17,6 +18,11 @@ export interface ModelChoice {
   label: string;
   /** A heading the menu groups it under (Pi's provider, Codex's source). */
   group?: string;
+  /** Codex: the reasoning efforts the model supports, and the one it uses when none is given. */
+  efforts?: string[];
+  defaultEffort?: string;
+  /** Codex: the model offers the fast tier (its catalog's service_tiers has fast or priority). */
+  fast?: boolean;
 }
 export interface ModelList {
   models: ModelChoice[];
@@ -68,7 +74,17 @@ export function codexModels(json: string, config: string): ModelList {
     const name = typeof m.display_name === "string" && m.display_name.trim() ? m.display_name.trim() : m.slug;
     // "DeepSeek V4 Pro · DeepSeek · kr-magpie": the name, under its source.
     const [label, ...rest] = name.split(" · ");
-    models.push({ id: m.slug, label: label!, group: rest.length ? rest.join(" · ") : undefined });
+    const choice: ModelChoice = { id: m.slug, label: label!, group: rest.length ? rest.join(" · ") : undefined };
+    // Codex takes any effort unchecked, so only the ones the model lists are offered.
+    const efforts = (Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : [])
+      .map((l: any) => (typeof l === "string" ? l : l?.effort))
+      .filter((e: unknown): e is string => typeof e === "string" && validEffort(e));
+    if (efforts.length) choice.efforts = [...new Set(efforts)] as string[];
+    if (typeof m.default_reasoning_level === "string" && validEffort(m.default_reasoning_level)) choice.defaultEffort = m.default_reasoning_level;
+    // A tier the catalog doesn't list is dropped by Codex with a warning: offer fast only when listed.
+    const tiers = (Array.isArray(m.service_tiers) ? m.service_tiers : []).map((t: any) => (typeof t === "string" ? t : (t?.id ?? t?.name ?? t?.tier)));
+    if (tiers.some((t: unknown) => t === "fast" || t === "priority")) choice.fast = true;
+    models.push(choice);
   }
   // Only the top level: a table's `model` (a profile's, a provider's) isn't the default.
   const top = config.split(/^\s*\[/m)[0] ?? "";
@@ -102,6 +118,20 @@ function inShell(cmd: string): Promise<string> {
 }
 
 let cached: { at: number; list: Promise<ModelsByCli> } | null = null;
+let last: ModelsByCli | undefined;
+
+/** The lists last read, without reading again (undefined before the first read finishes). */
+export const knownModels = () => last;
+
+/** The efforts Codex offers for `model` (its default model when none is given): the catalog's
+ * levels for it, else the general list (with every level the catalog names, once it is read). */
+export function codexEfforts(list: ModelList | undefined, model?: string): string[] {
+  const id = model?.trim() || list?.default;
+  const m = list?.models.find((x) => x.id === id);
+  if (m?.efforts?.length) return m.efforts;
+  const fallback = EFFORTS.codex.map((e) => e.id);
+  return [...new Set([...fallback, ...(list?.models.flatMap((x) => x.efforts ?? []) ?? [])])];
+}
 
 export function listModels(fresh = false): Promise<ModelsByCli> {
   if (!fresh && cached && Date.now() - cached.at < 5 * 60_000) return cached.list;
@@ -114,7 +144,7 @@ export function listModels(fresh = false): Promise<ModelsByCli> {
     Promise.resolve(claudeModels(readJson(join(claudeDir, "settings.json")))),
     inShell("command -v codex >/dev/null && codex debug models").then((out) => codexModels(out.trim(), readText(join(codexDir, "config.toml")))),
     inShell("command -v pi >/dev/null && pi --list-models").then((out) => piModels(out, readJson(join(piDir, "settings.json")))),
-  ]).then(([claude, codex, pi]) => ({ claude, codex, pi }));
+  ]).then(([claude, codex, pi]) => (last = { claude, codex, pi }));
   cached = { at: Date.now(), list };
   return list;
 }

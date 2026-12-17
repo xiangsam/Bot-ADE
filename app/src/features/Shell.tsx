@@ -43,7 +43,7 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes } from "../store";
+  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -77,6 +77,26 @@ export function EmptyState() {
   const model = () => launchModelOf(provider());
   const mode = () => launchModeOf(provider());
   const modes = () => providerModes()[provider()];
+  // Effort and Codex's fast tier, for the model chosen (or the CLI's default one).
+  const effort = () => launchEffortOf(provider(), model());
+  const efforts = () => effortsFor(provider(), model());
+  const fast = () => launchFastOf(provider(), model());
+  // The level once one is picked, else the icon alone: the row is full. Codex's fast tier is a row
+  // of its menu.
+  const effortName = () => efforts().find((o) => o.id === effort())?.label;
+  const effortText = () => [effortName(), fast() ? "Fast" : ""].filter(Boolean).join(" · ");
+  const pickEffort = (e?: { pagePosition?: { x: number; y: number } }) =>
+    Menu.popup(
+      [
+        { label: "Default", checked: !effort(), onSelect: () => setLaunchFor(provider(), { effort: "" }) },
+        { type: "separator" as const },
+        ...efforts().map((o) => ({ label: o.label, checked: effort() === o.id, onSelect: () => setLaunchFor(provider(), { effort: o.id }) })),
+        ...(fastOffered(provider(), model())
+          ? [{ type: "separator" as const }, { label: "Fast Mode", checked: fast(), onSelect: () => setLaunchFor(provider(), { fast: !fast() }) }]
+          : []),
+      ],
+      e?.pagePosition,
+    );
   const pickModel = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
       modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }), () =>
@@ -115,6 +135,8 @@ export function EmptyState() {
       prompt: shell ? undefined : prompt,
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
+      effort: shell ? undefined : effort() || undefined,
+      fast: fast() || undefined,
       worktree: tree ? {} : undefined,
     });
     busy.set(false);
@@ -172,7 +194,7 @@ export function EmptyState() {
             {`${label()} runs as the real CLI, as a chat or in its terminal.`}
           </Text>
         </View>
-        <View class="w-[600px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
+        <View class="w-[680px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
           <Input
             value={text()}
             onChange={({ value }) => text.set(value)}
@@ -188,7 +210,9 @@ export function EmptyState() {
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
           />
           <View class="h-[36px] flex-row items-center gap-1 pl-1.5 pr-1.5">
-            <PullDown keep label={label()} glyph={provider()} a11y={`Harness ${label()}. Change`} onPress={pickHarness} />
+            {/* The harness and where by their glyphs alone (named above, in the field and the
+                tooltips): the row keeps its width for the project, model, mode and effort. */}
+            <PullDown label="" glyph={provider()} tooltip={label()} a11y={`Harness ${label()}. Change`} onPress={pickHarness} />
             <PullDown
               label={folder() ? shortName(folder()) : "Choose a project"}
               icon="folder"
@@ -197,7 +221,8 @@ export function EmptyState() {
             />
             <If when={inRepo() && provider() !== "shell"}>
               <PullDown
-                label={lastWhere() === "worktree" ? "New Worktree" : "Project Folder"}
+                label=""
+                tooltip={lastWhere() === "worktree" ? "New Worktree" : "Project Folder"}
                 icon={lastWhere() === "worktree" ? "branch" : "folder"}
                 a11y={lastWhere() === "worktree" ? "Starts in a new worktree. Change" : "Starts in the folder itself. Change"}
                 onPress={pickWhere}
@@ -213,6 +238,9 @@ export function EmptyState() {
                 a11y={`${modes()?.label ?? "Mode"}: ${modes()?.options.find((o) => o.id === mode())?.label ?? "Default"}. Change`}
                 onPress={pickMode}
               />
+            </If>
+            <If when={provider() !== "shell" && efforts().length > 0}>
+              <PullDown icon="bars" label={effortText()} a11y={`Effort: ${effortText() || "Default"}. Change`} tooltip={effortText() ? undefined : "Effort: Default"} onPress={pickEffort} />
             </If>
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}

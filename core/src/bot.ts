@@ -26,6 +26,20 @@ export function installCli(): string {
   return bin;
 }
 
+/** What \`ade dispatch\` starts a worker with. Only these: never a mode, effort or fast tier,
+ * so the bot can't pick Bypass permissions or Full Access, or spend on the fast tier, for a worker. */
+export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefined) {
+  return {
+    provider: String(p.provider ?? "claude") as "claude" | "codex" | "pi",
+    cwd,
+    prompt: String(p.task ?? ""),
+    title: p.title ? String(p.title) : undefined,
+    model: p.model ? String(p.model) : undefined,
+    worktree: p.worktree || p.branch ? { branch: p.branch ? String(p.branch) : undefined, base: p.base ? String(p.base) : undefined } : undefined,
+    dispatcher,
+  };
+}
+
 export function instructions(bin: string): string {
   return `# You are the user's ADE bot
 

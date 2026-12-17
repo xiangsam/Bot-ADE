@@ -10,7 +10,8 @@ import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, d
 import { releaseOutputs, toolOutput, type ChatItem, type Usage } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, modeOnScreen, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { codexEfforts, knownModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
@@ -49,6 +50,10 @@ export const L = {
   title: "ade-title",
   model: "ade-model",
   mode: "ade-mode",
+  /** The reasoning effort it was started with (a level id). */
+  effort: "ade-effort",
+  /** Codex started on the fast tier: "1". */
+  fast: "ade-fast",
   /** The ADE worktree (id) it works in. */
   worktree: "ade-worktree",
   /** A terminal ADE runs for a worktree: \"setup\" or \"service\" (a dev server). */
@@ -95,9 +100,29 @@ export const pathArg = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
 const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({
   model: labels?.[L.model],
   mode: labels?.[L.mode],
+  effort: labels?.[L.effort],
+  fast: labels?.[L.fast] === "1",
   // The bot runs `ade` without asking each time.
   allow: labels?.[L.role] === "bot" ? botAllow() : undefined,
 });
+
+/** Is `effort` one `provider` offers at start? Codex's depend on the model (its catalog). */
+export function effortOffered(provider: ProviderId, effort: string, model?: string): boolean {
+  if (!validEffort(effort)) return false;
+  if (provider === "claude") return EFFORTS.claude.some((e) => e.id === effort);
+  if (provider === "codex") return codexEfforts(knownModels()?.codex, model).includes(effort);
+  return false;
+}
+
+/** A goal's text as /goal takes it: one line. */
+export function goalText(text: unknown): string {
+  const t = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!t) throw new Error("Say when the work is done.");
+  if (t.length > 4000) throw new Error("A goal can be at most 4,000 characters.");
+  // "/goal clear" (pause, resume, edit) would run that instead of setting it.
+  if (/^(clear|pause|resume|edit)$/i.test(t)) throw new Error(`“${t}” is one of /goal's own commands. Say a little more.`);
+  return t;
+}
 
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
@@ -137,6 +162,14 @@ export interface AgentView {
   /** The model and mode it was started with (labels), for the header. */
   model?: string;
   modeLabel?: string;
+  /** The reasoning effort (a level id): what its screen last showed, else what it was started with. */
+  effort?: string;
+  /** Codex started on the fast tier. */
+  fast?: boolean;
+  /** Its /goal: achieved shows until the next message or a clear. */
+  goal?: Goal;
+  /** Codex: Plan mode is on. */
+  plan?: boolean;
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
   /** The worktree it works in. */
@@ -233,6 +266,15 @@ export class Session {
   lastSendMs = 0;
   /** The mode the CLI showed after ADE pressed ⇧⇥ in it; the start mode until then. */
   modeNow?: string;
+  /** The effort its screen last showed (Claude's comes and goes, so the last one seen is kept). */
+  effortNow?: string;
+  /** Codex: Plan mode, as its footer last showed it or ADE last set it. */
+  planNow?: boolean;
+  /** Codex: the goal's state as its footer last showed it, and the goal text ADE last sent. */
+  goalOnScreen?: Goal["status"];
+  goalSent?: string;
+  /** When its screen was last read for these. */
+  screenMs = 0;
   /** Something was sent to the CLI (from the chat or the first message): a Codex rollout must exist. */
   sentAny = false;
   /** Codex: the last text ADE sent and when, to recognise the rollout a /new started. */
@@ -728,6 +770,8 @@ export class AgentManager extends EventEmitter {
         s.prompt = null;
         this.markDirty(s.id);
       }
+      // Its effort, Plan mode and goal footer, while its chat is open: one read every few seconds.
+      if ((s.provider === "claude" || s.provider === "codex") && this.openChats.has(s.id) && Date.now() - s.screenMs > 4000) this.lookAtScreen(s);
       this.checkSessionSwitch(s);
       if (s.pendingPrompt) this.maybeFlush(s);
       if (s.subagents) this.followSubagents(s);
@@ -932,6 +976,7 @@ export class AgentManager extends EventEmitter {
     s.reading = true;
     try {
       const r = await this.hc.call("terminal.read", { terminal: s.term.address });
+      this.noteScreen(s, r.text ?? "");
       let card = parsePrompt(r.text ?? "");
       if (card && requireMarker && !card.options.some((o) => o.selected)) card = null;
       if (card && requireMarker && !/enter|esc|confirm|cancel|\?|approve|allow|sign in|continue/i.test(`${card.question} ${card.hint ?? ""}`)) card = null;
@@ -1020,6 +1065,10 @@ export class AgentManager extends EventEmitter {
       model: s.term.labels?.[L.model],
       usage: (s.projector?.usage ?? s.shelved?.usage) as any,
       modeLabel: s.modeNow ?? MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
+      effort: s.provider === "claude" || s.provider === "codex" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
+      fast: (s.provider === "codex" && s.term.labels?.[L.fast] === "1") || undefined,
+      goal: this.goalOf(s),
+      plan: (s.provider === "codex" && s.planNow) || undefined,
       cwd: s.term.cwd,
       project: wt ? basename(wt.repo) : scratch ? "Scratch" : projectName(s.term.cwd),
       scratch: scratch || undefined,
@@ -1089,6 +1138,10 @@ export class AgentManager extends EventEmitter {
     title?: string;
     model?: string;
     mode?: string;
+    /** A reasoning effort the provider offers (for Codex, the model's); others are left out. */
+    effort?: string;
+    /** Codex: start on the fast tier. */
+    fast?: boolean;
     /** Work in a new worktree of the repo `cwd` is in: on a new branch from `base`, or on `branch`. */
     worktree?: { branch?: string; base?: string; name?: string };
     /** "bot": the personal bot. */
@@ -1139,6 +1192,8 @@ export class AgentManager extends EventEmitter {
     if (p.dispatcher) labels[L.dispatcher] = p.dispatcher;
     if (p.model?.trim()) labels[L.model] = p.model.trim();
     if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
+    if (typeof p.effort === "string" && effortOffered(p.provider, p.effort, labels[L.model])) labels[L.effort] = p.effort;
+    if (p.fast === true && p.provider === "codex") labels[L.fast] = "1";
     const argv = [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))];
     let t: HcTerminal;
     try {
@@ -1193,7 +1248,7 @@ export class AgentManager extends EventEmitter {
     if (!s.sessionId || !this.canResume(s.provider, s.term.cwd, s.sessionId)) throw new Error("Nothing to fork yet: send it a message first.");
     const nid = randomUUID();
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: nid, [L.provider]: s.provider };
-    for (const k of [L.worktree, L.model, L.mode]) if (s.term.labels?.[k]) labels[k] = s.term.labels[k];
+    for (const k of [L.worktree, L.model, L.mode, L.effort, L.fast]) if (s.term.labels?.[k]) labels[k] = s.term.labels[k];
     labels[L.title] = `${this.view(s).title} (fork)`;
     labels[L.forkOf] = s.sessionId;
     const w = this.worktreeOf(s);
@@ -1341,6 +1396,8 @@ export class AgentManager extends EventEmitter {
     s.createdMs = Date.now();
     s.prompt = null;
     s.pid = undefined;
+    // A new CLI starts as its labels say.
+    s.effortNow = s.planNow = s.goalOnScreen = undefined;
     if (s.sessionId !== before) {
       this.startTail(s);
       if (this.openChats.has(id)) this.resetChat(s);
@@ -1576,6 +1633,134 @@ export class AgentManager extends EventEmitter {
     throw new Error(`${target} isn't available in this session${mode ? ` (it's on ${mode})` : ""}.`);
   }
 
+  /** Claude Code: a new effort, with its /effort. Claude also keeps it as the user's default for
+   * new sessions (its own doing). Codex changes effort in its /model menu, so not here. */
+  async setEffort(id: string, effort: string): Promise<{ effort?: string }> {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.provider === "codex") throw new Error("Codex changes its effort in its /model menu.");
+    if (s.provider !== "claude") throw new Error(`${PROVIDERS[s.provider].label} has no effort to set.`);
+    if (!EFFORTS.claude.some((e) => e.id === effort)) throw new Error(`“${effort}” isn't one of Claude Code's efforts.`);
+    if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    await this.send(id, `/effort ${effort}`);
+    let seen: string | undefined;
+    for (const ms of [300, 500, 800, 1200]) {
+      await new Promise((r) => setTimeout(r, ms));
+      const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
+      // Its reply says it; the indicator may still show the old level for a moment.
+      const said = screen.match(/Set effort level to (low|medium|high|xhigh|max)\b/)?.[1];
+      seen = said ?? effortOnScreen("claude", screen);
+      if (said || seen === effort) break;
+    }
+    if (seen) {
+      s.effortNow = seen;
+      s.screenMs = Date.now();
+      // Resume, Fork and Restore start it with the level chosen last, not the one it started with.
+      s.term.labels = { ...(s.term.labels ?? {}), [L.effort]: seen };
+      hc.call("terminal.label", { terminal: s.term.address, labels: { [L.effort]: seen } }).catch(() => {});
+      this.markDirty(id);
+    }
+    return { effort: seen };
+  }
+
+  /** The goal as the transcript has it; Codex's footer (with the text ADE sent) until then. */
+  private goalOf(s: Session): Goal | undefined {
+    if (s.provider !== "claude" && s.provider !== "codex") return undefined;
+    const g = s.projector?.goal;
+    if (g || s.provider !== "codex") return g ? { ...g } : undefined;
+    return s.goalOnScreen && s.goalOnScreen !== "achieved" && s.goalSent ? { text: s.goalSent, status: s.goalOnScreen } : undefined;
+  }
+
+  /** /goal: set one (the agent keeps going until it is met), clear it, and with Codex pause or
+   * resume it. Sent like a message, so it starts its turn as the CLI's own /goal does. */
+  async goal(id: string, action: string, text?: unknown): Promise<{ goal: Goal | null }> {
+    this.needHc();
+    const s = this.need(id);
+    if (s.provider !== "claude" && s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label} has no goals.`);
+    if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    if (action === "set") {
+      const t = goalText(text);
+      await this.send(id, `/goal ${t}`);
+      s.goalSent = t;
+      return { goal: { text: t, status: "active" } };
+    }
+    if (action === "clear") {
+      await this.send(id, "/goal clear");
+      s.goalSent = undefined;
+      return { goal: null };
+    }
+    if (action === "pause" || action === "resume") {
+      if (s.provider !== "codex") throw new Error("Claude Code's goals can't be paused: clear it instead.");
+      const now = this.goalOf(s);
+      await this.send(id, `/goal ${action}`);
+      return { goal: now ? { ...now, status: action === "pause" ? "paused" : "active" } : null };
+    }
+    throw new Error(`Unknown goal action “${action}”.`);
+  }
+
+  /** Codex: Plan mode on (its /plan) or off (⇧⇥ goes back to Default). */
+  async setPlan(id: string, on: boolean): Promise<{ plan: boolean }> {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label} has no Plan mode to switch here.`);
+    if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    const read = async () => (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
+    const now = codexPlanOnScreen(await read());
+    if (now === on || (!on && now === undefined && !s.planNow)) {
+      s.planNow = on;
+      this.markDirty(id);
+      return { plan: on };
+    }
+    // /plan while in Plan mode does nothing, and ⇧⇥ outside it would turn it on: each only when needed.
+    if (on) await this.send(id, "/plan");
+    else await hc.call("terminal.keys", { terminal: s.term.address, keys: ["shift+tab"] });
+    let plan: boolean | undefined;
+    for (const ms of [200, 400, 800]) {
+      await new Promise((r) => setTimeout(r, ms));
+      plan = codexPlanOnScreen(await read());
+      if (plan === on) break;
+    }
+    if (plan !== undefined) s.planNow = plan;
+    s.screenMs = Date.now();
+    this.markDirty(id);
+    // Its screen shows the other mode: say so rather than report a switch that didn't happen.
+    if (plan === !on) throw new Error(`Codex didn't ${on ? "switch to" : "leave"} Plan mode. Try again when this turn ends.`);
+    return { plan: plan ?? on };
+  }
+
+  /** What a screen read shows of its effort, Plan mode and goal footer. */
+  private noteScreen(s: Session, text: string) {
+    s.screenMs = Date.now();
+    if (s.provider !== "claude" && s.provider !== "codex") return;
+    const before = JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]);
+    const model = s.term.labels?.[L.model];
+    const effort = effortOnScreen(s.provider, text, s.provider === "codex" ? codexEfforts(knownModels()?.codex, model) : []);
+    if (effort) s.effortNow = effort;
+    if (s.provider === "codex") {
+      const plan = codexPlanOnScreen(text);
+      // Only a screen with its footer says anything (not a menu over it).
+      if (plan !== undefined) {
+        s.planNow = plan;
+        s.goalOnScreen = codexGoalOnScreen(text);
+      }
+    }
+    if (JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]) !== before) this.markDirty(s.id);
+  }
+
+  /** One screen read for `noteScreen`, never two at once. */
+  private async lookAtScreen(s: Session) {
+    if (!this.hc || s.term.state !== "live" || s.reading) return;
+    s.reading = true;
+    s.screenMs = Date.now();
+    try {
+      const r = await this.hc.call("terminal.read", { terminal: s.term.address });
+      this.noteScreen(s, r.text ?? "");
+    } catch {
+    } finally {
+      s.reading = false;
+    }
+  }
+
   async keys(id: string, keys: string[], option?: string, text?: string) {
     const hc = this.needHc();
     const s = this.need(id);
@@ -1677,6 +1862,8 @@ export class AgentManager extends EventEmitter {
       sessionId: s.sessionId,
       model: s.term.labels?.[L.model],
       mode: s.term.labels?.[L.mode],
+      effort: s.term.labels?.[L.effort],
+      fast: s.term.labels?.[L.fast] === "1" || undefined,
       role: s.term.labels?.[L.role] === "bot" ? "bot" : undefined,
       dispatcher: s.term.labels?.[L.dispatcher],
       archivedMs: Date.now(),
@@ -2399,6 +2586,8 @@ export class AgentManager extends EventEmitter {
     if (a.customTitle) labels[L.title] = a.customTitle;
     if (a.model) labels[L.model] = a.model;
     if (a.mode) labels[L.mode] = a.mode;
+    if (a.effort && validEffort(a.effort)) labels[L.effort] = a.effort;
+    if (a.fast && provider === "codex") labels[L.fast] = "1";
     if (a.role === "bot") labels[L.role] = "bot";
     if (a.dispatcher) labels[L.dispatcher] = a.dispatcher;
     const fresh = def.presetSession ? randomUUID() : undefined;

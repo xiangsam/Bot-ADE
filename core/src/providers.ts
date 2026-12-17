@@ -73,10 +73,28 @@ export interface LaunchOptions {
   /** Claude Code tools allowed without asking, given on the command line (the bot's `ade`):
    * unlike a folder's settings file, this needs no extra folder trust. */
   allow?: string[];
+  /** Reasoning effort, a level id ("high"): Claude Code's --effort, Codex's model_reasoning_effort. */
+  effort?: string;
+  /** Codex: the fast service tier, for a model whose catalog offers it. */
+  fast?: boolean;
 }
 
-/** The modes each CLI offers at start. Claude Code's Bypass permissions is the user's to choose
- * (New Agent, the composer); the bot's `ade dispatch` passes no mode, so it never picks one. */
+/** An effort's label: its id, capitalized ("xhigh" → "Xhigh"). */
+export const effortLabel = (id: string) => id[0]!.toUpperCase() + id.slice(1);
+/** A level id as the CLIs take it: a short lowercase word (Codex takes any string unchecked). */
+export const validEffort = (e: string | undefined): e is string => !!e && /^[a-z]{1,16}$/.test(e);
+
+/** The effort levels each CLI offers at start. Claude Code's are fixed; Codex's depend on the
+ * model (its catalog, see models.ts), and this list is only for a model the catalog says nothing of. */
+export const EFFORTS: Record<"claude" | "codex", { id: string; label: string }[]> = {
+  claude: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: effortLabel(id) })),
+  codex: ["minimal", "low", "medium", "high", "xhigh"].map((id) => ({ id, label: effortLabel(id) })),
+};
+
+/** The modes each CLI offers at start, with the labels the CLIs use themselves. Claude Code's
+ * Bypass permissions and Codex's Full Access are the user's to choose (New Agent, the composer);
+ * the bot's `ade dispatch` passes no mode, effort or fast, so it never picks one. Pi's mode is its
+ * thinking level, which is its effort. */
 export const MODES: Partial<Record<ProviderId, { label: string; options: { id: string; label: string; args: string[] }[] }>> = {
   claude: {
     label: "Permissions",
@@ -90,14 +108,16 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
   codex: {
     label: "Access",
     options: [
-      { id: "read-only", label: "Read only", args: ["--sandbox", "read-only"] },
-      // Codex 0.174 takes only on-request and never here; on-request asks before leaving the sandbox.
-      { id: "on-request", label: "Ask when needed", args: ["--ask-for-approval", "on-request"] },
+      { id: "read-only", label: "Read Only", args: ["--sandbox", "read-only"] },
+      // On-request asks before leaving the sandbox; Approve for me asks only for actions it finds unsafe.
+      { id: "on-request", label: "Ask for approval", args: ["--ask-for-approval", "on-request"] },
+      { id: "approve-for-me", label: "Approve for me", args: ["--approve-for-me"] },
+      { id: "full-access", label: "Full Access", args: ["--sandbox", "danger-full-access", "--ask-for-approval", "never"] },
     ],
   },
   pi: {
     label: "Thinking",
-    options: ["low", "medium", "high"].map((l) => ({ id: l, label: l[0].toUpperCase() + l.slice(1), args: ["--thinking", l] })),
+    options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((l) => ({ id: l, label: l === "off" ? "Thinking off" : effortLabel(l), args: ["--thinking", l] })),
   },
 };
 
@@ -116,9 +136,57 @@ export function modeOnScreen(provider: ProviderId, screen: string): string | und
     return /^\s*❯/m.test(tail) ? "Default permissions" : undefined;
   }
   if (provider === "pi") {
-    const m = tail.match(/·\s*\S?\s*(off|minimal|low|medium|high|xhigh)\s*(?:\||$)/m);
+    const m = tail.match(/·\s*\S?\s*(off|minimal|low|medium|high|xhigh|max)\s*(?:\||$)/m);
     return m ? (m[1] === "off" ? "Thinking off" : m[1][0].toUpperCase() + m[1].slice(1)) : undefined;
   }
+  return undefined;
+}
+
+/** Words Codex's status line can show as the effort ("… kr-x high · /tmp/x"): only these count,
+ * so a provider's name in the same place is never taken for one. */
+const CODEX_EFFORT_WORDS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
+
+/** The effort a running CLI shows: Claude Code's indicator above its box ("● high · /effort",
+ * there for about 20 s after a start or a change), else its start banner ("… with high effort");
+ * Codex's status line, the word before " · <cwd>". Undefined when the screen doesn't say. */
+export function effortOnScreen(provider: ProviderId, screen: string, known: string[] = []): string | undefined {
+  const lines = screen.split("\n");
+  if (provider === "claude") {
+    const ind = lines.slice(-12).join("\n").match(/([○◐●◉◈])\s+(low|medium|high|xhigh|max)\s+·\s+\/effort/);
+    if (ind) return ind[2];
+    // The banner is near the top until it scrolls away; text further down could be anything.
+    return lines.slice(0, 8).join("\n").match(/with (low|medium|high|xhigh|max) effort/)?.[1];
+  }
+  if (provider === "codex") {
+    for (const l of lines.slice(-6).reverse()) {
+      const m = l.match(/\s([a-z]{1,16})(?:\s+flex)?\s+·\s+[~\/][^·]*$/);
+      if (m && (CODEX_EFFORT_WORDS.has(m[1]!) || known.includes(m[1]!))) return m[1];
+    }
+  }
+  return undefined;
+}
+
+/** Codex: is Plan mode on? Its footer says "Plan mode (⇧tab to cycle)"; undefined when the screen
+ * shows no footer to tell from (a menu, a start). */
+export function codexPlanOnScreen(screen: string): boolean | undefined {
+  const tail = screen.split("\n").slice(-6).join("\n");
+  if (/Plan mode \(⇧tab/.test(tail)) return true;
+  return /^\s*›/m.test(screen) || /\s·\s+[~\/][^·]*$/m.test(tail) ? false : undefined;
+}
+
+export type GoalStatus = "active" | "paused" | "achieved";
+export interface Goal {
+  text: string;
+  status: GoalStatus;
+}
+
+/** Codex: the goal's state from its footer ("Pursuing goal (4s)", "Goal paused (/goal resume)",
+ * "Goal achieved (9s)"); nothing there once it is cleared, or when there was none. */
+export function codexGoalOnScreen(screen: string): GoalStatus | undefined {
+  const tail = screen.split("\n").slice(-4).join("\n");
+  if (/Pursuing goal \(/.test(tail)) return "active";
+  if (/Goal paused \(\/goal resume\)/.test(tail)) return "paused";
+  if (/Goal achieved \(/.test(tail)) return "achieved";
   return undefined;
 }
 
@@ -140,6 +208,12 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
   const mode = MODES[provider]?.options.find((m) => m.id === o.mode);
   if (mode) out.push(...mode.args);
   if (provider === "claude" && o.allow?.length) out.push("--allowedTools", ...o.allow);
+  if (validEffort(o.effort)) {
+    if (provider === "claude" && EFFORTS.claude.some((e) => e.id === o.effort)) out.push("--effort", o.effort);
+    // Codex takes any level unchecked: which ones a model has is checked when the agent is made.
+    if (provider === "codex") out.push("-c", `model_reasoning_effort="${o.effort}"`);
+  }
+  if (provider === "codex" && o.fast) out.push("-c", 'service_tier="fast"');
   return out;
 }
 
@@ -153,6 +227,8 @@ export interface Projector {
   full?: Map<string, string>;
   /** Claude Code: Agent calls whose sub-agent runs in the background. */
   background?: Set<string>;
+  /** The goal (/goal) as the transcript last set it: none once cleared. */
+  goal?: Goal;
 }
 
 export interface ProviderDef {

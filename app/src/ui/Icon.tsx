@@ -46,7 +46,9 @@ export type IconName =
   | "circle"
   | "branch"
   | "diff"
-  | "refresh";
+  | "refresh"
+  | "target"
+  | "bars";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -413,6 +415,23 @@ const glyphs: Record<IconName, Draw> = {
     line(c, [10, 3.8, 10, 10.2]);
     line(c, [6.8, 7, 13.2, 7]);
     line(c, [6.8, 14.6, 13.2, 14.6]);
+  },
+  // A goal: two rings round a centre dot (scope).
+  target: (c) => {
+    for (const r of [6.6, 3.6]) {
+      c.beginPath();
+      c.arc(10, 10, r, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.beginPath();
+    c.arc(10, 10, 1.1, 0, Math.PI * 2);
+    c.fill();
+  },
+  // Effort: three rising bars, as a signal-strength meter.
+  bars: (c) => {
+    line(c, [5, 15.5, 5, 12]);
+    line(c, [10, 15.5, 10, 8.5]);
+    line(c, [15, 15.5, 15, 4.5]);
   },
 };
 
