@@ -6,10 +6,14 @@ import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
 import { wakeText } from "../lib/snooze";
 import { agentMenu, worktreeMenu } from "./actions";
+import { emptyDraft } from "./Shell";
 import {
   clock,
   botAgent,
   coreStatus,
+  canUndoArchive,
+  draftOf,
+  undoArchive,
   isSnoozed,
   setSnoozedOpen,
   snoozedOpen,
@@ -369,6 +373,14 @@ export function Sidebar() {
     if (TIME_ORDER.some((k) => timeSections()[k].length)) primed = true;
   });
   setTimeout(() => (primed = true), 1500);
+  // ⌘Z brings back the agent just archived: bound only for that while. The message field usually has
+  // the focus then, so it counts there too, but only while it is empty: typed text keeps its own undo.
+  effect(() => {
+    if (!canUndoArchive()) return;
+    const sel = selectedAgentId();
+    if ((sel ? draftOf(sel) : emptyDraft()) !== "") return;
+    return keymap.bind("mod+z", () => void undoArchive(), { when: "always" });
+  });
   effect(() => {
     if (!sidebarFocused()) return;
     return keymap.bind(

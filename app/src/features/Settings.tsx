@@ -292,7 +292,7 @@ function ModelField(props: { provider: ProviderId; value?: string; onCommit: (v:
 
 function Notifications() {
   const n = () => settings().notify ?? {};
-  const toggle = (k: "needs" | "done" | "error" | "badge") => (e: { checked: boolean }) => setSetting("notify", { ...n(), [k]: e.checked });
+  const toggle = (k: "needs" | "done" | "error" | "badge" | "sound") => (e: { checked: boolean }) => setSetting("notify", { ...n(), [k]: e.checked });
   return (
     <>
       <Group
@@ -310,6 +310,9 @@ function Notifications() {
         </Row>
       </Group>
       <Group footnote="The number of agents that need you or have something to review.">
+        <Row label="Play a sound" detail="The sound macOS uses for notifications.">
+          <Toggle checked={notifyOn("sound")} onChange={toggle("sound")} accessibilityLabel="Play a sound with notifications" />
+        </Row>
         <Row label="Badge on the Dock icon" last>
           <Toggle checked={notifyOn("badge")} onChange={toggle("badge")} accessibilityLabel="Badge on the Dock icon" />
         </Row>

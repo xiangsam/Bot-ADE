@@ -820,7 +820,7 @@ export interface Settings {
   /** Each CLI's default model and mode for New Agent. */
   launch?: Partial<Record<ProviderId, { model?: string; mode?: string }>>;
   /** Which notifications to show; unset is on. */
-  notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean };
+  notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean; sound?: boolean };
   chatText?: ChatTextSize;
   /** Light or dark whatever the system shows; absent follows the system. */
   theme?: "light" | "dark";
@@ -859,12 +859,29 @@ export async function chooseFiles(): Promise<string[]> {
 }
 export const chooseFolder = () => run("Couldn't open the folder picker", () => core.call<{ path: string | null }>("fs.chooseFolder", {}));
 
+/** The agent archived last: ⌘Z brings it back for 30 seconds, as the toast's Undo does. */
+const lastArchived = signal<string | null>(null);
+let lastArchivedTimer: ReturnType<typeof setTimeout> | undefined;
+export const canUndoArchive = () => lastArchived() !== null;
+export function undoArchive(): boolean {
+  const id = lastArchived();
+  if (!id) return false;
+  lastArchived.set(null);
+  void restoreArchived(id);
+  return true;
+}
+
 export async function archiveAgent(id: string) {
   const order = sidebarOrder();
   const i = order.findIndex((a) => a.id === id);
   const title = agentsById()[id]?.title;
   const ok = await run("Couldn't archive", () => core.call("agents.archive", { id }).then(() => true));
-  if (ok) toast(title ? `Archived “${title}”` : "Archived", "info", { label: "Undo", run: () => restoreArchived(id) });
+  if (ok) {
+    lastArchived.set(id);
+    clearTimeout(lastArchivedTimer);
+    lastArchivedTimer = setTimeout(() => lastArchived() === id && lastArchived.set(null), 30_000);
+    toast(title ? `Archived “${title}”` : "Archived", "info", { label: "Undo", run: () => undoArchive() || restoreArchived(id) });
+  }
   if (selectedId() === id) {
     const next = order[i + 1] ?? order[i - 1];
     selectedId.set(null);

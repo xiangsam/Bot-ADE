@@ -45,11 +45,15 @@ import { tint } from "../ui/theme";
 import { confirmArchive } from "./actions";
 import { cliMissing, showInstall, Welcome } from "./Welcome";
 
+/** What the empty window's field holds (⌘Z leaves a field with text to its own undo). */
+export const emptyDraft = signal("");
+
 export function EmptyState() {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
   if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [8, 0] }, duration: dur.slower, easing: settle });
   refreshProjects();
   const text = signal("");
+  effect(() => emptyDraft.set(text()));
   const busy = signal(false);
   const chosen = signal<string | null>(null);
   // Picking a recent folder puts the cursor back in the field.

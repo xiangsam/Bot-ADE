@@ -71,7 +71,7 @@ export function startAttention(win: WindowRef) {
       for (const n of notes) {
         // Settings ▸ Notifications: each kind can be turned off.
         if (!notifyOn(n.kind)) continue;
-        if (p === "granted") Notifications.show({ id: n.id, title: n.title, body: n.body }).catch(() => {});
+        if (p === "granted") Notifications.show({ id: n.id, title: n.title, body: n.body, silent: !notifyOn("sound") }).catch(() => {});
         else if (n.urgent) win.requestAttention();
       }
     });
