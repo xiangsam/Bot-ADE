@@ -135,6 +135,16 @@ test("the sidebar resizes by dragging its edge, within 220–360 pt", async () =
   expect(width()).toBe(220);
 });
 
+test("closing the window keeps the app; a Dock click opens it again", async () => {
+  const app = await open("./App.tsx", { width: 1100, height: 760, platform: "macos" } as any);
+  await app.window("main").pressClose();
+  expect(app.quit()).toBe(false);
+  expect(app.windowIds()).not.toContain("main");
+  await app.reopen();
+  expect(app.windowIds()).toContain("main");
+  expect(app.texts()).toContain("What should we work on?");
+});
+
 test("New Agent opens the start screen, not the New Agent sheet", async () => {
   const app = await open("./App.tsx", { width: 1100, height: 760 });
   await app.press("label:New Agent");

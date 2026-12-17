@@ -1,7 +1,7 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
 import { computed, createAnimatedValue, effect, mount, setColorScheme, signal, untracked, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
-import { currentWindow, Menu, Window } from "nsh/desktop";
+import { Application, currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
 import { agentMenu } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
@@ -297,8 +297,25 @@ effect(() => {
   untracked(() => lastProvider.set(d));
 });
 
+// Closing the window leaves Shepherd in the Dock (the core and its agents keep running); a Dock
+// click (or opening the app again from Finder) brings the window back, or forward if it's open.
+const mainOpen = signal(true);
+let mainRef: { show(): void; focus(): void } | undefined;
+Application.on("reopen", () => {
+  if (!mainOpen()) return mainOpen.set(true);
+  mainRef?.show();
+  mainRef?.focus();
+});
+
 mount(() => (
-  <Window id="main" defaultSize={{ width: 1280, height: 820 }} minSize={{ width: 820, height: 520 }}>
+  <Window
+    id="main"
+    open={mainOpen()}
+    onOpenChange={(e) => mainOpen.set(e.open)}
+    ref={(r: any) => (mainRef = r ?? undefined)}
+    defaultSize={{ width: 1280, height: 820 }}
+    minSize={{ width: 820, height: 520 }}
+  >
     {App}
   </Window>
 ));
