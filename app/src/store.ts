@@ -513,7 +513,7 @@ export function refreshWelcome(fresh = false): Promise<unknown> {
 /** The repo an agent belongs to: its worktree's repo, else its folder. */
 /** A pull request of the repo `cwd` is in, fetched as a local branch (for New Agent's worktree). */
 export const pullRequestBranch = (cwd: string, pr: string) =>
-  run("Couldn't check out the pull request", () => core.call<{ branch: string; number: number; title?: string; existing: boolean }>("worktrees.pullRequest", { cwd, pr }));
+  run("Couldn't check out the pull request", () => core.call<{ branch: string; number: number; title?: string; existing: boolean; note?: string }>("worktrees.pullRequest", { cwd, pr }));
 
 /** Scratch agents are one workspace ("Scratch"), however many folders they have. */
 export const repoKey = (a: Agent) => a.worktree?.repo ?? (a.scratch ? "scratch:" : a.cwd);
@@ -840,8 +840,10 @@ export interface Settings {
   /** Light or dark whatever the system shows; absent follows the system. */
   theme?: "light" | "dark";
   terminalFont?: number;
+  /** Automatic worktree cleanup (core cleanup.ts); unset is off. */
+  cleanup?: { merged?: boolean; unusedDays?: number };
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup"] as const;
 const settingsSig = signal<Settings>({});
 export const settings = () => settingsSig();
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -979,6 +981,8 @@ export function startStore() {
     if (d.agents.some((a) => a.worktree)) refreshWorktreesSoon();
   });
   core.on("worktrees", () => refreshWorktrees());
+  // What the core did by itself (a worktree cleaned up).
+  core.on("notice", (d: { text: string }) => toast(d.text));
   core.on("routines", () => void refreshRoutines());
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);

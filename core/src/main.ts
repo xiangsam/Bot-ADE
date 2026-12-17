@@ -36,7 +36,7 @@ function out(msg: unknown) {
 const mgr = new AgentManager();
 // After the agents' transcripts have been read once, which touches the images they still use.
 setTimeout(() => pruneImages(30, mgr.imagesInUse()), 60_000).unref();
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
 mgr.startRoutines();
@@ -88,6 +88,8 @@ const handlers: Record<string, Handler> = {
   // Worktrees: each agent can work on its own checkout and branch (see worktrees.ts).
   "worktrees.list": () => mgr.worktrees(),
   "worktrees.branches": (p) => mgr.branches(String(p.cwd ?? "")),
+  // Cleanup now, as the ten-minute tick does; `now` (a test's clock) only moves it forward.
+  "worktrees.cleanup": (p) => mgr.tickCleanup(typeof p?.now === "number" && p.now > Date.now() ? p.now : Date.now()),
   "worktrees.pullRequest": (p) => mgr.pullRequestBranch(String(p?.cwd ?? ""), String(p?.pr ?? "")),
   "worktrees.diff": (p) => mgr.worktreeDiff(String(p.id)),
   "changes.diff": (p) => (p.scope === "turn" ? mgr.turnDiff(String(p.id), p.turn ? Number(p.turn) : undefined) : mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted")),

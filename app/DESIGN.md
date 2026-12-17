@@ -327,8 +327,16 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 ## Pull requests into worktrees (v0.16.31)
 
 - **Asking for one:** in New Agent's New Worktree, type the pull request's number (`#123`) or its link as the branch. The field's label becomes "Pull request", and the line under it says what will happen. The palette's "Check Out Pull Request…" opens New Agent on New Worktree with `#` typed. The idle line under the field mentions it too.
-- **What the core does:** `worktrees.pullRequest` fetches `refs/pull/<n>/head` from `origin` (else the first remote) into a local branch. A PR from this repository keeps its own branch name and tracks the remote's, so a push updates the PR. That is what `gh pr checkout` does. A PR from a fork, or one gh can't describe (not signed in, not GitHub), gets `pr/<n>` with no upstream. A local branch of that name already there is used as it is, never moved. A missing PR says so ("No pull request #8", or git's "couldn't find remote ref").
+- **What the core does:** `worktrees.pullRequest` fetches `refs/pull/<n>/head` from `origin` (else the first remote) into a local branch. A PR from this repository keeps its own branch name and tracks the remote's, so a push updates the PR. That is what `gh pr checkout` does. A PR from a fork, a PR from the main line (`main`, `master`, the remote's HEAD), or one gh can't describe (not signed in, not GitHub) gets `pr/<n>` with no upstream. A toast then says that a push from it makes a new branch rather than updating the PR. The head is always fetched first into ADE's own ref (`refs/ade/pr/<n>`). A local branch of that name already there is fast-forwarded to it when it is behind and nothing has it checked out. Otherwise it is kept, and a toast says it differs or is checked out elsewhere. A user's commit is never moved. A missing PR says so ("No pull request #8", or git's "couldn't find remote ref").
 - **Then:** the agent starts in a worktree on that branch, like any existing branch, so ADE never deletes the branch. If one of ADE's worktrees already has the branch, the agent joins it. Several agents can't share a PR checkout ("A pull request is checked out for one agent at a time").
+
+## Automatic worktree cleanup (v0.16.33)
+
+Both rules are off until turned on in Settings ▸ General ▸ Worktrees. The core checks a minute after it starts, then every ten minutes. The logic is in core `cleanup.ts`.
+
+- **Clean up merged pull requests:** the PR is merged, its head commit is the worktree's HEAD, the tree is clean, and the branch is 0 ahead and 0 behind its upstream (or the remote branch is gone, as GitHub deletes it on merge). Its agents must be resting: none working, starting or blocked, and none used in the last 10 minutes. Then its agents are archived and the checkout is removed (`removeWorktree`, teardown included). This is Paseo's archive-if-safe.
+- **Remove unused worktrees:** Never, or after 3, 7 or 30 days. It applies to a worktree with no agent left in it (all archived or ended), unused for that long (its creation, its agents' activity, its agents' archiving). It is kept if it has local work: uncommitted changes, commits its upstream hasn't, or, with no upstream, commits not in its base branch.
+- Only ADE's own worktrees are considered. Each is checked again just before it goes. A toast says what was cleaned up and why. Archived agents can still be restored: their worktree is made again on their branch, while it exists.
 
 ## Scratch agents (v0.16.29)
 

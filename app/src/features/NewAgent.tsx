@@ -4,7 +4,7 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, chooseFolder, createAgent, pullRequestBranch, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
+import { branchesOf, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -236,6 +236,8 @@ export function NewAgentDialog() {
     });
     busy.set(false);
     if (a) setNewAgentOpen(false);
+    // What the pull request's branch is (a fork's pr/N, or a local branch kept as it was).
+    if (a && prBranch?.note) toast(prBranch.note);
   };
 
   // ⌘Return starts from anywhere in the dialog, the first message's field included.

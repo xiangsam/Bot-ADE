@@ -153,6 +153,7 @@ function General() {
           />
         </Row>
       </Group>
+      <Worktrees />
       <Group footnote="File links in replies and ⌘K's files open here, at the line when there is one.">
         <Row label="Open files in" last>
           <PullDown
@@ -168,6 +169,40 @@ function General() {
         </Row>
       </Group>
     </>
+  );
+}
+
+const UNUSED_DAYS = [0, 3, 7, 30];
+const unusedText = (d: number) => (d ? `After ${d} days` : "Never");
+
+/** Automatic cleanup: both off until turned on. */
+function Worktrees() {
+  const c = () => settings().cleanup ?? {};
+  return (
+    <Group title="Worktrees" footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes or unpushed commits.">
+      <Row label="Clean up merged pull requests" detail="Archives its agents once they rest, then removes the checkout.">
+        <Toggle
+          checked={!!c().merged}
+          onChange={(e) => setSetting("cleanup", { ...c(), merged: e.checked })}
+          accessibilityLabel="Clean up worktrees whose pull request is merged"
+        />
+      </Row>
+      <Row label="Remove unused worktrees" detail="No agent in it, for this long." last>
+        <PullDown
+          flush
+          label={unusedText(c().unusedDays ?? 0)}
+          a11y="Remove unused worktrees"
+          onPress={(e) =>
+            popUp(
+              e,
+              UNUSED_DAYS.map((d) => ({ value: String(d), label: unusedText(d) })),
+              String(c().unusedDays ?? 0),
+              (v) => setSetting("cleanup", { ...c(), unusedDays: Number(v) || undefined }),
+            )
+          }
+        />
+      </Row>
+    </Group>
   );
 }
 

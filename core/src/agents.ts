@@ -14,7 +14,8 @@ import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./stat
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
-import { fetchPullRequest, prNumber } from "./git.ts";
+import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
+import { cleanupReason, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { listSessions, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
@@ -1685,6 +1686,59 @@ export class AgentManager extends EventEmitter {
     this.hc.closeStream(ts.channel);
   }
 
+  private cleaning = false;
+  /** Remove the worktrees the user's cleanup settings say may go (see cleanup.ts). */
+  async tickCleanup(now = Date.now()): Promise<{ id: string; branch: string; reason: string }[]> {
+    const prefs = this.state.state.prefs.cleanup as CleanupPrefs | undefined;
+    if (!prefs || (!prefs.merged && !(prefs.unusedDays! > 0)) || this.cleaning) return [];
+    this.cleaning = true;
+    const started = Date.now();
+    const done: { id: string; branch: string; reason: string }[] = [];
+    try {
+      for (const w of [...(this.state.state.worktrees ?? [])]) {
+        const facts = await this.cleanupFacts(w, prefs);
+        const reason = cleanupReason(facts, prefs, now);
+        if (!reason) continue;
+        // Looked at again just before: an agent may have started in it meanwhile.
+        const again = cleanupReason(await this.cleanupFacts(w, prefs), prefs, now + (Date.now() - started));
+        if (again !== reason) continue;
+        try {
+          await this.removeWorktree(w.id);
+          done.push({ id: w.id, branch: w.branch, reason });
+          this.emit("log", `cleanup: removed worktree ${w.branch} (${reason})`);
+          this.emit("notice", { text: reason === "merged" ? `Cleaned up “${w.branch}”: its pull request was merged` : `Cleaned up “${w.branch}”: unused for ${prefs.unusedDays} days` });
+        } catch (e) {
+          this.emit("log", `cleanup: kept worktree ${w.branch}: ${(e as Error).message}`);
+        }
+      }
+    } finally {
+      this.cleaning = false;
+    }
+    return done;
+  }
+
+  private async cleanupFacts(w: Worktree, prefs: CleanupPrefs): Promise<CleanupFacts> {
+    const sessions = this.inWorktree(w.id).map((s) => this.view(s));
+    const archived = this.state.state.archived.filter((a) => a.worktree?.path === w.path).map((a) => a.archivedMs ?? 0);
+    const st = await worktreeStatus(w);
+    const head = st.exists ? (await git(w.path, ["rev-parse", "HEAD"]).catch(() => "")).trim() || undefined : undefined;
+    const upstream = st.exists ? await upstreamCounts(w.path) : null;
+    return {
+      sessions: sessions.map((v) => ({ state: v.state, activityMs: v.activityMs })),
+      lastUsedMs: Math.max(w.createdMs, ...sessions.map((v) => v.activityMs), ...archived),
+      exists: st.exists,
+      dirty: st.dirty,
+      detached: st.detached,
+      head,
+      upstream: upstream ?? undefined,
+      aheadOfBase: st.ahead,
+      mergedLocally: st.merged,
+      // Only asked of GitHub when it could matter: merge cleanup on, and pushed (its remote
+      // branch may be gone since: GitHub deletes it on merge).
+      pr: prefs.merged && st.exists && (upstream || (await git(w.path, ["config", `branch.${w.branch}.merge`]).then(() => true, () => false))) ? await prHead(w.path) : null,
+    };
+  }
+
   /** A pull request of the repo `cwd` is in, fetched as a local branch for a new worktree. */
   async pullRequestBranch(cwd: string, pr: string) {
     const n = prNumber(pr);
@@ -2120,6 +2174,9 @@ export class AgentManager extends EventEmitter {
     this.routineTimer = setInterval(() => void this.tickRoutines(), 30_000);
     this.routineTimer.unref?.();
     setTimeout(() => void this.tickRoutines(), 5_000).unref?.();
+    // Worktree cleanup (off unless turned on): a minute after start, then every ten.
+    setTimeout(() => void this.tickCleanup(), 60_000).unref?.();
+    setInterval(() => void this.tickCleanup(), 10 * 60_000).unref?.();
   }
 
   private ticking = false;

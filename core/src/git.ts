@@ -395,7 +395,11 @@ export interface PrInfo {
  * - from a fork, or when gh can't say: `pr/<n>`.
  * The head is fetched from the remote (`refs/pull/<n>/head`). A local branch of that name already
  * there is used as it is, never moved. `info` skips asking gh (tests, or a caller that knows). */
-export async function fetchPullRequest(repo: string, n: number, info?: PrInfo): Promise<{ branch: string; number: number; title?: string; existing: boolean }> {
+export async function fetchPullRequest(
+  repo: string,
+  n: number,
+  info?: PrInfo,
+): Promise<{ branch: string; number: number; title?: string; existing: boolean; note?: string }> {
   const remotes = (await git(repo, ["remote"]).catch(() => "")).split("\n").map((r) => r.trim()).filter(Boolean);
   const remote = remotes.includes("origin") ? "origin" : remotes[0];
   if (!remote) throw new Error("This repository has no remote to fetch the pull request from.");
@@ -408,20 +412,69 @@ export async function fetchPullRequest(repo: string, n: number, info?: PrInfo): 
       // gh can't tell (not signed in, not GitHub): the fetch below still can.
     }
   }
-  const own = !!info?.headRefName && info.crossRepo === false;
+  // The pull request's head, fetched first into ADE's own ref: nothing of the user's moves yet.
+  const tmp = `refs/ade/pr/${n}`;
+  await git(repo, ["fetch", "--no-tags", remote, `+refs/pull/${n}/head:${tmp}`], 120_000).catch((e) => {
+    throw new Error(`Couldn't fetch pull request #${n} from ${remote}: ${(e as Error).message}`);
+  });
+  const prHead = (await git(repo, ["rev-parse", tmp])).trim();
+  // Its own branch name, unless that is the repo's main line (a PR from main to elsewhere).
+  const mainLine = new Set(["main", "master"]);
+  for (const ref of [`refs/remotes/${remote}/HEAD`]) {
+    const t = (await git(repo, ["symbolic-ref", "--short", ref]).catch(() => "")).trim();
+    if (t) mainLine.add(t.slice(t.indexOf("/") + 1));
+  }
+  const own = !!info?.headRefName && info.crossRepo === false && !mainLine.has(info.headRefName);
   let branch = own ? info!.headRefName! : `pr/${n}`;
   if (!(await git(repo, ["check-ref-format", "--branch", branch]).then(() => true, () => false))) branch = `pr/${n}`;
-  const existing = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
-  if (!existing) {
-    await git(repo, ["fetch", "--no-tags", remote, `+refs/pull/${n}/head:refs/heads/${branch}`], 120_000).catch((e) => {
-      throw new Error(`Couldn't fetch pull request #${n} from ${remote}: ${(e as Error).message}`);
-    });
+  const local = (await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).catch(() => "")).trim();
+  const pushNote = own ? undefined : `Working on ${branch}: a push from it makes a new branch on ${remote}; it doesn't update the pull request.`;
+  if (!local) {
+    await git(repo, ["update-ref", `refs/heads/${branch}`, prHead]);
     if (own) {
       // Tracking the remote's branch: a push from the worktree goes to the pull request.
       await git(repo, ["fetch", "--no-tags", remote, `+refs/heads/${info!.headRefName}:refs/remotes/${remote}/${info!.headRefName}`], 120_000)
         .then(() => git(repo, ["branch", `--set-upstream-to=${remote}/${info!.headRefName}`, branch]))
         .catch(() => {});
     }
+    return { branch, number: n, title: info?.title, existing: false, note: pushNote };
   }
-  return { branch, number: n, title: info?.title, existing };
+  if (local === prHead) return { branch, number: n, title: info?.title, existing: true, note: pushNote };
+  // The local branch is behind the pull request and nothing has it checked out: brought up to it.
+  const behind = await git(repo, ["merge-base", "--is-ancestor", local, prHead]).then(() => true, () => false);
+  const out = (await git(repo, ["worktree", "list", "--porcelain"]).catch(() => "")).split("\n").includes(`branch refs/heads/${branch}`);
+  if (behind && !out) {
+    await git(repo, ["update-ref", `refs/heads/${branch}`, prHead, local]);
+    return { branch, number: n, title: info?.title, existing: true, note: pushNote };
+  }
+  return {
+    branch,
+    number: n,
+    title: info?.title,
+    existing: true,
+    note: behind
+      ? `Using your local “${branch}”: it is checked out elsewhere, behind the pull request. Pull there to bring it up to date.`
+      : `Using your local “${branch}”: it differs from the pull request.`,
+  };
+}
+
+/** The branch's pull request's state and head commit (for cleanup on merge), or null. */
+export async function prHead(cwd: string): Promise<{ state: string; headOid?: string } | null> {
+  if (!ghPath()) return null;
+  try {
+    const j = JSON.parse(await gh(cwd, ["pr", "view", "--json", "state,headRefOid"], 30_000));
+    return { state: String(j.state ?? ""), headOid: j.headRefOid || undefined };
+  } catch {
+    return null;
+  }
+}
+
+/** Commits HEAD has that its upstream hasn't, and the other way; null without an upstream. */
+export async function upstreamCounts(cwd: string): Promise<{ ahead: number; behind: number } | null> {
+  try {
+    const [behind, ahead] = (await git(cwd, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])).trim().split(/\s+/).map(Number);
+    return { ahead: ahead || 0, behind: behind || 0 };
+  } catch {
+    return null;
+  }
 }

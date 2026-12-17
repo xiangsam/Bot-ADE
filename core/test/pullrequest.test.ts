@@ -44,7 +44,7 @@ test("a pull request's number from what was typed", () => {
 test("a pull request from this repository: its own branch, tracking the remote's", async () => {
   const { repo, head } = setup();
   const r = await fetchPullRequest(repo, 7, { number: 7, title: "Login", headRefName: "feature/login", crossRepo: false });
-  assert.deepEqual(r, { branch: "feature/login", number: 7, title: "Login", existing: false });
+  assert.deepEqual(r, { branch: "feature/login", number: 7, title: "Login", existing: false, note: undefined });
   assert.equal(g(repo, "rev-parse", "feature/login"), head);
   assert.equal(g(repo, "rev-parse", "--abbrev-ref", "feature/login@{upstream}"), "origin/feature/login");
   // Again: the local branch is used as it is.
@@ -58,4 +58,37 @@ test("a pull request from a fork, or one gh can't describe: pr/<n>, no upstream"
   assert.equal(g(repo, "rev-parse", "pr/7"), head);
   assert.throws(() => g(repo, "rev-parse", "--abbrev-ref", "pr/7@{upstream}"));
   await assert.rejects(fetchPullRequest(repo, 8, { number: 8 }), /Couldn't fetch pull request #8 from origin/);
+});
+
+test("checked out again: brought up to the pull request, or kept and said so", async () => {
+  const { repo, head } = setup();
+  const own = { number: 7, headRefName: "feature/login", crossRepo: false };
+  await fetchPullRequest(repo, 7, own);
+  // Behind: the PR moved on, the local branch is fast-forwarded.
+  g(repo, "update-ref", "refs/heads/feature/login", `${head}~1`);
+  const r = await fetchPullRequest(repo, 7, own);
+  assert.equal(r.existing, true);
+  assert.equal(r.note, undefined);
+  assert.equal(g(repo, "rev-parse", "feature/login"), head);
+  // Diverged: a local commit of the user's is never moved.
+  const wt = join(repo, "..", "wt");
+  g(repo, "worktree", "add", "-q", wt, "feature/login");
+  g(wt, "config", "user.email", "t@example.com");
+  g(wt, "config", "user.name", "T");
+  writeFileSync(join(wt, "b.txt"), "mine\n");
+  g(wt, "add", ".");
+  g(wt, "commit", "-qm", "mine");
+  const mine = g(wt, "rev-parse", "HEAD");
+  const d = await fetchPullRequest(repo, 7, own);
+  assert.match(d.note ?? "", /differs from the pull request/);
+  assert.equal(g(repo, "rev-parse", "feature/login"), mine);
+});
+
+test("a pull request from the main line gets pr/<n>, and pr/<n> says a push won't reach it", async () => {
+  const { repo, head } = setup();
+  const r = await fetchPullRequest(repo, 7, { number: 7, headRefName: "main", crossRepo: false });
+  assert.equal(r.branch, "pr/7");
+  assert.equal(g(repo, "rev-parse", "pr/7"), head);
+  assert.match(r.note ?? "", /doesn't update the pull request/);
+  assert.notEqual(g(repo, "rev-parse", "main"), head, "main is left alone");
 });

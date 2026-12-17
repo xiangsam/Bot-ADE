@@ -90,7 +90,8 @@ export interface WorktreeConfig {
 export function git(cwd: string, args: string[], timeoutMs = 60_000): Promise<string> {
   return new Promise((res, rej) =>
     execFile("git", ["-c", "core.quotePath=false", "-C", cwd, ...args], { timeout: timeoutMs, maxBuffer: 32 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) => {
-      if (err) rej(new Error(String(stderr || err.message).trim().split("\n").slice(-3).join("\n")));
+      // git's progress ("Preparing worktree …") and hints aren't the error.
+      if (err) rej(new Error(String(stderr || err.message).trim().split("\n").filter((l) => !/^(Preparing worktree|hint:)/.test(l)).slice(-3).join("\n")));
       else res(String(stdout));
     }),
   );
