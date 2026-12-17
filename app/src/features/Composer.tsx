@@ -1,5 +1,5 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
-import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
 import { keyLabel, shortcutOf } from "../lib/commands";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
@@ -417,6 +417,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   let input: InputRef | undefined;
   const draft = () => draftOf(props.agent.id);
   const busy = () => props.agent.state === "working" || props.agent.state === "starting";
+  // A model chosen mid-turn is the CLI's next turn's: the note goes once this one ends.
+  effect(() => {
+    if (!busy() && untrackedModelAfter(props.agent.id)) modelAfter.set(without(modelAfter(), props.agent.id));
+  });
   const files = () => attachmentsOf(props.agent.id);
   const uploading = () => files().some((f) => !f.path);
   const canSend = () => (draft().trim().length > 0 || files().length > 0) && !uploading();
@@ -617,6 +621,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
+      <If when={busy() && modelAfter()[props.agent.id]}>
+        <Text class="px-3.5 pb-0.5 text-[12px] leading-[16px] text-muted-foreground">{`Switches to ${modelAfter()[props.agent.id]} after this turn`}</Text>
+      </If>
       {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
       <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5">
         <IconButton
@@ -676,6 +683,14 @@ function inTerminal(a: Agent, hint: string, command?: string) {
   toast(hint);
 }
 
+/** A model chosen while a turn runs, by agent: shown until the turn ends. */
+const modelAfter = signal<Record<string, string>>({});
+const untrackedModelAfter = (id: string) => untracked(() => modelAfter()[id]);
+const without = (r: Record<string, string>, id: string) => {
+  const { [id]: _, ...rest } = r;
+  return rest;
+};
+
 /** Claude Code switches models by name mid-session (/model); the others pick in their own menu. */
 export function modelMenu(a: Agent) {
   const current = (a.usage?.model ?? a.model ?? "").toLowerCase();
@@ -684,7 +699,10 @@ export function modelMenu(a: Agent) {
       ...["opus", "sonnet", "haiku"].map((m) => ({
         label: m[0].toUpperCase() + m.slice(1),
         checked: current.includes(m),
-        onSelect: () => void sendMessage(a.id, `/model ${m}`),
+        onSelect: () => {
+          void sendMessage(a.id, `/model ${m}`);
+          if (a.state === "working" || a.state === "starting") modelAfter.set({ ...modelAfter(), [a.id]: m[0].toUpperCase() + m.slice(1) });
+        },
       })),
       { type: "separator" as const },
       { label: "Other Model…", onSelect: () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model") },

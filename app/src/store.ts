@@ -771,6 +771,11 @@ export const timeSections = computed(() => {
     else if (a.activityMs >= t0 - 7 * day) out.week.push(a);
     else out.older.push(a);
   }
+  // A row at work keeps its place until its turn ends: by when the turn started (the newest on
+  // top), not by its last write, which would swap two working agents as each one writes.
+  const steady = (a: Agent) => (a.workingSinceMs != null && sectionOf(a) === "working" ? a.workingSinceMs : a.activityMs);
+  out.working.sort((a, b) => steady(b) - steady(a));
+  out.pinned.sort((a, b) => steady(b) - steady(a));
   return out;
 });
 

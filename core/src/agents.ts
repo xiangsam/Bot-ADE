@@ -71,10 +71,11 @@ export interface WorktreeView extends Worktree {
 }
 
 /** What scripts in a worktree are told about it. */
-const worktreeEnv = (w: Worktree): Record<string, string> => ({
+export const worktreeEnv = (w: Worktree): Record<string, string> => ({
   ADE_WORKTREE_PATH: w.path,
   ADE_SOURCE_CHECKOUT_PATH: w.repo,
   ADE_BRANCH: w.branch,
+  ...(w.agentId ? { ADE_AGENT_ID: w.agentId } : {}),
 });
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -1099,6 +1100,8 @@ export class AgentManager extends EventEmitter {
     let fresh = false;
     // A branch one of ADE's worktrees already has out: the new agent joins that worktree.
     const repo = p.worktree?.branch?.trim() ? await repoOf(p.cwd) : null;
+    // Its id first: the worktree it may make, and that worktree's setup, are told it.
+    const id = randomUUID();
     const joined = repo ? this.state.state.worktrees?.find((w) => w.repo === repo && w.branch === p.worktree!.branch!.trim() && existsSync(w.path)) : undefined;
     if (joined) wt = joined;
     else if (p.worktree) {
@@ -1107,6 +1110,7 @@ export class AgentManager extends EventEmitter {
       const named = !!(p.worktree.branch?.trim() || p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim());
       wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved, provisional: !named, prefix: this.branchPrefix() });
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
+      wt.agentId = id;
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
       this.state.save();
       fresh = true;
@@ -1115,7 +1119,6 @@ export class AgentManager extends EventEmitter {
       this.emit("worktrees", {});
     }
     const cwd = wt && p.worktree ? wt.path : p.cwd;
-    const id = randomUUID();
     const sid = def.presetSession ? randomUUID() : undefined;
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: p.provider };
     if (sid) labels[L.session] = sid;
@@ -2332,6 +2335,7 @@ export class AgentManager extends EventEmitter {
         path: a.cwd,
         restore: aw.base ? { newBranch: !!aw.newBranch, baseBranch: aw.baseBranch, base: aw.base } : undefined,
       });
+      wt.agentId = a.id;
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
       this.state.save();
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);

@@ -21,3 +21,10 @@ test("Pi's thinking level comes from its status line", () => {
   assert.equal(modeOnScreen("pi", box + " nothing here"), undefined);
   assert.equal(modeOnScreen("codex", line("high")), undefined);
 });
+
+test("a worktree's scripts are told the agent it was made for", async () => {
+  const { worktreeEnv } = await import("../src/agents.ts");
+  const w = { id: "w1", repo: "/r", path: "/r-wt", branch: "ade/x", createdMs: 0 } as any;
+  assert.equal(worktreeEnv(w).ADE_AGENT_ID, undefined);
+  assert.deepEqual(worktreeEnv({ ...w, agentId: "a1" }), { ADE_WORKTREE_PATH: "/r-wt", ADE_SOURCE_CHECKOUT_PATH: "/r", ADE_BRANCH: "ade/x", ADE_AGENT_ID: "a1" });
+});

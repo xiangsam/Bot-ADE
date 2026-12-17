@@ -31,6 +31,8 @@ export interface Worktree {
   createdMs: number;
   /** The port each of its servers got (ADE_PORT), kept so a server comes back on the same one. */
   ports?: Record<string, number>;
+  /** The agent it was made for: its scripts get it as ADE_AGENT_ID. */
+  agentId?: string;
   /** Made before anything named it (ade/work): its branch takes the agent's title once there is one. */
   provisional?: boolean;
 }

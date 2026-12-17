@@ -293,7 +293,7 @@ export function agentMenu(a: Agent, bar = false) {
       ...(a.role === "bot"
         ? [{ label: "Show Terminal", shortcut: shortcutOf("terminal"), onSelect: () => setViewMode(a.id, "terminal") }]
         : [
-            { label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) },
+            { label: a.pinned ? "Unpin" : "Pin", shortcut: bar ? shortcutOf("pin") : undefined, onSelect: () => pinAgent(a.id, !a.pinned) },
             isSnoozed(a)
               ? { label: "Unsnooze", onSelect: () => snoozeAgent(a.id, null) }
               : busy || a.state === "blocked" || a.state === "error"

@@ -189,7 +189,16 @@ export function NewAgentDialog() {
   const stem = () => freeStem(wantedStem(), chosen(), repoInfo()?.branches ?? []);
   const branchNames = () => compareBranches(stem(), chosen());
 
-  const start = async () => {
+  /** Started in the background (⌥⌘↩): the dialog stays, with the same choices and an empty
+   * message, for the next task, as T3 Code's background start does. */
+  const startedBehind = (n: number, label: string) => {
+    prompt.set("");
+    branch.set("");
+    tried.set(false);
+    toast(n > 1 ? `Started ${n} agents. New Agent stays open for the next task.` : `Started ${label}. New Agent stays open for the next task.`);
+  };
+
+  const start = async (behind = false) => {
     tried.set(true);
     if ((!folder() && !scratch()) || busy() || folderError() || (several() && !prompt().trim())) return;
     // "#" and no number yet: the line under the field asks for one.
@@ -214,7 +223,8 @@ export function NewAgentDialog() {
       }
       busy.set(false);
       repoReload.set(repoReload() + 1);
-      if (first) {
+      if (first && behind) startedBehind(run.length, "");
+      else if (first) {
         select(first);
         setNewAgentOpen(false);
       }
@@ -234,15 +244,18 @@ export function NewAgentDialog() {
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
       worktree: worktreeOn() && !scratch() ? (prBranch ? { branch: prBranch.branch } : { branch: branch().trim() || undefined, base: base() || undefined }) : undefined,
-    });
+    }, { select: !behind });
     busy.set(false);
-    if (a) setNewAgentOpen(false);
+    if (a && behind) startedBehind(1, PROVIDER_LABEL[a.provider]);
+    else if (a) setNewAgentOpen(false);
     // What the pull request's branch is (a fork's pr/N, or a local branch kept as it was).
     if (a && prBranch?.note) toast(prBranch.note);
   };
 
   // ⌘Return starts from anywhere in the dialog, the first message's field included.
   keymap.bind("mod+enter", () => void start(), { when: "always" });
+  // ⌥⌘Return: start it and keep the dialog for the next task.
+  keymap.bind("alt+mod+enter", () => void start(true), { when: "always" });
 
   const pick = async () => {
     const r = await chooseFolder();
@@ -500,8 +513,8 @@ export function NewAgentDialog() {
         <View class="flex-1" />
         <Button label="Cancel" disabled={busy()} onPress={() => setNewAgentOpen(false)} />
         <Button
-          tooltip={several() && !prompt().trim() ? "Type the message they'll all get" : undefined}
-          label={busy() ? (pr() != null ? `Fetching #${pr()}…` : worktreeOn() || several() ? (several() ? "Creating Worktrees…" : "Creating Worktree…") : "Starting…") : several() ? `Start ${chosen().length} Agents` : "Start"} variant="prominent" disabled={busy() || (several() && !prompt().trim())} onPress={start} />
+          tooltip={several() && !prompt().trim() ? "Type the message they'll all get" : "⌥⌘↩ starts it and keeps this open for the next task"}
+          label={busy() ? (pr() != null ? `Fetching #${pr()}…` : worktreeOn() || several() ? (several() ? "Creating Worktrees…" : "Creating Worktree…") : "Starting…") : several() ? `Start ${chosen().length} Agents` : "Start"} variant="prominent" disabled={busy() || (several() && !prompt().trim())} onPress={() => void start()} />
       </View>
     </Dialog>
   );

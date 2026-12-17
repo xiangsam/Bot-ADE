@@ -397,20 +397,20 @@ Every item of both reviews is done, except those marked otherwise. Versions are 
 
 | Item | Where | Status |
 |---|---|---|
-| Changes panel: This Turn, Uncommitted, Branch, review comments | `Changes.tsx`, `lib/diff.ts` | done |
+| Changes panel: This Turn, Uncommitted, Branch, review comments; a grey dot and the count on the toolbar button while files are uncommitted | `Changes.tsx`, `lib/diff.ts`, `AgentView.tsx` | done (badge v0.16.59). Split view skipped: unified only, as Alma shows diffs |
 | Per-turn diffs and file restore | core `agents.ts` (`restoreTurn`) | done |
 | Git actions, each explaining why it's unavailable | `Git.tsx` (`gitStep`) | done |
-| PR status pill, CI and review, merge | `Git.tsx` (`PrPill`) | done |
+| PR status pill, CI and review | `Git.tsx` (`PrPill`) | done. Merging is local only (into the base branch); a PR's merge, squash or auto-merge is left to GitHub, as the first review advised |
 | Safe archive with stakes, ⌘Z undo | `actions.ts` (`stakeText`, `archiveAsks`), `undoArchive` | done |
 | Import CLI sessions | `sessions.import`, "Open Session from a CLI…" | done |
 | Fork a session | `agents.fork` | done |
 | Search across agents, including shelved and archived transcripts | `agents.search` | done (v0.16.55–57) |
-| Model and mode mid-session | `Composer.tsx` `modelMenu`/`modeMenu`, `agents.cycleMode` | done (v0.16.58) |
+| Model and mode mid-session | `Composer.tsx` `modelMenu`/`modeMenu`, `agents.cycleMode` | done (v0.16.58). A Claude model chosen mid-turn shows "Switches to Opus after this turn" under the field (v0.16.59) |
 | Folded turns, "Worked for" | `ChatView.tsx` | done |
 | Settings window, rebindable shortcuts with clashes | `Settings.tsx`, `lib/commands.ts` | done |
 | @-mentions and file quick open in ⌘K | `lib/mentions.ts`, `Shell.tsx` | done |
 | Prompt type, plan card, multi-select checkboxes | `lib/promptkind.ts`, `Composer.tsx`, core `prompt.ts` | done |
-| Pin, snooze, mark unread, group by repo | `actions.ts`, `Sidebar.tsx` | done |
+| Pin (⇧⌘P, v0.16.59), snooze, mark unread, group by repo; working rows keep their place (by turn start, v0.16.59) | `actions.ts`, `Sidebar.tsx`, `store.ts` `timeSections` | done |
 | Live durations, go to message, rewind, copy as Markdown | `ChatView.tsx`, `actions.ts`, `markdown.ts` | done |
 | Onboarding: installed CLIs, recent folders | `Welcome.tsx` | done |
 | File paths as links | `lib/filelinks.ts` | done |
@@ -419,9 +419,13 @@ Every item of both reviews is done, except those marked otherwise. Versions are 
 | Same prompt in several agents | `NewAgent.tsx` (`toggleHarness`) | done |
 | Notification preferences and sound | `Settings.tsx`, `attention.ts` | done |
 | Usage view, resume at reset | `Usage`, `resumeAgentAt` | done |
-| Large pastes become files; recall earlier prompts | `lib/paste.ts`, `lib/history.ts` | done |
+| Large pastes become files; recall earlier prompts | `lib/paste.ts`, `lib/history.ts` | done. Recall only: T3's draft stash (⌘S) isn't built; each agent keeps its own draft, which covers most of it |
 | Bot hub and routines with Run Now | `BotHub.tsx` | done |
 | Worktrees §4.1–4.10: hashed folders, `ade.json`/`paseo.json`/`t3.json`, `.worktreeinclude`, `ADE_*` env and ports, setup terminal, PR checkout, provisional branch rename, archive safety, automatic cleanup, shared-checkout guard, scratch agents with Turn Into Project | core `worktrees.ts`, `scripts.ts`, `cleanup.ts`, `agents.ts` | done |
+| Worktree location, `ADE_AGENT_ID` | core `worktrees.ts`, `agents.ts` `worktreeEnv` | `ADE_AGENT_ID` done (v0.16.59). The folder is fixed at `~/.ade/worktrees`, as the goal set; no setting moves it |
+| Existing worktrees ADE didn't make | — | partial: choose the worktree's folder in New Agent and the agent runs there as a project; there's no `git worktree list` picker |
+| Background start, from T3 (not in either review) | `NewAgent.tsx` | done (v0.16.59): ⌥⌘↩ starts the agent and keeps New Agent open with the same choices. "Send and go to the next agent" not built |
 | Codex status from Codex hooks (#4) | — | declined: it needs Codex's hook-trust consent, which ADE won't forge or bypass; screen reading stays |
+| Claude's Notification/idle_prompt hook (#4) | — | declined as redundant: herdr-core already reports Claude Code's status, needs-you included (`reportsStatus`) |
 | Other machines (#15) | — | out of scope, by the user's choice |
 | Section 3 (ACP/SDK drivers, structured rewind, CLI handoff, mobile, voice, browser tab, plugins, cloud automation, MCP server, bypass modes) | — | skipped, for the reasons the review gives |

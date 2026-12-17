@@ -68,8 +68,9 @@ export function IconButton(props: {
   label: string;
   onPress: (e?: any) => void;
   size?: "small" | "regular" | "large";
-  /** A 6 pt green dot at the top-right corner: something it controls is running. */
-  dot?: boolean;
+  /** A 6 pt dot at the top-right corner: green, something it controls is running; "muted", there
+   * is something to look at (a worktree's uncommitted files). */
+  dot?: boolean | "muted";
   /** What VoiceOver says, when more than the tooltip's label. */
   a11y?: string;
   tone?: "default" | "muted" | "accent" | "danger";
@@ -105,7 +106,7 @@ export function IconButton(props: {
     >
       <Icon name={props.icon} size={glyph()} tint={color()} weight={1.7} />
       <If when={props.dot}>
-        <View class="absolute right-[2px] top-[2px] h-[7.5px] w-[7.5px] rounded-full border-[1.5px] border-background bg-success" />
+        <View class={`absolute right-[2px] top-[2px] h-[7.5px] w-[7.5px] rounded-full border-[1.5px] border-background ${props.dot === "muted" ? "bg-muted-foreground" : "bg-success"}`} />
       </If>
     </BaseButton>
   );

@@ -4,7 +4,7 @@ import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup } from "../store";
+import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -38,6 +38,7 @@ function Toolbar(props: { id: string }) {
   });
   const scripts = () => scriptsOf(props.id);
   const anyRunning = () => scripts().some((x) => x.run?.state === "running");
+  const dirty = () => gitStateOf(props.id)?.dirty ?? 0;
   const project = () => a()?.worktree?.repoName ?? a()?.project ?? "";
   const tree = () => worktreeById(a()?.worktree?.id);
   return (
@@ -132,7 +133,16 @@ function Toolbar(props: { id: string }) {
         />
       </If>
       <If when={a()?.role !== "bot"}>
-        <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut={keyLabel("changes")} tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
+        <IconButton
+          icon="diff"
+          // Uncommitted files: a grey dot on the button, and the count in its name.
+          label={`${isChangesShown() ? "Hide Changes" : "Show Changes"}${dirty() ? ` · ${dirty()} uncommitted file${dirty() === 1 ? "" : "s"}` : ""}`}
+          shortcut={keyLabel("changes")}
+          tone="muted"
+          dot={!isChangesShown() && dirty() > 0 ? "muted" : false}
+          selected={isChangesShown()}
+          onPress={() => toggleChanges()}
+        />
       </If>
     </View>
   );

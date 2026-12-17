@@ -143,6 +143,7 @@ function applicationMenu() {
             ? untracked(() => agentMenu(a, true))
             : [
                 { label: "Rename…", disabled: true },
+                { label: "Pin", shortcut: shortcutOf("pin"), disabled: true },
                 { type: "separator" as const },
                 { label: "Reveal in Finder", shortcut: shortcutOf("reveal"), disabled: true },
                 { type: "separator" as const },
