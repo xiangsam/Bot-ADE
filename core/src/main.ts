@@ -77,6 +77,7 @@ const handlers: Record<string, Handler> = {
   "term.detach": (p) => mgr.detach(p.stream),
   "projects.list": () => mgr.projects(),
   "projects.recent": () => mgr.recentFolders(),
+  "projects.promote": (p) => mgr.promoteScratch(String(p?.path ?? "")),
   "routines.list": () => mgr.routines(),
   "routines.save": (p) => mgr.saveRoutine(p ?? {}),
   "routines.remove": (p) => mgr.removeRoutine(String(p.id)),

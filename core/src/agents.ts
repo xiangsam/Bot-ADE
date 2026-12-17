@@ -36,6 +36,7 @@ const real = (p: string) => {
 };
 import { changesDiff, copyIncluded, createWorktree, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
+import { inScratch, initGit, newScratch } from "./scratch.ts";
 
 export const L = {
   kind: "ade",
@@ -103,6 +104,8 @@ export interface AgentView {
   providerLabel: string;
   cwd: string;
   project: string;
+  /** Works in a scratch folder (~/.ade/scratch), not a project. */
+  scratch?: boolean;
   title: string;
   state: AgentState;
   statusKind?: string | null;
@@ -821,6 +824,7 @@ export class AgentManager extends EventEmitter {
       const t = last?.ts ? Date.parse(last.ts) : NaN;
       s.workingSince = !Number.isNaN(t) && Date.now() - t < 6 * 3600_000 ? t : Date.now();
     }
+    const scratch = !wt && this.isScratch(s.term.cwd);
     const title =
       s.customTitle ||
       s.title ||
@@ -835,7 +839,8 @@ export class AgentManager extends EventEmitter {
       usage: s.projector?.usage,
       modeLabel: MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       cwd: s.term.cwd,
-      project: wt ? basename(wt.repo) : basename(s.term.cwd) || s.term.cwd,
+      project: wt ? basename(wt.repo) : scratch ? "Scratch" : basename(s.term.cwd) || s.term.cwd,
+      scratch: scratch || undefined,
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
       role: (["setup", "service", "bot", "script"] as const).find((r) => r === s.term.labels?.[L.role]),
       dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
@@ -905,9 +910,15 @@ export class AgentManager extends EventEmitter {
     role?: "bot";
     /** The agent that dispatched it (the bot), told when it finishes or needs the user. */
     dispatcher?: string;
+    /** No project: a new folder in ~/.ade/scratch (`cwd` is ignored). */
+    scratch?: boolean;
   }): Promise<AgentView> {
     const hc = this.needHc();
     if (!isProvider(p.provider)) throw new Error(`unknown provider ${p.provider}`);
+    if (p.scratch) {
+      if (p.worktree) throw new Error("A scratch agent has no repository to make a worktree of.");
+      p = { ...p, cwd: await newScratch(p.title || p.prompt) };
+    }
     if (!p.cwd || !existsSync(p.cwd) || !statSync(p.cwd).isDirectory()) throw new Error(`Folder not found: ${p.cwd}`);
     if (p.model?.trim() && !validModel(p.model.trim())) throw new Error(`“${p.model.trim()}” isn't a model name.`);
     const def = PROVIDERS[p.provider];
@@ -953,8 +964,8 @@ export class AgentManager extends EventEmitter {
     const full: HcTerminal = { ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd };
     const s = this.adopt(full)!;
     if (p.prompt?.trim()) this.setPending(s, p.prompt.trim());
-    // Recent projects name the repo, not its worktrees.
-    this.state.touchProject(wt ? wt.repo : p.cwd);
+    // Recent projects name the repo, not its worktrees; a scratch folder is none.
+    this.touchProject(wt ? wt.repo : p.cwd);
     this.markDirty(id);
     return this.view(s);
   }
@@ -1110,7 +1121,7 @@ export class AgentManager extends EventEmitter {
     const argv = [...base, ...launchArgs(provider, launchOf(labels))];
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     const s = this.adopt({ ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd })!;
-    this.state.touchProject(project);
+    this.touchProject(project);
     this.markDirty(s.id);
     return this.view(s);
   }
@@ -1673,6 +1684,28 @@ export class AgentManager extends EventEmitter {
     this.hc.closeStream(ts.channel);
   }
 
+  /** A scratch folder not turned into a project. */
+  isScratch(path: string): boolean {
+    if (!inScratch(path)) return false;
+    const r = real(path);
+    return !(this.state.state.promoted ?? []).some((x) => real(x) === r);
+  }
+
+  private touchProject(path: string) {
+    if (!this.isScratch(path)) this.state.touchProject(path);
+  }
+
+  /** "Turn into Project": the scratch folder becomes a project where it is, and a git repository. */
+  async promoteScratch(path: string): Promise<{ path: string; git: boolean }> {
+    if (!path || !existsSync(path) || !inScratch(path)) throw new Error("Only a scratch folder can be turned into a project.");
+    const made = await initGit(path);
+    const r = real(path);
+    if (!(this.state.state.promoted ?? []).some((x) => real(x) === r)) this.state.state.promoted = [...(this.state.state.promoted ?? []), path];
+    this.state.touchProject(path);
+    for (const s of this.sessions.values()) if (real(s.term.cwd) === r) this.markDirty(s.id);
+    return { path, git: made };
+  }
+
   projects() {
     const fromAgents = [...this.sessions.values()].map((s) => s.term.cwd);
     const known = this.state.state.projects.map((p) => p.path);
@@ -1685,7 +1718,7 @@ export class AgentManager extends EventEmitter {
       .filter((p) => existsSync(p))
       .filter((p) => {
         const r = real(p);
-        if (seen.has(r) || skip.has(r)) return false;
+        if (seen.has(r) || skip.has(r) || this.isScratch(p)) return false;
         seen.add(r);
         return true;
       })
@@ -1789,7 +1822,7 @@ export class AgentManager extends EventEmitter {
       if (out.length >= max) break;
       if (!existsSync(s.cwd)) continue;
       const r = real(s.cwd);
-      if (seen.has(r) || skip.has(r) || /^\/(private\/)?(tmp|var)\//.test(r) || r.includes("/.ade/worktrees/")) continue;
+      if (seen.has(r) || skip.has(r) || /^\/(private\/)?(tmp|var)\//.test(r) || r.includes("/.ade/worktrees/") || this.isScratch(s.cwd)) continue;
       seen.add(r);
       if (!existsSync(join(s.cwd, ".git"))) continue;
       out.push({ path: s.cwd, name: basename(s.cwd) || s.cwd, provider: s.provider, lastUsed: s.mtimeMs });

@@ -29,3 +29,19 @@ test("a branch preview is cut on a whole word, as the core names it", async () =
   expect(branchPreview("Fix the login bug — just reply OK, change nothing")).toBe("ade/fix-the-login-bug-just-reply-ok-change");
   expect(branchPreview("")).toBe("ade/work");
 });
+
+test("No Project starts in a scratch folder; several agents still need a repository", async () => {
+  const app = await open("test/NewAgentHarness.tsx", { platform: "macos", width: 720, height: 760 });
+  await app.press("No project");
+  expect(app.texts()).toContain("No project");
+  expect(app.texts()).toContain("A new empty folder in ~/.ade/scratch. Turn it into a project later from the agent's menu.");
+  // No repository, so no worktree choice.
+  expect(app.texts()).not.toContain("New Worktree");
+  await app.keyboard.down("shift");
+  await app.press("Codex");
+  await app.keyboard.up("shift");
+  await app.type("First message", "Try a thing");
+  await app.press("Start 2 Agents");
+  expect(app.texts()).toContain("Several agents need a git repository, so each can have its own worktree.");
+  expect(app.texts()).not.toContain("Choose a project folder.");
+});

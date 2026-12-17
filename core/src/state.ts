@@ -68,6 +68,8 @@ export interface AdeState {
   pending?: Record<string, string>;
   /** Slash commands sent to each CLI (names, newest last), offered even when no list has them. */
   usedCommands?: Record<string, string[]>;
+  /** Scratch folders turned into projects (see scratch.ts). */
+  promoted?: string[];
   /** Worktrees ADE made (see worktrees.ts). */
   worktrees?: Worktree[];
   /** The bot's routines (see routines.ts), and when they were last looked at. */

@@ -27,7 +27,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, isSnoozed, snoozeAgent } from "../store";
+  worktreeList, isSnoozed, snoozeAgent, promoteScratch } from "../store";
 import { openNewAgentIn } from "./NewAgent";
 
 export async function rename(id: string, current: string) {
@@ -270,6 +270,7 @@ export function agentMenu(a: Agent) {
     ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
     ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
     ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
+    ...(a.scratch ? [{ label: "Turn into Project", onSelect: () => void promoteScratch(a) }] : []),
     { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
     openInMenu(a.cwd),
     ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),

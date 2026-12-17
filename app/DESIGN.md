@@ -324,6 +324,17 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **⌘Z brings back the agent just archived**, as T3 and Paseo undo an archive. It works for 30 seconds, alongside the toast's Undo. It works only during that window. With no text field focused, a binding takes ⌘Z. From an empty message field (where the focus usually is right after an archive), the Edit menu's Undo becomes "Undo Archive ⌘Z", so the menu bar says what the key will do. Any other field (find, rename, a dialog, a note) keeps its own undo. Each toast's Undo brings back its own agent, even when a later archive came after it. Archiving keeps the worktree and the conversation (removing a worktree is its own step), so Undo is a full restore: the CLI resumes the same session.
 - **Settings ▸ Notifications ▸ Play a sound**, on by default, completes the T3 "Off / On / On with sound" choice. Off posts notifications silently; on uses the sound macOS plays for them. It is dimmed while every kind of notification is off. The badge row says what it counts in its own detail.
 
+## Scratch agents (v0.16.29)
+
+Some work needs no project: a question, a throwaway script, trying a library. This follows T3 Code's "No project".
+
+- **Starting one:** New Agent's project chips end with **No Project**. ⌥⌘N (File ▸ New Scratch Agent…, also in the palette) opens New Agent already on it. The field reads "No project", with a line under it saying where the folder goes.
+- **Its folder:** the core makes an empty folder `~/.ade/scratch/<date>-<first words>-<id4>`, for example `2026-12-17-try-the-parser-a3f9`. The words are cut on a whole word, at most 24 characters. If ADE's folder is itself inside a git repository, starting one is refused, because the folder would belong to that repository.
+- **What doesn't apply:** no worktree (the core refuses one), and several agents side by side still need a repository. A scratch agent opened from New Agent's current selection keeps New Agent on No Project.
+- **Where it shows:** its project reads "Scratch". All scratch agents share one "Scratch" workspace chip. Scratch folders never enter Projects or Recent Folders.
+- **Turn into Project** is in the agent's menu. The folder becomes a project where it is, with `git init` if it isn't a repository yet. A toast confirms it. From then on it is an ordinary project named after its folder. It isn't moved, because the CLI's conversation is filed under the folder's path.
+- Archiving a scratch agent leaves its folder on disk.
+
 ## Deferred: other machines (gap #15)
 
 herdr-core already reaches other machines (`hc machine add <ssh-host>`, `run --on`, `exec --on`, `file read --on`), and that is how ADE would do Paseo's connected hosts and T3's remote routes. It is deferred, not declined, because this Mac has no machine added (`hc machine ls` is empty), so none of it could be run before shipping. It touches every path that now assumes local files:

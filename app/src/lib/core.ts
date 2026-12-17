@@ -39,6 +39,8 @@ export interface Agent {
   providerLabel: string;
   cwd: string;
   project: string;
+  /** Works in a scratch folder (~/.ade/scratch), not a project. */
+  scratch?: boolean;
   title: string;
   state: AgentState;
   statusKind?: string | null;

@@ -511,7 +511,17 @@ export function refreshWelcome(fresh = false): Promise<unknown> {
 
 // ---- the sidebar: workspaces (repos) to narrow it to, and sections by time -------------
 /** The repo an agent belongs to: its worktree's repo, else its folder. */
-export const repoKey = (a: Agent) => a.worktree?.repo ?? a.cwd;
+/** Scratch agents are one workspace ("Scratch"), however many folders they have. */
+export const repoKey = (a: Agent) => a.worktree?.repo ?? (a.scratch ? "scratch:" : a.cwd);
+
+/** "Turn into Project": the scratch folder becomes a project where it is, with a git repository. */
+export async function promoteScratch(a: Agent) {
+  const r = await run("Couldn't turn it into a project", () => core.call<{ path: string; git: boolean }>("projects.promote", { path: a.cwd }));
+  if (!r) return;
+  refreshProjects();
+  const name = r.path.slice(r.path.lastIndexOf("/") + 1);
+  toast(r.git ? `${name} is now a project, with a new git repository` : `${name} is now a project`);
+}
 const workspaceSel = signal<string | null>(null);
 /** The chosen workspace while some agent is in it; else All, so a filter never hides everything. */
 export const selectedWorkspace = computed(() => {
@@ -670,6 +680,8 @@ export async function createAgent(p: {
   model?: string;
   mode?: string;
   worktree?: { branch?: string; base?: string };
+  /** No project: the core makes a scratch folder (`cwd` is ignored). */
+  scratch?: boolean;
 }, o: { select?: boolean; failure?: string } = {}) {
   const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", p));
   if (!a) return undefined;

@@ -30,7 +30,10 @@ export function openNewAgentIn(path: string) {
 const presetPrompt = signal<string | null>(null);
 /** Several harnesses New Agent opens with, side by side. */
 const presetProviders = signal<ProviderId[] | null>(null);
-export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; providers?: ProviderId[]; folder?: string }) {
+/** New Agent opens on No Project (⌥⌘N). */
+const presetScratch = signal(false);
+export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; providers?: ProviderId[]; folder?: string; scratch?: boolean }) {
+  if (p.scratch) presetScratch.set(true);
   if (p.prompt) presetPrompt.set(p.prompt);
   if (p.provider) lastProvider.set(p.provider);
   if (p.providers?.length) presetProviders.set(p.providers);
@@ -76,6 +79,8 @@ export function NewAgentDialog() {
   const provider = () => chosen()[0];
   const several = () => chosen().length > 1;
   const folder = signal<string>("");
+  /** No project: the core makes a folder in ~/.ade/scratch. */
+  const scratch = signal(false);
   const prompt = signal("");
   const busy = signal(false);
   // The fields' viewport and content heights: they overflow at small window heights.
@@ -107,7 +112,10 @@ export function NewAgentDialog() {
       presetFolder.set(null);
       // The bot's own folder is no project: start from the latest one instead.
       const sel = selected()?.role === "bot" ? undefined : selected();
-      folder.set(preset ?? (sel?.worktree ? sel.worktree.repo : sel?.cwd) ?? projects()[0]?.path ?? "");
+      // A scratch agent's folder is no project either: New Agent stays on No Project for it.
+      scratch.set(presetScratch() || (!preset && !!sel?.scratch));
+      presetScratch.set(false);
+      folder.set(scratch() ? "" : preset ?? (sel?.worktree ? sel.worktree.repo : sel?.cwd) ?? projects()[0]?.path ?? "");
     });
   });
 
@@ -142,9 +150,9 @@ export function NewAgentDialog() {
   const folderError = () =>
     !tried()
       ? null
-      : !folder()
+      : !folder() && !scratch()
         ? "Choose a project folder."
-        : several() && (!repoInfo() || inWorktree())
+        : several() && (scratch() || !repoInfo() || inWorktree())
           ? "Several agents need a git repository, so each can have its own worktree."
           : null;
 
@@ -164,7 +172,7 @@ export function NewAgentDialog() {
 
   const start = async () => {
     tried.set(true);
-    if (!folder() || busy() || folderError() || (several() && !prompt().trim())) return;
+    if ((!folder() && !scratch()) || busy() || folderError() || (several() && !prompt().trim())) return;
     busy.set(true);
     if (several()) {
       lastProvider.set(provider());
@@ -196,11 +204,12 @@ export function NewAgentDialog() {
     if (repoInfo() && !inWorktree()) lastWhere.set(where());
     const a = await createAgent({
       provider: provider(),
-      cwd: folder(),
+      cwd: scratch() ? "" : folder(),
+      scratch: scratch() || undefined,
       prompt: shell ? undefined : prompt(),
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
-      worktree: worktreeOn() ? { branch: branch().trim() || undefined, base: base() || undefined } : undefined,
+      worktree: worktreeOn() && !scratch() ? { branch: branch().trim() || undefined, base: base() || undefined } : undefined,
     });
     busy.set(false);
     if (a) setNewAgentOpen(false);
@@ -211,7 +220,9 @@ export function NewAgentDialog() {
 
   const pick = async () => {
     const r = await chooseFolder();
-    if (r?.path) folder.set(r.path);
+    if (!r?.path) return;
+    scratch.set(false);
+    folder.set(r.path);
   };
 
   return (
@@ -268,12 +279,12 @@ export function NewAgentDialog() {
         <Text class="text-[12px] font-medium text-muted-foreground">Project</Text>
         <BaseButton
           onPress={pick}
-          accessibilityLabel={folder() ? `Project folder ${folder()}. Choose another` : "Choose a project folder"}
+          accessibilityLabel={scratch() ? "No project: a new scratch folder. Choose a project folder instead" : folder() ? `Project folder ${folder()}. Choose another` : "Choose a project folder"}
           class={`h-[34px] flex-row items-center gap-2 rounded-[8px] border bg-field px-3 hover:bg-hover active:bg-pressed ${folderError() ? "border-destructive" : "border-input"}`}
         >
           <Icon name="folder" size={15} tint={tint("muted-foreground")} />
-          <Text class={`flex-1 text-[13px] ${folder() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
-            {folder() ? shortPath(folder()) : "Choose a folder…"}
+          <Text class={`flex-1 text-[13px] ${folder() || scratch() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
+            {scratch() ? "No project" : folder() ? shortPath(folder()) : "Choose a folder…"}
           </Text>
           <Text class="text-[12px] text-muted-foreground">Choose…</Text>
         </BaseButton>
@@ -288,21 +299,36 @@ export function NewAgentDialog() {
             </Text>
           </View>
         </If>
-        <If when={projects().length > 0}>
-          <View class="flex-row flex-wrap gap-1.5">
-            <Each of={projects().slice(0, 6)} key={(p) => p.path}>
-              {(p) => (
-                <BaseButton
-                  onPress={() => folder.set(p().path)}
-                  accessibilityLabel={`Use ${p().name}`}
-                  class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${folder() === p().path ? "bg-selection" : "hover:bg-hover"}`}
-                >
-                  <Text class={`text-[12px] ${folder() === p().path ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().name}</Text>
-                </BaseButton>
-              )}
-            </Each>
-          </View>
+        <If when={scratch()}>
+          <Text class="text-[11px] text-muted-foreground">A new empty folder in ~/.ade/scratch. Turn it into a project later from the agent's menu.</Text>
         </If>
+        <View class="flex-row flex-wrap gap-1.5">
+          <Each of={projects().slice(0, 6)} key={(p) => p.path}>
+            {(p) => (
+              <BaseButton
+                onPress={() => {
+                  scratch.set(false);
+                  folder.set(p().path);
+                }}
+                accessibilityLabel={`Use ${p().name}`}
+                class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${!scratch() && folder() === p().path ? "bg-selection" : "hover:bg-hover"}`}
+              >
+                <Text class={`text-[12px] ${!scratch() && folder() === p().path ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().name}</Text>
+              </BaseButton>
+            )}
+          </Each>
+          <BaseButton
+            onPress={() => {
+              scratch.set(true);
+              folder.set("");
+            }}
+            accessibilityLabel="No project"
+            accessibilityHint="Start in a new scratch folder (⌥⌘N)"
+            class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${scratch() ? "bg-selection" : "hover:bg-hover"}`}
+          >
+            <Text class={`text-[12px] ${scratch() ? "font-medium text-foreground" : "text-muted-foreground"}`}>No Project</Text>
+          </BaseButton>
+        </View>
       </View>
 
       <If when={repoInfo() && !inWorktree()}>

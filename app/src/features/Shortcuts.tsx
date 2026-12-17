@@ -12,6 +12,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     title: "General",
     rows: [
       ["New agent", "⌘N"],
+      ["New scratch agent (no project)", "⌥⌘N"],
       ["Command palette", "⌘K"],
       ["Settings", "⌘,"],
       ["Archived sessions", "⇧⌘A"],

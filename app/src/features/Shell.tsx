@@ -198,6 +198,7 @@ export function CommandPalette() {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
       { id: "new", label: "New Agent…", group: "Actions", shortcut: "mod+n" },
+      { id: "scratch", label: "New Scratch Agent…", group: "Actions", shortcut: "alt+mod+n", keywords: ["no project", "scratch", "temporary"] },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: "mod+shift+a" },
       { id: "usage", label: "Usage", group: "Actions", shortcut: "mod+u", keywords: ["tokens", "cost", "limits"] },
       { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
@@ -226,6 +227,7 @@ export function CommandPalette() {
     setPaletteOpen(false);
     const a = selected();
     if (id === "new") setNewAgentOpen(true);
+    if (id === "scratch") openNewAgentWith({ scratch: true });
     else if (id === "archived") setArchiveOpen(true, "archived");
     else if (id === "sessions") setArchiveOpen(true, "cli");
     else if (id === "usage") openUsage();

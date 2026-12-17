@@ -7,7 +7,7 @@ import { confirmArchive, openInMenu, rename } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
-import { lastProvider, NewAgentDialog } from "./src/features/NewAgent";
+import { lastProvider, NewAgentDialog, openNewAgentWith } from "./src/features/NewAgent";
 import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
@@ -75,6 +75,7 @@ function applicationMenu() {
         label: "File",
         submenu: [
           { label: "New Agent…", shortcut: "mod+n", onSelect: () => setNewAgentOpen(true) },
+          { label: "New Scratch Agent…", shortcut: "alt+mod+n", onSelect: () => openNewAgentWith({ scratch: true }) },
           { label: "Command Palette…", shortcut: "mod+k", onSelect: () => setPaletteOpen(!isPaletteOpen()) },
           { type: "separator" },
           { label: "Open Session from a CLI…", onSelect: () => setArchiveOpen(true, "cli") },
