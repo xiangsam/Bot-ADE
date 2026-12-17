@@ -59,22 +59,53 @@ export const RESULT_CHARS = 4000;
 export const FULL_CHARS = 2_000_000;
 /** The most of all of one agent's outputs the core keeps: the oldest go first. */
 const FULL_BUDGET = 8_000_000;
+/** The most of all agents' outputs together (forty agents mustn't each keep eight million). */
+const ALL_BUDGET = 48_000_000;
+
+/** Every kept output in the order kept, across agents, and how much each map holds. A map
+ * dropped with its projector stays counted until its entries are the oldest and go: the total is
+ * bounded either way. */
+const ledger = new Map<string, { full: Map<string, string>; id: string; len: number }>();
+const mapNo = new WeakMap<Map<string, string>, number>();
+const mapChars = new WeakMap<Map<string, string>, number>();
+let nextMap = 0;
+let allChars = 0;
+const keyOf = (full: Map<string, string>, id: string) => {
+  let n = mapNo.get(full);
+  if (n === undefined) mapNo.set(full, (n = nextMap++));
+  return `${n}\0${id}`;
+};
+function forget(full: Map<string, string>, id: string) {
+  const k = keyOf(full, id);
+  const e = ledger.get(k);
+  if (e) {
+    ledger.delete(k);
+    allChars -= e.len;
+    mapChars.set(full, (mapChars.get(full) ?? 0) - e.len);
+  }
+  full.delete(id);
+}
+/** What all agents keep now, for tests. */
+export const keptOutputChars = () => allChars;
 
 /** A tool row's output: its first RESULT_CHARS, the whole kept in `full` (by row id) when longer. */
 export function toolOutput(full: Map<string, string>, id: string, text: string): { result: string; resultChars?: number } {
   const t = text.replace(/\s+$/g, "");
-  if (t.length <= RESULT_CHARS) {
-    full.delete(id);
-    return { result: t, resultChars: undefined };
+  forget(full, id);
+  if (t.length <= RESULT_CHARS) return { result: t, resultChars: undefined };
+  const kept = t.slice(0, FULL_CHARS);
+  full.set(id, kept);
+  ledger.set(keyOf(full, id), { full, id, len: kept.length });
+  allChars += kept.length;
+  mapChars.set(full, (mapChars.get(full) ?? 0) + kept.length);
+  // This agent's oldest first, then everyone's oldest: never the one just kept.
+  for (const k of full.keys()) {
+    if ((mapChars.get(full) ?? 0) <= FULL_BUDGET) break;
+    if (k !== id) forget(full, k);
   }
-  full.delete(id);
-  full.set(id, t.slice(0, FULL_CHARS));
-  let total = 0;
-  for (const v of full.values()) total += v.length;
-  for (const [k, v] of full) {
-    if (total <= FULL_BUDGET || k === id) break;
-    full.delete(k);
-    total -= v.length;
+  for (const e of ledger.values()) {
+    if (allChars <= ALL_BUDGET) break;
+    if (!(e.full === full && e.id === id)) forget(e.full, e.id);
   }
   return { result: clip(t, RESULT_CHARS), resultChars: t.length };
 }

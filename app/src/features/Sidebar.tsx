@@ -295,7 +295,7 @@ function Chip(props: { k: string | null; name: string; attention?: number; squee
       accessibilityState={{ checked: on() }}
       tooltip={props.k ? shortPath(props.k) : undefined}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
-      class={`h-[24px] ${props.squeeze ? "min-w-[44px] shrink" : "shrink-0"} ${props.k ? "max-w-[96px]" : ""} flex-row items-center gap-1 overflow-hidden rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`h-[22px] ${props.squeeze ? "min-w-[44px] shrink" : "shrink-0"} ${props.k ? "max-w-[96px]" : ""} flex-row items-center gap-1 overflow-hidden rounded-[6px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.name}
@@ -331,7 +331,8 @@ function Workspaces() {
     <If when={workspaces().length > 1 || !!selectedWorkspace()}>
       <View class="pb-1">
         <SectionTitle title="Workspaces" />
-        <View class="flex-row items-center gap-0.5 overflow-hidden px-2" role="radiogroup" accessibilityLabel="Workspaces">
+        {/* A segmented control's track, as macOS draws one: the chips read as choices to press. */}
+        <View class="mx-2 flex-row items-center gap-0.5 overflow-hidden rounded-[8px] bg-selection/60 p-[2px]" role="radiogroup" accessibilityLabel="Workspaces">
           <Chip k={null} name="All" />
           <Each of={shown()} key={(w) => w.key}>
             {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={squeezed() === w().key} />}

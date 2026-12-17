@@ -207,3 +207,31 @@ test("the core keeps the cap whatever a caller sends: a bad room is none, a page
   assert.equal(mgr.chatPage("x", 1000, undefined, undefined, NaN).items.length, 0);
   assert.throws(() => mgr.chatPage("x", undefined, "u10", undefined, NaN), (e: any) => e.kind === "too_far");
 });
+
+test("cleanup rules a worktree out without git when neither rule could hold", () => {
+  const mgr = new AgentManager();
+  const now = Date.now();
+  const w = { id: "w1", path: "/nonexistent/w1", repo: "/nonexistent/r", branch: "ade/x", createdMs: now - 1000 } as any;
+  // Just made, nothing archived: neither merged (off) nor unused for 7 days.
+  assert.equal((mgr as any).cleanupPossible(w, { merged: false, unusedDays: 7 }, now), false);
+  // Old enough: unused could hold, so git is asked.
+  assert.equal((mgr as any).cleanupPossible({ ...w, createdMs: now - 8 * 86_400_000 }, { merged: false, unusedDays: 7 }, now), true);
+  // Merged on, nothing live: a merged pull request could hold.
+  assert.equal((mgr as any).cleanupPossible(w, { merged: true, unusedDays: 0 }, now), true);
+});
+
+test("tool outputs kept for Show All share one budget across agents, oldest out first", async () => {
+  const { toolOutput, keptOutputChars } = await import("../src/chat.ts");
+  const big = "x".repeat(1_900_000);
+  const maps = Array.from({ length: 40 }, () => new Map<string, string>());
+  for (const [i, m] of maps.entries()) for (let j = 0; j < 4; j++) toolOutput(m, `t${j}`, big + i + j);
+  assert.ok(keptOutputChars() <= 48_000_000, `kept ${keptOutputChars()}`);
+  // Each agent still keeps at most its own budget, and the newest output is kept.
+  for (const m of maps) assert.ok([...m.values()].reduce((n, v) => n + v.length, 0) <= 8_000_000);
+  assert.ok(maps[39].has("t3"));
+  assert.ok(!maps[0].has("t0"));
+  // A short output replacing a long one gives its room back.
+  const before = keptOutputChars();
+  toolOutput(maps[39], "t3", "short");
+  assert.equal(keptOutputChars(), before - (big + "393").length);
+});

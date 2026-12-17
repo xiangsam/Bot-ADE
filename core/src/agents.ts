@@ -16,7 +16,7 @@ import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
-import { cleanupReason, cleanupText, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
+import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { listSessions, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
@@ -223,6 +223,11 @@ export class Session {
   flushing = false;
   /** Codex: lsof checks that found no open rollout (the time-window search waits for two). */
   lsofMisses = 0;
+  /** A screen read, or a look for a new session, is under way. */
+  reading = false;
+  switchChecking = false;
+  /** When something was last sent to the CLI. */
+  lastSendMs = 0;
   /** Something was sent to the CLI (from the chat or the first message): a Codex rollout must exist. */
   sentAny = false;
   /** Codex: the last text ADE sent and when, to recognise the rollout a /new started. */
@@ -718,8 +723,20 @@ export class AgentManager extends EventEmitter {
     const hooked = s.provider === "codex" ? this.readCodexNotify(s) : this.readSessionHook(s);
     if (def.sessionHook) return;
     if (hooked) return;
-    if (Date.now() - s.switchCheckMs < 3000) return;
+    if (Date.now() - s.switchCheckMs < 3000 || s.switchChecking) return;
+    // Codex starts a new thread only when told something (a message, /new): once it has one, look
+    // for a switch only in the two minutes after a send, not every 3 s for as long as it lives.
+    if (s.provider === "codex" && s.sessionId && Date.now() - s.lastSendMs > 120_000) return;
     s.switchCheckMs = Date.now();
+    s.switchChecking = true;
+    try {
+      await this.lookForSwitch(s);
+    } finally {
+      s.switchChecking = false;
+    }
+  }
+
+  private async lookForSwitch(s: Session) {
     const claimed = new Set([...this.sessions.values()].filter((x) => x !== s).map((x) => x.sessionId).filter(Boolean) as string[]);
     const alive = () => this.sessions.get(s.id) === s && s.term.state === "live";
     if (!s.pid) {
@@ -831,7 +848,9 @@ export class AgentManager extends EventEmitter {
   }
 
   private async refreshPrompt(s: Session, requireMarker = false) {
-    if (!this.hc || s.term.state !== "live") return;
+    // One screen read at a time: a slow hc never gets a pile of them.
+    if (!this.hc || s.term.state !== "live" || s.reading) return;
+    s.reading = true;
     try {
       const r = await this.hc.call("terminal.read", { terminal: s.term.address });
       let card = parsePrompt(r.text ?? "");
@@ -840,7 +859,10 @@ export class AgentManager extends EventEmitter {
       const before = JSON.stringify(s.prompt);
       s.prompt = card;
       if (JSON.stringify(card) !== before) this.markDirty(s.id);
-    } catch {}
+    } catch {
+    } finally {
+      s.reading = false;
+    }
   }
 
   /** The first message, waiting for the CLI: in memory and in the state file (see `adopt`). */
@@ -863,6 +885,7 @@ export class AgentManager extends EventEmitter {
       await this.hc.call("terminal.send", { terminal: s.term.address, text });
       s.sentAny = true;
       s.tail?.lookSoon();
+      s.lastSendMs = Date.now();
       s.lastSent = { text, ms: Date.now() };
       this.setPending(s, undefined);
     } catch (e: any) {
@@ -1303,6 +1326,7 @@ export class AgentManager extends EventEmitter {
     }
     s.sentAny = true;
     s.tail?.lookSoon();
+    s.lastSendMs = Date.now();
     s.lastSent = { text, ms: sentMs };
     return r;
   }
@@ -1801,6 +1825,11 @@ export class AgentManager extends EventEmitter {
     const ts = this.streams.get(stream);
     if (!ts || !this.hc) return;
     this.hc.sendData(ts.channel, data);
+    // Typed in the terminal (Return: perhaps /new): a new thread may follow.
+    if (data.includes("\r")) {
+      const s = this.sessions.get(ts.agentId);
+      if (s) s.lastSendMs = Date.now();
+    }
   }
 
   termResize(stream: string, cols: number, rows: number) {
@@ -1850,6 +1879,8 @@ export class AgentManager extends EventEmitter {
       for (const w of [...(this.state.state.worktrees ?? [])]) {
         // One git wouldn't remove isn't tried again on every tick (Clean Up Now does try).
         if (!o.rules && this.cleanupFailed.has(w.id)) continue;
+        // Ruled out without git when neither rule could hold (git only makes it more recent).
+        if (!this.cleanupPossible(w, prefs, now)) continue;
         const facts = await this.cleanupFacts(w, prefs);
         const reason = cleanupReason(facts, prefs, now);
         if (!reason) continue;
@@ -1890,12 +1921,39 @@ export class AgentManager extends EventEmitter {
     return !!block && block.split("\n").some((l) => l.startsWith("locked"));
   }
 
+  /** Whether either rule could remove it, from what ADE knows without git: a merged pull request
+   * needs its agents at rest, and "unused" needs none live and nothing recent. */
+  private cleanupPossible(w: Worktree, prefs: CleanupPrefs, now: number): boolean {
+    const sessions = this.inWorktree(w.id).map((s) => this.view(s));
+    const live = sessions.filter((v) => v.state !== "ended");
+    const merged = !!prefs.merged && live.every((v) => !["working", "starting", "blocked"].includes(v.state) && now - v.activityMs >= MERGED_IDLE_MS);
+    const archived = this.state.state.archived.filter((a) => a.worktree?.path === w.path).map((a) => a.archivedMs ?? 0);
+    const lastKnown = Math.max(w.createdMs, ...sessions.map((v) => v.activityMs), ...archived);
+    const days = prefs.unusedDays ?? 0;
+    const unused = days > 0 && live.length === 0 && now - lastKnown >= days * 86_400_000;
+    return merged || unused;
+  }
+
   private async cleanupFacts(w: Worktree, prefs: CleanupPrefs): Promise<CleanupFacts> {
     const sessions = this.inWorktree(w.id).map((s) => this.view(s));
     const archived = this.state.state.archived.filter((a) => a.worktree?.path === w.path).map((a) => a.archivedMs ?? 0);
     let st = await worktreeStatus(w);
     // Git can't read it (its repo moved, a broken .git file): as if it weren't there.
     if (st.exists && !(await git(w.path, ["rev-parse", "--git-dir"]).then(() => true, () => false))) st = { ...st, exists: false };
+    // Kept whatever else holds (gone, changed, detached): the rest of git isn't asked.
+    if (!st.exists || st.dirty > 0 || st.detached)
+      return {
+        sessions: sessions.map((v) => ({ state: v.state, activityMs: v.activityMs })),
+        lastUsedMs: Math.max(w.createdMs, ...sessions.map((v) => v.activityMs), ...archived),
+        exists: st.exists,
+        dirty: st.dirty,
+        ignored: 0,
+        unremovable: false,
+        detached: st.detached,
+        aheadOfBase: st.ahead,
+        mergedLocally: st.merged,
+        pr: null,
+      } as CleanupFacts;
     // Worked on outside ADE (a commit, a checkout from the user's own terminal) counts as used.
     const reflogMs = st.exists ? Number((await git(w.path, ["reflog", "-1", "--format=%ct", "HEAD"]).catch(() => "")).trim()) * 1000 || 0 : 0;
     const head = st.exists ? (await git(w.path, ["rev-parse", "HEAD"]).catch(() => "")).trim() || undefined : undefined;
@@ -2787,7 +2845,15 @@ export class AgentManager extends EventEmitter {
   }
 
   async discard(id: string, path: string) {
-    await discardFile(this.need(id).term.cwd, path);
+    const s = this.need(id);
+    // Another agent mid-turn in the same checkout may be writing that file: not taken from under it.
+    const top = await topOf(s.term.cwd);
+    if (top)
+      for (const o of this.sessions.values()) {
+        if (o.id === s.id || o.term.state !== "live" || o.provider === "shell" || !this.isBusy(o)) continue;
+        if ((await topOf(o.term.cwd)) === top) throw new Error(`“${this.view(o).title}” is working in this checkout: discard once its turn ends.`);
+      }
+    await discardFile(s.term.cwd, path);
   }
 }
 
