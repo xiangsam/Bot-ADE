@@ -330,10 +330,15 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   const sel = signal<{ from: number; to: number } | null>(null);
   const anchor = signal(0);
   const note = signal("");
+  // Another file, or the diff changed: the note's lines may be gone. A reload that brings the same
+  // diff (each turn end reloads) keeps the note being written.
+  let shown = "";
   effect(() => {
-    props.path;
-    props.diff;
-    sel.set(null);
+    const now = `${props.path}\0${props.diff}`;
+    if (now !== shown) {
+      if (shown) sel.set(null);
+      shown = now;
+    }
   });
   const chosen = () => {
     const r = sel();
@@ -358,7 +363,10 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
     sel.set(null);
     note.set("");
   };
-  keymap.bind({ escape: () => sel() && cancel() }, { when: "always" });
+  // Escape is taken only while a note is open: otherwise it stays the find bar's, a menu's…
+  effect(() => {
+    if (sel()) return keymap.bind({ escape: cancel }, { when: "always" });
+  });
   const label = () => {
     const r = range();
     if (!r) return "";
