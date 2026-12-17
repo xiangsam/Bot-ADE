@@ -25,9 +25,9 @@ test("archived agents are found by what was said in them, not by tool output", a
     { id: "B", provider: "claude", cwd: "/work/app", sessionId: "missing", archivedMs: 3 },
     { id: "C", provider: "codex", cwd: "/work/app", archivedMs: 4 }, // no session id
   ];
-  assert.deepEqual(searchArchived(list, "pomegranate"), [{ id: "A", snippet: "Make the Pomegranate banner bigger" }]);
-  assert.deepEqual(searchArchived(list, "48 pt").map((h) => h.id), ["A"]);
-  assert.deepEqual(searchArchived(list, "zebrafish"), []); // a tool's command, not a message
-  assert.deepEqual(searchArchived(list, '"pomegranate"'), []); // exact case
-  assert.deepEqual(searchArchived(list, "po"), []); // too short
+  assert.deepEqual(await searchArchived(list, "pomegranate"), [{ id: "A", snippet: "Make the Pomegranate banner bigger" }]);
+  assert.deepEqual((await searchArchived(list, "48 pt")).map((h) => h.id), ["A"]);
+  assert.deepEqual(await searchArchived(list, "zebrafish"), []); // a tool's command, not a message
+  assert.deepEqual(await searchArchived(list, '"pomegranate"'), []); // exact case
+  assert.deepEqual(await searchArchived(list, "po"), []); // too short
 });

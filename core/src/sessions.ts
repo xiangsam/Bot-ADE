@@ -1,7 +1,8 @@
 // The CLIs' own recent sessions, ADE's or not, so one started in a terminal can be picked up in ADE.
 // Read from their transcripts: Claude Code (~/.claude/projects), Codex (~/.codex/sessions) and Pi
 // (~/.pi/agent/sessions). Only the start of each file is read.
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeProjectsDir } from "./claude.ts";
 import { codexIdFromPath, codexSessionsDir } from "./codex.ts";
@@ -161,7 +162,7 @@ const saidCache = new Map<string, { mtimeMs: number; said: Said[] }>();
 const MAX_SEARCH_FILE = 64 * 1024 * 1024;
 
 /** The user and assistant messages of a CLI session's transcript, read by the provider's own projector. */
-function said(provider: ProviderId, cwd: string, sessionId: string): Said[] {
+async function said(provider: ProviderId, cwd: string, sessionId: string): Promise<Said[]> {
   const def = PROVIDERS[provider];
   const path = def?.transcriptPath(cwd, sessionId, 0, new Set());
   if (!path || !existsSync(path)) return [];
@@ -172,7 +173,8 @@ function said(provider: ProviderId, cwd: string, sessionId: string): Said[] {
   const projector = def.projector();
   const items = new Map<string, Said>();
   if (projector)
-    for (const line of readFileSync(path, "utf8").split("\n")) {
+    // Read without holding up the core's other calls (a transcript can be tens of megabytes).
+    for (const line of (await readFile(path, "utf8")).split("\n")) {
       if (!line) continue;
       try {
         for (const it of projector.push(line).upserts)
@@ -188,18 +190,18 @@ function said(provider: ProviderId, cwd: string, sessionId: string): Said[] {
 
 /** Archived agents whose conversation has `q` (case-insensitive; "quoted" for exact case): the first
  * hit of each, newest archived first, as a snippet. */
-export function searchArchived(
+export async function searchArchived(
   list: { id: string; provider: string; cwd: string; sessionId?: string; archivedMs: number }[],
   q: string,
   limit = 30,
-): { id: string; snippet: string }[] {
+): Promise<{ id: string; snippet: string }[]> {
   const exact = /^".+"$/.test(q.trim());
   const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
   if (needle.length < 3) return [];
   const out: { id: string; snippet: string }[] = [];
   for (const a of [...list].sort((x, y) => y.archivedMs - x.archivedMs)) {
     if (!a.sessionId || !(a.provider in PROVIDERS) || a.provider === "shell") continue;
-    for (const m of said(a.provider as ProviderId, a.cwd, a.sessionId)) {
+    for (const m of await said(a.provider as ProviderId, a.cwd, a.sessionId)) {
       const at = exact ? m.text.indexOf(needle) : m.text.toLowerCase().indexOf(needle);
       if (at < 0) continue;
       // From a word's start: the first space in the 30 characters before the hit.

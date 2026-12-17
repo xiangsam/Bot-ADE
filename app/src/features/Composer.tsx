@@ -92,8 +92,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       chosen.set(null);
     }
     // The CLI redrew its checkboxes: what was ticked here is now on screen.
-    if (key !== lastToggleKey) toggled.set({});
-    lastToggleKey = key;
+    // (A card missing for a moment, between reads of the screen, keeps them.)
+    if (key && key !== lastToggleKey) toggled.set({});
+    if (key) lastToggleKey = key;
   });
   const answer = (o: Card["options"][number]) => {
     if (answered() || props.leaving) return;

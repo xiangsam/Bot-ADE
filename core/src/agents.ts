@@ -1172,10 +1172,19 @@ export class AgentManager extends EventEmitter {
     // re-read the screen and use the keys for the option as it stands now.
     if (option && keys.some((k) => k === "up" || k === "down")) {
       const screen = await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null);
-      const fresh = parsePrompt(screen?.text ?? "")?.options.find((o) => o.label === option);
+      const card = parsePrompt(screen?.text ?? "");
+      const fresh = card?.submit?.label === option ? card.submit : card?.options.find((o) => o.label === option);
       if (fresh) keys = fresh.keys;
     }
+    // Ticking a checkbox of a multi-select question keeps the card (it stays up while the CLI
+    // redraws the tick); anything else answers it.
+    const tick = !!s.prompt?.submit && !!option && option !== s.prompt.submit.label && s.prompt.options.some((o) => o.label === option);
     const r = await hc.call("terminal.keys", { terminal: s.term.address, keys });
+    if (tick) {
+      // Read again soon, and once more for a CLI slow to redraw.
+      for (const ms of [150, 600]) setTimeout(() => this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus), ms);
+      return r;
+    }
     s.prompt = null;
     this.markDirty(id);
     setTimeout(() => this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus), 700);
