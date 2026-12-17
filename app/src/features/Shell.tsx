@@ -46,6 +46,7 @@ import {
   type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
+import { HarnessHero } from "../ui/HarnessHero";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { archiveAsks, confirmArchive } from "./actions";
@@ -187,7 +188,7 @@ export function EmptyState() {
     <View class="flex-1 bg-background">
       <View class="h-[52px]" desktop={{ windowDrag: true }} />
       <View class="flex-1 items-center justify-center gap-6 px-8 pb-20" style={m.style}>
-        <ProviderGlyph provider={provider()} size={36} active />
+        <HarnessHero provider={provider()} size={64} engaged={!!text().trim()} />
         <View class="items-center gap-2">
           <Text class="text-[26px] font-semibold text-foreground">What should we work on?</Text>
           <Text class="max-w-[460px] text-center text-[14px] leading-[20px] text-muted-foreground">

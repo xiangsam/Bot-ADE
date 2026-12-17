@@ -42,6 +42,10 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 | Where | What | Duration |
 |---|---|---|
 | Empty state | fade + rise 8 pt | slower |
+| Empty state's harness hero (`ui/HarnessHero.tsx`, 64 pt) | strokes draw themselves in, staggered (Claude's rays grow from the centre with a 0.6 rad twist), with fade + scale .9 → 1 | 1.1 s pen, slower scale |
+| Hero idle | Claude: rays breathe in counter-phase (±5 %) and the burst turns once in 150 s; Codex and Terminal: the cursor blinks; Pi: the π floats ±1 pt; the halo warms a little while something is typed. Native values, ≤ 30 fps, only the shown mark's loops | 5.2 s breath, 1.2 s blink |
+| Hero, new harness | old mark undraws on a spring dip to .88, the new one draws in as it springs back | fast out, 820 ms in |
+| Hero, first character typed | a small nod: scale 1 → 1.07 → 1, rise 2 pt | slow |
 | Sidebar row (new agent only, not launch or search) | fade + rise 6 pt | base |
 | Status dot (working) | breathing opacity 1 → .45 loop | 1.6 s |
 | Disclosure chevron | rotate 0 → 90° | fast |
