@@ -219,7 +219,8 @@ export function filesOf(id: string): string[] | undefined {
     filesAsked[id] = Date.now();
     core
       .call<string[]>("files.list", { id })
-      .then((files) => projectFileLists.update((m) => ({ ...m, [id]: files })))
+      // Kept as it is when nothing changed, so replies aren't linked and drawn again.
+      .then((files) => projectFileLists.update((m) => (m[id] && m[id].join("\0") === files.join("\0") ? m : { ...m, [id]: files })))
       .catch(() => {});
   }
   return list;
@@ -236,11 +237,11 @@ export function fileSetOf(id: string): Set<string> {
   return set;
 }
 
-/** Open a project file of an agent in the editor, at a line when given. */
+/** Open one of an agent's project files (a path relative to its folder) in the editor, at a line
+ * when given. Anything else is refused here and again by the core: links come from replies. */
 export function openProjectFile(id: string, rel: string, line?: number) {
-  const a = agentsById()[id];
-  if (!a) return;
-  void run("Couldn't open the file", () => core.call("fs.openAt", { path: rel.startsWith("/") ? rel : `${a.cwd}/${rel}`, line }));
+  if (!agentsById()[id] || !fileSetOf(id).has(rel)) return toast("That isn't one of this project's files.", "error");
+  void run("Couldn't open the file", () => core.call("fs.openAt", { id, path: rel, line }));
 }
 
 // ---- going to a message in the chat (⌃⌘↑ ↓, "Go to Message") ------------------

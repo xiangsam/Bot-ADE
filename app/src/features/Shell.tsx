@@ -210,7 +210,7 @@ export function CommandPalette() {
         <Command
           items={items()}
           autoFocus
-          placeholder="Search agents, messages, files and actions  ( > actions only )"
+          placeholder="Search agents, messages and files"
           filterable={!query().startsWith(">")}
           onQueryChange={({ query: q }) => onQuery(q)}
           onSelect={({ id }) => run(id)}
@@ -225,6 +225,9 @@ export function CommandPalette() {
           groupClass="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
           empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
         />
+        <If when={query() === ""}>
+          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-muted-foreground">Type &gt; to see only actions</Text>
+        </If>
       </View>
     </Dialog>
   );

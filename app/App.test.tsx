@@ -332,6 +332,10 @@ test("@-mentions: the query being typed, files ranked for it, and the text it be
     { text: " now", mention: false },
   ]);
   expect(mentionSpans("mail me@x.com").every((s) => !s.mention)).toBe(true);
+  expect(mentionSpans('see @"docs/my file.md" ok')[1]).toEqual({ text: '@"docs/my file.md"', mention: true });
+  const { matchParts } = await import("./src/lib/mentions");
+  expect(matchParts("app.ts", "src/AP")).toEqual([{ text: "ap", hit: true }, { text: "p.ts", hit: false }]);
+  expect(matchParts("app.ts", "zz")).toEqual([{ text: "app.ts", hit: false }]);
 });
 
 test("file paths in replies become links; code blocks and links stay", async () => {
@@ -342,6 +346,11 @@ test("file paths in replies become links; code blocks and links stay", async () 
   expect(out).toBe("Changed [`src/app.ts:42`](ade-file:src%2Fapp.ts#L42) and [/w/README.md](ade-file:README.md), not src/other.ts.\n```\nsrc/app.ts\n```\n[x](https://a.b)");
   expect(parseFileLink("ade-file:src%2Fapp.ts#L42")).toEqual({ path: "src/app.ts", line: 42 });
   expect(parseFileLink("https://a.b")).toBe(null);
+  // Indented code stays as it is; in a list it is prose. Bold paths and /private aliases link.
+  expect(linkFiles("Run:\n\n    cat src/app.ts", "/w", files)).toBe("Run:\n\n    cat src/app.ts");
+  expect(linkFiles("- one\n\n    see src/app.ts", "/w", files)).toBe("- one\n\n    see [src/app.ts](ade-file:src%2Fapp.ts)");
+  expect(linkFiles("**src/app.ts**", "/w", files)).toBe("**[src/app.ts](ade-file:src%2Fapp.ts)**");
+  expect(linkFiles("/private/tmp/w/README.md", "/tmp/w", files)).toBe("[/private/tmp/w/README.md](ade-file:README.md)");
 });
 
 test("a prompt says what it asks about", async () => {

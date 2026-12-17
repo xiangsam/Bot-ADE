@@ -52,7 +52,7 @@ export function mentionText(provider: string, path: string): string {
 /** Pieces of a user message: "@path" mentions apart, to show in mono. */
 export function mentionSpans(text: string): Array<{ text: string; mention: boolean }> {
   const out: Array<{ text: string; mention: boolean }> = [];
-  const re = /(^|\s)(@[\w.~/-]*[\w/])/g;
+  const re = /(^|\s)(@"[^"\n]+"|@[\w.~/-]*[\w/])/g;
   let at = 0;
   for (let m = re.exec(text); m; m = re.exec(text)) {
     const s = m.index + m[1].length;
@@ -62,4 +62,16 @@ export function mentionSpans(text: string): Array<{ text: string; mention: boole
   }
   if (at < text.length) out.push({ text: text.slice(at), mention: false });
   return out;
+}
+
+/** A file name cut where `query` matches it (the first place, any case), for bolding. */
+export function matchParts(name: string, path: string): { text: string; hit: boolean }[] {
+  const query = path.slice(path.lastIndexOf("/") + 1); // "src/ap" bolds "ap" in the name
+  const at = query ? name.toLowerCase().indexOf(query.toLowerCase()) : -1;
+  if (at < 0) return [{ text: name, hit: false }];
+  return [
+    { text: name.slice(0, at), hit: false },
+    { text: name.slice(at, at + query.length), hit: true },
+    { text: name.slice(at + query.length), hit: false },
+  ].filter((p) => p.text);
 }

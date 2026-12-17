@@ -5,13 +5,13 @@ import type { ChatItem } from "./core";
 
 export type PromptKind = "command" | "edit" | "read" | "plan" | "question" | "permission";
 
-export const PROMPT_KIND: Record<PromptKind, { label: string; icon: "terminal" | "pencil" | "doc" | "list" | "chat" | "warning" }> = {
+export const PROMPT_KIND: Record<PromptKind, { label: string; icon: "terminal" | "pencil" | "doc" | "list" | "chat" | "lock" }> = {
   command: { label: "Run Command", icon: "terminal" },
   edit: { label: "Edit File", icon: "pencil" },
   read: { label: "Read", icon: "doc" },
   plan: { label: "Plan", icon: "list" },
   question: { label: "Question", icon: "chat" },
-  permission: { label: "Permission", icon: "warning" },
+  permission: { label: "Permission", icon: "lock" },
 };
 
 /** The tool the agent waits on: the latest running tool since the last user message. */

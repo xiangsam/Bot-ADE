@@ -1,7 +1,7 @@
 // ade-core: line-delimited JSON over stdin/stdout for the ADE app.
 //   app → core: {"id":1,"m":"agents.create","p":{...}}
 //   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
-import { projectFiles } from "./projectfiles.ts";
+import { projectFiles, projectPath } from "./projectfiles.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -139,7 +139,12 @@ const handlers: Record<string, Handler> = {
   "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
   "providers.modes": () =>
     Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
-  "fs.openAt": (p) => openAt(String(p.path), Number(p.line) || 0),
+  "fs.openAt": (p) => {
+    // Only a regular file inside the agent's folder: the path comes from a link in a reply.
+    const path = projectPath(mgr.cwdOf(String(p.id)), String(p.path ?? ""));
+    if (!path) throw new Error("That isn't a file in this project.");
+    return openAt(path, Number(p.line) || 0);
+  },
   "fs.apps": () => {
     const roots = ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities"];
     const has = (n: string) => roots.some((r) => existsSync(join(r, `${n}.app`)));
@@ -265,7 +270,7 @@ mgr.start().catch((e) => {
 });
 
 /** Open a file in the first installed editor (the one "Open In" lists first), at a line when given;
- * without an editor, the file's default app. */
+ * without one, the default text editor (never the file's own app, which could run it). */
 function openAt(path: string, line: number): Promise<null> {
   const app = (n: string) => [join("/Applications", `${n}.app`), join(homedir(), "Applications", `${n}.app`)].find((p) => existsSync(p));
   const at = line > 0 ? `${path}:${line}` : path;
@@ -278,7 +283,6 @@ function openAt(path: string, line: number): Promise<null> {
     ["Sublime Text", (a) => [join(a, "Contents/SharedSupport/bin/subl"), [at]]],
   ];
   return new Promise((res) => {
-    if (!existsSync(path)) return res(null);
     for (const [name, cmd] of editors) {
       const a = app(name);
       if (!a) continue;
@@ -286,6 +290,6 @@ function openAt(path: string, line: number): Promise<null> {
       if (!existsSync(bin)) continue;
       return execFile(bin, args, { timeout: 15_000 }, () => res(null));
     }
-    execFile("/usr/bin/open", [path], () => res(null));
+    execFile("/usr/bin/open", ["-t", "--", path], () => res(null));
   });
 }

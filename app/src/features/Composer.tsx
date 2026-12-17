@@ -37,7 +37,7 @@ import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PullDown } from "../ui/PullDown";
-import { matchFiles, mentionAt, mentionText } from "../lib/mentions";
+import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
 
@@ -157,9 +157,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
               heading3: "text-[13px] font-semibold text-foreground",
               listItem: "text-[13px] leading-[19px] text-foreground",
               listMarker: "text-muted-foreground",
-              code: "font-mono text-[11.5px] bg-code rounded-[4px] px-1 text-foreground",
+              code: "font-mono text-[12px] bg-code rounded-[4px] px-1 text-foreground",
               codeBlock: "rounded-[8px] bg-code border border-line",
-              codeBlockCode: "font-mono text-[11.5px] leading-[16px] px-3 py-2 text-foreground",
+              codeBlockCode: "font-mono text-[12px] leading-[16px] px-3 py-2 text-foreground",
             }}
           />
         </Scroll>
@@ -290,7 +290,7 @@ export function matchSlash(draft: string, commands: readonly SlashCommand[], max
 }
 
 /** The files over the composer while an "@" mention is typed: the name, then its folder muted. */
-function FileList(props: { items: string[]; selected: number; onPick: (f: string) => void }) {
+function FileList(props: { items: string[]; query: string; selected: number; onPick: (f: string) => void }) {
   return (
     <View role="listbox" accessibilityLabel="Files" class="gap-[1px] border-b border-line px-1.5 py-1.5">
       <Each of={props.items} key={(f) => f}>
@@ -307,9 +307,16 @@ function FileList(props: { items: string[]; selected: number; onPick: (f: string
               class={`h-[28px] flex-row items-center gap-2 rounded-[7px] px-2.5 ${on() ? "bg-primary" : "hover:bg-hover"}`}
             >
               <Icon name="doc" size={13} tint={on() ? tint("primary-foreground") : tint("muted-foreground")} />
-              <Text class={`text-[13px] ${on() ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
-                {name()}
-              </Text>
+              {/* What matched in bold, as Open Quickly shows it. */}
+              <View class="shrink flex-row">
+                <Each of={matchParts(name(), props.query)} key={(_, k) => String(k)}>
+                  {(part) => (
+                    <Text class={`text-[13px] ${part().hit ? "font-semibold" : ""} ${on() ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+                      {part().text}
+                    </Text>
+                  )}
+                </Each>
+              </View>
               <Text class={`flex-1 text-[12px] ${on() ? "text-primary-foreground/80" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
                 {dir()}
               </Text>
@@ -323,8 +330,8 @@ function FileList(props: { items: string[]; selected: number; onPick: (f: string
 
 /** The suggestions over the composer while a slash command is typed. */
 function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c: SlashCommand) => void; onForget: (c: SlashCommand) => void }) {
-  // One name column for the rows shown, so the descriptions line up (12.5 pt mono ≈ 7.6 pt a character).
-  const nameWidth = () => Math.min(300, Math.ceil(Math.max(...props.items.map((c) => c.name.length + 1)) * 7.6) + 4);
+  // One name column for the rows shown, so the descriptions line up (12 pt mono ≈ 7.3 pt a character).
+  const nameWidth = () => Math.min(300, Math.ceil(Math.max(...props.items.map((c) => c.name.length + 1)) * 7.3) + 4);
   return (
     <View role="listbox" accessibilityLabel="Commands" class="gap-[1px] border-b border-line px-1.5 py-1.5">
       <Each of={props.items} key={(c) => c.name}>
@@ -339,7 +346,7 @@ function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c:
             }
             class={`h-[28px] flex-row items-center gap-3 rounded-[7px] px-2.5 ${i() === props.selected ? "bg-primary" : "hover:bg-hover"}`}
           >
-            <Text class={`font-mono text-[12.5px] ${i() === props.selected ? "text-primary-foreground" : "text-foreground"}`} style={{ width: nameWidth(), numberOfLines: 1 }}>
+            <Text class={`font-mono text-[12px] ${i() === props.selected ? "text-primary-foreground" : "text-foreground"}`} style={{ width: nameWidth(), numberOfLines: 1 }}>
               {`/${c().name}`}
             </Text>
             <Text class={`flex-1 text-[12px] ${i() === props.selected ? "text-primary-foreground/80" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
@@ -456,7 +463,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
       <If when={fileSuggestions().length > 0}>
-        <FileList items={fileSuggestions()} selected={slashSel()} onPick={completeFile} />
+        <FileList items={fileSuggestions()} query={mentionAt(draft())?.query ?? ""} selected={slashSel()} onPick={completeFile} />
       </If>
       <If when={files().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5">

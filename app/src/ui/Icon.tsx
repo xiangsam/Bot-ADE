@@ -27,6 +27,7 @@ export type IconName =
   | "pencil"
   | "gear"
   | "warning"
+  | "lock"
   | "copy"
   | "bolt"
   | "tool"
@@ -207,6 +208,16 @@ const glyphs: Record<IconName, Draw> = {
     }
     c.beginPath();
     c.arc(10, 10, 5.2, 0, Math.PI * 2);
+    c.stroke();
+  },
+  lock: (c) => {
+    roundRect(c, 5, 9, 10, 8, 2);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(7, 9);
+    c.lineTo(7, 7);
+    c.arc(10, 7, 3, Math.PI, 0);
+    c.lineTo(13, 9);
     c.stroke();
   },
   warning: (c) => {

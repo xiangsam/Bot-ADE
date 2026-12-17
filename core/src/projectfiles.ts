@@ -2,8 +2,8 @@
 // ignore, or (outside git) a capped walk that skips the usual heavy folders. Paths are relative to
 // the folder asked about, "/"-separated.
 import { execFile } from "node:child_process";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 const MAX = 20_000;
 const SKIP = new Set([".git", "node_modules", ".build", "build", "dist", "target", ".next", ".venv", "venv", "__pycache__", "DerivedData", "Pods", ".cache"]);
@@ -51,4 +51,18 @@ export async function projectFiles(cwd: string): Promise<string[]> {
   const files = (await gitFiles(cwd)) ?? walk(cwd);
   cache.set(cwd, { at: Date.now(), files });
   return files;
+}
+
+/** The real path of `rel` when it is a regular file inside `cwd` (following links on both sides), else
+ * null: a reply's link may name anything, and only the agent's own files are opened. */
+export function projectPath(cwd: string, rel: string): string | null {
+  if (!rel || isAbsolute(rel)) return null;
+  try {
+    const root = realpathSync(cwd);
+    const real = realpathSync(resolve(root, rel));
+    if (!real.startsWith(`${root}${sep}`)) return null;
+    return statSync(real).isFile() ? real : null;
+  } catch {
+    return null;
+  }
 }

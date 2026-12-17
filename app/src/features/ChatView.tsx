@@ -440,12 +440,12 @@ export function DiffView(props: { diff: string; fill?: boolean }) {
                 <If
                   when={kind() === "add" || kind() === "del"}
                   else={
-                    <Text class={`select-text font-mono text-[11.5px] leading-[17px] ${kind() === "head" ? "text-muted-foreground" : "text-foreground"}`}>
+                    <Text class={`select-text font-mono text-[12px] leading-[17px] ${kind() === "head" ? "text-muted-foreground" : "text-foreground"}`}>
                       {kind() === "head" ? line().replace(/^@@ ?/, "") || "⋯" : line()}
                     </Text>
                   }
                 >
-                  <Text class="select-text font-mono text-[11.5px] leading-[17px] text-foreground">
+                  <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground">
                     <Text class={kind() === "add" ? "text-success" : "text-destructive"}>{line()[0]}</Text>
                     {line().slice(1)}
                   </Text>
