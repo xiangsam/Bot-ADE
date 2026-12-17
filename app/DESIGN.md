@@ -461,3 +461,18 @@ Shepherd is now a sitting collie, drawn from parts (`shepherd(mood, phase)` in `
 | ended | sleep | eyes closed, head lowered, "z z" |
 
 The wag and the paw bob redraw the canvas about every 60 ms, only in those moods, and not at all with Reduce Motion. The SVG paths are parsed once and cached. Today's tab shows a 56-point Shepherd over the herd: asleep when the bot is stopped, a paw up while agents need you, at work while they run, pleased once they've finished. The app icon is the sitting dog in its "sit" mood.
+
+## A cuter, simpler Shepherd (v0.16.64)
+
+The detailed collie gave way to a chibi puppy in the spirit of QQ's penguin or Codex's mark. It has no fine detail:
+- an egg-shaped body with a white front
+- darker floppy ears, two tan brow dots and big shiny eyes
+- blush, a blue scarf and two little paws
+
+The moods are the same, carried by a few parts:
+- **Ears:** they lift when it needs you or is pleased, and drop when it's sad or asleep.
+- **Eyes and mouth:** they change with each mood.
+- **Paw:** one is raised and bobs when it needs you.
+- **Tail and head:** the tail wags and the head tilts at work.
+
+The icon tile is a plain warm yellow instead of the sky and meadow.

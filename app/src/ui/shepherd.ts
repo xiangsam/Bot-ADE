@@ -1,8 +1,9 @@
-// Shepherd's character: a tricolour border collie sitting, on a 100 × 100 grid. One set of shapes
-// draws the app icon (scripts/make-icon.ts writes app/icon.svg from it) and the personal bot in
-// the app (ShepherdAvatar), so the two are always the same dog. Its mood follows the bot's state:
-// sitting (idle), working (head tilted to its work, tail wagging), alert (a paw up: it needs you),
-// happy (done, tongue out), sad (an error: ears and tail down) and asleep (ended).
+// Shepherd's character: a round little border collie, on a 100 × 100 grid. It's kept simple on
+// purpose (an egg of a body, a white front, floppy ears, big eyes, a blue scarf) so it reads
+// at sidebar size and as an icon. One set of shapes draws the app icon (scripts/make-icon.ts
+// writes app/icon.svg from it) and the personal bot in the app (ShepherdAvatar). Its mood follows
+// the bot's state: sitting (idle), working (head tilted, tail wagging), alert (a paw up: it needs
+// you), happy (done), sad (an error: ears and tail down) and asleep (ended).
 
 export type Mood = "sit" | "work" | "alert" | "happy" | "sad" | "sleep";
 
@@ -25,141 +26,99 @@ export interface Group {
   children?: Group[];
 }
 
-const FUR = "#2E3038";
-const INNER = "#565B68";
-const WHITE = "#FBFAF6";
-const SHADE = "#DCD8CD";
-const TAN = "#D8925A";
-const INK = "#15161A";
-const PINK = "#EE7C85";
+const FUR = "#3D4256";
+const EARS = "#22242E";
+const WHITE = "#FFFFFF";
+const TAN = "#E9A15F";
+const INK = "#1A1B22";
+const BLUSH = "rgba(255,128,140,0.45)";
+const PINK = "#FF7F8C";
 const ZZZ = "#8E8E93";
-export const BANDANA = "#2F7CF6";
+export const BANDANA = "#3B82F6";
 
-const circle = (x: number, y: number, r: number) => `M${x - r} ${y} A${r} ${r} 0 1 0 ${x + r} ${y} A${r} ${r} 0 1 0 ${x - r} ${y} Z`;
 const ellipse = (x: number, y: number, rx: number, ry: number) => `M${x - rx} ${y} A${rx} ${ry} 0 1 0 ${x + rx} ${y} A${rx} ${ry} 0 1 0 ${x - rx} ${y} Z`;
-/** A path of plain "x y" points (no arcs), mirrored left to right. */
-const mirror = (d: string) => d.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_, x, y) => `${+(100 - +x).toFixed(2)} ${y}`);
-const ink = (d: string, width = 2.2): Part => ({ d, stroke: INK, width });
+const circle = (x: number, y: number, r: number) => ellipse(x, y, r, r);
+const ink = (d: string, width = 2.4): Part => ({ d, stroke: INK, width });
 
-// ---- the head, on its own 100-point grid (placed small on the body below) --------------------
-const EAR = "M21 44 C16 30 18 15 27 7 C35 12 41 23 43 33 Z";
-const INNER_EAR = "M26 36 C24 27 25 19 29 14 C33 19 36 25 37.5 31 Z";
-const HEAD = "M50 25 C70 25 82 39 82 56 C82 74 68 87 50 87 C32 87 18 74 18 56 C18 39 30 25 50 25 Z";
-const BLAZE =
-  "M47.4 26 C49 25.4 51 25.4 52.6 26 L55 43 C56 50 62 54 69 59 C76 64 78 73 72.5 80 C66.5 86.5 58 88.5 50 88.5 C42 88.5 33.5 86.5 27.5 80 C22 73 24 64 31 59 C38 54 44 50 45 43 Z";
-const NOSE = "M43.5 61.5 C43.5 58.6 56.5 58.6 56.5 61.5 C56.5 64.8 52.4 67.4 50 67.4 C47.6 67.4 43.5 64.8 43.5 61.5 Z";
-
-function ears(mood: Mood): Group[] {
-  // Down and out when it's sad or asleep; up otherwise.
-  const droop = mood === "sad" ? 38 : mood === "sleep" ? 24 : 0;
-  return [
-    { parts: [{ d: EAR, fill: FUR }, { d: INNER_EAR, fill: INNER }], rotate: -droop, ox: 36, oy: 38 },
-    { parts: [{ d: mirror(EAR), fill: FUR }, { d: mirror(INNER_EAR), fill: INNER }], rotate: droop, ox: 64, oy: 38 },
-  ];
-}
+// Floppy ears hanging at its sides: a puppy at any size.
+const EAR_L = "M30 17 C19 13 7 20 5 33 C3.5 44 8 51 13.5 50 C19 49 21 40 25 32 C27 28 29.5 24 33 21 Z";
+const EAR_R = "M70 17 C81 13 93 20 95 33 C96.5 44 92 51 86.5 50 C81 49 79 40 75 32 C73 28 70.5 24 67 21 Z";
+const BODY = "M50 11 C75 11 90 31 90 57 C90 82 73 95 50 95 C27 95 10 82 10 57 C10 31 25 11 50 11 Z";
+const FRONT = "M50 31 C68 31 80 43 80 59 C80 78 67 92 50 92 C33 92 20 78 20 59 C20 43 32 31 50 31 Z";
+const TAIL = "M80 80 C90 77 96 67 93 60 C91 55 86 58 85 64 C84 70 80 73 76 74 Z";
 
 function eyes(mood: Mood): Part[] {
-  if (mood === "happy")
-    return [ink("M32.4 51.5 Q37 45.5 41.6 51.5", 2.6), ink("M58.4 51.5 Q63 45.5 67.6 51.5", 2.6)];
-  if (mood === "sleep") return [ink("M32.4 50 Q37 54 41.6 50", 2.4), ink("M58.4 50 Q63 54 67.6 50", 2.4)];
-  // Working, it looks down at its work; alert, its eyes are wide.
-  const dx = mood === "work" ? 1.6 : 0;
-  const dy = mood === "work" ? 1.4 : 0;
-  const r = mood === "alert" ? 4.9 : mood === "sad" ? 4 : 4.4;
+  if (mood === "happy") return [ink("M33 51 Q38 44.5 43 51", 2.8), ink("M57 51 Q62 44.5 67 51", 2.8)];
+  if (mood === "sleep") return [ink("M33 49 Q38 54 43 49", 2.6), ink("M57 49 Q62 54 67 49", 2.6)];
+  const dx = mood === "work" ? 1.4 : 0;
+  const dy = mood === "work" ? 1.2 : 0;
+  const k = mood === "alert" ? 1.12 : mood === "sad" ? 0.88 : 1;
   return [
-    { d: circle(37 + dx, 50 + dy, r), fill: INK },
-    { d: circle(63 + dx, 50 + dy, r), fill: INK },
-    { d: circle(38.6 + dx, 48.4 + dy, 1.5), fill: WHITE },
-    { d: circle(64.6 + dx, 48.4 + dy, 1.5), fill: WHITE },
+    { d: ellipse(38 + dx, 49 + dy, 4.8 * k, 5.8 * k), fill: INK },
+    { d: ellipse(62 + dx, 49 + dy, 4.8 * k, 5.8 * k), fill: INK },
+    { d: circle(39.8 + dx, 46.6 + dy, 1.9), fill: WHITE },
+    { d: circle(63.8 + dx, 46.6 + dy, 1.9), fill: WHITE },
   ];
 }
 
 function brows(mood: Mood): Part[] {
-  if (mood === "sad")
-    return [
-      { d: "M32.5 43.5 L40.5 40", stroke: TAN, width: 3.4 },
-      { d: "M67.5 43.5 L59.5 40", stroke: TAN, width: 3.4 },
-    ];
-  const up = mood === "alert" ? -2.6 : 0;
-  return [
-    { d: ellipse(37, 41.5 + up, 3.4, 2.1), fill: TAN },
-    { d: ellipse(63, 41.5 + up, 3.4, 2.1), fill: TAN },
-  ];
+  if (mood === "sad") return [{ d: "M33.5 40.5 L41 37.5", stroke: TAN, width: 3.2 }, { d: "M66.5 40.5 L59 37.5", stroke: TAN, width: 3.2 }];
+  const up = mood === "alert" ? -2.4 : 0;
+  return [{ d: ellipse(38, 39.5 + up, 3, 1.9), fill: TAN }, { d: ellipse(62, 39.5 + up, 3, 1.9), fill: TAN }];
 }
 
 function mouth(mood: Mood): Part[] {
-  const smile = ink("M50 67 L50 71 M50 71 C47.5 74 43.5 73.6 42 71 M50 71 C52.5 74 56.5 73.6 58 71", 1.9);
-  if (mood === "sad") return [ink("M50 67 L50 70.5 M44 74.5 Q50 69.5 56 74.5", 1.9)];
-  if (mood === "alert") return [ink("M50 67 L50 70", 1.9), { d: ellipse(50, 73.2, 2.6, 2.4), fill: INK }];
-  if (mood === "sleep" || mood === "work") return [smile];
-  return [{ d: "M46.6 72 C46.6 78.5 53.4 78.5 53.4 72 Z", fill: PINK }, smile];
+  const w = ink("M50 60.5 C50 63.6 46.4 64.6 44.8 62.4 M50 60.5 C50 63.6 53.6 64.6 55.2 62.4", 2);
+  if (mood === "sad") return [ink("M45 65.5 Q50 61.5 55 65.5", 2)];
+  if (mood === "alert") return [{ d: ellipse(50, 64, 2.6, 2.4), fill: INK }];
+  if (mood === "sleep" || mood === "work") return [w];
+  return [{ d: "M47.6 63.2 C47.6 68 52.4 68 52.4 63.2 Z", fill: PINK }, w];
 }
-
-function head(mood: Mood): Group {
-  return {
-    parts: [],
-    children: [
-      ...ears(mood),
-      {
-        parts: [
-          { d: HEAD, fill: FUR },
-          { d: BLAZE, fill: WHITE },
-          ...brows(mood),
-          ...eyes(mood),
-          ...mouth(mood),
-          { d: NOSE, fill: INK },
-          { d: ellipse(47.8, 60.6, 1.9, 1.05), fill: "#4A4D57" },
-        ],
-      },
-    ],
-  };
-}
-
-// ---- the body, sitting, facing you -------------------------------------------------------------
-const TAIL = "M62 88 C73 88 81 82 84 72 C85.5 67.5 90 68.5 89.4 72.6 C87.4 85 77 93.5 63 93.5 Z";
-const BODY = "M50 44 C65 44 73 62 73 79 C73 92 65 97 50 97 C35 97 27 92 27 79 C27 62 35 44 50 44 Z";
-const CHEST = "M50 48 C58.5 48 63 59 63 71 C63 83 57 91 50 91 C43 91 37 83 37 71 C37 59 41.5 48 50 48 Z";
-const LEG = "M39.6 70 C39.6 67.4 47 67.4 47 70 L47 93.5 L39.6 93.5 Z";
-const PAW = ellipse(43.3, 94, 5.2, 2.8);
-const PAW_R = ellipse(56.7, 94, 5.2, 2.8);
 
 /** The dog in a mood. `phase` (radians, advancing over time) wags its tail and bobs a raised paw. */
 export function shepherd(mood: Mood, phase = 0): Group[] {
-  const wag = mood === "work" || mood === "happy" ? Math.sin(phase) * 14 : 0;
-  const tailDown = mood === "sad" ? 26 : mood === "sleep" ? 8 : 0;
-  // Alert: its left front paw (on your left) up, bobbing a little.
+  const wag = mood === "work" || mood === "happy" ? Math.sin(phase) * 16 : 0;
+  const tailDown = mood === "sad" ? 30 : mood === "sleep" ? 14 : 0;
+  // Ears: lower when sad or asleep, lifted when it needs you or is pleased.
+  const droop = mood === "sad" ? 16 : mood === "sleep" ? 8 : 0;
+  const lift = mood === "alert" ? 14 : mood === "happy" ? 6 : 0;
+  const tilt = mood === "work" ? 6 : mood === "alert" ? -4 : 0;
   const pawUp = mood === "alert";
-  const bob = pawUp ? Math.sin(phase) * 6 : 0;
-  const headTilt = mood === "work" ? 7 : mood === "alert" ? -5 : 0;
-  const headDrop = mood === "sleep" ? 4 : mood === "sad" ? 2 : 0;
+  const bob = pawUp ? Math.sin(phase) * 2.5 : 0;
   const groups: Group[] = [
-    { parts: [{ d: TAIL, fill: FUR }, { d: circle(87.6, 71, 2.7), fill: WHITE }], rotate: wag + tailDown, ox: 64, oy: 91 },
+    { parts: [{ d: TAIL, fill: FUR }], rotate: wag + tailDown, ox: 78, oy: 80 },
     {
-      parts: [
-        { d: BODY, fill: FUR },
-        { d: CHEST, fill: WHITE },
-        { d: mirror(LEG), fill: WHITE },
-        { d: mirror(LEG), stroke: SHADE, width: 0.9 },
-        { d: PAW_R, fill: WHITE },
-        { d: PAW_R, stroke: SHADE, width: 0.9 },
-        ...(pawUp
-          ? []
-          : [
-              { d: LEG, fill: WHITE },
-              { d: LEG, stroke: SHADE, width: 0.9 },
-              { d: PAW, fill: WHITE },
-              { d: PAW, stroke: SHADE, width: 0.9 },
-            ]),
+      parts: [],
+      rotate: tilt,
+      ox: 50,
+      oy: 92,
+      children: [
+        {
+          parts: [
+            { d: BODY, fill: FUR },
+            { d: FRONT, fill: WHITE },
+            ...brows(mood),
+            ...eyes(mood),
+            { d: ellipse(30, 59, 5, 3), fill: BLUSH },
+            { d: ellipse(70, 59, 5, 3), fill: BLUSH },
+            ...mouth(mood),
+            { d: ellipse(50, 57.6, 3.6, 2.6), fill: INK },
+            // The scarf, and its knot's end.
+            { d: "M21 71 C36 77.5 64 77.5 79 71 L80.5 77.5 C64 84 36 84 19.5 77.5 Z", fill: BANDANA },
+            { d: "M64 79 L73 90 L63.5 88 Z", fill: BANDANA },
+          ],
+        },
+        { parts: [{ d: EAR_L, fill: EARS }], rotate: droop - lift, ox: 28, oy: 22 },
+        { parts: [{ d: EAR_R, fill: EARS }], rotate: lift - droop, ox: 72, oy: 22 },
       ],
     },
-    ...(pawUp
-      ? [{ parts: [{ d: LEG, fill: WHITE }, { d: LEG, stroke: SHADE, width: 0.9 }, { d: PAW, fill: WHITE }, { d: PAW, stroke: SHADE, width: 0.9 }], rotate: 138 + bob, ox: 43.3, oy: 70 }]
-      : []),
-    { parts: [{ d: "M33 44.5 C42 50.5 58 50.5 67 44.5 L50 61 Z", fill: BANDANA }] },
-    { ...head(mood), x: 19, y: -3 + headDrop, scale: 0.62, rotate: headTilt, ox: 50, oy: 85 },
+    { parts: [{ d: ellipse(62, 94, 8, 4.6), fill: WHITE }, { d: ellipse(62, 94, 8, 4.6), stroke: "#E2E2E8", width: 1 }] },
+    pawUp
+      ? { parts: [{ d: ellipse(17, 58, 6, 7.5), fill: WHITE }, { d: ellipse(17, 58, 6, 7.5), stroke: "#E2E2E8", width: 1 }], y: bob }
+      : { parts: [{ d: ellipse(38, 94, 8, 4.6), fill: WHITE }, { d: ellipse(38, 94, 8, 4.6), stroke: "#E2E2E8", width: 1 }] },
   ];
   if (mood === "sleep")
-    groups.push({ parts: [{ d: "M74 15 L81 15 L74 22 L81 22", stroke: ZZZ, width: 1.8 }, { d: "M84 6 L88.5 6 L84 10.5 L88.5 10.5", stroke: ZZZ, width: 1.5 }] });
+    groups.push({ parts: [{ d: "M76 14 L83 14 L76 21 L83 21", stroke: ZZZ, width: 2 }, { d: "M85.5 6 L90 6 L85.5 10.5 L90 10.5", stroke: ZZZ, width: 1.6 }] });
   return groups;
 }
 

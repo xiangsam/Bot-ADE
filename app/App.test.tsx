@@ -648,7 +648,7 @@ test("Shepherd acts out the bot's state", async () => {
   expect(moodOf({ state: "done", unread: true })).toBe("happy");
   expect(moodOf({ state: "idle" })).toBe("sit");
   // A paw goes up only when it needs you; the tail wags (moves with the phase) only working or happy.
-  const raised = (m: any) => shepherd(m).some((g) => g.rotate && g.ox === 43.3);
+  const raised = (m: any) => shepherd(m).some((g) => "y" in g);
   expect(raised("alert")).toBe(true);
   expect(raised("sit")).toBe(false);
   const tail = (m: any, p: number) => shepherd(m, p)[0]!.rotate ?? 0;

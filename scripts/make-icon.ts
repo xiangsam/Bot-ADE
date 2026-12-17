@@ -1,5 +1,5 @@
 // Writes app/icon.svg, Shepherd's app icon: the sitting dog from app/src/ui/shepherd.ts on a macOS icon
-// tile (an 824-point rounded square inside 1024, with a soft shadow), a sky over a meadow.
+// tile (an 824-point rounded square inside 1024, with a soft shadow), a warm yellow behind it.
 //   node scripts/make-icon.ts
 import { writeFileSync } from "node:fs";
 import { shepherdSvg } from "../app/src/ui/shepherd.ts";
@@ -7,8 +7,8 @@ import { shepherdSvg } from "../app/src/ui/shepherd.ts";
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
 <defs>
   <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="#D8ECFF"/>
-    <stop offset="1" stop-color="#A9D1FF"/>
+    <stop offset="0" stop-color="#FFF4D6"/>
+    <stop offset="1" stop-color="#FFD98A"/>
   </linearGradient>
   <linearGradient id="meadow" x1="0" y1="0" x2="0" y2="1">
     <stop offset="0" stop-color="#8FD07F"/>
@@ -23,8 +23,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" wid
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sky)"/>
 </g>
 <g clip-path="url(#tile)">
-  <path d="M60 760 C260 650 480 690 620 720 C760 750 880 700 980 660 L980 980 L60 980 Z" fill="url(#meadow)"/>
-  <g transform="translate(172 178) scale(6.8)">
+  <g transform="translate(167 200) scale(6.9)">
 ${shepherdSvg("sit")}
   </g>
 </g>
