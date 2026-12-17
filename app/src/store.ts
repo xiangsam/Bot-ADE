@@ -203,75 +203,70 @@ export async function refreshProjects() {
   } catch {}
 }
 
-// ---- the sidebar's grouping: by what agents need (status), or by repo and worktree ----
-export type Grouping = "status" | "projects";
-const grouping = signal<Grouping>("status");
-export const sidebarGrouping = () => grouping();
-export function setGrouping(g: Grouping) {
-  grouping.set(g);
-  core.call("prefs.set", { sidebarGrouping: g }).catch(() => {});
+// ---- the sidebar: workspaces (repos) to narrow it to, and sections by time -------------
+/** The repo an agent belongs to: its worktree's repo, else its folder. */
+export const repoKey = (a: Agent) => a.worktree?.repo ?? a.cwd;
+const workspaceSel = signal<string | null>(null);
+export const selectedWorkspace = () => workspaceSel();
+export function setWorkspace(key: string | null) {
+  workspaceSel.set(key);
+  core.call("prefs.set", { workspace: key }).catch(() => {});
 }
-/** Repos folded closed in the projects grouping. */
-const folded = signal<Record<string, boolean>>({});
-export const isFolded = (key: string) => !!folded()[key];
-export const toggleFolded = (key: string) => folded.update((f) => ({ ...f, [key]: !f[key] }));
-
-export interface ProjectGroup {
-  key: string;
-  name: string;
-  path: string;
-  /** Agents in the folder itself, not in a worktree. */
-  local: Agent[];
-  worktrees: { tree: Worktree; agents: Agent[] }[];
-  activityMs: number;
-}
-
-/** Agents by repo, then by worktree; worktrees without agents are listed too, to be removed or used. */
-export const projectGroups = computed((): ProjectGroup[] => {
-  const q = filter().trim().toLowerCase();
-  const groups = new Map<string, ProjectGroup>();
-  const group = (path: string, name: string) => {
-    let g = groups.get(path);
-    if (!g) groups.set(path, (g = { key: path, name, path, local: [], worktrees: [], activityMs: 0 }));
-    return g;
-  };
-  const trees = worktreeList();
-  for (const t of trees) if (!q || `${t.branch} ${t.repoName}`.toLowerCase().includes(q)) group(t.repo, t.repoName).worktrees.push({ tree: t, agents: [] });
+/** The repos agents work in, most recent first, for the workspace chips. */
+export const workspaces = computed(() => {
+  const m = new Map<string, { key: string; name: string; activityMs: number; attention: number }>();
   for (const a of agents()) {
-    if (!matches(a, q)) continue;
-    const repo = a.worktree?.repo ?? a.cwd;
-    const g = group(repo, a.worktree?.repoName ?? a.project);
-    g.activityMs = Math.max(g.activityMs, a.activityMs);
-    if (!a.worktree) {
-      g.local.push(a);
-      continue;
-    }
-    let w = g.worktrees.find((x) => x.tree.id === a.worktree!.id);
-    if (!w) {
-      const tree = trees.find((t) => t.id === a.worktree!.id);
-      if (!tree) {
-        g.local.push(a);
-        continue;
-      }
-      g.worktrees.push((w = { tree, agents: [] }));
-    }
-    w.agents.push(a);
+    const key = repoKey(a);
+    const w = m.get(key) ?? { key, name: a.worktree?.repoName ?? a.project, activityMs: 0, attention: 0 };
+    w.activityMs = Math.max(w.activityMs, a.activityMs);
+    if (sectionOf(a) === "needs") w.attention++;
+    m.set(key, w);
   }
-  for (const g of groups.values()) {
-    g.activityMs = Math.max(g.activityMs, ...g.worktrees.map((w) => w.tree.createdMs));
-    g.worktrees.sort((a, b) => b.tree.createdMs - a.tree.createdMs);
-    // In a worktree, its agents come first, then the terminals ADE runs for it (setup, servers).
-    for (const w of g.worktrees) w.agents.sort((a, b) => Number(!!a.role) - Number(!!b.role));
+  return [...m.values()].sort((a, b) => b.activityMs - a.activityMs);
+});
+
+export type TimeKey = "needs" | "working" | "today" | "yesterday" | "week" | "older";
+export const TIME_TITLES: Record<TimeKey, string> = {
+  needs: "Needs You",
+  working: "Working",
+  today: "Today",
+  yesterday: "Yesterday",
+  week: "Previous 7 Days",
+  older: "Older",
+};
+export const TIME_ORDER: TimeKey[] = ["needs", "working", "today", "yesterday", "week", "older"];
+
+/** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
+export const timeSections = computed(() => {
+  const q = filter().trim().toLowerCase();
+  const ws = workspaceSel();
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const today = start.getTime();
+  const day = 86_400_000;
+  const out: Record<TimeKey, Agent[]> = { needs: [], working: [], today: [], yesterday: [], week: [], older: [] };
+  for (const a of agents()) {
+    if (!matches(a, q) || (ws && repoKey(a) !== ws)) continue;
+    const s = sectionOf(a);
+    if (s === "needs" || s === "working") out[s].push(a);
+    else if (a.activityMs >= today) out.today.push(a);
+    else if (a.activityMs >= today - day) out.yesterday.push(a);
+    else if (a.activityMs >= today - 7 * day) out.week.push(a);
+    else out.older.push(a);
   }
-  return [...groups.values()].sort((a, b) => b.activityMs - a.activityMs);
+  return out;
+});
+
+/** The worktrees of the chosen workspace (all of them under All), to see and tidy those no agent uses. */
+export const workspaceWorktrees = computed(() => {
+  const ws = workspaceSel();
+  return worktreeList().filter((w) => !ws || w.repo === ws);
 });
 
 /** The agents in the order the sidebar shows them. */
 export function sidebarOrder(): Agent[] {
-  if (grouping() === "projects")
-    return projectGroups().flatMap((g) => (isFolded(g.key) ? [] : [...g.local, ...g.worktrees.flatMap((w) => w.agents)]));
-  const s = sections();
-  return [...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended];
+  const s = timeSections();
+  return TIME_ORDER.flatMap((k) => s[k]);
 }
 
 /** Moves the selection to the next or previous agent in sidebar order. */
@@ -490,7 +485,7 @@ async function refreshAll() {
     core.call("providers.modes").then((m) => providerModes.set(m), () => {});
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
-      if (p?.sidebarGrouping === "projects" || p?.sidebarGrouping === "status") grouping.set(p.sidebarGrouping);
+      if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
     }, () => {});
     refreshWorktrees();
     const sel = selectedId();

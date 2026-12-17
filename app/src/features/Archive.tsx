@@ -5,7 +5,7 @@ import { PROVIDER_LABEL } from "../lib/core";
 import { relativeTime, shortPath } from "../lib/format";
 import { archived, isArchiveOpen, restoreArchived, setArchiveOpen, type ArchivedAgent } from "../store";
 import { Button } from "../ui/Button";
-import { Icon, ProviderMark } from "../ui/Icon";
+import { Icon, ProviderGlyph } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
 const label = (a: ArchivedAgent) => PROVIDER_LABEL[a.provider] ?? "Agent";
@@ -20,7 +20,7 @@ function ArchivedRow(props: { item: () => ArchivedAgent }) {
   };
   return (
     <View class="flex-row items-center gap-3 rounded-[8px] px-2.5 py-2">
-      <ProviderMark provider={props.item().provider} size={22} />
+      <ProviderGlyph provider={props.item().provider} size={16} active />
       <View class="min-w-0 flex-1">
         <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
           {titleOf(props.item())}

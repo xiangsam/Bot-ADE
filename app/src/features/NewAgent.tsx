@@ -7,7 +7,7 @@ import { shortPath } from "../lib/format";
 import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setNewAgentOpen, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
-import { Icon, ProviderMark } from "../ui/Icon";
+import { Icon, ProviderGlyph } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
 const PROVIDERS: { id: ProviderId; label: string; note: string }[] = [
@@ -165,7 +165,7 @@ export function NewAgentDialog() {
                 accessibilityState={{ checked: provider() === p().id }}
                 class={`flex-1 items-center gap-1.5 rounded-[8px] border px-2 py-3 transition-colors duration-150 active:scale-[0.97] motion-reduce:active:scale-100 ${provider() === p().id ? "border-primary bg-info-tint" : "border-border bg-card hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
               >
-                <ProviderMark provider={p().id} size={26} />
+                <ProviderGlyph provider={p().id} size={22} active={provider() === p().id} />
                 <Text class="text-[12px] font-medium text-foreground">{p().label}</Text>
                 <Text class="text-[11px] text-muted-foreground">{p().note}</Text>
               </BaseButton>

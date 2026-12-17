@@ -17,7 +17,7 @@ import {
   viewModeOf,
 } from "../store";
 import { Button, Kbd } from "../ui/Button";
-import { Icon, ProviderMark, type IconName } from "../ui/Icon";
+import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { confirmArchive } from "./actions";
@@ -30,9 +30,9 @@ export function EmptyState() {
       <View class="h-[52px]" desktop={{ windowDrag: true }} />
       <View class="flex-1 items-center justify-center gap-5 pb-16" style={m.style}>
         <View class="flex-row gap-2">
-          <ProviderMark provider="claude" size={34} />
-          <ProviderMark provider="codex" size={34} />
-          <ProviderMark provider="pi" size={34} />
+          <ProviderGlyph provider="claude" size={26} active />
+          <ProviderGlyph provider="codex" size={26} active />
+          <ProviderGlyph provider="pi" size={26} active />
         </View>
         <View class="items-center gap-1.5">
           <Text class="text-[20px] font-semibold text-foreground">Your agents, one window</Text>
@@ -123,7 +123,7 @@ function PaletteRow(props: { entry: CommandEntry }) {
   return (
     <View class="flex-1 flex-row items-center gap-2.5">
       {agentId ? (
-        <ProviderMark provider={a()?.provider ?? "shell"} size={16} />
+        <ProviderGlyph provider={a()?.provider ?? "shell"} size={14} active />
       ) : (
         <View class="h-[16px] w-[16px] items-center justify-center">
           {/* Canvas icons take one tint: a white copy shows on the highlighted row. */}

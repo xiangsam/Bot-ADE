@@ -17,10 +17,22 @@ Colours come only from tokens, never from literal hex in components. Icons are c
 ## Layout
 
 - The window is 1280×820 by default with a hidden title bar 52 pt tall. The traffic lights sit over the sidebar.
-- **Sidebar (260 pt):** the vibrant `sidebar` material (window backdrop `sidebar`, token nearly clear). It holds the compose button, search, then sections in this order: Needs You → Working → Review → Recent → Ended. A connection footer sits at the bottom. Idle sessions show no dot. ⌃⌘S hides the sidebar.
-- **Agent view:** a 52 pt toolbar that drags the window. It holds the sidebar toggle, mark, title, provider · path, a state pill (hidden while idle), a 24 pt Chat/Terminal segmented control and ⋯ (a native menu). The toolbar has no fill; its hairline appears only once the chat scrolls under it, and always shows over the terminal.
-- **Chat column:** max 780 pt with 28 pt padding, centred and shared by the composer, prompt card and ended bar so their edges line up. User messages are right-aligned blue bubbles. Assistant messages are left-aligned markdown with the provider mark. Tools, thinking, commands and system notes are compact rows that expand.
-- **Composer:** a 20 pt-radius field with no focus ring, pinned to the bottom, with a single send/stop control. When the CLI is blocked, the prompt card shows above it and the composer dims to 60 %.
+- **Look (v0.11.1):** Alma's, not Material. A quiet light-grey sidebar (`sidebar` ≈ #f3f3f4, nearly opaque) beside a white content area, hairlines instead of fills, and line glyphs instead of tiles. A harness is a small monochrome `ProviderGlyph` (Claude's asterisk, Codex's hexagon, π, `>_`). It takes the harness's colour only when the row is selected, unread, working or waiting, and is faint grey otherwise. `ProviderMark` tiles are no longer used in the UI.
+- **Sidebar (260 pt):**
+  - **Title row:** after the traffic lights, Hide Sidebar and Search (⌘K), with New Agent (⌘N) at the right.
+  - **Workspaces:** the repos agents work in, shown as text chips ("All", then each repo, most recent first). The chosen one sits on a white pill with a soft shadow, and a repo with an agent that needs you carries an orange dot. A workspace's worktrees list under "Worktrees" at the bottom, as branch rows with their status and actions.
+  - **Sections:** Needs You (with a count) and Working, then Today, Yesterday, Previous 7 Days and Older by last activity.
+  - **Rows:** one line, 30 pt: glyph, then the title (semibold when unread, muted when ended).
+    - The right end shows a faint branch glyph for a worktree agent, then exactly one of: a faint spinning ring while it works, an orange dot when it needs you, a red dot when it failed, a green dot when unread, or else the time as Mail lists it (8:28 PM, Yesterday, Wed, 12/3).
+    - The tooltip and VoiceOver carry the rest: project or branch, status, waiting question.
+  - **Footer:** a 6 pt connection dot, "herdr-core 0.1.23" in faint 11 pt, and Archived Sessions.
+- **Agent header (52 pt, drags the window):**
+  - A breadcrumb: the project in muted 13 pt, a faint "/", then the title in medium 13 pt with a ⌄. The title is a pull-down with the agent's actions, and its tooltip gives harness · model · mode · path.
+  - A worktree agent's branch follows (glyph and name), as a pull-down with the worktree's actions. "Needs you" or "Failed" appears as plain coloured text.
+  - At the right: Interrupt while working, then Chat and Terminal as two line icons (the current one sits on a soft square), then Changes (±).
+  - The hairline under it appears once the chat scrolls.
+- **Chat column:** max 780 pt with 28 pt padding, centred and shared by the composer, prompt card and ended bar so their edges line up. User messages are right-aligned light-grey bubbles (`bubble` #f0f0f2) with dark text. Assistant messages are plain left-aligned markdown with no mark, as in Alma. Tool and thinking rows are plain muted 13 pt lines (faint glyph, text, chevron) with no frame, aligned with the text, and open in place. Tools, thinking, commands and system notes are compact rows that expand.
+- **Composer:** Alma's plain box: a 12 pt-radius rectangle with a 1 px `input` border on white, and a two-line 14 pt field ("Message Claude Code"). Its 36 pt footer shows the model and mode in muted 12 pt at the left (the harness name when no model was chosen), then the context meter, then a 26 pt round send button: dark when there is something to send or something to stop, otherwise a soft grey disc with a faint arrow. When the CLI is blocked, the prompt card shows above it and the composer dims to 60 %.
 - **Prompt card:** the question's first line is the semibold title. Its context lines (environment, reason) sit 4 pt below it as muted 12/16 pt text, clamped at 4 lines. A `$ command` gets its own monospaced block tinted 5 % foreground (visible on the card in both schemes). The block is never clamped. Past 124 pt it scrolls, with the last visible line cut through so it reads as partial, and a muted "N lines · scroll to see all" caption shows until it has been scrolled to the end, so an approval never looks shorter than what will run. Backtick-quoted parts of option labels render monospaced.
 
 ## Motion inventory

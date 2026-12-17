@@ -1,133 +1,145 @@
-// The inbox: every agent grouped by what it needs from you.
+// The sidebar, in the manner of Alma and Mail: a quiet grey column of one-line rows. Workspace
+// chips narrow it to one repo; sections say what needs you, what works, then when the rest last moved.
 import { createMotion, effect, keymap, Scroll, Text, View, type ViewRef } from "nsh";
-import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
-import { relativeTime, shortPath } from "../lib/format";
+import { listTime, shortPath } from "../lib/format";
 import { agentMenu, worktreeMenu } from "./actions";
 import {
   coreStatus,
-  isFolded,
-  projectGroups,
-  setGrouping,
-  sidebarGrouping,
-  toggleFolded,
-  type ProjectGroup,
   focusComposer,
   isListActive,
   select,
   selectAdjacent,
-  setListActive,
   selectedAgentId,
-  sections,
-  setFilter,
+  selectedWorkspace,
   setArchiveOpen,
+  setListActive,
   setNewAgentOpen,
-  sidebarFilter,
-  type SectionKey,
+  setPaletteOpen,
+  setWorkspace,
   sidebarWidth,
+  TIME_ORDER,
+  TIME_TITLES,
+  timeSections,
+  toggleSidebar,
+  workspaces,
+  workspaceWorktrees,
+  type TimeKey,
 } from "../store";
 import { IconButton } from "../ui/Button";
-import { Icon, ProviderMark } from "../ui/Icon";
+import { Icon, ProviderGlyph } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
-import { isQuiet, stateLabel, StatusDot } from "../ui/Status";
+import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
 
-
-const TITLES: Record<SectionKey, string> = {
-  needs: "Needs You",
-  working: "Working",
-  review: "Review",
-  recent: "Recent",
-  ended: "Ended",
-};
-
-/** Where it works: the project, or in a worktree its branch (in the projects grouping the
- * headers already say so, and the row says what it is doing). */
-function subtitle(a: Agent, grouped = false): string {
-  const where = grouped ? "" : a.worktree ? a.worktree.branch : a.project;
-  const ended = a.role === "setup" ? (a.exitCode ? `failed (exit ${a.exitCode})` : "done") : "ended";
-  if (a.role === "setup" && a.state !== "ended") return [where, "Running setup…"].filter(Boolean).join(" · ");
-  if (a.state === "blocked") return a.statusMsg ? `Waiting · ${a.statusMsg}` : "Waiting for you";
-  if (a.state === "working") return a.statusMsg || [where, "working"].filter(Boolean).join(" · ");
-  if (a.state === "ended") return [where, ended].filter(Boolean).join(" · ");
-  if (a.role === "service") return [where, "server"].filter(Boolean).join(" · ");
-  return where || a.providerLabel;
+/** What the row's tooltip and VoiceOver say besides its title. */
+function detail(a: Agent): string {
+  const where = a.worktree ? `${a.worktree.repoName} · ${a.worktree.branch}` : a.project;
+  if (a.role === "setup") return `${where} · ${a.state === "ended" ? (a.exitCode ? `setup failed (exit ${a.exitCode})` : "setup done") : "running setup"}`;
+  if (a.role === "service") return `${where} · server`;
+  if (a.state === "blocked") return `${where} · ${a.statusMsg ? `waiting: ${a.statusMsg}` : "waiting for you"}`;
+  if (a.state === "working" && a.statusMsg) return `${where} · ${a.statusMsg}`;
+  return `${a.providerLabel} · ${where}`;
 }
 
-// Rows that already played their entrance. Launch and search filtering never animate;
-// only an agent that is new to the sidebar rises in.
+// Rows that already played their entrance: only an agent new to the sidebar rises in.
 const seen = new Set<string>();
 let primed = false;
-// The sidebar is the active list (a row was clicked, or keyboard focus is in it): ↑/↓ move the
-// selection, as in Mail's list, and Return or Tab goes to the composer. Focus moving into the main
-// area (composer, terminal) ends it.
 const sidebarFocused = isListActive;
 export const deactivateSidebar = () => setListActive(false);
 
-function AgentRow(props: { agent: () => Agent; indent?: boolean; grouped?: boolean }) {
+/** The right end of a row: what it needs (a dot), that it works (a ring), else when it last moved. */
+function Trailing(props: { agent: Agent }) {
+  const a = () => props.agent;
+  const quiet = () => !a().unread && (a().state === "idle" || a().state === "done" || a().state === "ended");
+  return (
+    <View class="flex-row items-center gap-1.5">
+      <If when={a().worktree && !a().role}>
+        <Icon name="branch" size={11} tint={tint("faint")} />
+      </If>
+      <If when={a().state === "working" || a().state === "starting"}>
+        <Spinner size={11} role="faint" />
+      </If>
+      <If when={a().state === "blocked"}>
+        <View class="h-[7px] w-[7px] rounded-full bg-warning" />
+      </If>
+      <If when={a().state === "error"}>
+        <View class="h-[7px] w-[7px] rounded-full bg-destructive" />
+      </If>
+      <If when={a().unread && a().state !== "working" && a().state !== "blocked" && a().state !== "error"}>
+        <View class="h-[7px] w-[7px] rounded-full bg-success" />
+      </If>
+      <If when={quiet()}>
+        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+          {listTime(a().activityMs)}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+function AgentRow(props: { agent: () => Agent }) {
   const selected = () => selectedAgentId() === props.agent().id;
   const fresh = primed && !seen.has(props.agent().id);
   seen.add(props.agent().id);
-  const m = createMotion(fresh && !reduced() ? { initial: { opacity: 0, translateY: 6 } } : undefined);
-  if (fresh && !reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [6, 0] }, duration: dur.base, easing: settle });
+  const m = createMotion(fresh && !reduced() ? { initial: { opacity: 0, translateY: 4 } } : undefined);
+  if (fresh && !reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [4, 0] }, duration: dur.base, easing: settle });
   let ref: ViewRef | undefined;
   effect(() => {
     if (selected() && sidebarFocused()) ref?.focus();
   });
+  const a = () => props.agent();
+  const active = () => selected() || a().unread || a().state === "working" || a().state === "blocked";
   return (
     <View
       ref={(r: ViewRef) => (ref = r)}
       role="option"
-      accessibilityLabel={`${props.agent().title}, ${props.agent().providerLabel}, ${props.agent().project}, ${stateLabel(props.agent().state, props.agent().unread)}`}
+      accessibilityLabel={`${a().title}, ${detail(a())}, ${stateLabel(a().state, a().unread)}`}
       accessibilityState={{ selected: selected() }}
+      tooltip={detail(a())}
       focusable
       onPress={() => {
         // The selected row pressed again (Return on it, or a second click) goes on to the composer.
         if (selected() && isListActive()) return focusComposer();
         setListActive(true);
-        select(props.agent().id);
+        select(a().id);
       }}
-      onContextMenu={(e) => {
-        Menu.popup(agentMenu(props.agent()), e.pagePosition);
-      }}
+      onContextMenu={(e) => Menu.popup(agentMenu(a()), e.pagePosition)}
       style={m.style}
-      class={`mx-2 flex-row items-center gap-2.5 rounded-[6px] ${props.indent ? "pl-[22px]" : "pl-2"} pr-2 py-[6px] transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
     >
-      <ProviderMark provider={props.agent().provider} size={20} />
-      <View class="min-w-0 flex-1">
-        <Text class={`text-[13px] ${props.agent().unread ? "font-semibold" : "font-normal"} text-foreground`} style={{ numberOfLines: 1 }}>
-          {props.agent().title}
-        </Text>
-        <Text class={`text-[11px] ${props.agent().state === "blocked" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
-          {subtitle(props.agent(), props.grouped)}
-        </Text>
-      </View>
-      <View class="items-end gap-1">
-        <Text class="text-[11px] text-muted-foreground">{relativeTime(props.agent().activityMs)}</Text>
-        <View class="h-[7px] w-[7px] items-center justify-center">
-          <If when={!isQuiet(props.agent().state, props.agent().unread) && props.agent().state !== "ended"}>
-            <StatusDot state={props.agent().state} unread={props.agent().unread} size={7} />
-          </If>
-        </View>
-      </View>
+      <ProviderGlyph provider={a().provider} size={13} active={active()} />
+      <Text
+        class={`min-w-0 flex-1 text-[13px] ${a().unread ? "font-semibold text-foreground" : a().state === "ended" ? "text-muted-foreground" : "text-foreground"}`}
+        style={{ numberOfLines: 1 }}
+      >
+        {a().title}
+      </Text>
+      <Trailing agent={a()} />
     </View>
   );
 }
 
-function Section(props: { k: SectionKey }) {
-  const list = () => sections()[props.k];
+function SectionTitle(props: { title: string; count?: number }) {
+  return (
+    <View class="flex-row items-center px-4 pb-1 pt-3" role="header">
+      <Text class="flex-1 text-[11px] font-medium text-faint">{props.title}</Text>
+      <If when={props.count}>
+        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+          {String(props.count)}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+function Section(props: { k: TimeKey }) {
+  const list = () => timeSections()[props.k];
   return (
     <If when={list().length > 0}>
-      <View class="gap-[1px] pb-2">
-        <View class="flex-row items-center gap-1.5 px-4 pb-1 pt-2" role="header">
-          <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">{TITLES[props.k]}</Text>
-          <If when={props.k === "needs"}>
-            <View class="h-[16px] min-w-[18px] items-center justify-center rounded-full bg-selection px-1.5">
-              <Text class="text-[11px] font-semibold text-muted-foreground">{String(list().length)}</Text>
-            </View>
-          </If>
-        </View>
+      <View class="gap-[1px]">
+        <SectionTitle title={TIME_TITLES[props.k]} count={props.k === "needs" ? list().length : undefined} />
         <Each of={list()} key={(a) => a.id}>
           {(a) => <AgentRow agent={a} />}
         </Each>
@@ -148,187 +160,135 @@ export function worktreeSummary(w: Worktree): string {
   return parts.join(" · ");
 }
 
-function WorktreeRow(props: { tree: () => Worktree; count: number }) {
+function WorktreeRow(props: { tree: () => Worktree }) {
+  const w = () => props.tree();
   return (
     <View
-      role="group"
-      accessible
-      accessibilityLabel={`Worktree ${props.tree().branch}${worktreeSummary(props.tree()) ? `, ${worktreeSummary(props.tree())}` : ""}`}
-      accessibilityActions={[{ name: "menu", label: "Show worktree actions" }]}
-      onAccessibilityAction={() => Menu.popup(worktreeMenu(props.tree()))}
-      onContextMenu={(e) => Menu.popup(worktreeMenu(props.tree()), e.pagePosition)}
-      tooltip={shortPath(props.tree().path)}
-      class="group mx-2 h-[24px] flex-row items-center gap-1.5 rounded-[6px] pl-[22px] pr-1 hover:bg-hover"
+      role="button"
+      focusable
+      accessibilityLabel={`Worktree ${w().branch}${worktreeSummary(w()) ? `, ${worktreeSummary(w())}` : ""}. Actions`}
+      onPress={(e) => Menu.popup(worktreeMenu(w()), e?.pagePosition)}
+      onContextMenu={(e) => Menu.popup(worktreeMenu(w()), e.pagePosition)}
+      tooltip={shortPath(w().path)}
+      class="mx-2 h-[28px] flex-row items-center gap-2 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <Icon name="branch" size={12} tint={tint("muted-foreground")} />
-      <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-        {props.tree().branch}
+      <Icon name="branch" size={13} tint={tint("faint")} />
+      <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+        {w().branch}
       </Text>
-      <Text class={`text-[11px] ${props.tree().status?.merged ? "text-success" : "text-faint"}`} style={{ fontVariant: ["tabular-nums"] }}>
-        {worktreeSummary(props.tree())}
+      <Text class={`text-[11px] ${w().status?.merged ? "text-success" : "text-faint"}`} style={{ fontVariant: ["tabular-nums"] }}>
+        {worktreeSummary(w())}
       </Text>
-      <View class="opacity-0 group-hover:opacity-100">
-        <IconButton icon="more" label={`Actions for ${props.tree().branch}`} size="small" tone="muted" onPress={() => Menu.popup(worktreeMenu(props.tree()))} />
-      </View>
     </View>
   );
 }
 
-/** One repo: a disclosure header, its own agents, then each worktree's branch and agents. */
-function ProjectSection(props: { group: () => ProjectGroup }) {
-  const open = () => !isFolded(props.group().key);
+function Chip(props: { k: string | null; name: string; attention?: number }) {
+  const on = () => selectedWorkspace() === props.k;
   return (
-    <View class="gap-[1px] pb-1.5">
-      <View
-        role="button"
-        focusable
-        accessibilityLabel={`${props.group().name}, ${open() ? "expanded" : "collapsed"}`}
-        accessibilityState={{ expanded: open() }}
-        onPress={() => toggleFolded(props.group().key)}
-        tooltip={shortPath(props.group().path)}
-        class="mx-2 h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <View class={`transition-transform duration-150 motion-reduce:transition-none ${open() ? "rotate-90" : "rotate-0"}`}>
-          <Icon name="chevron-right" size={10} weight={2} tint={tint("muted-foreground")} />
-        </View>
-        <Icon name="folder" size={13} tint={tint("muted-foreground")} />
-        <Text class="flex-1 text-[11px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {props.group().name}
-        </Text>
-      </View>
-      <If when={open()}>
-        <Each of={props.group().local} key={(a) => a.id}>
-          {(a) => <AgentRow agent={a} grouped />}
-        </Each>
-        <Each of={props.group().worktrees} key={(w) => w.tree.id}>
-          {(w) => (
-            <View class="gap-[1px]">
-              <WorktreeRow tree={() => w().tree} count={w().agents.length} />
-              <Each of={w().agents} key={(a) => a.id}>
-                {(a) => <AgentRow agent={a} indent grouped />}
-              </Each>
-            </View>
-          )}
-        </Each>
+    <View
+      role="radio"
+      focusable
+      accessibilityLabel={props.k ? `Workspace ${props.name}${props.attention ? `, ${props.attention} need you` : ""}` : "All workspaces"}
+      accessibilityState={{ checked: on() }}
+      tooltip={props.k ? shortPath(props.k) : undefined}
+      onPress={() => setWorkspace(on() && props.k ? null : props.k)}
+      class={`h-[26px] flex-row items-center gap-1 rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <Text class={`text-[13px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+        {props.name}
+      </Text>
+      <If when={(props.attention ?? 0) > 0}>
+        <View class="h-[6px] w-[6px] rounded-full bg-warning" />
       </If>
     </View>
   );
 }
 
-function groupingMenu() {
-  return [
-    { label: "Group by Status", checked: sidebarGrouping() === "status", onSelect: () => setGrouping("status") },
-    { label: "Group by Project", checked: sidebarGrouping() === "projects", onSelect: () => setGrouping("projects") },
-  ];
+/** Workspace chips: All, then each repo, as text that sits on a white pill when chosen. */
+function Workspaces() {
+  return (
+    <If when={workspaces().length > 1}>
+      <View class="pb-1">
+        <SectionTitle title="Workspaces" />
+        <View class="flex-row flex-wrap gap-0.5 px-2" role="radiogroup" accessibilityLabel="Workspaces">
+          <Chip k={null} name="All" />
+          <Each of={workspaces().slice(0, 12)} key={(w) => w.key}>
+            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} />}
+          </Each>
+        </View>
+      </View>
+    </If>
+  );
 }
 
-function Connection() {
+function Footer() {
   const s = () => coreStatus();
   const ok = () => s().running && s().connected;
   return (
-    <View class="flex-row items-center gap-2 px-4 py-2.5">
-      <View class={`h-[7px] w-[7px] rounded-full ${ok() ? "bg-success" : "bg-warning"}`} />
-      <Text class="flex-1 text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+    <View class="h-[36px] flex-row items-center gap-2 pl-4 pr-2">
+      <View class={`h-[6px] w-[6px] rounded-full ${ok() ? "bg-success" : "bg-warning"}`} />
+      <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }}>
         {ok() ? `herdr-core ${s().hc ?? ""}`.trim() : s().running ? "Connecting to herdr-core…" : s().error || "Starting ADE core…"}
       </Text>
+      <IconButton icon="archive" label="Archived Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true)} />
     </View>
   );
 }
 
 export function Sidebar() {
-  const empty = () => {
-    if (sidebarGrouping() === "projects") return projectGroups().length === 0;
-    const s = sections();
-    return !s.needs.length && !s.working.length && !s.review.length && !s.recent.length && !s.ended.length;
-  };
-  // Everything in the first snapshot counts as already seen: rows animate only once
-  // the sidebar has shown its first agents, or has been empty for a moment.
+  const empty = () => TIME_ORDER.every((k) => timeSections()[k].length === 0);
   effect(() => {
     if (primed) return;
-    const s = sections();
-    if ([...s.needs, ...s.working, ...s.review, ...s.recent, ...s.ended].length || projectGroups().length) primed = true;
+    if (TIME_ORDER.some((k) => timeSections()[k].length)) primed = true;
   });
   setTimeout(() => (primed = true), 1500);
   effect(() => {
     if (!sidebarFocused()) return;
     return keymap.bind(
-      // Return on a focused row presses it (see AgentRow); this covers the list without row focus.
       { up: () => selectAdjacent(-1), down: () => selectAdjacent(1), enter: focusComposer, tab: focusComposer },
       { when: "notEditing", repeat: true },
     );
   });
   return (
     <View class="h-full border-r border-sidebar-border bg-sidebar" style={{ width: sidebarWidth() }} macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
-      {/* The title bar's row: the window's buttons sit at the left, and it drags the window. */}
-      <View class="h-[52px] flex-row items-center justify-end gap-0.5 pr-3" desktop={{ windowDrag: true }}>
+      {/* The title bar's row: the window's buttons, then the sidebar's own tools; it drags the window. */}
+      <View class="h-[52px] flex-row items-center gap-0.5 pl-[84px] pr-3" desktop={{ windowDrag: true }}>
+        <IconButton icon="sidebar" label="Hide Sidebar" shortcut="⌃⌘S" tone="muted" onPress={toggleSidebar} />
+        <IconButton icon="search" label="Search" shortcut="⌘K" tone="muted" onPress={() => setPaletteOpen(true)} />
+        <View class="flex-1" />
         <IconButton icon="compose" label="New Agent" shortcut="⌘N" tone="muted" onPress={() => setNewAgentOpen(true)} />
       </View>
-      <View class="px-3 pb-2">
-        <View class="h-[28px] flex-row items-center gap-1.5 rounded-[6px] bg-selection px-2 focus-within:outline-2 focus-within:outline-ring">
-          <Icon name="search" size={13} tint={tint("muted-foreground")} />
-          <Input
-            value={sidebarFilter()}
-            onChange={({ value }) => setFilter(value)}
-            placeholder="Search"
-            accessibilityLabel="Search agents"
-            class="flex-1 text-[13px] text-foreground"
-          />
-          {/* Mail's filter button: how the list is grouped. */}
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={sidebarGrouping() === "projects" ? "Grouped by project. Change grouping" : "Grouped by status. Change grouping"}
-            tooltip="Group by Status or Project"
-            onPress={(e) => Menu.popup(groupingMenu(), e?.pagePosition)}
-            class="h-[20px] w-[20px] items-center justify-center rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <Icon name={sidebarGrouping() === "projects" ? "folder" : "list"} size={13} tint={sidebarGrouping() === "projects" ? tint("primary") : tint("muted-foreground")} />
-          </View>
-        </View>
-      </View>
-      <Scroll
-        class="flex-1"
-        contentClass="pb-3"
-        role="listbox"
-        accessibilityLabel="Agents"
-        onFocusIn={() => setListActive(true)}
-
-      >
+      <Scroll class="flex-1" contentClass="pb-3" role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>
+        <Workspaces />
         <If
           when={!empty()}
           else={
-            <View class="items-center gap-1.5 px-6 pt-10">
-              <Text class="text-[13px] font-medium text-muted-foreground">{sidebarFilter() ? "No matches" : "No agents yet"}</Text>
-              <Text class="text-center text-[12px] text-muted-foreground">{sidebarFilter() ? "Try another word." : "Start one with ⌘N."}</Text>
+            <View class="items-center gap-1 px-6 pt-10">
+              <Text class="text-[13px] font-medium text-muted-foreground">No agents yet</Text>
+              <Text class="text-center text-[12px] text-faint">Start one with ⌘N.</Text>
             </View>
           }
         >
-          <If
-            when={sidebarGrouping() === "projects"}
-            else={
-              <View>
-                <Section k="needs" />
-                <Section k="working" />
-                <Section k="review" />
-                <Section k="recent" />
-                <Section k="ended" />
-              </View>
-            }
-          >
-            <View class="pt-1">
-              <Each of={projectGroups()} key={(g) => g.key}>
-                {(g) => <ProjectSection group={g} />}
-              </Each>
-            </View>
-          </If>
+          <View>
+            <Section k="needs" />
+            <Section k="working" />
+            <Section k="today" />
+            <Section k="yesterday" />
+            <Section k="week" />
+            <Section k="older" />
+          </View>
+        </If>
+        <If when={selectedWorkspace() && workspaceWorktrees().length > 0}>
+          <View class="gap-[1px]">
+            <SectionTitle title="Worktrees" />
+            <Each of={workspaceWorktrees()} key={(w) => w.id}>
+              {(w) => <WorktreeRow tree={w} />}
+            </Each>
+          </View>
         </If>
       </Scroll>
-      <View class="flex-row items-center border-t border-sidebar-border pr-2">
-        <View class="flex-1">
-          <Connection />
-        </View>
-        <IconButton icon="archive" label="Archived Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true)} />
-      </View>
+      <Footer />
     </View>
   );
 }

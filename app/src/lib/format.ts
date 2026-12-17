@@ -54,3 +54,16 @@ export function usageText(u: { context: number; window?: number; cost?: number }
   if (!u.cost) return ctx;
   return `${ctx} · $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)} so far`;
 }
+
+/** A sidebar row's time, as Mail lists them: the time today, "Yesterday", the weekday this week,
+ * then the date. */
+export function listTime(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const day = 86_400_000;
+  if (ms >= today.getTime()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (ms >= today.getTime() - day) return "Yesterday";
+  if (ms >= today.getTime() - 6 * day) return d.toLocaleDateString(undefined, { weekday: "short" });
+  return d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
+}

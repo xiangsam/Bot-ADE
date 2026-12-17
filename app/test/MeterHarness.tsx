@@ -1,7 +1,7 @@
 // The context meter at the levels that change its look, for screenshots (no core needed).
 import { mount, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { ContextMeter } from "../src/features/AgentView";
+import { ContextMeter } from "../src/ui/Meter";
 
 const WINDOW = 258_400;
 const LEVELS = [

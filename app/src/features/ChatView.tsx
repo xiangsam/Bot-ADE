@@ -9,7 +9,7 @@ import { codeSpans } from "./Composer";
 import { agentById, chatOf, closeFind, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
-import { Icon, ProviderMark } from "../ui/Icon";
+import { Icon, ProviderGlyph } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -83,7 +83,7 @@ function InlineCode(props: { text: string; find?: RowFind }) {
         <Text
           class={[
             p().code ? "font-mono text-[13px]" : "",
-            p().mark === 2 ? "rounded-[3px] bg-[#ffd60a] text-black" : p().mark === 1 ? "rounded-[3px] bg-white/30" : "",
+            p().mark === 2 ? "rounded-[3px] bg-[#ffd60a] text-black" : p().mark === 1 ? "rounded-[3px] bg-[#ffd60a]/35" : "",
           ].join(" ")}
         >
           {p().text}
@@ -221,11 +221,8 @@ export function QueuedRow(props: { text: string; images: string[]; to: string })
 
 function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind }) {
   return (
-    <View class={`${COLUMN} flex-row gap-3 py-2`}>
-      <View class="pt-[2px]">
-        <ProviderMark provider={props.provider} size={20} />
-      </View>
-      <View class="flex-1 min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
+    <View class={`${COLUMN} py-2`}>
+      <View class="min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
         <TextView
           markdown={props.item().text}
           selectable
@@ -258,23 +255,23 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
 function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }> }) {
   const open = () => !!expanded()[props.item().id];
   return (
-    <View class={`${COLUMN} py-1 pl-[60px]`}>
+    <View class={`${COLUMN} py-[2px]`}>
       <View
         role="button"
         focusable
         accessibilityLabel="Thinking"
         accessibilityState={{ expanded: open() }}
         onPress={() => toggle(props.item().id)}
-        class="flex-row items-center gap-1.5 self-start rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        class="-ml-1.5 flex-row items-center gap-1.5 self-start rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Icon name="sparkle" size={13} tint={tint("muted-foreground")} />
-        <Text class="text-[12px] italic text-muted-foreground" style={{ numberOfLines: 1 }}>
+        <Icon name="sparkle" size={13} tint={tint("faint")} />
+        <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
           {open() ? "Thinking" : firstLine(props.item().text.replace(/\*\*/g, ""), 90)}
         </Text>
         <Chevron open={open()} />
       </View>
       <If when={open()}>
-        <Text class="select-text mt-1 pl-2 text-[12px] leading-[19px] italic text-muted-foreground">
+        <Text class="select-text mt-1 border-l-2 border-line pl-3 text-[13px] leading-[20px] text-muted-foreground">
           {props.item().text}
         </Text>
       </If>
@@ -397,7 +394,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
   const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
   const stats = () => diffStats(props.item().diff);
   return (
-    <View class={`${COLUMN} py-[3px] pl-[60px]`}>
+    <View class={`${COLUMN} py-[2px]`}>
       <View
         role="button"
         focusable={hasMore()}
@@ -413,7 +410,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
             "Output",
           ],
         ])}
-        class={`flex-row items-center gap-2 self-start max-w-full rounded-[6px] border px-2 py-[5px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-line bg-find" : "border-line bg-well hover:bg-hover"}`}
+        class={`-ml-1.5 flex-row items-center gap-1.5 self-start max-w-full rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "bg-find" : "hover:bg-hover"}`}
       >
         <View class="w-[14px] items-center">
           {props.item().status === "running" ? (
@@ -421,10 +418,10 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
           ) : props.item().status === "error" ? (
             <Icon name="close" size={12} weight={2} tint={tint("destructive")} />
           ) : (
-            <Icon name={toolIcon(props.item().name)} size={13} tint={tint("muted-foreground")} />
+            <Icon name={toolIcon(props.item().name)} size={13} tint={tint("faint")} />
           )}
         </View>
-        <Text class="text-[12px] text-foreground shrink" style={{ numberOfLines: 1 }}>
+        <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
           {props.item().title}
         </Text>
         <If when={props.item().diff}>
@@ -574,7 +571,7 @@ function Row(props: { agent: string; item: () => ChatItem; provider: string; fin
 
 function Working(props: { label: string }) {
   return (
-    <View class={`${COLUMN} flex-row items-center gap-2 py-3 pl-[60px]`}>
+    <View class={`${COLUMN} flex-row items-center gap-2 py-3`}>
       <Spinner size={13} role="success" />
       <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
     </View>
@@ -671,7 +668,7 @@ export function ChatView(props: { agentId: string }) {
         contentClass="pt-4 pb-6"
         empty={
           <View class="flex-1 items-center justify-center gap-2 pt-24">
-            <ProviderMark provider={agent()?.provider ?? "shell"} size={36} />
+            <ProviderGlyph provider={agent()?.provider ?? "shell"} size={30} active />
             <Text class="mt-2 text-[15px] font-semibold text-foreground">{agent()?.providerLabel ?? ""}</Text>
             <Text class="text-[13px] text-muted-foreground">{agent()?.project ? `in ${agent()!.project}` : ""}</Text>
             <Text class="mt-3 text-[12px] text-muted-foreground">Messages appear here as the session runs.</Text>

@@ -27,6 +27,7 @@ import {
 } from "../store";
 import { Button, Kbd } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
@@ -355,7 +356,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   });
   return (
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
-      <View class="overflow-hidden rounded-[20px] border border-border bg-card shadow-sm">
+      <View class="overflow-hidden rounded-[12px] border border-input bg-card">
       <If when={suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
@@ -380,8 +381,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           </Each>
         </View>
       </If>
-      <View class="flex-row items-end gap-2 py-1.5 pl-4 pr-1.5">
-        <Input
+      <Input
           ref={(r) => (input = r)}
           value={draft()}
           onChange={({ value }) => setDraft(props.agent.id, value)}
@@ -398,20 +398,29 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           autoFocus={!isListActive()}
           placeholder={busy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
-          class="max-h-[180px] min-h-[24px] flex-1 py-[5px] text-[14px] leading-[20px] text-foreground"
+          class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
+      {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
+      <View class="h-[36px] flex-row items-center gap-2 pl-3.5 pr-1.5">
+        <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {[modelLabel(props.agent.model) ?? props.agent.providerLabel, props.agent.modeLabel].filter(Boolean).join(" · ")}
+        </Text>
+        <View class="flex-1" />
+        <If when={props.agent.usage}>
+          <ContextMeter usage={props.agent.usage!} />
+        </If>
         <BaseButton
           onPress={() => (busy() && !canSend() ? interrupt(props.agent.id) : send())}
           disabled={!busy() && !canSend()}
           accessibilityLabel={busy() && !canSend() ? "Stop" : "Send"}
-          class={`h-[30px] w-[30px] items-center justify-center rounded-full ${busy() && !canSend() ? "bg-foreground" : "bg-primary"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-30`}
+          class={`h-[26px] w-[26px] items-center justify-center rounded-full ${busy() && !canSend() ? "bg-foreground" : canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <View style={glyph.style}>
             <Icon
               name={busy() && !canSend() ? "stop" : "send"}
-              size={busy() && !canSend() ? 13 : 15}
+              size={busy() && !canSend() ? 11 : 13}
               weight={2.2}
-              tint={busy() && !canSend() ? tint("background") : tint("primary-foreground")}
+              tint={busy() || canSend() ? tint("background") : tint("faint")}
             />
           </View>
         </BaseButton>

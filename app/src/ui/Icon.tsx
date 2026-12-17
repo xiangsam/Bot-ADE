@@ -458,3 +458,68 @@ export function ProviderMark(props: { provider: string; size?: number }) {
     />
   );
 }
+
+/** The brand colour each harness's glyph takes when it is active (selected, working, unread). */
+export const PROVIDER_COLOR: Record<string, string> = { claude: "#d97757", codex: "#1d1d1f", pi: "#5b5bd6", shell: "#6e6e73" };
+
+/** A harness as a small line glyph, no tile: the sidebar's and header's mark (Alma's style).
+ * `tone` "active" draws it in the harness's colour, else in the faint grey of a quiet row. */
+export function ProviderGlyph(props: { provider: string; size?: number; active?: boolean }) {
+  const size = () => props.size ?? 14;
+  return (
+    <Canvas
+      style={{ pointerEvents: "none", width: size(), height: size() }}
+      accessibilityElementsHidden
+      draw={(c, { width }) => {
+        c.scale(width / 20, width / 20);
+        const color = props.active ? (props.provider === "codex" ? tint("foreground") : PROVIDER_COLOR[props.provider] ?? tint("foreground")) : tint("faint");
+        c.strokeStyle = color;
+        c.fillStyle = color;
+        c.lineCap = "round";
+        c.lineJoin = "round";
+        switch (props.provider) {
+          case "claude": {
+            c.lineWidth = 2.1;
+            for (let i = 0; i < 8; i++) {
+              const a = (i * Math.PI) / 4 + Math.PI / 8;
+              const r = i % 2 ? 7.4 : 8.6;
+              line(c, [10 + Math.cos(a) * 1.8, 10 + Math.sin(a) * 1.8, 10 + Math.cos(a) * r, 10 + Math.sin(a) * r]);
+            }
+            break;
+          }
+          case "codex": {
+            c.lineWidth = 1.8;
+            c.beginPath();
+            for (let i = 0; i <= 6; i++) {
+              const a = (i * Math.PI) / 3 + Math.PI / 6;
+              const x = 10 + Math.cos(a) * 8;
+              const y = 10 + Math.sin(a) * 8;
+              if (i === 0) c.moveTo(x, y);
+              else c.lineTo(x, y);
+            }
+            c.stroke();
+            line(c, [6.8, 7.6, 9.4, 10, 6.8, 12.4]);
+            line(c, [11, 12.6, 13.6, 12.6]);
+            break;
+          }
+          case "pi": {
+            c.lineWidth = 2;
+            line(c, [3.6, 5.6, 16.4, 5.6]);
+            line(c, [7.6, 5.6, 6.8, 15.8]);
+            c.beginPath();
+            c.moveTo(12.8, 5.6);
+            c.lineTo(12.8, 13.6);
+            c.quadraticCurveTo(12.8, 15.8, 15.2, 15.4);
+            c.stroke();
+            break;
+          }
+          default: {
+            c.lineWidth = 2;
+            line(c, [4, 5.6, 8.6, 10, 4, 14.4]);
+            line(c, [10.6, 14.6, 16, 14.6]);
+          }
+        }
+      }}
+    />
+  );
+}

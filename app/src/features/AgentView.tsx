@@ -1,114 +1,86 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
 import { createMotion, effect, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
-import { shortPath, tokens, usageText } from "../lib/format";
+import { shortPath } from "../lib/format";
+import { modelLabel } from "../ui/Meter";
 import { agentById, agents, attachPaths, interrupt, isChangesShown, isScrolled, isSidebarShown, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
 import { IconButton } from "../ui/Button";
-import { Icon, ProviderMark } from "../ui/Icon";
+import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
 import { worktreeSummary } from "./Sidebar";
 import { dur, reduced, settle } from "../ui/motion";
 import { Presence } from "../ui/Presence";
-import { Segmented } from "../ui/Segmented";
-import { isQuiet, StatePill } from "../ui/Status";
 import { ChatView, COLUMN } from "./ChatView";
 import { Composer, EndedBar, PromptCard } from "./Composer";
 import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 
-/** How full the model's context is: a slim gauge and the share when the window is known
- * (Codex reports it), the token count otherwise. The tooltip has the numbers and Pi's cost. */
-/** Claude Code's model aliases read as names ("Haiku"); other model ids stay as typed. */
-const modelLabel = (m: string | undefined) => (m && /^(opus|sonnet|haiku)(\[1m\])?$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
-
-export function ContextMeter(props: { usage: { context: number; window?: number; cost?: number } }) {
-  const share = () => (props.usage.window ? Math.min(1, props.usage.context / props.usage.window) : undefined);
-  const fill = () => ((share() ?? 0) >= 0.9 ? "bg-destructive" : (share() ?? 0) >= 0.75 ? "bg-warning" : "bg-muted-foreground");
-  return (
-    <View class="flex-row items-center gap-1.5 px-1 py-1" accessible accessibilityLabel={usageText(props.usage)} tooltip={usageText(props.usage)}>
-      <If when={share() !== undefined}>
-        <View class="h-[5px] w-[26px] overflow-hidden rounded-full bg-foreground/12">
-          <View class={`h-full rounded-full ${fill()}`} style={{ width: Math.max(2, Math.round(26 * share()!)) }} />
-        </View>
-      </If>
-      <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-        {share() !== undefined ? `${Math.round(share()! * 100)}%` : `${tokens(props.usage.context)} tokens`}
-      </Text>
-    </View>
-  );
-}
-
+/** The header, as quiet as Alma's: a breadcrumb (project / title ⌄), the branch, and a few line
+ * icons at the right. The title is a pull-down with the agent's actions. */
 function Toolbar(props: { id: string }) {
   const a = () => agentById(props.id);
   const chat = () => viewModeOf(props.id) === "chat";
+  const project = () => a()?.worktree?.repoName ?? a()?.project ?? "";
+  const tree = () => worktreeById(a()?.worktree?.id);
   return (
     <View
       desktop={{ windowDrag: true }}
-      class={`h-[52px] flex-row items-center gap-3 border-b bg-background pr-3 transition-colors duration-150 ${!isSidebarShown() ? "pl-[84px]" : "pl-3"} ${chat() && !isScrolled(props.id) ? "border-transparent" : "border-line"}`}
+      class={`h-[52px] flex-row items-center gap-1 border-b bg-background pr-3 transition-colors duration-150 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"} ${chat() && !isScrolled(props.id) ? "border-transparent" : "border-line"}`}
     >
-      <IconButton icon="sidebar" label={isSidebarShown() ? "Hide Sidebar" : "Show Sidebar"} shortcut="⌃⌘S" tone="muted" onPress={toggleSidebar} />
-      <ProviderMark provider={a()?.provider ?? "shell"} size={22} />
-      <View class="min-w-0 flex-1">
-        <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-          {a()?.title ?? ""}
+      <If when={!isSidebarShown()}>
+        <IconButton icon="sidebar" label="Show Sidebar" shortcut="⌃⌘S" tone="muted" onPress={toggleSidebar} />
+      </If>
+      <View class="min-w-0 shrink flex-row items-center gap-1.5">
+        <Text class="shrink-0 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {project()}
         </Text>
-        <View class="flex-row items-center gap-1.5">
-          <Text class="shrink text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-            {[a()?.providerLabel ?? "", modelLabel(a()?.model), a()?.modeLabel, a()?.worktree ? a()!.worktree!.repoName : shortPath(a()?.cwd ?? "")].filter(Boolean).join(" · ")}
+        <Text class="text-[13px] text-faint">/</Text>
+        <View
+          role="button"
+          focusable
+          accessibilityLabel={`${a()?.title ?? ""}. Agent actions`}
+          tooltip={[a()?.providerLabel, modelLabel(a()?.model), a()?.modeLabel, shortPath(a()?.cwd ?? "")].filter(Boolean).join(" · ")}
+          onPress={() => {
+            const agent = a();
+            if (agent) Menu.popup(agentMenu(agent));
+          }}
+          class="min-w-0 shrink flex-row items-center gap-1 rounded-[6px] px-1.5 py-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Text class="shrink text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+            {a()?.title ?? ""}
           </Text>
-          {/* In a worktree: its branch, a pull-down with the worktree's actions. */}
-          <If when={a()?.worktree}>
-            <View
-              role="button"
-              focusable
-              accessibilityLabel={`Branch ${a()?.worktree?.branch}. Worktree actions`}
-              tooltip={worktreeSummary(worktreeById(a()?.worktree?.id) ?? ({} as any)) || "Worktree actions"}
-              onPress={() => {
-                const w = worktreeById(a()?.worktree?.id);
-                if (w) Menu.popup(worktreeMenu(w));
-              }}
-              class="shrink flex-row items-center gap-1 rounded-[4px] px-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Icon name="branch" size={11} tint={tint("muted-foreground")} />
-              <Text class="shrink text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                {a()?.worktree?.branch ?? ""}
-              </Text>
-            </View>
-          </If>
+          <Icon name="chevron-down" size={10} tint={tint("faint")} />
         </View>
+        <If when={a()?.worktree}>
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={`Branch ${a()?.worktree?.branch}. Worktree actions`}
+            tooltip={(tree() && worktreeSummary(tree()!)) || "Worktree actions"}
+            onPress={() => tree() && Menu.popup(worktreeMenu(tree()!))}
+            class="min-w-0 shrink flex-row items-center gap-1 rounded-[6px] px-1.5 py-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Icon name="branch" size={11} tint={tint("faint")} />
+            <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {a()?.worktree?.branch ?? ""}
+            </Text>
+          </View>
+        </If>
+        <If when={a()?.state === "blocked" || a()?.state === "error"}>
+          <Text class={`text-[12px] ${a()?.state === "error" ? "text-destructive" : "text-warning-text"}`}>{a()?.state === "error" ? "Failed" : "Needs you"}</Text>
+        </If>
       </View>
-      <If when={a()?.usage}>
-        <ContextMeter usage={a()!.usage!} />
-      </If>
-      <If when={a() && !isQuiet(a()!.state, a()!.unread)}>
-        <StatePill state={a()?.state ?? "idle"} unread={a()?.unread} />
-      </If>
-      <If when={a()?.provider !== "shell"}>
-        <Segmented
-          label="View"
-          value={viewModeOf(props.id)}
-          onChange={(v) => setViewMode(props.id, v)}
-          options={[
-            { value: "chat", label: "Chat", icon: "chat" },
-            { value: "terminal", label: "Terminal", icon: "terminal" },
-          ]}
-        />
-      </If>
+      <View class="flex-1" />
       <If when={a()?.state === "working"}>
         <IconButton icon="stop" label="Interrupt" shortcut="⌘." tone="muted" onPress={() => interrupt(props.id)} />
       </If>
+      <If when={a()?.provider !== "shell"}>
+        <IconButton icon="chat" label="Chat" shortcut="⌘1" tone="muted" selected={chat()} onPress={() => setViewMode(props.id, "chat")} />
+        <IconButton icon="terminal" label="Terminal" shortcut="⌘2" tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
+      </If>
       <IconButton icon="diff" label={isChangesShown() ? "Hide Changes" : "Show Changes"} shortcut="⌥⌘0" tone="muted" selected={isChangesShown()} onPress={() => toggleChanges()} />
-      <IconButton
-        icon="more"
-        label="More"
-        tone="muted"
-        onPress={() => {
-          const agent = a();
-          if (agent) Menu.popup(agentMenu(agent));
-        }}
-      />
     </View>
   );
 }
