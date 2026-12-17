@@ -4,7 +4,7 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
+import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -28,9 +28,12 @@ export function openNewAgentIn(path: string) {
 }
 /** A first message New Agent opens with (typed in the empty window's composer). */
 const presetPrompt = signal<string | null>(null);
-export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; folder?: string }) {
+/** Several harnesses New Agent opens with, side by side. */
+const presetProviders = signal<ProviderId[] | null>(null);
+export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; providers?: ProviderId[]; folder?: string }) {
   if (p.prompt) presetPrompt.set(p.prompt);
   if (p.provider) lastProvider.set(p.provider);
+  if (p.providers?.length) presetProviders.set(p.providers);
   if (p.folder) presetFolder.set(p.folder);
   setNewAgentOpen(true);
 }
@@ -46,10 +49,21 @@ const branchPreview = (text: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
     .replace(/-+$/g, "") || "work");
+/** With several harnesses, each agent's branch: the stem, then the CLI ("ade/fix-login-codex"). */
+export const compareBranches = (stem: string, providers: ProviderId[]) => providers.map((p) => `${stem}-${p}`);
+/** ⇧-click adds a harness to the run, or takes it off; a plain click picks one. The shell isn't compared. */
+export function toggleHarness(chosen: ProviderId[], p: ProviderId, shift: boolean): ProviderId[] {
+  if (!shift || p === "shell" || chosen.includes("shell")) return [p];
+  if (!chosen.includes(p)) return [...chosen, p];
+  return chosen.length > 1 ? chosen.filter((x) => x !== p) : chosen;
+}
 const launchMemo = signal<Partial<Record<ProviderId, { model?: string; mode?: string }>>>({});
 
 export function NewAgentDialog() {
-  const provider = signal<ProviderId>(lastProvider());
+  /** The harnesses to start: one, or several side by side (⇧-click), each in its own worktree. */
+  const chosen = signal<ProviderId[]>([lastProvider()]);
+  const provider = () => chosen()[0];
+  const several = () => chosen().length > 1;
   const folder = signal<string>("");
   const prompt = signal("");
   const busy = signal(false);
@@ -74,7 +88,8 @@ export function NewAgentDialog() {
       prompt.set(presetPrompt() ?? "");
       presetPrompt.set(null);
       branch.set("");
-      provider.set(lastProvider());
+      chosen.set(presetProviders() ?? [lastProvider()]);
+      presetProviders.set(null);
       where.set(lastWhere());
       const preset = presetFolder();
       presetFolder.set(null);
@@ -107,20 +122,53 @@ export function NewAgentDialog() {
       })),
     );
 
-  const folderError = () => (tried() && !folder() ? "Choose a project folder." : null);
+  const folderError = () =>
+    !tried()
+      ? null
+      : !folder()
+        ? "Choose a project folder."
+        : several() && (!repoInfo() || inWorktree())
+          ? "Several agents need a git repository, so each can have its own worktree."
+          : null;
 
   // Model and mode, remembered per CLI while the app runs.
   // Unchanged here: Settings ▸ Agents' defaults.
-  const model = () => launchMemo()[provider()]?.model ?? settings().launch?.[provider()]?.model ?? "";
-  const mode = () => launchMemo()[provider()]?.mode ?? settings().launch?.[provider()]?.mode ?? "";
+  const modelOf = (p: ProviderId) => launchMemo()[p]?.model ?? settings().launch?.[p]?.model ?? "";
+  const modeOf = (p: ProviderId) => launchMemo()[p]?.mode ?? settings().launch?.[p]?.mode ?? "";
+  const model = () => modelOf(provider());
+  const mode = () => modeOf(provider());
   const setLaunch = (patch: { model?: string; mode?: string }) =>
     launchMemo.set({ ...launchMemo(), [provider()]: { ...launchMemo()[provider()], ...patch } });
   const modes = () => providerModes()[provider()];
 
   const start = async () => {
     tried.set(true);
-    if (!folder() || busy()) return;
+    if (!folder() || busy() || folderError()) return;
     busy.set(true);
+    if (several()) {
+      lastProvider.set(provider());
+      // One after another: each worktree's folder and branch are free when the next one is made.
+      const stem = branch().trim() || branchPreview(prompt().split("\n")[0] ?? "");
+      const names = compareBranches(stem, chosen());
+      let first: string | undefined;
+      for (const [i, p] of chosen().entries()) {
+        const a = await createAgent({
+          provider: p,
+          cwd: folder(),
+          prompt: prompt(),
+          model: modelOf(p).trim() || undefined,
+          mode: modeOf(p) || undefined,
+          worktree: { branch: names[i], base: base() || undefined },
+        });
+        first ??= a?.id;
+      }
+      busy.set(false);
+      if (first) {
+        select(first);
+        setNewAgentOpen(false);
+      }
+      return;
+    }
     lastProvider.set(provider());
     const shell = provider() === "shell";
     if (repoInfo() && !inWorktree()) lastWhere.set(where());
@@ -166,22 +214,29 @@ export function NewAgentDialog() {
       <View class="gap-5" onLayout={(e) => contentH.set(e.bounds.size.height)}>
       <View class="gap-2">
         <Text class="text-[12px] font-medium text-muted-foreground">Harness</Text>
-        <View class="flex-row gap-[2px] self-start rounded-[9px] bg-selection p-[2px]" role="radiogroup" accessibilityLabel="Harness">
+        <View class="flex-row gap-[2px] self-start rounded-[9px] bg-selection p-[2px]" accessibilityLabel="Harness">
           <Each of={PROVIDERS} key={(p) => p.id}>
             {(p) => (
-              <BaseButton
-                onPress={() => provider.set(p().id)}
+              <View
+                role="button"
+                focusable
+                onPress={(e) => chosen.set(toggleHarness(chosen(), p().id, !!e?.modifiers?.shift))}
                 accessibilityLabel={p().label}
-                role="radio"
-                accessibilityState={{ checked: provider() === p().id }}
-                class={`h-[28px] flex-row items-center gap-1.5 rounded-[7px] px-3 transition-colors duration-150 ${provider() === p().id ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+                accessibilityHint={p().id === "shell" ? undefined : "Shift-click to start several side by side"}
+                accessibilityState={{ selected: chosen().includes(p().id) }}
+                class={`h-[28px] flex-row items-center gap-1.5 rounded-[7px] px-3 transition-colors duration-150 ${chosen().includes(p().id) ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
               >
-                <ProviderGlyph provider={p().id} size={13} active={provider() === p().id} />
-                <Text class={`text-[13px] ${provider() === p().id ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().label}</Text>
-              </BaseButton>
+                <ProviderGlyph provider={p().id} size={13} active={chosen().includes(p().id)} />
+                <Text class={`text-[13px] ${chosen().includes(p().id) ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().label}</Text>
+              </View>
             )}
           </Each>
         </View>
+        <Text class="text-[11px] text-muted-foreground">
+          {several()
+            ? `${chosen().length} agents get the same first message, each in its own worktree with its default model.`
+            : "⇧-click to start several side by side."}
+        </Text>
       </View>
 
       <View class="gap-2">
@@ -227,7 +282,8 @@ export function NewAgentDialog() {
 
       <If when={repoInfo() && !inWorktree()}>
         <View class="gap-2">
-          <Text class="text-[12px] font-medium text-muted-foreground">Work in</Text>
+          <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "Each in a new worktree" : "Work in"}</Text>
+          <If when={!several()}>
           <Segmented
             label="Work in"
             options={[
@@ -238,7 +294,8 @@ export function NewAgentDialog() {
             onChange={(v) => where.set(v)}
             class="self-start"
           />
-          <If when={where() === "worktree"}>
+          </If>
+          <If when={where() === "worktree" || several()}>
             <View class="flex-row gap-4">
               <View class="gap-2">
                 <Text class="text-[12px] font-medium text-muted-foreground">Branch from</Text>
@@ -259,7 +316,7 @@ export function NewAgentDialog() {
                 <Input
                   value={branch()}
                   onChange={({ value }) => branch.set(value)}
-                  placeholder={branchPreview(prompt().split("\n")[0] ?? "")}
+                  placeholder={several() ? `${branchPreview(prompt().split("\n")[0] ?? "")}-…` : branchPreview(prompt().split("\n")[0] ?? "")}
                   accessibilityLabel="New branch name"
                   autoCorrect={false}
                   autoCapitalize="none"
@@ -268,13 +325,16 @@ export function NewAgentDialog() {
               </View>
             </View>
             <Text class="text-[11px] leading-[15px] text-muted-foreground">
-              Its own checkout in ~/.ade/worktrees, so it can work beside others. The repo's ade.json setup runs first.
+              {several()
+                ? `Each gets its own checkout in ~/.ade/worktrees, on a branch named for its CLI (…-${chosen()[0]}, …-${chosen()[1]}). The repo's ade.json setup runs first.`
+                : "Its own checkout in ~/.ade/worktrees, so it can work beside others. The repo's ade.json setup runs first."}
             </Text>
           </If>
         </View>
       </If>
 
       <If when={provider() !== "shell"}>
+        <If when={!several()}>
         <View class="flex-row gap-4">
           <View class="flex-1 gap-2">
             <Text class="text-[12px] font-medium text-muted-foreground">Model</Text>
@@ -317,6 +377,7 @@ export function NewAgentDialog() {
             </View>
           </If>
         </View>
+        </If>
         <View class="gap-2">
           <Text class="text-[12px] font-medium text-muted-foreground">First message (optional)</Text>
           <Input
@@ -338,7 +399,7 @@ export function NewAgentDialog() {
         <Button label="Open Existing Session…" onPress={() => setArchiveOpen(true, "cli")} />
         <View class="flex-1" />
         <Button label="Cancel" onPress={() => setNewAgentOpen(false)} />
-        <Button label={busy() ? (worktreeOn() ? "Creating Worktree…" : "Starting…") : "Start"} variant="prominent" disabled={busy()} onPress={start} />
+        <Button label={busy() ? (worktreeOn() || several() ? (several() ? "Creating Worktrees…" : "Creating Worktree…") : "Starting…") : several() ? `Start ${chosen().length} Agents` : "Start"} variant="prominent" disabled={busy()} onPress={start} />
       </View>
     </Dialog>
   );

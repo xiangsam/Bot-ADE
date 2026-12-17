@@ -297,3 +297,10 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 
 - **↑ recalls.** In an empty composer, ↑ brings back the last prompt sent to this agent, and ↑ again the one before (blank prompts dropped, a repeat kept once). ↓ comes forward, and past the newest leaves an empty draft. The keys are bound only while the composer has the focus and its draft is empty or still the recalled prompt, so ↑ and ↓ move the caret in anything typed. A recalled prompt of several lines gives ↑ to history only from its very start, and ↓ only from its very end. Slash and @ suggestions keep ↑ ↓ while they show.
 - **A paste of 32 KiB or more, or of 200 lines or more,** goes with the message as a text file. The chip says "Pasted text · 412 lines". The file is `pasted-text-412-lines.txt` under `$ADE_HOME/files`, with no spaces, so the path the CLI gets needs no quoting. A toast, "Attached the paste as a text file", offers **Paste as Text**, which takes the chip back off and puts the text in the field. The composer stays readable, and the CLI's prompt isn't flooded with one huge input.
+
+## Several agents on one prompt (v0.16.16)
+
+- **⇧-click a harness** in New Agent to add it, as in T3's model picker. A plain click goes back to one, and the shell is never compared. A line under the harnesses says what happens: "2 agents get the same first message, each in its own worktree with its default model."
+- **Each agent gets its own worktree**, branched from the same base, on `<stem>-<cli>` (for example `ade/fix-login-claude` and `ade/fix-login-codex`). The stem is the typed branch name, or the one made from the first message. "Work in" becomes "Each in a new worktree". Several agents need a git repository, so a folder outside one gets an error.
+- **Model and mode** are each CLI's own default (Settings ▸ Agents, or what was last set in this dialog), so those fields are hidden while several are chosen.
+- **The agents start one after another**, so each worktree's folder and branch are free when the next is made. The first one is then selected. Start reads "Start 2 Agents".

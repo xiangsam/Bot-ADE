@@ -442,3 +442,14 @@ test("a paste of 32 KiB or 200 lines goes as a text file, named without spaces",
   expect(pasteFileName("a\nb\n")).toBe("pasted-text-2-lines.txt");
   expect(pasteLabel("a\n".repeat(1412))).toBe(`Pasted text · ${(1412).toLocaleString()} lines`);
 });
+
+test("several harnesses: ⇧-click adds and removes, the shell stays alone; each gets its own branch", async () => {
+  const { toggleHarness, compareBranches } = await import("./src/features/NewAgent");
+  expect(toggleHarness(["claude"], "codex", true)).toEqual(["claude", "codex"]);
+  expect(toggleHarness(["claude", "codex"], "claude", true)).toEqual(["codex"]);
+  expect(toggleHarness(["codex"], "codex", true)).toEqual(["codex"]);
+  expect(toggleHarness(["claude", "codex"], "pi", false)).toEqual(["pi"]);
+  expect(toggleHarness(["claude"], "shell", true)).toEqual(["shell"]);
+  expect(toggleHarness(["shell"], "pi", true)).toEqual(["pi"]);
+  expect(compareBranches("ade/fix-login", ["claude", "codex"])).toEqual(["ade/fix-login-claude", "ade/fix-login-codex"]);
+});
