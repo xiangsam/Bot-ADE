@@ -61,7 +61,8 @@ test("launch options become each CLI's flags; bad models and unknown modes are d
   // A model id with slashes of its own: only the first one parts the provider.
   assert.deepEqual(launchArgs("pi", { model: "magpie/kr-magpie/deepseek/deepseek-flash" }), ["--provider", "magpie", "--model", "kr-magpie/deepseek/deepseek-flash"]);
   assert.deepEqual(launchArgs("pi", { model: "gpt-4o" }), ["--model", "gpt-4o"]);
-  assert.deepEqual(launchArgs("claude", { model: "--dangerously-skip-permissions", mode: "bypassPermissions" }), []);
+  assert.deepEqual(launchArgs("claude", { model: "--dangerously-skip-permissions", mode: "yolo" }), []);
+  assert.deepEqual(launchArgs("claude", { mode: "bypassPermissions" }), ["--permission-mode", "bypassPermissions"]);
   assert.deepEqual(launchArgs("codex", { model: "a b" }), []);
   assert.deepEqual(launchArgs("codex", { mode: "on-request" }), ["--ask-for-approval", "on-request"]);
   assert.deepEqual(launchArgs("codex", { mode: "untrusted" }), []);

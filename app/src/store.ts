@@ -970,7 +970,7 @@ export async function setMode(id: string, mode: string) {
 /** The modes a running CLI's ⇧⇥ goes through, as its screen names them (core's modeOnScreen).
  * Claude Code's cycle has Auto (and Bypass) only where enabled: those not there say so when picked. */
 export const RUNNING_MODES: Partial<Record<string, string[]>> = {
-  claude: ["Manual", "Accept edits", "Plan", "Auto"],
+  claude: ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"],
   pi: ["Thinking off", "Minimal", "Low", "Medium", "High", "Xhigh"],
 };
 /** The CLIs whose mode ⇧⇥ cycles in place. */

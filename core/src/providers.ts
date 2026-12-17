@@ -75,7 +75,8 @@ export interface LaunchOptions {
   allow?: string[];
 }
 
-/** The modes each CLI offers at start. None of them bypasses approvals or the sandbox. */
+/** The modes each CLI offers at start. Claude Code's Bypass permissions is the user's to choose
+ * (New Agent, the composer); the bot's `ade dispatch` passes no mode, so it never picks one. */
 export const MODES: Partial<Record<ProviderId, { label: string; options: { id: string; label: string; args: string[] }[] }>> = {
   claude: {
     label: "Permissions",
@@ -83,6 +84,7 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
       { id: "plan", label: "Plan", args: ["--permission-mode", "plan"] },
       { id: "auto", label: "Auto", args: ["--permission-mode", "auto"] },
       { id: "acceptEdits", label: "Accept edits", args: ["--permission-mode", "acceptEdits"] },
+      { id: "bypassPermissions", label: "Bypass permissions", args: ["--permission-mode", "bypassPermissions"] },
     ],
   },
   codex: {
