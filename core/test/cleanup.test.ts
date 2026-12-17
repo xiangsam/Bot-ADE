@@ -33,6 +33,7 @@ test("merged: only when the merged head is what it has, clean and in step", () =
   assert.equal(cleanupReason(f({ pr: { state: "MERGED", headOid: "def" } }), p, now), null, "commits after the merged head");
   assert.equal(cleanupReason(f({ dirty: 1 }), p, now), null);
   assert.equal(cleanupReason(f({ ignored: 1 }), p, now), null, "a local .env of its own");
+  assert.equal(cleanupReason(f({ unremovable: true }), p, now), null, "submodules or locked");
   assert.equal(cleanupReason(f({ upstream: { ahead: 1, behind: 0 } }), p, now), null);
   assert.equal(cleanupReason(f({ upstream: { ahead: 0, behind: 2 } }), p, now), null);
   assert.equal(cleanupReason(f({ detached: true }), p, now), null);

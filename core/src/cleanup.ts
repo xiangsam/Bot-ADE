@@ -21,6 +21,8 @@ export interface CleanupFacts {
   dirty: number;
   /** Files git ignores that are no copy of the repo's own (a local .env, a database): kept. */
   ignored: number;
+  /** Git would refuse to remove it without force (submodules, locked): left alone. */
+  unremovable?: boolean;
   detached: boolean;
   head?: string;
   /** Against its upstream, when it has one. */
@@ -36,7 +38,7 @@ export const MERGED_IDLE_MS = 10 * 60_000;
 const BUSY = new Set(["working", "starting", "blocked"]);
 
 export function cleanupReason(f: CleanupFacts, p: CleanupPrefs | undefined, now = Date.now()): "merged" | "unused" | null {
-  if (!p || !f.exists || f.dirty > 0 || f.ignored > 0 || f.detached) return null;
+  if (!p || !f.exists || f.dirty > 0 || f.ignored > 0 || f.detached || f.unremovable) return null;
   const live = f.sessions.filter((s) => s.state !== "ended");
   if (p.merged && f.pr?.state === "MERGED" && f.head && f.pr.headOid === f.head) {
     // Nothing of its own left: the merged head is what it has, and it agrees with its upstream.

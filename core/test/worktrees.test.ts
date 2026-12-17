@@ -241,7 +241,7 @@ test("a provisional branch takes the agent's title, unless it was pushed or move
 test("what would be lost: untracked files whatever status shows, ignored files of its own", async () => {
   const { ignoredWork } = await import("../src/worktrees.ts");
   const r = repo();
-  writeFileSync(join(r, ".gitignore"), "*.env\nbuild/\n");
+  writeFileSync(join(r, ".gitignore"), "*.env\nbuild/\n*.db\nsecrets/\nnode_modules/\n");
   writeFileSync(join(r, "shared.env"), "A=1\n");
   git(r, "add", ".gitignore");
   git(r, "commit", "-qm", "ignore");
@@ -256,6 +256,13 @@ test("what would be lost: untracked files whatever status shows, ignored files o
   assert.equal(await ignoredWork(w), 0);
   writeFileSync(join(w.path, "local.env"), "SECRET=1\n");
   assert.equal(await ignoredWork(w), 1);
+  // Inside folders too: a database in a new folder, an ignored secrets/ folder; not node_modules/.
+  execFileSync("mkdir", ["-p", join(w.path, "data"), join(w.path, "secrets"), join(w.path, "node_modules", "x")]);
+  writeFileSync(join(w.path, "data", "app.db"), "rows");
+  writeFileSync(join(w.path, "secrets", "key.pem"), "key");
+  writeFileSync(join(w.path, "node_modules", "x", "i.js"), "x");
+  assert.equal(await ignoredWork(w), 3);
+  execFileSync("rm", ["-r", join(w.path, "data"), join(w.path, "secrets")]);
   // Removed without force: git refuses while the untracked file is there, and the branch can stay.
   await assert.rejects(removeWorktree(w, false, { keepBranch: true }), /uncommitted/);
   execFileSync("rm", [join(w.path, "notes.md"), join(w.path, "local.env")]);

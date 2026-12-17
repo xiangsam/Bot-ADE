@@ -257,7 +257,12 @@ export async function createWorktree(o: {
   // so the conversation finds its own commits rather than whatever HEAD is now.
   const pushed =
     wanted && !existing && o.restore
-      ? (await git(repo, ["for-each-ref", "--format=%(refname:short)", `refs/remotes/*/${wanted}`]).catch(() => "")).trim().split("\n").filter(Boolean)[0]
+      ? (await git(repo, ["for-each-ref", "--format=%(refname:short)", `refs/remotes/*/${wanted}`]).catch(() => ""))
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          // origin's first: another remote may be someone's fork.
+          .sort((a, b) => Number(!a.startsWith("origin/")) - Number(!b.startsWith("origin/")))[0]
       : undefined;
   if (existing) await git(repo, ["worktree", "add", path, branch]);
   else if (pushed) await git(repo, ["worktree", "add", "--track", "-b", branch, path, pushed]);
@@ -288,15 +293,25 @@ export async function baseOf(w: Worktree): Promise<string> {
   );
 }
 
+/** Ignored folders that setup and builds make again: losing them loses nothing. */
+const REBUILT = new Set(["node_modules", "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", "target", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".turbo", ".cache", ".parcel-cache", "coverage", ".gradle", "DerivedData", "Pods", ".dart_tool"]);
+
 /** Files git ignores in a worktree that would be lost with it: each ignored file that isn't the
- * same as the repo's own (a copied-in .env is). Whole ignored folders (node_modules/, dist/) are
- * what setup and builds make again, so they don't count. */
+ * same as the repo's own (a copied-in .env is), and each ignored folder that isn't one builds
+ * make again (node_modules/, dist/ …; a secrets/ folder counts). */
 export async function ignoredWork(w: Worktree): Promise<number> {
-  const out = await git(w.path, ["status", "--porcelain", "--ignored=traditional", "--untracked-files=normal"]).catch(() => "");
+  const out = await git(w.path, ["status", "--porcelain", "--ignored=matching", "--untracked-files=all"]).catch(() => "");
   let n = 0;
   for (const line of out.split("\n")) {
-    if (!line.startsWith("!! ") || line.endsWith("/")) continue;
-    const rel = line.slice(3);
+    if (!line.startsWith("!! ")) continue;
+    const rel = line.slice(3).replace(/^"|"$/g, "");
+    if (rel.endsWith("/")) {
+      if (!REBUILT.has(basename(rel.slice(0, -1)))) n++;
+      if (n >= 50) break;
+      continue;
+    }
+    // A file inside a folder builds make again is theirs too.
+    if (rel.split("/").slice(0, -1).some((d) => REBUILT.has(d))) continue;
     try {
       const mine = readFileSync(join(w.path, rel));
       const theirs = existsSync(join(w.repo, rel)) ? readFileSync(join(w.repo, rel)) : null;

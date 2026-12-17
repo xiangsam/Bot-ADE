@@ -1687,6 +1687,8 @@ export class AgentManager extends EventEmitter {
   }
 
   private cleaning = false;
+  /** Worktrees an automatic removal failed on, this run of the core. */
+  private cleanupFailed = new Set<string>();
   /** Remove the worktrees the user's cleanup settings say may go (see cleanup.ts). */
   async tickCleanup(
     now = Date.now(),
@@ -1694,12 +1696,19 @@ export class AgentManager extends EventEmitter {
   ): Promise<{ id: string; branch: string; reason: string; days?: number; archived?: string[] }[]> {
     // Clean Up Now gives its rules (and asks first, with a dry run); the tick uses the settings.
     const prefs = o.rules ?? (this.state.state.prefs.cleanup as CleanupPrefs | undefined);
-    if (!prefs || (!prefs.merged && !(prefs.unusedDays! > 0)) || this.cleaning) return [];
+    if (!prefs || (!prefs.merged && !(prefs.unusedDays! > 0))) return [];
+    if (this.cleaning) {
+      // Clean Up Now while the tick sweeps: say so, rather than "nothing to clean up".
+      if (o.rules) throw new Error("A cleanup is running now. Try again in a moment.");
+      return [];
+    }
     this.cleaning = true;
     const started = Date.now();
     const done: { id: string; branch: string; reason: string }[] = [];
     try {
       for (const w of [...(this.state.state.worktrees ?? [])]) {
+        // One git wouldn't remove isn't tried again on every tick (Clean Up Now does try).
+        if (!o.rules && this.cleanupFailed.has(w.id)) continue;
         const facts = await this.cleanupFacts(w, prefs);
         const reason = cleanupReason(facts, prefs, now);
         if (!reason) continue;
@@ -1718,7 +1727,9 @@ export class AgentManager extends EventEmitter {
           done.push({ id: w.id, branch: w.branch, reason, days: prefs.unusedDays, archived });
           this.emit("log", `cleanup: removed worktree ${w.branch} (${reason})`);
         } catch (e) {
+          this.cleanupFailed.add(w.id);
           this.emit("log", `cleanup: kept worktree ${w.branch}: ${(e as Error).message}`);
+          this.emit("notice", { text: `Couldn't remove “${w.branch}”: ${(e as Error).message.split("\n").pop()}` });
         }
       }
     } finally {
@@ -1727,6 +1738,15 @@ export class AgentManager extends EventEmitter {
     // One toast for the sweep, however many went.
     if (!o.dryRun && done.length) this.emit("notice", { text: cleanupText(done) });
     return done;
+  }
+
+  /** Git refuses to remove it without force: it has submodules, or it is locked. Checked before
+   * anything is archived or torn down. */
+  private async unremovable(w: Worktree): Promise<boolean> {
+    if (existsSync(join(w.path, ".gitmodules"))) return true;
+    const list = await git(w.repo, ["worktree", "list", "--porcelain"]).catch(() => "");
+    const block = list.split("\n\n").find((b) => b.split("\n")[0] === `worktree ${w.path}` || b.split("\n")[0] === `worktree ${real(w.path)}`);
+    return !!block && block.split("\n").some((l) => l.startsWith("locked"));
   }
 
   private async cleanupFacts(w: Worktree, prefs: CleanupPrefs): Promise<CleanupFacts> {
@@ -1745,6 +1765,7 @@ export class AgentManager extends EventEmitter {
       exists: st.exists,
       dirty: st.dirty,
       ignored: st.exists ? await ignoredWork(w) : 0,
+      unremovable: st.exists ? await this.unremovable(w) : false,
       detached: st.detached,
       head,
       upstream: upstream ?? undefined,
