@@ -279,12 +279,12 @@ export function NewAgentDialog() {
         <Text class="text-[12px] font-medium text-muted-foreground">Project</Text>
         <BaseButton
           onPress={pick}
-          accessibilityLabel={scratch() ? "No project: a new scratch folder. Choose a project folder instead" : folder() ? `Project folder ${folder()}. Choose another` : "Choose a project folder"}
+          accessibilityLabel={scratch() ? "No Project: a new scratch folder. Choose a project folder instead" : folder() ? `Project folder ${folder()}. Choose another` : "Choose a project folder"}
           class={`h-[34px] flex-row items-center gap-2 rounded-[8px] border bg-field px-3 hover:bg-hover active:bg-pressed ${folderError() ? "border-destructive" : "border-input"}`}
         >
           <Icon name="folder" size={15} tint={tint("muted-foreground")} />
           <Text class={`flex-1 text-[13px] ${folder() || scratch() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
-            {scratch() ? "No project" : folder() ? shortPath(folder()) : "Choose a folder…"}
+            {scratch() ? "No Project" : folder() ? shortPath(folder()) : "Choose a folder…"}
           </Text>
           <Text class="text-[12px] text-muted-foreground">Choose…</Text>
         </BaseButton>

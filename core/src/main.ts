@@ -88,6 +88,7 @@ const handlers: Record<string, Handler> = {
   // Worktrees: each agent can work on its own checkout and branch (see worktrees.ts).
   "worktrees.list": () => mgr.worktrees(),
   "worktrees.branches": (p) => mgr.branches(String(p.cwd ?? "")),
+  "worktrees.pullRequest": (p) => mgr.pullRequestBranch(String(p?.cwd ?? ""), String(p?.pr ?? "")),
   "worktrees.diff": (p) => mgr.worktreeDiff(String(p.id)),
   "changes.diff": (p) => (p.scope === "turn" ? mgr.turnDiff(String(p.id), p.turn ? Number(p.turn) : undefined) : mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted")),
   // Git around an agent (git.ts): its turns as checkpoints, and commit / push / pull request.

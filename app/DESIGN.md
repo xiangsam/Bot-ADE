@@ -328,11 +328,12 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 
 Some work needs no project: a question, a throwaway script, trying a library. This follows T3 Code's "No project".
 
-- **Starting one:** New Agent's project chips end with **No Project**. ⌥⌘N (File ▸ New Scratch Agent…, also in the palette) opens New Agent already on it. The field reads "No project", with a line under it saying where the folder goes.
+- **Starting one:** New Agent's project chips end with **No Project**. ⌥⌘N (File ▸ New Scratch Agent…, also in the palette) opens New Agent already on it. The field reads "No Project", with a line under it saying where the folder goes. A Claude agent asks to trust each new scratch folder (the Trust Folder card); ADE never trusts one for it.
 - **Its folder:** the core makes an empty folder `~/.ade/scratch/<date>-<first words>-<id4>`, for example `2026-12-17-try-the-parser-a3f9`. The words are cut on a whole word, at most 24 characters. If ADE's folder is itself inside a git repository, starting one is refused, because the folder would belong to that repository.
 - **What doesn't apply:** no worktree (the core refuses one), and several agents side by side still need a repository. A scratch agent opened from New Agent's current selection keeps New Agent on No Project.
 - **Where it shows:** its project reads "Scratch". All scratch agents share one "Scratch" workspace chip. Scratch folders never enter Projects or Recent Folders.
-- **Turn into Project** is in the agent's menu. The folder becomes a project where it is, with `git init` if it isn't a repository yet. A toast confirms it. From then on it is an ordinary project named after its folder. It isn't moved, because the CLI's conversation is filed under the folder's path.
+- **What a scratch agent's menu leaves out:** Show Changes (there is no repository) until it is a project.
+- **Turn Into Project** is in the agent's menu. The folder becomes a project where it is, with `git init` if it isn't a repository yet. Its name drops the date and id ("try-the-parser"), and the toast uses it: “try-the-parser” is now a project. From then on it is an ordinary project. It isn't moved, because the CLI's conversation is filed under the folder's path.
 - Archiving a scratch agent leaves its folder on disk.
 
 ## Deferred: other machines (gap #15)

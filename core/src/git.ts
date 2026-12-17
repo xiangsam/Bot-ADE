@@ -370,3 +370,58 @@ export function rawDiff(out: string): { srcMode: string; dstMode: string; status
   }
   return r;
 }
+
+// ---- pull requests into worktrees ----------------------------------------
+
+/** "123", "#123" or a pull request's URL → its number; anything else → null. */
+export function prNumber(text: string): number | null {
+  const t = text.trim();
+  const m = /^#?(\d{1,7})$/.exec(t) || /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d{1,7})(?:[/?#]\S*)?$/.exec(t);
+  return m && Number(m[1]) > 0 ? Number(m[1]) : null;
+}
+
+export interface PrInfo {
+  number: number;
+  title?: string;
+  /** The branch it comes from, in its own repository. */
+  headRefName?: string;
+  /** It comes from a fork. */
+  crossRepo?: boolean;
+  state?: string;
+}
+
+/** Pull request `n` of the repo `repo`, as a local branch a worktree can check out:
+ * - from this repository: its own branch name, tracking the remote's (so a push updates the PR);
+ * - from a fork, or when gh can't say: `pr/<n>`.
+ * The head is fetched from the remote (`refs/pull/<n>/head`). A local branch of that name already
+ * there is used as it is, never moved. `info` skips asking gh (tests, or a caller that knows). */
+export async function fetchPullRequest(repo: string, n: number, info?: PrInfo): Promise<{ branch: string; number: number; title?: string; existing: boolean }> {
+  const remotes = (await git(repo, ["remote"]).catch(() => "")).split("\n").map((r) => r.trim()).filter(Boolean);
+  const remote = remotes.includes("origin") ? "origin" : remotes[0];
+  if (!remote) throw new Error("This repository has no remote to fetch the pull request from.");
+  if (!info && ghPath()) {
+    try {
+      const j = JSON.parse(await gh(repo, ["pr", "view", String(n), "--json", "number,title,headRefName,isCrossRepository,state"], 30_000));
+      info = { number: j.number, title: j.title, headRefName: j.headRefName, crossRepo: !!j.isCrossRepository, state: j.state };
+    } catch (e) {
+      if (/could not resolve to a pullrequest|no pull requests found|not found/i.test((e as Error).message)) throw new Error(`No pull request #${n} in this repository.`);
+      // gh can't tell (not signed in, not GitHub): the fetch below still can.
+    }
+  }
+  const own = !!info?.headRefName && info.crossRepo === false;
+  let branch = own ? info!.headRefName! : `pr/${n}`;
+  if (!(await git(repo, ["check-ref-format", "--branch", branch]).then(() => true, () => false))) branch = `pr/${n}`;
+  const existing = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
+  if (!existing) {
+    await git(repo, ["fetch", "--no-tags", remote, `+refs/pull/${n}/head:refs/heads/${branch}`], 120_000).catch((e) => {
+      throw new Error(`Couldn't fetch pull request #${n} from ${remote}: ${(e as Error).message}`);
+    });
+    if (own) {
+      // Tracking the remote's branch: a push from the worktree goes to the pull request.
+      await git(repo, ["fetch", "--no-tags", remote, `+refs/heads/${info!.headRefName}:refs/remotes/${remote}/${info!.headRefName}`], 120_000)
+        .then(() => git(repo, ["branch", `--set-upstream-to=${remote}/${info!.headRefName}`, branch]))
+        .catch(() => {});
+    }
+  }
+  return { branch, number: n, title: info?.title, existing };
+}

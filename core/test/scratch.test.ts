@@ -43,3 +43,10 @@ test("no scratch folder inside a git repository", async () => {
     process.env.ADE_HOME = home;
   }
 });
+
+test("a promoted scratch folder's project name drops its date and id", async () => {
+  const { projectName } = await import("../src/scratch.ts");
+  const dir = await newScratch("Try the parser");
+  assert.equal(projectName(dir), "try-the-parser");
+  assert.equal(projectName("/somewhere/2026-12-17-keep-a3f9"), "2026-12-17-keep-a3f9");
+});

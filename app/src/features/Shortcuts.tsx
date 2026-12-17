@@ -35,7 +35,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
       ["Reveal in Finder", "⇧⌘R"],
       ["Open in editor", "⇧⌘O"],
       ["Archive", "⌘⌫"],
-      ["Undo Archive", "⌘Z"],
+      ["Undo archive", "⌘Z"],
     ],
   },
   {

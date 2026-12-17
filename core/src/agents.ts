@@ -14,6 +14,7 @@ import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./stat
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
+import { fetchPullRequest, prNumber } from "./git.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { listSessions, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
@@ -36,7 +37,7 @@ const real = (p: string) => {
 };
 import { changesDiff, copyIncluded, createWorktree, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
-import { inScratch, initGit, newScratch } from "./scratch.ts";
+import { inScratch, initGit, newScratch, projectName } from "./scratch.ts";
 
 export const L = {
   kind: "ade",
@@ -839,7 +840,7 @@ export class AgentManager extends EventEmitter {
       usage: s.projector?.usage,
       modeLabel: MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       cwd: s.term.cwd,
-      project: wt ? basename(wt.repo) : scratch ? "Scratch" : basename(s.term.cwd) || s.term.cwd,
+      project: wt ? basename(wt.repo) : scratch ? "Scratch" : projectName(s.term.cwd),
       scratch: scratch || undefined,
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
       role: (["setup", "service", "bot", "script"] as const).find((r) => r === s.term.labels?.[L.role]),
@@ -1684,6 +1685,15 @@ export class AgentManager extends EventEmitter {
     this.hc.closeStream(ts.channel);
   }
 
+  /** A pull request of the repo `cwd` is in, fetched as a local branch for a new worktree. */
+  async pullRequestBranch(cwd: string, pr: string) {
+    const n = prNumber(pr);
+    if (!n) throw new Error(`“${pr.trim()}” isn't a pull request number or link.`);
+    const repo = await repoOf(cwd);
+    if (!repo) throw new Error(`${cwd} isn't in a git repository.`);
+    return fetchPullRequest(repo, n);
+  }
+
   /** A scratch folder not turned into a project. */
   isScratch(path: string): boolean {
     if (!inScratch(path)) return false;
@@ -1696,14 +1706,14 @@ export class AgentManager extends EventEmitter {
   }
 
   /** "Turn into Project": the scratch folder becomes a project where it is, and a git repository. */
-  async promoteScratch(path: string): Promise<{ path: string; git: boolean }> {
+  async promoteScratch(path: string): Promise<{ path: string; name: string; git: boolean }> {
     if (!path || !existsSync(path) || !inScratch(path)) throw new Error("Only a scratch folder can be turned into a project.");
     const made = await initGit(path);
     const r = real(path);
     if (!(this.state.state.promoted ?? []).some((x) => real(x) === r)) this.state.state.promoted = [...(this.state.state.promoted ?? []), path];
     this.state.touchProject(path);
     for (const s of this.sessions.values()) if (real(s.term.cwd) === r) this.markDirty(s.id);
-    return { path, git: made };
+    return { path, name: projectName(path), git: made };
   }
 
   projects() {
@@ -1722,7 +1732,7 @@ export class AgentManager extends EventEmitter {
         seen.add(r);
         return true;
       })
-      .map((path) => ({ path, name: basename(path) || path }));
+      .map((path) => ({ path, name: projectName(path) }));
   }
 
   // ---- project scripts ----------------------------------------------------

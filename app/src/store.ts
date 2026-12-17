@@ -514,13 +514,12 @@ export function refreshWelcome(fresh = false): Promise<unknown> {
 /** Scratch agents are one workspace ("Scratch"), however many folders they have. */
 export const repoKey = (a: Agent) => a.worktree?.repo ?? (a.scratch ? "scratch:" : a.cwd);
 
-/** "Turn into Project": the scratch folder becomes a project where it is, with a git repository. */
+/** "Turn Into Project": the scratch folder becomes a project where it is, with a git repository. */
 export async function promoteScratch(a: Agent) {
-  const r = await run("Couldn't turn it into a project", () => core.call<{ path: string; git: boolean }>("projects.promote", { path: a.cwd }));
+  const r = await run("Couldn't turn it into a project", () => core.call<{ path: string; name: string; git: boolean }>("projects.promote", { path: a.cwd }));
   if (!r) return;
   refreshProjects();
-  const name = r.path.slice(r.path.lastIndexOf("/") + 1);
-  toast(r.git ? `${name} is now a project, with a new git repository` : `${name} is now a project`);
+  toast(r.git ? `“${r.name}” is now a project, with a new git repository` : `“${r.name}” is now a project`);
 }
 const workspaceSel = signal<string | null>(null);
 /** The chosen workspace while some agent is in it; else All, so a filter never hides everything. */
