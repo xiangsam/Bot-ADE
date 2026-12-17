@@ -68,6 +68,8 @@ const handlers: Record<string, Handler> = {
   "agents.put": (p) => mgr.putFile(p.id, p.name, p.data),
   "agents.screen": (p) => mgr.readScreen(p.id),
   "chat.open": (p) => mgr.openChat(p.id),
+  "chat.page": (p) => mgr.chatPage(String(p.id), p.limit == null ? undefined : Number(p.limit)),
+  "chat.all": (p) => mgr.chatAll(String(p.id)),
   "chat.close": (p) => mgr.closeChat(p.id),
   "chat.output": (p) => mgr.toolOutput(p.id, p.item),
   "term.attach": (p) => mgr.attach(p.id, p.cols, p.rows),
@@ -233,6 +235,9 @@ function chooseFiles(prompt?: string): Promise<{ paths: string[] }> {
 }
 
 /** One request line, answered through `reply` (the app's stdout, or a CLI's socket). */
+/** Calls after which a worktree's cached status is out of date. */
+const CHANGES_GIT = new Set(["git.commit", "git.push", "git.discard", "turns.restore", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "agents.create", "archive.restore", "agents.archive"]);
+
 async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set<string>) {
   if (!line.trim()) return;
   let msg: any;
@@ -249,6 +254,7 @@ async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set
   }
   try {
     const r = await h(msg.p ?? {});
+    if (CHANGES_GIT.has(msg.m)) mgr.staleStatus();
     if (msg.id != null) reply({ id: msg.id, r: r ?? null });
   } catch (e: any) {
     log("error", msg.m, e?.message);

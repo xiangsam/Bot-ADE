@@ -9,7 +9,7 @@ import { Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, earlierCount, loadEarlier, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -969,6 +969,8 @@ export function ChatView(props: { agentId: string }) {
           const gap = e.contentSize.height - (e.offset.y + e.size.height);
           if (away() !== gap > 120) away.set(gap > 120);
           if (gap <= 120) missed.set(false);
+          // Read back to the top of what is held: the page before it comes in above.
+          if (gap > 120 && e.offset.y < 400 && earlierCount(props.agentId)) void loadEarlier(props.agentId);
         }}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120, animated: true }}
         class="flex-1"
@@ -980,6 +982,21 @@ export function ChatView(props: { agentId: string }) {
             <Text class="text-[13px] text-muted-foreground">{agent()?.project ? `in ${agent()!.project}` : ""}</Text>
             <Text class="mt-3 text-[12px] text-muted-foreground">Messages appear here as the session runs.</Text>
           </View>
+        }
+        header={
+          <If when={earlierCount(props.agentId) > 0}>
+            <View class="items-center pb-2">
+              <View
+                role="button"
+                focusable
+                accessibilityLabel="Show earlier messages"
+                onPress={() => void loadEarlier(props.agentId)}
+                class="rounded-[6px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Text class="text-[12px] text-muted-foreground">Show Earlier Messages</Text>
+              </View>
+            </View>
+          </If>
         }
         footer={
           <View>

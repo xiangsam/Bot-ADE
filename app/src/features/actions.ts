@@ -11,6 +11,7 @@ import {
   agents,
   archiveAgent,
   chatOf,
+  wholeChat,
   forkAgent,
   rewindTo,
   goToItem,
@@ -258,7 +259,7 @@ export function conversationMarkdown(title: string, who: string, items: ChatItem
 
 async function copyConversation(a: Agent) {
   try {
-    await Clipboard.writeText(conversationMarkdown(a.title, a.providerLabel, chatOf(a.id)));
+    await Clipboard.writeText(conversationMarkdown(a.title, a.providerLabel, await wholeChat(a.id)));
     toast("Conversation copied as Markdown");
   } catch {
     toast("Couldn't copy the conversation", "error");

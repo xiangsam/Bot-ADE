@@ -57,6 +57,58 @@ export const selected = () => (selectedId() ? agentsById()[selectedId()!] : unde
 export const selectedAgentId = () => selectedId();
 export const agentById = (id: string) => agentsById()[id];
 export const chatOf = (id: string) => chats()[id] ?? [];
+/** How many items came before the ones held (a long chat opens on its latest). */
+const chatMore = signal<Record<string, number>>({});
+export const earlierCount = (id: string) => chatMore()[id] ?? 0;
+/** The chats held: the selected one and the few seen before it, most recent last. */
+let chatsHeld: string[] = [];
+const CHATS_HELD = 3;
+function holdChat(id: string) {
+  chatsHeld = [...chatsHeld.filter((x) => x !== id), id];
+  const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD));
+  if (!gone.length) return;
+  chatsHeld = chatsHeld.slice(gone.length);
+  dropChats(gone);
+}
+function dropChats(ids: string[]) {
+  const drop = <T,>(m: Record<string, T>) => {
+    const next = { ...m };
+    for (const id of ids) delete next[id];
+    return next;
+  };
+  batch(() => {
+    chats.update(drop);
+    chatMore.update(drop);
+  });
+}
+const loadingEarlier = new Set<string>();
+/** The page of items before those held: false when there is none (or one is on its way). */
+export async function loadEarlier(id: string): Promise<boolean> {
+  if (!earlierCount(id) || loadingEarlier.has(id)) return false;
+  loadingEarlier.add(id);
+  try {
+    const r = await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id });
+    batch(() => {
+      chats.update((c) => {
+        const held = c[id] ?? [];
+        const have = new Set(held.map((it) => it.id));
+        return { ...c, [id]: [...r.items.filter((it) => !have.has(it.id)), ...held] };
+      });
+      chatMore.update((m) => ({ ...m, [id]: r.more }));
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    loadingEarlier.delete(id);
+  }
+}
+/** Pages back until the chat holds `item` (a search hit, a message in Go to Message). */
+async function loadUntil(id: string, item: string) {
+  while (!chatOf(id).some((it) => it.id === item) && (await loadEarlier(id))) {}
+}
+/** The whole conversation, earlier pages included (for a copy of it). */
+export const wholeChat = (id: string) => core.call<ChatItem[]>("chat.all", { id }).catch(() => chatOf(id));
 /** Tests only (test/ComposerHarness.tsx): the chat the core would send. */
 export const setChatFixture = (id: string, items: ChatItem[]) => chats.update((c) => ({ ...c, [id]: items }));
 export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentsById()[id]?.provider === "shell" ? "terminal" : "chat");
@@ -132,16 +184,26 @@ export function select(id: string | null) {
   }
 }
 
-async function openChat(id: string) {
-  try {
-    const r = await core.call<{ items: ChatItem[]; agent: Agent }>("chat.open", { id });
-    batch(() => {
-      chats.update((c) => ({ ...c, [id]: r.items }));
-      agentsById.update((m) => ({ ...m, [id]: r.agent }));
-    });
-  } catch (e) {
-    toast(String((e as Error).message), "error");
-  }
+/** Chats on their way from the core, for whatever waits on one (a jump to a message). */
+const chatOpening = new Map<string, Promise<void>>();
+function openChat(id: string): Promise<void> {
+  holdChat(id);
+  const p = (async () => {
+    try {
+      const r = await core.call<{ items: ChatItem[]; more?: number; agent: Agent }>("chat.open", { id });
+      batch(() => {
+        chats.update((c) => ({ ...c, [id]: r.items }));
+        chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
+        agentsById.update((m) => ({ ...m, [id]: r.agent }));
+      });
+    } catch (e) {
+      toast(String((e as Error).message), "error");
+    } finally {
+      chatOpening.delete(id);
+    }
+  })();
+  chatOpening.set(id, p);
+  return p;
 }
 
 export function setViewMode(id: string, mode: ViewMode) {
@@ -259,8 +321,10 @@ const jumps = signal<{ agent: string; item: string; n: number } | null>(null);
 let jumpN = 0;
 export const jumpRequest = () => jumps();
 /** Scroll an agent's chat to one of its items. */
-export function goToItem(agent: string, item: string) {
+export async function goToItem(agent: string, item: string) {
   if (selectedId() !== agent) select(agent);
+  await chatOpening.get(agent);
+  await loadUntil(agent, item);
   jumps.set({ agent, item, n: ++jumpN });
 }
 
@@ -282,8 +346,12 @@ export async function searchMessages(q: string): Promise<MessageHit[]> {
 }
 
 /** Open an agent with the find bar on `q`, at its latest match. */
-export function openAtMatch(id: string, q: string) {
+export async function openAtMatch(id: string, q: string, item?: string) {
   select(id);
+  if (item) {
+    await chatOpening.get(id);
+    await loadUntil(id, item);
+  }
   setFindText(q.trim().replace(/^"(.+)"$/, "$1"));
   openFind();
 }
@@ -983,7 +1051,12 @@ export function startStore() {
       if (sel) openChat(sel);
     }
   });
-  core.on("chat.reset", (d: { id: string; items: ChatItem[] }) => chats.update((c) => ({ ...c, [d.id]: d.items })));
+  core.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number }) =>
+    batch(() => {
+      chats.update((c) => ({ ...c, [d.id]: d.items }));
+      chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
+    }),
+  );
   // A rewound message comes back to the composer, as Claude Code puts it back in its own input.
   core.on("composer.fill", (d: { id: string; text: string }) => {
     // (Something typed meanwhile stays, after it.)
@@ -992,6 +1065,10 @@ export function startStore() {
     if (selectedId() === d.id) focusComposer();
   });
   core.on("agents", (d: { agents: Agent[]; full?: boolean }) => {
+    // An agent in a worktree whose state changed (a turn began or ended) may have changed its files
+    // or commits; a streamed reply alone did not.
+    const before = agentsById();
+    const moved = d.agents.some((a) => a.worktree && before[a.id]?.state !== a.state);
     agentsById.update((m) => {
       const next = d.full ? {} : { ...m };
       for (const a of d.agents) next[a.id] = a;
@@ -1000,8 +1077,7 @@ export function startStore() {
     const sel = selectedId();
     if (sel && sel !== keptUnread && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
     for (const a of d.agents) if (a.role === "script") noteRunEnded(a);
-    // An agent in a worktree that changed state may have changed its files or commits.
-    if (d.agents.some((a) => a.worktree)) refreshWorktreesSoon();
+    if (moved) refreshWorktreesSoon();
   });
   core.on("worktrees", () => refreshWorktrees());
   // What the core did by itself (a worktree cleaned up).
@@ -1019,6 +1095,8 @@ export function startStore() {
       });
       if (selectedId() === d.id) selectedId.set(null);
     });
+    chatsHeld = chatsHeld.filter((x) => x !== d.id);
+    dropChats([d.id]);
   });
   core.on("chat.items", (d: { id: string; items: ChatItem[] }) => {
     chats.update((c) => {

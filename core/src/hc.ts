@@ -55,6 +55,9 @@ export interface HcEvent {
   data: any;
 }
 
+/** The longest an hc call waits for its answer (terminal.run starts a process; the rest are quick). */
+const HC_TIMEOUT_MS = 30_000;
+
 export class HcError extends Error {
   kind?: string;
   hint?: string;
@@ -219,7 +222,17 @@ export class HcClient extends EventEmitter {
     const id = this.nextId++;
     const msg = JSON.stringify({ jsonrpc: "2.0", id, method, params });
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, method });
+      // An hc that stops answering: the call fails rather than wait (and pile up) for ever.
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(id)) return;
+        reject(new HcError(`${method}: no answer from herdr-core in ${HC_TIMEOUT_MS / 1000} s`, "timeout"));
+      }, HC_TIMEOUT_MS);
+      timer.unref?.();
+      const done = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => {
+        clearTimeout(timer);
+        f(...a);
+      };
+      this.pending.set(id, { resolve: done(resolve), reject: done(reject), method });
       if (this.framed) this.write(encodeFrame(0, Kind.DATA, Buffer.from(msg, "utf8")));
       else this.write(msg + "\n");
     });

@@ -3,6 +3,9 @@
 import { StringDecoder } from "node:string_decoder";
 import { closeSync, existsSync, fstatSync, openSync, readSync, watch, type FSWatcher } from "node:fs";
 
+/** The most read at once: a transcript of hundreds of megabytes is taken in pieces, never as one string. */
+const CHUNK = 8 * 1024 * 1024;
+
 export class JsonlTail {
   private offset = 0;
   private partial = "";
@@ -43,8 +46,15 @@ export class JsonlTail {
     } catch {}
   }
 
-  /** Read whatever was appended since last time. */
+  /** Read whatever was appended since last time. A failure (a file gone mid-read, a projector's
+   * throw) is left for the next poll: it never stops the timer or the caller's connect. */
   poll() {
+    try {
+      this.read();
+    } catch {}
+  }
+
+  private read() {
     if (this.stopped) return;
     if (!existsSync(this.path) && this.resolvePath) {
       const p = this.resolvePath();
@@ -72,20 +82,17 @@ export class JsonlTail {
         this.decoder = new StringDecoder("utf8");
       }
       if (size === this.offset) return;
-      const len = size - this.offset;
-      const buf = Buffer.alloc(len);
-      let read = 0;
-      while (read < len) {
-        const n = readSync(fd, buf, read, len - read, this.offset + read);
+      const buf = Buffer.allocUnsafe(Math.min(CHUNK, size - this.offset));
+      while (this.offset < size && !this.stopped) {
+        const n = readSync(fd, buf, 0, Math.min(buf.length, size - this.offset), this.offset);
         if (n <= 0) break;
-        read += n;
+        this.offset += n;
+        const text = this.partial + this.decoder.write(buf.subarray(0, n));
+        const parts = text.split("\n");
+        this.partial = parts.pop() ?? "";
+        const lines = parts.filter((l) => l.trim().length > 0);
+        if (lines.length) this.onLines(lines);
       }
-      this.offset += read;
-      const text = this.partial + this.decoder.write(buf.subarray(0, read));
-      const parts = text.split("\n");
-      this.partial = parts.pop() ?? "";
-      const lines = parts.filter((l) => l.trim().length > 0);
-      if (lines.length) this.onLines(lines);
     } finally {
       closeSync(fd);
     }

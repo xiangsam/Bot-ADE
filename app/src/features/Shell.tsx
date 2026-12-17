@@ -267,7 +267,7 @@ export function CommandPalette() {
     else if (id.startsWith("file:") && a) openProjectFile(a.id, id.slice(5));
     else if (id.startsWith("msg:")) {
       const h = hits()[Number(id.slice(4))];
-      if (h) openAtMatch(h.id, query());
+      if (h) void openAtMatch(h.id, query(), h.item);
     }
   };
   return (

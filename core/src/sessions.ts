@@ -1,8 +1,8 @@
 // The CLIs' own recent sessions, ADE's or not, so one started in a terminal can be picked up in ADE.
 // Read from their transcripts: Claude Code (~/.claude/projects), Codex (~/.codex/sessions) and Pi
 // (~/.pi/agent/sessions). Only the start of each file is read.
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { closeSync, createReadStream, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { claudeProjectsDir } from "./claude.ts";
 import { codexIdFromPath, codexSessionsDir } from "./codex.ts";
@@ -157,8 +157,29 @@ export function listSessions(o: { perProvider?: number; days?: number } = {}): C
 // ---- searching what archived agents said --------------------------------------------------------
 
 type Said = { id: string; kind: "user" | "assistant"; text: string };
-/** Each transcript's messages, kept while the file is unchanged (searches run as the user types). */
-const saidCache = new Map<string, { mtimeMs: number; said: Said[] }>();
+/** Each transcript's messages, kept while the file is unchanged (searches run as the user types).
+ * Least recently used first out, past SAID_BUDGET characters in all. */
+const saidCache = new Map<string, { mtimeMs: number; said: Said[]; chars: number }>();
+const SAID_BUDGET = 50_000_000;
+let saidChars = 0;
+function keepSaid(path: string, mtimeMs: number, said: Said[]) {
+  const old = saidCache.get(path);
+  if (old) {
+    saidChars -= old.chars;
+    saidCache.delete(path);
+  }
+  const chars = said.reduce((n, s) => n + s.text.length, 0);
+  if (chars > SAID_BUDGET) return;
+  saidCache.set(path, { mtimeMs, said, chars });
+  saidChars += chars;
+  for (const [k, v] of saidCache) {
+    if (saidChars <= SAID_BUDGET) break;
+    saidCache.delete(k);
+    saidChars -= v.chars;
+  }
+}
+/** What the search cache holds now, for tests. */
+export const saidCacheSize = () => ({ files: saidCache.size, chars: saidChars });
 const MAX_SEARCH_FILE = 64 * 1024 * 1024;
 
 /** The user and assistant messages of a CLI session's transcript, read by the provider's own projector. */
@@ -169,12 +190,17 @@ async function said(provider: ProviderId, cwd: string, sessionId: string): Promi
   const st = statSync(path);
   if (st.size > MAX_SEARCH_FILE) return [];
   const hit = saidCache.get(path);
-  if (hit && hit.mtimeMs === st.mtimeMs) return hit.said;
+  if (hit && hit.mtimeMs === st.mtimeMs) {
+    // Used again: to the back of the line.
+    saidCache.delete(path);
+    saidCache.set(path, hit);
+    return hit.said;
+  }
   const projector = def.projector();
   const items = new Map<string, Said>();
   if (projector)
-    // Read without holding up the core's other calls (a transcript can be tens of megabytes).
-    for (const line of (await readFile(path, "utf8")).split("\n")) {
+    // Streamed, line by line: neither the core's other calls nor its memory wait on a whole file.
+    for await (const line of createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity })) {
       if (!line) continue;
       try {
         for (const it of projector.push(line).upserts)
@@ -184,7 +210,7 @@ async function said(provider: ProviderId, cwd: string, sessionId: string): Promi
       }
     }
   const out = [...items.values()];
-  saidCache.set(path, { mtimeMs: st.mtimeMs, said: out });
+  keepSaid(path, st.mtimeMs, out);
   return out;
 }
 

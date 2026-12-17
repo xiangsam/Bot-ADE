@@ -152,7 +152,28 @@ function clearKeys(text: string): string[] {
   return keys;
 }
 
-class Session {
+/** A worktree's status is reused this long whatever happens, and at most STATUS_MAX_MS while
+ * its agents rest. */
+const STATUS_FRESH_MS = 10_000;
+const STATUS_MAX_MS = 60_000;
+
+/** Runs at most `n` of the given jobs at once; the rest wait their turn. */
+export function slots(n: number) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(job: () => Promise<T>): Promise<T> => {
+    if (running >= n) await new Promise<void>((r) => waiting.push(r));
+    running++;
+    try {
+      return await job();
+    } finally {
+      running--;
+      waiting.shift()?.();
+    }
+  };
+}
+
+export class Session {
   id: string;
   provider: ProviderId;
   term: HcTerminal;
@@ -213,26 +234,72 @@ class Session {
     this.createdMs = term.created_ms ?? Date.now();
   }
 
+  /** Each item's place in `order`, for a chat window's bounds. */
+  pos = new Map<string, number>();
+
   upsert(it: ChatItem): boolean {
     const prev = this.items.get(it.id);
-    if (!prev) this.order.push(it.id);
+    if (!prev) {
+      this.pos.set(it.id, this.order.length);
+      this.order.push(it.id);
+    }
     else if (JSON.stringify(prev) === JSON.stringify(it)) return false;
     this.items.set(it.id, it);
     if (it.kind === "assistant") this.lastText = it.text;
     return true;
   }
 
+  /** `order` was cut (a rewind): the places again. */
+  reindex() {
+    this.pos = new Map(this.order.map((id, i) => [id, i]));
+    this.firstUserId = undefined;
+  }
+
+  private firstUserId?: string;
+  /** The first message of the user's: found once, not looked for in the whole chat on each view. */
+  firstUser(): ChatItem | undefined {
+    const known = this.firstUserId && this.items.get(this.firstUserId);
+    if (known) return known;
+    for (const id of this.order) {
+      const it = this.items.get(id);
+      if (it?.kind === "user") {
+        this.firstUserId = id;
+        return it;
+      }
+    }
+    return undefined;
+  }
+
+  /** The latest message of the user's among the last `within` items. */
+  lastUser(within: number): ChatItem | undefined {
+    for (let i = this.order.length - 1; i >= 0 && i >= this.order.length - within; i--) {
+      const it = this.items.get(this.order[i]);
+      if (it?.kind === "user") return it;
+    }
+    return undefined;
+  }
+
   clearChat() {
     this.items.clear();
     this.order = [];
+    this.pos.clear();
+    this.firstUserId = undefined;
     this.title = undefined;
     this.lastText = undefined;
   }
 
-  list(): ChatItem[] {
-    return this.order.map((id) => this.items.get(id)!).filter(Boolean);
+  list(from = 0, to = this.order.length): ChatItem[] {
+    const out: ChatItem[] = [];
+    for (let i = from; i < to; i++) {
+      const it = this.items.get(this.order[i]);
+      if (it) out.push(it);
+    }
+    return out;
   }
 }
+
+/** The items a chat opens with: the latest ones; earlier ones come a page at a time. */
+export const CHAT_WINDOW = 300;
 
 interface TermStream {
   stream: string;
@@ -244,7 +311,8 @@ interface TermStream {
 export class AgentManager extends EventEmitter {
   hc?: HcClient;
   private sessions = new Map<string, Session>();
-  private openChats = new Set<string>();
+  /** Open chats, and where the app's window of each begins (a place in its session's `order`). */
+  private openChats = new Map<string, number>();
   /** Worktrees whose branch is being renamed from their agent's title. */
   private naming = new Set<string>();
   private streams = new Map<string, TermStream>();
@@ -354,7 +422,7 @@ export class AgentManager extends EventEmitter {
     if (s.forkPreview) {
       s.forkPreview = false;
       s.clearChat();
-      if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: [] });
+      if (this.openChats.has(s.id)) this.resetChat(s);
       this.markDirty(s.id);
     }
     s.projector = def.projector();
@@ -411,6 +479,7 @@ export class AgentManager extends EventEmitter {
         // Claude Code's /rewind: what came after the point it went back to is gone.
         for (const id of upd.removes) s.items.delete(id);
         s.order = s.order.filter((id) => s.items.has(id));
+        s.reindex();
         reset = true;
       }
       for (let it of upd.upserts) {
@@ -435,8 +504,8 @@ export class AgentManager extends EventEmitter {
     if (latest) s.lastTranscriptMs = Math.max(s.lastTranscriptMs, Math.min(latest, Date.now()));
     else if (!first) s.lastTranscriptMs = Date.now();
     else s.lastTranscriptMs = 1;
-    if (reset && this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
-    else if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
+    if (reset && this.openChats.has(s.id)) this.resetChat(s);
+    else if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
     this.markDirty(s.id);
     this.nameBranch(s);
   }
@@ -446,7 +515,7 @@ export class AgentManager extends EventEmitter {
   private nameBranch(s: Session) {
     const w = this.worktreeOf(s);
     if (!w?.provisional || this.naming.has(w.id)) return;
-    const first = s.order.map((id) => s.items.get(id)).find((it) => it?.kind === "user");
+    const first = s.firstUser();
     const title = s.customTitle || s.title || (first?.kind === "user" ? first.text : "");
     if (!title.trim()) return;
     this.naming.add(w.id);
@@ -607,7 +676,7 @@ export class AgentManager extends EventEmitter {
       if (settle) stop(row, settle);
       else if ((s.subagents!.quietMs(call) ?? 0) > 15 * 60_000) stop(row, "Its sub-agent stopped writing for 15 minutes");
     }
-    if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
+    if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
   }
 
   /** Send the first message once the CLI is ready for input. */
@@ -747,7 +816,7 @@ export class AgentManager extends EventEmitter {
     this.setSessionId(s, sid);
     s.clearChat();
     this.startTail(s);
-    if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
+    if (this.openChats.has(s.id)) this.resetChat(s);
     this.markDirty(s.id);
   }
 
@@ -812,17 +881,12 @@ export class AgentManager extends EventEmitter {
     const wt = this.worktreeOf(s);
     const turn = s.term.turn ?? 0;
     const seen = this.state.state.seenTurn[s.id] ?? 0;
-    const firstUser = s.list().find((i) => i.kind === "user") as any;
+    const firstUser = s.firstUser() as any;
     const working = state === "working" || state === "starting";
     if (!working) s.workingSince = undefined;
     else if (!s.workingSince) {
       // The turn's message, when the transcript has it and it is recent; else now.
-      const items = s.list();
-      let last: any;
-      for (let i = items.length - 1; i >= 0 && i >= items.length - 200; i--) if (items[i].kind === "user") {
-        last = items[i];
-        break;
-      }
+      const last: any = s.lastUser(200);
       const t = last?.ts ? Date.parse(last.ts) : NaN;
       s.workingSince = !Number.isNaN(t) && Date.now() - t < 6 * 3600_000 ? t : Date.now();
     }
@@ -1110,7 +1174,7 @@ export class AgentManager extends EventEmitter {
       if (s.forkPreview) {
         s.clearChat();
         this.startTail(s);
-        if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
+        if (this.openChats.has(s.id)) this.resetChat(s);
         this.markDirty(s.id);
       }
     }
@@ -1156,7 +1220,7 @@ export class AgentManager extends EventEmitter {
     s.pid = undefined;
     if (s.sessionId !== before) {
       this.startTail(s);
-      if (this.openChats.has(id)) this.emit("chat.reset", { id, items: s.list() });
+      if (this.openChats.has(id)) this.resetChat(s);
     }
     s.lsofMisses = 0;
     s.sentAny = false;
@@ -1353,7 +1417,8 @@ export class AgentManager extends EventEmitter {
       if (at >= 0) {
         for (const id of s.order.slice(at)) s.items.delete(id);
         s.order = s.order.slice(0, at);
-        if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
+        s.reindex();
+        if (this.openChats.has(s.id)) this.resetChat(s);
       }
       // Once Claude's dialog has closed and its input holds the message, clear it there (a send
       // waits for this) and hand the text to the composer.
@@ -1606,11 +1671,43 @@ export class AgentManager extends EventEmitter {
     return { path };
   }
 
-  openChat(id: string): { items: ChatItem[]; agent: AgentView } {
+  /** The chat's latest items and how many came before them (see `chatPage`). */
+  openChat(id: string): { items: ChatItem[]; more: number; agent: AgentView } {
     const s = this.need(id);
-    this.openChats.add(id);
     s.tail?.poll();
-    return { items: s.list(), agent: this.view(s) };
+    return { ...this.chatWindow(s), agent: this.view(s) };
+  }
+
+  /** Up to `limit` items before the app's window (0: all of them), which then grows to include them. */
+  chatPage(id: string, limit = CHAT_WINDOW): { items: ChatItem[]; more: number } {
+    const s = this.need(id);
+    const to = Math.min(this.openChats.get(id) ?? s.order.length, s.order.length);
+    const from = limit > 0 ? Math.max(0, to - limit) : 0;
+    if (this.openChats.has(id)) this.openChats.set(id, from);
+    return { items: s.list(from, to), more: from };
+  }
+
+  /** The whole conversation, for a copy of it: the window stays as it is. */
+  chatAll(id: string): ChatItem[] {
+    return this.need(id).list();
+  }
+
+  private chatWindow(s: Session): { items: ChatItem[]; more: number } {
+    const from = Math.max(0, s.order.length - CHAT_WINDOW);
+    this.openChats.set(s.id, from);
+    return { items: s.list(from), more: from };
+  }
+
+  /** The chat changed past patching (a rewind, a new session): the app gets its window again. */
+  private resetChat(s: Session) {
+    if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, ...this.chatWindow(s) });
+  }
+
+  /** Changed items the app holds, or new ones; an old row outside its window waits for its page. */
+  private emitItems(s: Session, changed: ChatItem[]) {
+    const from = this.openChats.get(s.id) ?? 0;
+    const shown = from ? changed.filter((it) => (s.pos.get(it.id) ?? Infinity) >= from) : changed;
+    if (shown.length) this.emit("chat.items", { id: s.id, items: shown });
   }
 
   closeChat(id: string) {
@@ -2096,9 +2193,46 @@ export class AgentManager extends EventEmitter {
     }
   }
 
-  async worktrees(): Promise<WorktreeView[]> {
+  /** Each worktree's last status: when it was read, and its agents' states then. */
+  private statusCache = new Map<string, { at: number; sig: string; st?: WorktreeStatus }>();
+  /** The listing under way: callers meanwhile share it. */
+  private listing?: Promise<WorktreeView[]>;
+  /** At most four worktrees' git at once (each status is several processes). */
+  private statusSlots = slots(4);
+
+  /** A git action (commit, push, merge, restore…) changed what a status would say: read it afresh. */
+  staleStatus() {
+    this.statusCache.clear();
+  }
+
+  /** Its agents' states and turns: a status taken under the same ones is still good. */
+  private statusSig(id: string): string {
+    return this.inWorktree(id)
+      .map((s) => `${s.id}:${s.term.state}:${s.workingSince ?? 0}:${s.restSince ?? 0}`)
+      .join(",");
+  }
+
+  worktrees(): Promise<WorktreeView[]> {
+    this.listing ??= this.listWorktrees().finally(() => (this.listing = undefined));
+    return this.listing;
+  }
+
+  private async listWorktrees(): Promise<WorktreeView[]> {
     const list = this.state.state.worktrees ?? [];
-    return Promise.all(list.map(async (w) => ({ ...w, repoName: basename(w.repo), status: await worktreeStatus(w).catch(() => undefined) })));
+    const now = Date.now();
+    for (const id of this.statusCache.keys()) if (!list.some((w) => w.id === id)) this.statusCache.delete(id);
+    return Promise.all(list.map(async (w) => ({ ...w, repoName: basename(w.repo), status: await this.statusOf(w, now) })));
+  }
+
+  /** Read again at most every 10 s, and then only once its agents changed state or a minute has
+   * passed (work from outside ADE: an editor, the user's own terminal). */
+  private async statusOf(w: Worktree, now: number): Promise<WorktreeStatus | undefined> {
+    const sig = this.statusSig(w.id);
+    const c = this.statusCache.get(w.id);
+    if (c && (now - c.at < STATUS_FRESH_MS || (c.sig === sig && now - c.at < STATUS_MAX_MS))) return c.st;
+    const st = await this.statusSlots(() => worktreeStatus(w)).catch(() => undefined);
+    this.statusCache.set(w.id, { at: Date.now(), sig, st });
+    return st;
   }
 
   worktreeDiff(id: string): Promise<string> {
