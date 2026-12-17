@@ -237,3 +237,46 @@ test("a provisional branch takes the agent's title, unless it was pushed or move
   const theirs = { ...(await createWorktree({ repo: r, name: "work", provisional: true })), newBranch: false };
   assert.equal(await renameBranch(theirs, "Something"), null);
 });
+
+test("what would be lost: untracked files whatever status shows, ignored files of its own", async () => {
+  const { ignoredWork } = await import("../src/worktrees.ts");
+  const r = repo();
+  writeFileSync(join(r, ".gitignore"), "*.env\nbuild/\n");
+  writeFileSync(join(r, "shared.env"), "A=1\n");
+  git(r, "add", ".gitignore");
+  git(r, "commit", "-qm", "ignore");
+  git(r, "config", "status.showUntrackedFiles", "no");
+  const w = await createWorktree({ repo: r, name: "lose" });
+  writeFileSync(join(w.path, "notes.md"), "mine\n");
+  assert.equal((await worktreeStatus(w)).dirty, 1, "untracked counts although status hides it");
+  // A copy of the repo's own ignored file isn't lost; a build folder is made again; a file of its own is.
+  copyIncluded(r, w.path, ["shared.env"]);
+  execFileSync("mkdir", ["-p", join(w.path, "build")]);
+  writeFileSync(join(w.path, "build", "out.js"), "x");
+  assert.equal(await ignoredWork(w), 0);
+  writeFileSync(join(w.path, "local.env"), "SECRET=1\n");
+  assert.equal(await ignoredWork(w), 1);
+  // Removed without force: git refuses while the untracked file is there, and the branch can stay.
+  await assert.rejects(removeWorktree(w, false, { keepBranch: true }), /uncommitted/);
+  execFileSync("rm", [join(w.path, "notes.md"), join(w.path, "local.env")]);
+  assert.deepEqual(await removeWorktree(w, false, { keepBranch: true }), { branchDeleted: false });
+  assert.equal(git(r, "branch", "--list", w.branch), w.branch);
+});
+
+test("restored after its branch went: made again from the pushed branch, tracking it", async () => {
+  const origin = realpathSync(mkdtempSync(join(tmpdir(), "ade-wt-origin-")));
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  const r = repo();
+  git(r, "remote", "add", "origin", origin);
+  git(r, "push", "-q", "origin", "main");
+  const w = await createWorktree({ repo: r, name: "pushed" });
+  writeFileSync(join(w.path, "a.txt"), "agent work\n");
+  git(w.path, "commit", "-qam", "agent work");
+  git(w.path, "push", "-q", "-u", "origin", w.branch);
+  const work = git(w.path, "rev-parse", "HEAD");
+  // Pushed, so `git branch -d` takes it: the case the user's own Remove leaves.
+  assert.deepEqual(await removeWorktree(w, true), { branchDeleted: true });
+  const again = await createWorktree({ repo: r, name: "x", branch: w.branch, path: w.path, restore: { newBranch: true, baseBranch: "main", base: w.base } });
+  assert.equal(git(again.path, "rev-parse", "HEAD"), work);
+  assert.equal(git(again.path, "rev-parse", "--abbrev-ref", "@{upstream}"), `origin/${w.branch}`);
+});

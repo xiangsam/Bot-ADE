@@ -428,7 +428,7 @@ export async function fetchPullRequest(
   let branch = own ? info!.headRefName! : `pr/${n}`;
   if (!(await git(repo, ["check-ref-format", "--branch", branch]).then(() => true, () => false))) branch = `pr/${n}`;
   const local = (await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).catch(() => "")).trim();
-  const pushNote = own ? undefined : `Working on ${branch}: a push from it makes a new branch on ${remote}; it doesn't update the pull request.`;
+  const pushNote = own ? undefined : `Pushing ${branch} won't update pull request #${n}.`;
   if (!local) {
     await git(repo, ["update-ref", `refs/heads/${branch}`, prHead]);
     if (own) {

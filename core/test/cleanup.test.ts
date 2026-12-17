@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanupReason, MERGED_IDLE_MS, type CleanupFacts } from "../src/cleanup.ts";
+import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts } from "../src/cleanup.ts";
 
 const now = Date.UTC(2026, 11, 17);
 const day = 86_400_000;
@@ -9,6 +9,7 @@ const base: CleanupFacts = {
   lastUsedMs: now - 30 * day,
   exists: true,
   dirty: 0,
+  ignored: 0,
   detached: false,
   head: "abc",
   upstream: { ahead: 0, behind: 0 },
@@ -31,6 +32,7 @@ test("merged: only when the merged head is what it has, clean and in step", () =
   assert.equal(cleanupReason(f({ pr: { state: "OPEN", headOid: "abc" } }), p, now), null);
   assert.equal(cleanupReason(f({ pr: { state: "MERGED", headOid: "def" } }), p, now), null, "commits after the merged head");
   assert.equal(cleanupReason(f({ dirty: 1 }), p, now), null);
+  assert.equal(cleanupReason(f({ ignored: 1 }), p, now), null, "a local .env of its own");
   assert.equal(cleanupReason(f({ upstream: { ahead: 1, behind: 0 } }), p, now), null);
   assert.equal(cleanupReason(f({ upstream: { ahead: 0, behind: 2 } }), p, now), null);
   assert.equal(cleanupReason(f({ detached: true }), p, now), null);
@@ -58,4 +60,11 @@ test("unused: after N days with no agent in it, unless it has local work", () =>
   assert.equal(cleanupReason(f({ pr: null, upstream: undefined, aheadOfBase: 2 }), p, now), null, "never pushed, not merged");
   assert.equal(cleanupReason(f({ pr: null, upstream: undefined, aheadOfBase: 2, mergedLocally: true }), p, now), "unused");
   assert.equal(cleanupReason(f({ pr: null, upstream: undefined, aheadOfBase: 0 }), p, now), "unused", "no commits of its own");
+});
+
+test("one toast for a sweep", () => {
+  assert.equal(cleanupText([{ branch: "ade/x", reason: "merged" }]), "Removed “ade/x”: its pull request was merged.");
+  assert.equal(cleanupText([{ branch: "ade/y", reason: "unused", days: 7 }]), "Removed “ade/y”: unused for 7 days.");
+  assert.equal(cleanupText([{ branch: "ade/x", reason: "merged" }, { branch: "ade/y", reason: "unused", days: 7 }]), "Removed 2 worktrees: ade/x, ade/y.");
+  assert.equal(cleanupText([{ branch: "ade/x", reason: "merged", archived: ["Fix login"] }]), "Removed “ade/x”: its pull request was merged. Archived “Fix login”.");
 });

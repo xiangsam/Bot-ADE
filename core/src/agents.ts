@@ -15,7 +15,7 @@ import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
-import { cleanupReason, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
+import { cleanupReason, cleanupText, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { listSessions, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
@@ -36,7 +36,7 @@ const real = (p: string) => {
     return p;
   }
 };
-import { changesDiff, copyIncluded, createWorktree, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
+import { changesDiff, copyIncluded, createWorktree, ignoredWork, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
 import { inScratch, initGit, newScratch, projectName } from "./scratch.ts";
 
@@ -1688,8 +1688,12 @@ export class AgentManager extends EventEmitter {
 
   private cleaning = false;
   /** Remove the worktrees the user's cleanup settings say may go (see cleanup.ts). */
-  async tickCleanup(now = Date.now()): Promise<{ id: string; branch: string; reason: string }[]> {
-    const prefs = this.state.state.prefs.cleanup as CleanupPrefs | undefined;
+  async tickCleanup(
+    now = Date.now(),
+    o: { rules?: CleanupPrefs; dryRun?: boolean } = {},
+  ): Promise<{ id: string; branch: string; reason: string; days?: number; archived?: string[] }[]> {
+    // Clean Up Now gives its rules (and asks first, with a dry run); the tick uses the settings.
+    const prefs = o.rules ?? (this.state.state.prefs.cleanup as CleanupPrefs | undefined);
     if (!prefs || (!prefs.merged && !(prefs.unusedDays! > 0)) || this.cleaning) return [];
     this.cleaning = true;
     const started = Date.now();
@@ -1699,14 +1703,20 @@ export class AgentManager extends EventEmitter {
         const facts = await this.cleanupFacts(w, prefs);
         const reason = cleanupReason(facts, prefs, now);
         if (!reason) continue;
+        if (o.dryRun) {
+          done.push({ id: w.id, branch: w.branch, reason, days: prefs.unusedDays });
+          continue;
+        }
         // Looked at again just before: an agent may have started in it meanwhile.
         const again = cleanupReason(await this.cleanupFacts(w, prefs), prefs, now + (Date.now() - started));
         if (again !== reason) continue;
         try {
-          await this.removeWorktree(w.id);
-          done.push({ id: w.id, branch: w.branch, reason });
+          const archived = this.inWorktree(w.id).filter((s) => !s.term.labels?.[L.role]).map((s) => this.view(s).title);
+          // Not forced: git itself refuses a worktree with changes; and the branch stays, so an
+          // archived agent comes back to its own commits.
+          await this.removeWorktree(w.id, false, { auto: true });
+          done.push({ id: w.id, branch: w.branch, reason, days: prefs.unusedDays, archived });
           this.emit("log", `cleanup: removed worktree ${w.branch} (${reason})`);
-          this.emit("notice", { text: reason === "merged" ? `Cleaned up “${w.branch}”: its pull request was merged` : `Cleaned up “${w.branch}”: unused for ${prefs.unusedDays} days` });
         } catch (e) {
           this.emit("log", `cleanup: kept worktree ${w.branch}: ${(e as Error).message}`);
         }
@@ -1714,20 +1724,27 @@ export class AgentManager extends EventEmitter {
     } finally {
       this.cleaning = false;
     }
+    // One toast for the sweep, however many went.
+    if (!o.dryRun && done.length) this.emit("notice", { text: cleanupText(done) });
     return done;
   }
 
   private async cleanupFacts(w: Worktree, prefs: CleanupPrefs): Promise<CleanupFacts> {
     const sessions = this.inWorktree(w.id).map((s) => this.view(s));
     const archived = this.state.state.archived.filter((a) => a.worktree?.path === w.path).map((a) => a.archivedMs ?? 0);
-    const st = await worktreeStatus(w);
+    let st = await worktreeStatus(w);
+    // Git can't read it (its repo moved, a broken .git file): as if it weren't there.
+    if (st.exists && !(await git(w.path, ["rev-parse", "--git-dir"]).then(() => true, () => false))) st = { ...st, exists: false };
+    // Worked on outside ADE (a commit, a checkout from the user's own terminal) counts as used.
+    const reflogMs = st.exists ? Number((await git(w.path, ["reflog", "-1", "--format=%ct", "HEAD"]).catch(() => "")).trim()) * 1000 || 0 : 0;
     const head = st.exists ? (await git(w.path, ["rev-parse", "HEAD"]).catch(() => "")).trim() || undefined : undefined;
     const upstream = st.exists ? await upstreamCounts(w.path) : null;
     return {
       sessions: sessions.map((v) => ({ state: v.state, activityMs: v.activityMs })),
-      lastUsedMs: Math.max(w.createdMs, ...sessions.map((v) => v.activityMs), ...archived),
+      lastUsedMs: Math.max(w.createdMs, reflogMs, ...sessions.map((v) => v.activityMs), ...archived),
       exists: st.exists,
       dirty: st.dirty,
+      ignored: st.exists ? await ignoredWork(w) : 0,
       detached: st.detached,
       head,
       upstream: upstream ?? undefined,
@@ -2078,7 +2095,7 @@ export class AgentManager extends EventEmitter {
 
   /** Remove a worktree: its agents and terminals are archived, its teardown runs, and the folder
    * goes. With uncommitted changes it refuses (kind "dirty") unless `force`. */
-  async removeWorktree(id: string, force = false): Promise<{ branchDeleted: boolean }> {
+  async removeWorktree(id: string, force = false, o: { auto?: boolean } = {}): Promise<{ branchDeleted: boolean }> {
     const w = this.needWorktree(id);
     if (!force) {
       const st = await worktreeStatus(w);
@@ -2109,7 +2126,8 @@ export class AgentManager extends EventEmitter {
       }
     }
     // A repo that was moved or deleted: nothing left for git to do, only the record to drop.
-    const r = existsSync(w.repo) ? await removeWorktree(w, true) : { branchDeleted: false };
+    // The user's Remove (after the dialog said what goes) forces; cleanup never does.
+    const r = existsSync(w.repo) ? await removeWorktree(w, !o.auto, { keepBranch: o.auto }) : { branchDeleted: false };
     this.state.state.worktrees = (this.state.state.worktrees ?? []).filter((x) => x.id !== id);
     this.state.save();
     this.emit("worktrees", {});

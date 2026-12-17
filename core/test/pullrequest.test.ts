@@ -89,6 +89,6 @@ test("a pull request from the main line gets pr/<n>, and pr/<n> says a push won'
   const r = await fetchPullRequest(repo, 7, { number: 7, headRefName: "main", crossRepo: false });
   assert.equal(r.branch, "pr/7");
   assert.equal(g(repo, "rev-parse", "pr/7"), head);
-  assert.match(r.note ?? "", /doesn't update the pull request/);
+  assert.equal(r.note, "Pushing pr/7 won't update pull request #7.");
   assert.notEqual(g(repo, "rev-parse", "main"), head, "main is left alone");
 });

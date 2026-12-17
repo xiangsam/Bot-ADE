@@ -541,3 +541,10 @@ test("usage limits: when each CLI's wording says the limit resets", async () => 
   expect(limitReset("You've hit your usage limit. Try again at Dec 19th, 2026 3:45 PM.", now)).toBe(at(19, 15, 45));
   expect(limitReset("Weekly limit reached ∙ resets Jan 2, 9am", now)).toBe(new Date(2027, 0, 2, 9, 0).getTime());
 });
+
+test("a pull request checked out as pr/N says a push won't reach it", async () => {
+  const { prBranchNote } = await import("./src/features/Git");
+  expect(prBranchNote("pr/7")).toBe(" · pushing won't update #7");
+  expect(prBranchNote("feature/login")).toBe("");
+  expect(prBranchNote(null)).toBe("");
+});

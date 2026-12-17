@@ -17,7 +17,10 @@ export interface CleanupFacts {
   /** The newest of: when it was made, its sessions' activity, its archived agents' archiving. */
   lastUsedMs: number;
   exists: boolean;
+  /** Uncommitted changes, every untracked file included. */
   dirty: number;
+  /** Files git ignores that are no copy of the repo's own (a local .env, a database): kept. */
+  ignored: number;
   detached: boolean;
   head?: string;
   /** Against its upstream, when it has one. */
@@ -33,7 +36,7 @@ export const MERGED_IDLE_MS = 10 * 60_000;
 const BUSY = new Set(["working", "starting", "blocked"]);
 
 export function cleanupReason(f: CleanupFacts, p: CleanupPrefs | undefined, now = Date.now()): "merged" | "unused" | null {
-  if (!p || !f.exists || f.dirty > 0 || f.detached) return null;
+  if (!p || !f.exists || f.dirty > 0 || f.ignored > 0 || f.detached) return null;
   const live = f.sessions.filter((s) => s.state !== "ended");
   if (p.merged && f.pr?.state === "MERGED" && f.head && f.pr.headOid === f.head) {
     // Nothing of its own left: the merged head is what it has, and it agrees with its upstream.
@@ -48,4 +51,15 @@ export function cleanupReason(f: CleanupFacts, p: CleanupPrefs | undefined, now 
     if (!unpushed) return "unused";
   }
   return null;
+}
+
+/** Why one went, after its name: "its pull request was merged", "unused for 7 days". */
+export const cleanupWhy = (r: { reason: string; days?: number }) => (r.reason === "merged" ? "its pull request was merged" : `unused for ${r.days} days`);
+
+/** The toast for a sweep: one worktree by name, several by count. */
+export function cleanupText(done: { branch: string; reason: string; days?: number; archived?: string[] }[]): string {
+  const agents = done.flatMap((d) => d.archived ?? []);
+  const also = agents.length ? ` Archived ${agents.map((t) => `“${t}”`).join(", ")}.` : "";
+  if (done.length === 1) return `Removed “${done[0].branch}”: ${cleanupWhy(done[0])}.${also}`;
+  return `Removed ${done.length} worktrees: ${done.map((d) => d.branch).join(", ")}.${also}`;
 }

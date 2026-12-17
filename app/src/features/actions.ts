@@ -4,6 +4,7 @@ import { choiceText, snoozeChoices } from "../lib/snooze";
 import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { Agent, ChatItem, Worktree } from "../lib/core";
+import { core } from "../lib/core";
 import {
   setViewMode,
   agents,
@@ -129,6 +130,36 @@ export function worktreeMenu(w: Worktree) {
     { type: "separator" as const },
     { label: "Remove Worktree…", destructive: true, onSelect: () => confirmRemoveWorktree(w.id) },
   ];
+}
+
+/** Settings ▸ Clean Up Now: both cleanup rules once, after showing what they would remove. */
+export async function cleanUpNow(days: number) {
+  type Gone = { id: string; branch: string; reason: string; days?: number };
+  const rules = { merged: true, unusedDays: days };
+  let list: Gone[];
+  try {
+    list = await core.call<Gone[]>("worktrees.cleanup", { rules, dryRun: true });
+  } catch (e) {
+    return toast(String((e as Error).message), "error");
+  }
+  if (!list.length) return toast(`Nothing to clean up: no worktree is merged and idle, or unused for ${days} days.`);
+  const why = (g: Gone) => (g.reason === "merged" ? "pull request merged" : `unused for ${g.days} days`);
+  const r = await AlertDialog.show({
+    title: list.length === 1 ? `Remove “${list[0].branch}”?` : `Remove ${list.length} worktrees?`,
+    description: `${list.map((g) => `${g.branch}: ${why(g)}`).join("\n")}\n\nTheir agents are archived; each is checked again just before it goes.`,
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "remove", label: list.length === 1 ? "Remove Worktree" : `Remove ${list.length} Worktrees`, role: "destructive" },
+    ],
+  });
+  if (r.action !== "remove") return;
+  try {
+    const done = await core.call<Gone[]>("worktrees.cleanup", { rules });
+    if (!done.length) toast("Nothing was removed: they changed since.");
+    refreshWorktrees();
+  } catch (e) {
+    toast(String((e as Error).message), "error");
+  }
 }
 
 export async function confirmArchive(id: string, title: string, live: boolean) {

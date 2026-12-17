@@ -253,7 +253,14 @@ export async function createWorktree(o: {
   const baseBranch = existing
     ? undefined
     : (o.base?.trim() || (await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim()).catch(() => ""))) || undefined;
+  // Coming back to a branch that is gone here but pushed: made again from the remote's, tracking it,
+  // so the conversation finds its own commits rather than whatever HEAD is now.
+  const pushed =
+    wanted && !existing && o.restore
+      ? (await git(repo, ["for-each-ref", "--format=%(refname:short)", `refs/remotes/*/${wanted}`]).catch(() => "")).trim().split("\n").filter(Boolean)[0]
+      : undefined;
   if (existing) await git(repo, ["worktree", "add", path, branch]);
+  else if (pushed) await git(repo, ["worktree", "add", "--track", "-b", branch, path, pushed]);
   else await git(repo, ["worktree", "add", "-b", branch, path, o.base?.trim() || "HEAD"]);
   const base = existing
     ? (await git(repo, ["merge-base", branch, "HEAD"]).catch(() => git(path, ["rev-parse", "HEAD"]))).trim()
@@ -281,11 +288,33 @@ export async function baseOf(w: Worktree): Promise<string> {
   );
 }
 
+/** Files git ignores in a worktree that would be lost with it: each ignored file that isn't the
+ * same as the repo's own (a copied-in .env is). Whole ignored folders (node_modules/, dist/) are
+ * what setup and builds make again, so they don't count. */
+export async function ignoredWork(w: Worktree): Promise<number> {
+  const out = await git(w.path, ["status", "--porcelain", "--ignored=traditional", "--untracked-files=normal"]).catch(() => "");
+  let n = 0;
+  for (const line of out.split("\n")) {
+    if (!line.startsWith("!! ") || line.endsWith("/")) continue;
+    const rel = line.slice(3);
+    try {
+      const mine = readFileSync(join(w.path, rel));
+      const theirs = existsSync(join(w.repo, rel)) ? readFileSync(join(w.repo, rel)) : null;
+      if (!theirs || !mine.equals(theirs)) n++;
+    } catch {
+      n++;
+    }
+    if (n >= 50) break;
+  }
+  return n;
+}
+
 export async function worktreeStatus(w: Worktree): Promise<WorktreeStatus> {
   if (!existsSync(w.path)) return { dirty: 0, ahead: 0, merged: false, exists: false, detached: false };
   const base = await baseOf(w);
   const [porcelain, ahead, merged, detached] = await Promise.all([
-    git(w.path, ["status", "--porcelain"]).catch(() => ""),
+    // Every untracked file, whatever the user's status.showUntrackedFiles says: what would be lost.
+    git(w.path, ["status", "--porcelain", "--untracked-files=all"]).catch(() => ""),
     git(w.path, ["rev-list", "--count", `${base}..HEAD`]).catch(() => "0"),
     w.baseBranch
       ? git(w.repo, ["merge-base", "--is-ancestor", w.branch, w.baseBranch]).then(
@@ -346,7 +375,7 @@ export async function worktreeDiff(w: Worktree): Promise<string> {
 
 /** Remove a worktree: refuses with uncommitted changes unless `force`. Its branch goes too when ADE
  * made it and it is merged (git's own `branch -d` check); otherwise the branch stays. */
-export async function removeWorktree(w: Worktree, force = false): Promise<{ branchDeleted: boolean }> {
+export async function removeWorktree(w: Worktree, force = false, o: { keepBranch?: boolean } = {}): Promise<{ branchDeleted: boolean }> {
   if (existsSync(w.path)) {
     if (!force) {
       const st = await worktreeStatus(w);
@@ -357,7 +386,7 @@ export async function removeWorktree(w: Worktree, force = false): Promise<{ bran
     await git(w.repo, ["worktree", "prune"]).catch(() => "");
   }
   let branchDeleted = false;
-  if (w.newBranch) {
+  if (w.newBranch && !o.keepBranch) {
     branchDeleted = await git(w.repo, ["branch", "-d", w.branch]).then(
       () => true,
       () => false,

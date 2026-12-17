@@ -29,6 +29,12 @@ export function nextAction(st: RepoState | null | undefined, pr: PullRequest | n
   return { kind: "none", reason: "Everything is committed and pushed." };
 }
 
+/** A pull request checked out as pr/N (a fork's): a push from it goes elsewhere. */
+export const prBranchNote = (branch: string | null | undefined) => {
+  const n = /^pr\/(\d+)$/.exec(branch ?? "")?.[1];
+  return n ? ` · pushing won't update #${n}` : "";
+};
+
 /** "#12 · Checks passing", for the pill's tooltip and VoiceOver. */
 export function prText(pr: PullRequest): string {
   const state = pr.state === "MERGED" ? "Merged" : pr.state === "CLOSED" ? "Closed" : pr.draft ? "Draft" : "Open";
@@ -77,7 +83,7 @@ export function GitBar(props: { agent: Agent }) {
         <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
           {next().reason ??
             (st()?.branch
-              ? `${st()!.branch}${st()!.ahead && st()!.remote ? ` · ${st()!.ahead} to push` : ""}${st()!.dirty ? ` · ${st()!.dirty} changed` : ""}`
+              ? `${st()!.branch}${prBranchNote(st()!.branch)}${st()!.ahead && st()!.remote ? ` · ${st()!.ahead} to push` : ""}${st()!.dirty ? ` · ${st()!.dirty} changed` : ""}`
               : "")}
         </Text>
       </View>

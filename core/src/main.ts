@@ -89,7 +89,11 @@ const handlers: Record<string, Handler> = {
   "worktrees.list": () => mgr.worktrees(),
   "worktrees.branches": (p) => mgr.branches(String(p.cwd ?? "")),
   // Cleanup now, as the ten-minute tick does; `now` (a test's clock) only moves it forward.
-  "worktrees.cleanup": (p) => mgr.tickCleanup(typeof p?.now === "number" && p.now > Date.now() ? p.now : Date.now()),
+  "worktrees.cleanup": (p) =>
+    mgr.tickCleanup(typeof p?.now === "number" && p.now > Date.now() ? p.now : Date.now(), {
+      dryRun: p?.dryRun === true,
+      rules: p?.rules && typeof p.rules === "object" ? { merged: p.rules.merged === true, unusedDays: Number(p.rules.unusedDays) > 0 ? Number(p.rules.unusedDays) : undefined } : undefined,
+    }),
   "worktrees.pullRequest": (p) => mgr.pullRequestBranch(String(p?.cwd ?? ""), String(p?.pr ?? "")),
   "worktrees.diff": (p) => mgr.worktreeDiff(String(p.id)),
   "changes.diff": (p) => (p.scope === "turn" ? mgr.turnDiff(String(p.id), p.turn ? Number(p.turn) : undefined) : mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted")),

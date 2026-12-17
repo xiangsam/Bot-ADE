@@ -28,6 +28,7 @@ import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { PullDown } from "../ui/PullDown";
 import { Segmented } from "../ui/Segmented";
 import { Toggle } from "../ui/Toggle";
+import { cleanUpNow } from "./actions";
 import { tint } from "../ui/theme";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
@@ -153,7 +154,6 @@ function General() {
           />
         </Row>
       </Group>
-      <Worktrees />
       <Group footnote="File links in replies and ⌘K's files open here, at the line when there is one.">
         <Row label="Open files in" last>
           <PullDown
@@ -168,6 +168,7 @@ function General() {
           />
         </Row>
       </Group>
+      <Worktrees />
     </>
   );
 }
@@ -179,15 +180,15 @@ const unusedText = (d: number) => (d ? `After ${d} days` : "Never");
 function Worktrees() {
   const c = () => settings().cleanup ?? {};
   return (
-    <Group title="Worktrees" footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes or unpushed commits.">
-      <Row label="Clean up merged pull requests" detail="Archives its agents once they rest, then removes the checkout.">
+    <Group title="Worktrees" footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Its branch stays.">
+      <Row label="Clean up after merged pull requests" detail="Once its agents are idle, archives them and removes the worktree.">
         <Toggle
           checked={!!c().merged}
           onChange={(e) => setSetting("cleanup", { ...c(), merged: e.checked })}
           accessibilityLabel="Clean up worktrees whose pull request is merged"
         />
       </Row>
-      <Row label="Remove unused worktrees" detail="No agent in it, for this long." last>
+      <Row label="Remove unused worktrees" detail="Worktrees with no open agent for this long.">
         <PullDown
           flush
           label={unusedText(c().unusedDays ?? 0)}
@@ -201,6 +202,9 @@ function Worktrees() {
             )
           }
         />
+      </Row>
+      <Row label="Clean up now" detail={`Both rules once, unused meaning ${c().unusedDays || 7} days. Shows what would go first.`} last>
+        <Button label="Clean Up Now…" size="small" onPress={() => void cleanUpNow(c().unusedDays || 7)} />
       </Row>
     </Group>
   );
