@@ -12,7 +12,7 @@ import { codeSpans } from "./Composer";
 import { agentById, agents, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
-import { Icon, ProviderGlyph } from "../ui/Icon";
+import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -1006,14 +1006,21 @@ export function ChatView(props: { agentId: string }) {
         class="flex-1"
         contentClass="pt-4 pb-6"
         empty={
+          <If when={agent()?.role !== "bot"} else={<BotProfile agentId={props.agentId} empty />}>
           <View class="flex-1 items-center justify-center gap-2 pt-24">
             <ProviderGlyph provider={agent()?.provider ?? "shell"} size={30} active />
             <Text class="mt-2 text-[15px] font-semibold text-foreground">{agent()?.providerLabel ?? ""}</Text>
             <Text class="text-[13px] text-muted-foreground">{agent()?.project ? `in ${agent()!.project}` : ""}</Text>
             <Text class="mt-3 text-[12px] text-muted-foreground">Messages appear here as the session runs.</Text>
           </View>
+          </If>
         }
         header={
+          <View>
+          {/* The bot's chat opens on its face, as a messenger's chat opens on its contact. */}
+          <If when={agent()?.role === "bot" && earlierCount(props.agentId) === 0 && items().length > 0}>
+            <BotProfile agentId={props.agentId} />
+          </If>
           <If when={earlierCount(props.agentId) > 0}>
             <If
               when={!chatFull(props.agentId)}
@@ -1034,6 +1041,7 @@ export function ChatView(props: { agentId: string }) {
             </View>
             </If>
           </If>
+          </View>
         }
         footer={
           <View>
@@ -1126,6 +1134,22 @@ function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
       <Icon name="arrow-down" size={13} weight={1.8} tint={tint("foreground")} />
       <If when={props.missed}>
         <View class="absolute right-[-1px] top-[-1px] h-[8px] w-[8px] rounded-full border border-background bg-primary" />
+      </If>
+    </View>
+  );
+}
+
+/** The top of the personal bot's chat: Shepherd's face (acting out its state), its name and what
+ * it runs on. Empty, it also says what to ask it. */
+function BotProfile(props: { agentId: string; empty?: boolean }) {
+  const agent = () => agentById(props.agentId);
+  return (
+    <View class={`items-center gap-1 ${props.empty ? "flex-1 justify-center pt-16" : "pb-6 pt-6"}`}>
+      <ShepherdAvatar size={88} mood={moodOf(agent())} />
+      <Text class="mt-2 text-[17px] font-semibold text-foreground">Shepherd</Text>
+      <Text class="text-[13px] text-muted-foreground">{`Your personal bot, on ${agent()?.providerLabel ?? "its CLI"}`}</Text>
+      <If when={props.empty}>
+        <Text class="mt-3 max-w-[360px] text-center text-[12px] leading-[18px] text-muted-foreground">Ask it how your agents are doing, to start one, or to keep an eye on a run.</Text>
       </If>
     </View>
   );
