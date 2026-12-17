@@ -178,7 +178,7 @@ export function EmptyState() {
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
           />
           <View class="h-[36px] flex-row items-center gap-1 pl-1.5 pr-1.5">
-            <PullDown label={label()} glyph={provider()} a11y={`Harness ${label()}. Change`} onPress={pickHarness} />
+            <PullDown keep label={label()} glyph={provider()} a11y={`Harness ${label()}. Change`} onPress={pickHarness} />
             <PullDown
               label={folder() ? shortName(folder()) : "Choose a project"}
               icon="folder"
@@ -204,7 +204,9 @@ export function EmptyState() {
                 onPress={pickMode}
               />
             </If>
-            <View class="flex-1" />
+            <View class="min-w-0 flex-1" />
+            {/* Never squeezed: the pull-downs truncate first. */}
+            <View class="shrink-0 flex-row items-center gap-1">
             <IconButton
               icon="more"
               label="Branch, Base and More…"
@@ -222,6 +224,7 @@ export function EmptyState() {
             >
               <Icon name="send" size={13} weight={2.2} tint={text().trim() ? tint("background") : tint("faint")} />
             </BaseButton>
+            </View>
           </View>
         </View>
         <Welcome folder={folder()} onPick={(path) => (chosen.set(path), focusField.set(focusField() + 1))} />
