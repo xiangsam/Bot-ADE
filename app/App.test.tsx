@@ -647,15 +647,15 @@ test("Shepherd acts out the bot's state", async () => {
   expect(moodOf({ state: "working" })).toBe("work");
   expect(moodOf({ state: "done", unread: true })).toBe("happy");
   expect(moodOf({ state: "idle" })).toBe("sit");
-  // A paw goes up only when it needs you; the tail wags (moves with the phase) only working or happy.
-  const raised = (m: any) => shepherd(m).length > shepherd("sit").length + (m === "sleep" ? 1 : 0);
-  expect(raised("alert")).toBe(true);
-  expect(raised("sit")).toBe(false);
-  const tail = (m: any, p: number) => shepherd(m, p)[1]!.rotate ?? 0;
-  // Small sizes draw only the head.
-  expect(shepherd("sit", 0, false)).toHaveLength(1);
-  expect(tail("work", 0)).not.toBe(tail("work", 1));
-  expect(tail("sit", 0)).toBe(tail("sit", 1));
-  expect(shepherdSvg("sleep")).toContain("M71 10");
-  expect(shepherdSvg("sit")).not.toContain("M71 10");
+  // Only its head; its upright ear perks when it needs you, droops when sad, twitches at work.
+  expect(shepherd("sit")).toHaveLength(1);
+  const ear = (m: any, p = 0) => shepherd(m, p)[0]!.children![0]!.rotate ?? 0;
+  expect(ear("alert")).toBeLessThan(ear("sit"));
+  expect(ear("sad")).toBeGreaterThan(ear("sit"));
+  expect(ear("work", 0)).not.toBe(ear("work", 1));
+  expect(ear("sit", 0)).toBe(ear("sit", 1));
+  // Asleep, "z z".
+  expect(shepherd("sleep")).toHaveLength(2);
+  expect(shepherdSvg("sleep")).toContain("M424 150");
+  expect(shepherdSvg("sit")).not.toContain("M424 150");
 });

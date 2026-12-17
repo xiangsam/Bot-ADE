@@ -498,3 +498,16 @@ The breed's marks come from `app/shepherd.jpeg`: one ear folded at its tip, a wh
 - **Gradients:** shapes carry `Paint` values. The SVG renderer writes them as `userSpaceOnUse` gradients, and the canvas renderer uses `createLinearGradient` and `createRadialGradient`, so the icon and the in-app bot still come from one source.
 - **Poses:** the whole sitting dog (56 points and up, the Today tab), the head alone (below 40 points), and the head and shoulders (`"bust"`) for the app icon. The bust sits on a light cool tile with a glow behind it and a soft cast shadow.
 - **Moods:** the same as before. The mouth opens only when it's happy.
+
+## Shepherd as a plush head (v0.16.67)
+
+The body is gone. Shepherd is now only the plush, flocked collie head of the user's `app/shepherd.svg` and `app/shepherd.jpeg`, ported shape for shape onto that file's 512 grid (`GRID`):
+- **Look:** warm grey fur, a cream blaze and chin, a puffed double muzzle under a glossy bead nose, bead eyes, caramel brow dots, the left ear flopped over the brow and the right ear upright, and cloud-like cheek tufts.
+- **Materials:** the reference's bounding-box gradients are placed as `userSpaceOnUse` on the grid. Its drop shadows are `Shadow` values: `feDropShadow` in the SVG, canvas shadows in the app, sized by `pointsPerUnit`. Its soft fur edges (`soften`, a Gaussian blur) are drawn in the SVG only, because at the app's sizes they come to less than a point. The head's own soft drop is also SVG only.
+- **One pose at every size:** the sidebar and header marks and the Today tab all draw the same head. The app icon puts it, at 1.66×, on a warm white tile with a glow.
+- **Moods,** carried by the face and ears:
+  - work: eyes look down toward the work, the head tilts, and the upright ear twitches.
+  - alert: ears perked and bobbing, brows up, eyes wide.
+  - happy: smiling ∩ eyes and a bob.
+  - sad: ears down, worried brows, smaller eyes, and a downturned muzzle.
+  - sleep: closed eyes, relaxed ears, and "z z".
