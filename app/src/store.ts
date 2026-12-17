@@ -511,6 +511,10 @@ export function refreshWelcome(fresh = false): Promise<unknown> {
 
 // ---- the sidebar: workspaces (repos) to narrow it to, and sections by time -------------
 /** The repo an agent belongs to: its worktree's repo, else its folder. */
+/** A pull request of the repo `cwd` is in, fetched as a local branch (for New Agent's worktree). */
+export const pullRequestBranch = (cwd: string, pr: string) =>
+  run("Couldn't check out the pull request", () => core.call<{ branch: string; number: number; title?: string; existing: boolean }>("worktrees.pullRequest", { cwd, pr }));
+
 /** Scratch agents are one workspace ("Scratch"), however many folders they have. */
 export const repoKey = (a: Agent) => a.worktree?.repo ?? (a.scratch ? "scratch:" : a.cwd);
 

@@ -45,3 +45,11 @@ test("No Project starts in a scratch folder; several agents still need a reposit
   expect(app.texts()).toContain("Several agents need a git repository, so each can have its own worktree.");
   expect(app.texts()).not.toContain("Choose a project folder.");
 });
+
+test("a pull request typed as the branch: its number or link", async () => {
+  const { prNumber } = await import("./src/features/NewAgent");
+  expect(prNumber("#12")).toBe(12);
+  expect(prNumber("https://github.com/o/r/pull/9/files")).toBe(9);
+  expect(prNumber("fix-12")).toBe(null);
+  expect(prNumber("#")).toBe(null);
+});

@@ -324,6 +324,12 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **⌘Z brings back the agent just archived**, as T3 and Paseo undo an archive. It works for 30 seconds, alongside the toast's Undo. It works only during that window. With no text field focused, a binding takes ⌘Z. From an empty message field (where the focus usually is right after an archive), the Edit menu's Undo becomes "Undo Archive ⌘Z", so the menu bar says what the key will do. Any other field (find, rename, a dialog, a note) keeps its own undo. Each toast's Undo brings back its own agent, even when a later archive came after it. Archiving keeps the worktree and the conversation (removing a worktree is its own step), so Undo is a full restore: the CLI resumes the same session.
 - **Settings ▸ Notifications ▸ Play a sound**, on by default, completes the T3 "Off / On / On with sound" choice. Off posts notifications silently; on uses the sound macOS plays for them. It is dimmed while every kind of notification is off. The badge row says what it counts in its own detail.
 
+## Pull requests into worktrees (v0.16.31)
+
+- **Asking for one:** in New Agent's New Worktree, type the pull request's number (`#123`) or its link as the branch. The field's label becomes "Pull request", and the line under it says what will happen. The palette's "Check Out Pull Request…" opens New Agent on New Worktree with `#` typed. The idle line under the field mentions it too.
+- **What the core does:** `worktrees.pullRequest` fetches `refs/pull/<n>/head` from `origin` (else the first remote) into a local branch. A PR from this repository keeps its own branch name and tracks the remote's, so a push updates the PR. That is what `gh pr checkout` does. A PR from a fork, or one gh can't describe (not signed in, not GitHub), gets `pr/<n>` with no upstream. A local branch of that name already there is used as it is, never moved. A missing PR says so ("No pull request #8", or git's "couldn't find remote ref").
+- **Then:** the agent starts in a worktree on that branch, like any existing branch, so ADE never deletes the branch. If one of ADE's worktrees already has the branch, the agent joins it. Several agents can't share a PR checkout ("A pull request is checked out for one agent at a time").
+
 ## Scratch agents (v0.16.29)
 
 Some work needs no project: a question, a throwaway script, trying a library. This follows T3 Code's "No project".

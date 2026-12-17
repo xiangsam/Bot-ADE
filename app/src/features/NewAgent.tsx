@@ -4,7 +4,7 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, chooseFolder, createAgent, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
+import { branchesOf, chooseFolder, createAgent, pullRequestBranch, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -32,8 +32,11 @@ const presetPrompt = signal<string | null>(null);
 const presetProviders = signal<ProviderId[] | null>(null);
 /** New Agent opens on No Project (⌥⌘N). */
 const presetScratch = signal(false);
-export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; providers?: ProviderId[]; folder?: string; scratch?: boolean }) {
+/** New Agent opens on a new worktree, its branch field ready for a pull request's number. */
+const presetPr = signal(false);
+export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; providers?: ProviderId[]; folder?: string; scratch?: boolean; pullRequest?: boolean }) {
   if (p.scratch) presetScratch.set(true);
+  if (p.pullRequest) presetPr.set(true);
   if (p.prompt) presetPrompt.set(p.prompt);
   if (p.provider) lastProvider.set(p.provider);
   if (p.providers?.length) presetProviders.set(p.providers);
@@ -53,6 +56,12 @@ export function branchPreview(text: string): string {
   let cut = s.slice(0, 40);
   if (s.length > 40 && s[40] !== "-" && cut.lastIndexOf("-") >= 12) cut = cut.slice(0, cut.lastIndexOf("-"));
   return "ade/" + (cut.replace(/-+$/g, "") || "work");
+}
+/** "123", "#123" or a pull request's link → its number (as the core reads it), else null. */
+export function prNumber(text: string): number | null {
+  const t = text.trim();
+  const m = /^#?(\d{1,7})$/.exec(t) || /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d{1,7})(?:[/?#]\S*)?$/.exec(t);
+  return m && Number(m[1]) > 0 ? Number(m[1]) : null;
 }
 /** With several harnesses, each agent's branch: the stem, then the CLI ("ade/fix-login-codex"). */
 export const compareBranches = (stem: string, providers: ProviderId[]) => providers.map((p) => `${stem}-${p}`);
@@ -107,7 +116,9 @@ export function NewAgentDialog() {
       base.set("");
       chosen.set(presetProviders() ?? [lastProvider()]);
       presetProviders.set(null);
-      where.set(lastWhere());
+      where.set(presetPr() ? "worktree" : lastWhere());
+      if (presetPr()) branch.set("#");
+      presetPr.set(false);
       const preset = presetFolder();
       presetFolder.set(null);
       // The bot's own folder is no project: start from the latest one instead.
@@ -137,6 +148,8 @@ export function NewAgentDialog() {
     return () => (live = false);
   });
   const worktreeOn = () => where() === "worktree" && !!repoInfo() && !inWorktree();
+  /** The branch field names a pull request: it is fetched, and the agent works on its branch. */
+  const pr = () => (worktreeOn() || several() ? prNumber(branch()) : null);
 
   const pickBase = () =>
     Menu.popup(
@@ -154,7 +167,9 @@ export function NewAgentDialog() {
         ? "Choose a project folder."
         : several() && (scratch() || !repoInfo() || inWorktree())
           ? "Several agents need a git repository, so each can have its own worktree."
-          : null;
+          : several() && pr()
+            ? "A pull request is checked out for one agent at a time."
+            : null;
 
   // Model and mode, remembered per CLI while the app runs.
   // Unchanged here: Settings ▸ Agents' defaults.
@@ -202,6 +217,9 @@ export function NewAgentDialog() {
     lastProvider.set(provider());
     const shell = provider() === "shell";
     if (repoInfo() && !inWorktree()) lastWhere.set(where());
+    // A pull request: fetched as a local branch first, then a worktree on it like any branch.
+    const prBranch = pr() ? await pullRequestBranch(folder(), branch().trim()) : undefined;
+    if (pr() && !prBranch) return busy.set(false);
     const a = await createAgent({
       provider: provider(),
       cwd: scratch() ? "" : folder(),
@@ -209,7 +227,7 @@ export function NewAgentDialog() {
       prompt: shell ? undefined : prompt(),
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
-      worktree: worktreeOn() && !scratch() ? { branch: branch().trim() || undefined, base: base() || undefined } : undefined,
+      worktree: worktreeOn() && !scratch() ? (prBranch ? { branch: prBranch.branch } : { branch: branch().trim() || undefined, base: base() || undefined }) : undefined,
     });
     busy.set(false);
     if (a) setNewAgentOpen(false);
@@ -363,7 +381,7 @@ export function NewAgentDialog() {
                 </BaseButton>
               </View>
               <View class="flex-1 gap-2">
-                <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "Branch name" : "New branch"}</Text>
+                <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "Branch name" : pr() ? "Pull request" : "New branch"}</Text>
                 <Input
                   value={branch()}
                   onChange={({ value }) => branch.set(value)}
@@ -378,7 +396,9 @@ export function NewAgentDialog() {
             <Text class="text-[11px] leading-[15px] text-muted-foreground">
               {several()
                 ? `Each gets its own checkout in ~/.ade/worktrees, on ${stem() === wantedStem() ? "that name" : stem()} plus ${listText(chosen().map((p) => `-${p}`))}. The repo's ade.json setup runs first.`
-                : "Its own checkout in ~/.ade/worktrees, so it can work beside others. The repo's ade.json setup runs first."}
+                : pr()
+                  ? `Fetches pull request #${pr()} and works on its branch, in its own checkout in ~/.ade/worktrees. The repo's ade.json setup runs first.`
+                  : "Its own checkout in ~/.ade/worktrees, so it can work beside others. For a pull request, type its number (#123) as the branch."}
             </Text>
           </If>
         </View>

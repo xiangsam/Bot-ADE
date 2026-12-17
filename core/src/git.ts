@@ -404,7 +404,7 @@ export async function fetchPullRequest(repo: string, n: number, info?: PrInfo): 
       const j = JSON.parse(await gh(repo, ["pr", "view", String(n), "--json", "number,title,headRefName,isCrossRepository,state"], 30_000));
       info = { number: j.number, title: j.title, headRefName: j.headRefName, crossRepo: !!j.isCrossRepository, state: j.state };
     } catch (e) {
-      if (/could not resolve to a pullrequest|no pull requests found|not found/i.test((e as Error).message)) throw new Error(`No pull request #${n} in this repository.`);
+      if (/could not resolve to a pullrequest|no pull requests found/i.test((e as Error).message)) throw new Error(`No pull request #${n} in this repository.`);
       // gh can't tell (not signed in, not GitHub): the fetch below still can.
     }
   }
