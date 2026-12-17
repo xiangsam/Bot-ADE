@@ -83,7 +83,12 @@ export function readSession(provider: ProviderId, path: string, mtimeMs: number)
     } catch {}
   }
   // A first message too big to read whole still tells the folder.
-  if (!cwd && cut) cwd = cut.slice(0, 8000).match(/"cwd":"((?:[^"\\]|\\.)*)"/)?.[1] ?? "";
+  if (!cwd && cut) {
+    const m = cut.slice(0, 8000).match(/"cwd":("(?:[^"\\]|\\.)*")/);
+    try {
+      cwd = m ? JSON.parse(m[1]) : "";
+    } catch {}
+  }
   if (!cwd || !sessionId) return null;
   const projector = PROVIDERS[provider].projector();
   if (!projector) return null;

@@ -195,7 +195,8 @@ function WorktreeRow(props: { tree: () => Worktree }) {
   );
 }
 
-function Chip(props: { k: string | null; name: string; attention?: number }) {
+/** `squeeze`: the one chip that gives up width when the row is short (the older repo). */
+function Chip(props: { k: string | null; name: string; attention?: number; squeeze?: boolean }) {
   const on = () => selectedWorkspace() === props.k;
   return (
     <View
@@ -205,7 +206,7 @@ function Chip(props: { k: string | null; name: string; attention?: number }) {
       accessibilityState={{ checked: on() }}
       tooltip={props.k ? shortPath(props.k) : undefined}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
-      class={`h-[24px] max-w-[96px] ${props.k ? "min-w-[44px] shrink" : "shrink-0"} flex-row items-center gap-1 overflow-hidden rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`h-[24px] ${props.squeeze ? "min-w-[44px] shrink" : "shrink-0"} ${props.k ? "max-w-[96px]" : ""} flex-row items-center gap-1 overflow-hidden rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.name}
@@ -236,7 +237,7 @@ function Workspaces() {
         <View class="flex-row items-center gap-0.5 overflow-hidden px-2" role="radiogroup" accessibilityLabel="Workspaces">
           <Chip k={null} name="All" />
           <Each of={shown()} key={(w) => w.key}>
-            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} />}
+            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={shown().indexOf(w()) === shown().length - 1 && shown().length > 1} />}
           </Each>
           <If when={more().length > 0}>
             <View
@@ -249,7 +250,7 @@ function Workspaces() {
                   e?.pagePosition,
                 )
               }
-              class="h-[24px] flex-row items-center gap-0.5 rounded-[7px] px-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+              class="h-[24px] shrink-0 flex-row items-center gap-0.5 rounded-[7px] px-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Text class="text-[12px] text-muted-foreground">More</Text>
               <Icon name="chevron-down" size={9} tint={tint("faint")} />

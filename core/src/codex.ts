@@ -1,6 +1,6 @@
 // Codex rollout (~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl) → chat items.
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clip, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
@@ -117,6 +117,44 @@ export function codexOpenRollout(pid: number): Promise<string | undefined | null
       resolve(hit.at(-1));
     });
   });
+}
+
+/** A forked Codex thread's rollout holds only its own lines; its `session_meta` names the parent
+ * and where it forked (`forked_from_ordinal_exclusive`). This returns the parent's lines before
+ * that point (its own parents' first), without their session_meta lines, so the fork's chat
+ * shows the conversation it carries on. Empty for a line that isn't a fork's session_meta. */
+export function codexForkPrefix(line: string, depth = 0): string[] {
+  if (depth > 8 || !line.includes('"forked_from_id"')) return [];
+  let meta: any;
+  try {
+    meta = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const parent = meta?.type === "session_meta" ? meta.payload?.forked_from_id : undefined;
+  if (typeof parent !== "string") return [];
+  const path = codexRolloutPath(parent);
+  if (!path) return [];
+  const upTo = Number(meta.payload.forked_from_ordinal_exclusive);
+  const out: string[] = [];
+  let i = 0;
+  for (const l of readFileSync(path, "utf8").split("\n")) {
+    if (!l) continue;
+    let ordinal = i++;
+    try {
+      const j = JSON.parse(l);
+      if (typeof j.ordinal === "number") ordinal = j.ordinal;
+      if (j.type === "session_meta") {
+        out.push(...codexForkPrefix(l, depth + 1));
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    if (Number.isFinite(upTo) && ordinal >= upTo) break;
+    out.push(l);
+  }
+  return out;
 }
 
 export function codexRolloutPath(id: string): string | undefined {

@@ -64,6 +64,9 @@ export function ArchiveDialog() {
   const query = signal("");
   const chosen = signal<string | null>(null);
   const busy = signal(false);
+  // A hairline over the buttons while the list scrolls, as New Agent shows one.
+  const viewportH = signal(0);
+  const contentH = signal(0);
   const match = (text: string) => {
     const q = query().trim().toLowerCase();
     return !q || text.toLowerCase().includes(q);
@@ -134,7 +137,7 @@ export function ArchiveDialog() {
       <If when={tab() === "cli"}>
         <Text class="text-[12px] text-muted-foreground">Sessions started outside ADE. Opening one resumes it here.</Text>
       </If>
-      <View class="h-[28px] flex-row items-center gap-1.5 rounded-[6px] bg-selection px-2 focus-within:outline-2 focus-within:outline-ring">
+      <View class="h-[28px] flex-row items-center gap-1.5 rounded-[6px] bg-well px-2 focus-within:outline-2 focus-within:outline-ring">
         <Icon name="search" size={13} tint={tint("muted-foreground")} />
         <Input
           autoFocus
@@ -160,17 +163,19 @@ export function ArchiveDialog() {
         }
       >
         {/* Up to 380 pt, less when the window is short (the dialog's height is capped to it). */}
-        <Scroll class="min-h-0 max-h-[380px] shrink" contentClass="gap-[1px]">
+        <Scroll class="min-h-0 max-h-[380px] shrink" contentClass="gap-[1px]" onLayout={(e) => viewportH.set(e.bounds.size.height)}>
+          <View class="gap-[1px]" onLayout={(e) => contentH.set(e.bounds.size.height)}>
           <Each of={entries()} key={(e) => e.key}>
             {(e) => <Row entry={e()} chosen={current()?.key === e().key} onChoose={() => chosen.set(e().key)} onOpen={() => open(e())} />}
           </Each>
+          </View>
         </Scroll>
       </If>
       {/* While open, ↑ ↓ move the choice as in Spotlight (the search field keeps focus). */}
       <If when={isArchiveOpen()}>
         <ArrowKeys onMove={move} />
       </If>
-      <View class="flex-row items-center justify-end gap-2">
+      <View class={`-mx-4 -mt-3 flex-row items-center justify-end gap-2 border-t px-4 pt-3 ${entries().length && contentH() > viewportH() + 1 ? "border-line" : "border-transparent"}`}>
         <Button label="Cancel" onPress={() => setArchiveOpen(false)} />
         <Button
           label={busy() ? "Opening…" : tab() === "cli" ? "Open" : "Resume"}

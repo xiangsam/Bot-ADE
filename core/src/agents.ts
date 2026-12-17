@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
+import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { toolOutput, type ChatItem, type Usage } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
@@ -359,9 +359,11 @@ export class AgentManager extends EventEmitter {
     this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.session]: sid } }).catch(() => {});
   }
 
-  private onLines(s: Session, lines: string[]) {
+  private onLines(s: Session, raw: string[]) {
     const changed: ChatItem[] = [];
     let latest = 0;
+    // A Codex fork: the parent's conversation up to the fork comes first.
+    const lines = s.provider === "codex" ? raw.flatMap((l) => [...codexForkPrefix(l), l]) : raw;
     for (const line of lines) {
       const upd = s.projector!.push(line);
       for (let it of upd.upserts) {

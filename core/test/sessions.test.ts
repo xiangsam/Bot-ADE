@@ -51,3 +51,26 @@ test("a CLI's session: its folder, first message (or the CLI's own title), and m
   const huge = file("5555.jsonl", [{ type: "user", uuid: "u1", cwd: "/work/big", message: { role: "user", content: "x".repeat(2 << 20) } }]);
   assert.deepEqual(readSession("claude", huge, 0), { provider: "claude", sessionId: "5555", cwd: "/work/big", title: "", mtimeMs: 0, messages: 1 });
 });
+
+test("a Codex fork's chat starts with its parent's conversation up to the fork", async () => {
+  const { mkdirSync } = await import("node:fs");
+  const home = mkdtempSync(join(tmpdir(), "ade-cxhome-"));
+  const day = join(home, "sessions", "2026", "12", "17");
+  mkdirSync(day, { recursive: true });
+  const parent = "01a281f1-eeab-77a3-aa37-cf4c3f14e395";
+  const um = (ordinal: number, text: string) => ({ ordinal, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: `u${ordinal}`, content: [{ type: "text", text }] } } });
+  writeFileSync(join(day, `rollout-2026-12-17T12-00-00-${parent}.jsonl`), [{ ordinal: 0, type: "session_meta", payload: { id: parent, cwd: "/w" } }, um(1, "before the fork"), um(2, "after the fork, in the parent")].map(j).join("\n") + "\n");
+  const prev = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  try {
+    const { codexForkPrefix } = await import("../src/codex.ts");
+    const meta = j({ type: "session_meta", payload: { id: "child", cwd: "/w", forked_from_id: parent, forked_from_ordinal_exclusive: 2 } });
+    const lines = codexForkPrefix(meta);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /before the fork/);
+    assert.deepEqual(codexForkPrefix(j({ type: "session_meta", payload: { id: "x" } })), []);
+  } finally {
+    if (prev === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prev;
+  }
+});
