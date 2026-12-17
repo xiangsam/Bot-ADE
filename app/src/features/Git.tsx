@@ -22,6 +22,7 @@ export function nextAction(st: RepoState | null | undefined, pr: PullRequest | n
   if (st.ahead > 0) return { kind: "push" };
   if (st.behind > 0) return { kind: "none", reason: `${st.behind} behind ${st.upstream}: pull first.` };
   if (st.upstream && st.gh && !pr) return { kind: "pr" };
+  if (st.upstream && !st.gh && !pr) return { kind: "none", reason: "Install gh (GitHub CLI) to open a pull request." };
   return { kind: "none", reason: "Everything is committed and pushed." };
 }
 
@@ -34,7 +35,7 @@ export function prText(pr: PullRequest): string {
 }
 
 const checksTint = (pr: PullRequest) =>
-  pr.state === "MERGED" ? "bg-[#8e5cd9]" : pr.checks === "fail" ? "bg-destructive" : pr.checks === "pending" ? "bg-warning" : pr.checks === "pass" ? "bg-success" : "bg-faint";
+  pr.state === "MERGED" ? "bg-merged" : pr.state === "CLOSED" || pr.draft ? "bg-faint" : pr.checks === "fail" ? "bg-destructive" : pr.checks === "pending" ? "bg-warning" : pr.checks === "pass" ? "bg-success" : "bg-faint";
 
 /** The branch's pull request in the agent's header: number and a state dot; opens it on GitHub. */
 export function PrPill(props: { id: string }) {
@@ -43,7 +44,7 @@ export function PrPill(props: { id: string }) {
     <If when={pr()}>
       <BaseButton
         onPress={() => openFile(pr()!.url)}
-        accessibilityLabel={`Pull request ${prText(pr()!)}. Open on GitHub`}
+        accessibilityLabel={`Pull request ${prText(pr()!)}: ${pr()!.title}. Open on GitHub`}
         tooltip={`${prText(pr()!)}\n${pr()!.title}`}
         class="h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
       >
@@ -78,13 +79,13 @@ export function GitBar(props: { agent: Agent }) {
         </Text>
       </View>
       <If when={next().kind === "commit"}>
-        <Button label="Commit…" size="small" variant="prominent" onPress={() => commitOpen.set(true)} />
+        <Button label="Commit…" size="small" onPress={() => commitOpen.set(true)} />
       </If>
       <If when={next().kind === "push"}>
-        <Button label={busy() ? "Pushing…" : "Push"} size="small" variant="prominent" disabled={busy()} onPress={doPush} />
+        <Button label={busy() ? "Pushing…" : "Push"} size="small" disabled={busy()} onPress={doPush} />
       </If>
       <If when={next().kind === "pr"}>
-        <Button label="Create Pull Request…" size="small" variant="prominent" onPress={() => prOpen.set(true)} />
+        <Button label="Create Pull Request…" size="small" onPress={() => prOpen.set(true)} />
       </If>
       <If when={next().kind === "open-pr"}>
         <Button label={`Open #${pr()?.number ?? ""}`} size="small" onPress={() => pr() && openFile(pr()!.url)} />
@@ -95,18 +96,20 @@ export function GitBar(props: { agent: Agent }) {
   );
 }
 
-function CheckRow(props: { on: boolean; label: string; detail?: string; onToggle: () => void }) {
+function CheckRow(props: { on: boolean; mixed?: boolean; label: string; detail?: string; onToggle: () => void }) {
   return (
     <BaseButton
       onPress={props.onToggle}
       role="checkbox"
-      accessibilityState={{ checked: props.on }}
+      accessibilityState={{ checked: props.mixed ? "mixed" : props.on }}
       accessibilityLabel={props.label}
-      class="h-[26px] flex-row items-center gap-2 rounded-[6px] px-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+      class="h-[26px] flex-row items-center gap-2 rounded-[6px] px-1.5 focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <View class={`h-[14px] w-[14px] items-center justify-center rounded-[4px] border ${props.on ? "border-transparent bg-primary" : "border-input bg-field"}`}>
-        <If when={props.on}>
-          <Icon name="check" size={10} weight={2.4} tint={tint("primary-foreground")} />
+      <View
+        class={`h-[14px] w-[14px] items-center justify-center rounded-[3.5px] border ${props.on || props.mixed ? "border-transparent bg-primary" : "border-input bg-card shadow-[0_0.5px_1px_rgba(0,0,0,0.12)]"}`}
+      >
+        <If when={props.mixed} else={<If when={props.on}><Icon name="check" size={10} weight={2.4} tint={tint("primary-foreground")} /></If>}>
+          <View class="h-[1.5px] w-[8px] rounded-full bg-primary-foreground" />
         </If>
       </View>
       <Text class="shrink-0 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
@@ -176,14 +179,13 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
         <Text class="text-[12px] text-muted-foreground">{`${picked().size} of ${files().length} files · in ${props.agent.worktree?.branch ?? props.agent.project}`}</Text>
       </View>
       <View class="max-h-[220px] rounded-[8px] border border-line py-1">
-        <View class="flex-row items-center px-2 pb-1">
-          <BaseButton
-            onPress={() => picked.set(picked().size === files().length ? new Set() : new Set(files().map((f) => f.path)))}
-            accessibilityLabel={picked().size === files().length ? "Choose none" : "Choose all"}
-            class="rounded-[5px] px-1 hover:bg-hover"
-          >
-            <Text class="text-[11px] text-muted-foreground">{picked().size === files().length ? "Select None" : "Select All"}</Text>
-          </BaseButton>
+        <View class="border-b border-line pb-0.5 mb-0.5">
+          <CheckRow
+            on={picked().size === files().length && files().length > 0}
+            mixed={picked().size > 0 && picked().size < files().length}
+            label={`${files().length} file${files().length === 1 ? "" : "s"}`}
+            onToggle={() => picked.set(picked().size === files().length ? new Set() : new Set(files().map((f) => f.path)))}
+          />
         </View>
         <Each of={files()} key={(f) => f.path}>
           {(f) => (
@@ -196,6 +198,7 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
           )}
         </Each>
       </View>
+      <Text class="-mb-2 text-[11px] font-medium text-muted-foreground">Message</Text>
       <Input
         value={message()}
         onChange={({ value }) => message.set(value)}

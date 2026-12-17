@@ -136,7 +136,7 @@ function FileRow(props: { file: () => FileChange; root: string; selected: boolea
             { label: "Open", disabled: props.file().status === "deleted", onSelect: () => openFile(full()) },
             { label: "Reveal in Finder", disabled: props.file().status === "deleted", onSelect: () => revealInFinder(full()) },
             { label: "Copy Path", onSelect: () => Clipboard.writeText(props.file().path).then(() => toast("Copied the path"), () => {}) },
-            ...(props.onDiscard ? [{ type: "separator" as const }, { label: "Discard Changes…", destructive: true, onSelect: props.onDiscard }] : []),
+            ...(props.onDiscard ? [{ type: "separator" as const }, { label: "Discard Changes…", onSelect: props.onDiscard }] : []),
           ],
           e.pagePosition,
         )
@@ -246,7 +246,7 @@ export function ChangesPanel(props: { id: string }) {
         <If when={files()?.length}>
           <View class="flex-row items-center gap-2">
             <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}>
-              {`${scope() === "turn" && turn().n ? `Turn ${turn().n}${turn().running ? " (running)" : ""} · ` : ""}${files()!.length} file${files()!.length === 1 ? "" : "s"} · +${totals().added} −${totals().removed}${scope() === "branch" && base() ? ` · since ${base()}` : ""}`}
+              {`${scope() === "turn" && turn().n ? `Turn ${turn().n}${turn().running ? " · running" : ""} · ` : ""}${files()!.length} file${files()!.length === 1 ? "" : "s"} · +${totals().added} −${totals().removed}${scope() === "branch" && base() ? ` · since ${base()}` : ""}`}
             </Text>
             <If when={canUndo()}>
               <Button label="Undo Turn…" size="small" onPress={() => confirmUndo(props.id, turn().n!, files()!.length)} />
