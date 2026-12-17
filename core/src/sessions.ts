@@ -183,7 +183,7 @@ export const saidCacheSize = () => ({ files: saidCache.size, chars: saidChars })
 const MAX_SEARCH_FILE = 64 * 1024 * 1024;
 
 /** The user and assistant messages of a CLI session's transcript, read by the provider's own projector. */
-async function said(provider: ProviderId, cwd: string, sessionId: string): Promise<Said[]> {
+export async function said(provider: ProviderId, cwd: string, sessionId: string): Promise<Said[]> {
   const def = PROVIDERS[provider];
   const path = def?.transcriptPath(cwd, sessionId, 0, new Set());
   if (!path || !existsSync(path)) return [];

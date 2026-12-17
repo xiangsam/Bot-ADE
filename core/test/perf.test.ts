@@ -282,3 +282,39 @@ test("a jump far back opens a window around the message; later pages run to the 
   (mgr as any).emitItems(s, [s.items.get("a1001")]);
   assert.deepEqual(sent, ["a11", "a1001"]);
 });
+
+test("an ended agent's long chat is put away while closed, keeps what the sidebar shows, and comes back whole", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ade-perf-shelf-"));
+  const file = join(dir, "t.jsonl");
+  const lines: string[] = [];
+  for (let i = 0; i < 1500; i++) {
+    lines.push(JSON.stringify({ type: "user", uuid: `u${i}`, timestamp: "2026-12-01T00:00:00Z", message: { role: "user", content: `question ${i}` } }));
+    lines.push(JSON.stringify({ type: "assistant", uuid: `a${i}`, timestamp: "2026-12-01T00:00:01Z", message: { role: "assistant", content: [{ type: "text", text: `answer ${i}` }] } }));
+  }
+  writeFileSync(file, lines.join("\n") + "\n");
+  const mgr = new AgentManager();
+  const s = new Session("e", "claude", { id: "t", address: "t", cwd: dir, state: "finished", labels: {} } as any);
+  (mgr as any).sessions.set("e", s);
+  const { PROVIDERS } = await import("../src/providers.ts");
+  s.projector = PROVIDERS.claude.projector();
+  s.tail = new JsonlTail(file, (ls) => (mgr as any).onLines(s, ls));
+  s.tail.poll();
+  const count = s.items.size;
+  assert.ok(count >= 2000, `projected ${count}`);
+  const before = mgr.view(s);
+  (mgr as any).shelve(s);
+  assert.equal(s.items.size, 0);
+  const shelvedView = mgr.view(s);
+  assert.equal(shelvedView.items, count);
+  assert.equal(shelvedView.title, before.title);
+  assert.equal(shelvedView.lastText, before.lastText);
+  // Opening reads it again, whole, from the transcript.
+  (mgr as any).startTail = function (x: any) {
+    x.projector = PROVIDERS.claude.projector();
+    x.tail = new JsonlTail(file, (ls) => (mgr as any).onLines(x, ls));
+  };
+  const opened = mgr.openChat("e");
+  assert.equal(s.items.size, count);
+  assert.equal(opened.more + opened.items.length, count);
+  rmSync(dir, { recursive: true, force: true });
+});

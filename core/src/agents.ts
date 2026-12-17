@@ -18,7 +18,7 @@ import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
 import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
-import { listSessions, type CliSession } from "./sessions.ts";
+import { listSessions, said, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
@@ -223,6 +223,8 @@ export class Session {
   flushing = false;
   /** Codex: lsof checks that found no open rollout (the time-window search waits for two). */
   lsofMisses = 0;
+  /** An ended agent's long chat, put away until something needs it: what the sidebar shows of it. */
+  shelved?: { count: number; firstUser?: ChatItem; images: string[]; usage?: unknown; title?: string; lastText?: string };
   /** A screen read, or a look for a new session, is under way. */
   reading = false;
   switchChecking = false;
@@ -308,6 +310,8 @@ export class Session {
 
 /** The items a chat opens with: the latest ones; earlier ones come a page at a time. */
 export const CHAT_WINDOW = 300;
+/** An ended agent's chat this long is put away while it isn't open (see `shelve`). */
+const SHELVE_MIN = 2_000;
 /** The most a jump brings into the app at once (it holds at most 20,000 items of a chat). */
 const CHAT_HELD_LIMIT = 19_000;
 
@@ -479,6 +483,32 @@ export class AgentManager extends EventEmitter {
     if (s.provider === "claude") s.subagents = new ClaudeSubagents(() => s.tail?.file ?? "");
   }
 
+  /** Put an ended agent's long chat away when nobody is looking at it: forty of them, held whole,
+   * would fill the core's memory. What the sidebar shows stays; the rest is read again on need. */
+  private shelve(s: Session) {
+    if (s.shelved || s.term.state === "live" || this.openChats.has(s.id) || s.items.size < SHELVE_MIN) return;
+    const images: string[] = [];
+    for (const it of s.items.values()) for (const p of it.imagePaths ?? []) images.push(p);
+    const keep = { count: s.items.size, firstUser: s.firstUser(), images, usage: s.projector?.usage, title: s.title, lastText: s.lastText };
+    s.clearChat();
+    s.title = keep.title;
+    s.lastText = keep.lastText;
+    s.projector = undefined;
+    s.tail?.stop();
+    s.tail = undefined;
+    s.shelved = keep;
+  }
+
+  /** Its chat back, read again from the transcript, before anything that needs the items. */
+  private unshelve(s: Session) {
+    if (!s.shelved) return;
+    const kept = s.shelved;
+    s.shelved = undefined;
+    this.startTail(s);
+    s.tail?.poll();
+    if (!s.title) s.title = kept.title;
+  }
+
   private toRead: Session[] = [];
   private readTimer?: NodeJS.Timeout;
   private readLater(s: Session) {
@@ -491,6 +521,7 @@ export class AgentManager extends EventEmitter {
     if (!s) return;
     if (this.sessions.get(s.id) === s && s.tail && !s.tail.everRead) {
       s.tail.poll();
+      this.shelve(s);
       this.markDirty(s.id);
     }
     if (this.toRead.length) this.readTimer = setTimeout(() => this.readNext(), 0);
@@ -936,7 +967,7 @@ export class AgentManager extends EventEmitter {
     const wt = this.worktreeOf(s);
     const turn = s.term.turn ?? 0;
     const seen = this.state.state.seenTurn[s.id] ?? 0;
-    const firstUser = s.firstUser() as any;
+    const firstUser = (s.firstUser() ?? s.shelved?.firstUser) as any;
     const working = state === "working" || state === "starting";
     if (!working) s.workingSince = undefined;
     else if (!s.workingSince) {
@@ -957,7 +988,7 @@ export class AgentManager extends EventEmitter {
       provider: s.provider,
       providerLabel: def.label,
       model: s.term.labels?.[L.model],
-      usage: s.projector?.usage,
+      usage: (s.projector?.usage ?? s.shelved?.usage) as any,
       modeLabel: MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       cwd: s.term.cwd,
       project: wt ? basename(wt.repo) : scratch ? "Scratch" : projectName(s.term.cwd),
@@ -982,10 +1013,10 @@ export class AgentManager extends EventEmitter {
       exitCode: s.term.exit_code,
       prompt: state === "blocked" ? s.prompt : null,
       lastText: s.lastText ? s.lastText.slice(0, 160) : undefined,
-      items: s.items.size,
+      items: s.items.size || s.shelved?.count || 0,
       // Its first message waits (for a worktree's setup), or some message has gone to the CLI.
       firstWaiting: s.pendingPrompt ? true : undefined,
-      sentAny: s.sentAny || !!s.firstUser() ? true : undefined,
+      sentAny: s.sentAny || !!s.firstUser() || !!s.shelved?.firstUser ? true : undefined,
     };
   }
 
@@ -1251,6 +1282,8 @@ export class AgentManager extends EventEmitter {
   }
 
   async resume(id: string): Promise<AgentView> {
+    const shelvedOne = this.sessions.get(id);
+    if (shelvedOne) this.unshelve(shelvedOne);
     const hc = this.needHc();
     const s = this.need(id);
     if (s.term.state === "live") return this.view(s);
@@ -1593,23 +1626,24 @@ export class AgentManager extends EventEmitter {
 
   /** Messages across every agent's chat that hold `q` (case-insensitive; "quoted" for the exact
    * case), newest agents first: a few per agent, each with a snippet around the match. */
-  search(q: string, limit = 40): { id: string; title: string; item: string; kind: "user" | "assistant"; snippet: string; ts?: string }[] {
+  async search(q: string, limit = 40): Promise<{ id: string; title: string; item: string; kind: "user" | "assistant"; snippet: string; ts?: string }[]> {
     const exact = /^".+"$/.test(q.trim());
     const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
     if (needle.length < 2) return [];
-    const out: ReturnType<AgentManager["search"]> = [];
+    const out: Awaited<ReturnType<AgentManager["search"]>> = [];
     const order = [...this.sessions.values()].filter((s) => s.provider !== "shell").sort((a, b) => this.view(b).activityMs - this.view(a).activityMs);
     for (const s of order) {
-      const items = s.list();
+      // A shelved chat is searched in its transcript (the archive search's bounded reader).
+      const items: { id: string; kind: string; text?: string; ts?: string }[] = s.shelved && s.sessionId ? await said(s.provider, s.term.cwd, s.sessionId) : s.list();
       let hits = 0;
       for (let i = items.length - 1; i >= 0 && hits < 3; i--) {
         const it = items[i];
-        if (it.kind !== "user" && it.kind !== "assistant") continue;
+        if ((it.kind !== "user" && it.kind !== "assistant") || !it.text) continue;
         const at = exact ? it.text.indexOf(needle) : it.text.toLowerCase().indexOf(needle);
         if (at < 0) continue;
         const from = Math.max(0, at - 40);
         const snippet = `${from > 0 ? "…" : ""}${it.text.slice(from, at + needle.length + 60).replace(/\s+/g, " ").trim()}${at + needle.length + 60 < it.text.length ? "…" : ""}`;
-        out.push({ id: s.id, title: this.view(s).title, item: it.id, kind: it.kind, snippet, ts: it.ts });
+        out.push({ id: s.id, title: this.view(s).title, item: it.id, kind: it.kind as "user" | "assistant", snippet, ts: it.ts });
         hits++;
         if (out.length >= limit) return out;
       }
@@ -1734,6 +1768,7 @@ export class AgentManager extends EventEmitter {
   /** The chat's latest items and how many came before them (see `chatPage`). */
   openChat(id: string): { items: ChatItem[]; more: number; agent: AgentView } {
     const s = this.need(id);
+    this.unshelve(s);
     s.tail?.poll();
     return { ...this.chatWindow(s), agent: this.view(s) };
   }
@@ -1795,12 +1830,15 @@ export class AgentManager extends EventEmitter {
 
   /** The whole conversation, for a copy of it: the window stays as it is. */
   chatAll(id: string): ChatItem[] {
-    return this.need(id).list();
+    const s = this.need(id);
+    this.unshelve(s);
+    return s.list();
   }
 
   /** Copy Conversation: the Markdown goes to the clipboard from here; the app gets its length. */
   async copyChat(id: string): Promise<{ chars: number }> {
     const s = this.need(id);
+    this.unshelve(s);
     const v = this.view(s);
     const md = conversationMarkdown(v.title, v.providerLabel, s.list());
     await toClipboard(md);
@@ -1834,11 +1872,14 @@ export class AgentManager extends EventEmitter {
   closeChat(id: string) {
     this.openChats.delete(id);
     this.chatEnd.delete(id);
+    const s = this.sessions.get(id);
+    if (s) this.shelve(s);
   }
 
   /** A tool row's whole output, when its chat row carries only the start. */
   toolOutput(id: string, item: string): { text: string; kept: boolean } {
     const s = this.need(id);
+    this.unshelve(s);
     const full = s.projector?.full?.get(item);
     const row = s.items.get(item);
     // An old output can be gone from the core's budget; the row's start is all there is then.
@@ -2168,7 +2209,10 @@ export class AgentManager extends EventEmitter {
   /** Image files the loaded chats show: a cache clear keeps them, since they aren't written again. */
   imagesInUse(): Set<string> {
     const used = new Set<string>();
-    for (const s of this.sessions.values()) for (const it of s.items.values()) for (const p of it.imagePaths ?? []) used.add(p);
+    for (const s of this.sessions.values()) {
+      for (const it of s.items.values()) for (const p of it.imagePaths ?? []) used.add(p);
+      for (const p of s.shelved?.images ?? []) used.add(p);
+    }
     return used;
   }
 
@@ -2616,6 +2660,7 @@ export class AgentManager extends EventEmitter {
   /** One agent's state and its latest chat rows, shortened. */
   inspect(id: string, n = 20) {
     const s = this.need(this.resolve(id));
+    this.unshelve(s);
     const v = this.view(s);
     const items = s
       .list()

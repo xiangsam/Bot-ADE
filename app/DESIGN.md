@@ -385,3 +385,4 @@ To build it: add a machine with `hc machine add <host>` (one you're happy for te
 - Codex looks for a new thread only within two minutes of a send; one screen read at a time. hc calls time out after 30 s.
 - Tool outputs kept for Show All share one 48M-character budget across agents (8M each). The archive search keeps up to 50M characters of what it read, and a newer query stops an older one.
 - Automatic cleanup rules a worktree out without git when no rule could hold.
+- An ended agent with a long chat (2,000 items or more) that isn't open is shelved: the core keeps only what the sidebar shows (title, first message, last text, count, usage, image paths) and reads the transcript again when the chat opens, is copied or inspected, or the agent resumes. ⌘K search reads a shelved chat through the archive search's bounded reader.
