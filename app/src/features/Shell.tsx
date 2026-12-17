@@ -35,6 +35,8 @@ import {
   selected,
   setArchiveOpen,
   setNewAgentOpen,
+  startNewAgent,
+  startFocusRequest,
   setPaletteOpen,
   setViewMode,
   openSettings,
@@ -64,6 +66,10 @@ export function EmptyState() {
   effect(() => {
     if (focusField()) field?.focus();
   });
+  // New Agent again while here: back to the message field.
+  effect(() => {
+    if (startFocusRequest()) field?.focus();
+  });
   const folder = () => chosen() ?? projects()[0]?.path ?? "";
   const provider = () => lastProvider();
   const label = () => PROVIDER_LABEL[provider()];
@@ -92,8 +98,12 @@ export function EmptyState() {
     const prompt = text().trim();
     if (busy() || !prompt) return;
     if (missing()) return showInstall(provider() as "claude" | "codex" | "pi");
-    // Without a folder (a first run), New Agent asks for one and keeps what was typed.
-    if (!folder()) return openNewAgentWith({ prompt });
+    // Without a folder (a first run), the folder picker asks for one right here; what was typed stays.
+    if (!folder()) {
+      const r = await chooseFolder();
+      if (!r?.path) return focusField.set(focusField() + 1);
+      chosen.set(r.path);
+    }
     busy.set(true);
     // A terminal takes no first message: what was typed is kept, to paste or send later.
     const shell = provider() === "shell";
@@ -210,7 +220,6 @@ export function EmptyState() {
             <IconButton
               icon="more"
               label="Branch, Base and More…"
-              shortcut={keyLabel("newAgent")}
               tone="muted"
               size="small"
               onPress={() => openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined })}
@@ -269,7 +278,7 @@ export function CommandPalette() {
   const items = () => {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
-      { id: "new", label: "New Agent…", group: "Actions", shortcut: shortcutOf("newAgent") },
+      { id: "new", label: "New Agent", group: "Actions", shortcut: shortcutOf("newAgent") },
       { id: "pr", label: "Check Out Pull Request…", group: "Actions", keywords: ["pr", "github", "review", "worktree"] },
       { id: "scratch", label: "New Scratch Agent…", group: "Actions", shortcut: shortcutOf("newScratch"), keywords: ["no project", "scratch", "temporary"] },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: shortcutOf("archived") },
@@ -312,7 +321,7 @@ export function CommandPalette() {
   const run = (id: string) => {
     setPaletteOpen(false);
     const a = selected();
-    if (id === "new") setNewAgentOpen(true);
+    if (id === "new") startNewAgent();
     else if (id === "scratch") openNewAgentWith({ scratch: true });
     else if (id === "pr") openNewAgentWith({ pullRequest: true });
     else if (id === "archived") setArchiveOpen(true, "archived");

@@ -26,6 +26,7 @@ import {
   setArchiveOpen,
   setListActive,
   setNewAgentOpen,
+  startNewAgent,
   setPaletteOpen,
   setWorkspace,
   sidebarWidth,
@@ -431,7 +432,7 @@ export function Sidebar() {
         <IconButton icon="sidebar" label="Hide Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
         <IconButton icon="search" label="Search" shortcut={keyLabel("palette")} tone="muted" onPress={() => setPaletteOpen(true)} />
         <View class="flex-1" />
-        <IconButton icon="compose" label="New Agent" shortcut={keyLabel("newAgent")} tone="muted" onPress={() => setNewAgentOpen(true)} />
+        <IconButton icon="compose" label="New Agent" shortcut={keyLabel("newAgent")} tone="muted" onPress={startNewAgent} />
       </View>
       <Scroll class="flex-1" contentClass="pb-3" role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>
         <BotRow />

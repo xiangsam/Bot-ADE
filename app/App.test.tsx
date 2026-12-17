@@ -135,9 +135,16 @@ test("the sidebar resizes by dragging its edge, within 220–360 pt", async () =
   expect(width()).toBe(220);
 });
 
-test("⌘Return starts from inside New Agent's message field (here: asks for a folder)", async () => {
+test("New Agent opens the start screen, not the New Agent sheet", async () => {
   const app = await open("./App.tsx", { width: 1100, height: 760 });
   await app.press("label:New Agent");
+  expect(app.texts()).toContain("What should we work on?");
+  expect(app.texts()).not.toContain("Harness");
+});
+
+test("⌘Return starts from inside New Agent's message field (here: asks for a folder)", async () => {
+  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  await app.press("label:Branch, Base and More…");
   await app.type("label:First message", "hi");
   await app.keyboard.press("mod+enter");
   expect(app.texts()).toContain("Choose a project folder.");

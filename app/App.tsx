@@ -35,6 +35,7 @@ import {
   SIDEBAR_MIN,
   sidebarWidth,
   setNewAgentOpen,
+  startNewAgent,
   setArchiveOpen,
   setPaletteOpen,
   setViewMode,
@@ -91,7 +92,7 @@ function applicationMenu() {
       {
         label: "File",
         submenu: [
-          { label: "New Agent…", shortcut: shortcutOf("newAgent"), onSelect: () => setNewAgentOpen(true) },
+          { label: "New Agent", shortcut: shortcutOf("newAgent"), onSelect: startNewAgent },
           { label: "New Scratch Agent…", shortcut: shortcutOf("newScratch"), onSelect: () => openNewAgentWith({ scratch: true }) },
           { label: "Command Palette…", shortcut: shortcutOf("palette"), onSelect: () => setPaletteOpen(!isPaletteOpen()) },
           { type: "separator" },

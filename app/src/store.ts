@@ -486,6 +486,20 @@ export async function restoreArchived(id: string) {
   select(a.id);
 }
 
+/** New Agent (⌘N, the sidebar's compose button): the empty window's start screen, as at first
+ * launch. Pick the CLI, project, model and permissions in its composer and type; the full New Agent
+ * sheet (branches, a base, several CLIs) stays a click away there. */
+const startFocus = signal(0);
+export const startFocusRequest = () => startFocus();
+export function startNewAgent() {
+  paletteOpen.set(false);
+  archiveOpen.set(false);
+  newAgentOpen.set(false);
+  select(null);
+  refreshProjects();
+  startFocus.set(startFocus() + 1);
+}
+
 export function setNewAgentOpen(open: boolean) {
   if (open) {
     paletteOpen.set(false);
