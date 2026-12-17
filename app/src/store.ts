@@ -962,6 +962,17 @@ export async function cycleMode(id: string) {
   const r = await run("Couldn't change the mode", () => core.call("agents.cycleMode", { id }));
   if (r) toast(r.mode ? `Now ${r.mode}` : "Mode changed. See the terminal for which.");
 }
+/** A running CLI's mode, chosen by name: the core steps ⇧⇥ through its cycle to it. */
+export async function setMode(id: string, mode: string) {
+  const r = await run("Couldn't change the mode", () => core.call("agents.setMode", { id, mode }));
+  if (r?.mode) toast(`Now ${r.mode}`);
+}
+/** The modes a running CLI's ⇧⇥ goes through, as its screen names them (core's modeOnScreen).
+ * Claude Code's cycle has Auto (and Bypass) only where enabled: those not there say so when picked. */
+export const RUNNING_MODES: Partial<Record<string, string[]>> = {
+  claude: ["Manual", "Accept edits", "Plan", "Auto"],
+  pi: ["Thinking off", "Minimal", "Low", "Medium", "High", "Xhigh"],
+};
 /** The CLIs whose mode ⇧⇥ cycles in place. */
 export const cyclesMode = (a: { provider: string; state: string }) => (a.provider === "claude" || a.provider === "pi") && a.state !== "ended";
 

@@ -1543,6 +1543,39 @@ export class AgentManager extends EventEmitter {
     return { mode };
   }
 
+  /** A mode chosen by name ("Plan", "High"): the CLIs only cycle (⇧⇥), so this steps through
+   * the cycle, reading the screen after each step, until the screen shows it. A mode this session
+   * never reaches (not enabled for it) ends the cycle where it began, and says so. */
+  async setMode(id: string, target: string): Promise<{ mode?: string }> {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.provider !== "claude" && s.provider !== "pi") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
+    if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    const read = async () => modeOnScreen(s.provider, (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
+    const start = await read();
+    if (!start) throw new Error("Couldn't tell the mode from its screen. Change it in the terminal.");
+    if (start === target) return { mode: start };
+    let mode: string | undefined = start;
+    const seen = new Set([start]);
+    for (let step = 0; step < 10; step++) {
+      const before = mode;
+      await hc.call("terminal.keys", { terminal: s.term.address, keys: ["shift+tab"] });
+      for (const ms of [120, 250, 500, 800]) {
+        await new Promise((r) => setTimeout(r, ms));
+        mode = await read();
+        if (mode && mode !== before) break;
+      }
+      if (!mode || mode === before) break;
+      s.modeNow = mode;
+      this.markDirty(id);
+      if (mode === target) return { mode };
+      // Round again to where it began: the target isn't in this session's cycle.
+      if (seen.has(mode)) break;
+      seen.add(mode);
+    }
+    throw new Error(`${target} isn't available in this session${mode ? ` (it's on ${mode})` : ""}.`);
+  }
+
   async keys(id: string, keys: string[], option?: string, text?: string) {
     const hc = this.needHc();
     const s = this.need(id);

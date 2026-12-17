@@ -32,6 +32,8 @@ import {
   sendMessage,
   cycleMode,
   cyclesMode,
+  setMode,
+  RUNNING_MODES,
   setMessageFocus,
   setDraft,
   slashCommandsOf,
@@ -772,13 +774,16 @@ function modeMenu(a: Agent) {
       : a.provider === "codex"
         ? ["Choose the access level in Codex's menu.", "/approvals"]
         : ["Press ⇧⇥ in the terminal to cycle the thinking level.", undefined];
+  const current = a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
+  // Claude Code and Pi: pick one (the core steps ⇧⇥ to it); the one it's on stays listed even if
+  // it's not among the usual (Bypass permissions, Manual). Codex picks in its own menu.
+  const names = cyclesMode(a) ? RUNNING_MODES[a.provider] ?? [] : [];
+  const list = names.includes(current) || !names.length ? names : [current, ...names];
   return [
-    { label: a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`, checked: true, onSelect: () => {} },
+    ...(list.length
+      ? list.map((m) => ({ label: m, checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
+      : [{ label: current, checked: true, onSelect: () => {} }]),
     { type: "separator" as const },
-    // Claude Code and Pi cycle in place with ⇧⇥, as their own box does; Codex picks in a menu.
-    ...(cyclesMode(a)
-      ? [{ label: a.provider === "pi" ? "Next Thinking Level" : "Next Permission Mode", shortcut: shortcutOf("cycleMode"), disabled: !!a.prompt, onSelect: () => void cycleMode(a.id) }]
-      : []),
     { label: "Change in Terminal…", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
 }
