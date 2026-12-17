@@ -1673,6 +1673,7 @@ export class AgentManager extends EventEmitter {
     const list = this.checkpointsOf(id);
     const cp = list.at(-1);
     if (!cp || cp.n !== n) throw new Error("Only the latest turn can be undone.");
+    if (cp.restored) throw new Error("This turn is already undone.");
     if (!cp.end || this.isBusy(s)) throw new Error("Wait for the turn to end (or stop the agent) first.");
     const top = await topOf(s.term.cwd);
     const others = [];

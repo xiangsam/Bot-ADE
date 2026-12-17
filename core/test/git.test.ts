@@ -141,6 +141,41 @@ test("undo leaves files the turn didn't touch, and refuses when its own files ch
   assert.ok(existsSync(join(r, "inner", ".git")));
 });
 
+test("undo: a file the turn made into a folder; the user's file inside it stops the undo", async () => {
+  const r = repo();
+  writeFileSync(join(r, "foo"), "file\n");
+  writeFileSync(join(r, "z.txt"), "z\n");
+  git(r, "add", ".");
+  git(r, "commit", "-qm", "foo");
+  const start = (await snapshot(r))!;
+  unlinkSync(join(r, "foo"));
+  mkdirSync(join(r, "foo"));
+  writeFileSync(join(r, "foo", "bar"), "b\n");
+  writeFileSync(join(r, "z.txt"), "turn\n");
+  const end = (await snapshot(r))!;
+  writeFileSync(join(r, "foo", "mine.txt"), "mine\n");
+  await assert.rejects(restoreSnapshot(r, start, end), /foo\/mine\.txt/);
+  assert.equal(readFileSync(join(r, "foo", "mine.txt"), "utf8"), "mine\n");
+  // Without the user's file, the folder goes and the file comes back, and so does z.txt.
+  unlinkSync(join(r, "foo", "mine.txt"));
+  assert.deepEqual(await restoreSnapshot(r, start, end), { restored: 2, removed: 1, skipped: [] });
+  assert.equal(readFileSync(join(r, "foo"), "utf8"), "file\n");
+  assert.equal(readFileSync(join(r, "z.txt"), "utf8"), "z\n");
+  assert.equal(git(r, "status", "--porcelain"), "");
+});
+
+test("a snapshot from a copy of the index leaves the index and staged work alone", async () => {
+  const r = repo();
+  writeFileSync(join(r, "s.txt"), "s\n");
+  git(r, "add", "s.txt");
+  writeFileSync(join(r, "a.txt"), "unstaged\n");
+  const idx = readFileSync(join(r, ".git", "index"));
+  const snap = (await snapshot(r))!;
+  assert.deepEqual(readFileSync(join(r, ".git", "index")), idx);
+  assert.equal(git(r, "show", `${snap}:a.txt`), "unstaged");
+  assert.equal(git(r, "show", `${snap}:s.txt`), "s");
+});
+
 test("renames: commit moves the file instead of copying it; discard brings back the old name", async () => {
   const r = repo();
   git(r, "mv", "a.txt", "renamed.txt");

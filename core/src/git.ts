@@ -6,9 +6,9 @@
 // made with a temporary index so the user's index and branch are never touched, and kept alive by
 // refs under refs/ade/checkpoints/<agent>/.
 import { execFile } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, isAbsolute } from "node:path";
+import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 
 /** git with extra environment (a temporary index, a fixed identity). */
@@ -234,7 +234,22 @@ export async function snapshot(cwd: string): Promise<string | null> {
   const env = { ...ID, GIT_INDEX_FILE: index };
   try {
     const head = await git(top, ["rev-parse", "--verify", "-q", "HEAD"]).then((s) => s.trim(), () => "");
-    if (head) await gitEnv(top, ["read-tree", head], env);
+    // Start from a copy of the user's index: its file stats let `add -A` skip re-hashing unchanged
+    // files. Read HEAD instead when the index is split or can't be copied.
+    let copied = false;
+    const split = (await git(top, ["config", "--bool", "core.splitIndex"]).catch(() => "")).trim() === "true";
+    if (!split) {
+      try {
+        const own = (await git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index"])).trim();
+        if (existsSync(own)) {
+          copyFileSync(own, index);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied && head) await gitEnv(top, ["read-tree", head], env);
     await gitEnv(top, ["add", "-A", "--", "."], env, 120_000);
     const tree = (await gitEnv(top, ["write-tree"], env)).trim();
     return (await gitEnv(top, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "ADE checkpoint"], env)).trim();
@@ -269,8 +284,11 @@ export async function restoreSnapshot(cwd: string, start: string, end: string, u
   if (!turn.length) return { restored: 0, removed: 0, skipped: [] };
   const now = await snapshot(top);
   if (!now) throw new Error("Not in a git repository.");
-  const since = new Set(rawDiff(await git(top, ["diff", "--raw", "-z", "--no-renames", end, now])).map((e) => e.path));
-  const changed = turn.filter((e) => since.has(e.path)).map((e) => e.path);
+  const since = rawDiff(await git(top, ["diff", "--raw", "-z", "--no-renames", end, now])).map((e) => e.path);
+  // A path counts as changed again if it, anything under it, or a folder over it changed: a file the
+  // turn made into a folder may now hold the user's files.
+  const touches = (p: string, q: string) => p === q || q.startsWith(`${p}/`) || p.startsWith(`${q}/`);
+  const changed = [...new Set(since.filter((q) => turn.some((e) => touches(e.path, q))))];
   if (changed.length) {
     const list = changed.slice(0, 5).join(", ") + (changed.length > 5 ? ` and ${changed.length - 5} more` : "");
     throw new Error(`Changed again since the turn ended, so they weren't put back: ${list}.`);
@@ -279,19 +297,34 @@ export async function restoreSnapshot(cwd: string, start: string, end: string, u
   let restored = 0;
   let removed = 0;
   const skipped: string[] = [];
-  for (const e of turn) {
-    // A nested repository (a gitlink) is a folder with its own history: never deleted or rewritten.
-    if (e.srcMode === "160000" || e.dstMode === "160000") {
-      skipped.push(e.path);
-      continue;
-    }
-    if (e.status === "A") {
+  // A nested repository (a gitlink) is a folder with its own history: never deleted or rewritten.
+  const own = turn.filter((e) => {
+    const nested = e.srcMode === "160000" || e.dstMode === "160000";
+    if (nested) skipped.push(e.path);
+    return !nested;
+  });
+  // Removals first, deepest first, with folders they leave empty; then the restores, so a file the
+  // turn turned into a folder (or back) finds its place free.
+  const added = own.filter((e) => e.status === "A").sort((a, b) => b.path.split("/").length - a.path.split("/").length);
+  for (const e of added) {
+    try {
       rmSync(join(top, e.path), { force: true });
-      removed++;
-    } else {
-      await git(top, ["restore", `--source=${start}`, "--worktree", "--", e.path]);
-      restored++;
+    } catch (err) {
+      if (!["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
     }
+    for (let d = dirname(join(top, e.path)); d !== top && d.startsWith(`${top}/`); d = dirname(d)) {
+      try {
+        if (readdirSync(d).length) break;
+        rmdirSync(d);
+      } catch {
+        break;
+      }
+    }
+    removed++;
+  }
+  for (const e of own.filter((e) => e.status !== "A")) {
+    await git(top, ["restore", `--source=${start}`, "--worktree", "--", e.path]);
+    restored++;
   }
   return { restored, removed, skipped };
 }
