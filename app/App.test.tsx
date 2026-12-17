@@ -315,3 +315,47 @@ test("a conversation copies as Markdown; durations read as clocks", async () => 
   expect(elapsed(187_000)).toBe("3:07");
   expect(elapsed(3_725_000)).toBe("1:02:05");
 });
+
+test("@-mentions: the query being typed, files ranked for it, and the text it becomes", async () => {
+  const { mentionAt, matchFiles, mentionText, mentionSpans } = await import("./src/lib/mentions");
+  expect(mentionAt("look at @src/ap")).toEqual({ start: 8, query: "src/ap" });
+  expect(mentionAt("mail me@x.com")).toBe(null);
+  expect(mentionAt("@")).toEqual({ start: 0, query: "" });
+  const files = ["src/app.ts", "src/lib/apple.ts", "docs/app-notes.md", "test/xapp.ts", "README.md"];
+  expect(matchFiles("app", files)).toEqual(["src/app.ts", "src/lib/apple.ts", "docs/app-notes.md", "test/xapp.ts"]);
+  expect(matchFiles("sla", files)).toEqual(["src/lib/apple.ts"]);
+  expect(mentionText("claude", "src/a b.ts")).toBe('@"src/a b.ts"');
+  expect(mentionText("pi", "src/a.ts")).toBe("src/a.ts");
+  expect(mentionSpans("fix @src/a.ts now")).toEqual([
+    { text: "fix ", mention: false },
+    { text: "@src/a.ts", mention: true },
+    { text: " now", mention: false },
+  ]);
+  expect(mentionSpans("mail me@x.com").every((s) => !s.mention)).toBe(true);
+});
+
+test("file paths in replies become links; code blocks and links stay", async () => {
+  const { linkFiles, parseFileLink } = await import("./src/lib/filelinks");
+  const files = new Set(["src/app.ts", "README.md"]);
+  const md = "Changed `src/app.ts:42` and /w/README.md, not src/other.ts.\n```\nsrc/app.ts\n```\n[x](https://a.b)";
+  const out = linkFiles(md, "/w", files);
+  expect(out).toBe("Changed [`src/app.ts:42`](ade-file:src%2Fapp.ts#L42) and [/w/README.md](ade-file:README.md), not src/other.ts.\n```\nsrc/app.ts\n```\n[x](https://a.b)");
+  expect(parseFileLink("ade-file:src%2Fapp.ts#L42")).toEqual({ path: "src/app.ts", line: 42 });
+  expect(parseFileLink("https://a.b")).toBe(null);
+});
+
+test("a prompt says what it asks about", async () => {
+  const { promptKind, waitingTool } = await import("./src/lib/promptkind");
+  expect(promptKind("Do you want to proceed?", { name: "Bash" })).toBe("command");
+  expect(promptKind("Do you want to make this edit to a.ts?", { name: "Edit" })).toBe("edit");
+  expect(promptKind("Would you like to proceed?", { name: "ExitPlanMode" })).toBe("plan");
+  expect(promptKind("Allow this?\n\n$ rm -rf build")).toBe("command");
+  expect(promptKind("Trust this folder?")).toBe("permission");
+  const items = [
+    { id: "u", kind: "user", text: "go" },
+    { id: "t1", kind: "tool", name: "Read", title: "Read", status: "done" },
+    { id: "t2", kind: "tool", name: "Bash", title: "ls", status: "running" },
+  ] as any;
+  expect(waitingTool(items)?.id).toBe("t2");
+  expect(waitingTool([...items, { id: "u2", kind: "user", text: "x" }])).toBe(undefined);
+});

@@ -8,6 +8,7 @@ import {
   archiveAgent,
   chatOf,
   forkAgent,
+  goToItem,
   installedApps,
   markSeen,
   markUnread,
@@ -212,6 +213,19 @@ async function copyConversation(a: Agent) {
   }
 }
 
+/** "Go to Message": your messages' first lines, newest last (at most 25, the latest). */
+function goToMenu(a: Agent) {
+  const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user").slice(-25);
+  return {
+    label: "Go to Message",
+    disabled: users.length === 0,
+    submenu: users.map((u) => ({
+      label: (u.text.split("\n")[0] || "(attachment)").slice(0, 60) + (u.text.length > 60 ? "…" : ""),
+      onSelect: () => goToItem(a.id, u.id),
+    })),
+  };
+}
+
 /** The actions on one agent, shared by the row's context menu and the toolbar's ⋯ menu. */
 export function agentMenu(a: Agent) {
   const live = a.state !== "ended";
@@ -221,7 +235,7 @@ export function agentMenu(a: Agent) {
     ...(a.role === "bot" ? [] : [{ label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) }]),
     a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },
-    ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
+    ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
     ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
     { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
     openInMenu(a.cwd),

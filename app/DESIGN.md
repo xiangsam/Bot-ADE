@@ -169,3 +169,20 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   and Remove; the same in its context menu. The core sends one each time the agent rests.
 - **Live duration**: a working row shows how long its turn has run beside the spinner.
 - **Copy Conversation as Markdown** in the agent menu.
+
+## Files and prompts (v0.15)
+
+- **@ mentions**: typing `@` in the composer lists the project's files (git's tracked and
+  untracked-but-not-ignored files, or a bounded walk outside git), best match first. Return or Tab
+  inserts `@path` for Claude Code and Codex and the plain path for Pi; a path with spaces is
+  quoted. Mentions are tinted in the sent bubble.
+- **File links in replies**: a project path in prose or a code span (`src/app.ts`, `a.txt:12`)
+  becomes a link in the link colour; code keeps its well but takes the link's colour. Clicking
+  opens it in the first installed editor at that line (VS Code, Cursor, Windsurf, Zed, Xcode,
+  Sublime), else with `open`. Web links open in the browser. Fenced code and existing links are
+  left alone.
+- **Prompt cards say what they ask**: a small icon and label above the title — Permission,
+  Question, Plan. A plan from Claude Code's ExitPlanMode reads as Markdown in a scrolling well.
+- **Jumping**: ⌃⌘↑ / ⌃⌘↓ move between your own messages; the agent menu's Go to Message lists them.
+- **⌘K files**: a "Files in <project>" group opens a file in the editor; a leading `>` limits the
+  palette to actions.

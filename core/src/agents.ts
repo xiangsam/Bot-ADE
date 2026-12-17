@@ -1278,6 +1278,11 @@ export class AgentManager extends EventEmitter {
     return out;
   }
 
+  /** The folder an agent works in. */
+  cwdOf(id: string): string {
+    return this.need(id).term.cwd;
+  }
+
   /** Pin an agent to the top of the sidebar, or unpin it. */
   pin(id: string, on: boolean) {
     this.need(id);

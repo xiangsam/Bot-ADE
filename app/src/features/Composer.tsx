@@ -17,6 +17,7 @@ import {
   focusComposer,
   isListActive,
   draftOf,
+  filesOf,
   interrupt,
   pressKeys,
   removeAttachment,
@@ -36,6 +37,9 @@ import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PullDown } from "../ui/PullDown";
+import { matchFiles, mentionAt, mentionText } from "../lib/mentions";
+import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
+import { TextView } from "nsh/base";
 
 /** The prompt card's command block: 124 pt before it scrolls, 88 pt in a window under 640 pt
  * tall so the options stay in view. */
@@ -103,6 +107,10 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const questionLines = () => (card()?.question ?? "").split("\n\n").filter(Boolean);
   const detailLines = () => questionLines().slice(1).filter((l) => !l.startsWith("$ "));
   const commandLines = () => questionLines().slice(1).filter((l) => l.startsWith("$ "));
+  // What it asks about, from the tool it waits on; a plan shows as a document.
+  const tool = () => waitingTool(chatOf(props.agent.id));
+  const kind = () => promptKind(card()?.question ?? props.agent.statusMsg ?? "", tool());
+  const plan = () => (kind() === "plan" && tool()?.name === "ExitPlanMode" ? tool()?.detail : undefined);
   // 1–9 choose an option while the card shows and nothing else has the keys.
   effect(() => {
     const c = props.card;
@@ -117,6 +125,10 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     >
       {/* The question and its context read as one group; commands get their own block below. */}
       <View class="gap-1">
+        <View class="ml-[23px] flex-row items-center gap-1">
+          <Icon name={PROMPT_KIND[kind()].icon} size={11} tint={tint("muted-foreground")} />
+          <Text class="text-[11px] font-medium text-muted-foreground">{PROMPT_KIND[kind()].label}</Text>
+        </View>
         <View class="flex-row items-center gap-2">
           <Icon name="warning" size={15} tint={tint("warning")} weight={1.7} />
           <Text class="flex-1 text-[13px] font-semibold text-foreground" style={{ numberOfLines: 3 }}>
@@ -131,6 +143,27 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           )}
         </Each>
       </View>
+      {/* A proposed plan reads as a document, in a well that scrolls. */}
+      <If when={plan()}>
+        <Scroll class="ml-[23px] max-h-[240px] rounded-[8px] border border-line bg-well" contentClass="px-3.5 py-3">
+          <TextView
+            markdown={plan() ?? ""}
+            selectable
+            classes={{
+              root: "gap-2",
+              paragraph: "text-[13px] leading-[19px] text-foreground",
+              heading1: "text-[14px] font-semibold text-foreground",
+              heading2: "text-[13px] font-semibold text-foreground",
+              heading3: "text-[13px] font-semibold text-foreground",
+              listItem: "text-[13px] leading-[19px] text-foreground",
+              listMarker: "text-muted-foreground",
+              code: "font-mono text-[11.5px] bg-code rounded-[4px] px-1 text-foreground",
+              codeBlock: "rounded-[8px] bg-code border border-line",
+              codeBlockCode: "font-mono text-[11.5px] leading-[16px] px-3 py-2 text-foreground",
+            }}
+          />
+        </Scroll>
+      </If>
       {/* Everything that will run stays reachable: no clamp; a long command scrolls, its last
           visible line is cut through so it reads as partial, and a caption says how long it is. */}
       <Each of={commandLines()} key="index">
@@ -256,6 +289,38 @@ export function matchSlash(draft: string, commands: readonly SlashCommand[], max
   return out.length === 1 && out[0].name.toLowerCase() === q ? [] : out;
 }
 
+/** The files over the composer while an "@" mention is typed: the name, then its folder muted. */
+function FileList(props: { items: string[]; selected: number; onPick: (f: string) => void }) {
+  return (
+    <View role="listbox" accessibilityLabel="Files" class="gap-[1px] border-b border-line px-1.5 py-1.5">
+      <Each of={props.items} key={(f) => f}>
+        {(f, i) => {
+          const name = () => f().slice(f().lastIndexOf("/") + 1);
+          const dir = () => f().slice(0, Math.max(0, f().lastIndexOf("/")));
+          const on = () => i() === props.selected;
+          return (
+            <BaseButton
+              role="option"
+              accessibilityLabel={f()}
+              accessibilityState={{ selected: on() }}
+              onPress={() => props.onPick(f())}
+              class={`h-[28px] flex-row items-center gap-2 rounded-[7px] px-2.5 ${on() ? "bg-primary" : "hover:bg-hover"}`}
+            >
+              <Icon name="doc" size={13} tint={on() ? tint("primary-foreground") : tint("muted-foreground")} />
+              <Text class={`text-[13px] ${on() ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+                {name()}
+              </Text>
+              <Text class={`flex-1 text-[12px] ${on() ? "text-primary-foreground/80" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+                {dir()}
+              </Text>
+            </BaseButton>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
 /** The suggestions over the composer while a slash command is typed. */
 function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c: SlashCommand) => void; onForget: (c: SlashCommand) => void }) {
   // One name column for the rows shown, so the descriptions line up (12.5 pt mono ≈ 7.6 pt a character).
@@ -334,14 +399,33 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     setDraft(props.agent.id, `/${c.name} `);
     input?.focus();
   };
+  // File mentions: "@query" at the end of the draft lists the project's files, the same way.
+  const fileSuggestions = () => {
+    if (slashHidden() === draft() || props.agent.provider === "shell" || suggestions().length) return [];
+    const m = mentionAt(draft());
+    return m ? matchFiles(m.query, filesOf(props.agent.id) ?? []) : [];
+  };
+  effect(() => {
+    fileSuggestions().length;
+    slashSel.set(0);
+  });
+  const completeFile = (f: string) => {
+    const m = mentionAt(draft());
+    if (!m) return;
+    setDraft(props.agent.id, `${draft().slice(0, m.start)}${mentionText(props.agent.provider, f)} `);
+    input?.focus();
+  };
   effect(() => {
     const items = suggestions();
-    if (!items.length) return;
+    const files = fileSuggestions();
+    const n = items.length || files.length;
+    if (!n) return;
+    const pick = () => (items.length ? complete(items[slashSel()]) : completeFile(files[slashSel()]));
     return keymap.bind(
       {
-        up: () => slashSel.set((slashSel() - 1 + items.length) % items.length),
-        down: () => slashSel.set((slashSel() + 1) % items.length),
-        tab: () => complete(items[slashSel()]),
+        up: () => slashSel.set((slashSel() - 1 + n) % n),
+        down: () => slashSel.set((slashSel() + 1) % n),
+        tab: pick,
         escape: () => slashHidden.set(draft()),
       },
       { when: "always" },
@@ -349,7 +433,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   });
   const submit = () => {
     const items = suggestions();
+    const files = fileSuggestions();
     if (items.length) complete(items[slashSel()]);
+    else if (files.length) completeFile(files[slashSel()]);
     else void send();
   };
   // Return or Tab from the sidebar list, ⌘L, or anything else that asks.
@@ -368,6 +454,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       </If>
       <If when={suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
+      </If>
+      <If when={fileSuggestions().length > 0}>
+        <FileList items={fileSuggestions()} selected={slashSel()} onPick={completeFile} />
       </If>
       <If when={files().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5">

@@ -23,6 +23,8 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     rows: [
       ["Previous / next agent", "⌥⌘↑  ⌥⌘↓"],
       ["Move through the sidebar", "↑  ↓"],
+      ["Your previous / next message", "⌃⌘↑  ⌃⌘↓"],
+      ["Mention a file", "@"],
       ["Go to the message field", "⌘L"],
       ["Interrupt", "⌘."],
       ["Reveal in Finder", "⇧⌘R"],

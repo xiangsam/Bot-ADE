@@ -5,14 +5,17 @@ import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
 import { PullDown } from "../ui/PullDown";
+import { matchFiles } from "../lib/mentions";
 import {
   agentById,
   agents,
   chooseFolder,
   createAgent,
   dismissToast,
+  filesOf,
   forkAgent,
   interrupt,
+  openProjectFile,
   openAtMatch,
   searchMessages,
   type MessageHit,
@@ -143,7 +146,7 @@ export function CommandPalette() {
   const onQuery = (q: string) => {
     query.set(q);
     clearTimeout(timer);
-    if (q.trim().length < 3) return hits.set([]);
+    if (q.trim().length < 3 || q.startsWith(">")) return hits.set([]);
     timer = setTimeout(async () => {
       const r = await searchMessages(q);
       if (query() === q) hits.set(r);
@@ -162,8 +165,17 @@ export function CommandPalette() {
       if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
       list.push({ id: "archive", label: `Archive “${a.title}”…`, group: "Actions" });
     }
+    // ">": actions only, as Xcode's Open Quickly reads a prefix (filtered here, not by the list).
+    const q = query();
+    if (q.startsWith(">")) {
+      const rest = q.slice(1).trim().toLowerCase();
+      return list.filter((x) => !rest || `${x.label} ${(x.keywords ?? []).join(" ")}`.toLowerCase().includes(rest));
+    }
     for (const x of agents()) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel, x.worktree?.branch ?? ""] });
     hits().forEach((h, i) => list.push({ id: `msg:${i}`, label: h.snippet, group: "Messages", keywords: [query(), h.title] }));
+    // The chosen agent's project files, once something is typed.
+    if (a && a.provider !== "shell" && q.trim().length >= 2)
+      for (const f of matchFiles(q.trim(), filesOf(a.id) ?? [], 6)) list.push({ id: `file:${f}`, label: f.slice(f.lastIndexOf("/") + 1), group: `Files in ${a.project}`, keywords: [f, q] });
     return list;
   };
   const run = (id: string) => {
@@ -177,6 +189,7 @@ export function CommandPalette() {
     else if (id === "interrupt" && a) interrupt(a.id);
     else if (id === "archive" && a) confirmArchive(a.id, a.title, a.state !== "ended");
     else if (id.startsWith("go:")) select(id.slice(3));
+    else if (id.startsWith("file:") && a) openProjectFile(a.id, id.slice(5));
     else if (id.startsWith("msg:")) {
       const h = hits()[Number(id.slice(4))];
       if (h) openAtMatch(h.id, query());
@@ -197,7 +210,8 @@ export function CommandPalette() {
         <Command
           items={items()}
           autoFocus
-          placeholder="Search agents, messages and actions"
+          placeholder="Search agents, messages, files and actions  ( > actions only )"
+          filterable={!query().startsWith(">")}
           onQueryChange={({ query: q }) => onQuery(q)}
           onSelect={({ id }) => run(id)}
           onCancel={() => setPaletteOpen(false)}
@@ -222,6 +236,13 @@ const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", 
 function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
   const agentId = props.entry.id.startsWith("go:") ? props.entry.id.slice(3) : props.hit?.id;
   const a = () => (agentId ? agentById(agentId) : undefined);
+  const file = props.entry.id.startsWith("file:") ? props.entry.id.slice(5) : undefined;
+  const icon = () => (file ? "doc" : ACTION_ICONS[props.entry.id] ?? "command");
+  // An agent's row says what it is doing when that matters.
+  const state = () => {
+    const st = a()?.state;
+    return st === "working" ? " · Working" : st === "blocked" ? " · Needs you" : st === "error" ? " · Error" : "";
+  };
   return (
     <View class="flex-1 flex-row items-center gap-2.5">
       {agentId ? (
@@ -230,10 +251,10 @@ function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
         <View class="h-[16px] w-[16px] items-center justify-center">
           {/* Canvas icons take one tint: a white copy shows on the highlighted row. */}
           <View class="absolute group-focus:opacity-0">
-            <Icon name={ACTION_ICONS[props.entry.id] ?? "command"} size={14} tint={tint("muted-foreground")} />
+            <Icon name={icon()} size={14} tint={tint("muted-foreground")} />
           </View>
           <View class="absolute opacity-0 group-focus:opacity-100">
-            <Icon name={ACTION_ICONS[props.entry.id] ?? "command"} size={14} tint={tint("primary-foreground")} />
+            <Icon name={icon()} size={14} tint={tint("primary-foreground")} />
           </View>
         </View>
       )}
@@ -242,7 +263,12 @@ function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
       </Text>
       <If when={a()}>
         <Text class="shrink text-[12px] text-muted-foreground group-focus:text-primary-foreground/80" style={{ numberOfLines: 1 }}>
-          {props.hit ? `${props.hit.kind === "user" ? "You" : a()?.providerLabel} · ${a()?.title}` : `${a()?.providerLabel} · ${a()?.project}`}
+          {props.hit ? `${props.hit.kind === "user" ? "You" : a()?.providerLabel} · ${a()?.title}` : `${a()?.providerLabel} · ${a()?.project}${state()}`}
+        </Text>
+      </If>
+      <If when={file && file.includes("/")}>
+        <Text class="shrink text-[12px] text-muted-foreground group-focus:text-primary-foreground/80" style={{ numberOfLines: 1 }}>
+          {file?.slice(0, file.lastIndexOf("/")) ?? ""}
         </Text>
       </If>
       <View class="flex-1" />

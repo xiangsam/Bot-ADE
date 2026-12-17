@@ -129,6 +129,13 @@ export function toolTitle(name: string, input: any): { title: string; detail?: s
       const cmd = Array.isArray(i.command) ? i.command.join(" ") : (i.command ?? i.cmd ?? "");
       return { title: i.description ? String(i.description) : clip(firstLine(String(cmd)), 80), detail: String(cmd) };
     }
+    case "ExitPlanMode":
+      // The plan itself (markdown): the prompt card shows it as a document.
+      return { title: "Proposed a plan", detail: typeof i.plan === "string" ? clip(i.plan, 40_000) : undefined };
+    case "AskUserQuestion": {
+      const q = Array.isArray(i.questions) ? i.questions[0]?.question : i.question;
+      return { title: q ? `Asked: ${clip(firstLine(String(q)), 80)}` : "Asked a question" };
+    }
     case "Read":
       return { title: `Read ${base(file)}`, detail: file };
     case "Write":

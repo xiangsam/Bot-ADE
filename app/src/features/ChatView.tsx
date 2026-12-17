@@ -1,12 +1,14 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
-import { Clipboard, computed, createMotion, effect, Image, keymap, List, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
+import { mentionSpans } from "../lib/mentions";
+import { Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
+import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, closeFind, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
+import { agentById, agents, chatOf, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -289,14 +291,23 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   );
 }
 
-function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind }) {
+function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind }) {
+  // Paths of the project's files become links that open in the editor (at the line, if given).
+  const cwd = () => agentById(props.agent)?.cwd ?? "";
+  const shown = () => (props.find?.ranges.length ? props.item().text : linkFiles(props.item().text, cwd(), fileSetOf(props.agent)));
+  const onLink = ({ url }: { url: string }) => {
+    const f = parseFileLink(url);
+    if (f) return openProjectFile(props.agent, f.path, f.line);
+    if (/^(https?|mailto):/i.test(url)) void openUrl(url);
+  };
   return (
     <View class={`${COLUMN} py-2`}>
       <View class="min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
         <TextView
-          markdown={props.item().text}
+          markdown={shown()}
           selectable
-          links="open"
+          links="report"
+          onLinkPress={onLink}
           searchMatches={props.find?.ranges ?? []}
           currentSearchMatch={props.find?.current ?? null}
           classes={{
@@ -310,11 +321,13 @@ function AssistantRow(props: { item: () => Extract<ChatItem, { kind: "assistant"
             heading3: "text-[14px] font-semibold text-foreground",
             listItem: "text-[15px] leading-[23px] text-foreground",
             listMarker: "text-muted-foreground",
-            code: "font-mono text-[12px] bg-code rounded-[4px] px-1 text-foreground",
+            // No colour of its own: code in a file link takes the link's.
+            code: "font-mono text-[12px] bg-code rounded-[4px] px-1",
             codeBlock: "rounded-[10px] bg-code border border-line",
             codeBlockHeader: "px-3 pt-2 text-[11px] text-muted-foreground",
             codeBlockCode: "font-mono text-[12px] leading-[18px] px-3 py-2.5 text-foreground",
             blockquote: "border-l-2 border-border pl-3",
+            link: "text-primary no-underline hover:underline",
           }}
         />
       </View>
@@ -656,7 +669,11 @@ function DispatchCard(props: { id: string }) {
 }
 
 /** The text a user bubble shows: backtick spans without their backticks (see InlineCode). */
-const userSpans = (text: string) => (text.includes("```") ? [{ text, code: false }] : codeSpans(text));
+/** A user message's pieces: `code` and @file mentions in mono, the rest as typed. */
+const userSpans = (text: string) =>
+  (text.includes("```") ? [{ text, code: false }] : codeSpans(text)).flatMap((p) =>
+    p.code ? [p] : mentionSpans(p.text).map((m) => ({ text: m.text, code: m.mention })),
+  );
 const plainCache = new Map<string, string>();
 /** An assistant reply's text as its TextView lays it out (what `searchMatches` ranges index). */
 function replyPlain(markdown: string): string {
@@ -808,7 +825,7 @@ function Row(props: { agent: string; item: () => ChatItem; provider: string; fin
       {kind() === "user" ? (
         <UserRow item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
       ) : kind() === "assistant" ? (
-        <AssistantRow item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} />
+        <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} />
       ) : kind() === "thinking" ? (
         <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
       ) : kind() === "tool" ? (
@@ -846,6 +863,34 @@ export function ChatView(props: { agentId: string }) {
     seenCount = items().length;
   };
   keymap.bind({ "mod+down": toLatest }, { when: "notEditing" });
+  // Your own messages, one at a time: ⌃⌘↑ the one before, ⌃⌘↓ the one after (from the end at first).
+  let at = -1;
+  const userIndices = () => items().flatMap((it, i) => (it.kind === "user" ? [i] : []));
+  const toIndex = (index: number) => {
+    at = index;
+    list?.scrollToIndex({ index, animated: !reduced(), viewPosition: 0.1 });
+  };
+  keymap.bind(
+    {
+      "ctrl+mod+up": () => {
+        const us = userIndices();
+        const prev = [...us].reverse().find((i) => at < 0 || i < at);
+        if (prev !== undefined) toIndex(prev);
+      },
+      "ctrl+mod+down": () => {
+        const next = userIndices().find((i) => at >= 0 && i > at);
+        if (next !== undefined) toIndex(next);
+        else toLatest();
+      },
+    },
+    { when: "always" },
+  );
+  effect(() => {
+    const j = jumpRequest();
+    if (!j || j.agent !== props.agentId) return;
+    const index = items().findIndex((it) => it.id === j.item);
+    if (index >= 0) setTimeout(() => toIndex(index), 50);
+  });
   // Find: matches follow the items and the query; the current one is scrolled to and tinted.
   const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));
   const current = signal(-1);

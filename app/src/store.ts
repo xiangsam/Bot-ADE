@@ -208,6 +208,51 @@ export async function importCliSession(s: CliSession) {
   select(a.id);
 }
 
+// ---- a project's files (for @-mentions and the palette) ---------------------
+
+const projectFileLists = signal<Record<string, string[]>>({});
+const filesAsked: Record<string, number> = {};
+/** An agent's project files, relative to its folder (loaded on first use, refreshed every 20 s). */
+export function filesOf(id: string): string[] | undefined {
+  const list = projectFileLists()[id];
+  if (!filesAsked[id] || Date.now() - filesAsked[id] > 20_000) {
+    filesAsked[id] = Date.now();
+    core
+      .call<string[]>("files.list", { id })
+      .then((files) => projectFileLists.update((m) => ({ ...m, [id]: files })))
+      .catch(() => {});
+  }
+  return list;
+}
+
+const fileSets = new Map<string, { list: string[]; set: Set<string> }>();
+/** The same files as a set (kept while the list doesn't change), for checking paths in replies. */
+export function fileSetOf(id: string): Set<string> {
+  const list = filesOf(id) ?? [];
+  const hit = fileSets.get(id);
+  if (hit && hit.list === list) return hit.set;
+  const set = new Set(list);
+  fileSets.set(id, { list, set });
+  return set;
+}
+
+/** Open a project file of an agent in the editor, at a line when given. */
+export function openProjectFile(id: string, rel: string, line?: number) {
+  const a = agentsById()[id];
+  if (!a) return;
+  void run("Couldn't open the file", () => core.call("fs.openAt", { path: rel.startsWith("/") ? rel : `${a.cwd}/${rel}`, line }));
+}
+
+// ---- going to a message in the chat (⌃⌘↑ ↓, "Go to Message") ------------------
+const jumps = signal<{ agent: string; item: string; n: number } | null>(null);
+let jumpN = 0;
+export const jumpRequest = () => jumps();
+/** Scroll an agent's chat to one of its items. */
+export function goToItem(agent: string, item: string) {
+  if (selectedId() !== agent) select(agent);
+  jumps.set({ agent, item, n: ++jumpN });
+}
+
 /** A message in some agent's chat that matches a search. */
 export interface MessageHit {
   id: string;

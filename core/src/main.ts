@@ -1,6 +1,7 @@
 // ade-core: line-delimited JSON over stdin/stdout for the ADE app.
 //   app → core: {"id":1,"m":"agents.create","p":{...}}
 //   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
+import { projectFiles } from "./projectfiles.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +52,7 @@ const handlers: Record<string, Handler> = {
   "agents.archive": (p) => mgr.archive(p.id),
   "agents.rename": (p) => mgr.rename(p.id, p.title),
   "agents.seen": (p) => mgr.markSeen(p.id),
+  "files.list": (p) => projectFiles(mgr.cwdOf(String(p.id))),
   "agents.search": (p) => mgr.search(String(p.q ?? "")),
   "agents.queue": (p) => mgr.queueMessage(String(p.id), String(p.text ?? ""), Array.isArray(p.images) ? p.images.filter((x: unknown) => typeof x === "string") : []),
   "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
@@ -137,6 +139,7 @@ const handlers: Record<string, Handler> = {
   "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
   "providers.modes": () =>
     Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
+  "fs.openAt": (p) => openAt(String(p.path), Number(p.line) || 0),
   "fs.apps": () => {
     const roots = ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities"];
     const has = (n: string) => roots.some((r) => existsSync(join(r, `${n}.app`)));
@@ -260,3 +263,29 @@ mgr.start().catch((e) => {
   log("start failed", e?.message);
   out({ ev: "connection", d: { connected: false, error: String(e?.message ?? e) } });
 });
+
+/** Open a file in the first installed editor (the one "Open In" lists first), at a line when given;
+ * without an editor, the file's default app. */
+function openAt(path: string, line: number): Promise<null> {
+  const app = (n: string) => [join("/Applications", `${n}.app`), join(homedir(), "Applications", `${n}.app`)].find((p) => existsSync(p));
+  const at = line > 0 ? `${path}:${line}` : path;
+  const editors: Array<[string, (a: string) => [string, string[]]]> = [
+    ["Visual Studio Code", (a) => [join(a, "Contents/Resources/app/bin/code"), ["-g", at]]],
+    ["Cursor", (a) => [join(a, "Contents/Resources/app/bin/cursor"), ["-g", at]]],
+    ["Zed", (a) => [join(a, "Contents/MacOS/cli"), [at]]],
+    ["Windsurf", (a) => [join(a, "Contents/Resources/app/bin/windsurf"), ["-g", at]]],
+    ["Xcode", () => ["/usr/bin/xed", line > 0 ? ["-l", String(line), path] : [path]]],
+    ["Sublime Text", (a) => [join(a, "Contents/SharedSupport/bin/subl"), [at]]],
+  ];
+  return new Promise((res) => {
+    if (!existsSync(path)) return res(null);
+    for (const [name, cmd] of editors) {
+      const a = app(name);
+      if (!a) continue;
+      const [bin, args] = cmd(a);
+      if (!existsSync(bin)) continue;
+      return execFile(bin, args, { timeout: 15_000 }, () => res(null));
+    }
+    execFile("/usr/bin/open", [path], () => res(null));
+  });
+}
