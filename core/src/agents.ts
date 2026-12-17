@@ -130,6 +130,8 @@ export interface AgentView {
   prompt?: PromptCard | null;
   lastText?: string;
   items: number;
+  firstWaiting?: boolean;
+  sentAny?: boolean;
   /** The model and mode it was started with (labels), for the header. */
   model?: string;
   modeLabel?: string;
@@ -928,6 +930,9 @@ export class AgentManager extends EventEmitter {
       prompt: state === "blocked" ? s.prompt : null,
       lastText: s.lastText ? s.lastText.slice(0, 160) : undefined,
       items: s.items.size,
+      // Its first message waits (for a worktree's setup), or some message has gone to the CLI.
+      firstWaiting: s.pendingPrompt ? true : undefined,
+      sentAny: s.sentAny || !!s.firstUser() ? true : undefined,
     };
   }
 

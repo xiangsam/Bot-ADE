@@ -211,8 +211,10 @@ function SetupNote(props: { id: string }) {
         </If>
         <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 2 }}>
           {running()
-            ? "Setting up the worktree… Your first message is sent when it ends."
-            : `${setup()?.exitCode == null ? "Setup was stopped." : `Setup failed (exit ${setup()?.exitCode}).`} Your first message was sent anyway, so the agent may be missing dependencies.`}
+            ? a()?.firstWaiting
+              ? "Setting up the worktree… Your first message is sent when it ends."
+              : "Setting up the worktree…"
+            : `${setup()?.exitCode == null ? "Setup was stopped." : `Setup failed (exit ${setup()?.exitCode}).`} ${a()?.sentAny ? "Your first message was sent anyway, so the agent may be missing dependencies." : "The agent may be missing dependencies."}`}
         </Text>
         <If when={!running()}>
           <View

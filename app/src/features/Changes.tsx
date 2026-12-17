@@ -357,6 +357,32 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
     }
   };
   const cancel = () => sel.set(null);
+  // The keyboard's way through the diff: one Tab stop, ↑/↓ between lines (⇧ to take in more),
+  // Return to write a note on them, as the gutter's + does for the pointer.
+  const cursor = signal(-1);
+  const keyFocus = signal(false);
+  let scroller: any;
+  const lineAt = (from: number, step: 1 | -1) => {
+    for (let i = from; i >= 0 && i < rows().length; i += step) if (rows()[i].kind !== "head") return i;
+    return -1;
+  };
+  const moveTo = (i: number, extend: boolean) => {
+    if (i < 0) return;
+    cursor.set(i);
+    if (extend) pick(i, true);
+    scroller?.scrollTo?.({ y: Math.max(0, i * 17 - 120), animated: false });
+  };
+  const onKey = (e: { key: string; modifiers: { shift: boolean; platform: boolean; alt: boolean; control: boolean } }) => {
+    const m = e.modifiers;
+    if (m.platform || m.alt || m.control) return;
+    const at = cursor() < 0 ? lineAt(0, 1) : cursor();
+    if (e.key === "ArrowDown") moveTo(cursor() < 0 ? at : lineAt(at + 1, 1), m.shift && !!sel());
+    else if (e.key === "ArrowUp") moveTo(cursor() < 0 ? at : lineAt(at - 1, -1), m.shift && !!sel());
+    else if ((e.key === "Enter" || e.key === " ") && at >= 0) {
+      cursor.set(at);
+      pick(at, m.shift);
+    }
+  };
   const add = () => {
     const r = range();
     if (!r) return;
@@ -375,12 +401,33 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
     return r.removed ? `Comment on removed ${n}` : `Comment on ${n}`;
   };
   return (
-    <View class="min-h-0 shrink overflow-hidden rounded-[8px] border border-line bg-code">
-      <Scroll class="min-h-0 shrink" contentClass="py-1">
+    <View
+      focusable
+      role="group"
+      accessibilityLabel={`Changes in ${props.path}`}
+      accessibilityHint="Up and Down move between lines, Shift takes in more, Return writes a note on them"
+      onFocus={() => {
+        keyFocus.set(true);
+        if (cursor() < 0) cursor.set(lineAt(0, 1));
+      }}
+      onBlur={() => keyFocus.set(false)}
+      onKeyDown={onKey}
+      class="min-h-0 shrink overflow-hidden rounded-[8px] border border-line bg-code focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      <Scroll ref={(r: any) => (scroller = r)} class="min-h-0 shrink" contentClass="py-1">
         <Each of={rows()} key="index">
           {(row, i) => (
             <>
-              <DiffLine row={row()} chosen={!!sel() && i() >= sel()!.from && i() <= sel()!.to} first={i() === 0} onPick={(extend) => pick(i(), extend)} />
+              <DiffLine
+                row={row()}
+                chosen={!!sel() && i() >= sel()!.from && i() <= sel()!.to}
+                cursor={keyFocus() && cursor() === i()}
+                first={i() === 0}
+                onPick={(extend) => {
+                  cursor.set(i());
+                  pick(i(), extend);
+                }}
+              />
               <If when={sel()?.to === i()}>
                 <View class="mx-2 my-1.5 gap-1.5 rounded-[8px] border border-border bg-card p-2 shadow-sm">
                   <Text class="text-[11px] font-medium text-muted-foreground">{label()}</Text>
@@ -410,7 +457,7 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   );
 }
 
-function DiffLine(props: { row: DiffRow; chosen: boolean; first: boolean; onPick: (extend: boolean) => void }) {
+function DiffLine(props: { row: DiffRow; chosen: boolean; cursor?: boolean; first: boolean; onPick: (extend: boolean) => void }) {
   const r = () => props.row;
   const no = () => r().newNo ?? r().oldNo;
   // The first hunk's header repeats the file; later ones mark a gap.
@@ -426,12 +473,13 @@ function DiffLine(props: { row: DiffRow; chosen: boolean; first: boolean; onPick
     >
       {/* Chosen lines keep their tint, marked by a bar at the gutter's edge. */}
       <View class={`w-[2px] self-stretch ${props.chosen ? "bg-primary" : ""}`} />
+      {/* The pointer's way in: the keyboard's is the diff itself (one Tab stop, ↑/↓). */}
       <View
         role="button"
-        focusable
+        focusable={false}
         onPress={(e) => props.onPick(!!e?.modifiers?.shift)}
         accessibilityLabel={`Comment on line ${no() ?? ""}`}
-        class="h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+        class={`h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 ${props.cursor ? "outline-2 outline-ring" : ""}`}
       >
         <Text class={`font-mono text-[10px] leading-[17px] text-faint group-hover:hidden ${props.chosen ? "hidden" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
           {no() != null ? String(no()) : ""}

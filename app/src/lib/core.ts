@@ -62,6 +62,10 @@ export interface Agent {
   prompt?: PromptCard | null;
   lastText?: string;
   items: number;
+  /** Its first message waits for the worktree's setup. */
+  firstWaiting?: boolean;
+  /** Some message of the user's has gone to the CLI. */
+  sentAny?: boolean;
   /** The model and mode it was started with. */
   model?: string;
   modeLabel?: string;

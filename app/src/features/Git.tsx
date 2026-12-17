@@ -5,6 +5,7 @@ import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
+import { worktreeById } from "../store";
 import { commitChanges, createPullRequest, gitStateOf, loadChanges, openFile, pullRequestOf, pushBranch, showChanges, type PullRequest, type RepoState } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -293,7 +294,7 @@ function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
           Create Pull Request
         </Text>
         <Text class="text-[12px] text-muted-foreground">
-          {`${props.agent.worktree?.branch ?? "This branch"} into ${props.agent.worktree ? "its base branch" : "the default branch"}, on GitHub.`}
+          {`${props.agent.worktree?.branch ?? gitStateOf(props.agent.id)?.branch ?? "This branch"} into ${worktreeById(props.agent.worktree?.id)?.baseBranch ?? gitStateOf(props.agent.id)?.defaultBranch ?? "the default branch"}, on GitHub.`}
         </Text>
       </View>
       <Input

@@ -56,8 +56,14 @@ function applicationMenu() {
     const a = selected();
     return a ? chatOf(a.id).filter((it) => it.kind === "user").map((it) => it.id).join(" ") : "";
   });
-  effect(() => {
+  // What the menus show of the agent: not its activity time, which moves with each streamed line.
+  const shownKey = computed(() => {
     const a = selected();
+    return a ? JSON.stringify([a.id, a.title, a.state, a.pinned, a.snoozedUntil, a.unread, a.sessionId, a.provider, a.role, a.scratch, a.cwd, a.worktree?.id]) : "";
+  });
+  effect(() => {
+    shownKey();
+    const a = untracked(selected);
     sentKey();
     if (a) {
       gitStateOf(a.id);

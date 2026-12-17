@@ -833,6 +833,15 @@ export const SIDEBAR_DEFAULT = 260;
 const sidebarW = signal(SIDEBAR_DEFAULT);
 export const sidebarWidth = () => sidebarW();
 const clampSidebar = (w: number) => Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, w)));
+/** Where the last agent started, in its folder or a new worktree: New Agent and the empty window
+ * open with it, across launches. */
+const lastWhereSig = signal<"local" | "worktree">("local");
+export const lastWhere = () => lastWhereSig();
+export function setLastWhere(w: "local" | "worktree") {
+  if (w === lastWhereSig()) return;
+  lastWhereSig.set(w);
+  core.call("prefs.set", { lastWhere: w }).catch(() => {});
+}
 /** While dragging: the width follows the pointer. `save` writes it to the core's prefs. */
 export function setSidebarWidth(w: number, save = false) {
   sidebarW.set(clampSidebar(w));
@@ -1027,6 +1036,7 @@ async function refreshAll() {
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
+      if (p?.lastWhere === "local" || p?.lastWhere === "worktree") lastWhereSig.set(p.lastWhere);
       settingsSig.set(Object.fromEntries(SETTING_KEYS.filter((k) => p?.[k] != null).map((k) => [k, p[k]])) as Settings);
     }, () => {});
     refreshWorktrees();

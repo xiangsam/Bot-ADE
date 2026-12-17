@@ -312,8 +312,15 @@ export function agentMenu(a: Agent, bar = false) {
           isSnoozed(a)
             ? { label: "Unsnooze", onSelect: () => snoozeAgent(a.id, null) }
             : {
-                label: "Snooze",
-                // Its turn ending would wake it at once: snooze what rests.
+                // Its turn ending would wake it at once: snooze what rests, and say why not otherwise.
+                label:
+                  a.state === "working" || a.state === "starting"
+                    ? "Snooze (once this turn ends)"
+                    : a.state === "blocked"
+                      ? "Snooze (once you've answered it)"
+                      : a.state === "error"
+                        ? "Snooze (not while it has failed)"
+                        : "Snooze",
                 disabled: a.state === "working" || a.state === "starting" || a.state === "blocked" || a.state === "error",
                 submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
         ]),

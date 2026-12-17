@@ -5,7 +5,7 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
+import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList, lastWhere, setLastWhere } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -19,8 +19,6 @@ export const PROVIDERS: { id: ProviderId; label: string }[] = [
 ];
 
 export const lastProvider = signal<ProviderId>("claude");
-/** Where the last agent started: in the folder itself, or in a new worktree of its repo. */
-const lastWhere = signal<"local" | "worktree">("local");
 /** A folder New Agent opens with (a worktree's "New Agent in This Worktree…"). */
 const presetFolder = signal<string | null>(null);
 export function openNewAgentIn(path: string) {
@@ -223,7 +221,7 @@ export function NewAgentDialog() {
     }
     lastProvider.set(provider());
     const shell = provider() === "shell";
-    if (repoInfo() && !inWorktree()) lastWhere.set(where());
+    if (repoInfo() && !inWorktree()) setLastWhere(where());
     // A pull request: fetched as a local branch first, then a worktree on it like any branch.
     const prBranch = pr() ? await pullRequestBranch(folder(), branch().trim()) : undefined;
     if (pr() && !prBranch) return busy.set(false);
@@ -284,12 +282,18 @@ export function NewAgentDialog() {
                 role="button"
                 focusable
                 onPress={(e) => {
-                  // ⇧Space / ⇧Return already toggled it in onKeyDown: not twice.
-                  if (Date.now() - shiftKeyAt < 150) return;
+                  // ⇧Space / ⇧Return already toggled it in onKeyDown: the press it becomes is not a second.
+                  if (shiftKeyAt && Date.now() - shiftKeyAt < 2000) {
+                    shiftKeyAt = 0;
+                    return;
+                  }
+                  shiftKeyAt = 0;
                   chosen.set(toggleHarness(chosen(), p().id, !!e?.modifiers?.shift));
                 }}
                 onKeyDown={(e) => {
                   if (!e.modifiers.shift || (e.key !== " " && e.key !== "Enter")) return;
+                  // A held key repeats: one toggle until its press arrives.
+                  if (shiftKeyAt && Date.now() - shiftKeyAt < 2000) return;
                   shiftKeyAt = Date.now();
                   chosen.set(toggleHarness(chosen(), p().id, true));
                 }}
@@ -396,7 +400,7 @@ export function NewAgentDialog() {
                 >
                   <Icon name="branch" size={13} tint={tint("muted-foreground")} />
                   <Text class="flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-                    {base() || "HEAD"}
+                    {base() || (repoInfo()?.current && repoInfo()!.current !== "HEAD" ? repoInfo()!.current : "Current commit")}
                   </Text>
                   <Icon name="chevron-down" size={11} tint={tint("muted-foreground")} />
                 </BaseButton>
@@ -496,7 +500,7 @@ export function NewAgentDialog() {
         <Button label="Cancel" disabled={busy()} onPress={() => setNewAgentOpen(false)} />
         <Button
           tooltip={several() && !prompt().trim() ? "Type the message they'll all get" : undefined}
-          label={busy() ? (worktreeOn() || several() ? (several() ? "Creating Worktrees…" : "Creating Worktree…") : "Starting…") : several() ? `Start ${chosen().length} Agents` : "Start"} variant="prominent" disabled={busy() || (several() && !prompt().trim())} onPress={start} />
+          label={busy() ? (pr() != null ? `Fetching #${pr()}…` : worktreeOn() || several() ? (several() ? "Creating Worktrees…" : "Creating Worktree…") : "Starting…") : several() ? `Start ${chosen().length} Agents` : "Start"} variant="prominent" disabled={busy() || (several() && !prompt().trim())} onPress={start} />
       </View>
     </Dialog>
   );

@@ -3,6 +3,7 @@ import { keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { Button, Kbd } from "../ui/Button";
 import { keyLabel } from "../lib/commands";
+import { openSettings } from "../store";
 
 const open = signal(false);
 export const isShortcutsOpen = () => open();
@@ -52,7 +53,8 @@ const groups = (): { title: string; rows: [string, string][] }[] => [
       ["Jump to latest", "⌘↓"],
       ["Find in chat", k("find")],
       ["Next / previous match", `${k("findNext")}  ${k("findPrev")}`],
-      ["Answer a question", "1 – 9"],
+      ["Answer a question (from an empty field)", "1 – 9"],
+      ["Start, in New Agent", "⌘↩"],
     ],
   },
 ];
@@ -97,7 +99,21 @@ export function ShortcutsDialog() {
       <Text role="header" class="text-[15px] font-semibold text-foreground">
         Keyboard Shortcuts
       </Text>
-      <Text class="-mt-1 text-[12px] text-muted-foreground">Change them in Settings ▸ Shortcuts.</Text>
+      <View class="-mt-1 flex-row items-center gap-1">
+        <Text class="text-[12px] text-muted-foreground">Change them in</Text>
+        <View
+          role="link"
+          focusable
+          accessibilityLabel="Open Settings ▸ Shortcuts"
+          onPress={() => {
+            open.set(false);
+            openSettings("shortcuts");
+          }}
+          class="rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Text class="text-[12px] text-primary">Settings ▸ Shortcuts</Text>
+        </View>
+      </View>
       <Scroll class="min-h-0 shrink" contentClass="gap-4 pb-1">
         <Each of={groups()} key="index">
           {(g) => <Group item={g} />}

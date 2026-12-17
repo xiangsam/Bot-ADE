@@ -40,7 +40,7 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, emptyDraft, setMessageFocus, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent } from "../store";
+  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent } from "../store";
 import { Button, Kbd } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -76,10 +76,27 @@ export function EmptyState() {
     busy.set(true);
     // A terminal takes no first message: what was typed is kept, to paste or send later.
     const shell = provider() === "shell";
-    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: shell ? undefined : prompt });
+    // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
+    const tree = !shell && inRepo() && lastWhere() === "worktree";
+    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: shell ? undefined : prompt, worktree: tree ? {} : undefined });
     busy.set(false);
     if (a && !shell) text.set("");
   };
+  // Whether the folder is in a git repository: only then can it start in a new worktree.
+  const inRepo = signal(false);
+  effect(() => {
+    const f = folder();
+    inRepo.set(false);
+    if (f) void branchesOf(f).then((r) => folder() === f && inRepo.set(!!r));
+  });
+  const pickWhere = (e?: { pagePosition?: { x: number; y: number } }) =>
+    Menu.popup(
+      [
+        { label: "Local", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
+        { label: "New Worktree", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
+      ],
+      e?.pagePosition,
+    );
   const pickHarness = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
       PROVIDERS.map((p) =>
@@ -140,6 +157,14 @@ export function EmptyState() {
               a11y={folder() ? `Project ${folder()}. Change` : "Choose a project"}
               onPress={pickProject}
             />
+            <If when={inRepo() && provider() !== "shell"}>
+              <PullDown
+                label={lastWhere() === "worktree" ? "New Worktree" : "Local"}
+                icon="branch"
+                a11y={lastWhere() === "worktree" ? "Starts in a new worktree. Change" : "Starts in the folder itself. Change"}
+                onPress={pickWhere}
+              />
+            </If>
             <View class="flex-1" />
             <BaseButton
               onPress={() => openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined })}
