@@ -46,14 +46,26 @@ export function nextRun(s: Schedule, after: number, lastAt?: number, createdAt =
   return d.getTime();
 }
 
-/** Whether it is due at `now`: its next run after the last time it was looked at has come. A
- * daily routine missed while ADE was closed runs once when it opens again, the same day only. */
+/** The latest time it was scheduled at or before `at` (daily and weekdays). */
+export function prevRun(s: Extract<Schedule, { time: string }>, at: number): number {
+  const [h, m] = s.time.split(":").map(Number) as [number, number];
+  const d = new Date(at);
+  d.setSeconds(0, 0);
+  d.setHours(h, m);
+  if (d.getTime() > at) d.setDate(d.getDate() - 1);
+  if (s.kind === "weekdays") while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);
+  return d.getTime();
+}
+
+/** Whether it is due at `now`. Daily and weekdays: its latest scheduled time is today, and came
+ * after it was last looked at or run — so a run missed while ADE was closed (however long) happens
+ * once on opening the same day, never a day late. Every N minutes: N since it last ran. */
 export function isDue(r: Routine, now: number, lastCheck: number): boolean {
   if (!r.enabled) return false;
   if (r.schedule.kind === "every") return now >= nextRun(r.schedule, r.last?.at ?? r.createdAt, r.last?.at, r.createdAt);
   const since = Math.max(lastCheck, r.last?.at ?? 0, r.createdAt);
-  const next = nextRun(r.schedule, since);
-  return next <= now && new Date(next).toDateString() === new Date(now).toDateString();
+  const prev = prevRun(r.schedule, now);
+  return prev > since && new Date(prev).toDateString() === new Date(now).toDateString();
 }
 
 /** "Daily at 09:00", "Weekdays at 18:30", "Every 30 minutes", "Every 2 hours". */

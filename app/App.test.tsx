@@ -394,3 +394,19 @@ test("review comments: diff lines numbered from their hunks, and the text a comm
   expect(commentText("src/a.ts", commentRange([rows[1]])!, "")).toBe("src/a.ts:10");
   expect(commentRange([rows[0]])).toBe(null);
 });
+
+test("routines: typed times become HH:MM; the line reads one time style", async () => {
+  const { parseTime, routineLine, timeText } = await import("./src/features/BotHub");
+  expect(parseTime("9:00 AM")).toBe("09:00");
+  expect(parseTime("9am")).toBe("09:00");
+  expect(parseTime("9.15 pm")).toBe("21:15");
+  expect(parseTime("12 am")).toBe("00:00");
+  expect(parseTime("21:30")).toBe("21:30");
+  expect(parseTime("9")).toBe(null);
+  expect(parseTime("25:00")).toBe(null);
+  expect(parseTime("13 pm")).toBe(null);
+  const now = new Date(2026, 11, 17, 10, 0).getTime();
+  const r = { id: "r", title: "t", prompt: "p", enabled: true, createdAt: now, schedule: { kind: "weekdays", time: "09:00" }, next: new Date(2026, 11, 18, 9, 0).getTime() } as any;
+  expect(routineLine(r, now)).toBe(`Weekdays at ${timeText("09:00")} · Next: Tomorrow ${timeText("09:00")}`);
+  expect(routineLine({ ...r, enabled: false, next: undefined }, now)).toBe(`Weekdays at ${timeText("09:00")} · Off`);
+});

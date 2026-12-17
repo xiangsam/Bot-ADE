@@ -38,3 +38,20 @@ test("schedule text", () => {
   assert.equal(scheduleText({ kind: "every", minutes: 120 }), "Every 2 hours");
   assert.equal(scheduleText({ kind: "every", minutes: 45 }), "Every 45 minutes");
 });
+
+test("due after days closed: today's missed run happens once, whatever the gap", () => {
+  const daily: Routine = { id: "r", title: "t", prompt: "p", schedule: { kind: "daily", time: "09:00" }, enabled: true, createdAt: at("2026-12-01T08:00:00") };
+  const wed10 = at("2026-12-16T10:00:00"); // a Wednesday
+  assert.equal(isDue(daily, wed10, at("2026-12-15T20:00:00")), true);
+  assert.equal(isDue(daily, wed10, at("2026-12-14T20:00:00")), true);
+  assert.equal(isDue(daily, wed10, at("2026-12-09T20:00:00")), true);
+  // Before today's time: nothing (yesterday's is never run late).
+  assert.equal(isDue(daily, at("2026-12-16T08:00:00"), at("2026-12-14T20:00:00")), false);
+  const wk: Routine = { ...daily, schedule: { kind: "weekdays", time: "09:00" } };
+  const mon10 = at("2026-12-21T10:00:00");
+  assert.equal(isDue(wk, mon10, at("2026-12-17T20:00:00")), true); // Thursday → Monday
+  assert.equal(isDue(wk, mon10, at("2026-12-18T20:00:00")), true); // Friday → Monday
+  assert.equal(isDue(wk, at("2026-12-19T10:00:00"), at("2026-12-17T20:00:00")), false); // a Saturday
+  // Already ran today.
+  assert.equal(isDue({ ...daily, last: { at: at("2026-12-16T09:00:20"), ok: true } }, wed10, at("2026-12-14T20:00:00")), false);
+});

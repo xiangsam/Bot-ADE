@@ -1938,7 +1938,10 @@ export class AgentManager extends EventEmitter {
 
   /** The bot: the live one when there are two (an old one restored by hand). */
   bot(): Session | undefined {
-    const bots = [...this.sessions.values()].filter((s) => s.term.labels?.[L.role] === "bot");
+    // This home's bot: another core (another ADE_HOME) adopts the same herdr-core terminals, and
+    // its bot lives in its own folder.
+    const dir = real(botDir());
+    const bots = [...this.sessions.values()].filter((s) => s.term.labels?.[L.role] === "bot" && real(s.term.cwd) === dir);
     return bots.find((s) => s.term.state === "live") ?? bots[0];
   }
 
@@ -1973,7 +1976,8 @@ export class AgentManager extends EventEmitter {
       const lastCheck = st.routinesCheckedAt ?? now;
       const due = (st.routines ?? []).filter((r) => isDue(r, now, lastCheck));
       st.routinesCheckedAt = now;
-      this.state.save();
+      // Saved when something ran (runRoutine saves); otherwise kept in memory: last.at and the
+      // today-only rule already stop a run twice or late.
       for (const r of due) await this.runRoutine(r.id, now);
     } finally {
       this.ticking = false;

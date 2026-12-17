@@ -5,6 +5,7 @@ import { effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
+import { listTime } from "../lib/format";
 import {
   agents,
   botAgent,
@@ -75,37 +76,42 @@ export function TodayView() {
         when={groups().length}
         else={<Text class="px-1 text-[13px] text-muted-foreground">No agent has worked today.</Text>}
       >
-        <Each of={groups()} key={(g) => g.key}>
-          {(g) => (
-            <View class="gap-1.5">
-              <Text class="px-3.5 text-[12px] font-semibold text-muted-foreground">{g().name}</Text>
-              <View class="overflow-hidden rounded-[10px] border border-line bg-card">
+        {/* One quiet list, as the sidebar: repo names as headers, plain rows under them. */}
+        <View class="gap-3" role="list" accessibilityLabel="Today's agents">
+          <Each of={groups()} key={(g) => g.key}>
+            {(g) => (
+              <View class="gap-0.5">
+                <Text role="header" class="px-2 pb-0.5 text-[12px] font-semibold text-muted-foreground">
+                  {g().name}
+                </Text>
                 <Each of={g().list} key={(a) => a.id}>
-                  {(a, i) => (
+                  {(a) => (
                     <View
                       role="button"
                       focusable
                       onPress={() => select(a().id)}
-                      accessibilityLabel={`${a().title}, ${stateLabel(a().state)}`}
-                      class={`h-[38px] flex-row items-center gap-2.5 px-3.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${i() > 0 ? "border-t border-line" : ""}`}
+                      accessibilityLabel={`${a().title}, ${statusOf(a(), now) || "idle"}, ${listTime(a().activityMs)}`}
+                      class="h-[30px] flex-row items-center gap-2.5 rounded-[6px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <ProviderGlyph provider={a().provider} size={13} active={a().state !== "ended"} />
                       <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
                         {a().title}
                       </Text>
-                      <Text class={`text-[12px] ${a().state === "blocked" || a().state === "error" ? "text-warning-text" : "text-muted-foreground"}`}>
-                        {stateLabel(a().state)}
-                      </Text>
+                      <If when={statusOf(a(), now)}>
+                        <Text class={`text-[12px] ${a().state === "blocked" || a().state === "error" ? "text-warning-text" : "text-muted-foreground"}`}>
+                          {statusOf(a(), now)}
+                        </Text>
+                      </If>
                       <Text class="w-[64px] text-right text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}>
-                        {clock(a().activityMs)}
+                        {listTime(a().activityMs)}
                       </Text>
                     </View>
                   )}
                 </Each>
               </View>
-            </View>
-          )}
-        </Each>
+            )}
+          </Each>
+        </View>
       </If>
       <View class="flex-row">
         <Button label="Ask Bot to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended"} />
@@ -118,7 +124,7 @@ function Stat(props: { label: string; value: number; tone?: "warning" | "muted-s
   return (
     <View class={`flex-1 gap-0.5 px-4 py-3 ${props.last ? "" : "border-r border-line"}`} accessible accessibilityLabel={`${props.label}: ${props.value}`}>
       <Text
-        class={`text-[26px] font-semibold leading-[30px] ${props.tone === "warning" ? "text-warning-text" : props.tone === "muted-strong" ? "text-destructive" : "text-foreground"}`}
+        class={`text-[26px] font-semibold leading-[30px] ${!props.value ? "text-faint" : props.tone === "warning" ? "text-warning-text" : props.tone === "muted-strong" ? "text-destructive" : "text-foreground"}`}
         style={{ fontVariant: ["tabular-nums"] }}
       >
         {String(props.value)}
@@ -128,7 +134,37 @@ function Stat(props: { label: string; value: number; tone?: "warning" | "muted-s
   );
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** Idle is the usual state: only the others are said ("Working", "Needs you", "Stale"). */
+function statusOf(a: Agent, now: number): string {
+  if (isStale(a, now)) return "Stale";
+  if (a.state === "idle" || a.state === "done") return "";
+  return stateLabel(a.state);
+}
+
+/** A time as the Mac shows it (9:00 AM, or 09:00 on a 24-hour Mac), as the sidebar's. */
+const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** A schedule's "HH:MM" in that style. */
+export function timeText(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  return clock(new Date(2000, 0, 1, h, m).getTime());
+}
+
+/** What was typed in the time field ("9:00 AM", "9am", "21:30", "9.15 pm") as "HH:MM", or null. */
+export function parseTime(text: string): string | null {
+  const m = text.trim().toLowerCase().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] ?? 0);
+  const ap = m[3]?.[0];
+  if (min > 59) return null;
+  if (ap) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (ap === "p" ? 12 : 0);
+  } else if (h > 23 || m[2] === undefined) return null;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
 
 // ---- Routines ----------------------------------------------------------------------------------
 
@@ -148,7 +184,7 @@ export function whenText(ms: number, now = Date.now()): string {
 
 export function scheduleText(s: Schedule): string {
   if (s.kind === "every") return s.minutes % 60 === 0 ? (s.minutes === 60 ? "Every hour" : `Every ${s.minutes / 60} hours`) : `Every ${s.minutes} minutes`;
-  return `${s.kind === "daily" ? "Daily" : "Weekdays"} at ${s.time}`;
+  return `${s.kind === "daily" ? "Daily" : "Weekdays"} at ${timeText(s.time)}`;
 }
 
 export function routineLine(r: Routine, now = Date.now()): string {
@@ -165,6 +201,8 @@ const TEMPLATES: Omit<Routine, "id" | "createdAt" | "enabled">[] = [
 ];
 
 const editing = signal<Partial<Routine> | null>(null);
+/** The sheet shows a time as the Mac does ("9:00 AM"); it is saved as "HH:MM". */
+const editRoutine = (r: Partial<Routine>) => editing.set({ ...r, schedule: r.schedule && r.schedule.kind !== "every" ? { ...r.schedule, time: timeText(r.schedule.time) } : r.schedule });
 
 export function RoutinesView() {
   void refreshRoutines();
@@ -178,7 +216,7 @@ export function RoutinesView() {
     <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-3 px-6 pb-10 pt-6">
       <View class="flex-row items-center px-1">
         <Text class="flex-1 text-[12px] text-muted-foreground">The bot gets each prompt at its time, while ADE is open.</Text>
-        <Button label="New Routine" size="small" onPress={() => editing.set({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
+        <Button label="New Routine" size="small" onPress={() => editRoutine({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
       </View>
       <If
         when={list().length}
@@ -189,7 +227,7 @@ export function RoutinesView() {
             <Text class="max-w-[360px] text-center text-[12px] text-muted-foreground">A routine sends the bot a prompt on a schedule: a morning summary, or a check on its workers every hour.</Text>
             <View class="flex-row gap-2">
               <Each of={TEMPLATES} key={(t) => t.title}>
-                {(t) => <Button label={t().title} size="small" onPress={() => editing.set({ ...t(), enabled: true })} />}
+                {(t) => <Button label={t().title} size="small" onPress={() => editRoutine({ ...t(), enabled: true })} />}
               </Each>
             </View>
           </View>
@@ -209,7 +247,7 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
   const r = () => props.r;
   const menu = (at?: { x: number; y: number }) =>
     Menu.popup([
-      { label: "Edit…", onSelect: () => editing.set({ ...r() }) },
+      { label: "Edit…", onSelect: () => editRoutine(r()) },
       { label: "Run Now", onSelect: () => void runRoutineNow(r()) },
       { type: "separator" as const },
       { label: "Delete", onSelect: () => void removeRoutine(r().id) },
@@ -222,7 +260,7 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
       <View
         role="button"
         focusable
-        onPress={() => editing.set({ ...r() })}
+        onPress={() => editRoutine(r())}
         accessibilityLabel={`${r().title}. ${routineLine(r())}. Edit`}
         class="min-w-0 flex-1 gap-0.5 rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
       >
@@ -249,11 +287,13 @@ export function RoutineSheet() {
   const close = () => editing.set(null);
   const set = (patch: Partial<Routine>) => editing.set({ ...editing()!, ...patch });
   const s = () => e()?.schedule ?? ({ kind: "daily", time: "09:00" } as Schedule);
-  const timeOk = () => s().kind === "every" || /^([01]?\d|2[0-3]):[0-5]\d$/.test((s() as { time: string }).time);
+  const timeOk = () => s().kind === "every" || !!parseTime((s() as { time: string }).time);
   const ready = () => !!e()?.title?.trim() && !!e()?.prompt?.trim() && timeOk();
   const save = async () => {
     if (!ready()) return;
-    if (await saveRoutine(e()!)) close();
+    const sc = s();
+    const schedule = sc.kind === "every" ? sc : { ...sc, time: parseTime(sc.time)! };
+    if (await saveRoutine({ ...e()!, schedule })) close();
   };
   effect(() => {
     if (e()) return keymap.bind({ "mod+enter": () => void save() }, { when: "always" });
@@ -307,9 +347,9 @@ export function RoutineSheet() {
                 <Input
                   value={(s() as { time: string }).time ?? ""}
                   onChange={({ value }) => set({ schedule: { ...(s() as any), time: value.trim() } })}
-                  placeholder="09:00"
-                  accessibilityLabel="Time, as hours and minutes"
-                  class={`h-[24px] w-[64px] rounded-[6px] border px-2 text-center text-[12px] text-foreground focus:outline-2 focus:outline-ring ${timeOk() ? "border-input" : "border-destructive"}`}
+                  placeholder={timeText("09:00")}
+                  accessibilityLabel="Time"
+                  class={`h-[24px] w-[84px] rounded-[6px] border px-2 text-center text-[12px] text-foreground focus:outline-2 focus:outline-ring ${timeOk() ? "border-input" : "border-destructive"}`}
                   style={{ fontVariant: ["tabular-nums"] }}
                 />
               }
@@ -327,11 +367,12 @@ export function RoutineSheet() {
             </If>
           </View>
         </View>
+        <Text class="-mb-1.5 px-1 text-[12px] font-semibold text-muted-foreground">Prompt</Text>
         <Input
           value={e()!.prompt ?? ""}
           onChange={({ value }) => set({ prompt: value })}
           multiline
-          placeholder="What should the bot do? It can read every agent with `ade overview`."
+          placeholder="What should the bot do? It can read every agent with the ade overview command."
           accessibilityLabel="Prompt"
           class="min-h-[96px] max-h-[200px] rounded-[10px] border border-line bg-card px-3.5 py-2.5 text-[13px] leading-[19px] text-foreground focus:outline-2 focus:outline-ring"
         />

@@ -4,6 +4,7 @@ import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { Agent, ChatItem, Worktree } from "../lib/core";
 import {
+  setViewMode,
   agents,
   archiveAgent,
   chatOf,
@@ -252,7 +253,9 @@ export function agentMenu(a: Agent) {
   const w = worktreeById(a.worktree?.id);
   return [
     { label: "Rename…", onSelect: () => rename(a.id, a.title) },
-    ...(a.role === "bot" ? [] : [{ label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) }]),
+    ...(a.role === "bot"
+      ? [{ label: "Show Terminal", shortcut: "mod+2", onSelect: () => setViewMode(a.id, "terminal") }]
+      : [{ label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) }]),
     a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },
     ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
