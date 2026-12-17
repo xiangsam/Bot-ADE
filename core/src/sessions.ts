@@ -156,7 +156,7 @@ export function listSessions(o: { perProvider?: number; days?: number } = {}): C
 
 // ---- searching what archived agents said --------------------------------------------------------
 
-type Said = { id: string; kind: "user" | "assistant"; text: string };
+type Said = { id: string; kind: "user" | "assistant"; text: string; ts?: string };
 /** Each transcript's messages, kept while the file is unchanged (searches run as the user types).
  * Least recently used first out, past SAID_BUDGET characters in all. */
 const saidCache = new Map<string, { mtimeMs: number; said: Said[]; chars: number }>();
@@ -204,7 +204,7 @@ export async function said(provider: ProviderId, cwd: string, sessionId: string)
       if (!line) continue;
       try {
         for (const it of projector.push(line).upserts)
-          if ((it.kind === "user" || it.kind === "assistant") && it.text) items.set(it.id, { id: it.id, kind: it.kind, text: it.text });
+          if ((it.kind === "user" || it.kind === "assistant") && it.text) items.set(it.id, { id: it.id, kind: it.kind, text: it.text, ts: it.ts });
       } catch {
         // a line the projector can't read
       }
@@ -212,6 +212,21 @@ export async function said(provider: ProviderId, cwd: string, sessionId: string)
   const out = [...items.values()];
   keepSaid(path, st.mtimeMs, out);
   return out;
+}
+
+/** Every user and assistant message of a transcript of any size, streamed and not kept: for one
+ * too big for the cache (a shelved agent's very long chat, searched from ⌘K). */
+export async function* saidStream(provider: ProviderId, cwd: string, sessionId: string): AsyncGenerator<Said> {
+  const def = PROVIDERS[provider];
+  const path = def?.transcriptPath(cwd, sessionId, 0, new Set());
+  const projector = path && existsSync(path) ? def.projector() : undefined;
+  if (!projector) return;
+  for await (const line of createInterface({ input: createReadStream(path!, "utf8"), crlfDelay: Infinity })) {
+    if (!line) continue;
+    try {
+      for (const it of projector.push(line).upserts) if ((it.kind === "user" || it.kind === "assistant") && it.text) yield { id: it.id, kind: it.kind, text: it.text, ts: it.ts };
+    } catch {}
+  }
 }
 
 /** Archived agents whose conversation has `q` (case-insensitive; "quoted" for exact case): the first

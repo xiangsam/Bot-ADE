@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
-import { toolOutput, type ChatItem, type Usage } from "./chat.ts";
+import { releaseOutputs, toolOutput, type ChatItem, type Usage } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
@@ -18,7 +18,7 @@ import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
 import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
-import { listSessions, said, type CliSession } from "./sessions.ts";
+import { listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
@@ -490,6 +490,8 @@ export class AgentManager extends EventEmitter {
     const images: string[] = [];
     for (const it of s.items.values()) for (const p of it.imagePaths ?? []) images.push(p);
     const keep = { count: s.items.size, firstUser: s.firstUser(), images, usage: s.projector?.usage, title: s.title, lastText: s.lastText };
+    // Its outputs kept for Show All go too, giving their room to live agents.
+    if (s.projector?.full) releaseOutputs(s.projector.full);
     s.clearChat();
     s.title = keep.title;
     s.lastText = keep.lastText;
@@ -506,7 +508,19 @@ export class AgentManager extends EventEmitter {
     s.shelved = undefined;
     this.startTail(s);
     s.tail?.poll();
+    this.resettle(s);
     if (!s.title) s.title = kept.title;
+  }
+
+  /** Read again from the transcript: its sub-agent rows come back as written (a background one
+   * "running"), so they are settled, and their progress looked up, afresh. */
+  private resettle(s: Session) {
+    s.subagentsDone.clear();
+    s.subagentsSettled = false;
+    if (s.term.state !== "live" && s.subagents) {
+      s.subagentsSettled = true;
+      this.followSubagents(s, "The CLI ended before its sub-agent finished");
+    }
   }
 
   private toRead: Session[] = [];
@@ -521,6 +535,7 @@ export class AgentManager extends EventEmitter {
     if (!s) return;
     if (this.sessions.get(s.id) === s && s.tail && !s.tail.everRead) {
       s.tail.poll();
+      this.resettle(s);
       this.shelve(s);
       this.markDirty(s.id);
     }
@@ -1634,7 +1649,18 @@ export class AgentManager extends EventEmitter {
     const order = [...this.sessions.values()].filter((s) => s.provider !== "shell").sort((a, b) => this.view(b).activityMs - this.view(a).activityMs);
     for (const s of order) {
       // A shelved chat is searched in its transcript (the archive search's bounded reader).
-      const items: { id: string; kind: string; text?: string; ts?: string }[] = s.shelved && s.sessionId ? await said(s.provider, s.term.cwd, s.sessionId) : s.list();
+      let items: { id: string; kind: string; text?: string; ts?: string }[] = s.shelved && s.sessionId ? await said(s.provider, s.term.cwd, s.sessionId) : s.list();
+      // Too big for that reader's cache: streamed through, keeping only the latest few matches.
+      if (s.shelved && s.sessionId && !items.length) {
+        const found: typeof items = [];
+        for await (const m of saidStream(s.provider, s.term.cwd, s.sessionId)) {
+          const t = exact ? m.text : m.text.toLowerCase();
+          if (!t.includes(needle)) continue;
+          found.push(m);
+          if (found.length > 3) found.shift();
+        }
+        items = found;
+      }
       let hits = 0;
       for (let i = items.length - 1; i >= 0 && hits < 3; i--) {
         const it = items[i];

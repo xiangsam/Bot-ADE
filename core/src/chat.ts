@@ -85,6 +85,10 @@ function forget(full: Map<string, string>, id: string) {
   }
   full.delete(id);
 }
+/** A projector put away: all its kept outputs leave the shared budget. */
+export function releaseOutputs(full: Map<string, string>) {
+  for (const id of [...full.keys()]) forget(full, id);
+}
 /** What all agents keep now, for tests. */
 export const keptOutputChars = () => allChars;
 

@@ -313,8 +313,24 @@ test("an ended agent's long chat is put away while closed, keeps what the sideba
     x.projector = PROVIDERS.claude.projector();
     x.tail = new JsonlTail(file, (ls) => (mgr as any).onLines(x, ls));
   };
+  // ⌘K still finds it while shelved (through the transcript), the cached reader or the stream.
+  s.sessionId = "shelf-test";
+  const real = PROVIDERS.claude.transcriptPath;
+  (PROVIDERS.claude as any).transcriptPath = () => file;
+  try {
+    const hits = await mgr.search("answer 1499");
+    // The same ids as the chat's own rows, so a hit opens at its message.
+    assert.deepEqual(hits.map((h) => h.item), ["a1499:0"]);
+    const { saidStream } = await import("../src/sessions.ts");
+    let n = 0;
+    for await (const m of saidStream("claude", dir, "shelf-test")) if (m.text.includes("answer 7")) n++;
+    assert.ok(n > 0);
+  } finally {
+    (PROVIDERS.claude as any).transcriptPath = real;
+  }
   const opened = mgr.openChat("e");
   assert.equal(s.items.size, count);
   assert.equal(opened.more + opened.items.length, count);
+  assert.ok(s.items.has("a1499:0"));
   rmSync(dir, { recursive: true, force: true });
 });
