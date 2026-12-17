@@ -1170,7 +1170,7 @@ export class AgentManager extends EventEmitter {
   /** Paste each piece as its own paste, then press Enter. herdr-core's send pastes only one
    * piece, and would wait out the "draft" a separate paste leaves, so this goes through a
    * short-lived stream at the terminal's own size (attaching never resizes it). */
-  private async pasteAndSubmit(s: Session, pieces: string[]) {
+  private async pasteAndSubmit(s: Session, pieces: string[], o: { waitForEnter?: boolean } = {}) {
     const hc = this.needHc();
     const t = await hc.call("terminal.get", { terminal: s.term.address });
     // This path presses Enter itself, which would pick a dialog's highlighted option: refuse
@@ -1183,9 +1183,12 @@ export class AgentManager extends EventEmitter {
         hc.sendData(res.channel, `\x1b[200~${p}\x1b[201~`);
         await new Promise((r) => setTimeout(r, 150));
       }
+      // A menu like /rewind starts nothing hc waits to see: press Return right here instead.
+      if (o.waitForEnter === false) hc.sendData(res.channel, "\r");
     } finally {
       hc.sendData(res.channel, "", Kind.CLOSE);
     }
+    if (o.waitForEnter === false) return null;
     return hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
   }
 
@@ -1215,7 +1218,8 @@ export class AgentManager extends EventEmitter {
     const skip = newer.filter((x) => key(x.text) === target).length;
     const read = async () => (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    await hc.call("terminal.send", { terminal: s.term.address, text: "/rewind", force: false });
+    // Pasted, not "sent": hc waits on what looks like a draft, and Claude's dim suggestion does.
+    await this.pasteAndSubmit(s, ["/rewind"], { waitForEnter: false });
     let screen = "";
     for (let i = 0; i < 20 && !/Restore the code and\/or conversation/.test(screen); i++) {
       await sleep(150);
