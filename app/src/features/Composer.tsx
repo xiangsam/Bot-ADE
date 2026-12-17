@@ -244,7 +244,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 accessibilityLabel={option().label}
                 accessibilityState={multi() ? { checked: isChecked(option()) } : undefined}
                 class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
-                  multi() ? "border-transparent" : (chosen() ? chosen() === option().label : option().selected) ? "border-primary/40 bg-info-tint" : "border-transparent"
+                  multi() ? "border-transparent" : (chosen() ? chosen() === option().label : option().selected) ? "border-transparent bg-selection" : "border-transparent"
                 } ${inert() ? (multi() || chosen() === option().label ? "" : "opacity-50") : "hover:bg-hover active:bg-pressed"}`}
               >
                 <Kbd>{String(index() + 1)}</Kbd>
@@ -253,7 +253,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 </If>
                 <View class="flex-1">
                   <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>
-                    <Each of={codeSpans(option().label)} key="index">
+                    {/* The CLI's own key hint ("(y)", "(esc)") repeats the number and Cancel. */}
+                    <Each of={codeSpans(option().label.replace(/\s*\((?:y|n|esc|enter)\)$/i, ""))} key="index">
                       {(span) => (span().code ? <Text class="font-mono text-[12px]">{span().text}</Text> : <Text>{span().text}</Text>)}
                     </Each>
                   </Text>
