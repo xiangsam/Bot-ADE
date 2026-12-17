@@ -271,9 +271,28 @@ function claudePlugins(home: string, cwd: string): SlashCommand[] {
   return out;
 }
 
+/** Pi's built-in commands as the installed release lists them (its core/slash-commands.js, read
+ * as text, never run), so a Pi update brings its new commands; null when it isn't found. */
+export function piBuiltins(home: string): [string, string][] | null {
+  try {
+    const agent = join(home, ".pi", "agent");
+    const version = readFileSync(join(agent, "install", "current-version"), "utf8").trim();
+    if (!/^[\w.+-]+$/.test(version)) return null;
+    const src = readFileSync(join(agent, "install", "releases", version, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "core", "slash-commands.js"), "utf8");
+    const out: [string, string][] = [];
+    for (const m of src.matchAll(/\{\s*name:\s*"([\w:.-]+)",\s*description:\s*(?:"((?:[^"\\]|\\.)*)"|`([^`]*)`)/g)) {
+      const description = (m[2] ?? m[3] ?? "").replace(/\$\{APP_NAME\}/g, "Pi").replace(/\\(.)/g, "$1");
+      out.push([m[1], description]);
+    }
+    return out.length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What "/" offers in `provider` started in `cwd`: project entries first, then the user's, then
  * the CLI's own; a name is listed once (the first wins, as the CLIs let a project override). */
-export function slashCommands(provider: ProviderId, cwd: string, home = homedir()): SlashCommand[] {
+export function slashCommands(provider: ProviderId, cwd: string, home = homedir(), used: string[] = []): SlashCommand[] {
   if (provider === "shell") return [];
   const found: SlashCommand[] = [];
   if (provider === "claude") {
@@ -288,7 +307,13 @@ export function slashCommands(provider: ProviderId, cwd: string, home = homedir(
     // Pi also loads the shared skills folder other agents use.
     found.push(...skills(join(home, ".agents", "skills"), "skill:"));
   }
-  const all = [...found, ...BUILTIN[provider].map(([name, description]) => ({ name, description, kind: "builtin" as const }))];
+  const builtin = (provider === "pi" && piBuiltins(home)) || BUILTIN[provider];
+  // Commands sent before that no list has (a CLI newer than the lists here): kept as they were used.
+  const all = [
+    ...found,
+    ...builtin.map(([name, description]) => ({ name, description, kind: "builtin" as const })),
+    ...used.map((name) => ({ name, description: "Used before", kind: "builtin" as const })),
+  ];
   const seen = new Set<string>();
   return all.filter((c) => !seen.has(c.name) && !!seen.add(c.name));
 }

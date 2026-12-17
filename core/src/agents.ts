@@ -278,6 +278,7 @@ export class AgentManager extends EventEmitter {
       const upd = s.projector!.push(line);
       for (let it of upd.upserts) {
         if (it.kind === "user") it = withTextImages(it);
+        if (it.kind === "command" && !s.items.has(it.id)) this.noteCommand(s.provider, it.text);
         // The projector knows nothing of sub-agent progress: keep what the row had.
         const prev = it.kind === "tool" && !it.progress ? s.items.get(it.id) : undefined;
         if (prev?.kind === "tool" && prev.progress) it = { ...it, progress: prev.progress };
@@ -766,9 +767,26 @@ export class AgentManager extends EventEmitter {
   /** Send a message. `images` are image files to attach: Codex gets each one pasted on its own,
    * which its composer turns into a real attachment ("[Image #1]"); Claude Code and Pi get the
    * paths after the text, as their own paste does, and open them with their image-reading tools. */
+  /** Slash commands sent to `provider`'s CLI. */
+  usedCommands(provider: string): string[] {
+    return this.state.state.usedCommands?.[provider] ?? [];
+  }
+
+  private noteCommand(provider: ProviderId, text: string) {
+    const name = /^\/([A-Za-z0-9][\w:.-]{0,63})(?=\s|$)/.exec(text.trim())?.[1];
+    if (!name) return;
+    const all = { ...(this.state.state.usedCommands ?? {}) };
+    const before = all[provider] ?? [];
+    if (before[before.length - 1] === name) return;
+    all[provider] = [...before.filter((n) => n !== name), name].slice(-60);
+    this.state.state.usedCommands = all;
+    this.state.save();
+  }
+
   async send(id: string, text: string, images: string[] = []) {
     const hc = this.needHc();
     const s = this.need(id);
+    this.noteCommand(s.provider, text);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
     const sentMs = Date.now();
     let r;

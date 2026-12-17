@@ -24,6 +24,8 @@ export interface AdeState {
   /** First messages waiting for their CLI to be ready, by agent: kept so a core restart in the
    * meantime still sends them. */
   pending?: Record<string, string>;
+  /** Slash commands sent to each CLI (names, newest last), offered even when no list has them. */
+  usedCommands?: Record<string, string[]>;
 }
 
 export function adeHome(): string {

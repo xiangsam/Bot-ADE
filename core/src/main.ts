@@ -27,8 +27,9 @@ function out(msg: unknown) {
   process.stdout.write(JSON.stringify(msg) + "\n");
 }
 
-pruneImages();
 const mgr = new AgentManager();
+// After the agents' transcripts have been read once, which touches the images they still use.
+setTimeout(() => pruneImages(), 60_000).unref();
 for (const ev of ["agents", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
@@ -71,7 +72,7 @@ const handlers: Record<string, Handler> = {
   // What "/" offers in an agent's composer: the CLI's built-ins, skills and custom commands.
   "agents.commands": (p) => {
     const a = mgr.list().find((x) => x.id === p.id);
-    return a ? slashCommands(a.provider, a.cwd) : [];
+    return a ? slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider)) : [];
   },
   "providers.modes": () =>
     Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),

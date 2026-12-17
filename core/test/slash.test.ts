@@ -42,6 +42,12 @@ function fixture() {
   put(join(home, ".pi", "agent", "skills", "rex", "SKILL.md"), "---\nname: rex\ndescription: Drive Rex\n---\n");
   put(join(home, ".agents", "skills", "captions", "SKILL.md"), "---\nname: captions\ndescription: >\n  Add captions\n  to a video.\nlicense: MIT\n---\n");
   put(join(home, ".pi", "agent", "prompts", "standup.md"), "---\ndescription: Daily standup\n---\n");
+  // An installed Pi release: its own command table is read (as text) instead of the list here.
+  put(join(home, ".pi", "agent", "install", "current-version"), "9.9.9\n");
+  put(
+    join(home, ".pi", "agent", "install", "releases", "9.9.9", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "core", "slash-commands.js"),
+    'export const BUILTIN_SLASH_COMMANDS = [\n  { name: "tree", description: "Navigate the tree" },\n  { name: "warp", description: "A \\"new\\" command", argumentHint: "<x>" },\n  { name: "quit", description: `Quit ${APP_NAME}` },\n];',
+  );
   return { home, cwd };
 }
 
@@ -72,4 +78,18 @@ test("slash commands: skills, custom commands and prompts from disk, then the CL
   assert.deepEqual(byName(pi, "skill:captions"), { name: "skill:captions", description: "Add captions to a video.", kind: "skill" });
 
   assert.deepEqual(slashCommands("shell", cwd, home), []);
+});
+
+test("slash commands: the installed Pi's own list, and commands used before that no list has", () => {
+  const { home, cwd } = fixture();
+  const pi = slashCommands("pi", cwd, home);
+  const byName = (n: string) => pi.find((c) => c.name === n);
+  assert.equal(byName("warp")?.description, 'A "new" command');
+  assert.equal(byName("quit")?.description, "Quit Pi");
+  assert.equal(byName("settings"), undefined, "the installed release's list replaces the one here");
+  const codex = slashCommands("codex", cwd, home, ["daybreak", "review"]);
+  assert.deepEqual(codex.find((c) => c.name === "daybreak"), { name: "daybreak", description: "Used before", kind: "builtin" });
+  // A listed command keeps its own description.
+  assert.notEqual(codex.find((c) => c.name === "review")?.description, "Used before");
+  assert.equal(codex.filter((c) => c.name === "review").length, 1);
 });
