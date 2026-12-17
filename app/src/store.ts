@@ -41,6 +41,8 @@ export interface Attachment {
   name: string;
   path?: string;
   image: boolean;
+  /** What the chip says, when not the file's name ("Pasted text · 412 lines"). */
+  label?: string;
 }
 const attachments = signal<Record<string, Attachment[]>>({});
 let attachKey = 1;
@@ -953,10 +955,15 @@ export function attachPaths(id: string, uris: string[]) {
 }
 
 /** Bytes from the clipboard (a screenshot): put beside the terminal by herdr-core. */
-export async function attachData(id: string, file: File) {
+export function attachData(id: string, file: File, label?: string): number {
   const key = attachKey++;
   const name = file.name || "image.png";
-  setAttachments(id, (l) => [...l, { key, name, image: IMAGE.test(name) || /^image\//.test(file.type) }]);
+  setAttachments(id, (l) => [...l, { key, name, label, image: IMAGE.test(name) || /^image\//.test(file.type) }]);
+  void upload(id, key, name, file);
+  return key;
+}
+
+async function upload(id: string, key: number, name: string, file: File) {
   const data = toBase64(new Uint8Array(await file.arrayBuffer()));
   const r = await putFile(id, name, data);
   if (r?.path) setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, path: r.path } : a)));

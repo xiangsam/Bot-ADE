@@ -40,7 +40,7 @@ import { tint } from "../ui/theme";
 import { PullDown } from "../ui/PullDown";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
-import { isLargePaste, pasteFileName } from "../lib/paste";
+import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { ASKS_PERMISSION, PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
 
@@ -536,11 +536,11 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
               <View class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-selection pl-2 pr-1">
                 {f().path ? <Icon name={f().image ? "image" : "doc"} size={13} tint={tint("muted-foreground")} /> : <Spinner size={11} />}
                 <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-                  {f().name}
+                  {f().label ?? f().name}
                 </Text>
                 <BaseButton
                   onPress={() => removeAttachment(props.agent.id, f().key)}
-                  accessibilityLabel={`Remove ${f().name}`}
+                  accessibilityLabel={`Remove ${f().label ?? f().name}`}
                   class="h-[18px] w-[18px] items-center justify-center rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <Icon name="close" size={10} tint={tint("muted-foreground")} />
@@ -565,8 +565,17 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             attachPaths(props.agent.id, e.uris);
             if (e.files.length || e.uris.length || !e.text) return;
             if (isLargePaste(e.text)) {
-              attachData(props.agent.id, new File([e.text], pasteFileName(e.text), { type: "text/plain" }));
-              toast("Long paste attached as a text file");
+              const id = props.agent.id;
+              const text = e.text;
+              const key = attachData(id, new File([text], pasteFileName(text), { type: "text/plain" }), pasteLabel(text));
+              toast("Attached the paste as a text file", "info", {
+                label: "Paste as Text",
+                run: () => {
+                  removeAttachment(id, key);
+                  input?.focus();
+                  input?.insertText(text);
+                },
+              });
             } else input?.insertText(e.text);
           }}
           multiline

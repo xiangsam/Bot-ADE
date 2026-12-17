@@ -428,13 +428,16 @@ test("↑ recall: history oldest first, repeats once; steps stop at the ends; se
   expect(recallKeyApplies("a\nb", { start: 0, end: 3 }, "down")).toBe(false);
 });
 
-test("a paste of 32 KiB or more goes as a text file", async () => {
-  const { isLargePaste, pasteFileName, LARGE_PASTE } = await import("./src/lib/paste");
+test("a paste of 32 KiB or 200 lines goes as a text file, named without spaces", async () => {
+  const { isLargePaste, pasteFileName, pasteLabel, LARGE_PASTE } = await import("./src/lib/paste");
   expect(isLargePaste("x".repeat(LARGE_PASTE - 1))).toBe(false);
   expect(isLargePaste("x".repeat(LARGE_PASTE))).toBe(true);
   // 3 bytes each in UTF-8: 11,000 of them is over 32 KiB though the string is shorter.
   expect(isLargePaste("中".repeat(11000))).toBe(true);
   expect(isLargePaste("中".repeat(10000))).toBe(false);
-  expect(pasteFileName("a\nb\nc")).toBe("Pasted text 3 lines.txt");
-  expect(pasteFileName("a")).toBe("Pasted text 1 line.txt");
+  expect(isLargePaste("a\n".repeat(199))).toBe(true);
+  expect(isLargePaste("a\n".repeat(198))).toBe(false);
+  expect(pasteFileName("a\nb\nc")).toBe("pasted-text-3-lines.txt");
+  expect(pasteFileName("a")).toBe("pasted-text-1-line.txt");
+  expect(pasteLabel("a\n".repeat(1411))).toBe("Pasted text · 1,412 lines");
 });

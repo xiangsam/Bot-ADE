@@ -25,4 +25,7 @@ test("a long paste becomes an attachment, a short one goes into the field", asyn
   await app.clear("Message");
   await app.paste("Message", { text: "line\n".repeat(7000) });
   expect(app.value("Message")).toBe("");
+  expect(app.texts()).toContain("Attached the paste as a text file");
+  await app.press("Paste as Text");
+  expect(app.value("Message")).toBe("line\n".repeat(7000));
 });

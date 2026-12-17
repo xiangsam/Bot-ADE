@@ -2,6 +2,7 @@
 import { mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { Composer } from "../src/features/Composer";
+import { Toasts } from "../src/features/Shell";
 import { setChatFixture } from "../src/store";
 
 const agent = { id: "a1", provider: "claude", providerLabel: "Claude Code", state: "idle", title: "Fixture" } as any;
@@ -15,5 +16,6 @@ setChatFixture("a1", [
 mount(() => (
   <Window id="main" defaultSize={{ width: 640, height: 360 }}>
     <Composer agent={agent} />
+    <Toasts />
   </Window>
 ));
