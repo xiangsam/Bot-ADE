@@ -534,6 +534,7 @@ test("usage limits: when each CLI's wording says the limit resets", async () => 
   expect(limitReset("Session limit reached ∙ resets 3pm", now)).toBe(at(17, 15));
   expect(limitReset("■ You've hit your usage limit. Try again at 3:45 PM.", now)).toBe(at(17, 15, 45));
   expect(limitReset("Error: You've hit your usage limit. Try again at 3:45 PM.", now)).toBe(at(17, 15, 45));
+  expect(limitReset("You’ve hit your limit · resets 7pm", now)).toBe(at(17, 19));
   // Dates, for the longer waits.
   expect(limitReset("Opus weekly limit reached ∙ resets Dec 21, 6am", now)).toBe(at(21, 6));
   expect(limitReset("Weekly limit reached ∙ resets Dec 21 at 9am", now)).toBe(at(21, 9));

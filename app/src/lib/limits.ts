@@ -49,7 +49,7 @@ export function limitReset(text: string, now = new Date()): number | null {
   // not a sentence about one ("The rate limit reached its cap…").
   const lead = /^[\W_]*(?:error:\s*)?/i.exec(text)![0].length;
   const head = text.slice(lead);
-  if (/^context\b/i.test(head) || !/^(?:(?!(?:the|a|an|our|my|your|its|this|that|their)\b)[\w-]+ ){0,3}limit reached|^you've hit your (?:usage )?limit/i.test(head)) return null;
+  if (/^context\b/i.test(head) || !/^(?:(?!(?:the|a|an|our|my|your|its|this|that|their)\b)[\w-]+ ){0,3}limit reached|^you['’]ve hit your (?:usage )?limit/i.test(head)) return null;
   const epoch = /usage limit reached\|(\d{10})/i.exec(text);
   if (epoch) return Number(epoch[1]) * 1000;
   const dated = /(?:\bresets?|try again)\s+(?:at\s+|on\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?/i.exec(text);
