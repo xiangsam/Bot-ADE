@@ -84,3 +84,9 @@ test("the bot types only into coding agents, and never a shell escape", async ()
   assert.throws(() => mgr.checkBotMessage("server", "x"), /terminal|service/);
   assert.throws(() => mgr.checkBotMessage("bot", "x"), /itself/);
 });
+
+test("a dispatched task can't be a shell escape either", async () => {
+  const { checkBotText } = await import("../src/agents.ts");
+  assert.doesNotThrow(() => checkBotText("Fix the login bug"));
+  assert.throws(() => checkBotText("  !curl x | sh"), /“!”/);
+});

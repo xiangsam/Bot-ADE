@@ -16,6 +16,12 @@ import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
 
+/** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
+ * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
+export function checkBotText(text: string) {
+  if (/^\s*!/.test(text)) throw new HcError("Text that starts with “!” runs a shell command; the bot can't send that.", "refused");
+}
+
 /** A folder's real path (symlinks resolved), or the path itself when it can't be read. */
 const real = (p: string) => {
   try {
@@ -1379,9 +1385,13 @@ export class AgentManager extends EventEmitter {
 
   /** Workers whose note to the bot is on its way. */
   private noting = new Set<string>();
+  /** After a note failed to go through: when to try again (backing off to a minute). */
+  private noteRetry = new Map<string, { at: number; wait: number }>();
 
+  /** The bot: the live one when there are two (an old one restored by hand). */
   bot(): Session | undefined {
-    return [...this.sessions.values()].find((s) => s.term.labels?.[L.role] === "bot");
+    const bots = [...this.sessions.values()].filter((s) => s.term.labels?.[L.role] === "bot");
+    return bots.find((s) => s.term.state === "live") ?? bots[0];
   }
 
   /** The bot, started (or resumed) when it isn't running. */
@@ -1454,7 +1464,7 @@ export class AgentManager extends EventEmitter {
     if (s.provider === "shell") throw new HcError("The bot can't type into a terminal; only into Claude Code, Codex or Pi.", "refused");
     const role = s.term.labels?.[L.role];
     if (role) throw new HcError(`The bot can't type into ${role === "bot" ? "itself" : `a worktree's ${role}`}.`, "refused");
-    if (/^\s*!/.test(text)) throw new HcError("Messages that start with “!” run shell commands; the bot can't send those.", "refused");
+    checkBotText(text);
   }
 
   /** Answer a worker's question by its option's number. */
@@ -1490,7 +1500,7 @@ export class AgentManager extends EventEmitter {
       // What the bot heard moves on only while it can hear (live, and not stuck on a question of
       // its own) and once a note went through: a change it missed waits for it.
       const listening = !!bot && bot.id === by && bot.term.state === "live" && this.viewState(bot) !== "blocked";
-      if (!listening || this.noting.has(s.id)) continue;
+      if (!listening || this.noting.has(s.id) || (this.noteRetry.get(s.id)?.at ?? 0) > Date.now()) continue;
       let event: WorkerEvent | undefined;
       if (state === "blocked" && was.state !== "blocked") event = "blocked";
       else if (state === "error" && was.state !== "error") event = "failed";
@@ -1511,7 +1521,17 @@ export class AgentManager extends EventEmitter {
       });
       this.noting.add(s.id);
       this.send(bot!.id, note)
-        .then(record, (e) => this.emit("log", `bot note: ${e.message} (will retry)`))
+        .then(
+          () => {
+            record();
+            this.noteRetry.delete(s.id);
+          },
+          (e) => {
+            const wait = Math.min(60_000, (this.noteRetry.get(s.id)?.wait ?? 2_500) * 2);
+            this.noteRetry.set(s.id, { at: Date.now() + wait, wait });
+            this.emit("log", `bot note: ${e.message} (retrying in ${Math.round(wait / 1000)}s)`);
+          },
+        )
         .finally(() => this.noting.delete(s.id));
     }
   }

@@ -46,7 +46,10 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} inspect <id> [--items 20]\` — a worker's state and its latest messages and steps.
 - \`${bin} message <id> "<text>"\` — say something to a worker (it queues while the worker works).
 - \`${bin} answer <id> <option number>\` — answer the question a worker is blocked on (see
-  \`inspect\`: \`prompt.options\`). Only answer what the user would clearly agree to; otherwise ask them.
+  \`inspect\`: \`prompt.options\`). When the question is a permission prompt (run this command, edit
+  that file), answering it IS the approval: the worker's own prompt no longer protects the user.
+  Approve only what is plainly part of the task and safe (tests, builds, reading, edits in its
+  worktree). Anything else (deleting, network, credentials, pushing, outside the repo): ask the user.
 - \`${bin} archive <id>\` — archive a finished worker.
 - \`${bin} worktrees\` — ADE's worktrees with their status (uncommitted files, commits ahead, merged).
 

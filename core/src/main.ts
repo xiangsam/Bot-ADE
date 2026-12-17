@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { AgentManager } from "./agents.ts";
+import { AgentManager, checkBotText } from "./agents.ts";
 import { MODES } from "./providers.ts";
 import { slashCommands } from "./slash.ts";
 import { pruneImages } from "./images.ts";
@@ -95,6 +95,7 @@ const handlers: Record<string, Handler> = {
     // coding agents with their own permission prompts, never a plain terminal.
     const provider = String(p.provider ?? "claude");
     if (!["claude", "codex", "pi"].includes(provider)) throw new Error(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`);
+    checkBotText(String(p.task ?? ""));
     const cwd = expandHome(String(p.repo ?? ""));
     if (!cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
     const a = await mgr.create({
