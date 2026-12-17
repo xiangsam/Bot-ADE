@@ -226,7 +226,7 @@ export function CommandPalette() {
           empty={<Text class="p-4 text-center text-[13px] text-muted-foreground">No results</Text>}
         />
         <If when={query() === ""}>
-          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-muted-foreground">Type &gt; to see only actions</Text>
+          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-faint">Type &gt; to see only actions</Text>
         </If>
       </View>
     </Dialog>
