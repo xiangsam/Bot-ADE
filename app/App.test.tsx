@@ -141,6 +141,30 @@ test("a working agent's updates don't make its terminal again (no flicker)", asy
   expect(app.texts()).toContain("made 1; same true");
 });
 
+test("terminal: faint text is dimmed toward the ground; inverse cells (a CLI's cursor) stay bright", async () => {
+  const { faintFilter } = await import("./src/lib/termfaint");
+  const f = faintFilter("#ffffff", "#000000");
+  // Faint default text: half way to the ground; off again, the default back.
+  expect(f("\x1b[2mtip\x1b[22m typed")).toBe("\x1b[38;2;128;128;128mtip\x1b[22;39m typed");
+  // A colour under faint is mixed too (xterm 196 is #ff0000).
+  expect(f("\x1b[38;5;196;2mx\x1b[0m")).toBe("\x1b[38;5;196;38;2;128;0;0mx\x1b[0m");
+  // Inverse under faint: drawn full strength.
+  expect(f("\x1b[2;7mT\x1b[27mry")).toBe("\x1b[7mT\x1b[27;38;2;128;128;128mry");
+  // A sequence cut between chunks waits for its end.
+  const g = faintFilter("#ffffff", "#000000");
+  expect(g("a\x1b[")).toBe("a");
+  expect(g("2mb")).toBe("\x1b[38;2;128;128;128mb");
+  // Everything else passes as sent.
+  expect(g("\x1b[?25l\x1b[H\x1b]0;title\x07")).toBe("\x1b[?25l\x1b[H\x1b]0;title\x07");
+});
+
+test("a question's card changes in place when the CLI goes on to its next one (no blink)", async () => {
+  const app = await open("./test/CardHoldHarness.tsx", { width: 900, height: 600 });
+  for (let k = 0; k < 80 && !app.texts().some((t) => t.startsWith("exits ")); k++) await new Promise((r) => setTimeout(r, 25));
+  expect(app.texts()).toContain("exits 0");
+  expect(app.texts()).toContain("Second question?");
+});
+
 test("closing the window keeps the app; a Dock click opens it again", async () => {
   const app = await open("./App.tsx", { width: 1100, height: 760, platform: "macos" } as any);
   await app.window("main").pressClose();

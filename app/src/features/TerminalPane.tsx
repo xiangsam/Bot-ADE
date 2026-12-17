@@ -2,6 +2,7 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
+import { ANSI, faintFilter } from "../lib/termfaint";
 import { agentById, coreStatus, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
@@ -24,11 +25,14 @@ export function TerminalPane(props: { agentId: string }) {
   const slow = signal(false);
   const slowTimer = setTimeout(() => slow.set(true), 150);
   const agent = () => agentById(props.agentId);
+  // Faint text drawn faint (lib/termfaint.ts); one per stream, as it follows the stream's colours.
+  let faint = faintFilter(tint("terminal-foreground"), tint("terminal"));
 
   const offData = core.on("term.data", (d: { stream: string; data: string }) => {
     if (d.stream !== stream) return;
-    if (term) term.write(d.data);
-    else queued.push(d.data);
+    const data = faint(d.data);
+    if (term) term.write(data);
+    else queued.push(data);
   });
   const offClosed = core.on("term.closed", (d: { stream: string; reason: any }) => {
     if (d.stream !== stream) return;
@@ -49,6 +53,7 @@ export function TerminalPane(props: { agentId: string }) {
         return;
       }
       stream = r.stream;
+      faint = faintFilter(tint("terminal-foreground"), tint("terminal"));
       status.set("live");
       // A resize that happened during the attach.
       if (size.cols !== asked.cols || size.rows !== asked.rows) core.notify("term.resize", { stream, cols: size.cols, rows: size.rows });
@@ -106,7 +111,9 @@ export function TerminalPane(props: { agentId: string }) {
           lineHeight={Math.round(terminalFontSize() * 1.42)}
           scrollback={5000}
           cursorBlink
-          palette={{ foreground: tint("terminal-foreground"), background: tint("terminal") }}
+          // A clear block: the default grey one was easy to lose on the dark ground.
+          cursorClass="bg-primary"
+          palette={{ foreground: tint("terminal-foreground"), background: tint("terminal"), ansi: ANSI }}
           accessibilityLabel={`${agent()?.providerLabel ?? "Agent"} terminal`}
           onData={({ data }) => stream && core.notify("term.input", { stream, data })}
           onResize={({ cols, rows }) => {

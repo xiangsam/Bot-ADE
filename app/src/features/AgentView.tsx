@@ -250,9 +250,23 @@ function SetupNote(props: { id: string }) {
   );
 }
 
+/** How long a prompt card stays after its agent stops waiting, for the CLI's next prompt. */
+const CARD_HOLD_MS = 600;
+
 function ChatBody(props: { id: string }) {
   const a = () => agentById(props.id);
   const ended = computed(() => a()?.state === "ended");
+  const blocked = computed(() => a()?.state === "blocked");
+  // The card stays a moment after the agent stops waiting. An answer often takes the CLI straight
+  // to its next prompt (the next of several questions) with a read of the screen between, where
+  // it isn't waiting: the card then changes in place instead of fading out and in again (a blink,
+  // and the chat above jumping).
+  const held = signal(blocked());
+  effect(() => {
+    if (blocked()) return held.set(true);
+    const t = setTimeout(() => held.set(false), CARD_HOLD_MS);
+    return () => clearTimeout(t);
+  });
   const dragging = signal(false);
   return (
     <View
@@ -272,12 +286,12 @@ function ChatBody(props: { id: string }) {
       <ChatView agentId={props.id} />
       <View class={`${COLUMN} gap-2.5 pb-4 pt-1`}>
         <SetupNote id={props.id} />
-        <Presence when={a()?.state === "blocked"}>
-          <PromptCard agent={a()!} card={a()?.prompt} leaving={a()?.state !== "blocked"} />
+        <Presence when={held()}>
+          <PromptCard agent={a()!} card={a()?.prompt} leaving={!blocked()} />
         </Presence>
         {/* As in Body: the composer stays the same one while the agent changes (its field, focus and draft). */}
         <If when={!ended()} else={<EndedBar agent={a()!} />}>
-          <Composer agent={a()!} dimmed={a()?.state === "blocked"} />
+          <Composer agent={a()!} dimmed={held()} />
         </If>
       </View>
     </View>
