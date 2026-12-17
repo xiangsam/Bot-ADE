@@ -266,7 +266,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   const text = () => props.item.text;
   const queuedMenu = () => [
     { label: n() > 0 ? "Edit (not with images attached)" : "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
-    { label: `Send to ${props.to} Now`, onSelect: () => sendQueuedNow(props.agentId, props.item.key) },
+    { label: `Send to ${props.to}`, onSelect: () => sendQueuedNow(props.agentId, props.item.key) },
     { type: "separator" as const },
     { label: "Remove", onSelect: () => removeQueued(props.agentId, props.item.key) },
   ];
@@ -289,7 +289,8 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
           </Text>
         </View>
       </If>
-      <View class="flex-row items-center gap-1 pr-1">
+      {/* At a narrow chat the actions wrap under the status, right-aligned, rather than clip. */}
+      <View class="flex-row flex-wrap items-center justify-end gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
         <Text class="text-[11px] text-muted-foreground" tooltip={n() > 0 ? "A message with images can't go back into the message field to edit: remove it and send it again." : undefined}>
           Queued · sends when this turn ends

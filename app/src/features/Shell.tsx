@@ -160,7 +160,7 @@ export function EmptyState() {
             <If when={inRepo() && provider() !== "shell"}>
               <PullDown
                 label={lastWhere() === "worktree" ? "New Worktree" : "Project Folder"}
-                icon="branch"
+                icon={lastWhere() === "worktree" ? "branch" : "folder"}
                 a11y={lastWhere() === "worktree" ? "Starts in a new worktree. Change" : "Starts in the folder itself. Change"}
                 onPress={pickWhere}
               />

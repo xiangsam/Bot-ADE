@@ -138,14 +138,16 @@ function applicationMenu() {
       {
         label: "Agent",
         submenu: [
-          { label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: a?.state !== "working", onSelect: () => a && interrupt(a.id) },
-          { type: "separator" },
-          // The same actions as the agent's own menus: Pin, Snooze, Fork, Go To… all reachable from here.
+          // The same actions as the agent's own menus, grouped the same way, with Interrupt by Stop.
           ...(a
             ? untracked(() => agentMenu(a, true))
             : [
                 { label: "Rename…", disabled: true },
+                { type: "separator" as const },
                 { label: "Reveal in Finder", shortcut: shortcutOf("reveal"), disabled: true },
+                { type: "separator" as const },
+                { label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: true },
+                { type: "separator" as const },
                 { label: "Archive…", shortcut: shortcutOf("archive"), when: "notEditing" as const, disabled: true },
               ]),
           { type: "separator" },

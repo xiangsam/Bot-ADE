@@ -216,6 +216,15 @@ function SetupNote(props: { id: string }) {
               : "Setting up the worktree…"
             : `${setup()?.exitCode == null ? "Setup was stopped." : `Setup failed (exit ${setup()?.exitCode}).`} ${a()?.sentAny ? "Your first message was sent anyway, so the agent may be missing dependencies." : "The agent may be missing dependencies."}`}
         </Text>
+        <View
+          role="button"
+          focusable
+          accessibilityLabel="Show the setup's log"
+          onPress={() => setup() && select(setup()!.id)}
+          class="rounded-[5px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Text class="text-[12px] text-primary">Show Log</Text>
+        </View>
         <If when={!running()}>
           <View
             role="button"
@@ -227,15 +236,6 @@ function SetupNote(props: { id: string }) {
             <Text class="text-[12px] text-primary">Run Setup Again</Text>
           </View>
         </If>
-        <View
-          role="button"
-          focusable
-          accessibilityLabel="Show the setup's log"
-          onPress={() => setup() && select(setup()!.id)}
-          class="rounded-[5px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <Text class="text-[12px] text-primary">Show Log</Text>
-        </View>
       </View>
     </If>
   );

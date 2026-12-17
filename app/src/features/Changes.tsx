@@ -446,7 +446,8 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
       }}
       onBlur={() => keyFocus.set(false)}
       onKeyDown={onKey}
-      class="min-h-0 shrink overflow-hidden rounded-[8px] border border-line bg-code focus-visible:outline-2 focus-visible:outline-ring"
+      // Focus shows on the cursor's row, as a Mac list shows it: no ring around the panel.
+      class="min-h-0 shrink overflow-hidden rounded-[8px] border border-line bg-code"
     >
       <Scroll ref={(r: any) => (scroller = r)} class="min-h-0 shrink" contentClass="py-1">
         <Each of={rows()} key="index">
@@ -503,7 +504,7 @@ function DiffLine(props: { row: DiffRow; chosen: boolean; cursor?: boolean; firs
     );
   return (
     <View
-      class={`group flex-row items-start ${r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : props.chosen ? "bg-selection" : ""}`}
+      class={`group flex-row items-start ${props.cursor ? "bg-selection" : r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : props.chosen ? "bg-selection" : ""}`}
     >
       {/* Chosen lines keep their tint, marked by a bar at the gutter's edge. */}
       <View class={`w-[2px] self-stretch ${props.chosen ? "bg-primary" : ""}`} />
@@ -513,7 +514,7 @@ function DiffLine(props: { row: DiffRow; chosen: boolean; cursor?: boolean; firs
         focusable={false}
         onPress={(e) => props.onPick(!!e?.modifiers?.shift)}
         accessibilityLabel={`Comment on line ${no() ?? ""}`}
-        class={`h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 ${props.cursor ? "outline-2 outline-ring" : ""}`}
+        class={`h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5`}
       >
         <Text class={`font-mono text-[10px] leading-[17px] text-faint group-hover:hidden ${props.chosen ? "hidden" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
           {no() != null ? String(no()) : ""}

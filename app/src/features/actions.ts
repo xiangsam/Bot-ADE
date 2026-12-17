@@ -12,6 +12,7 @@ import {
   archiveAgent,
   chatOf,
   wholeChat,
+  interrupt,
   forkAgent,
   rewindTo,
   goToItem,
@@ -303,46 +304,55 @@ function goBackMenu(a: Agent) {
 export function agentMenu(a: Agent, bar = false) {
   const live = a.state !== "ended";
   const w = worktreeById(a.worktree?.id);
-  return [
-    { label: "Rename…", onSelect: () => rename(a.id, a.title) },
-    ...(a.role === "bot"
-      ? [{ label: "Show Terminal", shortcut: shortcutOf("terminal"), onSelect: () => setViewMode(a.id, "terminal") }]
-      : [
-          { label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) },
-          isSnoozed(a)
-            ? { label: "Unsnooze", onSelect: () => snoozeAgent(a.id, null) }
-            : {
-                // Its turn ending would wake it at once: snooze what rests, and say why not otherwise.
-                label:
-                  a.state === "working" || a.state === "starting"
-                    ? "Snooze (once this turn ends)"
-                    : a.state === "blocked"
-                      ? "Snooze (once you've answered it)"
-                      : a.state === "error"
-                        ? "Snooze (not while it has failed)"
-                        : "Snooze",
-                disabled: a.state === "working" || a.state === "starting" || a.state === "blocked" || a.state === "error",
-                submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
-        ]),
-    a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
-    // A scratch folder has no repository: nothing to show until it is a project.
-    ...(a.scratch || bar ? [] : [{ label: "Show Changes", shortcut: shortcutOf("changes"), onSelect: () => showChanges(a.id) }]),
-    ...(gitStep(a) ? [gitStep(a)!] : []),
-    ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
-    ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
-    ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
-    ...(a.scratch ? [{ label: "Turn Into Project", onSelect: () => void promoteScratch(a) }] : []),
-    { label: "Reveal in Finder", shortcut: bar ? shortcutOf("reveal") : undefined, onSelect: () => revealInFinder(a.cwd) },
-    openInMenu(a.cwd, bar),
-    ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),
-    { type: "separator" as const },
-    live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
-    { type: "separator" as const },
-    {
-      label: archiveAsks(a) ? "Archive…" : "Archive",
-      destructive: true,
-      ...(bar ? { shortcut: shortcutOf("archive"), when: "notEditing" as const } : {}),
-      onSelect: () => confirmArchive(a.id, a.title, live),
-    },
+  const sep = { type: "separator" as const };
+  const busy = a.state === "working" || a.state === "starting";
+  // Grouped as Mail's Message menu is: about it, its branch, its conversation, its folder, the
+  // CLI itself, then Archive on its own.
+  const groups: any[][] = [
+    [
+      { label: "Rename…", onSelect: () => rename(a.id, a.title) },
+      ...(a.role === "bot"
+        ? [{ label: "Show Terminal", shortcut: shortcutOf("terminal"), onSelect: () => setViewMode(a.id, "terminal") }]
+        : [
+            { label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) },
+            isSnoozed(a)
+              ? { label: "Unsnooze", onSelect: () => snoozeAgent(a.id, null) }
+              : busy || a.state === "blocked" || a.state === "error"
+                ? // Its turn ending would wake it at once: snooze what rests, and say why not.
+                  { label: busy ? "Can't Snooze While Working" : a.state === "blocked" ? "Can't Snooze While Waiting for You" : "Can't Snooze After an Error", disabled: true }
+                : { label: "Snooze", submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
+          ]),
+      a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
+    ],
+    [
+      // A scratch folder has no repository: nothing to show until it is a project.
+      ...(a.scratch || bar ? [] : [{ label: "Show Changes", shortcut: shortcutOf("changes"), onSelect: () => showChanges(a.id) }]),
+      ...(gitStep(a) ? [gitStep(a)!] : []),
+      ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),
+    ],
+    [
+      ...(a.provider === "shell" ? [] : [goToMenu(a)]),
+      ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
+      ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
+      ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
+    ],
+    [
+      { label: "Reveal in Finder", shortcut: bar ? shortcutOf("reveal") : undefined, onSelect: () => revealInFinder(a.cwd) },
+      openInMenu(a.cwd, bar),
+      ...(a.scratch ? [{ label: "Turn Into Project", onSelect: () => void promoteScratch(a) }] : []),
+    ],
+    [
+      ...(bar ? [{ label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: a.state !== "working", onSelect: () => interrupt(a.id) }] : []),
+      live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
+    ],
+    [
+      {
+        label: archiveAsks(a) ? "Archive…" : "Archive",
+        destructive: true,
+        ...(bar ? { shortcut: shortcutOf("archive"), when: "notEditing" as const } : {}),
+        onSelect: () => confirmArchive(a.id, a.title, live),
+      },
+    ],
   ];
+  return groups.filter((g) => g.length).flatMap((g, k) => (k ? [sep, ...g] : g));
 }
