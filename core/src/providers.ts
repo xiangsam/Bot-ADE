@@ -99,6 +99,27 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
   },
 };
 
+/** The mode a running CLI shows on its own screen, after ⇧⇥ changed it: Claude Code's footer line
+ * ("⏸ plan mode on", "⏵⏵ accept edits on"; none of them is the default), Pi's thinking level
+ * in its status line ("· ◒ high |"). Undefined when the screen doesn't say. */
+export function modeOnScreen(provider: ProviderId, screen: string): string | undefined {
+  const tail = screen.split("\n").slice(-8).join("\n");
+  if (provider === "claude") {
+    if (/plan mode on/i.test(tail)) return "Plan";
+    if (/accept edits on/i.test(tail)) return "Accept edits";
+    if (/bypass permissions on/i.test(tail)) return "Bypass permissions";
+    if (/auto mode on/i.test(tail)) return "Auto";
+    if (/manual mode on/i.test(tail)) return "Manual";
+    // Its prompt box with no mode line under it: the default.
+    return /^\s*❯/m.test(tail) ? "Default permissions" : undefined;
+  }
+  if (provider === "pi") {
+    const m = tail.match(/·\s*\S?\s*(off|minimal|low|medium|high|xhigh)\s*(?:\||$)/m);
+    return m ? (m[1] === "off" ? "Thinking off" : m[1][0].toUpperCase() + m[1].slice(1)) : undefined;
+  }
+  return undefined;
+}
+
 /** A model name as the CLIs take it: letters, digits and . _ : / @ -, with Claude's optional
  * `[1m]` context suffix (no spaces, no flags). */
 export const validModel = (m: string | undefined) => !!m && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}(\[1m\])?$/.test(m);

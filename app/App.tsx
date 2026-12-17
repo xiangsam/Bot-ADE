@@ -147,6 +147,7 @@ function applicationMenu() {
                 { label: "Reveal in Finder", shortcut: shortcutOf("reveal"), disabled: true },
                 { type: "separator" as const },
                 { label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: true },
+                { label: "Next Mode", shortcut: shortcutOf("cycleMode"), disabled: true },
                 { type: "separator" as const },
                 { label: "Archive…", shortcut: shortcutOf("archive"), when: "notEditing" as const, disabled: true },
               ]),

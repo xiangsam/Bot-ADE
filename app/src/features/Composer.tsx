@@ -1,6 +1,6 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
 import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
-import { keyLabel } from "../lib/commands";
+import { keyLabel, shortcutOf } from "../lib/commands";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, PromptCard as Card } from "../lib/core";
@@ -29,6 +29,8 @@ import {
   resumeAgent,
   resumeAgentAt,
   sendMessage,
+  cycleMode,
+  cyclesMode,
   setMessageFocus,
   setDraft,
   slashCommandsOf,
@@ -708,6 +710,10 @@ function modeMenu(a: Agent) {
   return [
     { label: a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`, checked: true, onSelect: () => {} },
     { type: "separator" as const },
+    // Claude Code and Pi cycle in place with ⇧⇥, as their own box does; Codex picks in a menu.
+    ...(cyclesMode(a)
+      ? [{ label: a.provider === "pi" ? "Next Thinking Level" : "Next Permission Mode", shortcut: shortcutOf("cycleMode"), disabled: !!a.prompt, onSelect: () => void cycleMode(a.id) }]
+      : []),
     { label: "Change in Terminal…", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
 }

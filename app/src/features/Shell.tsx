@@ -40,7 +40,7 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent } from "../store";
+  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode } from "../store";
 import { Button, Kbd } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -238,6 +238,8 @@ export function CommandPalette() {
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: shortcutOf("switchView") });
       if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: shortcutOf("interrupt") });
+      if (cyclesMode(a) && !a.prompt)
+        list.push({ id: "cycleMode", label: a.provider === "pi" ? "Next Thinking Level" : "Next Permission Mode", group: "Actions", shortcut: shortcutOf("cycleMode"), keywords: ["mode", "plan", "accept edits", "permissions", "thinking", "shift tab"] });
       if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
       if (!a.scratch) list.push({ id: "changes", label: "Show Changes", group: "Actions", shortcut: shortcutOf("changes"), keywords: ["diff", "git"] });
       const step = gitStep(a);
@@ -277,6 +279,7 @@ export function CommandPalette() {
     else if (id === "fork" && a) forkAgent(a.id);
     else if (id === "toggle" && a) setViewMode(a.id, viewModeOf(a.id) === "chat" ? "terminal" : "chat");
     else if (id === "interrupt" && a) interrupt(a.id);
+    else if (id === "cycleMode" && a) void cycleMode(a.id);
     else if (id === "shortcuts") setShortcutsOpen(true);
     else if (id === "changes" && a) showChanges(a.id);
     else if (id === "git" && a) gitStep(a)?.onSelect();

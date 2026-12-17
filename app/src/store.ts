@@ -883,6 +883,15 @@ export const removeQueued = (id: string, key: string) => run("Couldn't remove th
 /** Send it now: into the CLI's own queue, which runs it after the current turn. */
 export const sendQueuedNow = (id: string, key: string) => run("Couldn't send", () => core.call("agents.sendQueued", { id, key }));
 
+/** ⇧⇥ in a Claude Code or Pi agent's own box: the next permission mode or thinking level, then
+ * the one its screen shows now. */
+export async function cycleMode(id: string) {
+  const r = await run("Couldn't change the mode", () => core.call("agents.cycleMode", { id }));
+  if (r) toast(r.mode ? `Now ${r.mode}` : "Mode changed. See the terminal for which.");
+}
+/** The CLIs whose mode ⇧⇥ cycles in place. */
+export const cyclesMode = (a: { provider: string; state: string }) => (a.provider === "claude" || a.provider === "pi") && a.state !== "ended";
+
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
 export const pressKeys = (id: string, keys: string[], option?: string) =>
   run("Couldn't answer", () => core.call("agents.keys", { id, keys, option }));

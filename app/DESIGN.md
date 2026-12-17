@@ -386,3 +386,42 @@ To build it: add a machine with `hc machine add <host>` (one you're happy for te
 - Tool outputs kept for Show All share one 48M-character budget across agents (8M each). The archive search keeps up to 50M characters of what it read, and a newer query stops an older one.
 - Automatic cleanup rules a worktree out without git when no rule could hold.
 - An ended agent with a long chat (2,000 items or more) that isn't open is shelved: the core keeps only what the sidebar shows (title, first message, last text, count, usage, image paths) and reads the transcript again when the chat opens, is copied or inspected, or the agent resumes. ⌘K search reads a shelved chat through the archive search's bounded reader.
+
+## Mode mid-session (v0.16.58)
+
+Next Mode (⇧⌘M, rebindable) presses ⇧⇥ in a Claude Code or Pi agent's own box, as Paseo does, then reads the new mode off the CLI's screen. That is Claude Code's line under its box (Plan, Auto, Manual, Accept edits) or Pi's thinking level in its status line. The composer's mode pull-down, the Agent menu, ⌘K and the Shortcuts sheet all offer it. It is refused while a question card waits, because the key would answer the question instead. Codex picks its access level in its own `/approvals` menu, so it keeps "Change in Terminal…". Claude Code switches models in place with `/model <alias>` from the model pull-down; the other CLIs choose a model in their own menu.
+
+## Gap status (Paseo and T3 Code review)
+
+Every item of both reviews is done, except those marked otherwise. Versions are where each one landed or was last reworked.
+
+| Item | Where | Status |
+|---|---|---|
+| Changes panel: This Turn, Uncommitted, Branch, review comments | `Changes.tsx`, `lib/diff.ts` | done |
+| Per-turn diffs and file restore | core `agents.ts` (`restoreTurn`) | done |
+| Git actions, each explaining why it's unavailable | `Git.tsx` (`gitStep`) | done |
+| PR status pill, CI and review, merge | `Git.tsx` (`PrPill`) | done |
+| Safe archive with stakes, ⌘Z undo | `actions.ts` (`stakeText`, `archiveAsks`), `undoArchive` | done |
+| Import CLI sessions | `sessions.import`, "Open Session from a CLI…" | done |
+| Fork a session | `agents.fork` | done |
+| Search across agents, including shelved and archived transcripts | `agents.search` | done (v0.16.55–57) |
+| Model and mode mid-session | `Composer.tsx` `modelMenu`/`modeMenu`, `agents.cycleMode` | done (v0.16.58) |
+| Folded turns, "Worked for" | `ChatView.tsx` | done |
+| Settings window, rebindable shortcuts with clashes | `Settings.tsx`, `lib/commands.ts` | done |
+| @-mentions and file quick open in ⌘K | `lib/mentions.ts`, `Shell.tsx` | done |
+| Prompt type, plan card, multi-select checkboxes | `lib/promptkind.ts`, `Composer.tsx`, core `prompt.ts` | done |
+| Pin, snooze, mark unread, group by repo | `actions.ts`, `Sidebar.tsx` | done |
+| Live durations, go to message, rewind, copy as Markdown | `ChatView.tsx`, `actions.ts`, `markdown.ts` | done |
+| Onboarding: installed CLIs, recent folders | `Welcome.tsx` | done |
+| File paths as links | `lib/filelinks.ts` | done |
+| Queued messages: edit, send now, remove | `ChatView.tsx`, `agents.sendQueued` | done |
+| Project scripts and services with ports | core `scripts.ts`, `AgentView.tsx` | done |
+| Same prompt in several agents | `NewAgent.tsx` (`toggleHarness`) | done |
+| Notification preferences and sound | `Settings.tsx`, `attention.ts` | done |
+| Usage view, resume at reset | `Usage`, `resumeAgentAt` | done |
+| Large pastes become files; recall earlier prompts | `lib/paste.ts`, `lib/history.ts` | done |
+| Bot hub and routines with Run Now | `BotHub.tsx` | done |
+| Worktrees §4.1–4.10: hashed folders, `ade.json`/`paseo.json`/`t3.json`, `.worktreeinclude`, `ADE_*` env and ports, setup terminal, PR checkout, provisional branch rename, archive safety, automatic cleanup, shared-checkout guard, scratch agents with Turn Into Project | core `worktrees.ts`, `scripts.ts`, `cleanup.ts`, `agents.ts` | done |
+| Codex status from Codex hooks (#4) | — | declined: it needs Codex's hook-trust consent, which ADE won't forge or bypass; screen reading stays |
+| Other machines (#15) | — | out of scope, by the user's choice |
+| Section 3 (ACP/SDK drivers, structured rewind, CLI handoff, mobile, voice, browser tab, plugins, cloud automation, MCP server, bypass modes) | — | skipped, for the reasons the review gives |

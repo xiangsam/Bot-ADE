@@ -1,0 +1,23 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { modeOnScreen } from "../src/providers.ts";
+
+const box = "────\n❯ \n────\n";
+
+test("Claude Code's mode comes from the line under its box", () => {
+  assert.equal(modeOnScreen("claude", box + "  ⏸ plan mode on (shift+tab to cycle)"), "Plan");
+  assert.equal(modeOnScreen("claude", box + "  ⏵⏵ accept edits on (shift+tab to cycle)"), "Accept edits");
+  assert.equal(modeOnScreen("claude", box + "  ⏵⏵ bypass permissions on (shift+tab to cycle)"), "Bypass permissions");
+  assert.equal(modeOnScreen("claude", box + "  ⏸ manual mode on · ← for agents"), "Manual");
+  assert.equal(modeOnScreen("claude", box + "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"), "Auto");
+  assert.equal(modeOnScreen("claude", box + "  ? for shortcuts"), "Default permissions");
+  assert.equal(modeOnScreen("claude", "loading…"), undefined);
+});
+
+test("Pi's thinking level comes from its status line", () => {
+  const line = (l: string) => box + ` ⬢ Model X · Provider · ◒ ${l} | 📁 /tmp/x | 1% used`;
+  assert.equal(modeOnScreen("pi", line("high")), "High");
+  assert.equal(modeOnScreen("pi", line("off")), "Thinking off");
+  assert.equal(modeOnScreen("pi", box + " nothing here"), undefined);
+  assert.equal(modeOnScreen("codex", line("high")), undefined);
+});

@@ -36,6 +36,7 @@ const groups = (): { title: string; rows: [string, string][] }[] => [
       ["Start several agents on one message", "⇧-click or ⇧Space on harnesses"],
       ["Go to the message field", k("focusComposer")],
       ["Interrupt", k("interrupt")],
+      ["Next mode (Claude Code, Pi)", k("cycleMode")],
       ["Reveal in Finder", k("reveal")],
       ["Open in editor", k("openEditor")],
       ["Archive", k("archive")],

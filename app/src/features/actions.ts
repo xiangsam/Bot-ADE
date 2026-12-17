@@ -30,7 +30,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, isSnoozed, snoozeAgent, promoteScratch } from "../store";
+  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode } from "../store";
 import { openNewAgentIn } from "./NewAgent";
 import { gitStep } from "./Git";
 
@@ -322,6 +322,9 @@ export function agentMenu(a: Agent, bar = false) {
     ],
     [
       ...(bar ? [{ label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: a.state !== "working", onSelect: () => interrupt(a.id) }] : []),
+      ...(bar
+        ? [{ label: a.provider === "pi" ? "Next Thinking Level" : "Next Mode", shortcut: shortcutOf("cycleMode"), disabled: !cyclesMode(a) || !!a.prompt, onSelect: () => void cycleMode(a.id) }]
+        : []),
       live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
     ],
     [

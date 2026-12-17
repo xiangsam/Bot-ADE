@@ -26,6 +26,7 @@ export const COMMANDS: readonly Command[] = [
   { id: "nextAgent", label: "Next agent", group: "Agent", key: "alt+mod+down" },
   { id: "focusComposer", label: "Go to the message field", group: "Agent", key: "mod+l" },
   { id: "interrupt", label: "Interrupt", group: "Agent", key: "mod+." },
+  { id: "cycleMode", label: "Next mode (Claude Code, Pi)", group: "Agent", key: "mod+shift+m" },
   { id: "reveal", label: "Reveal in Finder", group: "Agent", key: "mod+shift+r" },
   { id: "openEditor", label: "Open in editor", group: "Agent", key: "mod+shift+o" },
   { id: "archive", label: "Archive", group: "Agent", key: "mod+backspace" },

@@ -10,7 +10,7 @@ import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, d
 import { releaseOutputs, toolOutput, type ChatItem, type Usage } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, MODES, modeOnScreen, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
@@ -230,6 +230,8 @@ export class Session {
   switchChecking = false;
   /** When something was last sent to the CLI. */
   lastSendMs = 0;
+  /** The mode the CLI showed after ADE pressed ⇧⇥ in it; the start mode until then. */
+  modeNow?: string;
   /** Something was sent to the CLI (from the chat or the first message): a Codex rollout must exist. */
   sentAny = false;
   /** Codex: the last text ADE sent and when, to recognise the rollout a /new started. */
@@ -1005,7 +1007,7 @@ export class AgentManager extends EventEmitter {
       providerLabel: def.label,
       model: s.term.labels?.[L.model],
       usage: (s.projector?.usage ?? s.shelved?.usage) as any,
-      modeLabel: MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
+      modeLabel: s.modeNow ?? MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       cwd: s.term.cwd,
       project: wt ? basename(wt.repo) : scratch ? "Scratch" : projectName(s.term.cwd),
       scratch: scratch || undefined,
@@ -1501,6 +1503,30 @@ export class AgentManager extends EventEmitter {
     if (fallback >= 0) return choose(i - fallback);
     await hc.call("terminal.keys", { terminal: s.term.address, keys: ["esc"] });
     throw new Error("That message isn't in Claude Code's rewind list.");
+  }
+
+  /** The next mode, as ⇧⇥ in the CLI's own box does (Claude Code's permissions, Pi's thinking),
+   * then what its screen says now. Not while a question waits: the key would go to it. */
+  async cycleMode(id: string): Promise<{ mode?: string }> {
+    const hc = this.needHc();
+    const s = this.need(id);
+    if (s.provider !== "claude" && s.provider !== "pi") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
+    if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    const now = async () => modeOnScreen(s.provider, (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
+    const before = await now();
+    await hc.call("terminal.keys", { terminal: s.term.address, keys: ["shift+tab"] });
+    let mode: string | undefined;
+    // Read until the screen shows a change, for a CLI slow to redraw.
+    for (const ms of [120, 250, 500]) {
+      await new Promise((r) => setTimeout(r, ms));
+      mode = await now();
+      if (mode && mode !== before) break;
+    }
+    if (mode) {
+      s.modeNow = mode;
+      this.markDirty(id);
+    }
+    return { mode };
   }
 
   async keys(id: string, keys: string[], option?: string) {
