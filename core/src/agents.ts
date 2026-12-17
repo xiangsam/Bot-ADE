@@ -1703,9 +1703,12 @@ export class AgentManager extends EventEmitter {
     const to = Math.min(held ?? this.openChats.get(id) ?? s.order.length, s.order.length);
     // Down to one item (a jump to an early message): in one page, with a little before it.
     const at = item ? s.pos.get(item) : undefined;
-    const from = at !== undefined ? Math.max(0, Math.min(to, at - 20)) : limit > 0 ? Math.max(0, to - limit) : 0;
+    // The cap is the core's to keep, whatever a caller sends: a bad room is none, a page at most it.
+    const cap = Math.min(Number.isFinite(room) ? Math.max(0, room) : 0, CHAT_HELD_LIMIT);
+    const want = Number.isFinite(limit) && limit > 0 ? Math.min(limit, cap) : cap;
+    const from = at !== undefined ? Math.max(0, Math.min(to, at - 20)) : Math.max(0, to - want);
     // Further back than the app may hold: not brought in at all.
-    if (at !== undefined && to - from > Math.min(room, CHAT_HELD_LIMIT)) {
+    if (at !== undefined && to - from > cap) {
       const e: any = new Error("That message is too far back to show here. Copy Conversation as Markdown has it.");
       e.kind = "too_far";
       throw e;

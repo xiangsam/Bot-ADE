@@ -199,3 +199,11 @@ test("the clipboard is written as UTF-8, whatever locale the core started with",
   const src = (await import("node:fs")).readFileSync(new URL("../src/markdown.ts", import.meta.url), "utf8");
   assert.match(src, /LC_CTYPE: "UTF-8"/);
 });
+
+test("the core keeps the cap whatever a caller sends: a bad room is none, a page at most the room", () => {
+  const { mgr, s } = managerWith(1000);
+  (mgr as any).chatWindow(s);
+  assert.equal(mgr.chatPage("x", 0, undefined, undefined, 50).items.length, 50);
+  assert.equal(mgr.chatPage("x", 1000, undefined, undefined, NaN).items.length, 0);
+  assert.throws(() => mgr.chatPage("x", undefined, "u10", undefined, NaN), (e: any) => e.kind === "too_far");
+});
