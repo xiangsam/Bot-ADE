@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 
 export function codexSessionsDir(): string {
   return join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
@@ -148,6 +148,7 @@ export function execCommand(input: string): string | undefined {
 export type CodexTurnState = "working" | "done" | "idle" | "error";
 
 export class CodexProjector {
+  full = new Map<string, string>();
   /** How full the context is after the latest reply. */
   usage?: Usage;
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
@@ -224,14 +225,15 @@ export class CodexProjector {
             this.commandRow.set(it.id ?? "", execId);
             this.tools.delete(execId);
           }
+          const rowId = (it.id && this.commandRow.get(it.id)) ?? execId ?? it.id ?? `c:${this.n}`;
           upserts.push({
-            id: (it.id && this.commandRow.get(it.id)) ?? execId ?? it.id ?? `c:${this.n}`,
+            id: rowId,
             kind: "tool",
             name: "shell",
             title: clip(cmd.split("\n")[0], 80),
             detail: cmd,
             status: !done ? "running" : failed ? "error" : "done",
-            result: it.aggregated_output ? clip(String(it.aggregated_output), 4000) : undefined,
+            ...(it.aggregated_output ? toolOutput(this.full, rowId, String(it.aggregated_output)) : {}),
             ts,
           });
         } else if (it.type === "FileChange") {
@@ -245,7 +247,7 @@ export class CodexProjector {
             title: files.length ? `Edit ${files.join(", ")}` : prior?.title || "Edit files",
             diff: prior?.diff ?? changesDiff(changes),
             status: it.status === "failed" ? "error" : "done",
-            result: it.stderr ? clip(String(it.stderr), 4000) : prior?.result,
+            ...(it.stderr ? toolOutput(this.full, id, String(it.stderr)) : {}),
           };
           this.tools.delete(id);
           upserts.push(item);
@@ -307,7 +309,7 @@ export class CodexProjector {
               ? p.output
               : (p.output?.content ?? JSON.stringify(p.output ?? ""));
           t.status = /exit(?:ed with)? code:? [1-9]|"exit_code":\s*[1-9]|"success":\s*false/i.test(String(out).slice(0, 300)) ? "error" : "done";
-          t.result = clip(String(out), 4000);
+          Object.assign(t, toolOutput(this.full, t.id, String(out)));
           upserts.push({ ...t });
         }
       }

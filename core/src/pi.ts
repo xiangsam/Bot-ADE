@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 
 export function piSessionsDir(): string {
   return join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
@@ -36,6 +36,7 @@ export function piSessionPath(cwd: string, sessionId: string): string | undefine
 const PI_TOOL: Record<string, string> = { bash: "Bash", read: "Read", write: "Write", edit: "Edit", grep: "Grep", find: "Glob", ls: "Glob" };
 
 export class PiProjector {
+  full = new Map<string, string>();
   /** How full the context is after the latest reply. */
   usage?: Usage;
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
@@ -92,7 +93,7 @@ export class PiProjector {
       const t = this.tools.get(m.toolCallId);
       if (t) {
         t.status = m.isError ? "error" : "done";
-        t.result = clip(resultText(m.content), 4000);
+        Object.assign(t, toolOutput(this.full, t.id, resultText(m.content)));
         upserts.push({ ...t });
       }
     } else if (m.role === "bashExecution") {
@@ -103,7 +104,7 @@ export class PiProjector {
         title: clip(String(m.command ?? ""), 80),
         detail: m.command,
         status: m.exitCode ? "error" : "done",
-        result: clip(String(m.output ?? ""), 4000),
+        ...toolOutput(this.full, o.id, String(m.output ?? "")),
         ts,
       });
     }

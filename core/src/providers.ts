@@ -116,6 +116,8 @@ export interface Projector {
   turnState?: string;
   sessionId?: string;
   usage?: Usage;
+  /** Whole outputs of tool rows whose `result` was cut, by row id. */
+  full?: Map<string, string>;
 }
 
 export interface ProviderDef {

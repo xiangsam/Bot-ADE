@@ -149,3 +149,18 @@ test("usage: context tokens per provider, Codex's window, Pi's running cost", as
   assert.equal(p.usage?.context, 9100);
   assert.ok(Math.abs((p.usage?.cost ?? 0) - 0.0012) < 1e-9);
 });
+
+test("long tool output: the row carries the start, the projector keeps all of it", () => {
+  const p = new ClaudeProjector();
+  p.push(j({ type: "assistant", uuid: "a", message: { content: [{ type: "tool_use", id: "big", name: "Bash", input: { command: "seq 1 5000" } }] } }));
+  const out = Array.from({ length: 5000 }, (_, i) => String(i + 1)).join("\n");
+  const r = p.push(j({ type: "user", uuid: "u", message: { content: [{ type: "tool_result", tool_use_id: "big", content: out }] } }));
+  const row = r.upserts[0] as any;
+  assert.equal(row.result.length, 4000);
+  assert.equal(row.resultChars, out.length);
+  assert.equal(p.full.get("big"), out);
+  // A short output keeps nothing extra.
+  const pi = new PiProjector();
+  const b = pi.push(j({ type: "message", id: "b1", message: { role: "bashExecution", command: "echo hi", output: "hi\n", exitCode: 0 } }));
+  assert.deepEqual([(b.upserts[0] as any).result, (b.upserts[0] as any).resultChars, pi.full.size], ["hi", undefined, 0]);
+});

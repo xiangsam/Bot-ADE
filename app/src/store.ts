@@ -285,6 +285,14 @@ export async function sendMessage(id: string, text: string, images: string[] = [
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
 export const pressKeys = (id: string, keys: string[], option?: string) =>
   run("Couldn't answer", () => core.call("agents.keys", { id, keys, option }));
+// ---- whole tool outputs (a chat row carries the first 4,000 characters) -------
+const fullOutputs = signal<Record<string, string>>({});
+export const fullOutputOf = (agent: string, item: string): string | undefined => fullOutputs()[`${agent}\n${item}`];
+export async function loadFullOutput(agent: string, item: string): Promise<string | undefined> {
+  const r = await run("Couldn't load the output", () => core.call<{ text: string }>("chat.output", { id: agent, item }));
+  if (r) fullOutputs.update((m) => ({ ...m, [`${agent}\n${item}`]: r.text }));
+  return r?.text;
+}
 export const putFile = (id: string, name: string, data: string) =>
   run("Couldn't attach the file", () => core.call<{ path: string }>("agents.put", { id, name, data }));
 export const interrupt = (id: string) => run("Couldn't interrupt", () => core.call("agents.interrupt", { id }));

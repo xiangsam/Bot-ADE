@@ -14,6 +14,8 @@ export type ChatItem =
       diff?: string;
       status: "running" | "done" | "error";
       result?: string;
+      /** The whole output's length when `result` shows only its start (`chat.output` has all of it). */
+      resultChars?: number;
       ts?: string;
     }
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error"; ts?: string }
@@ -39,6 +41,22 @@ export interface ProjectionUpdate {
 export function clip(s: string, n: number): string {
   s = s.replace(/\s+$/g, "");
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
+}
+
+/** How much of a tool's output a chat row carries. */
+export const RESULT_CHARS = 4000;
+/** The most of one output the core keeps for "Show All". */
+const FULL_CHARS = 2_000_000;
+
+/** A tool row's output: its first RESULT_CHARS, the whole kept in `full` (by row id) when longer. */
+export function toolOutput(full: Map<string, string>, id: string, text: string): { result: string; resultChars?: number } {
+  const t = text.replace(/\s+$/g, "");
+  if (t.length <= RESULT_CHARS) {
+    full.delete(id);
+    return { result: t, resultChars: undefined };
+  }
+  full.set(id, t.slice(0, FULL_CHARS));
+  return { result: clip(t, RESULT_CHARS), resultChars: t.length };
 }
 
 export function firstLine(s: string): string {

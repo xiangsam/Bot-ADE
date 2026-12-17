@@ -49,6 +49,7 @@ const handlers: Record<string, Handler> = {
   "agents.screen": (p) => mgr.readScreen(p.id),
   "chat.open": (p) => mgr.openChat(p.id),
   "chat.close": (p) => mgr.closeChat(p.id),
+  "chat.output": (p) => mgr.toolOutput(p.id, p.item),
   "term.attach": (p) => mgr.attach(p.id, p.cols, p.rows),
   "term.input": (p) => mgr.termInput(p.stream, p.data),
   "term.resize": (p) => mgr.termResize(p.stream, p.cols, p.rows),

@@ -835,6 +835,14 @@ export class AgentManager extends EventEmitter {
     this.openChats.delete(id);
   }
 
+  /** A tool row's whole output, when its chat row carries only the start. */
+  toolOutput(id: string, item: string): { text: string } {
+    const s = this.need(id);
+    const full = s.projector?.full?.get(item);
+    const row = s.items.get(item);
+    return { text: full ?? (row?.kind === "tool" ? (row.result ?? "") : "") };
+  }
+
   async readScreen(id: string): Promise<string> {
     const hc = this.needHc();
     const s = this.need(id);

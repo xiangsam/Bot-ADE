@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 
 export function claudeProjectsDir(): string {
   return join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
@@ -51,6 +51,7 @@ function tagValue(s: string, tag: string): string | undefined {
  * entry uuid + block index.
  */
 export class ClaudeProjector {
+  full = new Map<string, string>();
   /** How full the context is after the latest reply. */
   usage?: Usage;
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
@@ -86,7 +87,7 @@ export class ClaudeProjector {
               const t = this.tools.get(b.tool_use_id);
               if (t) {
                 t.status = b.is_error ? "error" : "done";
-                t.result = clip(resultText(b.content), 4000);
+                Object.assign(t, toolOutput(this.full, t.id, resultText(b.content)));
                 upserts.push({ ...t });
               }
             } else if (b?.type === "text") texts.push(b.text);

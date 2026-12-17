@@ -6,7 +6,7 @@ import { Input, TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { firstLine, messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, chatOf, closeFind, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
+import { agentById, chatOf, closeFind, fullOutputOf, loadFullOutput, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderMark } from "../ui/Icon";
@@ -37,10 +37,16 @@ function copy(text: string, what: string) {
     .catch(() => toast(`Couldn't copy the ${what.toLowerCase()}`, "error"));
 }
 
-/** A native context menu of copy actions (empty entries are left out). */
-function copyMenu(items: Array<[label: string, text: string | undefined, what: string]>) {
+/** A native context menu of copy actions (empty entries are left out). A text may be loaded
+ * when chosen (a tool's whole output). */
+function copyMenu(items: Array<[label: string, text: string | undefined | (() => Promise<string | undefined>), what: string]>) {
   return (e: { pagePosition: { x: number; y: number } }) => {
-    const menu: MenuItem[] = items.filter(([, t]) => !!t).map(([label, t, what]) => ({ label, onSelect: () => copy(t!, what) }));
+    const menu: MenuItem[] = items
+      .filter(([, t]) => !!t)
+      .map(([label, t, what]) => ({
+        label,
+        onSelect: () => (typeof t === "function" ? t().then((x) => x && copy(x, what)) : copy(t!, what)),
+      }));
     if (menu.length) Menu.popup(menu, e.pagePosition);
   };
 }
@@ -293,8 +299,24 @@ function DiffView(props: { diff: string }) {
   );
 }
 
-function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind }) {
+/** The most of a whole output the row lays out; Copy Output still takes all of it. */
+const SHOWN_CHARS = 200_000;
+const count = (n: number) => n.toLocaleString("en-US");
+
+export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind }) {
   const open = () => !!expanded()[props.item().id];
+  const full = () => (props.item().resultChars ? fullOutputOf(props.agent, props.item().id) : undefined);
+  const loading = signal(false);
+  const output = () => {
+    const f = full();
+    if (!f) return props.item().result;
+    return f.length > SHOWN_CHARS ? `${f.slice(0, SHOWN_CHARS)}…` : f;
+  };
+  const showAll = async () => {
+    loading.set(true);
+    await loadFullOutput(props.agent, props.item().id);
+    loading.set(false);
+  };
   const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
   const stats = () => diffStats(props.item().diff);
   return (
@@ -308,7 +330,11 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }>; find?
         onContextMenu={copyMenu([
           [props.item().diff ? "Copy Path" : "Copy Command", props.item().detail, props.item().diff ? "Path" : "Command"],
           ["Copy Diff", props.item().diff, "Diff"],
-          ["Copy Output", props.item().result, "Output"],
+          [
+            "Copy Output",
+            props.item().resultChars ? () => (full() ? Promise.resolve(full()) : loadFullOutput(props.agent, props.item().id)) : props.item().result,
+            "Output",
+          ],
         ])}
         class={`flex-row items-center gap-2 self-start max-w-full rounded-[6px] border px-2 py-[5px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-line bg-find" : "border-line bg-well hover:bg-hover"}`}
       >
@@ -352,9 +378,21 @@ function ToolRow(props: { item: () => Extract<ChatItem, { kind: "tool" }>; find?
             <View class="h-px bg-line" />
             <Scroll class="max-h-[388px]">
               <Text class={`select-text font-mono text-[11px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
-                {props.item().result}
+                {output()}
               </Text>
             </Scroll>
+            <If when={props.item().resultChars && (!full() || full()!.length > SHOWN_CHARS)}>
+              <View class="flex-row items-center justify-between gap-3">
+                <Text class="text-[11px] text-muted-foreground">
+                  {full()
+                    ? `Showing the first ${count(SHOWN_CHARS)} of ${count(props.item().resultChars!)} characters. Copy Output takes all of it.`
+                    : `Showing the first ${count(4000)} of ${count(props.item().resultChars!)} characters`}
+                </Text>
+                <If when={!full()}>
+                  <Button label={loading() ? "Loading…" : "Show All"} size="small" disabled={loading()} onPress={showAll} />
+                </If>
+              </View>
+            </If>
           </If>
         </View>
       </If>
@@ -428,7 +466,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-function Row(props: { item: () => ChatItem; provider: string; find?: RowFind }) {
+function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   return (
@@ -441,7 +479,7 @@ function Row(props: { item: () => ChatItem; provider: string; find?: RowFind }) 
       ) : kind() === "thinking" ? (
         <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} />
       ) : kind() === "tool" ? (
-        <ToolRow item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
+        <ToolRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
       ) : kind() === "command" ? (
         <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} find={props.find} />
       ) : (
@@ -568,7 +606,7 @@ export function ChatView(props: { agentId: string }) {
           </View>
         }
       >
-        {(item, index) => <Row item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} />}
       </List>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away()} rise={6}>
