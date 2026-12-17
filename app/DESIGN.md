@@ -362,6 +362,8 @@ Some work needs no project: a question, a throwaway script, trying a library. Th
 
 ## Deferred: other machines (gap #15)
 
+Out of scope for now (the user's decision, 2026-12-17): kept here as the design for when a machine is added.
+
 herdr-core already reaches other machines (`hc machine add <ssh-host>`, `run --on`, `exec --on`, `file read --on`), and that is how ADE would do Paseo's connected hosts and T3's remote routes. It is deferred, not declined, because this Mac has no machine added (`hc machine ls` is empty), so none of it could be run before shipping. It touches every path that now assumes local files:
 
 - **Starting:** New Agent gets a "Machine" pull-down (This Mac, then `hc machine ls`), and `terminal.run` passes the machine. The folder picker becomes a path field with that machine's recent folders, from `hc exec --on m` over `ls`/`git`.
