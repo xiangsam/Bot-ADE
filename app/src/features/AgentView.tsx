@@ -97,10 +97,8 @@ function Toolbar(props: { id: string }) {
         </If>
       </View>
       <View class="flex-1" />
-      {/* In the chat, the running strip's Stop does this; the terminal has no strip. */}
-      <If when={a()?.state === "working" && !chat()}>
-        <IconButton icon="stop" label="Interrupt" shortcut={keyLabel("interrupt")} tone="muted" onPress={() => interrupt(props.id)} />
-      </If>
+      {/* No Interrupt here: in the chat the running strip's Stop does it, and in the terminal the
+          CLI's own Esc or Ctrl+C (⌘. still works in both). */}
       {/* The bot's view is a hub: its chat, today's agents, its routines (⌘2 still shows its terminal). */}
       <If when={a()?.role === "bot"}>
         <Segmented<BotTab>

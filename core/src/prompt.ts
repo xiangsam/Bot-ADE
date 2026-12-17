@@ -120,6 +120,9 @@ export function parsePrompt(screen: string): PromptCard | null {
   // Claude Code's question header ("Ask · Fruit", or the tabs "Ask  Color ✔   Pets   Submit") isn't
   // the question.
   if (paras.length > 1 && /^Ask(\s·\s|\s{2,})\S/.test(paras[0]![0]!.trim())) paras.shift();
+  // Pi's ask_user_question plugin (rpiv) heads a question with a short chip ("Colour", "Next step").
+  const hintBelow = lines.slice(end + 1).join(" ");
+  if (paras.length > 1 && /Ctrl\+\] to collapse/.test(hintBelow) && paras[0]!.length === 1 && paras[0]![0]!.trim().split(/\s+/).length <= 4) paras.shift();
   // Nor is a dialog's one-word title (Claude Code's "Rewind").
   if (paras.length > 1 && paras[0]!.length === 1 && /^(Rewind)$/.test(paras[0]![0]!.trim())) paras.shift();
   const question = paras

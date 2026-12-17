@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parsePrompt } from "../src/prompt.ts";
+import { readFileSync } from "node:fs";
 
 test("arrow menu (Claude trust dialog)", () => {
   const screen = ` Accessing workspace:\n\n /private/tmp/x\n\n Quick safety check: Is this a project you trust?\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel\n`;
@@ -129,5 +130,15 @@ test("Claude Code's \"Type something else\" row takes a typed answer", () => {
   assert.deepEqual(
     card.options.map((o) => [o.label, o.keys, !!o.input]),
     [["Red", ["1"], false], ["Blue", ["2"], false], ["Type something else", ["3"], true]],
+  );
+});
+
+test("Pi's ask_user_question plugin: its question without the header chip, numbered options, a typed-answer row", () => {
+  const screen = readFileSync(new URL("./fixtures/pi-ask-user-question.txt", import.meta.url), "utf8");
+  const card = parsePrompt(screen)!;
+  assert.equal(card.question, "Pick a colour");
+  assert.deepEqual(
+    card.options.map((o) => [o.label, o.keys[0], !!o.input, !!o.selected]),
+    [["Red", "1", false, true], ["Blue", "2", false, false], ["Green", "3", false, false], ["Type something.", "4", true, false]],
   );
 });

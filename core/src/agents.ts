@@ -719,6 +719,14 @@ export class AgentManager extends EventEmitter {
         if (Date.now() - s.lastLinesMs > 1500) this.refreshPrompt(s, true);
       } else if (s.term.status?.state === "blocked") {
         this.refreshPrompt(s);
+      } else if (asksUser(s)) {
+        // A tool that asks the user (a plugin's question, Pi's ask_user_question) while the CLI
+        // still says it is working: its menu is on screen all the same.
+        this.refreshPrompt(s, true);
+      } else if (s.prompt && s.term.status?.state !== "blocked" && !s.rewinding) {
+        // Answered: the asking tool is done.
+        s.prompt = null;
+        this.markDirty(s.id);
       }
       this.checkSessionSwitch(s);
       if (s.pendingPrompt) this.maybeFlush(s);
@@ -968,7 +976,7 @@ export class AgentManager extends EventEmitter {
   viewState(s: Session): AgentState {
     if (s.term.state !== "live") return "ended";
     // (Claude Code's own menus, like the /rewind ADE opened, don't report as blocked.)
-    if (s.prompt && (s.term.status?.state === "blocked" || !PROVIDERS[s.provider].reportsStatus || s.rewinding)) return "blocked";
+    if (s.prompt && (s.term.status?.state === "blocked" || !PROVIDERS[s.provider].reportsStatus || s.rewinding || asksUser(s))) return "blocked";
     const st = s.term.status?.state;
     if (st === "working" || st === "blocked" || st === "idle" || st === "done" || st === "error") return st as AgentState;
     if (!PROVIDERS[s.provider].reportsStatus) {
@@ -3046,4 +3054,18 @@ export function snoozeLeft(z: { until: number; turn: number } | undefined, turn:
 export function resumeDue(at: number, now: number): "wait" | "send" | "stale" {
   if (at > now) return "wait";
   return now - at > 12 * 3_600_000 ? "stale" : "send";
+}
+
+/** Tools that wait on the user's answer: a plugin's question tool (Pi's ask_user_question and the
+ * like) and the CLIs' own. */
+const ASKING_TOOL = /^(ask[_-]?user[_-]?question|askuserquestion|ask[_-]?user|ask[_-]?question|request[_-]?user[_-]?input|ask)$/i;
+
+/** The session's last running tool asks the user something, so a menu on screen is its question. */
+function asksUser(s: Session): boolean {
+  for (let i = s.order.length - 1, seen = 0; i >= 0 && seen < 40; i--, seen++) {
+    const it = s.items.get(s.order[i]!);
+    if (it?.kind !== "tool") continue;
+    return it.status === "running" && ASKING_TOOL.test(it.name ?? "");
+  }
+  return false;
 }
