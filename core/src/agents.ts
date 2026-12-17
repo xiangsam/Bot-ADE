@@ -34,7 +34,7 @@ const real = (p: string) => {
     return p;
   }
 };
-import { changesDiff, copyIncluded, createWorktree, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
+import { changesDiff, copyIncluded, createWorktree, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
 
 export const L = {
@@ -240,6 +240,8 @@ export class AgentManager extends EventEmitter {
   hc?: HcClient;
   private sessions = new Map<string, Session>();
   private openChats = new Set<string>();
+  /** Worktrees whose branch is being renamed from their agent's title. */
+  private naming = new Set<string>();
   private streams = new Map<string, TermStream>();
   private emitTimer?: NodeJS.Timeout;
   private dirty = new Set<string>();
@@ -431,6 +433,36 @@ export class AgentManager extends EventEmitter {
     if (reset && this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: s.list() });
     else if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
     this.markDirty(s.id);
+    this.nameBranch(s);
+  }
+
+  /** A provisional worktree's branch (ade/work) takes the agent's title, or its first message,
+   * once there is one; only while it is the worktree's sole agent. Tried once. */
+  private nameBranch(s: Session) {
+    const w = this.worktreeOf(s);
+    if (!w?.provisional || this.naming.has(w.id)) return;
+    const first = s.order.map((id) => s.items.get(id)).find((it) => it?.kind === "user");
+    const title = s.customTitle || s.title || (first?.kind === "user" ? first.text : "");
+    if (!title.trim()) return;
+    this.naming.add(w.id);
+    const alone = this.inWorktree(w.id).length <= 1;
+    (alone ? renameBranch(w, title) : Promise.resolve(null))
+      .then(
+        (branch) => {
+          if (branch) {
+            this.emit("log", `worktree ${w.id}: branch ${w.branch} → ${branch}`);
+            w.branch = branch;
+          }
+        },
+        (e) => this.emit("log", `worktree rename: ${e.message}`),
+      )
+      .finally(() => {
+        delete w.provisional;
+        this.naming.delete(w.id);
+        this.state.save();
+        this.emit("worktrees", {});
+        this.markDirty(s.id);
+      });
   }
 
   private onEvent(msg: any) {
@@ -886,7 +918,8 @@ export class AgentManager extends EventEmitter {
     else if (p.worktree) {
       const name = p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim().split("\n")[0] || "work";
       const reserved = this.state.state.archived.flatMap((x) => (x.worktree ? [x.cwd] : []));
-      wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved });
+      const named = !!(p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim());
+      wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved, provisional: !named });
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
       this.state.save();

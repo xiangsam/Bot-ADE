@@ -31,6 +31,37 @@ export interface Worktree {
   createdMs: number;
   /** The port each of its servers got (ADE_PORT), kept so a server comes back on the same one. */
   ports?: Record<string, number>;
+  /** Made before anything named it (ade/work): its branch takes the agent's title once there is one. */
+  provisional?: boolean;
+}
+
+/** The branch a provisional worktree's branch becomes once its agent has a title, or null. */
+export function titledBranch(title: string): string | null {
+  const line = title.trim().split("\n")[0].replace(/^\/\S+\s*/, "").trim();
+  if (!line) return null;
+  const slug = slugify(line);
+  return slug === "work" ? null : `ade/${slug}`;
+}
+
+/** Give a provisional worktree's branch its title's name: only ADE's own branch, still checked out
+ * there, never pushed (no upstream, no remote branch of that name). Returns the new branch, or null
+ * when it stays as it is. */
+export async function renameBranch(w: Worktree, title: string): Promise<string | null> {
+  const wanted = titledBranch(title);
+  if (!wanted || !w.newBranch || !existsSync(w.path)) return null;
+  const head = (await git(w.path, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")).trim();
+  if (head !== w.branch) return null;
+  const upstream = await git(w.path, ["rev-parse", "--abbrev-ref", `${w.branch}@{upstream}`]).then(
+    () => true,
+    () => false,
+  );
+  if (upstream) return null;
+  const remote = (await git(w.repo, ["for-each-ref", "--format=%(refname)", `refs/remotes/*/${w.branch}`]).catch(() => "")).trim();
+  if (remote) return null;
+  let branch = wanted;
+  for (let i = 2; await branchExists(w.repo, branch); i++) branch = `${wanted}-${i}`;
+  await git(w.path, ["branch", "-m", w.branch, branch]);
+  return branch;
 }
 
 export interface WorktreeStatus {
@@ -84,10 +115,11 @@ export function slugify(text: string): string {
     .normalize("NFKD")
     .replace(/\p{Mark}/gu, "")
     .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
-  return s || "work";
+    .replace(/^-+|-+$/g, "");
+  // At most 40, ending on a whole word when one fits.
+  let cut = s.slice(0, 40);
+  if (s.length > 40 && s[40] !== "-" && cut.lastIndexOf("-") >= 12) cut = cut.slice(0, cut.lastIndexOf("-"));
+  return cut.replace(/-+$/g, "") || "work";
 }
 
 /** Where a repo's worktrees go. */
@@ -199,6 +231,8 @@ export async function createWorktree(o: {
   restore?: { newBranch: boolean; baseBranch?: string; base: string };
   /** Folders not to take though free: those archived conversations will come back to. */
   reserved?: readonly string[];
+  /** Nothing named it yet: the branch is renamed from the agent's title later. */
+  provisional?: boolean;
 }): Promise<Worktree> {
   const repo = await repoOf(o.repo);
   if (!repo) throw new Error(`${o.repo} isn't in a git repository.`);
@@ -232,6 +266,7 @@ export async function createWorktree(o: {
     baseBranch: o.restore ? o.restore.baseBranch : baseBranch && baseBranch !== "HEAD" ? baseBranch : undefined,
     newBranch: o.restore ? o.restore.newBranch : !existing,
     createdMs: Date.now(),
+    ...(o.provisional && !existing && !o.restore ? { provisional: true } : {}),
   };
 }
 

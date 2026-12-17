@@ -8,7 +8,7 @@ import { join } from "node:path";
 // Worktrees go under ADE_HOME: a temporary one, never the user's.
 const home = mkdtempSync(join(tmpdir(), "ade-wt-home-"));
 process.env.ADE_HOME = home;
-const { copyIncluded, createWorktree, freePort, mergeWorktree, portFree, readConfig, removeWorktree, repoOf, slugify, worktreeDiff, worktreeStatus, worktreesRoot } = await import(
+const { copyIncluded, createWorktree, freePort, mergeWorktree, portFree, readConfig, removeWorktree, renameBranch, repoOf, slugify, titledBranch, worktreeDiff, worktreeStatus, worktreesRoot } = await import(
   "../src/worktrees.ts"
 );
 
@@ -30,6 +30,7 @@ test("slugify", () => {
   assert.equal(slugify("  "), "work");
   assert.equal(slugify("修复 登录"), "修复-登录");
   assert.ok(slugify("x".repeat(80)).length <= 40);
+  assert.equal(slugify("Fix the login bug — just reply OK, change nothing"), "fix-the-login-bug-just-reply-ok-change");
 });
 
 test("a new worktree on its own branch, under ADE_HOME", async () => {
@@ -209,4 +210,29 @@ test("a detached worktree is never called merged", async () => {
   const st = await worktreeStatus(w);
   assert.equal(st.detached, true);
   assert.equal(st.merged, false);
+});
+
+test("a provisional branch takes the agent's title, unless it was pushed or moved", async () => {
+  assert.equal(titledBranch("Fix the login bug\nmore"), "ade/fix-the-login-bug");
+  assert.equal(titledBranch("/review Tidy the parser"), "ade/tidy-the-parser");
+  assert.equal(titledBranch("  "), null);
+  assert.equal(titledBranch("!!!"), null);
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "work", provisional: true });
+  assert.equal(w.branch, "ade/work");
+  assert.equal(w.provisional, true);
+  // Another branch already has the name: a number is added.
+  git(r, "branch", "ade/fix-login");
+  assert.equal(await renameBranch(w, "Fix login"), "ade/fix-login-2");
+  assert.equal(git(w.path, "symbolic-ref", "--short", "HEAD"), "ade/fix-login-2");
+  // Named once there is a title; never one given, existing, or pushed.
+  assert.equal((await createWorktree({ repo: r, name: "x", provisional: true, branch: "ade/fix-login" })).provisional, undefined);
+  const pushed = await createWorktree({ repo: r, name: "work", provisional: true });
+  git(r, "update-ref", `refs/remotes/origin/${pushed.branch}`, "HEAD");
+  assert.equal(await renameBranch(pushed, "Something"), null);
+  const moved = await createWorktree({ repo: r, name: "work", provisional: true });
+  git(moved.path, "switch", "-q", "-c", "elsewhere");
+  assert.equal(await renameBranch(moved, "Something"), null);
+  const theirs = { ...(await createWorktree({ repo: r, name: "work", provisional: true })), newBranch: false };
+  assert.equal(await renameBranch(theirs, "Something"), null);
 });
