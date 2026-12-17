@@ -377,3 +377,20 @@ test("a prompt says what it asks about", async () => {
   expect(waitingTool(items)?.id).toBe("t2");
   expect(waitingTool([...items, { id: "u2", kind: "user", text: "x" }])).toBe(undefined);
 });
+
+test("review comments: diff lines numbered from their hunks, and the text a comment adds", async () => {
+  const { numberDiff, commentRange, commentText } = await import("./src/lib/diff");
+  const rows = numberDiff("@@ -10,3 +10,4 @@ fn\n ctx\n-old\n+new1\n+new2\n ctx2\n");
+  expect(rows.map((r) => [r.kind, r.oldNo ?? null, r.newNo ?? null])).toEqual([
+    ["head", null, null],
+    ["ctx", 10, 10],
+    ["del", 11, null],
+    ["add", null, 11],
+    ["add", null, 12],
+    ["ctx", 12, 13],
+  ]);
+  expect(commentText("src/a.ts", commentRange(rows.slice(2, 5))!, "  use a map\n here ")).toBe("src/a.ts:11-12 — use a map here");
+  expect(commentText("src/a.ts", commentRange([rows[2]])!, "why?")).toBe("src/a.ts (removed line 11) — why?");
+  expect(commentText("src/a.ts", commentRange([rows[1]])!, "")).toBe("src/a.ts:10");
+  expect(commentRange([rows[0]])).toBe(null);
+});

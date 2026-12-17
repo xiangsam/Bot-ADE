@@ -265,3 +265,13 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   around a consent gate, so ADE doesn't. Codex's turn end already comes from `notify` and its
   questions from the screen. If wanted later: an opt-in in Settings that adds the hook and lets
   the user trust it once in Codex's own screen.
+
+## Review comments (v0.16.8)
+
+- The Changes panel's diff is numbered (the new file's line, or the old one's for a removed line,
+  from the hunk headers). On hover a line's number turns into a blue +: a press chooses that line,
+  ⇧-press takes in the lines up to another; the chosen rows take the selection fill.
+- A note card opens under the chosen lines ("Comment on lines 9–11"), the field focused; Return or
+  Add to Message puts `src/load.ts:9-11 — note` on a line of its own in the agent's message, and
+  Escape or Cancel drops it. The comment is plain text the user can still edit, and goes with the
+  next message — all three CLIs read a path:line reference.

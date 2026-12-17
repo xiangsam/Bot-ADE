@@ -1,11 +1,12 @@
 // The changes inspector (⌥⌘0): what an agent changed, as files and their diffs. In a worktree,
 // the whole branch against where it started; anywhere, what isn't committed yet. Plain git, run by
 // the core in the agent's folder: the CLI is never involved.
-import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
-import { AlertDialog } from "nsh/base";
-import { agentById, changeScopeOf, discardChanges, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
+import { AlertDialog, Input } from "nsh/base";
+import { commentRange, commentText, numberDiff, type DiffRow } from "../lib/diff";
+import { agentById, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
 import { Button } from "../ui/Button";
 import { GitBar } from "./Git";
 import { IconButton } from "../ui/Button";
@@ -13,7 +14,6 @@ import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/Segmented";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
-import { DiffView } from "./ChatView";
 
 export interface FileChange {
   path: string;
@@ -298,7 +298,7 @@ export function ChangesPanel(props: { id: string }) {
               when={!file()!.binary && hunks()}
               else={<Text class="text-[12px] text-muted-foreground">{file()!.binary ? "A binary file: no text to compare." : "Only its mode changed."}</Text>}
             >
-              <DiffView diff={hunks()} fill />
+              <ReviewDiff diff={hunks()} path={file()!.path} onComment={(text) => addComment(props.id, text)} />
             </If>
             <If when={cut()}>
               <Text class="text-[11px] text-muted-foreground">{`Showing the first ${MAX_LINES.toLocaleString()} lines.`}</Text>
@@ -313,3 +313,128 @@ export function ChangesPanel(props: { id: string }) {
   );
 }
 
+
+/** A review comment goes into the agent's message, on a line of its own, to send with the rest. */
+function addComment(id: string, text: string) {
+  const draft = draftOf(id).replace(/\s+$/, "");
+  setDraft(id, `${draft}${draft ? "\n" : ""}${text}\n`);
+  toast("Added to your message");
+  focusComposer();
+}
+
+/** The changes' diff, numbered, with comments: + on a line (⇧ to take in more) opens a note under
+ * the lines chosen; Add to Message puts "path:12-15 — note" in the agent's message. */
+export function ReviewDiff(props: { diff: string; path: string; onComment: (text: string) => void }) {
+  const rows = () => numberDiff(props.diff);
+  // The rows a note is about (indices), and the note.
+  const sel = signal<{ from: number; to: number } | null>(null);
+  const anchor = signal(0);
+  const note = signal("");
+  effect(() => {
+    props.path;
+    props.diff;
+    sel.set(null);
+  });
+  const chosen = () => {
+    const r = sel();
+    return r ? rows().slice(r.from, r.to + 1) : [];
+  };
+  const range = () => commentRange(chosen());
+  const pick = (i: number, extend: boolean) => {
+    if (extend && sel()) {
+      const a = anchor();
+      sel.set({ from: Math.min(a, i), to: Math.max(a, i) });
+    } else {
+      anchor.set(i);
+      sel.set({ from: i, to: i });
+      note.set("");
+    }
+  };
+  const cancel = () => sel.set(null);
+  const add = () => {
+    const r = range();
+    if (!r) return;
+    props.onComment(commentText(props.path, r, note()));
+    sel.set(null);
+    note.set("");
+  };
+  keymap.bind({ escape: () => sel() && cancel() }, { when: "always" });
+  const label = () => {
+    const r = range();
+    if (!r) return "";
+    const n = r.start === r.end ? `line ${r.start}` : `lines ${r.start}–${r.end}`;
+    return r.removed ? `Comment on removed ${n}` : `Comment on ${n}`;
+  };
+  return (
+    <View class="min-h-0 shrink overflow-hidden rounded-[8px] border border-line bg-code">
+      <Scroll class="min-h-0 shrink" contentClass="py-1">
+        <Each of={rows()} key="index">
+          {(row, i) => (
+            <>
+              <DiffLine row={row()} chosen={!!sel() && i() >= sel()!.from && i() <= sel()!.to} first={i() === 0} onPick={(extend) => pick(i(), extend)} />
+              <If when={sel()?.to === i()}>
+                <View class="mx-2 my-1.5 gap-1.5 rounded-[8px] border border-border bg-card p-2 shadow-sm">
+                  <Text class="text-[11px] font-medium text-muted-foreground">{label()}</Text>
+                  <Input
+                    value={note()}
+                    onChange={({ value }) => note.set(value)}
+                    onSubmit={add}
+                    submitBehavior="submit"
+                    multiline
+                    autoFocus
+                    placeholder="What should the agent change here?"
+                    accessibilityLabel={label().replace(/^Comment on/, "Note on")}
+                    class="max-h-[120px] min-h-[44px] rounded-[6px] border border-input bg-background px-2 py-1.5 text-[12px] leading-[17px] text-foreground focus:outline-2 focus:outline-ring"
+                  />
+                  <View class="flex-row items-center gap-1.5">
+                    <Text class="flex-1 text-[10px] text-faint">⇧-click + for more lines</Text>
+                    <Button label="Cancel" size="small" onPress={cancel} />
+                    <Button label="Add to Message" size="small" variant="prominent" onPress={add} />
+                  </View>
+                </View>
+              </If>
+            </>
+          )}
+        </Each>
+      </Scroll>
+    </View>
+  );
+}
+
+function DiffLine(props: { row: DiffRow; chosen: boolean; first: boolean; onPick: (extend: boolean) => void }) {
+  const r = () => props.row;
+  const no = () => r().newNo ?? r().oldNo;
+  // The first hunk's header repeats the file; later ones mark a gap.
+  if (r().kind === "head")
+    return (
+      <View class={`flex-row px-2.5 ${props.first ? "h-0 overflow-hidden" : "pt-1"}`}>
+        <Text class="select-text font-mono text-[12px] leading-[17px] text-muted-foreground">{r().text.replace(/^@@[^@]*@@ ?/, "") || "⋯"}</Text>
+      </View>
+    );
+  return (
+    <View
+      class={`group flex-row items-start ${props.chosen ? "bg-selection" : r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : ""}`}
+    >
+      <View
+        role="button"
+        focusable
+        onPress={(e) => props.onPick(!!e?.modifiers?.shift)}
+        accessibilityLabel={`Comment on line ${no() ?? ""}`}
+        class="h-[17px] w-[34px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Text class={`font-mono text-[10px] leading-[17px] text-faint group-hover:hidden ${props.chosen ? "hidden" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
+          {no() != null ? String(no()) : ""}
+        </Text>
+        <View class={`h-[14px] w-[14px] items-center justify-center rounded-[4px] bg-primary ${props.chosen ? "flex" : "hidden group-hover:flex"}`}>
+          <Icon name="plus" size={10} weight={2.2} tint={tint("primary-foreground")} />
+        </View>
+      </View>
+      <Text class="min-w-0 flex-1 select-text pr-2.5 font-mono text-[12px] leading-[17px] text-foreground">
+        <If when={r().kind === "add" || r().kind === "del"} else={<>{r().text}</>}>
+          <Text class={r().kind === "add" ? "text-success" : "text-destructive"}>{r().text[0]}</Text>
+          {r().text.slice(1)}
+        </If>
+      </Text>
+    </View>
+  );
+}
