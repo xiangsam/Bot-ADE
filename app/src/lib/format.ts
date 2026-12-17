@@ -13,6 +13,10 @@ export function relativeTime(ms: number, now = Date.now()): string {
 
 export function shortPath(path: string, home?: string): string {
   if (home && path.startsWith(home)) return "~" + path.slice(home.length);
+  // macOS's /tmp and per-user temporary folder are under /private.
+  const tmp = path.match(/^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T(\/.*)?$/);
+  if (tmp) return "Temporary Items" + (tmp[1] ?? "");
+  if (path.startsWith("/private/tmp")) path = path.slice("/private".length);
   const m = path.match(/^\/Users\/[^/]+(\/.*)?$/);
   if (m) return "~" + (m[1] ?? "");
   return path;

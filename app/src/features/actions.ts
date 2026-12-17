@@ -9,6 +9,7 @@ import {
   chatOf,
   forkAgent,
   installedApps,
+  markSeen,
   markUnread,
   pinAgent,
   mergeWorktree,
@@ -218,17 +219,15 @@ export function agentMenu(a: Agent) {
   return [
     { label: "Rename…", onSelect: () => rename(a.id, a.title) },
     ...(a.role === "bot" ? [] : [{ label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) }]),
-    { label: "Mark as Unread", disabled: a.unread, onSelect: () => markUnread(a.id) },
+    a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },
     ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
+    ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
     { label: "Reveal in Finder", onSelect: () => revealInFinder(a.cwd) },
     openInMenu(a.cwd),
     ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),
     { type: "separator" as const },
     live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
-    ...(a.provider !== "shell" && !a.role
-      ? [{ label: "Fork", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }]
-      : []),
     { type: "separator" as const },
     { label: "Archive…", destructive: true, onSelect: () => confirmArchive(a.id, a.title, live) },
   ];

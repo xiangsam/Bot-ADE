@@ -47,4 +47,7 @@ test("a CLI's session: its folder, first message (or the CLI's own title), and m
     { type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "u1", content: [{ type: "text", text: "hi" }] } } },
   ]);
   assert.equal(readSession("codex", sub, 0), null);
+  // A first message too big to read: still listed, untitled.
+  const huge = file("5555.jsonl", [{ type: "user", uuid: "u1", cwd: "/work/big", message: { role: "user", content: "x".repeat(2 << 20) } }]);
+  assert.deepEqual(readSession("claude", huge, 0), { provider: "claude", sessionId: "5555", cwd: "/work/big", title: "", mtimeMs: 0, messages: 1 });
 });

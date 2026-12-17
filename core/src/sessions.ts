@@ -23,19 +23,23 @@ export interface CliSession {
 
 const HEAD_BYTES = 512 << 10;
 
-function head(path: string): string[] {
+/** The file's first lines, and the start of the line the read cut (a huge pasted message). */
+function head(path: string): { lines: string[]; cut: string } {
   const fd = openSync(path, "r");
   try {
     const buf = Buffer.alloc(HEAD_BYTES);
     const n = readSync(fd, buf, 0, HEAD_BYTES, 0);
     const lines = buf.subarray(0, n).toString("utf8").split("\n");
     // A file cut short: its last line is incomplete.
-    if (n === HEAD_BYTES) lines.pop();
-    return lines.filter(Boolean);
+    const cut = n === HEAD_BYTES ? lines.pop() ?? "" : "";
+    return { lines: lines.filter(Boolean), cut };
   } finally {
     closeSync(fd);
   }
 }
+
+/** Does this (cut) transcript line start a message from the user? */
+const userLine = (l: string) => /"type":"user"|"role":"user"|"UserMessage"|"user_message"/.test(l.slice(0, 4000));
 
 /** Newest files first, from `dirs`, at most `max`. */
 function newest(files: string[], max: number): { path: string; mtimeMs: number }[] {
@@ -58,7 +62,7 @@ const list = (dir: string) => {
 
 /** One transcript as a session: its folder, first message and size. Null for one with nothing said. */
 export function readSession(provider: ProviderId, path: string, mtimeMs: number): CliSession | null {
-  const lines = head(path);
+  const { lines, cut } = head(path);
   let cwd = "";
   let sessionId = provider === "claude" ? (path.split("/").pop() ?? "").replace(/\.jsonl$/, "") : provider === "codex" ? codexIdFromPath(path) ?? "" : "";
   for (const l of lines.slice(0, 400)) {
@@ -78,6 +82,8 @@ export function readSession(provider: ProviderId, path: string, mtimeMs: number)
       }
     } catch {}
   }
+  // A first message too big to read whole still tells the folder.
+  if (!cwd && cut) cwd = cut.slice(0, 8000).match(/"cwd":"((?:[^"\\]|\\.)*)"/)?.[1] ?? "";
   if (!cwd || !sessionId) return null;
   const projector = PROVIDERS[provider].projector();
   if (!projector) return null;
@@ -94,6 +100,8 @@ export function readSession(provider: ProviderId, path: string, mtimeMs: number)
       }
     } catch {}
   }
+  // Only a huge first message (a pasted screenshot): a session, but with no title to read.
+  if (!users.size && cut && userLine(cut)) return { provider, sessionId, cwd, title: named, mtimeMs, messages: 1 };
   if (!users.size) return null;
   return { provider, sessionId, cwd, title: (named || title).slice(0, 120), mtimeMs, messages: users.size };
 }

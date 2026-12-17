@@ -237,6 +237,11 @@ export async function pinAgent(id: string, pinned: boolean) {
   await run(pinned ? "Couldn't pin" : "Couldn't unpin", () => core.call("agents.pin", { id, pinned }));
 }
 
+export async function markSeen(id: string) {
+  if (keptUnread === id) keptUnread = null;
+  await run("Couldn't mark as read", () => core.call("agents.seen", { id }));
+}
+
 /** The selected agent marked unread stays so until another is chosen. */
 let keptUnread: string | null = null;
 export async function markUnread(id: string) {
@@ -463,8 +468,10 @@ export async function createAgent(p: {
 export const queuedOf = (id: string) => agentsById()[id]?.queued ?? [];
 
 export async function sendMessage(id: string, text: string, images: string[] = []) {
-  // A slash command goes now: the CLI handles it at once or queues it itself.
-  if (agentsById()[id]?.state === "working" && !text.startsWith("/")) {
+  // A slash command goes now: the CLI handles it at once or queues it itself. Anything else waits
+  // while the agent works, or behind messages already waiting.
+  const a = agentsById()[id];
+  if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0) && !text.startsWith("/")) {
     return run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }));
   }
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.

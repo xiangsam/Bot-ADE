@@ -319,7 +319,8 @@ export class AgentManager extends EventEmitter {
     const def = PROVIDERS[s.provider];
     s.projector = def.projector();
     if (!s.projector) return;
-    const claimed = () => new Set([...this.sessions.values()].map((x) => x.sessionId).filter(Boolean) as string[]);
+    const claimed = () =>
+      new Set([...[...this.sessions.values()].map((x) => x.sessionId), s.term.labels?.[L.forkOf]].filter(Boolean) as string[]);
     // Codex: the open-file check (lsof) names the rollout; the time-window search, which can
     // pick another Codex's rollout in the same folder, is only the fallback after it found none twice.
     const own = () =>
@@ -344,7 +345,8 @@ export class AgentManager extends EventEmitter {
       const p = resolve();
       if (p && !s.sessionId && s.provider === "codex") {
         const sid = codexIdFromPath(p);
-        if (sid) this.setSessionId(s, sid);
+        // A fork showing its source's rollout must not take the source's id.
+        if (sid && !s.forkPreview && sid !== s.term.labels?.[L.forkOf]) this.setSessionId(s, sid);
       }
       return p;
     });
@@ -375,7 +377,8 @@ export class AgentManager extends EventEmitter {
       }
       if (upd.title) s.title = upd.title;
     }
-    if (s.provider === "codex" && !s.sessionId && s.projector?.sessionId) this.setSessionId(s, s.projector.sessionId);
+    if (s.provider === "codex" && !s.sessionId && !s.forkPreview && s.projector?.sessionId && s.projector.sessionId !== s.term.labels?.[L.forkOf])
+      this.setSessionId(s, s.projector.sessionId);
     // When the transcript last moved: its own dates, so replaying it as ADE starts changes nothing.
     // Undated lines count as now, except in that first replay.
     s.lastLinesMs = Date.now();
@@ -584,7 +587,7 @@ export class AgentManager extends EventEmitter {
       // Codex can touch an older rollout after /new, so these guesses only move forward; going
       // back (/resume of an older thread) is left to notify, which names the thread that ran.
       if (found && s.sessionId && !this.codexNewer(found, s.sessionId)) found = undefined;
-      if (found && found !== s.sessionId && !claimed.has(found)) {
+      if (found && found !== s.sessionId && !claimed.has(found) && found !== s.term.labels?.[L.forkOf]) {
         if (!s.sessionId) {
           this.setSessionId(s, found);
           this.startTail(s);
@@ -647,7 +650,7 @@ export class AgentManager extends EventEmitter {
   }
 
   private adoptSession(s: Session, sid: string | undefined): boolean {
-    if (!sid || sid === s.sessionId) return false;
+    if (!sid || sid === s.sessionId || sid === s.term.labels?.[L.forkOf]) return false;
     if ([...this.sessions.values()].some((x) => x !== s && x.sessionId === sid)) return false;
     if (!s.sessionId) {
       this.setSessionId(s, sid);
@@ -1004,6 +1007,8 @@ export class AgentManager extends EventEmitter {
     for (const s of this.sessions.values()) {
       const from = s.term.labels?.[L.forkOf];
       if (!from) continue;
+      // Only the fork's own session (never the source's) ends the preview.
+      if (!s.sessionId || s.sessionId === from) continue;
       const p = s.sessionId ? PROVIDERS[s.provider].transcriptPath(s.term.cwd, s.sessionId, s.createdMs, new Set()) : undefined;
       if (!p || !existsSync(p)) continue;
       delete s.term.labels![L.forkOf];

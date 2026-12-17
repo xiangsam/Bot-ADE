@@ -159,7 +159,7 @@ export function CommandPalette() {
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: "mod+j" });
       if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: "mod+." });
-      if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork “${a.title}”`, group: "Actions" });
+      if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
       list.push({ id: "archive", label: `Archive “${a.title}”…`, group: "Actions" });
     }
     for (const x of agents()) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel, x.worktree?.branch ?? ""] });
@@ -216,7 +216,7 @@ export function CommandPalette() {
   );
 }
 
-const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", toggle: "terminal", interrupt: "stop", archive: "archive" };
+const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
 function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {

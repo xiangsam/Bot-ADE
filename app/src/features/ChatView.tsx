@@ -236,12 +236,13 @@ function Images(props: { count: number; alone: boolean }) {
   );
 }
 
-/** A small text action under a queued message. */
+/** A small, quiet text action under a queued message, after a faint "·". */
 function QueuedAction(props: { label: string; hidden?: boolean; onPress: () => void }) {
   return (
     <If when={!props.hidden}>
-      <View role="button" focusable accessibilityLabel={props.label} onPress={props.onPress} class="ml-1.5 rounded-[4px] px-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
-        <Text class="text-[11px] font-medium text-primary">{props.label}</Text>
+      <Text class="text-[11px] text-faint">·</Text>
+      <View role="button" focusable accessibilityLabel={props.label} onPress={props.onPress} class="group rounded-[4px] px-0.5 focus-visible:outline-2 focus-visible:outline-ring">
+        <Text class="text-[11px] text-muted-foreground group-hover:text-foreground">{props.label}</Text>
       </View>
     </If>
   );
@@ -279,7 +280,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
       </If>
       <View class="flex-row items-center gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
-        <Text class="text-[11px] text-muted-foreground">{`Queued · sent to ${props.to} when this turn ends`}</Text>
+        <Text class="text-[11px] text-muted-foreground">Queued · sends when this turn ends</Text>
         <QueuedAction label="Edit" hidden={n() > 0} onPress={() => editQueued(props.agentId, props.item.key)} />
         <QueuedAction label="Send Now" onPress={() => sendQueuedNow(props.agentId, props.item.key)} />
         <QueuedAction label="Remove" onPress={() => removeQueued(props.agentId, props.item.key)} />

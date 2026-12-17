@@ -205,9 +205,9 @@ function Chip(props: { k: string | null; name: string; attention?: number }) {
       accessibilityState={{ checked: on() }}
       tooltip={props.k ? shortPath(props.k) : undefined}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
-      class={`h-[24px] max-w-[96px] flex-row items-center gap-1 rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`h-[24px] max-w-[96px] ${props.k ? "min-w-[44px] shrink" : "shrink-0"} flex-row items-center gap-1 overflow-hidden rounded-[7px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
-      <Text class={`text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+      <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.name}
       </Text>
       <If when={(props.attention ?? 0) > 0}>
@@ -299,7 +299,7 @@ function Footer() {
       <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined}>
         {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting ADE core…"}
       </Text>
-      <IconButton icon="archive" label="Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
+      <IconButton icon="archive" label="Archived Sessions" shortcut="⇧⌘A" tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
     </View>
   );
 }
