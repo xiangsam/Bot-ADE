@@ -1,12 +1,12 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
-import { Clipboard, computed, createMotion, effect, keymap, List, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
+import { Clipboard, computed, createMotion, effect, Image, keymap, List, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Input, TextView } from "nsh/base";
 import type { ChatItem } from "../lib/core";
 import { firstLine, messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, chatOf, closeFind, fullOutputOf, loadFullOutput, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
+import { agentById, chatOf, closeFind, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, setFindText, setScrolled, toast } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, ProviderMark } from "../ui/Icon";
@@ -94,16 +94,82 @@ function InlineCode(props: { text: string; find?: RowFind }) {
 }
 
 export function UserRow(props: { item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
+  const shots = () => props.item().imagePaths ?? [];
+  // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
+  const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
-    <View class={`${COLUMN} items-end py-2`}>
-      <View class="max-w-[70%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
-        <If when={props.item().text}>
-          <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
-            <InlineCode text={props.item().text} find={props.find} />
-          </Text>
-        </If>
-        <Images count={props.item().images ?? 0} alone={!props.item().text} />
-      </View>
+    <View class={`${COLUMN} items-end gap-1 py-2`}>
+      <If when={shots().length}>
+        <Thumbnails paths={shots()} />
+      </If>
+      <If when={props.item().text || unseen()}>
+        <View class="max-w-[70%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"]])}>
+          <If when={props.item().text}>
+            <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
+              <InlineCode text={props.item().text} find={props.find} />
+            </Text>
+          </If>
+          <Images count={unseen()} alone={!props.item().text} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+const THUMBS = 4;
+const fileUrl = (path: string) => "file://" + path.split("/").map(encodeURIComponent).join("/");
+
+/** A message's images as Messages shows them: rounded tiles above the bubble, the fourth saying
+ * how many more there are. A press opens the image in Preview. */
+function Thumbnails(props: { paths: string[] }) {
+  const shown = () => props.paths.slice(0, THUMBS);
+  const more = () => props.paths.length - THUMBS;
+  return (
+    <View class={`flex-row flex-wrap justify-end gap-1 ${shown().length > 1 ? "w-[244px]" : ""}`}>
+      <Each of={shown()} key="index">
+        {(path, i) => <Thumbnail path={path()} more={i() === THUMBS - 1 && more() > 0 ? more() : 0} />}
+      </Each>
+    </View>
+  );
+}
+
+function Thumbnail(props: { path: string; more: number }) {
+  const failed = signal(false);
+  const name = () => props.path.split("/").pop() ?? "image";
+  return (
+    <View
+      role="button"
+      focusable
+      accessibilityLabel={props.more ? `${name()} and ${props.more} more images` : name()}
+      tooltip={name()}
+      onPress={() => openFile(props.path)}
+      onContextMenu={(e: { pagePosition: { x: number; y: number } }) =>
+        Menu.popup(
+          [
+            { label: "Open in Preview", onSelect: () => openFile(props.path) },
+            { label: "Show in Finder", onSelect: () => revealInFinder(props.path) },
+            { label: "Copy Path", onSelect: () => copy(props.path, "Path") },
+          ],
+          e.pagePosition,
+        )
+      }
+      class="h-[120px] w-[120px] overflow-hidden rounded-[14px] border border-line bg-well transition-opacity duration-150 active:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      <If
+        when={!failed()}
+        else={
+          <View class="flex-1 items-center justify-center">
+            <Icon name="image" size={22} tint={tint("muted-foreground")} />
+          </View>
+        }
+      >
+        <Image src={fileUrl(props.path)} class="h-full w-full" style={{ objectFit: "cover" }} onError={() => failed.set(true)} />
+      </If>
+      <If when={props.more}>
+        <View class="absolute inset-0 items-center justify-center bg-black/45">
+          <Text class="text-[17px] font-semibold text-white">{`+${props.more}`}</Text>
+        </View>
+      </If>
     </View>
   );
 }
@@ -129,17 +195,22 @@ function Images(props: { count: number; alone: boolean }) {
 
 /** A message sent while the CLI was busy, until the transcript shows it: the user's bubble,
  * dimmed as Messages shows one not sent yet, marked Queued. */
-export function QueuedRow(props: { text: string; images: number; to: string }) {
+export function QueuedRow(props: { text: string; images: string[]; to: string }) {
+  const n = () => props.images.length;
   return (
-    <View class={`${COLUMN} items-end gap-1 py-2`} accessible accessibilityLabel={`Queued: ${props.text || `${props.images} image${props.images === 1 ? "" : "s"}`}`}>
-      <View class="max-w-[70%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2 opacity-45">
-        <If when={props.text}>
+    <View class={`${COLUMN} items-end gap-1 py-2`} accessible accessibilityLabel={`Queued: ${props.text || `${n()} image${n() === 1 ? "" : "s"}`}`}>
+      <If when={n()}>
+        <View class="max-w-full items-end opacity-45">
+          <Thumbnails paths={props.images} />
+        </View>
+      </If>
+      <If when={props.text}>
+        <View class="max-w-[70%] rounded-[18px] bg-bubble px-3.5 py-2 opacity-45">
           <Text class="select-text text-[14px] leading-[20px] text-bubble-foreground">
             <InlineCode text={props.text} />
           </Text>
-        </If>
-        <Images count={props.images} alone={!props.text} />
-      </View>
+        </View>
+      </If>
       <View class="flex-row items-center gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
         <Text class="text-[11px] text-muted-foreground">{`Queued for ${props.to}`}</Text>
@@ -301,7 +372,7 @@ function DiffView(props: { diff: string }) {
 
 /** A sub-agent's work so far: "3 tool uses · Read main.ts" while it runs, the count once done. */
 export function subagentLine(p: { tools: number; last?: string }, running: boolean): string {
-  const n = p.tools === 0 ? "Starting" : `${p.tools} tool use${p.tools === 1 ? "" : "s"}`;
+  const n = p.tools === 0 ? "Starting…" : `${p.tools} tool use${p.tools === 1 ? "" : "s"}`;
   return running && p.last ? `${n} · ${p.last}` : n;
 }
 
@@ -365,7 +436,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         </If>
       </View>
       <If when={props.item().progress}>
-        <Text class="mt-1 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
+        <Text class="mb-1 mt-0.5 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
           {subagentLine(props.item().progress!, props.item().status === "running")}
         </Text>
       </If>

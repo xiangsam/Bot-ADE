@@ -1,0 +1,48 @@
+// The images of a user's message, as files the app can show as thumbnails: images the CLI keeps
+// inline (base64 in the transcript) are written once under $ADE_HOME/images, and image paths in
+// the text (how ADE attaches them for Claude Code and Pi) are picked out.
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { adeHome } from "./state.ts";
+
+const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+const PATH = /"(\/[^"\n]+?\.(?:png|jpe?g|gif|webp|heic|tiff?|bmp))"|(\/[^\s"]+?\.(?:png|jpe?g|gif|webp|heic|tiff?|bmp))(?=\s|$)/gi;
+
+/** An inline image's file, written the first time it is seen (named by its content). */
+export function inlineImage(mediaType: string | undefined, base64: string | undefined): string | undefined {
+  if (!base64 || typeof base64 !== "string") return undefined;
+  const ext = EXT[String(mediaType ?? "").toLowerCase()];
+  if (!ext) return undefined;
+  const dir = join(adeHome(), "images");
+  const path = join(dir, `${createHash("sha1").update(base64).digest("hex").slice(0, 20)}.${ext}`);
+  if (!existsSync(path)) {
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path, Buffer.from(base64, "base64"));
+    } catch {
+      return undefined;
+    }
+  }
+  return path;
+}
+
+/** The image files a message's text names. Paths of files ADE attached (under $ADE_HOME) are
+ * taken out of the text, which then reads as the user typed it. */
+export function textImages(text: string): { text: string; paths: string[] } {
+  const home = adeHome() + "/";
+  const paths: string[] = [];
+  const rest = text.replace(PATH, (whole, quoted: string | undefined, bare: string | undefined) => {
+    const p = quoted ?? bare ?? "";
+    if (!existsSync(p)) return whole;
+    if (!paths.includes(p)) paths.push(p);
+    return p.startsWith(home) ? "" : whole;
+  });
+  const tidy = rest
+    .split("\n")
+    .map((l) => l.replace(/[ \t]{2,}/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { text: tidy, paths };
+}

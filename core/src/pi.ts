@@ -3,6 +3,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { inlineImage } from "./images.ts";
 
 export function piSessionsDir(): string {
   return join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
@@ -60,9 +61,11 @@ export class PiProjector {
     if (m.role === "user") {
       const c = m.content;
       const text = typeof c === "string" ? c : (c ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
-      const images = Array.isArray(c) ? c.filter((b: any) => b.type === "image").length : 0;
+      const blocks = Array.isArray(c) ? c.filter((b: any) => b.type === "image") : [];
+      const images = blocks.length;
+      const paths = blocks.map((b: any) => inlineImage(b.mimeType, b.data)).filter((x: string | undefined): x is string => !!x);
       if (text.trim() || images) {
-        upserts.push({ id: o.id, kind: "user", text: text.trim(), ts, images: images || undefined });
+        upserts.push({ id: o.id, kind: "user", text: text.trim(), ts, images: images || undefined, imagePaths: paths.length ? paths : undefined });
         if (!this.title) this.title = clip(text.trim().split("\n")[0], 60);
       }
       this.turnState = "working";

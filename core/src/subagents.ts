@@ -21,12 +21,15 @@ interface Followed {
   offset: number;
   partial: string;
   decoder: StringDecoder;
+  /** When its transcript last grew. */
+  grewMs: number;
   progress: SubagentProgress;
 }
 
 export class ClaudeSubagents {
   private byCall = new Map<string, Followed>();
-  private unmatched = new Set<string>();
+  /** Each meta file's call, read once. */
+  private metaCall = new Map<string, string | null>();
 
   private transcript: () => string;
 
@@ -55,6 +58,12 @@ export class ClaudeSubagents {
     return out;
   }
 
+  /** How long the sub-agent behind `call` has written nothing (since it was first followed). */
+  quietMs(call: string): number | undefined {
+    const f = this.byCall.get(call);
+    return f ? Date.now() - f.grewMs : undefined;
+  }
+
   /** Pair the meta files not seen before with the calls they belong to. */
   private match(dir: string, want: Set<string>) {
     let names: string[] = [];
@@ -64,24 +73,20 @@ export class ClaudeSubagents {
       return;
     }
     for (const name of names) {
-      if (!name.endsWith(".meta.json") || this.unmatched.has(name)) continue;
-      let call: unknown;
-      try {
-        call = JSON.parse(readFileSync(join(dir, name), "utf8")).toolUseId;
-      } catch {
-        continue; // Being written: try again next time.
+      if (!name.endsWith(".meta.json")) continue;
+      let call = this.metaCall.get(name);
+      if (call === undefined) {
+        try {
+          const id = JSON.parse(readFileSync(join(dir, name), "utf8")).toolUseId;
+          call = typeof id === "string" ? id : null;
+        } catch {
+          continue; // Being written: try again next time.
+        }
+        this.metaCall.set(name, call);
       }
-      if (typeof call !== "string") {
-        this.unmatched.add(name);
-        continue;
-      }
-      if (this.byCall.has(call)) continue;
-      if (!want.has(call)) {
-        // An older call's: it never becomes a running one again.
-        this.unmatched.add(name);
-        continue;
-      }
-      this.byCall.set(call, { path: join(dir, name.replace(/\.meta\.json$/, ".jsonl")), offset: 0, partial: "", decoder: new StringDecoder("utf8"), progress: { tools: 0 } });
+      // A call not wanted yet may be one whose row the transcript has not shown yet: kept for later.
+      if (!call || this.byCall.has(call) || !want.has(call)) continue;
+      this.byCall.set(call, { path: join(dir, name.replace(/\.meta\.json$/, ".jsonl")), offset: 0, partial: "", decoder: new StringDecoder("utf8"), grewMs: Date.now(), progress: { tools: 0 } });
     }
   }
 
@@ -94,6 +99,7 @@ export class ClaudeSubagents {
       return false;
     }
     if (size <= f.offset) return false;
+    f.grewMs = Date.now();
     const fd = openSync(f.path, "r");
     let text: string;
     try {

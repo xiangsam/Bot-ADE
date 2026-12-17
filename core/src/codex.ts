@@ -205,10 +205,12 @@ export class CodexProjector {
             // Codex writes "[Image #1]" where an attached image sits; the bubble counts them instead.
             .replace(/\[Image #\d+\] ?/g, "")
             .trim();
-          const images = (it.content ?? []).filter((b: any) => /image/i.test(b.type)).length;
+          const imageBlocks = (it.content ?? []).filter((b: any) => /image/i.test(b.type));
+          const images = imageBlocks.length;
+          const imagePaths = imageBlocks.map((b: any) => b.path).filter((p: unknown): p is string => typeof p === "string" && existsSync(p));
           if ((text || images) && !HIDDEN_USER.some((h) => text.startsWith(h))) {
             this.seenUser.add(text);
-            upserts.push({ id: it.id ?? `u:${this.n}`, kind: "user", text, ts, images: images || undefined });
+            upserts.push({ id: it.id ?? `u:${this.n}`, kind: "user", text, ts, images: images || undefined, imagePaths: imagePaths.length ? imagePaths : undefined });
             if (!this.title) this.title = clip(text.split("\n")[0], 60);
           }
         } else if (it.type === "Reasoning") {

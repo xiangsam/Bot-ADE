@@ -170,4 +170,8 @@ test("claude: a background Agent call keeps running after its launch note", () =
   p.push(j({ type: "assistant", uuid: "a", message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "Review", prompt: "x" } }] } }));
   const r = p.push(j({ type: "user", uuid: "u", message: { content: [{ type: "tool_result", tool_use_id: "ag", content: [{ type: "text", text: "Async agent launched successfully.\nagentId: a1" }] }] } }));
   assert.equal(r.upserts.length, 0);
+  assert.ok(p.background.has("ag"));
+  // Interrupting the parent's turn leaves the background row alone.
+  const i = p.push(j({ type: "user", uuid: "i", message: { content: "[Request interrupted by user]" } }));
+  assert.deepEqual(i.upserts.map((x) => x.kind), ["system"]);
 });

@@ -33,6 +33,12 @@ test("sub-agents: a running Agent call's own transcript gives its progress", () 
   // Its turn ends with a reply: done, with the reply as its summary.
   appendFileSync(join(dir, "agent-a1.jsonl"), JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: "All good." }] } }) + "\n");
   assert.deepEqual(subs.scan(["call-1"]).get("call-1"), { tools: 2, last: "Search “TODO”", done: true, summary: "All good." });
+  // A meta file seen before its call is a wanted row is followed once it is.
+  writeFileSync(join(dir, "agent-a2.meta.json"), JSON.stringify({ toolUseId: "call-2" }));
+  writeFileSync(join(dir, "agent-a2.jsonl"), use("Read", { file_path: "/r/a.ts" }));
+  assert.equal(subs.scan(["call-1"]).has("call-2"), false);
+  assert.equal(subs.scan(["call-2"]).get("call-2")?.tools, 1);
+  assert.ok((subs.quietMs("call-2") ?? 99) < 1000);
   // No sub-agents folder, no running calls: nothing.
   assert.equal(new ClaudeSubagents(() => join(root, "none.jsonl")).scan(["call-1"]).size, 0);
   assert.equal(subs.scan([]).size, 0);

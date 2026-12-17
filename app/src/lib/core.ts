@@ -49,7 +49,7 @@ export interface Agent {
 }
 
 export type ChatItem =
-  | { id: string; kind: "user"; text: string; ts?: string; images?: number }
+  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[] }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
   | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; ts?: string }

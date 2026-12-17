@@ -1,7 +1,7 @@
 // Normalized chat model shared by all harness projectors.
 
 export type ChatItem =
-  | { id: string; kind: "user"; text: string; ts?: string; images?: number }
+  | { id: string; kind: "user"; text: string; ts?: string; images?: number; /** Image files to show as thumbnails. */ imagePaths?: string[] }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
   | {

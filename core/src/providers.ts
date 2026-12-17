@@ -118,6 +118,8 @@ export interface Projector {
   usage?: Usage;
   /** Whole outputs of tool rows whose `result` was cut, by row id. */
   full?: Map<string, string>;
+  /** Claude Code: Agent calls whose sub-agent runs in the background. */
+  background?: Set<string>;
 }
 
 export interface ProviderDef {

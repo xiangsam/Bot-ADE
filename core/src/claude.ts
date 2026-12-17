@@ -3,6 +3,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { inlineImage } from "./images.ts";
 
 export function claudeProjectsDir(): string {
   return join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
@@ -52,6 +53,8 @@ function tagValue(s: string, tag: string): string | undefined {
  */
 export class ClaudeProjector {
   full = new Map<string, string>();
+  /** Agent calls whose sub-agent runs in the background: the core settles their rows. */
+  background = new Set<string>();
   /** How full the context is after the latest reply. */
   usage?: Usage;
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
@@ -81,6 +84,7 @@ export class ClaudeProjector {
           this.userText(o.uuid, c, ts, upserts, 0);
         } else if (Array.isArray(c)) {
           let images = 0;
+          const paths: string[] = [];
           const texts: string[] = [];
           for (const b of c) {
             if (b?.type === "tool_result") {
@@ -90,6 +94,7 @@ export class ClaudeProjector {
                 if (!b.is_error && /^Async agent launched/.test(text)) {
                   // A background sub-agent: the row runs on (the core follows the sub-agent's own
                   // transcript) and its internal launch note is not output.
+                  this.background.add(t.id);
                   continue;
                 }
                 t.status = b.is_error ? "error" : "done";
@@ -97,9 +102,13 @@ export class ClaudeProjector {
                 upserts.push({ ...t });
               }
             } else if (b?.type === "text") texts.push(b.text);
-            else if (b?.type === "image") images++;
+            else if (b?.type === "image") {
+              images++;
+              const path = inlineImage(b.source?.media_type, b.source?.data);
+              if (path) paths.push(path);
+            }
           }
-          if (texts.length || images) this.userText(o.uuid, texts.join("\n"), ts, upserts, images);
+          if (texts.length || images) this.userText(o.uuid, texts.join("\n"), ts, upserts, images, paths);
         }
         break;
       }
@@ -183,7 +192,7 @@ export class ClaudeProjector {
     return { upserts, title: this.title };
   }
 
-  private userText(uuid: string, text: string, ts: string | undefined, out: ChatItem[], images: number) {
+  private userText(uuid: string, text: string, ts: string | undefined, out: ChatItem[], images: number, paths: string[] = []) {
     const t = text.trim();
     if (!t && !images) return;
     if (HIDDEN_USER_PREFIXES.some((p) => t.startsWith(p))) {
@@ -206,7 +215,8 @@ export class ClaudeProjector {
       out.push({ id: uuid, kind: "system", text: "Interrupted", tone: "warn", ts });
       // Running tools of an interrupted turn never get results.
       for (const tool of this.tools.values()) {
-        if (tool.status === "running") {
+        // A background sub-agent outlives its parent's turn.
+        if (tool.status === "running" && !this.background.has(tool.id)) {
           tool.status = "error";
           tool.result = "Interrupted";
           out.push({ ...tool });
@@ -214,6 +224,6 @@ export class ClaudeProjector {
       }
       return;
     }
-    out.push({ id: uuid, kind: "user", text: t, ts, images: images || undefined });
+    out.push({ id: uuid, kind: "user", text: t, ts, images: images || undefined, imagePaths: paths.length ? paths : undefined });
   }
 }

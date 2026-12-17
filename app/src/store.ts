@@ -232,7 +232,7 @@ export async function createAgent(p: { provider: ProviderId; cwd: string; prompt
 // transcript shows it only then. Until it does, the chat shows it dimmed as "Queued".
 
 /** `users`: how many user messages the transcript had before this one would show. */
-type Queued = { key: number; text: string; images: number; users: number };
+type Queued = { key: number; text: string; images: string[]; users: number };
 const queued = signal<Record<string, Queued[]>>({});
 let queueKey = 0;
 const userCount = (id: string) => chatOf(id).filter((it) => it.kind === "user").length;
@@ -273,7 +273,7 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   // Shown at once while the CLI is busy (hc pastes only after a moment of quiet); a slash
   // command becomes a command row, not a user message, so it is never marked.
   const key = agentsById()[id]?.state === "working" && !text.startsWith("/") ? ++queueKey : 0;
-  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text, images: images.length, users: userCount(id) + (q[id]?.length ?? 0) }] }));
+  if (key) queued.update((q) => ({ ...q, [id]: [...(q[id] ?? []), { key, text, images, users: userCount(id) + (q[id]?.length ?? 0) }] }));
   try {
     const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images }));
     if (r === undefined && key) queued.update((q) => ({ ...q, [id]: (q[id] ?? []).filter((m) => m.key !== key) }));
@@ -372,6 +372,8 @@ export const logsPath = () => coreState().logs;
 /** Installed editors and terminals, for the Open In menus (filled when the core starts). */
 export const installedApps = signal<{ editors: string[]; terminals: string[] }>({ editors: [], terminals: [] });
 export const openIn = (path: string, app: string) => run(`Couldn't open ${app}`, () => core.call("fs.openIn", { path, app }));
+/** Open a file in its default app (an image in Preview). */
+export const openFile = (path: string) => run("Couldn't open the file", () => core.call("fs.openIn", { path }));
 export const chooseFolder = () => run("Couldn't open the folder picker", () => core.call<{ path: string | null }>("fs.chooseFolder", {}));
 
 export async function archiveAgent(id: string) {

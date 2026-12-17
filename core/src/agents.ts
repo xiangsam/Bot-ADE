@@ -13,6 +13,7 @@ import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, s
 import { adeHome, StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
+import { textImages } from "./images.ts";
 
 export const L = {
   kind: "ade",
@@ -25,6 +26,16 @@ export const L = {
 } as const;
 
 /** The launch options a terminal's labels carry. */
+/** A user's message with the image files its text names: shown as thumbnails, and the paths of
+ * files ADE attached taken out of the text. */
+function withTextImages(it: Extract<ChatItem, { kind: "user" }>): ChatItem {
+  if (!/\.(png|jpe?g|gif|webp|heic|tiff?|bmp)\b/i.test(it.text)) return it;
+  const found = textImages(it.text);
+  if (!found.paths.length) return it;
+  const paths = [...(it.imagePaths ?? []), ...found.paths.filter((p) => !it.imagePaths?.includes(p))];
+  return { ...it, text: found.text, imagePaths: paths, images: Math.max(it.images ?? 0, paths.length) };
+}
+
 /** A path as a CLI's composer reads it: quoted when it has spaces. */
 export const pathArg = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
 const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({ model: labels?.[L.model], mode: labels?.[L.mode] });
@@ -67,6 +78,8 @@ class Session {
   subagents?: ClaudeSubagents;
   /** Finished Agent rows already looked up. */
   subagentsDone = new Set<string>();
+  /** Background sub-agent rows were settled after the CLI ended. */
+  subagentsSettled = false;
   tail?: JsonlTail;
   items = new Map<string, ChatItem>();
   order: string[] = [];
@@ -264,6 +277,7 @@ export class AgentManager extends EventEmitter {
     for (const line of lines) {
       const upd = s.projector!.push(line);
       for (let it of upd.upserts) {
+        if (it.kind === "user") it = withTextImages(it);
         // The projector knows nothing of sub-agent progress: keep what the row had.
         const prev = it.kind === "tool" && !it.progress ? s.items.get(it.id) : undefined;
         if (prev?.kind === "tool" && prev.progress) it = { ...it, progress: prev.progress };
@@ -350,7 +364,14 @@ export class AgentManager extends EventEmitter {
   private housekeeping() {
     if (!this.connected) return;
     for (const s of this.sessions.values()) {
-      if (s.term.state !== "live") continue;
+      if (s.term.state !== "live") {
+        // Its background sub-agents ended with it: a last look, then settle what still runs.
+        if (s.subagents && !s.subagentsSettled) {
+          s.subagentsSettled = true;
+          this.followSubagents(s, "The CLI ended before its sub-agent finished");
+        }
+        continue;
+      }
       const def = PROVIDERS[s.provider];
       if (!def.reportsStatus && s.provider !== "shell") {
         // Codex: look for a menu on screen when the transcript is quiet.
@@ -364,8 +385,9 @@ export class AgentManager extends EventEmitter {
     }
   }
 
-  /** Put each running Agent call's sub-agent progress on its row. */
-  private followSubagents(s: Session) {
+  /** Put each running Agent call's sub-agent progress on its row. With `settle`, background rows
+   * still running afterwards end as stopped; they also do after 15 quiet minutes. */
+  private followSubagents(s: Session, settle?: string) {
     // Running calls, and finished ones once (a quick sub-agent, or rows rebuilt after a restart).
     const calls: string[] = [];
     for (const it of s.items.values()) {
@@ -378,6 +400,10 @@ export class AgentManager extends EventEmitter {
     }
     if (!calls.length) return;
     const changed: ChatItem[] = [];
+    const stop = (row: Extract<ChatItem, { kind: "tool" }>, why: string) => {
+      const next: ChatItem = { ...row, status: "error", result: why, resultChars: undefined };
+      if (s.upsert(next)) changed.push(next);
+    };
     for (const [call, p] of s.subagents!.scan(calls)) {
       const row = s.items.get(call);
       if (row?.kind !== "tool") continue;
@@ -388,6 +414,12 @@ export class AgentManager extends EventEmitter {
         Object.assign(next, toolOutput(s.projector?.full ?? new Map(), call, p.summary ?? ""));
       }
       if (s.upsert(next)) changed.push(next);
+    }
+    for (const call of calls) {
+      const row = s.items.get(call);
+      if (row?.kind !== "tool" || row.status !== "running" || !s.projector?.background?.has(call)) continue;
+      if (settle) stop(row, settle);
+      else if ((s.subagents!.quietMs(call) ?? 0) > 15 * 60_000) stop(row, "Its sub-agent stopped writing for 15 minutes");
     }
     if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
   }
