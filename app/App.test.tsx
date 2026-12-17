@@ -576,10 +576,10 @@ test("shortcuts: one spelling, what a key press records, conflicts and defaults"
 
 test("Settings ▸ Shortcuts: a clash is shown on both rows, Restore Defaults clears it; a press starts recording", async () => {
   const app = await open("test/ShortcutsHarness.tsx", { platform: "macos", width: 640, height: 900 });
-  expect(app.texts()).toContain("Also command palette: only one of them runs.");
-  expect(app.texts()).toContain("Also new agent: only one of them runs.");
+  expect(app.texts()).toContain("Command palette uses it too: only one of them runs.");
+  expect(app.texts()).toContain("New agent uses it too: only one of them runs.");
   await app.press("Restore Defaults");
-  expect(app.texts()).not.toContain("Also command palette: only one of them runs.");
+  expect(app.texts()).not.toContain("Command palette uses it too: only one of them runs.");
   expect(app.texts()).toContain("⌘N");
   expect(app.texts()).not.toContain("Restore Defaults");
   // A press records; another gives up (the keys themselves reach it only from a real keyboard).

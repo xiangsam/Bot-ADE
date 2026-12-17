@@ -36,7 +36,7 @@ const real = (p: string) => {
     return p;
   }
 };
-import { changesDiff, copyIncluded, createWorktree, ignoredWork, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
+import { changesDiff, cleanPrefix, copyIncluded, createWorktree, ignoredWork, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
 import { inScratch, initGit, newScratch, projectName } from "./scratch.ts";
 
@@ -451,7 +451,7 @@ export class AgentManager extends EventEmitter {
     if (!title.trim()) return;
     this.naming.add(w.id);
     const alone = this.inWorktree(w.id).length <= 1;
-    (alone ? renameBranch(w, title) : Promise.resolve(null))
+    (alone ? renameBranch(w, title, this.branchPrefix()) : Promise.resolve(null))
       .then(
         (branch) => {
           if (branch) {
@@ -934,7 +934,7 @@ export class AgentManager extends EventEmitter {
       const name = p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim().split("\n")[0] || "work";
       const reserved = this.state.state.archived.flatMap((x) => (x.worktree ? [x.cwd] : []));
       const named = !!(p.worktree.branch?.trim() || p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim());
-      wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved, provisional: !named });
+      wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved, provisional: !named, prefix: this.branchPrefix() });
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
       this.state.save();
@@ -1684,6 +1684,11 @@ export class AgentManager extends EventEmitter {
     if (!ts || !this.hc) return;
     this.streams.delete(stream);
     this.hc.closeStream(ts.channel);
+  }
+
+  /** What new branches start with: Settings ▸ General ▸ Worktrees, "ade/" by default. */
+  private branchPrefix(): string {
+    return cleanPrefix(this.state.state.prefs.branchPrefix);
   }
 
   private cleaning = false;

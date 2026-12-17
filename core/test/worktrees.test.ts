@@ -8,7 +8,7 @@ import { join } from "node:path";
 // Worktrees go under ADE_HOME: a temporary one, never the user's.
 const home = mkdtempSync(join(tmpdir(), "ade-wt-home-"));
 process.env.ADE_HOME = home;
-const { copyIncluded, createWorktree, freePort, mergeWorktree, portFree, readConfig, removeWorktree, renameBranch, repoOf, slugify, titledBranch, worktreeDiff, worktreeStatus, worktreesRoot } = await import(
+const { copyIncluded, createWorktree, freePort, mergeWorktree, portFree, readConfig, removeWorktree, renameBranch, cleanPrefix, repoOf, slugify, titledBranch, worktreeDiff, worktreeStatus, worktreesRoot } = await import(
   "../src/worktrees.ts"
 );
 
@@ -287,4 +287,21 @@ test("restored after its branch went: made again from the pushed branch, trackin
   const again = await createWorktree({ repo: r, name: "x", branch: w.branch, path: w.path, restore: { newBranch: true, baseBranch: "main", base: w.base } });
   assert.equal(git(again.path, "rev-parse", "HEAD"), work);
   assert.equal(git(again.path, "rev-parse", "--abbrev-ref", "@{upstream}"), `origin/${w.branch}`);
+});
+
+test("a branch prefix of the user's", async () => {
+  assert.equal(cleanPrefix(undefined), "ade/");
+  assert.equal(cleanPrefix(""), "");
+  assert.equal(cleanPrefix(" sam/ "), "sam/");
+  assert.equal(cleanPrefix("bad prefix"), "ade/");
+  assert.equal(cleanPrefix("../x"), "ade/");
+  assert.equal(titledBranch("Fix login", "sam/"), "sam/fix-login");
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "Fix login", prefix: "sam/" });
+  assert.equal(w.branch, "sam/fix-login");
+  const bare = await createWorktree({ repo: r, name: "Plain", prefix: "" });
+  assert.equal(bare.branch, "plain");
+  // A typed name with the prefix doesn't get it twice in its folder's name.
+  const typed = await createWorktree({ repo: r, name: "x", branch: "sam/typed", prefix: "sam/" });
+  assert.ok(typed.path.endsWith("/typed"));
 });

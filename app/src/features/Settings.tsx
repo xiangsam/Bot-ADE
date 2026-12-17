@@ -16,6 +16,7 @@ import {
   providerModes,
   revealInFinder,
   setSetting,
+  branchPrefix,
   setSettingsPane,
   settings,
   settingsWindow,
@@ -29,7 +30,7 @@ import { PullDown } from "../ui/PullDown";
 import { Segmented } from "../ui/Segmented";
 import { Toggle } from "../ui/Toggle";
 import { cleanUpNow } from "./actions";
-import { COMMANDS, conflictsOf, keyLabel, keystrokeOf, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
+import { COMMANDS, conflictsOf, keyLabel, keyOf, keystrokeOf, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
 import { tint } from "../ui/theme";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
@@ -195,7 +196,7 @@ export function ShortcutsPane() {
   return (
     <>
       <View class="flex-row items-center gap-3">
-        <Text class="flex-1 px-1 text-[12px] text-muted-foreground">Click a shortcut, then press the new keys. Esc keeps it; ⌫ leaves the command with none.</Text>
+        <Text class="flex-1 px-1 text-[12px] text-muted-foreground">Click a shortcut, then press the new keys. Esc cancels; ⌫ clears it.</Text>
         <If when={!!settings().keys}>
           <Button label="Restore Defaults" size="small" onPress={resetKeys} />
         </If>
@@ -207,7 +208,7 @@ export function ShortcutsPane() {
               {(c, i) => (
                 <Row
                   label={c().label}
-                  warn={conflictsOf(c().id).length ? `Also ${conflictsOf(c().id).map((x) => x.label.toLowerCase()).join(", ")}: only one of them runs.` : undefined}
+                  warn={clashText(c().id)}
                   last={i() === g().list.length - 1}
                 >
                   <KeyRecorder command={c()} recording={recording() === c().id} onRecord={(on) => record(on ? c().id : null)} />
@@ -221,7 +222,15 @@ export function ShortcutsPane() {
   );
 }
 
-/** A command's key as a chip; pressed, it takes the next keystroke as the new one. */
+/** "Command palette uses it too: only one of them runs." */
+function clashText(id: string): string | undefined {
+  const others = conflictsOf(id).map((x, i) => (i ? x.label.toLowerCase() : x.label));
+  if (!others.length) return undefined;
+  const names = others.length < 2 ? others[0] : `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}`;
+  return `${names} ${others.length < 2 ? "uses" : "use"} it too: only one of them runs.`;
+}
+
+/** A command's key, quiet as text until pressed; then it takes the next keystroke as the new one. */
 function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (on: boolean) => void }) {
   let ref: any;
   return (
@@ -237,6 +246,13 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
         ref?.focus?.();
       }}
       onBlur={() => props.recording && props.onRecord(false)}
+      // One row at a time back to its own default, as System Settings does.
+      onContextMenu={(e) =>
+        Menu.popup(
+          [{ label: "Restore Default", disabled: keyOf(props.command.id) === props.command.key, onSelect: () => setKey(props.command.id, undefined) }],
+          e.pagePosition,
+        )
+      }
       onKeyDown={(e) => {
         if (!props.recording) return;
         const m = e.modifiers;
@@ -251,9 +267,9 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
         setKey(props.command.id, k);
         props.onRecord(false);
       }}
-      class={`h-[24px] min-w-[72px] flex-row items-center justify-center rounded-[6px] border px-2 focus-visible:outline-2 focus-visible:outline-ring ${props.recording ? "border-ring bg-field" : "border-input bg-well hover:bg-hover"}`}
+      class={`h-[24px] w-[108px] flex-row items-center justify-center rounded-[6px] border px-2 focus-visible:outline-2 focus-visible:outline-ring ${props.recording ? "border-ring bg-field" : "border-transparent hover:bg-hover"}`}
     >
-      <Text class={`text-[12px] ${props.recording ? "text-muted-foreground" : keyLabel(props.command.id) ? "font-medium text-foreground" : "text-faint"}`}>
+      <Text class={`text-[12px] ${props.recording || keyLabel(props.command.id) ? "text-muted-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
         {props.recording ? "Type shortcut…" : keyLabel(props.command.id) || "None"}
       </Text>
     </View>
@@ -268,6 +284,21 @@ function Worktrees() {
   const c = () => settings().cleanup ?? {};
   return (
     <Group title="Worktrees" footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.">
+      <Row
+        label="Branch prefix"
+        detail={`New branches are named like ${branchPrefix()}fix-login.`}
+        warn={typeof settings().branchPrefix === "string" && branchPrefix() !== settings().branchPrefix!.trim() ? "Only letters, digits and . _ - / work here, so ade/ is used." : undefined}
+      >
+        <Input
+          value={settings().branchPrefix ?? "ade/"}
+          onChange={({ value }) => setSetting("branchPrefix", value)}
+          placeholder="None"
+          accessibilityLabel="Branch prefix"
+          autoCorrect={false}
+          autoCapitalize="none"
+          class="h-[24px] w-[108px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
+        />
+      </Row>
       <Row label="Clean up after merged pull requests" detail="Once its agents are idle, archives them and removes the worktree.">
         <Toggle
           checked={!!c().merged}

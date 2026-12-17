@@ -844,8 +844,18 @@ export interface Settings {
   cleanup?: { merged?: boolean; unusedDays?: number };
   /** Shortcuts the user changed (lib/commands.ts): command id → key, "" for none. */
   keys?: Record<string, string>;
+  /** What new worktree branches start with; unset is "ade/". */
+  branchPrefix?: string;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup", "keys"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup", "keys", "branchPrefix"] as const;
+/** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
+export function branchPrefix(): string {
+  const p = settings().branchPrefix;
+  if (typeof p !== "string") return "ade/";
+  const s = p.trim();
+  if (!s) return "";
+  return /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(s) && !s.includes("..") && !s.includes("//") ? s : "ade/";
+}
 const settingsSig = signal<Settings>({});
 export const settings = () => settingsSig();
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {

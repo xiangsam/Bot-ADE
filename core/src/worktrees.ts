@@ -35,19 +35,28 @@ export interface Worktree {
   provisional?: boolean;
 }
 
+/** What new branches start with (prefs.branchPrefix): "ade/" unless the user chose another. Only
+ * letters, digits and . _ - / are kept; "" is allowed (no prefix). */
+export function cleanPrefix(p: unknown): string {
+  if (typeof p !== "string") return "ade/";
+  const s = p.trim();
+  if (!s) return "";
+  return /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(s) && !s.includes("..") && !s.includes("//") ? s : "ade/";
+}
+
 /** The branch a provisional worktree's branch becomes once its agent has a title, or null. */
-export function titledBranch(title: string): string | null {
+export function titledBranch(title: string, prefix = "ade/"): string | null {
   const line = title.trim().split("\n")[0].replace(/^\/\S+\s*/, "").trim();
   if (!line) return null;
   const slug = slugify(line);
-  return slug === "work" ? null : `ade/${slug}`;
+  return slug === "work" ? null : `${prefix}${slug}`;
 }
 
 /** Give a provisional worktree's branch its title's name: only ADE's own branch, still checked out
  * there, never pushed (no upstream, no remote branch of that name). Returns the new branch, or null
  * when it stays as it is. */
-export async function renameBranch(w: Worktree, title: string): Promise<string | null> {
-  const wanted = titledBranch(title);
+export async function renameBranch(w: Worktree, title: string, prefix = "ade/"): Promise<string | null> {
+  const wanted = titledBranch(title, prefix);
   if (!wanted || !w.newBranch || !existsSync(w.path)) return null;
   const head = (await git(w.path, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")).trim();
   if (head !== w.branch) return null;
@@ -234,7 +243,10 @@ export async function createWorktree(o: {
   reserved?: readonly string[];
   /** Nothing named it yet: the branch is renamed from the agent's title later. */
   provisional?: boolean;
+  /** What a new branch's name starts with (default "ade/"). */
+  prefix?: string;
 }): Promise<Worktree> {
+  const prefix = o.prefix ?? "ade/";
   const repo = await repoOf(o.repo);
   if (!repo) throw new Error(`${o.repo} isn't in a git repository.`);
   const root = worktreesRoot(repo);
@@ -242,14 +254,14 @@ export async function createWorktree(o: {
   const wanted = o.branch?.trim();
   if (wanted) await git(repo, ["check-ref-format", "--branch", wanted]).catch(() => Promise.reject(new Error(`“${wanted}” isn't a valid branch name.`)));
   const existing = wanted ? await branchExists(repo, wanted) : false;
-  const stem = slugify(wanted ? wanted.replace(/^ade\//, "") : o.name);
+  const stem = slugify(wanted ? (prefix && wanted.startsWith(prefix) ? wanted.slice(prefix.length) : wanted.replace(/^ade\//, "")) : o.name);
   let slug = stem;
   const taken = (p: string) => existsSync(p) || !!o.reserved?.includes(p);
   for (let i = 2; taken(join(root, slug)); i++) slug = `${stem}-${i}`;
   // A given folder (one a removed worktree had) is used when it is free.
   const path = o.path && !existsSync(o.path) ? o.path : join(root, slug);
-  let branch = wanted || `ade/${slug}`;
-  if (!wanted) for (let i = 2; await branchExists(repo, branch); i++) branch = `ade/${slug}-${i}`;
+  let branch = wanted || `${prefix}${slug}`;
+  if (!wanted) for (let i = 2; await branchExists(repo, branch); i++) branch = `${prefix}${slug}-${i}`;
   const baseBranch = existing
     ? undefined
     : (o.base?.trim() || (await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim()).catch(() => ""))) || undefined;

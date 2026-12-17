@@ -4,7 +4,7 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
+import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList } from "../store";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -45,7 +45,7 @@ export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; pr
 }
 
 /** The branch a new worktree gets when none is typed, as the core names it. */
-export function branchPreview(text: string): string {
+export function branchPreview(text: string, prefix = "ade/"): string {
   const s = text
     .toLowerCase()
     .normalize("NFKD")
@@ -55,7 +55,7 @@ export function branchPreview(text: string): string {
   // At most 40, ending on a whole word when one fits (as the core cuts it).
   let cut = s.slice(0, 40);
   if (s.length > 40 && s[40] !== "-" && cut.lastIndexOf("-") >= 12) cut = cut.slice(0, cut.lastIndexOf("-"));
-  return "ade/" + (cut.replace(/-+$/g, "") || "work");
+  return prefix + (cut.replace(/-+$/g, "") || "work");
 }
 /** "123", "#123" or a pull request's link → its number (as the core reads it), else null. */
 export function prNumber(text: string): number | null {
@@ -184,7 +184,7 @@ export function NewAgentDialog() {
     launchMemo.set({ ...launchMemo(), [provider()]: { ...launchMemo()[provider()], ...patch } });
   const modes = () => providerModes()[provider()];
   /** With several: each one's branch, on a stem no earlier run took. */
-  const wantedStem = () => branch().trim() || branchPreview(prompt().split("\n")[0] ?? "");
+  const wantedStem = () => branch().trim() || branchPreview(prompt().split("\n")[0] ?? "", branchPrefix());
   const stem = () => freeStem(wantedStem(), chosen(), repoInfo()?.branches ?? []);
   const branchNames = () => compareBranches(stem(), chosen());
 
@@ -393,7 +393,7 @@ export function NewAgentDialog() {
                 <Input
                   value={branch()}
                   onChange={({ value }) => branch.set(value)}
-                  placeholder={prompt().trim() ? branchPreview(prompt().split("\n")[0] ?? "") : "Named from the first message"}
+                  placeholder={prompt().trim() ? branchPreview(prompt().split("\n")[0] ?? "", branchPrefix()) : "Named from the first message"}
                   accessibilityLabel={prMode() ? "Pull request number or link" : "New branch name"}
                   autoCorrect={false}
                   autoCapitalize="none"
