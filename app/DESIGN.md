@@ -275,3 +275,20 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   Add to Message puts `src/load.ts:9-11 — note` on a line of its own in the agent's message, and
   Escape or Cancel drops it. The comment is plain text the user can still edit, and goes with the
   next message — all three CLIs read a path:line reference.
+
+## The bot's hub (v0.16.11)
+
+- The bot's toolbar has Chat · Today · Routines in place of the chat / terminal glyphs (⌘1 / ⌘2
+  still switch its chat and terminal, back on the first tab).
+- **Today:** one inset card of four big tabular numbers — Running, Needs You (amber when any),
+  Idle, Stale (idle 3+ days; red when any) — then today's agents by repo, each row opening the
+  agent, and "Ask Bot to Tidy Up" (it asks the bot to suggest what to archive, and archive nothing
+  until told).
+- **Routines:** a Reminders-style list: title, "Weekdays at 09:00 · Next: Tomorrow 09:00 · Last: ✓
+  Today 09:00", Run Now on hover, a switch; a press edits, a right-click offers Edit, Run Now,
+  Delete. Empty, it offers two templates (Morning summary, Check on workers). New Routine is a
+  sheet: Title, When (Daily at / Weekdays at a time, or Every 15 min … 8 h), Prompt; ⌘↩ saves.
+- The core keeps routines in state.json and looks every 30 s while it runs: a due routine's
+  prompt goes to the bot as "Routine “title”: …" (started if needed; queued while it works). A
+  daily run missed while ADE was closed runs once on opening the same day, never a day late. A
+  prompt can't start with "!".

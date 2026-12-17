@@ -138,6 +138,8 @@ async function openChat(id: string) {
 
 export function setViewMode(id: string, mode: ViewMode) {
   viewModes.update((m) => ({ ...m, [id]: mode }));
+  // The bot's chat and terminal are its first tab: ⌘1 / ⌘2 leave Today or Routines.
+  if (agentsById()[id]?.role === "bot") botTabSig.set("chat");
 }
 
 export function toggleViewMode() {
@@ -413,6 +415,48 @@ export async function runScript(id: string, name: string) {
   if (now) noteRunEnded(now);
   toast(`Running “${name}”`, "info", { label: "Show", run: () => select(a.id) });
   setTimeout(() => void refreshScripts(id), 800);
+}
+
+// ---- the bot's hub: Chat · Today · Routines -------------------------------------------------
+export type BotTab = "chat" | "today" | "routines";
+const botTabSig = signal<BotTab>("chat");
+export const botTab = () => botTabSig();
+export const setBotTab = (t: BotTab) => botTabSig.set(t);
+
+export type Schedule = { kind: "daily"; time: string } | { kind: "weekdays"; time: string } | { kind: "every"; minutes: number };
+export interface Routine {
+  id: string;
+  title: string;
+  prompt: string;
+  schedule: Schedule;
+  enabled: boolean;
+  last?: { at: number; ok: boolean; error?: string };
+  createdAt: number;
+  /** When it runs next (enabled ones). */
+  next?: number;
+}
+const routinesSig = signal<Routine[] | null>(null);
+/** null until first loaded. */
+export const routines = () => routinesSig();
+export async function refreshRoutines() {
+  try {
+    routinesSig.set(await core.call<Routine[]>("routines.list"));
+  } catch {}
+}
+export async function saveRoutine(r: Partial<Routine>): Promise<boolean> {
+  const ok = await run("Couldn't save the routine", () => core.call("routines.save", r));
+  if (ok) void refreshRoutines();
+  return !!ok;
+}
+export async function removeRoutine(id: string) {
+  await run("Couldn't delete the routine", () => core.call("routines.remove", { id }));
+  void refreshRoutines();
+}
+export async function runRoutineNow(r: Routine) {
+  const last = await run(`Couldn't run “${r.title}”`, () => core.call<{ ok: boolean; error?: string }>("routines.run", { id: r.id }));
+  if (last && !last.ok) toast(`“${r.title}” didn't reach the bot: ${last.error ?? "unknown error"}`, "error");
+  else if (last) toast(`Sent “${r.title}” to the bot`, "info", { label: "Show", run: () => setBotTab("chat") });
+  void refreshRoutines();
 }
 
 // ---- the welcome screen: which CLIs are installed, and where the CLIs were used lately --------
@@ -856,6 +900,7 @@ export function startStore() {
     if (d.agents.some((a) => a.worktree)) refreshWorktreesSoon();
   });
   core.on("worktrees", () => refreshWorktrees());
+  core.on("routines", () => void refreshRoutines());
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);
     void refreshGit(d.id);

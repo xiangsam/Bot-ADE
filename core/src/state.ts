@@ -1,5 +1,6 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { Routine } from "./routines.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Worktree } from "./worktrees.ts";
@@ -65,6 +66,9 @@ export interface AdeState {
   usedCommands?: Record<string, string[]>;
   /** Worktrees ADE made (see worktrees.ts). */
   worktrees?: Worktree[];
+  /** The bot's routines (see routines.ts), and when they were last looked at. */
+  routines?: Routine[];
+  routinesCheckedAt?: number;
 }
 
 export function adeHome(): string {

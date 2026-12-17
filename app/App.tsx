@@ -11,6 +11,7 @@ import { lastProvider, NewAgentDialog } from "./src/features/NewAgent";
 import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
+import { RoutineSheet } from "./src/features/BotHub";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
@@ -234,6 +235,7 @@ function App() {
       <ArchiveDialog />
       <ShortcutsDialog />
       <InstallSheet />
+      <RoutineSheet />
       <Window
         id="settings"
         open={settingsWindow().open}

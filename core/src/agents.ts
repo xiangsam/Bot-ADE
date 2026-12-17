@@ -17,6 +17,7 @@ import { textImages } from "./images.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { listSessions, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
+import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -1950,6 +1951,81 @@ export class AgentManager extends EventEmitter {
     const archived = this.state.state.archived.find((a) => a.role === "bot" && existsSync(a.cwd));
     if (archived) return this.restoreArchived(archived.id);
     return this.create({ provider: "claude", cwd: dir, title: "Bot", role: "bot" });
+  }
+
+  // ---- the bot's routines ---------------------------------------------------
+
+  private routineTimer?: ReturnType<typeof setInterval>;
+  /** Look for due routines every 30 s while the core runs. */
+  startRoutines() {
+    if (this.routineTimer) return;
+    this.routineTimer = setInterval(() => void this.tickRoutines(), 30_000);
+    this.routineTimer.unref?.();
+    setTimeout(() => void this.tickRoutines(), 5_000).unref?.();
+  }
+
+  private ticking = false;
+  private async tickRoutines(now = Date.now()) {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      const st = this.state.state;
+      const lastCheck = st.routinesCheckedAt ?? now;
+      const due = (st.routines ?? []).filter((r) => isDue(r, now, lastCheck));
+      st.routinesCheckedAt = now;
+      this.state.save();
+      for (const r of due) await this.runRoutine(r.id, now);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  routines() {
+    const now = Date.now();
+    return (this.state.state.routines ?? []).map((r) => ({ ...r, next: r.enabled ? nextRun(r.schedule, now, r.last?.at, r.createdAt) : undefined }));
+  }
+
+  saveRoutine(p: { id?: string; title?: string; prompt?: string; schedule?: unknown; enabled?: boolean }) {
+    const list = (this.state.state.routines ??= []);
+    const old = p.id ? list.find((r) => r.id === p.id) : undefined;
+    if (p.id && !old) throw new Error("That routine is gone.");
+    const schedule = p.schedule === undefined && old ? old.schedule : cleanSchedule(p.schedule);
+    if (!schedule) throw new Error("Choose when it runs: a time like 09:00, or every 5 minutes or more.");
+    const title = String(p.title ?? old?.title ?? "").trim().slice(0, 80);
+    const prompt = String(p.prompt ?? old?.prompt ?? "").trim();
+    if (!title) throw new Error("Give the routine a name.");
+    if (!prompt) throw new Error("Say what the bot should do.");
+    if (/^\s*!/.test(prompt)) throw new Error("A routine's prompt can't start with “!” (that runs a shell command).");
+    const r: Routine = { id: old?.id ?? randomUUID(), title, prompt: prompt.slice(0, 4000), schedule, enabled: p.enabled ?? old?.enabled ?? true, last: old?.last, createdAt: old?.createdAt ?? Date.now() };
+    if (old) list.splice(list.indexOf(old), 1, r);
+    else list.push(r);
+    this.state.save();
+    this.emit("routines", {});
+    return r;
+  }
+
+  removeRoutine(id: string) {
+    this.state.state.routines = (this.state.state.routines ?? []).filter((r) => r.id !== id);
+    this.state.save();
+    this.emit("routines", {});
+  }
+
+  /** Send a routine's prompt to the bot now (started if it isn't running); queued while it works. */
+  async runRoutine(id: string, now = Date.now()) {
+    const r = (this.state.state.routines ?? []).find((x) => x.id === id);
+    if (!r) throw new Error("That routine is gone.");
+    try {
+      const bot = await this.ensureBot();
+      const text = `Routine “${r.title}”: ${r.prompt}`;
+      if (bot.state === "working" || bot.state === "blocked" || bot.state === "starting") this.queueMessage(bot.id, text);
+      else await this.send(bot.id, text);
+      r.last = { at: now, ok: true };
+    } catch (e) {
+      r.last = { at: now, ok: false, error: (e as Error).message };
+    }
+    this.state.save();
+    this.emit("routines", {});
+    return r.last;
   }
 
   /** Every agent as the bot reads it. */

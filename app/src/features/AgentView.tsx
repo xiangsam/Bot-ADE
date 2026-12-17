@@ -3,7 +3,7 @@ import { createMotion, effect, openUrl, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, interrupt, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
+import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -17,6 +17,8 @@ import { ChatView, COLUMN } from "./ChatView";
 import { Composer, EndedBar, PromptCard } from "./Composer";
 import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
+import { Segmented } from "../ui/Segmented";
+import { RoutinesView, TodayView } from "./BotHub";
 
 /** The header, as quiet as Alma's: a breadcrumb (project / title ⌄), the branch, and a few line
  * icons at the right. The title is a pull-down with the agent's actions. */
@@ -94,7 +96,23 @@ function Toolbar(props: { id: string }) {
       <If when={a()?.state === "working" && !chat()}>
         <IconButton icon="stop" label="Interrupt" shortcut="⌘." tone="muted" onPress={() => interrupt(props.id)} />
       </If>
-      <If when={a()?.provider !== "shell"}>
+      {/* The bot's view is a hub: its chat, today's agents, its routines (⌘2 still shows its terminal). */}
+      <If when={a()?.role === "bot"}>
+        <Segmented<BotTab>
+          label="Bot"
+          value={botTab() === "chat" && !chat() ? "chat" : botTab()}
+          onChange={(v) => {
+            setBotTab(v);
+            if (v === "chat") setViewMode(props.id, "chat");
+          }}
+          options={[
+            { value: "chat", label: "Chat" },
+            { value: "today", label: "Today" },
+            { value: "routines", label: "Routines" },
+          ]}
+        />
+      </If>
+      <If when={a()?.provider !== "shell" && a()?.role !== "bot"}>
         <IconButton icon="chat" label="Chat" shortcut="⌘1" tone="muted" selected={chat()} onPress={() => setViewMode(props.id, "chat")} />
         <IconButton icon="terminal" label="Terminal" shortcut="⌘2" tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
       </If>
@@ -166,7 +184,15 @@ function Body(props: { id: string }) {
   });
   return (
     <View class="flex-1" style={m.style}>
-      {viewModeOf(props.id) === "terminal" ? <TerminalPane agentId={props.id} /> : <ChatBody id={props.id} />}
+      {agentById(props.id)?.role === "bot" && botTab() === "today" ? (
+        <TodayView />
+      ) : agentById(props.id)?.role === "bot" && botTab() === "routines" ? (
+        <RoutinesView />
+      ) : viewModeOf(props.id) === "terminal" ? (
+        <TerminalPane agentId={props.id} />
+      ) : (
+        <ChatBody id={props.id} />
+      )}
     </View>
   );
 }

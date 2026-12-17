@@ -36,9 +36,10 @@ function out(msg: unknown) {
 const mgr = new AgentManager();
 // After the agents' transcripts have been read once, which touches the images they still use.
 setTimeout(() => pruneImages(30, mgr.imagesInUse()), 60_000).unref();
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
+mgr.startRoutines();
 mgr.on("log", (s) => log(s));
 
 type Handler = (p: any) => unknown | Promise<unknown>;
@@ -74,6 +75,10 @@ const handlers: Record<string, Handler> = {
   "term.detach": (p) => mgr.detach(p.stream),
   "projects.list": () => mgr.projects(),
   "projects.recent": () => mgr.recentFolders(),
+  "routines.list": () => mgr.routines(),
+  "routines.save": (p) => mgr.saveRoutine(p ?? {}),
+  "routines.remove": (p) => mgr.removeRoutine(String(p.id)),
+  "routines.run": (p) => mgr.runRoutine(String(p.id)),
   "scripts.list": (p) => mgr.scripts(String(p.id)),
   "scripts.run": (p) => mgr.runScript(String(p.id), String(p.name ?? "")),
   "clis.installed": (p) => installedClis(!!p?.fresh),
