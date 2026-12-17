@@ -380,11 +380,17 @@ export const installedClis = () => clisSig();
 export const recentFolders = () => recentFoldersSig();
 /** For fixtures: what the core would report. */
 export const setInstalledClis = (l: CliInstall[]) => clisSig.set(l);
-export async function refreshWelcome(fresh = false) {
-  await Promise.all([
-    core.call<CliInstall[]>("clis.installed", { fresh }).then((l) => clisSig.set(l), () => {}),
+let welcomeLoading: Promise<unknown> | null = null;
+/** One look at a time: a remount while one is running shares it (Check Again starts a fresh one). */
+export function refreshWelcome(fresh = false): Promise<unknown> {
+  if (welcomeLoading && !fresh) return welcomeLoading;
+  const p = (welcomeLoading = Promise.all([
+    core.call<CliInstall[] | null>("clis.installed", { fresh }).then((l) => l && clisSig.set(l), () => {}),
     core.call<RecentFolder[]>("projects.recent").then((l) => recentFoldersSig.set(l), () => {}),
-  ]);
+  ]).finally(() => {
+    if (welcomeLoading === p) welcomeLoading = null;
+  }));
+  return p;
 }
 
 // ---- the sidebar: workspaces (repos) to narrow it to, and sections by time -------------

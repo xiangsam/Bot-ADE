@@ -232,7 +232,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
     starts nothing.
   - **Agents on this Mac**, only while one of the three CLIs is missing (found as a login shell
     finds them, aliases too): the version, or "Not found" with How to Install…, a sheet with the
-    command in a mono well, Copy, the docs and Check Again. Pi's installer is its own: the sheet
-    sends to pi.dev rather than guess a command.
+    command in a mono well (Homebrew's too, for Codex), Copy, the docs and Check Again. A check
+    that didn't finish (a timeout, an rc file that never returns) is unknown, never "missing".
 - A missing CLI can't be started: it is greyed in the harness pop-up ("— not installed"), and
   Send is off with the reason. Settings ▸ Agents shows each CLI's version beside its name.

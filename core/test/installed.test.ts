@@ -10,7 +10,7 @@ test("versions from each CLI's --version line", () => {
 });
 
 test("installed CLIs: shell noise ignored, missing ones without a path", () => {
-  const out = "Last login: today\ncodex\t\t\nclaude\t/Users/x/.local/bin/claude\t2.1.351 (Claude Code)\npi\t/opt/bin/pi\t\nzsh: junk\n";
+  const out = "Last login: today\ncodex\t\t\nclaude\t/Users/x/.local/bin/claude\t2.1.351 (Claude Code)\npi\t/opt/bin/pi\t\nzsh: junk\nade-cli-check-done\n";
   assert.deepEqual(parseInstalled(out), [
     { id: "claude", path: "/Users/x/.local/bin/claude", version: "2.1.351" },
     { id: "codex" },
@@ -19,7 +19,12 @@ test("installed CLIs: shell noise ignored, missing ones without a path", () => {
 });
 
 test("a CLI that is an alias counts as installed", () => {
-  const [claude] = parseInstalled("claude\talias claude='~/bin/claude --x'\t2.1.351 (Claude Code)\n");
+  const [claude] = parseInstalled("claude\talias claude='~/bin/claude --x'\t2.1.351 (Claude Code)\nade-cli-check-done\n")!;
   assert.equal(claude.version, "2.1.351");
   assert.ok(claude.path);
+});
+
+test("a check that didn't finish is unknown, not 'all missing'", () => {
+  assert.equal(parseInstalled(""), null);
+  assert.equal(parseInstalled("claude\t/x/claude\t2.1.351\n"), null);
 });

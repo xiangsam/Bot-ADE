@@ -11,10 +11,10 @@ import { Icon, ProviderGlyph } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
 type CliId = CliInstall["id"];
-const INSTALL: Record<CliId, { command?: string; docs: string; note?: string }> = {
+const INSTALL: Record<CliId, { command?: string; alt?: string; docs: string; note?: string }> = {
   claude: { command: "curl -fsSL https://claude.ai/install.sh | bash", docs: "https://docs.claude.com/en/docs/claude-code/setup" },
-  codex: { command: "npm install -g @openai/codex", docs: "https://github.com/openai/codex", note: "Or with Homebrew: brew install --cask codex" },
-  pi: { docs: "https://pi.dev", note: "Pi's installer and its options are on pi.dev." },
+  codex: { command: "npm install -g @openai/codex", alt: "brew install --cask codex", docs: "https://github.com/openai/codex" },
+  pi: { command: "curl -fsSL https://pi.dev/install.sh | sh", docs: "https://pi.dev" },
 };
 
 /** Whether a CLI can be started: unknown (not looked yet) counts as installed. */
@@ -34,15 +34,15 @@ export function Welcome(props: { folder: string; onPick: (path: string) => void 
     <View class="w-[600px] max-w-full gap-6">
       <If when={recentFolders().length > 0}>
         <View class="gap-1" role="list" accessibilityLabel="Recent folders">
-          <Text class="px-2 text-[12px] font-semibold text-muted-foreground">Recent</Text>
-          <Each of={recentFolders()} key={(f) => f.path}>
+          <Text class="px-3.5 text-[12px] font-semibold text-muted-foreground">Recent</Text>
+          <Each of={recentFolders().slice(0, 5)} key={(f) => f.path}>
             {(f) => (
               <BaseButton
                 role="button"
                 onPress={() => props.onPick(f().path)}
                 accessibilityLabel={`Start in ${f().name}, ${shortPath(f().path)}, last used ${relativeTime(f().lastUsed)}`}
                 accessibilityState={{ selected: props.folder === f().path }}
-                class="h-[28px] flex-row items-center gap-2 rounded-[6px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+                class="h-[28px] flex-row items-center gap-2.5 rounded-[6px] px-3.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <Icon name="folder" size={14} tint={tint("muted-foreground")} />
                 <Text class="text-[13px] text-foreground">{f().name}</Text>
@@ -57,7 +57,7 @@ export function Welcome(props: { folder: string; onPick: (path: string) => void 
       </If>
       <If when={missing()}>
         <View class="gap-1.5">
-          <Text class="px-2 text-[12px] font-semibold text-muted-foreground">Agents on this Mac</Text>
+          <Text class="px-3.5 text-[12px] font-semibold text-muted-foreground">Agents on this Mac</Text>
           <View class="overflow-hidden rounded-[10px] border border-line bg-card">
             <Each of={installedClis() ?? []} key={(c) => c.id}>
               {(c, i) => (
@@ -98,7 +98,7 @@ export function InstallSheet() {
       accessibilityLabel={id() ? `Install ${PROVIDER_LABEL[id()!]}` : "Install"}
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[12%] w-[440px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      class="mx-auto mt-[18%] w-[440px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
     >
       <If when={id()}>
         <View class="flex-row items-center gap-2">
@@ -107,16 +107,11 @@ export function InstallSheet() {
         </View>
         <If when={info()?.command}>
           <Text class="text-[12px] text-muted-foreground">Run this in Terminal, then come back; ADE finds it on its own.</Text>
-          <View class="flex-row items-center gap-2 rounded-[8px] bg-well px-3 py-2">
-            <Text class="flex-1 select-text font-mono text-[12px] text-foreground">
-              {info()!.command}
-            </Text>
-            <Button
-              label="Copy"
-              size="small"
-              onPress={() => Clipboard.writeText(info()!.command!).then(() => toast("Copied the command"), () => {})}
-            />
-          </View>
+          <CommandWell command={info()!.command!} />
+        </If>
+        <If when={info()?.alt}>
+          <Text class="text-[12px] text-muted-foreground">Or with Homebrew:</Text>
+          <CommandWell command={info()!.alt!} />
         </If>
         <If when={info()?.note}>
           <Text class="text-[12px] text-muted-foreground">{info()!.note}</Text>
@@ -133,5 +128,14 @@ export function InstallSheet() {
         </View>
       </If>
     </Dialog>
+  );
+}
+
+function CommandWell(props: { command: string }) {
+  return (
+    <View class="flex-row items-center gap-2 rounded-[8px] bg-well px-3 py-2">
+      <Text class="flex-1 select-text font-mono text-[12px] text-foreground">{props.command}</Text>
+      <Button label="Copy" size="small" onPress={() => Clipboard.writeText(props.command).then(() => toast("Copied the command"), () => {})} />
+    </View>
   );
 }
