@@ -1,6 +1,6 @@
 // Empty state, command palette and toasts.
 import { openUsage } from "./Usage";
-import { createMotion, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, createMotion, effect, keymap, signal, Text, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -50,6 +50,7 @@ export function EmptyState() {
   refreshProjects();
   const text = signal("");
   effect(() => emptyDraft.set(text()));
+  cleanup(() => setMessageFocus(false));
   const busy = signal(false);
   const chosen = signal<string | null>(null);
   // Picking a recent folder puts the cursor back in the field.

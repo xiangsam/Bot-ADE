@@ -100,10 +100,11 @@ function Group(props: { title?: string; footnote?: string; children: JSX.Element
 }
 
 /** One row: the label on the left, its control on the right. */
-function Row(props: { label: string; detail?: string; last?: boolean; children: JSX.Element }) {
+function Row(props: { label: string; detail?: string; last?: boolean; disabled?: boolean; children: JSX.Element }) {
   return (
     <View class={`min-h-[40px] flex-row items-center gap-3 px-3.5 py-1.5 ${props.last ? "" : "border-b border-line"}`}>
-      <View class="flex-1 gap-0.5">
+      {/* A disabled row greys as a whole, as macOS settings do. */}
+      <View class={`flex-1 gap-0.5 ${props.disabled ? "opacity-50" : ""}`}>
         <Text class="text-[13px] text-foreground">{props.label}</Text>
         <If when={props.detail}>
           <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
@@ -310,7 +311,7 @@ function Notifications() {
         </Row>
       </Group>
       <Group>
-        <Row label="Play a sound" detail="Uses the sound macOS plays for notifications.">
+        <Row label="Play a sound" detail="Uses the sound macOS plays for notifications." disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}>
           <Toggle
             checked={notifyOn("sound")}
             disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}

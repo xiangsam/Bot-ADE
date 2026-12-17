@@ -1,5 +1,5 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
-import { createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, PromptCard as Card } from "../lib/core";
@@ -482,6 +482,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   // past the newest to an empty draft. Bound only while the composer has the focus and the draft is
   // empty or still the recalled prompt, so ↑ and ↓ move the caret everywhere else.
   const focused = signal(false);
+  // Gone while focused (archiving swaps the view) with no blur reported: the field isn't focused anymore.
+  cleanup(() => focused() && setMessageFocus(false));
   // While an input method composes (pinyin, kana), ↑ ↓ choose its candidates: hands off.
   const composing = signal(false);
   const caret = signal({ start: 0, end: 0 });
