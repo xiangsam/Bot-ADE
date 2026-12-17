@@ -9,9 +9,10 @@ import { adeHome } from "./state.ts";
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
 const PATH = /"(\/[^"\n]+?\.(?:png|jpe?g|gif|webp|heic|tiff?|bmp))"|(\/[^\s"]+?\.(?:png|jpe?g|gif|webp|heic|tiff?|bmp))(?=\s|$)/gi;
 
-/** Drop saved inline images not touched in `days` days. A transcript that still has one writes
+/** Drop saved inline images not touched in `days` days, except those in `keep` (shown by a chat
+ * that is loaded now, which would not write them again). A transcript that still has one writes
  * it again when it is read. */
-export function pruneImages(days = 30) {
+export function pruneImages(days = 30, keep: ReadonlySet<string> = new Set()) {
   const dir = join(adeHome(), "images");
   const cutoff = Date.now() - days * 86_400_000;
   let names: string[] = [];
@@ -22,7 +23,7 @@ export function pruneImages(days = 30) {
   }
   for (const n of names) {
     try {
-      if (statSync(join(dir, n)).mtimeMs < cutoff) rmSync(join(dir, n));
+      if (!keep.has(join(dir, n)) && statSync(join(dir, n)).mtimeMs < cutoff) rmSync(join(dir, n));
     } catch {
       // Gone already, or not ours to remove.
     }

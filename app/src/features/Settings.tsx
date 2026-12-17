@@ -4,7 +4,7 @@ import { effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
-import { formatBytes } from "../lib/format";
+import { formatBytes, shortPath } from "../lib/format";
 import { core } from "../lib/core";
 import {
   coreInfo,
@@ -42,11 +42,7 @@ export function SettingsView() {
   return (
     <View class="flex-1 flex-row bg-background">
       {/* The source list. */}
-      <View
-        class="w-[180px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[46px]"
-        role="tablist"
-        accessibilityLabel="Settings"
-      >
+      <View class="w-[180px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[46px]" role="tablist" accessibilityLabel="Settings">
         <Each of={PANES} key={(p) => p.id}>
           {(p) => (
             <BaseButton
@@ -56,22 +52,14 @@ export function SettingsView() {
               onPress={() => setSettingsPane(p().id)}
               class={`h-[28px] flex-row items-center gap-2 rounded-[6px] px-2 focus-visible:outline-2 focus-visible:outline-ring ${pane() === p().id ? "bg-selection" : "hover:bg-hover"}`}
             >
-              <Icon
-                name={p().icon}
-                size={14}
-                tint={tint(
-                  pane() === p().id ? "foreground" : "muted-foreground",
-                )}
-              />
+              <Icon name={p().icon} size={14} tint={tint(pane() === p().id ? "foreground" : "muted-foreground")} />
               <Text class="text-[13px] text-foreground">{p().label}</Text>
             </BaseButton>
           )}
         </Each>
       </View>
       <Scroll class="flex-1" contentClass="gap-5 px-7 pt-[46px] pb-7">
-        <Text class="text-[20px] font-semibold text-foreground">
-          {PANES.find((p) => p.id === pane())?.label ?? ""}
-        </Text>
+        <Text class="text-[17px] font-semibold text-foreground">{PANES.find((p) => p.id === pane())?.label ?? ""}</Text>
         <If when={pane() === "general"}>
           <General />
         </If>
@@ -88,53 +76,35 @@ export function SettingsView() {
           <Advanced />
         </If>
       </Scroll>
+      {/* The hidden title bar's strip moves the window, over both columns. */}
+      <View class="absolute left-0 right-0 top-0 h-[40px]" desktop={{ windowDrag: true }} />
     </View>
   );
 }
 
 /** A grouped inset form: rows on a card, hairlines between them, an optional footnote below. */
-function Group(props: {
-  title?: string;
-  footnote?: string;
-  children: JSX.Element;
-}) {
+function Group(props: { title?: string; footnote?: string; children: JSX.Element }) {
   return (
     <View class="gap-1.5">
       <If when={props.title}>
-        <Text class="px-1 text-[12px] font-semibold text-muted-foreground">
-          {props.title}
-        </Text>
+        <Text class="px-1 text-[12px] font-semibold text-muted-foreground">{props.title}</Text>
       </If>
-      <View class="overflow-hidden rounded-[10px] border border-line bg-card">
-        {props.children}
-      </View>
+      <View class="overflow-hidden rounded-[10px] border border-line bg-card">{props.children}</View>
       <If when={props.footnote}>
-        <Text class="px-1 text-[11px] leading-[15px] text-muted-foreground">
-          {props.footnote}
-        </Text>
+        <Text class="px-1 text-[11px] leading-[15px] text-muted-foreground">{props.footnote}</Text>
       </If>
     </View>
   );
 }
 
 /** One row: the label on the left, its control on the right. */
-function Row(props: {
-  label: string;
-  detail?: string;
-  last?: boolean;
-  children: JSX.Element;
-}) {
+function Row(props: { label: string; detail?: string; last?: boolean; children: JSX.Element }) {
   return (
-    <View
-      class={`min-h-[40px] flex-row items-center gap-3 px-3.5 py-1.5 ${props.last ? "" : "border-b border-line"}`}
-    >
+    <View class={`min-h-[40px] flex-row items-center gap-3 px-3.5 py-1.5 ${props.last ? "" : "border-b border-line"}`}>
       <View class="flex-1 gap-0.5">
         <Text class="text-[13px] text-foreground">{props.label}</Text>
         <If when={props.detail}>
-          <Text
-            class="text-[11px] text-muted-foreground"
-            style={{ numberOfLines: 2 }}
-          >
+          <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
             {props.detail}
           </Text>
         </If>
@@ -145,12 +115,7 @@ function Row(props: {
 }
 
 /** A pop-up button's menu of choices, the current one checked. */
-function popUp<T extends string>(
-  e: any,
-  options: { value: T; label: string }[],
-  value: T,
-  onChange: (v: T) => void,
-) {
+function popUp<T extends string>(e: any, options: { value: T; label: string }[], value: T, onChange: (v: T) => void) {
   Menu.popup(
     options.map((o) => ({
       label: o.label,
@@ -170,15 +135,14 @@ function General() {
       <Group footnote="New Agent starts with this one, then remembers the last one you used.">
         <Row label="Default agent" last>
           <PullDown
+            flush
             label={PROVIDER_LABEL[provider()]}
             glyph={provider()}
             a11y="Default agent"
             onPress={(e) =>
               popUp(
                 e,
-                (["claude", "codex", "pi", "shell"] as ProviderId[]).map(
-                  (p) => ({ value: p, label: PROVIDER_LABEL[p] }),
-                ),
+                (["claude", "codex", "pi", "shell"] as ProviderId[]).map((p) => ({ value: p, label: PROVIDER_LABEL[p] })),
                 provider(),
                 (v) => setSetting("defaultProvider", v),
               )
@@ -189,20 +153,12 @@ function General() {
       <Group footnote="File links in replies and ⌘K's files open here, at the line when there is one.">
         <Row label="Open files in" last>
           <PullDown
-            label={
-              editor() ||
-              (editors()[0] ? `Automatic (${editors()[0]})` : "Automatic")
-            }
+            flush
+            label={editor() || (editors()[0] ? `Automatic (${editors()[0]})` : "Automatic")}
             a11y="Open files in"
             onPress={(e) =>
-              popUp(
-                e,
-                [
-                  { value: "", label: "Automatic" },
-                  ...editors().map((n) => ({ value: n, label: n })),
-                ],
-                editor(),
-                (v) => setSetting("editor", v || undefined),
+              popUp(e, [{ value: "", label: "Automatic" }, ...editors().map((n) => ({ value: n, label: n }))], editor(), (v) =>
+                setSetting("editor", v || undefined),
               )
             }
           />
@@ -216,8 +172,7 @@ function Agents() {
   return (
     <>
       <Text class="px-1 text-[12px] text-muted-foreground">
-        What New Agent starts each CLI with. A model is named as the CLI names
-        it; left empty, the CLI uses its own default.
+        What New Agent starts each CLI with. A model is named as the CLI names it; left empty, the CLI uses its own default.
       </Text>
       <Each of={AGENT_CLIS} key={(p) => p}>
         {(p) => {
@@ -228,31 +183,20 @@ function Agents() {
               [p()]: { ...launch(), ...patch },
             });
           const modes = () => providerModes()[p()];
-          const modeLabel = () =>
-            modes()?.options.find((o) => o.id === launch().mode)?.label ??
-            "CLI default";
+          const modeLabel = () => modes()?.options.find((o) => o.id === launch().mode)?.label ?? "CLI default";
           return (
             <View class="gap-1.5">
               <View class="flex-row items-center gap-1.5 px-1">
                 <ProviderGlyph provider={p()} size={13} active />
-                <Text class="text-[12px] font-semibold text-muted-foreground">
-                  {PROVIDER_LABEL[p()]}
-                </Text>
+                <Text class="text-[12px] font-semibold text-muted-foreground">{PROVIDER_LABEL[p()]}</Text>
               </View>
               <View class="overflow-hidden rounded-[10px] border border-line bg-card">
                 <Row label="Model">
-                  <Input
-                    value={launch().model ?? ""}
-                    onChange={({ value }) =>
-                      set({ model: value.trim() || undefined })
-                    }
-                    placeholder="CLI default"
-                    accessibilityLabel={`${PROVIDER_LABEL[p()]} default model`}
-                    class="h-[24px] w-[180px] rounded-[6px] border border-input bg-background px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
-                  />
+                  <ModelField provider={p()} value={launch().model} onCommit={(model) => set({ model })} />
                 </Row>
                 <Row label={modes()?.label ?? "Mode"} last>
                   <PullDown
+            flush
                     label={modeLabel()}
                     a11y={`${PROVIDER_LABEL[p()]} default ${modes()?.label ?? "mode"}`}
                     onPress={(e) =>
@@ -280,49 +224,83 @@ function Agents() {
   );
 }
 
+const CLAUDE_MODELS = [
+  { value: "opus", label: "Opus" },
+  { value: "sonnet", label: "Sonnet" },
+  { value: "haiku", label: "Haiku" },
+];
+
+/** A CLI's default model. Claude's is a pop-up of its aliases with "Other…" for any name; the
+ * others are a field. A typed name is kept on Return or leaving the field, not per keystroke. */
+function ModelField(props: { provider: ProviderId; value?: string; onCommit: (v: string | undefined) => void }) {
+  const draft = signal(props.value ?? "");
+  const other = signal(false);
+  effect(() => draft.set(props.value ?? ""));
+  const commit = () => {
+    const v = draft().trim() || undefined;
+    if (v !== props.value) props.onCommit(v);
+  };
+  const field = () => (
+    <Input
+      value={draft()}
+      onChange={({ value }) => draft.set(value)}
+      onSubmit={commit}
+      onBlur={commit}
+      autoFocus={other()}
+      placeholder={props.provider === "claude" ? "Model name" : "CLI default"}
+      accessibilityLabel={`${PROVIDER_LABEL[props.provider]} default model`}
+      class="h-[24px] w-[160px] rounded-[6px] border border-input bg-background px-2 text-right text-[12px] text-foreground focus:outline-2 focus:outline-ring"
+    />
+  );
+  if (props.provider !== "claude") return field();
+  const alias = () => CLAUDE_MODELS.find((m) => m.value === props.value);
+  const custom = () => other() || (!!props.value && !alias());
+  return (
+    <View class="flex-row items-center gap-1.5">
+      <If when={custom()}>{field()}</If>
+      <PullDown
+        flush
+        label={alias()?.label ?? (custom() ? "Other" : "CLI default")}
+        a11y="Claude Code default model"
+        onPress={(e) =>
+          Menu.popup(
+            [
+              { label: "CLI default", checked: !props.value && !other(), onSelect: () => (other.set(false), props.onCommit(undefined)) },
+              { type: "separator" as const },
+              ...CLAUDE_MODELS.map((m) => ({ label: m.label, checked: props.value === m.value, onSelect: () => (other.set(false), props.onCommit(m.value)) })),
+              { type: "separator" as const },
+              { label: "Other…", checked: custom(), onSelect: () => other.set(true) },
+            ],
+            e?.pagePosition,
+          )
+        }
+      />
+    </View>
+  );
+}
+
 function Notifications() {
   const n = () => settings().notify ?? {};
-  const toggle =
-    (k: "needs" | "done" | "error" | "badge") => (e: { checked: boolean }) =>
-      setSetting("notify", { ...n(), [k]: e.checked });
+  const toggle = (k: "needs" | "done" | "error" | "badge") => (e: { checked: boolean }) => setSetting("notify", { ...n(), [k]: e.checked });
   return (
     <>
       <Group
         title="Notify me when an agent"
-        footnote="Not while you are looking at that agent. macOS asks once whether ADE may notify you."
+        footnote="Not while you're looking at that agent. macOS asks once for permission."
       >
-        <Row
-          label="Needs you"
-          detail="A question, a permission or a plan to approve."
-        >
-          <Toggle
-            checked={notifyOn("needs")}
-            onChange={toggle("needs")}
-            accessibilityLabel="Notify when an agent needs you"
-          />
+        <Row label="Needs you" detail="A question, a permission or a plan to approve.">
+          <Toggle checked={notifyOn("needs")} onChange={toggle("needs")} accessibilityLabel="Notify when an agent needs you" />
         </Row>
         <Row label="Finishes">
-          <Toggle
-            checked={notifyOn("done")}
-            onChange={toggle("done")}
-            accessibilityLabel="Notify when an agent finishes"
-          />
+          <Toggle checked={notifyOn("done")} onChange={toggle("done")} accessibilityLabel="Notify when an agent finishes" />
         </Row>
         <Row label="Stops with an error" last>
-          <Toggle
-            checked={notifyOn("error")}
-            onChange={toggle("error")}
-            accessibilityLabel="Notify when an agent stops with an error"
-          />
+          <Toggle checked={notifyOn("error")} onChange={toggle("error")} accessibilityLabel="Notify when an agent stops with an error" />
         </Row>
       </Group>
       <Group footnote="The number of agents that need you or have something to review.">
         <Row label="Badge on the Dock icon" last>
-          <Toggle
-            checked={notifyOn("badge")}
-            onChange={toggle("badge")}
-            accessibilityLabel="Badge on the Dock icon"
-          />
+          <Toggle checked={notifyOn("badge")} onChange={toggle("badge")} accessibilityLabel="Badge on the Dock icon" />
         </Row>
       </Group>
     </>
@@ -334,13 +312,23 @@ function Appearance() {
   const font = () => settings().terminalFont ?? 12;
   return (
     <Group>
+      <Row label="Appearance">
+        <Segmented<"system" | "light" | "dark">
+          label="Appearance"
+          value={settings().theme ?? "system"}
+          onChange={(v) => setSetting("theme", v === "system" ? undefined : v)}
+          options={[
+            { value: "system", label: "System" },
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
+          ]}
+        />
+      </Row>
       <Row label="Chat text">
         <Segmented<ChatTextSize>
           label="Chat text size"
           value={size()}
-          onChange={(v) =>
-            setSetting("chatText", v === "default" ? undefined : v)
-          }
+          onChange={(v) => setSetting("chatText", v === "default" ? undefined : v)}
           options={[
             { value: "small", label: "Small" },
             { value: "default", label: "Default" },
@@ -350,6 +338,7 @@ function Appearance() {
       </Row>
       <Row label="Terminal font size" last>
         <PullDown
+            flush
           label={`${font()} pt`}
           a11y="Terminal font size"
           onPress={(e) =>
@@ -360,11 +349,7 @@ function Appearance() {
                 label: `${s} pt`,
               })),
               String(font()),
-              (v) =>
-                setSetting(
-                  "terminalFont",
-                  Number(v) === 12 ? undefined : Number(v),
-                ),
+              (v) => setSetting("terminalFont", Number(v) === 12 ? undefined : Number(v)),
             )
           }
         />
@@ -401,48 +386,27 @@ function Advanced() {
   return (
     <>
       <Group title="ADE">
-        <Row label="Data folder" detail={info()?.home ?? "…"}>
-          <Button
-            label="Show in Finder"
-            size="small"
-            disabled={!info()}
-            onPress={() => info() && revealInFinder(info()!.home)}
-          />
+        <Row label="Data folder" detail={info() ? shortPath(info()!.home) : "…"}>
+          <Button label="Show in Finder" size="small" disabled={!info()} onPress={() => info() && revealInFinder(info()!.home)} />
         </Row>
-        <Row label="Logs" detail={logsPath() ?? "…"} last>
-          <Button
-            label="Show in Finder"
-            size="small"
-            disabled={!logsPath()}
-            onPress={() => logsPath() && revealInFinder(logsPath()!)}
-          />
+        <Row label="Logs" detail={logsPath() ? shortPath(logsPath()!) : "…"} last>
+          <Button label="Show in Finder" size="small" disabled={!logsPath()} onPress={() => logsPath() && revealInFinder(logsPath()!)} />
         </Row>
       </Group>
-      <Group
-        title="herdr-core"
-        footnote="Every agent is a real CLI in a herdr-core terminal; ADE is a view of it."
-      >
+      <Group title="herdr-core" footnote="Every agent is a real CLI in a herdr-core terminal; ADE is a view of it.">
         <Row label="Status" last>
           <View class="flex-row items-center gap-1.5">
-            <View
-              class={`h-[7px] w-[7px] rounded-full ${c().connected ? "bg-success" : "bg-destructive"}`}
-            />
+            <View class={`h-[7px] w-[7px] rounded-full ${c().connected ? "bg-success" : "bg-destructive"}`} />
             <Text class="text-[12px] text-muted-foreground">
-              {c().connected
-                ? `Connected${c().hc ? ` · ${c().hc}` : ""}`
-                : (c().error ?? "Not connected")}
+              {c().connected ? `Connected${c().hc ? ` · ${c().hc}` : ""}` : (c().error ?? "Not connected")}
             </Text>
           </View>
         </Row>
       </Group>
-      <Group footnote="Images from transcripts, written as they are shown. They are made again when needed.">
+      <Group footnote="Images from transcripts; made again when needed. Those on screen are kept.">
         <Row
           label="Image cache"
-          detail={
-            info()
-              ? `${info()!.imageCount} image${info()!.imageCount === 1 ? "" : "s"} · ${formatBytes(info()!.imageBytes)}`
-              : "…"
-          }
+          detail={info() ? `${info()!.imageCount} image${info()!.imageCount === 1 ? "" : "s"} · ${formatBytes(info()!.imageBytes)}` : "…"}
           last
         >
           <Button

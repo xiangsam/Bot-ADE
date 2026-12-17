@@ -1,5 +1,5 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
-import { createAnimatedValue, effect, mount, signal, untracked, View } from "nsh";
+import { createAnimatedValue, effect, mount, setColorScheme, signal, untracked, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
 import { currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
@@ -253,9 +253,17 @@ function App() {
 }
 
 // The default agent in Settings: New Agent starts with it (then remembers the last one used).
+// Only when the default itself changes (or first loads): another setting changing, or prefs
+// reloading after a core restart, leaves the harness the user last picked alone.
+// Light or dark as Settings says, else the system's.
+effect(() => setColorScheme(settings().theme ?? "system"));
+
+let appliedDefault: string | undefined;
 effect(() => {
   const d = settings().defaultProvider;
-  if (d) untracked(() => lastProvider.set(d));
+  if (!d || d === appliedDefault) return;
+  appliedDefault = d;
+  untracked(() => lastProvider.set(d));
 });
 
 mount(() => (

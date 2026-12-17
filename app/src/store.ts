@@ -657,9 +657,11 @@ export interface Settings {
   /** Which notifications to show; unset is on. */
   notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean };
   chatText?: ChatTextSize;
+  /** Light or dark whatever the system shows; absent follows the system. */
+  theme?: "light" | "dark";
   terminalFont?: number;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme"] as const;
 const settingsSig = signal<Settings>({});
 export const settings = () => settingsSig();
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {

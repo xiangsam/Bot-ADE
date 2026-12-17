@@ -5,13 +5,13 @@ import type { ProviderId } from "../lib/core";
 import { Icon, ProviderGlyph, type IconName } from "./Icon";
 import { tint } from "./theme";
 
-export function PullDown(props: { label: string; a11y: string; glyph?: ProviderId; icon?: IconName; tooltip?: string; onPress: (e?: any) => void }) {
+export function PullDown(props: { label: string; a11y: string; glyph?: ProviderId; icon?: IconName; tooltip?: string; onPress: (e?: any) => void; /** At a row's trailing edge: the chevron lines up with the fields above and below. */ flush?: boolean }) {
   return (
     <BaseButton
       onPress={props.onPress}
       accessibilityLabel={props.a11y}
       tooltip={props.tooltip}
-      class="h-[26px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+      class={`${props.flush ? "-mr-2 " : ""}h-[26px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <If when={props.glyph}>
         <ProviderGlyph provider={props.glyph!} size={12} active />

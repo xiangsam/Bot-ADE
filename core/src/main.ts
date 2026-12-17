@@ -2,6 +2,7 @@
 //   app → core: {"id":1,"m":"agents.create","p":{...}}
 //   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
 import { projectFiles, projectPath } from "./projectfiles.ts";
+import { installedClis } from "./installed.ts";
 import { searchArchived } from "./sessions.ts";
 import { appendFileSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -34,7 +35,7 @@ function out(msg: unknown) {
 
 const mgr = new AgentManager();
 // After the agents' transcripts have been read once, which touches the images they still use.
-setTimeout(() => pruneImages(), 60_000).unref();
+setTimeout(() => pruneImages(30, mgr.imagesInUse()), 60_000).unref();
 for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
@@ -72,6 +73,8 @@ const handlers: Record<string, Handler> = {
   "term.focus": (p) => mgr.termFocus(p.stream, p.focused),
   "term.detach": (p) => mgr.detach(p.stream),
   "projects.list": () => mgr.projects(),
+  "projects.recent": () => mgr.recentFolders(),
+  "clis.installed": (p) => installedClis(!!p?.fresh),
   // Worktrees: each agent can work on its own checkout and branch (see worktrees.ts).
   "worktrees.list": () => mgr.worktrees(),
   "worktrees.branches": (p) => mgr.branches(String(p.cwd ?? "")),
@@ -161,7 +164,7 @@ const handlers: Record<string, Handler> = {
     } catch {}
     return { home: adeHome(), imageBytes, imageCount, agents: mgr.list().length, archived: mgr.state.state.archived.length };
   },
-  "images.clear": () => pruneImages(0),
+  "images.clear": () => pruneImages(0, mgr.imagesInUse()),
   "fs.apps": () => {
     const roots = ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities"];
     const has = (n: string) => roots.some((r) => existsSync(join(r, `${n}.app`)));

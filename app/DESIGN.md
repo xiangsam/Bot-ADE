@@ -209,11 +209,16 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   change is kept at once (prefs.set); there is no Apply button.
 - General: the default agent (New Agent starts with it, then remembers the last one used) and the
   editor that file links and ⌘K's files open in (Automatic, or one of the installed editors).
-- Agents: per CLI, the model and the mode (Claude's permissions, Codex's access, Pi's thinking) New
+- Agents: per CLI, the model (Claude's a pop-up of Opus / Sonnet / Haiku / Other…; a typed name is
+  kept on Return or blur) and the mode (Claude's permissions, Codex's access, Pi's thinking) New
   Agent starts with. Empty means the CLI's own default.
 - Notifications: needs you / finishes / stops with an error, and the Dock badge. Switches are
   ui/Toggle, AppKit's small switch (nsh's base Switch has no look of its own).
-- Appearance: chat text Small / Default / Large (14/21, 15/23, 17/26) and the terminal's font size.
-- Advanced: the data folder and logs (Show in Finder), herdr-core's status, the image cache (Clear).
+- Appearance: System / Light / Dark (setColorScheme), chat text Small / Default / Large (14/21,
+  15/23, 17/26) and the terminal's font size.
+- Advanced: the data folder and logs (Show in Finder), herdr-core's status, the image cache. Clear
+  keeps the images loaded chats show (they aren't written again until the core restarts).
+- The default agent applies when it changes, not whenever any setting does: the harness last
+  picked is kept. The hidden title bar's 40 pt strip drags the window.
 - The app menu is ADE's own first menu (About, Settings…, Hide, Quit). A menu shortcut is written
   `mod+,`; nsh refuses `mod+comma`, and one bad shortcut takes the whole menu bar down with it.

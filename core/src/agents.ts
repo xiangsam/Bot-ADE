@@ -1573,6 +1573,31 @@ export class AgentManager extends EventEmitter {
       .map((path) => ({ path, name: basename(path) || path }));
   }
 
+  /** Image files the loaded chats show: a cache clear keeps them, since they aren't written again. */
+  imagesInUse(): Set<string> {
+    const used = new Set<string>();
+    for (const s of this.sessions.values()) for (const it of s.items.values()) for (const p of it.imagePaths ?? []) used.add(p);
+    return used;
+  }
+
+  /** The git repos the CLIs were used in most recently (their own session stores), newest first:
+   * the welcome screen's Recent Folders. Not the bot's folder, ADE's worktrees, or scratch /tmp. */
+  recentFolders(max = 5) {
+    const skip = new Set([botDir(), ...(this.state.state.worktrees ?? []).map((w) => w.path)].map(real));
+    const seen = new Set<string>();
+    const out: { path: string; name: string; provider: ProviderId; lastUsed: number }[] = [];
+    for (const s of listSessions().sort((a, b) => b.mtimeMs - a.mtimeMs)) {
+      if (out.length >= max) break;
+      if (!existsSync(s.cwd)) continue;
+      const r = real(s.cwd);
+      if (seen.has(r) || skip.has(r) || /^\/(private\/)?(tmp|var)\//.test(r) || r.includes("/.ade/worktrees/")) continue;
+      seen.add(r);
+      if (!existsSync(join(s.cwd, ".git"))) continue;
+      out.push({ path: s.cwd, name: basename(s.cwd) || s.cwd, provider: s.provider, lastUsed: s.mtimeMs });
+    }
+    return out;
+  }
+
   archived() {
     return this.state.state.archived;
   }
