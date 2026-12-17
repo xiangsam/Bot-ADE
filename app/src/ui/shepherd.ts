@@ -1,19 +1,23 @@
-// Shepherd's character, after app/shepherd.jpeg: a chibi tricolour border collie sitting with its
-// shepherd's crook, one ear up and one folded, big brown eyes, a red bandana and a brass whistle,
-// in dark cartoon outlines, on a 100 × 100 grid. One set of shapes draws the app icon
-// (scripts/make-icon.ts writes app/icon.svg from it) and the personal bot in the app
-// (ShepherdAvatar; at small sizes only its head). Its mood follows the bot's state: sitting
-// (idle), working (herding: the crook sways, the tail wags), alert (a paw up: it needs you), happy
-// (done), sad (an error: ears and tail down) and asleep (ended).
+// Shepherd's character: a tricolour border collie as a refined vinyl toy, on a 100 × 100 grid.
+// Soft volumes lit from the upper left, with gentle shading at the edges, glossy eyes and nose,
+// no outlines; calm proportions and a composed, clever look. The reference for the breed's marks
+// is app/shepherd.jpeg: one ear folded at its tip, a white blaze and muzzle, tan brows and
+// cheeks. One set of shapes draws the app icon (scripts/make-icon.ts writes app/icon.svg) and the
+// personal bot in the app (ShepherdAvatar; below 40 points only its head). Its mood follows the
+// bot's state: sitting (idle), working (head tilted, eyes on its work, tail wagging), alert (a
+// paw up: it needs you), happy (done), sad (an error: ears and tail down) and asleep (ended).
 
 export type Mood = "sit" | "work" | "alert" | "happy" | "sad" | "sleep";
+
+/** A gradient, in the coordinates of the group it's drawn in. Stops are [offset, colour]. */
+export type Paint =
+  | { kind: "linear"; x1: number; y1: number; x2: number; y2: number; stops: [number, string][] }
+  | { kind: "radial"; cx: number; cy: number; r: number; stops: [number, string][] };
 
 export interface Part {
   /** An SVG path. */
   d: string;
-  fill?: string;
-  /** A filled shape with the dark cartoon outline around it. */
-  line?: boolean;
+  fill?: string | Paint;
   stroke?: string;
   width?: number;
 }
@@ -29,168 +33,227 @@ export interface Group {
   children?: Group[];
 }
 
-const OUTLINE = "#2B211C";
-const OUTLINE_W = 2.4;
-const BLACK = "#2A2B33";
-const WHITE = "#FFFDF7";
-const TAN = "#C98A52";
-const PINK_EAR = "#E9A0A0";
-const EYE = "#6B3E22";
-const MOUTH = "#7A2C2C";
-const TONGUE = "#F27C8A";
-const RED = "#E0574C";
-const BRASS = "#E6B43C";
-const WOOD = "#8A5A33";
-const ZZZ = "#8E8E93";
-export const BANDANA = RED;
-
 const ellipse = (x: number, y: number, rx: number, ry: number) => `M${x - rx} ${y} A${rx} ${ry} 0 1 0 ${x + rx} ${y} A${rx} ${ry} 0 1 0 ${x - rx} ${y} Z`;
 const circle = (x: number, y: number, r: number) => ellipse(x, y, r, r);
-const ink = (d: string, width = 2.4, stroke = OUTLINE): Part => ({ d, stroke, width });
-const fill = (d: string, color: string, line = false): Part => ({ d, fill: color, line });
+const radial = (cx: number, cy: number, r: number, ...stops: [number, string][]): Paint => ({ kind: "radial", cx, cy, r, stops });
+const linear = (x1: number, y1: number, x2: number, y2: number, ...stops: [number, string][]): Paint => ({ kind: "linear", x1, y1, x2, y2, stops });
+const line = (d: string, width = 1.6, stroke = "#24242B"): Part => ({ d, stroke, width });
+
+// Materials, each lit from the upper left. A shape passes where its light falls.
+const fur = (cx: number, cy: number, r: number) => radial(cx, cy, r, [0, "#555B70"], [0.5, "#2B2E39"], [1, "#17181E"]);
+const coat = (cx: number, cy: number, r: number) => radial(cx, cy, r, [0, "#FFFFFF"], [0.6, "#F2EFE9"], [1, "#D6D0C5"]);
+const tan = (x1: number, y1: number, x2: number, y2: number) => linear(x1, y1, x2, y2, [0, "#DDA571"], [1, "#A5683A"]);
+const sheen = (cx: number, cy: number, r: number, a = 0.24) => radial(cx, cy, r, [0, `rgba(255,255,255,${a})`], [1, "rgba(255,255,255,0)"]);
+const ZZZ = "#7D8597";
+export const BANDANA = "#D9604A";
 
 // ---- the head, on its own 100-point grid -------------------------------------------------------
-const EAR_UP = "M64 30 C68 17 77 6 86 3 C91 13 91 28 85 41 Z";
-const EAR_UP_INNER = "M71 29 C74 20 79 13 83.5 10.5 C86 18 85.5 27 81.5 34 Z";
-const EAR_FOLD = "M36 30 C28 18 15 13 6 21 C3 27 7 37 12 40 C16 34 23 32 30 37 Z";
-const EAR_FOLD_INNER = "M12.5 38 C15 32 21 29 27 33 C21 33.5 17 36 15 40 Z";
-const HEAD = "M50 18 C76 18 91 34 91 55 C91 76 73 90 50 90 C27 90 9 76 9 55 C9 34 24 18 50 18 Z";
+// Sculpted, not a ball: a domed crown, full cheeks, the chin tapering under the muzzle.
+const HEAD = "M50 19.5 C70 19.5 84 30 86.5 47 C88.5 61 85 73.5 75 81.5 C67.5 87.5 58.5 90 50 90 C41.5 90 32.5 87.5 25 81.5 C15 73.5 11.5 61 13.5 47 C16 30 30 19.5 50 19.5 Z";
+const RIM = "M79 34 C86 43 89 56 86.5 67 C84.5 75 80 80.5 75 83.5 C80 75 83 66 83.2 56 C83.4 48 81.8 40.5 79 34 Z";
+const EAR_L = "M29 33 C21 24 17 12 18.5 1.5 C28 2.5 39 10.5 45 23 Z";
+const EAR_L_TIP = "M18.5 1.5 C23.5 1.2 29.5 3.6 33.5 7.6 C29 10.6 24 12.2 19.8 12.6 C18.8 9 18.4 5.2 18.5 1.5 Z";
+const EAR_L_IN = "M28.5 28 C24.8 21.5 22.6 15.5 22.8 12 C29 13.6 35 18.4 39.4 24.5 Z";
+const EAR_R = "M71 33 C79 24 83 12 81.5 1.5 C72 2.5 61 10.5 55 23 Z";
+const EAR_R_IN = "M71.5 28 C75.2 21.5 77.4 14.5 77.2 9.5 C71 11.6 65 17.4 60.6 24.5 Z";
 const BLAZE =
-  "M45 19.5 C48 18.6 52.5 18.6 55 19.5 C56 30 57 40 60.5 48 C70.5 52 78 62 76 74 C73 84.5 62 89 50 89 C38 89 27 84.5 24 74 C22 62 29.5 52 39.5 48 C43 40 44 30 45 19.5 Z";
-const CHEEK_L = "M13 60 C16 71 23 79 32 83 C28 75 26.5 67 28.5 58.5 C22.5 56.5 17 56.5 13 60 Z";
-const CHEEK_R = "M87 60 C84 71 77 79 68 83 C72 75 73.5 67 71.5 58.5 C77.5 56.5 83 56.5 87 60 Z";
-const NOSE = "M44 65.5 C44 62.5 56 62.5 56 65.5 C56 69 52 71.2 50 71.2 C48 71.2 44 69 44 65.5 Z";
+  "M46.5 20 C48.5 19.3 51.5 19.3 53.5 20 C54.5 30 55.5 38 58 45 C66 49 72 57 72 66 C72 78 62 86 50 86 C38 86 28 78 28 66 C28 57 34 49 42 45 C44.5 38 45.5 30 46.5 20 Z";
+const CHEEK_L = "M16 62 C18 70 23 77 30 81 C27.5 73.5 27.5 66 29.5 60 C24.5 58 19.5 58.6 16 62 Z";
+const CHEEK_R = "M84 62 C82 70 77 77 70 81 C72.5 73.5 72.5 66 70.5 60 C75.5 58 80.5 58.6 84 62 Z";
+const NOSE = "M44.5 62.5 C44.5 59.8 55.5 59.8 55.5 62.5 C55.5 65.6 52 67.8 50 67.8 C48 67.8 44.5 65.6 44.5 62.5 Z";
 
 function eyes(mood: Mood): Part[] {
-  if (mood === "happy") return [ink("M28.5 57 Q36 48 43.5 57", 3), ink("M56.5 57 Q64 48 71.5 57", 3)];
-  if (mood === "sleep") return [ink("M28.5 55 Q36 61 43.5 55", 2.8), ink("M56.5 55 Q64 61 71.5 55", 2.8)];
-  const dx = mood === "work" ? 1.6 : 0;
-  const dy = mood === "work" ? 1 : 0;
-  const k = mood === "alert" ? 1.1 : mood === "sad" ? 0.9 : 1;
+  if (mood === "happy") return [line("M30.5 54 Q36 48.5 41.5 54", 2.4), line("M58.5 54 Q64 48.5 69.5 54", 2.4)];
+  if (mood === "sleep") return [line("M30.5 52.5 Q36 56.5 41.5 52.5", 2.2), line("M58.5 52.5 Q64 56.5 69.5 52.5", 2.2)];
+  const dx = mood === "work" ? 1.3 : 0;
+  const dy = mood === "work" ? 0.9 : 0;
+  const k = mood === "alert" ? 1.12 : 1;
   const eye = (x: number): Part[] => [
-    fill(ellipse(x, 56, 8 * k, 9 * k), OUTLINE),
-    fill(ellipse(x + dx, 57.2 + dy, 6.4 * k, 7.2 * k), EYE),
-    fill(circle(x + dx, 58 + dy, 4.2 * k), "#1A110D"),
-    fill(circle(x + dx + 2.8, 53.4 + dy, 2.8 * k), WHITE),
-    fill(circle(x + dx - 2.6, 61.2 + dy, 1.2 * k), WHITE),
+    { d: ellipse(x, 53, 6 * k, 6.8 * k), fill: radial(x - 1 + dx, 51 + dy, 8 * k, [0, "#5C3B26"], [0.55, "#2A1B12"], [1, "#120C09"]) },
+    { d: ellipse(x + 2.2 + dx, 50.4 + dy, 2.1 * k, 1.7 * k), fill: "rgba(255,255,255,0.95)" },
+    { d: circle(x - 2 + dx, 56 + dy, 0.9 * k), fill: "rgba(255,255,255,0.55)" },
   ];
-  return [...eye(36), ...eye(64)];
+  // Lids, inside the eye only: calm and attentive at rest, lower at work, sloped when sad.
+  const lid = (x: number, inner: 1 | -1): Part => {
+    const rx = 6 * k + 0.3;
+    const ry = 6.8 * k + 0.3;
+    const at = (y: number) => rx * Math.sqrt(Math.max(0, 1 - ((y - 53) / ry) ** 2));
+    if (mood === "sad") {
+      // Lower at the outer corner: a worried look.
+      const yo = 51.2;
+      const yi = 48;
+      const xo = x - inner * at(yo);
+      const xi = x + inner * at(yi);
+      return { d: `M${xo} ${yo} A${rx} ${ry} 0 0 ${inner === 1 ? 1 : 0} ${xi} ${yi} Q${x} ${(yo + yi) / 2 + 0.6} ${xo} ${yo} Z`, fill: "#1C1D24" };
+    }
+    const y = mood === "work" ? 50.6 : 48.9;
+    const w = at(y);
+    return { d: `M${x - w} ${y} A${rx} ${ry} 0 0 1 ${x + w} ${y} Q${x} ${y + 1.4} ${x - w} ${y} Z`, fill: "#1C1D24" };
+  };
+  return [...eye(36), ...eye(64), ...(mood === "alert" ? [] : [lid(36, 1), lid(64, -1)])];
 }
 
 function brows(mood: Mood): Part[] {
-  if (mood === "sad") return [ink("M29 44 L39 40", 3.6, TAN), ink("M71 44 L61 40", 3.6, TAN)];
-  const up = mood === "alert" ? -2.5 : 0;
-  return [fill(ellipse(35, 42.5 + up, 5, 3), TAN), fill(ellipse(65, 42.5 + up, 5, 3), TAN)];
+  const up = mood === "alert" ? -2.2 : mood === "sad" ? 0.6 : 0;
+  const tilt = mood === "sad" ? 2.2 : 0;
+  const brow = (x: number, s: 1 | -1) => ({
+    d: `M${x - 4.4} ${42.6 + up + tilt * s} C${x - 4.4} ${39.4 + up} ${x + 4.4} ${39.4 + up} ${x + 4.4} ${42.6 + up - tilt * s} C${x + 4.4} ${44.2 + up} ${x - 4.4} ${44.2 + up} ${x - 4.4} ${42.6 + up + tilt * s} Z`,
+    fill: tan(x, 39, x, 45),
+  });
+  return [brow(35, -1), brow(65, 1)];
 }
 
 function mouth(mood: Mood): Part[] {
-  const from = ink("M50 71 L50 73.5", 2.2);
-  if (mood === "sad") return [from, ink("M43 79.5 Q50 73.5 57 79.5", 2.4)];
-  if (mood === "alert") return [from, fill(ellipse(50, 77.5, 3.4, 3.2), MOUTH, true)];
-  if (mood === "sleep" || mood === "work") return [ink("M50 71 L50 73.5 M50 73.5 C50 77 45.5 78 43.5 75.5 M50 73.5 C50 77 54.5 78 56.5 75.5", 2.2)];
-  return [
-    from,
-    fill("M39.5 73 C42.5 83 57.5 83 60.5 73 C56 75.2 44 75.2 39.5 73 Z", MOUTH, true),
-    fill("M44.5 76.2 C45 83.4 55 83.4 55.5 76.2 C52 77.6 48 77.6 44.5 76.2 Z", TONGUE),
-  ];
+  const smile = line("M50 67.8 L50 70.2 M50 70.2 C49 72.6 45.6 73.2 44 71.6 M50 70.2 C51 72.6 54.4 73.2 56 71.6", 1.5);
+  if (mood === "sad") return [line("M50 67.8 L50 70 M45.5 73.6 Q50 69.8 54.5 73.6", 1.5)];
+  if (mood === "alert") return [line("M50 67.8 L50 70", 1.5), { d: ellipse(50, 72.4, 2.1, 1.9), fill: "#3A2326" }];
+  if (mood === "happy")
+    return [
+      { d: "M43.5 70.6 C45.5 77.2 54.5 77.2 56.5 70.6 C53.5 72 46.5 72 43.5 70.6 Z", fill: "#3A2326" },
+      { d: "M46.6 72.6 C47 76.4 53 76.4 53.4 72.6 C51.4 73.3 48.6 73.3 46.6 72.6 Z", fill: "#E7808A" },
+      line("M50 67.8 L50 70.6", 1.5),
+    ];
+  return [smile];
 }
 
 /** The head: its ears lifting or drooping with the mood. */
 function head(mood: Mood): Group[] {
-  const droop = mood === "sad" ? 26 : mood === "sleep" ? 12 : 0;
-  const lift = mood === "alert" ? 10 : mood === "happy" ? 5 : 0;
+  const droop = mood === "sad" ? 22 : mood === "sleep" ? 10 : 0;
+  const lift = mood === "alert" ? 8 : 0;
   return [
-    { parts: [fill(EAR_FOLD, BLACK, true), fill(EAR_FOLD_INNER, PINK_EAR)], rotate: droop - lift, ox: 32, oy: 32 },
-    { parts: [fill(EAR_UP, BLACK, true), fill(EAR_UP_INNER, PINK_EAR)], rotate: droop * 1.4 - lift, ox: 72, oy: 36 },
     {
       parts: [
-        fill(HEAD, BLACK, true),
-        fill(BLAZE, WHITE),
-        fill(CHEEK_L, TAN),
-        fill(CHEEK_R, TAN),
+        { d: EAR_L, fill: linear(22, 4, 40, 30, [0, "#454A5C"], [1, "#1A1B21"]) },
+        { d: EAR_L_IN, fill: linear(25, 12, 37, 26, [0, "#C99393"], [1, "#7E5458"]) },
+        { d: EAR_L_TIP, fill: linear(21, 4, 32, 12, [0, "#5A6074"], [1, "#2A2C37"]) },
+      ],
+      rotate: droop - lift,
+      ox: 34,
+      oy: 30,
+    },
+    {
+      parts: [
+        { d: EAR_R, fill: linear(78, 4, 60, 30, [0, "#3A3E4E"], [1, "#16171C"]) },
+        { d: EAR_R_IN, fill: linear(75, 12, 63, 26, [0, "#B98585"], [1, "#6E494D"]) },
+      ],
+      rotate: lift - droop,
+      ox: 66,
+      oy: 30,
+    },
+    {
+      parts: [
+        { d: HEAD, fill: fur(38, 34, 64) },
+        { d: BLAZE, fill: coat(45, 46, 46) },
+        { d: CHEEK_L, fill: tan(18, 60, 30, 80) },
+        { d: CHEEK_R, fill: tan(82, 60, 70, 80) },
+        { d: ellipse(50, 70, 15.5, 11.5), fill: coat(46.5, 64.5, 18) },
         ...brows(mood),
         ...eyes(mood),
         ...mouth(mood),
-        fill(NOSE, "#1E1714", true),
-        fill(ellipse(47.6, 64.6, 2.2, 1.2), "#5A4A44"),
+        { d: NOSE, fill: radial(48, 61, 8.5, [0, "#62646E"], [0.5, "#2A2A30"], [1, "#111114"]) },
+        { d: ellipse(47.8, 61.5, 2, 0.95), fill: "rgba(255,255,255,0.7)" },
+        // The light on its crown.
+        { d: ellipse(38, 31, 12, 6), fill: sheen(38, 31, 12, 0.13) },
+        // A cool rim light along its right edge.
+        { d: RIM, fill: linear(80, 40, 88, 60, [0, "rgba(170,195,235,0)"], [1, "rgba(170,195,235,0.38)"]) },
       ],
     },
   ];
 }
 
-// ---- the body, sitting, with its crook --------------------------------------------------------
-const TAIL = "M31 86 C17 85 6 76 6 63 C6 56 10 52 15 54 C13 61 17 70 27 74 Z";
-const TAIL_TIP = "M6 63 C6 56 10 52 15 54 C14 58 14.5 61.5 16 64.5 C12.5 65.5 9 65 6 63 Z";
-const BODY = "M50 49 C66 49 75 63 75 80 C75 92 65 97 50 97 C35 97 25 92 25 80 C25 63 34 49 50 49 Z";
-const CHEST = "M50 53 C60 53 64.5 64 63.5 76 C62.5 86 56.5 92 50 92 C43.5 92 37.5 86 36.5 76 C35.5 64 40 53 50 53 Z";
-const HAUNCH_L = "M27 84 C27 76 31 71 36 72 C35 79 35 87 37 93 C31 93 27 90 27 84 Z";
-const HAUNCH_R = "M73 84 C73 76 69 71 64 72 C65 79 65 87 63 93 C69 93 73 90 73 84 Z";
-const PAW_L = ellipse(41, 94.5, 7, 4);
-const PAW_R = ellipse(59, 94.5, 7, 4);
+// ---- the body, sitting ---------------------------------------------------------------------------
+const TAIL = "M31 90 C20 91 12 86 11 78 C10.5 72 15 69 19 72 C18 78 22 84 31.5 85 Z";
+const TAIL_TIP = "M11 78 C10.5 72 15 69 19 72 C18 74.5 18 76.5 18.6 78.6 C16 79.6 13.2 79.4 11 78 Z";
+const BODY = "M50 49 C65 49 73.5 62 73.5 78 C73.5 90 64.5 95 50 95 C35.5 95 26.5 90 26.5 78 C26.5 62 35 49 50 49 Z";
+const BIB = "M50 53 C59 53 63.5 63 63 74 C62.5 84 57 90 50 90 C43 90 37.5 84 37 74 C36.5 63 41 53 50 53 Z";
+const LEG_L = "M39.6 73 C39.6 70.4 46.6 70.4 46.6 73 L46.6 90.5 L39.6 90.5 Z";
+const LEG_R = "M53.4 73 C53.4 70.4 60.4 70.4 60.4 73 L60.4 90.5 L53.4 90.5 Z";
 
-/** The dog in a mood. `phase` (radians, advancing over time) wags its tail, sways its crook and
- * bobs a raised paw. `full`: the whole dog sitting; else only its head, for small sizes. */
-export function shepherd(mood: Mood, phase = 0, full = true): Group[] {
+/** The dog in a mood. `phase` (radians, advancing over time) wags its tail and bobs a raised
+ * paw. `full`: the whole dog sitting; "bust", head and shoulders; false, only its head. */
+export function shepherd(mood: Mood, phase = 0, full: boolean | "bust" = true): Group[] {
   if (!full) return [{ parts: [], children: head(mood), y: mood === "sleep" ? 3 : 1 }];
-  const wag = mood === "work" || mood === "happy" ? Math.sin(phase) * 14 : 0;
-  const tailDown = mood === "sad" ? -24 : mood === "sleep" ? -10 : 0;
-  // The crook: swaying while it herds; leaning off when it's sad or asleep.
-  const crook = mood === "work" ? Math.sin(phase * 0.8) * 7 : mood === "sad" ? 7 : mood === "sleep" ? 9 : 0;
+  if (full === "bust")
+    // Head and shoulders, for the app icon: the head larger over its chest and neckerchief.
+    return [
+      {
+        parts: [
+          { d: "M50 52 C70 52 84 62 88 80 C89.5 87 90 94 90 100 L10 100 C10 94 10.5 87 12 80 C16 62 30 52 50 52 Z", fill: fur(40, 62, 56) },
+          { d: "M84 66 C87.5 73 89.5 84 90 100 L87 100 C87 88 85.6 77 82 69 Z", fill: "rgba(170,195,235,0.28)" },
+          { d: "M50 56 C63 56 70 70 70 86 L70 100 L30 100 L30 86 C30 70 37 56 50 56 Z", fill: coat(45, 66, 40) },
+        ],
+      },
+      {
+        parts: [
+          { d: "M31 54 C41 60.5 59 60.5 69 54 L66.5 61.5 C61 67.5 55 72 50 75 C45 72 39 67.5 33.5 61.5 Z", fill: linear(50, 54, 50, 75, [0, "#EE8166"], [1, "#B9442F"]) },
+          { d: "M31 54 C41 60.5 59 60.5 69 54 L68.2 56.6 C59 62 41 62 31.8 56.6 Z", fill: "rgba(255,255,255,0.18)" },
+          { d: circle(50, 67.5, 3), fill: radial(49, 66.5, 3.8, [0, "#FFE7A8"], [0.6, "#D9A441"], [1, "#9C6E1E"]) },
+        ],
+      },
+      { parts: [], children: head(mood), x: 12, y: -8, scale: 0.76 },
+    ];
+  const wag = mood === "work" || mood === "happy" ? Math.sin(phase) * 12 : 0;
+  const tailDown = mood === "sad" ? -14 : mood === "sleep" ? -6 : 0;
   const pawUp = mood === "alert";
-  const bob = pawUp ? Math.sin(phase) * 2.5 : 0;
-  const tilt = mood === "work" ? -6 : mood === "alert" ? 5 : 0;
+  const bob = pawUp ? Math.sin(phase) * 2 : 0;
+  const tilt = mood === "work" ? -6 : mood === "alert" ? 4 : mood === "sad" ? 3 : 0;
+  const leg = (d: string, x: number): Part => ({ d, fill: linear(x - 3.6, 0, x + 3.6, 0, [0, "#DCD6CC"], [0.45, "#FFFFFF"], [1, "#D2CBBF"]) });
+  const paw = (x: number): Part => ({ d: ellipse(x, 91.4, 5.4, 3.2), fill: coat(x - 1.5, 89.6, 6.5) });
   const groups: Group[] = [
-    { parts: [fill(TAIL, BLACK, true), fill(TAIL_TIP, WHITE)], rotate: wag + tailDown, ox: 30, oy: 84 },
+    { parts: [{ d: ellipse(51, 94.8, 31, 3.8), fill: radial(51, 94.8, 31, [0, "rgba(20,30,50,0.32)"], [1, "rgba(20,30,50,0)"]) }] },
+    { parts: [{ d: TAIL, fill: fur(16, 74, 20) }, { d: TAIL_TIP, fill: coat(13, 73, 8) }], rotate: wag + tailDown, ox: 30, oy: 88 },
     {
       parts: [
-        fill(BODY, BLACK, true),
-        fill(HAUNCH_L, TAN),
-        fill(HAUNCH_R, TAN),
-        fill(CHEST, WHITE),
-        fill(PAW_L, WHITE, true),
-        fill(PAW_R, WHITE, true),
-        ink("M38 95.5 L38 93 M41 96 L41 93.2 M56 95.5 L56 93 M59 96 L59 93.2", 1.2),
+        { d: BODY, fill: fur(42, 58, 48) },
+        { d: BIB, fill: coat(46, 62, 34) },
+        ...(pawUp ? [] : [leg(LEG_L, 43.1), paw(43.1)]),
+        leg(LEG_R, 56.9),
+        paw(56.9),
+        // A soft shadow where the bib meets the legs.
+        { d: ellipse(50, 72.5, 12, 2.4), fill: radial(50, 72.5, 12, [0, "rgba(80,70,60,0.16)"], [1, "rgba(80,70,60,0)"]) },
       ],
     },
-    // The crook in its paw (on your right), its sheep charm on the hook.
+    // The neckerchief and its brass tag.
     {
       parts: [
-        ink("M80 97 L81 38 C81 26 92 24 93 32 C93.5 36 90.5 38.5 88 36.5", 5.6),
-        ink("M80 97 L81 38 C81 26 92 24 93 32 C93.5 36 90.5 38.5 88 36.5", 3.4, WOOD),
-        ink("M81 46 L84.5 50", 1.2),
-        fill(circle(86, 52, 3.2), WHITE, true),
-      ],
-      rotate: crook,
-      ox: 80,
-      oy: 97,
-      children: [{ parts: [fill("M68 66 C70 60 74 57 79 57 C83 58 84 63 81 66 C77 68 73 69 70 70 Z", BLACK, true), fill(circle(80, 60, 5), WHITE, true)] }],
-    },
-    // The bandana, knotted at its side, and the whistle on its cord.
-    {
-      parts: [
-        fill("M33 49.5 L27 46.5 L29.5 53.5 Z", RED, true),
-        fill("M33 48 C42 53.5 58 53.5 67 48 L65 55.5 L50 68 L35 55.5 Z", RED, true),
-        fill(circle(50, 58.5, 2.4), "#F6E3C8"),
-        ink("M44 54 C46 62 48 66 50 70", 1),
-        fill("M47.5 70 L52.5 70 L53.5 77 L46.5 77 Z", BRASS, true),
+        { d: "M35 49.5 C42 54 58 54 65 49.5 L63.2 55 C59 59.6 54 63.4 50 66 C46 63.4 41 59.6 36.8 55 Z", fill: linear(50, 49, 50, 66, [0, "#EE8166"], [1, "#B9442F"]) },
+        { d: "M35 49.5 C42 54 58 54 65 49.5 L64.4 51.6 C57.4 55.6 42.6 55.6 35.6 51.6 Z", fill: "rgba(255,255,255,0.18)" },
+        { d: circle(50, 60, 2.3), fill: radial(49.2, 59.2, 3, [0, "#FFE7A8"], [0.6, "#D9A441"], [1, "#9C6E1E"]) },
       ],
     },
-    { parts: [], children: head(mood), x: 18, y: -6.5 + (mood === "sleep" ? 3 : mood === "sad" ? 1.5 : 0), scale: 0.64, rotate: tilt, ox: 50, oy: 88 },
+    { parts: [], children: head(mood), x: 17, y: -5 + (mood === "sleep" ? 2.5 : mood === "sad" ? 1.5 : 0), scale: 0.66, rotate: tilt, ox: 50, oy: 88 },
   ];
   if (pawUp)
-    groups.push({ parts: [fill("M28 66 C26 60 23 55 19 53 C15 52 13 56 15 59 C18 63 22 67 26 70 Z", BLACK, true), fill(circle(17.5, 54.5, 5), WHITE, true)], y: bob });
-  if (mood === "sleep") groups.push({ parts: [ink("M70 10 L77 10 L70 17 L77 17", 2, ZZZ), ink("M80 3 L84.5 3 L80 7.5 L84.5 7.5", 1.6, ZZZ)] });
+    groups.push({
+      parts: [
+        { d: "M38 68 C33 64 29 60 27 56 C25.8 53 29 51 31 53.6 C33.4 57 36 60.5 40 63.5 Z", fill: fur(30, 56, 14) },
+        { d: ellipse(28.2, 54.6, 4.4, 4), fill: coat(27, 53, 5.5) },
+      ],
+      y: bob,
+    });
+  if (mood === "sleep") groups.push({ parts: [line("M71 10 L77 10 L71 16 L77 16", 1.8, ZZZ), line("M80 3.5 L84 3.5 L80 7.5 L84 7.5", 1.4, ZZZ)] });
   return groups;
 }
 
-/** The dog as SVG elements, for a 100 × 100 viewBox. */
-export function shepherdSvg(mood: Mood = "sit", phase = 0, full = true): string {
+/** The dog as SVG elements, for a 100 × 100 viewBox (its gradients defined inline). */
+export function shepherdSvg(mood: Mood = "sit", phase = 0, full: boolean | "bust" = true, idPrefix = "s"): string {
+  let n = 0;
+  const defs: string[] = [];
+  const paint = (f: string | Paint): string => {
+    if (typeof f === "string") return f;
+    const id = `${idPrefix}${n++}`;
+    const stops = f.stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join("");
+    defs.push(
+      f.kind === "linear"
+        ? `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f.x1}" y1="${f.y1}" x2="${f.x2}" y2="${f.y2}">${stops}</linearGradient>`
+        : `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f.cx}" cy="${f.cy}" r="${f.r}">${stops}</radialGradient>`,
+    );
+    return `url(#${id})`;
+  };
   const part = (p: Part) =>
     p.stroke
       ? `<path d="${p.d}" fill="none" stroke="${p.stroke}" stroke-width="${p.width ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"/>`
-      : p.line
-        ? `<path d="${p.d}" fill="${p.fill}" stroke="${OUTLINE}" stroke-width="${OUTLINE_W}" stroke-linejoin="round"/>`
-        : `<path d="${p.d}" fill="${p.fill}"/>`;
+      : `<path d="${p.d}" fill="${paint(p.fill!)}"/>`;
   const group = (g: Group): string => {
     const t = [
       g.x || g.y ? `translate(${g.x ?? 0} ${g.y ?? 0})` : "",
@@ -200,7 +263,8 @@ export function shepherdSvg(mood: Mood = "sit", phase = 0, full = true): string 
     const body = g.parts.map(part).join("") + (g.children ?? []).map(group).join("");
     return t ? `<g transform="${t}">${body}</g>` : body;
   };
-  return shepherd(mood, phase, full).map(group).join("\n");
+  const body = shepherd(mood, phase, full).map(group).join("\n");
+  return `<defs>${defs.join("")}</defs>\n${body}`;
 }
 
 /** What a canvas needs to draw the dog (nsh's and the browser's 2D contexts both have it). */
@@ -212,6 +276,8 @@ export interface Ctx {
   scale(x: number, y: number): void;
   fill(p: any): void;
   stroke(p: any): void;
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): { addColorStop(o: number, c: string): void };
+  createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): { addColorStop(o: number, c: string): void };
   fillStyle: any;
   strokeStyle: any;
   lineWidth: number;
@@ -223,6 +289,12 @@ export interface Ctx {
 export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = "sit", phase = 0, full = true) {
   c.lineCap = "round";
   c.lineJoin = "round";
+  const paint = (f: string | Paint) => {
+    if (typeof f === "string") return f;
+    const g = f.kind === "linear" ? c.createLinearGradient(f.x1, f.y1, f.x2, f.y2) : c.createRadialGradient(f.cx, f.cy, 0, f.cx, f.cy, f.r);
+    for (const [o, col] of f.stops) g.addColorStop(o, col);
+    return g;
+  };
   const group = (g: Group) => {
     c.save();
     if (g.x || g.y) c.translate(g.x ?? 0, g.y ?? 0);
@@ -239,13 +311,8 @@ export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = 
         c.lineWidth = p.width ?? 1.5;
         c.stroke(path);
       } else {
-        c.fillStyle = p.fill!;
+        c.fillStyle = paint(p.fill!);
         c.fill(path);
-        if (p.line) {
-          c.strokeStyle = OUTLINE;
-          c.lineWidth = OUTLINE_W;
-          c.stroke(path);
-        }
       }
     }
     for (const ch of g.children ?? []) group(ch);

@@ -485,3 +485,16 @@ The icon tile is a plain warm yellow instead of the sky and meadow.
 - **Sad or asleep:** the ears and tail drop and the crook leans.
 
 Below 40 points, `ShepherdAvatar` draws only the head, so the sidebar and header marks stay readable. The icon puts the whole dog on a sky-to-field tile with a cloud and sparkles, as the reference has.
+
+## Shepherd as a vinyl-toy character (v0.16.66)
+
+The flat, thick-outlined clipart gave way to a refined, softly shaded character, like a vinyl toy:
+- **Shading:** volumes lit from the upper left, with gentle shading at the edges and a cool rim light on the right. There are no outlines.
+- **Surfaces:** glossy eyes and nose.
+- **Proportions:** calm.
+- **Expression:** composed. Lids clipped inside each eye give a clever, attentive look at rest.
+
+The breed's marks come from `app/shepherd.jpeg`: one ear folded at its tip, a white blaze and muzzle, and tan brows and cheeks. It wears a terracotta neckerchief with a brass tag. The crook and the open-mouthed grin are gone.
+- **Gradients:** shapes carry `Paint` values. The SVG renderer writes them as `userSpaceOnUse` gradients, and the canvas renderer uses `createLinearGradient` and `createRadialGradient`, so the icon and the in-app bot still come from one source.
+- **Poses:** the whole sitting dog (56 points and up, the Today tab), the head alone (below 40 points), and the head and shoulders (`"bust"`) for the app icon. The bust sits on a light cool tile with a glow behind it and a soft cast shadow.
+- **Moods:** the same as before. The mouth opens only when it's happy.
