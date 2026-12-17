@@ -150,6 +150,9 @@ export function NewAgentDialog() {
   const worktreeOn = () => where() === "worktree" && !!repoInfo() && !inWorktree();
   /** The branch field names a pull request: it is fetched, and the agent works on its branch. */
   const pr = () => (worktreeOn() || several() ? prNumber(branch()) : null);
+  /** Pull request mode: a number, a link, or "#" on the way to one (the palette opens with it). */
+  const prMode = () => pr() != null || ((worktreeOn() || several()) && branch().trim().startsWith("#"));
+  const prAsk = "Type the pull request's number, or paste its link.";
 
   const pickBase = () =>
     Menu.popup(
@@ -167,7 +170,7 @@ export function NewAgentDialog() {
         ? "Choose a project folder."
         : several() && (scratch() || !repoInfo() || inWorktree())
           ? "Several agents need a git repository, so each can have its own worktree."
-          : several() && pr()
+          : several() && prMode()
             ? "A pull request is checked out for one agent at a time."
             : null;
 
@@ -188,6 +191,8 @@ export function NewAgentDialog() {
   const start = async () => {
     tried.set(true);
     if ((!folder() && !scratch()) || busy() || folderError() || (several() && !prompt().trim())) return;
+    // "#" and no number yet: the line under the field asks for one.
+    if (prMode() && !pr()) return;
     busy.set(true);
     if (several()) {
       lastProvider.set(provider());
@@ -370,8 +375,9 @@ export function NewAgentDialog() {
                 <Text class="text-[12px] font-medium text-muted-foreground">Branch from</Text>
                 <BaseButton
                   onPress={pickBase}
-                  accessibilityLabel={`Branch from ${base() || "the current branch"}. Choose another`}
-                  class="h-[28px] min-w-[120px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] border border-input bg-field px-2.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+                  disabled={prMode()}
+                  accessibilityLabel={prMode() ? "Branch from: not used for a pull request" : `Branch from ${base() || "the current branch"}. Choose another`}
+                  class={`h-[28px] min-w-[120px] max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] border border-input bg-field px-2.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${prMode() ? "opacity-50" : ""}`}
                 >
                   <Icon name="branch" size={13} tint={tint("muted-foreground")} />
                   <Text class="flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
@@ -381,22 +387,24 @@ export function NewAgentDialog() {
                 </BaseButton>
               </View>
               <View class="flex-1 gap-2">
-                <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "Branch name" : pr() ? "Pull request" : "New branch"}</Text>
+                <Text class="text-[12px] font-medium text-muted-foreground">{several() ? "Branch name" : prMode() ? "Pull request" : "New branch"}</Text>
                 <Input
                   value={branch()}
                   onChange={({ value }) => branch.set(value)}
                   placeholder={prompt().trim() ? branchPreview(prompt().split("\n")[0] ?? "") : "Named from the first message"}
-                  accessibilityLabel="New branch name"
+                  accessibilityLabel={prMode() ? "Pull request number or link" : "New branch name"}
                   autoCorrect={false}
                   autoCapitalize="none"
                   class="h-[28px] rounded-[7px] border border-input bg-field px-2.5 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
                 />
               </View>
             </View>
-            <Text class="text-[11px] leading-[15px] text-muted-foreground">
+            <Text class={`text-[11px] leading-[15px] ${tried() && prMode() && !pr() && !several() ? "text-destructive" : "text-muted-foreground"}`}>
               {several()
                 ? `Each gets its own checkout in ~/.ade/worktrees, on ${stem() === wantedStem() ? "that name" : stem()} plus ${listText(chosen().map((p) => `-${p}`))}. The repo's ade.json setup runs first.`
-                : pr()
+                : prMode() && !pr()
+                  ? prAsk
+                  : pr()
                   ? `Fetches pull request #${pr()} and works on its branch, in its own checkout in ~/.ade/worktrees. The repo's ade.json setup runs first.`
                   : "Its own checkout in ~/.ade/worktrees, so it can work beside others. For a pull request, type its number (#123) as the branch."}
             </Text>
