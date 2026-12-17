@@ -1795,7 +1795,10 @@ export class AgentManager extends EventEmitter {
   openChat(id: string): { items: ChatItem[]; more: number; agent: AgentView } {
     const s = this.need(id);
     this.unshelve(s);
+    // Opened before its background read: settled here, as that read would have.
+    const first = !!s.tail && !s.tail.everRead;
     s.tail?.poll();
+    if (first) this.resettle(s);
     return { ...this.chatWindow(s), agent: this.view(s) };
   }
 
