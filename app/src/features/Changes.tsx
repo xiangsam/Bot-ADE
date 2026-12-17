@@ -413,14 +413,16 @@ function DiffLine(props: { row: DiffRow; chosen: boolean; first: boolean; onPick
     );
   return (
     <View
-      class={`group flex-row items-start ${props.chosen ? "bg-selection" : r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : ""}`}
+      class={`group flex-row items-start ${r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : props.chosen ? "bg-selection" : ""}`}
     >
+      {/* Chosen lines keep their tint, marked by a bar at the gutter's edge. */}
+      <View class={`w-[2px] self-stretch ${props.chosen ? "bg-primary" : ""}`} />
       <View
         role="button"
         focusable
         onPress={(e) => props.onPick(!!e?.modifiers?.shift)}
         accessibilityLabel={`Comment on line ${no() ?? ""}`}
-        class="h-[17px] w-[34px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+        class="h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Text class={`font-mono text-[10px] leading-[17px] text-faint group-hover:hidden ${props.chosen ? "hidden" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
           {no() != null ? String(no()) : ""}
@@ -429,12 +431,11 @@ function DiffLine(props: { row: DiffRow; chosen: boolean; first: boolean; onPick
           <Icon name="plus" size={10} weight={2.2} tint={tint("primary-foreground")} />
         </View>
       </View>
-      <Text class="min-w-0 flex-1 select-text pr-2.5 font-mono text-[12px] leading-[17px] text-foreground">
-        <If when={r().kind === "add" || r().kind === "del"} else={<>{r().text}</>}>
-          <Text class={r().kind === "add" ? "text-success" : "text-destructive"}>{r().text[0]}</Text>
-          {r().text.slice(1)}
-        </If>
+      {/* The sign in its own column: a wrapped line continues under the code, not the sign. */}
+      <Text class={`w-[12px] shrink-0 font-mono text-[12px] leading-[17px] ${r().kind === "add" ? "text-success" : "text-destructive"}`}>
+        {r().kind === "add" || r().kind === "del" ? r().text[0] : ""}
       </Text>
+      <Text class="min-w-0 flex-1 select-text pr-2.5 font-mono text-[12px] leading-[17px] text-foreground">{r().text.slice(1)}</Text>
     </View>
   );
 }
