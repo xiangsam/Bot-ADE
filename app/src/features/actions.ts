@@ -34,15 +34,33 @@ export async function rename(id: string, current: string) {
   if (r.action === "rename" && typeof r.value === "string") renameAgent(id, r.value);
 }
 
-/** What removing a worktree would lose, in words ("2 uncommitted files and 3 commits not merged"). */
-function atStake(w: Worktree): string | undefined {
+/** What removing a worktree would lose, and what it keeps, in words. */
+function atStake(w: Worktree): { lost: string[]; kept: string[] } {
   const st = w.status;
-  if (!st?.exists) return undefined;
-  const parts: string[] = [];
-  if (st.dirty) parts.push(`${st.dirty} uncommitted file${st.dirty === 1 ? "" : "s"}`);
-  if (st.ahead && !st.merged) parts.push(`${st.ahead} commit${st.ahead === 1 ? "" : "s"} not merged`);
-  return parts.length ? parts.join(" and ") : undefined;
+  const lost: string[] = [];
+  const kept: string[] = [];
+  if (!st?.exists) return { lost, kept };
+  if (st.dirty) lost.push(`${st.dirty} uncommitted file${st.dirty === 1 ? "" : "s"}`);
+  const commits = `${st.ahead} commit${st.ahead === 1 ? "" : "s"}`;
+  if (st.ahead && st.detached) lost.push(`${commits} on no branch`);
+  else if (st.ahead && !st.merged) kept.push(`its ${commits} stay on ${w.branch}`);
+  return { lost, kept };
 }
+
+/** "It has 2 uncommitted files and 3 commits on no branch, which are deleted with it." */
+function stakeText(w: Worktree): string {
+  const { lost, kept } = atStake(w);
+  return [
+    lost.length ? `${lost.join(" and ")} will be deleted with it.` : "",
+    kept.length ? `${kept[0][0].toUpperCase()}${kept[0].slice(1)}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Remove, forcing only past the uncommitted changes the user was shown: anything newer makes the
+ * core refuse, and the user is told. */
+const removeShown = (w: Worktree) => removeWorktree(w.id, !!w.status?.dirty || !!w.status?.detached);
 
 /** The agents working in a worktree (not its setup or server terminals). */
 const workersIn = (id: string) => agents().filter((a) => a.worktree?.id === id && !a.role);
@@ -51,14 +69,12 @@ export async function confirmRemoveWorktree(id: string) {
   await refreshWorktrees();
   const w = worktreeById(id);
   if (!w) return;
-  const lose = atStake(w);
   const n = agents().filter((a) => a.worktree?.id === id).length;
   const r = await AlertDialog.show({
     title: `Remove the worktree “${w.branch}”?`,
     description: [
-      lose
-        ? `It has ${lose}. Removing it deletes the folder; ${w.status?.ahead && !w.status.merged ? "its branch and commits stay in the repo." : "uncommitted work is lost."}`
-        : `Its folder is deleted${w.newBranch ? "; its branch goes too once it is merged." : "; its branch stays."}`,
+      `Its folder is deleted.`,
+      stakeText(w) || (w.newBranch ? "Its branch goes too once it is merged." : "Its branch stays."),
       n ? `Its ${n === 1 ? "agent is" : `${n} agents and terminals are`} archived.` : "",
     ]
       .filter(Boolean)
@@ -69,7 +85,7 @@ export async function confirmRemoveWorktree(id: string) {
     ],
   });
   // The user saw what is at stake: uncommitted changes go with it.
-  if (r.action === "remove") await removeWorktree(id, true);
+  if (r.action === "remove") await removeShown(w);
 }
 
 export async function confirmMerge(id: string) {
@@ -114,10 +130,9 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
   if (tree) {
     await refreshWorktrees();
     const w = worktreeById(tree.id) ?? tree;
-    const lose = atStake(w);
     const r = await AlertDialog.show({
       title: `Archive “${title}”?`,
-      description: `${live ? "The CLI is still running; archiving stops it. " : ""}It works in the worktree “${w.branch}”${lose ? `, which has ${lose}` : ""}. Keep the worktree to come back to it, or remove it${lose ? " and lose what isn't committed" : ""}.`,
+      description: `${live ? "The CLI is still running; archiving stops it. " : ""}It works in the worktree “${w.branch}”. Keep the worktree to come back to it, or remove it. ${stakeText(w)}`.trim(),
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "remove", label: "Remove Worktree", role: "destructive" },
@@ -125,7 +140,7 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
       ],
     });
     if (r.action === "keep") archiveAgent(id);
-    else if (r.action === "remove") removeWorktree(w.id, true);
+    else if (r.action === "remove") removeShown(w);
     return;
   }
   const r = await AlertDialog.show({

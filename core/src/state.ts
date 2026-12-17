@@ -16,7 +16,7 @@ export interface ArchivedAgent {
   archivedMs: number;
   createdMs?: number;
   /** The worktree it worked in, to make again if it was removed when the agent comes back. */
-  worktree?: { repo: string; branch: string; path: string };
+  worktree?: { repo: string; branch: string; path: string; newBranch?: boolean; baseBranch?: string; base?: string };
 }
 
 export interface AdeState {

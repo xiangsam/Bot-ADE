@@ -135,13 +135,13 @@ function SetupNote(props: { id: string }) {
   const setup = () => (a()?.worktree && !a()?.role ? agents().find((x) => x.role === "setup" && x.worktree?.id === a()!.worktree!.id) : undefined);
   const running = () => setup() && setup()!.state !== "ended";
   return (
-    <If when={setup() && (running() || setup()!.exitCode)}>
+    <If when={setup() && (running() || setup()!.exitCode !== 0)}>
       <View role="status" accessibilityLiveRegion="polite" class="flex-row items-center gap-2 rounded-[10px] border border-line bg-card px-3 py-2">
         <If when={running()} else={<Icon name="warning" size={14} tint={tint("warning")} />}>
           <Spinner size={12} />
         </If>
         <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-          {running() ? "Setting up the worktree… The first message waits for it." : `The worktree's setup failed (exit ${setup()?.exitCode}).`}
+          {running() ? "Setting up the worktree… Your first message is sent when it ends." : setup()?.exitCode == null ? "The worktree's setup was stopped." : `The worktree's setup failed (exit ${setup()?.exitCode}).`}
         </Text>
         <View
           role="button"

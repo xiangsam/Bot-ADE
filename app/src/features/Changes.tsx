@@ -24,6 +24,30 @@ export interface FileChange {
   hunks: string;
 }
 
+/** A path as git writes it in a header: maybe quoted (C escapes, octal UTF-8 bytes), maybe with
+ * the trailing tab git adds after a name with spaces. */
+export function gitPath(raw: string): string {
+  let p = raw.replace(/\t$/, "");
+  if (p.startsWith('"') && p.endsWith('"')) {
+    const bytes: number[] = [];
+    const body = p.slice(1, -1);
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i];
+      if (c !== "\\") {
+        bytes.push(...new TextEncoder().encode(c));
+        continue;
+      }
+      const n = body[++i];
+      if (/[0-7]/.test(n)) {
+        bytes.push(parseInt(body.slice(i, i + 3), 8));
+        i += 2;
+      } else bytes.push(({ n: 10, t: 9, '"': 34, "\\": 92 } as Record<string, number>)[n] ?? n.charCodeAt(0));
+    }
+    p = new TextDecoder().decode(new Uint8Array(bytes));
+  }
+  return p;
+}
+
 /** `git diff` output, file by file. */
 export function parseDiff(diff: string): FileChange[] {
   const files: FileChange[] = [];
@@ -36,8 +60,9 @@ export function parseDiff(diff: string): FileChange[] {
   for (const line of diff.split("\n")) {
     if (line.startsWith("diff --git ")) {
       done();
-      const m = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
-      cur = { path: m?.[2] ?? line.slice(11), status: "modified", binary: false, added: 0, removed: 0, hunks: "", lines: [], inHunks: false };
+      const m = /^diff --git (?:"a\/(.*)"|a\/(.*)) (?:"b\/(.*)"|b\/(.*))$/.exec(line);
+      const b = m?.[3] !== undefined ? gitPath(`"${m[3]}"`) : m?.[4];
+      cur = { path: b ?? line.slice(11), status: "modified", binary: false, added: 0, removed: 0, hunks: "", lines: [], inHunks: false };
       continue;
     }
     if (!cur) continue;
@@ -46,11 +71,11 @@ export function parseDiff(diff: string): FileChange[] {
       else if (line.startsWith("deleted file mode")) cur.status = "deleted";
       else if (line.startsWith("rename from ")) {
         cur.status = "renamed";
-        cur.from = line.slice(12);
-      } else if (line.startsWith("rename to ")) cur.path = line.slice(10);
+        cur.from = gitPath(line.slice(12));
+      } else if (line.startsWith("rename to ")) cur.path = gitPath(line.slice(10));
       else if (line.startsWith("Binary files ")) cur.binary = true;
-      else if (line.startsWith("+++ ") && line !== "+++ /dev/null") cur.path = line.slice(4).replace(/^b\//, "");
-      else if (line.startsWith("--- ") && line !== "--- /dev/null" && cur.status === "deleted") cur.path = line.slice(4).replace(/^a\//, "");
+      else if (line.startsWith("+++ ") && gitPath(line.slice(4)) !== "/dev/null") cur.path = gitPath(line.slice(4)).replace(/^b\//, "");
+      else if (line.startsWith("--- ") && gitPath(line.slice(4)) !== "/dev/null" && cur.status === "deleted") cur.path = gitPath(line.slice(4)).replace(/^a\//, "");
       if (!line.startsWith("@@")) continue;
       cur.inHunks = true;
     }

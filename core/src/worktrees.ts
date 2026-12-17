@@ -12,7 +12,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { adeHome } from "./state.ts";
 
@@ -41,6 +41,8 @@ export interface WorktreeStatus {
   /** The branch is merged into its base branch. */
   merged: boolean;
   exists: boolean;
+  /** HEAD is on no branch: its commits go with the worktree when it is removed. */
+  detached: boolean;
 }
 
 export interface WorktreeConfig {
@@ -56,7 +58,7 @@ export interface WorktreeConfig {
 /** Run git; resolves with stdout, rejects with git's own message. */
 export function git(cwd: string, args: string[], timeoutMs = 60_000): Promise<string> {
   return new Promise((res, rej) =>
-    execFile("git", ["-C", cwd, ...args], { timeout: timeoutMs, maxBuffer: 32 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) => {
+    execFile("git", ["-c", "core.quotePath=false", "-C", cwd, ...args], { timeout: timeoutMs, maxBuffer: 32 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) => {
       if (err) rej(new Error(String(stderr || err.message).trim().split("\n").slice(-3).join("\n")));
       else res(String(stdout));
     }),
@@ -80,6 +82,7 @@ export function slugify(text: string): string {
   const s = text
     .toLowerCase()
     .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
     .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
@@ -144,15 +147,34 @@ export function copyIncluded(repo: string, path: string, include: string[]): str
   return done;
 }
 
+/** Nothing listens on `port`: nothing answers on it, and it binds on every address (a bind on
+ * 127.0.0.1 alone succeeds beside a server on :: or 0.0.0.0). */
+export async function portFree(port: number): Promise<boolean> {
+  const answers = await new Promise<boolean>((res) => {
+    const sock = connect({ port, host: "127.0.0.1" });
+    const done = (v: boolean) => {
+      sock.destroy();
+      res(v);
+    };
+    sock.setTimeout(300, () => done(false));
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
+  if (answers) return false;
+  for (const host of ["::", "0.0.0.0", "127.0.0.1"]) {
+    const ok = await new Promise<boolean>((res) => {
+      const srv = createServer();
+      srv.once("error", (e: any) => res(e?.code === "EAFNOSUPPORT" || e?.code === "EADDRNOTAVAIL"));
+      srv.listen({ port, host, exclusive: true }, () => srv.close(() => res(true)));
+    });
+    if (!ok) return false;
+  }
+  return true;
+}
+
 /** A free TCP port on this Mac, from `from` up (dev servers in different worktrees don't collide). */
 export async function freePort(from = 3000, to = 4000, taken: number[] = []): Promise<number> {
-  const free = (port: number) =>
-    new Promise<boolean>((res) => {
-      const srv = createServer();
-      srv.once("error", () => res(false));
-      srv.listen(port, "127.0.0.1", () => srv.close(() => res(true)));
-    });
-  for (let p = from; p <= to; p++) if (!taken.includes(p) && (await free(p))) return p;
+  for (let p = from; p <= to; p++) if (!taken.includes(p) && (await portFree(p))) return p;
   throw new Error(`No free port between ${from} and ${to}.`);
 }
 
@@ -167,7 +189,15 @@ async function branchExists(repo: string, branch: string): Promise<boolean> {
 
 /** Make a worktree of `repo`. With `branch` naming an existing branch, it is checked out there;
  * otherwise a new branch `ade/<slug>` starts from `base` (default: what the repo has checked out). */
-export async function createWorktree(o: { repo: string; name: string; branch?: string; base?: string; path?: string }): Promise<Worktree> {
+export async function createWorktree(o: {
+  repo: string;
+  name: string;
+  branch?: string;
+  base?: string;
+  path?: string;
+  /** Coming back from the archive: what the worktree was (its branch is ADE's, its base branch). */
+  restore?: { newBranch: boolean; baseBranch?: string; base: string };
+}): Promise<Worktree> {
   const repo = await repoOf(o.repo);
   if (!repo) throw new Error(`${o.repo} isn't in a git repository.`);
   const root = worktreesRoot(repo);
@@ -195,27 +225,45 @@ export async function createWorktree(o: { repo: string; name: string; branch?: s
     repo,
     path,
     branch,
-    base,
-    baseBranch: baseBranch && baseBranch !== "HEAD" ? baseBranch : undefined,
-    newBranch: !existing,
+    base: o.restore?.base ?? base,
+    baseBranch: o.restore ? o.restore.baseBranch : baseBranch && baseBranch !== "HEAD" ? baseBranch : undefined,
+    newBranch: o.restore ? o.restore.newBranch : !existing,
     createdMs: Date.now(),
   };
 }
 
+/** What the branch's own work is measured from: where it meets its base branch now (so merging or
+ * rebasing onto main doesn't count main's commits as its work), else the commit it started from. */
+export async function baseOf(w: Worktree): Promise<string> {
+  if (!w.baseBranch) return w.base;
+  return git(w.path, ["merge-base", "HEAD", w.baseBranch]).then(
+    (s) => s.trim() || w.base,
+    () => w.base,
+  );
+}
+
 export async function worktreeStatus(w: Worktree): Promise<WorktreeStatus> {
-  if (!existsSync(w.path)) return { dirty: 0, ahead: 0, merged: false, exists: false };
-  const [porcelain, ahead, merged] = await Promise.all([
+  if (!existsSync(w.path)) return { dirty: 0, ahead: 0, merged: false, exists: false, detached: false };
+  const base = await baseOf(w);
+  const [porcelain, ahead, merged, detached] = await Promise.all([
     git(w.path, ["status", "--porcelain"]).catch(() => ""),
-    git(w.path, ["rev-list", "--count", `${w.base}..HEAD`]).catch(() => "0"),
+    git(w.path, ["rev-list", "--count", `${base}..HEAD`]).catch(() => "0"),
     w.baseBranch
       ? git(w.repo, ["merge-base", "--is-ancestor", w.branch, w.baseBranch]).then(
           () => true,
           () => false,
         )
       : Promise.resolve(false),
+    git(w.path, ["symbolic-ref", "-q", "HEAD"]).then(
+      () => false,
+      () => true,
+    ),
   ]);
   const n = Number(ahead.trim()) || 0;
-  return { dirty: porcelain.split("\n").filter(Boolean).length, ahead: n, merged: merged && n > 0, exists: true };
+  // Merged: in its base branch, and with work of its own since it started (a branch that never
+  // moved is "in" main too).
+  const own = merged ? Number((await git(w.path, ["rev-list", "--count", `${w.base}..HEAD`]).catch(() => "0")).trim()) || 0 : 0;
+  return { dirty: porcelain.split("\n").filter(Boolean).length, ahead: n, merged: merged && own > 0, exists: true, detached };
 }
 
 /** The changes in the checkout `cwd` is in, against `base` (a commit; default HEAD, so only
@@ -224,7 +272,9 @@ export async function worktreeStatus(w: Worktree): Promise<WorktreeStatus> {
 export async function changesDiff(cwd: string, base = "HEAD"): Promise<string | null> {
   const top = await git(cwd, ["rev-parse", "--show-toplevel"]).then((s) => s.trim(), () => "");
   if (!top) return null;
-  const tracked = await git(top, ["diff", "--no-color", "--find-renames", base, "--"], 60_000);
+  // A repo with no commits yet: everything is new, measured from the empty tree.
+  const from = base === "HEAD" && !(await git(top, ["rev-parse", "--verify", "-q", "HEAD"]).then(() => true, () => false)) ? "4b825dc642cb6eb9a060e54bf8d69288fbee4904" : base;
+  const tracked = await git(top, ["diff", "--no-color", "--find-renames", from, "--"], 60_000);
   const untracked = (await git(top, ["ls-files", "--others", "--exclude-standard", "-z"]).catch(() => "")).split("\0").filter(Boolean);
   const parts = [tracked];
   for (const f of untracked.slice(0, 300)) {
@@ -246,13 +296,13 @@ export async function changesDiff(cwd: string, base = "HEAD"): Promise<string | 
 
 function gitDiffNoIndex(top: string, file: string): Promise<string> {
   return new Promise((res) =>
-    execFile("git", ["-C", top, "diff", "--no-color", "--no-index", "--", "/dev/null", file], { timeout: 20_000, maxBuffer: 8 << 20 }, (_err, stdout) => res(String(stdout ?? ""))),
+    execFile("git", ["-c", "core.quotePath=false", "-C", top, "diff", "--no-color", "--no-index", "--", "/dev/null", file], { timeout: 20_000, maxBuffer: 8 << 20 }, (_err, stdout) => res(String(stdout ?? ""))),
   );
 }
 
 /** The worktree's changes against its base, committed or not. */
-export function worktreeDiff(w: Worktree): Promise<string> {
-  return changesDiff(w.path, w.base).then((d) => d ?? "");
+export async function worktreeDiff(w: Worktree): Promise<string> {
+  return (await changesDiff(w.path, await baseOf(w))) ?? "";
 }
 
 /** Remove a worktree: refuses with uncommitted changes unless `force`. Its branch goes too when ADE

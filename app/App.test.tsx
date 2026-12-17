@@ -176,3 +176,11 @@ test("changes: git diff output becomes files with status, counts and hunks", asy
   expect(files[3].from).toBe("x.png");
   expect(parseDiff("")).toEqual([]);
 });
+
+test("changes: git's quoted and tab-ended names become the real paths", async () => {
+  const { parseDiff, gitPath } = await import("./src/features/Changes");
+  expect(gitPath('"\\346\\227\\245 \\"q\\".txt"')).toBe('日 "q".txt');
+  expect(gitPath("b/with space.txt\t")).toBe("b/with space.txt");
+  const files = parseDiff(['diff --git "a/\\346\\227\\245.txt" "b/\\346\\227\\245.txt"', "new file mode 100644", "--- /dev/null", '+++ "b/\\346\\227\\245.txt"', "@@ -0,0 +1 @@", "+x", "diff --git a/with space.txt b/with space.txt", "--- a/with space.txt\t", "+++ b/with space.txt\t", "@@ -1 +1 @@", "-a", "+b"].join("\n"));
+  expect(files.map((f) => f.path)).toEqual(["日.txt", "with space.txt"]);
+});

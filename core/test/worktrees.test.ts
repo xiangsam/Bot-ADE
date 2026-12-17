@@ -8,7 +8,7 @@ import { join } from "node:path";
 // Worktrees go under ADE_HOME: a temporary one, never the user's.
 const home = mkdtempSync(join(tmpdir(), "ade-wt-home-"));
 process.env.ADE_HOME = home;
-const { copyIncluded, createWorktree, freePort, mergeWorktree, readConfig, removeWorktree, repoOf, slugify, worktreeDiff, worktreeStatus, worktreesRoot } = await import(
+const { copyIncluded, createWorktree, freePort, mergeWorktree, portFree, readConfig, removeWorktree, repoOf, slugify, worktreeDiff, worktreeStatus, worktreesRoot } = await import(
   "../src/worktrees.ts"
 );
 
@@ -53,7 +53,7 @@ test("a new worktree on its own branch, under ADE_HOME", async () => {
 test("status, diff (untracked included), merge and remove", async () => {
   const r = repo();
   const w = await createWorktree({ repo: r, name: "feature" });
-  assert.deepEqual(await worktreeStatus(w), { dirty: 0, ahead: 0, merged: false, exists: true });
+  assert.deepEqual(await worktreeStatus(w), { dirty: 0, ahead: 0, merged: false, exists: true, detached: false });
   writeFileSync(join(w.path, "a.txt"), "two\n");
   writeFileSync(join(w.path, "new.txt"), "fresh\n");
   const st = await worktreeStatus(w);
@@ -131,4 +131,57 @@ test("free ports skip taken ones", async () => {
   assert.ok(p >= 3900 && p <= 3999);
   const q = await freePort(3900, 3999, [p]);
   assert.notEqual(q, p);
+});
+
+test("own work only: merging the base branch in doesn't count main's commits", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "mine" });
+  const c = (dir: string, f: string) => {
+    writeFileSync(join(dir, f), f);
+    git(dir, "add", f);
+    git(dir, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", f);
+  };
+  c(w.path, "mine.txt");
+  c(r, "main-only.txt");
+  git(w.path, "-c", "user.email=t@example.com", "-c", "user.name=T", "merge", "-q", "--no-edit", "main");
+  assert.equal((await worktreeStatus(w)).ahead, 2); // its commit and the merge
+  const diff = await worktreeDiff(w);
+  assert.match(diff, /mine\.txt/);
+  assert.doesNotMatch(diff, /main-only\.txt/);
+});
+
+test("names with spaces and non-ASCII come through unquoted", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "names" });
+  writeFileSync(join(w.path, "with space.txt"), "x\n");
+  writeFileSync(join(w.path, "日本 語.txt"), "y\n");
+  const diff = await worktreeDiff(w);
+  assert.match(diff, /diff --git a\/日本 語\.txt b\/日本 語\.txt/);
+  assert.match(diff, /with space\.txt/);
+});
+
+test("a port a server holds on any address isn't free", async () => {
+  const { createServer } = await import("node:net");
+  for (const host of ["::", "0.0.0.0"]) {
+    const srv = createServer();
+    const port: number = await new Promise((res) => srv.listen(0, host, () => res((srv.address() as any).port)));
+    assert.equal(await portFree(port), false, host);
+    await new Promise((res) => srv.close(res));
+  }
+});
+
+test("restoring keeps what the worktree was", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "back" });
+  await removeWorktree(w, true).catch(() => {});
+  git(r, "branch", "-f", w.branch, "main"); // its branch survived (unmerged work, say)
+  const again = await createWorktree({ repo: r, name: "x", branch: w.branch, path: w.path, restore: { newBranch: true, baseBranch: "main", base: w.base } });
+  assert.equal(again.path, w.path);
+  assert.equal(again.newBranch, true);
+  assert.equal(again.baseBranch, "main");
+  assert.equal(again.base, w.base);
+});
+
+test("slugs drop accents instead of splitting on them", () => {
+  assert.equal(slugify("Résumé café"), "resume-cafe");
 });

@@ -14,7 +14,7 @@ import { adeHome, StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
-import { changesDiff, copyIncluded, createWorktree, freePort, git, mergeWorktree, readConfig, removeWorktree, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
+import { changesDiff, copyIncluded, createWorktree, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
 
 export const L = {
@@ -946,7 +946,10 @@ export class AgentManager extends EventEmitter {
       mode: s.term.labels?.[L.mode],
       archivedMs: Date.now(),
       createdMs: s.createdMs,
-      worktree: v.worktree ? { repo: v.worktree.repo, branch: v.worktree.branch, path: v.worktree.path } : undefined,
+      worktree: (() => {
+        const w = this.worktreeOf(s);
+        return w ? { repo: w.repo, branch: w.branch, path: w.path, newBranch: w.newBranch, baseBranch: w.baseBranch, base: w.base } : undefined;
+      })(),
     });
     // The archive keeps 200 agents; those past it go for good, with their attachments.
     for (const gone of this.state.state.archived.slice(200)) rmSync(join(adeHome(), "files", gone.id), { recursive: true, force: true });
@@ -1094,8 +1097,23 @@ export class AgentManager extends EventEmitter {
       // Its worktree was removed: made again on the same branch, where it was (the CLI finds its
       // conversation by folder).
       if (!existsSync(a.worktree.repo)) throw new Error(`${a.worktree.repo} is gone.`);
-      wt = await createWorktree({ repo: a.worktree.repo, name: a.title ?? "work", branch: a.worktree.branch, path: a.worktree.path });
+      const aw = a.worktree;
+      wt = await createWorktree({
+        repo: aw.repo,
+        name: a.title ?? "work",
+        branch: aw.branch,
+        path: aw.path,
+        restore: aw.base ? { newBranch: !!aw.newBranch, baseBranch: aw.baseBranch, base: aw.base } : undefined,
+      });
+      if (wt.path !== a.cwd) {
+        // Somewhere else than where the conversation was: take it back rather than start lost.
+        await removeWorktree(wt, true).catch(() => {});
+        throw new Error(`${a.cwd} is in the way: move it, then restore again.`);
+      }
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];
+      this.state.save();
+      copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
+      await this.startSetup(wt).catch((e) => this.emit("log", `worktree setup: ${e.message}`));
       this.emit("worktrees", {});
     }
     if (!existsSync(a.cwd)) throw new Error(`Folder not found: ${a.cwd}`);
@@ -1176,7 +1194,7 @@ export class AgentManager extends EventEmitter {
     const ports: Record<string, number> = {};
     for (const n of names) {
       const kept = w.ports?.[n];
-      ports[n] = kept && !taken.includes(kept) ? kept : await freePort(3000, 4000, [...taken, ...Object.values(ports)]);
+      ports[n] = kept && !taken.includes(kept) && (await portFree(kept)) ? kept : await freePort(3000, 4000, [...taken, ...Object.values(ports)]);
     }
     w.ports = ports;
     this.state.save();
@@ -1263,7 +1281,8 @@ export class AgentManager extends EventEmitter {
         throw new Error(`Teardown failed, so the folder was kept: ${failed}`);
       }
     }
-    const r = await removeWorktree(w, true);
+    // A repo that was moved or deleted: nothing left for git to do, only the record to drop.
+    const r = existsSync(w.repo) ? await removeWorktree(w, true) : { branchDeleted: false };
     this.state.state.worktrees = (this.state.state.worktrees ?? []).filter((x) => x.id !== id);
     this.state.save();
     this.emit("worktrees", {});

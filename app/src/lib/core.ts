@@ -62,7 +62,7 @@ export interface Worktree {
   baseBranch?: string;
   newBranch: boolean;
   createdMs: number;
-  status?: { dirty: number; ahead: number; merged: boolean; exists: boolean };
+  status?: { dirty: number; ahead: number; merged: boolean; exists: boolean; detached?: boolean };
 }
 
 export type ChatItem =
