@@ -91,9 +91,14 @@ const handlers: Record<string, Handler> = {
   "agents.inspect": (p) => mgr.inspect(String(p.id), Number(p.items) || 20),
   "agents.answer": (p) => mgr.answer(String(p.id), Number(p.option)),
   "cli.dispatch": async (p) => {
+    // The bot runs \`ade\` without asking, so \`ade\` must not be a way to a shell: workers are
+    // coding agents with their own permission prompts, never a plain terminal.
+    const provider = String(p.provider ?? "claude");
+    if (!["claude", "codex", "pi"].includes(provider)) throw new Error(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`);
     const cwd = expandHome(String(p.repo ?? ""));
+    if (!cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
     const a = await mgr.create({
-      provider: (p.provider ?? "claude") as any,
+      provider: provider as any,
       cwd,
       prompt: String(p.task ?? ""),
       title: p.title ? String(p.title) : undefined,
@@ -103,7 +108,12 @@ const handlers: Record<string, Handler> = {
     });
     return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state };
   },
-  "cli.message": (p) => mgr.send(mgr.resolve(p.id), String(p.text ?? "")).then(() => ({ sent: true })),
+  "cli.message": (p) => {
+    const id = mgr.resolve(p.id);
+    const text = String(p.text ?? "");
+    mgr.checkBotMessage(id, text);
+    return mgr.send(id, text).then(() => ({ sent: true }));
+  },
   "cli.archive": (p) => mgr.archive(mgr.resolve(p.id)).then(() => ({ archived: true })),
   "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
   "providers.modes": () =>
@@ -185,6 +195,7 @@ const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => handle(line, out));
 
 // The `ade` command's way in: a socket only this user can open, with what the bot may do.
+let sockIno: number | undefined;
 const CLI_METHODS = new Set([
   "hello",
   "bot.overview",
@@ -206,13 +217,19 @@ try {
     lines.on("line", (line) => handle(line, (m) => conn.write(JSON.stringify(m) + "\n"), CLI_METHODS));
     conn.on("error", () => {});
   });
-  server.listen(sock, () => chmodSync(sock, 0o600));
+  server.listen(sock, () => {
+    chmodSync(sock, 0o600);
+    sockIno = statSync(sock).ino;
+  });
   server.unref();
 } catch (e: any) {
   log("cli socket", e?.message);
 }
 rl.on("close", () => {
-  rmSync(socketPath(), { force: true });
+  // Only this core's socket: a newer core may already have made its own at the same path.
+  try {
+    if (sockIno && statSync(socketPath()).ino === sockIno) rmSync(socketPath(), { force: true });
+  } catch {}
   mgr.state.flush();
   process.exit(0);
 });

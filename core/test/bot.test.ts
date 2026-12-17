@@ -60,6 +60,27 @@ test("ade's arguments become core requests", () => {
   assert.deepEqual(toRequest(["message", "abcd", "go", "on"]), { m: "cli.message", p: { id: "abcd", text: "go on" } });
   assert.deepEqual(toRequest(["inspect", "abcd", "--items", "5"]), { m: "agents.inspect", p: { id: "abcd", items: 5 } });
   assert.throws(() => toRequest(["dispatch", "do it"]), /--repo is missing/);
+  // A relative repo is where \`ade\` runs from, and ~ is home.
+  assert.equal(toRequest(["dispatch", "--repo", "../x", "t"], {}).p.repo, join(process.cwd(), "..", "x"));
+  assert.equal(toRequest(["dispatch", "--repo", "~/r", "t"], { HOME: "/Users/me" }).p.repo, "/Users/me/r");
   assert.throws(() => toRequest(["message", "abcd"]), /the text is missing/);
   assert.throws(() => toRequest(["nope"]), /usage/);
+});
+
+test("the bot types only into coding agents, and never a shell escape", async () => {
+  const { AgentManager } = await import("../src/agents.ts");
+  const mgr: any = Object.create(AgentManager.prototype);
+  const agents: Record<string, any> = {
+    claude: { provider: "claude", term: { labels: {} } },
+    shell: { provider: "shell", term: { labels: {} } },
+    server: { provider: "shell", term: { labels: { "ade-role": "service" } } },
+    bot: { provider: "claude", term: { labels: { "ade-role": "bot" } } },
+  };
+  mgr.need = (id: string) => agents[id];
+  assert.doesNotThrow(() => mgr.checkBotMessage("claude", "run the tests"));
+  assert.doesNotThrow(() => mgr.checkBotMessage("claude", "/model opus"));
+  assert.throws(() => mgr.checkBotMessage("claude", "  !rm -rf build"), /“!”/);
+  assert.throws(() => mgr.checkBotMessage("shell", "ls"), /can't type into a terminal/);
+  assert.throws(() => mgr.checkBotMessage("server", "x"), /terminal|service/);
+  assert.throws(() => mgr.checkBotMessage("bot", "x"), /itself/);
 });

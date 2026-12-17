@@ -3,6 +3,8 @@
 //   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
+import { homedir } from "node:os";
+import { resolve as resolvePath } from "node:path";
 import { socketPath } from "./bot.ts";
 
 const USAGE = `usage:
@@ -47,7 +49,8 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       return {
         m: "cli.dispatch",
         p: {
-          repo: need(flags.repo, "--repo"),
+          // Relative to where \`ade\` runs (the bot's folder), not to the core.
+          repo: resolvePath(process.cwd(), String(need(flags.repo, "--repo")).replace(/^~(?=\/|$)/, env.HOME ?? homedir())),
           task: need(rest.join(" ").trim(), "the task"),
           worktree: !!flags.worktree,
           branch: typeof flags.branch === "string" ? flags.branch : undefined,
@@ -86,12 +89,20 @@ function call(m: string, p: Record<string, unknown>): Promise<unknown> {
     sock.once("connect", () => sock.write(JSON.stringify({ id: 1, m, p }) + "\n"));
     const lines = createInterface({ input: sock });
     lines.on("error", () => {}); // the socket's own error handler says what went wrong
+    let answered = false;
     lines.once("line", (line) => {
+      answered = true;
       sock.end();
-      const msg = JSON.parse(line);
+      let msg: any;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return reject(new Error("ADE answered something unreadable."));
+      }
       if (msg.e) reject(new Error(msg.e.message));
       else resolve(msg.r);
     });
+    sock.once("close", () => answered || reject(new Error("ADE closed the connection without answering.")));
   });
 }
 

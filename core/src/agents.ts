@@ -972,6 +972,8 @@ export class AgentManager extends EventEmitter {
       sessionId: s.sessionId,
       model: s.term.labels?.[L.model],
       mode: s.term.labels?.[L.mode],
+      role: s.term.labels?.[L.role] === "bot" ? "bot" : undefined,
+      dispatcher: s.term.labels?.[L.dispatcher],
       archivedMs: Date.now(),
       createdMs: s.createdMs,
       worktree: (() => {
@@ -1172,6 +1174,8 @@ export class AgentManager extends EventEmitter {
     if (a.customTitle) labels[L.title] = a.customTitle;
     if (a.model) labels[L.model] = a.model;
     if (a.mode) labels[L.mode] = a.mode;
+    if (a.role === "bot") labels[L.role] = "bot";
+    if (a.dispatcher) labels[L.dispatcher] = a.dispatcher;
     const fresh = def.presetSession ? randomUUID() : undefined;
     if (!a.sessionId && fresh) labels[L.session] = fresh;
     const argv = [...(a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id)), ...launchArgs(provider, launchOf(labels))];
@@ -1362,6 +1366,9 @@ export class AgentManager extends EventEmitter {
     return [...this.sessions.values()].find((s) => s.term.address === terminal || s.term.address.endsWith(`/${terminal}`))?.id;
   }
 
+  /** Workers whose note to the bot is on its way. */
+  private noting = new Set<string>();
+
   bot(): Session | undefined {
     return [...this.sessions.values()].find((s) => s.term.labels?.[L.role] === "bot");
   }
@@ -1371,6 +1378,9 @@ export class AgentManager extends EventEmitter {
     const s = this.bot();
     const dir = prepareBotFolder();
     if (s) return s.term.state === "live" ? this.view(s) : this.resume(s.id);
+    // An archived bot comes back with its conversation rather than a second one starting.
+    const archived = this.state.state.archived.find((a) => a.role === "bot" && existsSync(a.cwd));
+    if (archived) return this.restoreArchived(archived.id);
     return this.create({ provider: "claude", cwd: dir, title: "Bot", role: "bot" });
   }
 
@@ -1425,6 +1435,17 @@ export class AgentManager extends EventEmitter {
     };
   }
 
+  /** What the bot may type into an agent: only to a coding agent (not a shell, a worktree's
+   * setup or server, or itself), and never a CLI's shell escape ("!cmd"), which would run
+   * without the prompt the bot's own commands get. */
+  checkBotMessage(id: string, text: string) {
+    const s = this.need(id);
+    if (s.provider === "shell") throw new HcError("The bot can't type into a terminal; only into Claude Code, Codex or Pi.", "refused");
+    const role = s.term.labels?.[L.role];
+    if (role) throw new HcError(`The bot can't type into ${role === "bot" ? "itself" : `a worktree's ${role}`}.`, "refused");
+    if (/^\s*!/.test(text)) throw new HcError("Messages that start with “!” run shell commands; the bot can't send those.", "refused");
+  }
+
   /** Answer a worker's question by its option's number. */
   async answer(id: string, option: number) {
     const s = this.need(this.resolve(id));
@@ -1445,20 +1466,29 @@ export class AgentManager extends EventEmitter {
       const turn = s.term.turn ?? 0;
       const seen = (this.state.state.botSeen ??= {});
       const was = seen[s.id];
-      const listening = !!bot && bot.id === by && bot.term.state === "live";
-      // What the bot heard moves on only while it can hear: a change while it is away waits for it.
-      if (was && !listening) continue;
-      if (was?.state !== state || was?.turn !== turn) {
+      const record = () => {
+        if (seen[s.id]?.state === state && seen[s.id]?.turn === turn) return;
         seen[s.id] = { state, turn };
         this.state.save();
+      };
+      // The first look only records where the worker is.
+      if (!was) {
+        record();
+        continue;
       }
-      if (!was || !bot) continue;
+      // What the bot heard moves on only while it can hear (live, and not stuck on a question of
+      // its own) and once a note went through: a change it missed waits for it.
+      const listening = !!bot && bot.id === by && bot.term.state === "live" && this.viewState(bot) !== "blocked";
+      if (!listening || this.noting.has(s.id)) continue;
       let event: WorkerEvent | undefined;
       if (state === "blocked" && was.state !== "blocked") event = "blocked";
       else if (state === "error" && was.state !== "error") event = "failed";
       else if (state === "ended" && was.state !== "ended") event = "ended";
       else if ((state === "idle" || state === "done") && (was.state === "working" || turn > was.turn)) event = "finished";
-      if (!event) continue;
+      if (!event) {
+        record();
+        continue;
+      }
       const v = this.view(s);
       const note = wakeNote({
         event,
@@ -1468,7 +1498,10 @@ export class AgentManager extends EventEmitter {
         question: s.prompt?.question.split("\n")[0],
         reply: event === "blocked" ? undefined : s.lastText,
       });
-      this.send(bot.id, note).catch((e) => this.emit("log", `bot note: ${e.message}`));
+      this.noting.add(s.id);
+      this.send(bot!.id, note)
+        .then(record, (e) => this.emit("log", `bot note: ${e.message} (will retry)`))
+        .finally(() => this.noting.delete(s.id));
     }
   }
 }

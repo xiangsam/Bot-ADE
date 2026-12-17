@@ -41,14 +41,16 @@ export function EmptyState() {
   const provider = () => lastProvider();
   const label = () => PROVIDER_LABEL[provider()];
   const start = async () => {
-    if (busy()) return;
     const prompt = text().trim();
+    if (busy() || !prompt) return;
     // Without a folder (a first run), New Agent asks for one and keeps what was typed.
     if (!folder()) return openNewAgentWith({ prompt });
     busy.set(true);
-    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: provider() === "shell" ? undefined : prompt || undefined });
+    // A terminal takes no first message: what was typed is kept, to paste or send later.
+    const shell = provider() === "shell";
+    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: shell ? undefined : prompt });
     busy.set(false);
-    if (a) text.set("");
+    if (a && !shell) text.set("");
   };
   const pickHarness = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
@@ -113,7 +115,7 @@ export function EmptyState() {
             </BaseButton>
             <BaseButton
               onPress={start}
-              disabled={busy()}
+              disabled={busy() || !text().trim()}
               accessibilityLabel={`Start ${label()}`}
               class={`h-[26px] w-[26px] items-center justify-center rounded-full ${text().trim() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
             >

@@ -13,6 +13,9 @@ export interface ArchivedAgent {
   sessionId?: string;
   model?: string;
   mode?: string;
+  /** The bot, or a worker the bot dispatched (its id): kept so they come back as they were. */
+  role?: string;
+  dispatcher?: string;
   archivedMs: number;
   createdMs?: number;
   /** The worktree it worked in, to make again if it was removed when the agent comes back. */
