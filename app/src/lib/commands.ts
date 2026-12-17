@@ -72,6 +72,20 @@ export function setKey(id: string, key: string | undefined) {
 }
 export const resetKeys = () => setSetting("keys", undefined);
 
+/** Keys a command can't take: macOS's own, the Edit menu's, and the fixed ones ADE binds where
+ * they apply (a recorded one would take them over, or never run). What has each, for the refusal. */
+const TAKEN: Record<string, string> = {
+  "mod+q": "Quit", "mod+h": "Hide", "alt+mod+h": "Hide Others", "mod+m": "Minimize", "mod+w": "Close Window",
+  "mod+tab": "the app switcher", "mod+space": "Spotlight", "mod+`": "window switching", "ctrl+mod+f": "Full Screen",
+  "mod+c": "Copy", "mod+v": "Paste", "mod+x": "Cut", "mod+a": "Select All", "mod+z": "Undo", "shift+mod+z": "Redo",
+  "mod+enter": "Start (New Agent, routines)", "alt+enter": "the empty window's Start",
+  "ctrl+mod+up": "your previous message", "ctrl+mod+down": "your next message", "mod+down": "jump to latest", "mod+up": "jump to top",
+};
+/** What already has `key` outside the registry ("Copy"), or null. */
+export function takenBy(key: string): string | null {
+  return TAKEN[normalizeKey(key)] ?? null;
+}
+
 /** The other commands that have the same key as `id`. */
 export function conflictsOf(id: string): Command[] {
   const k = keyOf(id);
@@ -99,8 +113,9 @@ const NAMED: Record<string, string> = {
  * or a plain key without ⌘, ⌃ or ⌥ (it would type text). F-keys may stand alone. */
 export function keystrokeOf(e: { key: string; code?: string; modifiers: { control: boolean; alt: boolean; shift: boolean; platform: boolean } }): string | null {
   if (["Shift", "Control", "Alt", "Meta", "CapsLock", "Unidentified", "Escape"].includes(e.key)) return null;
-  // ⌥ changes the character a letter types (⌥N is "˜"): the physical key names it instead.
-  const fromCode = e.code && /^(Key[A-Z]|Digit[0-9])$/.test(e.code) ? e.code.slice(-1).toLowerCase() : null;
+  // ⌥ and ⇧ change the character a key types (⌥N is "˜", ⇧/ is "?"): the physical key names it.
+  const PUNCT: Record<string, string> = { Slash: "/", Comma: ",", Period: ".", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Minus: "-", Equal: "=", Backquote: "`", Backslash: "\\" };
+  const fromCode = e.code && /^(Key[A-Z]|Digit[0-9])$/.test(e.code) ? e.code.slice(-1).toLowerCase() : e.code ? PUNCT[e.code] ?? null : null;
   const key = /^F([1-9]|1[0-9])$/.test(e.key) ? e.key.toLowerCase() : NAMED[e.key] ?? fromCode ?? e.key.toLowerCase();
   const m = e.modifiers;
   if (!m.platform && !m.control && !m.alt && !/^f\d+$/.test(key)) return null;

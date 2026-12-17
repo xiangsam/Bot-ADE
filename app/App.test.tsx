@@ -559,6 +559,12 @@ test("shortcuts: one spelling, what a key press records, conflicts and defaults"
   expect(keystrokeOf({ key: "˜", code: "KeyN", modifiers: mods({ alt: true, platform: true }) })).toBe("alt+mod+n");
   expect(keystrokeOf({ key: "ArrowUp", code: "ArrowUp", modifiers: mods({ control: true }) })).toBe("ctrl+up");
   expect(keystrokeOf({ key: "F5", code: "F5", modifiers: mods({}) })).toBe("f5");
+  expect(keystrokeOf({ key: "?", code: "Slash", modifiers: mods({ shift: true, platform: true }) })).toBe("shift+mod+/");
+  const { takenBy } = await import("./src/lib/commands");
+  expect(takenBy("mod+q")).toBe("Quit");
+  expect(takenBy("cmd+c")).toBe("Copy");
+  expect(takenBy("mod+enter")).toBe("Start (New Agent, routines)");
+  expect(takenBy("mod+y")).toBe(null);
   expect(keystrokeOf({ key: "k", code: "KeyK", modifiers: mods({ shift: true }) })).toBe(null);
   expect(keystrokeOf({ key: "Shift", code: "ShiftLeft", modifiers: mods({ shift: true }) })).toBe(null);
   setKey("newAgent", "mod+k");

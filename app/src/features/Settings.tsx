@@ -1,6 +1,6 @@
 // Settings (⌘,): a window of its own, as System Settings is: a source list of five panes on the
 // left, grouped inset forms on the right. Each change is kept at once (no Apply button).
-import { cleanup, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, effect, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -30,7 +30,7 @@ import { PullDown } from "../ui/PullDown";
 import { Segmented } from "../ui/Segmented";
 import { Toggle } from "../ui/Toggle";
 import { cleanUpNow } from "./actions";
-import { COMMANDS, conflictsOf, keyLabel, keyOf, keystrokeOf, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
+import { COMMANDS, conflictsOf, keyLabel, keyOf, keystrokeOf, takenBy, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
 import { tint } from "../ui/theme";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
@@ -187,9 +187,12 @@ function General() {
 /** Settings ▸ Shortcuts: each command's key; a click records a new one. */
 export function ShortcutsPane() {
   const recording = signal<string | null>(null);
+  /** A key just refused, said under its row until the next try. */
+  const refused = signal<{ id: string; text: string } | null>(null);
   const record = (id: string | null) => {
     recording.set(id);
     recordingKey.set(!!id);
+    if (id) refused.set(null);
   };
   cleanup(() => recordingKey.set(false));
   const groups = (["General", "Agent", "Chat"] as const).map((g) => ({ title: g, list: COMMANDS.filter((c) => c.group === g) }));
@@ -208,10 +211,15 @@ export function ShortcutsPane() {
               {(c, i) => (
                 <Row
                   label={c().label}
-                  warn={clashText(c().id)}
+                  warn={refused()?.id === c().id ? refused()!.text : clashText(c().id)}
                   last={i() === g().list.length - 1}
                 >
-                  <KeyRecorder command={c()} recording={recording() === c().id} onRecord={(on) => record(on ? c().id : null)} />
+                  <KeyRecorder
+                    command={c()}
+                    recording={recording() === c().id}
+                    onRecord={(on) => record(on ? c().id : null)}
+                    onRefuse={(text) => refused.set({ id: c().id, text })}
+                  />
                 </Row>
               )}
             </Each>
@@ -231,7 +239,7 @@ function clashText(id: string): string | undefined {
 }
 
 /** A command's key, quiet as text until pressed; then it takes the next keystroke as the new one. */
-function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (on: boolean) => void }) {
+function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (on: boolean) => void; onRefuse: (text: string) => void }) {
   let ref: any;
   return (
     <View
@@ -264,6 +272,12 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
         }
         const k = keystrokeOf(e);
         if (!k) return;
+        // macOS's, the Edit menu's or a fixed one of ADE's: it would never run, or take theirs.
+        const owner = takenBy(k);
+        if (owner) {
+          props.onRefuse(`${keymap.label(k)} is ${owner}'s. Choose another.`);
+          return props.onRecord(false);
+        }
         setKey(props.command.id, k);
         props.onRecord(false);
       }}
