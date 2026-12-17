@@ -224,6 +224,8 @@ export class ClaudeProjector {
       }
       return;
     }
-    out.push({ id: uuid, kind: "user", text: t, ts, images: images || undefined, imagePaths: paths.length ? paths : undefined });
+    // Claude writes "[Image #1]" where a pasted image sits; the thumbnails show it instead.
+    const shown = images ? t.replace(/\[Image #\d+\] ?/g, "").trim() : t;
+    out.push({ id: uuid, kind: "user", text: shown, ts, images: images || undefined, imagePaths: paths.length ? paths : undefined });
   }
 }

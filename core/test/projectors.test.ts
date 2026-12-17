@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { ClaudeProjector } from "../src/claude.ts";
 import { CodexProjector, execCommand } from "../src/codex.ts";
 import { PiProjector } from "../src/pi.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const j = (o: unknown) => JSON.stringify(o);
 
@@ -174,4 +177,13 @@ test("claude: a background Agent call keeps running after its launch note", () =
   // Interrupting the parent's turn leaves the background row alone.
   const i = p.push(j({ type: "user", uuid: "i", message: { content: "[Request interrupted by user]" } }));
   assert.deepEqual(i.upserts.map((x) => x.kind), ["system"]);
+});
+
+test("claude: a pasted image's [Image #1] marker leaves the text; the image is a file", () => {
+  process.env.ADE_HOME = mkdtempSync(join(tmpdir(), "ade-proj-"));
+  const p = new ClaudeProjector();
+  const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+  const r = p.push(j({ type: "user", uuid: "u", message: { content: [{ type: "text", text: "[Image #1] what is this?" }, { type: "image", source: { type: "base64", media_type: "image/png", data: png } }] } }));
+  const u = r.upserts[0] as any;
+  assert.deepEqual([u.text, u.images, u.imagePaths.length], ["what is this?", 1, 1]);
 });

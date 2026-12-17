@@ -153,7 +153,7 @@ function Thumbnail(props: { path: string; more: number }) {
           e.pagePosition,
         )
       }
-      class="h-[120px] w-[120px] overflow-hidden rounded-[14px] border border-line bg-well transition-opacity duration-150 active:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
+      class="h-[120px] w-[120px] overflow-hidden rounded-[18px] border border-line bg-well transition-opacity duration-150 active:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
     >
       <If
         when={!failed()}

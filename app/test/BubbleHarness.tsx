@@ -10,9 +10,9 @@ const user = (id: string, text: string, images?: number, imagePaths?: string[]) 
 mount(() => (
   <Window id="main" defaultSize={{ width: 720, height: 980 }}>
     <Scroll class="flex-1 bg-background" contentClass="py-4">
-      <UserRow item={user("a", "What does this screen show?", 1, pics.slice(0, 1))} />
-      <UserRow item={user("b", "", 2, pics.slice(1, 3))} />
+            <UserRow item={user("b", "", 2, pics.slice(1, 3))} />
       <UserRow item={user("c", "Compare all of these", 6, pics)} />
+      <UserRow item={user("t", "These three", 3, pics.slice(0, 3))} />
       <UserRow item={user("d", "", 1)} />
       <QueuedRow text="And this one?" images={pics.slice(3, 4)} to="Codex" />
     </Scroll>

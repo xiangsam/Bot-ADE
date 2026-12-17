@@ -721,6 +721,8 @@ export class AgentManager extends EventEmitter {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.term.state === "live") return this.view(s);
+    // The resumed CLI's background sub-agents are settled again when it ends.
+    s.subagentsSettled = false;
     const def = PROVIDERS[s.provider];
     const before = s.sessionId;
     if (s.sessionId && !this.canResume(s.provider, s.term.cwd, s.sessionId)) {

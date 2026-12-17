@@ -2,12 +2,32 @@
 // inline (base64 in the transcript) are written once under $ADE_HOME/images, and image paths in
 // the text (how ADE attaches them for Claude Code and Pi) are picked out.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { adeHome } from "./state.ts";
 
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
 const PATH = /"(\/[^"\n]+?\.(?:png|jpe?g|gif|webp|heic|tiff?|bmp))"|(\/[^\s"]+?\.(?:png|jpe?g|gif|webp|heic|tiff?|bmp))(?=\s|$)/gi;
+
+/** Drop saved inline images not touched in `days` days. A transcript that still has one writes
+ * it again when it is read. */
+export function pruneImages(days = 30) {
+  const dir = join(adeHome(), "images");
+  const cutoff = Date.now() - days * 86_400_000;
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    try {
+      if (statSync(join(dir, n)).mtimeMs < cutoff) rmSync(join(dir, n));
+    } catch {
+      // Gone already, or not ours to remove.
+    }
+  }
+}
 
 /** An inline image's file, written the first time it is seen (named by its content). */
 export function inlineImage(mediaType: string | undefined, base64: string | undefined): string | undefined {
@@ -16,7 +36,13 @@ export function inlineImage(mediaType: string | undefined, base64: string | unde
   if (!ext) return undefined;
   const dir = join(adeHome(), "images");
   const path = join(dir, `${createHash("sha1").update(base64).digest("hex").slice(0, 20)}.${ext}`);
-  if (!existsSync(path)) {
+  if (existsSync(path)) {
+    // Still in use: keep it past the next prune.
+    try {
+      const now = new Date();
+      utimesSync(path, now, now);
+    } catch {}
+  } else {
     try {
       mkdirSync(dir, { recursive: true });
       writeFileSync(path, Buffer.from(base64, "base64"));

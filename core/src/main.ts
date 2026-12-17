@@ -10,6 +10,7 @@ import { existsSync, statSync } from "node:fs";
 import { AgentManager } from "./agents.ts";
 import { MODES } from "./providers.ts";
 import { slashCommands } from "./slash.ts";
+import { pruneImages } from "./images.ts";
 import { adeHome } from "./state.ts";
 
 const VERSION = "0.1.0";
@@ -26,6 +27,7 @@ function out(msg: unknown) {
   process.stdout.write(JSON.stringify(msg) + "\n");
 }
 
+pruneImages();
 const mgr = new AgentManager();
 for (const ev of ["agents", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
   mgr.on(ev, (d) => out({ ev, d }));
