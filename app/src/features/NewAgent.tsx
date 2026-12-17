@@ -97,6 +97,7 @@ export function NewAgentDialog() {
       prompt.set(presetPrompt() ?? "");
       presetPrompt.set(null);
       branch.set("");
+      base.set("");
       chosen.set(presetProviders() ?? [lastProvider()]);
       presetProviders.set(null);
       where.set(lastWhere());
@@ -109,14 +110,19 @@ export function NewAgentDialog() {
   });
 
   // Is the folder in a git repository (a worktree can be made), and what can it branch from?
+  /** Bumped after a run that left the dialog open: its branches may now exist. */
+  const repoReload = signal(0);
   effect(() => {
     const f = folder();
+    repoReload();
     if (!isNewAgentOpen() || !f) return repoInfo.set(null);
     let live = true;
     branchesOf(f).then((r) => {
       if (!live) return;
       repoInfo.set(r);
-      base.set(r?.current && r.current !== "HEAD" ? r.current : r?.branches[0] ?? "");
+      // A reload keeps the base chosen, while it is still a branch.
+      const kept = untracked(() => base());
+      if (!(kept && r?.branches.includes(kept))) base.set(r?.current && r.current !== "HEAD" ? r.current : r?.branches[0] ?? "");
     });
     return () => (live = false);
   });
@@ -150,8 +156,9 @@ export function NewAgentDialog() {
     launchMemo.set({ ...launchMemo(), [provider()]: { ...launchMemo()[provider()], ...patch } });
   const modes = () => providerModes()[provider()];
   /** With several: each one's branch, on a stem no earlier run took. */
-  const branchNames = () =>
-    compareBranches(freeStem(branch().trim() || branchPreview(prompt().split("\n")[0] ?? ""), chosen(), repoInfo()?.branches ?? []), chosen());
+  const wantedStem = () => branch().trim() || branchPreview(prompt().split("\n")[0] ?? "");
+  const stem = () => freeStem(wantedStem(), chosen(), repoInfo()?.branches ?? []);
+  const branchNames = () => compareBranches(stem(), chosen());
 
   const start = async () => {
     tried.set(true);
@@ -175,6 +182,7 @@ export function NewAgentDialog() {
         first ??= a?.id;
       }
       busy.set(false);
+      repoReload.set(repoReload() + 1);
       if (first) {
         select(first);
         setNewAgentOpen(false);
@@ -341,7 +349,7 @@ export function NewAgentDialog() {
             </View>
             <Text class="text-[11px] leading-[15px] text-muted-foreground">
               {several()
-                ? `Each gets its own checkout in ~/.ade/worktrees, on ${listText(branchNames())}. The repo's ade.json setup runs first.`
+                ? `Each gets its own checkout in ~/.ade/worktrees, on ${stem() === wantedStem() ? "that name" : stem()} plus ${listText(chosen().map((p) => `-${p}`))}. The repo's ade.json setup runs first.`
                 : "Its own checkout in ~/.ade/worktrees, so it can work beside others. The repo's ade.json setup runs first."}
             </Text>
           </If>

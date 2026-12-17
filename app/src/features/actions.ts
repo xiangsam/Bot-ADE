@@ -1,5 +1,6 @@
 // Agent actions shared by the sidebar's context menu, the toolbar's ⋯ menu,
 // the command palette and the application menu.
+import { snoozeChoices } from "../lib/snooze";
 import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { Agent, ChatItem, Worktree } from "../lib/core";
@@ -26,8 +27,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList,
-} from "../store";
+  worktreeList, isSnoozed, snoozeAgent } from "../store";
 import { openNewAgentIn } from "./NewAgent";
 
 export async function rename(id: string, current: string) {
@@ -255,7 +255,16 @@ export function agentMenu(a: Agent) {
     { label: "Rename…", onSelect: () => rename(a.id, a.title) },
     ...(a.role === "bot"
       ? [{ label: "Show Terminal", shortcut: "mod+2", onSelect: () => setViewMode(a.id, "terminal") }]
-      : [{ label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) }]),
+      : [
+          { label: a.pinned ? "Unpin" : "Pin", onSelect: () => pinAgent(a.id, !a.pinned) },
+          isSnoozed(a)
+            ? { label: "Unsnooze", onSelect: () => snoozeAgent(a.id, null) }
+            : {
+                label: "Snooze",
+                // Its turn ending would wake it at once: snooze what rests.
+                disabled: a.state === "working" || a.state === "starting" || a.state === "blocked",
+                submenu: snoozeChoices().map((c) => ({ label: c.label, onSelect: () => snoozeAgent(a.id, c.until) })) },
+        ]),
     a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },
     ...(a.provider === "shell" ? [] : [goToMenu(a), { label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),

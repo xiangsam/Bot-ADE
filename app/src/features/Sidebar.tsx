@@ -4,11 +4,15 @@ import { createMotion, effect, keymap, Scroll, Text, View, type ViewRef } from "
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
+import { wakeText } from "../lib/snooze";
 import { agentMenu, worktreeMenu } from "./actions";
 import {
   clock,
   botAgent,
   coreStatus,
+  isSnoozed,
+  setSnoozedOpen,
+  snoozedOpen,
   startBot,
   focusComposer,
   isListActive,
@@ -84,9 +88,22 @@ function Trailing(props: { agent: Agent }) {
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
       <If when={quiet() && a().role !== "service"}>
-        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-          {listTime(a().activityMs)}
-        </Text>
+        {/* A snoozed agent says when it comes back. */}
+        <If
+          when={isSnoozed(a())}
+          else={
+            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+              {listTime(a().activityMs)}
+            </Text>
+          }
+        >
+          <View class="flex-row items-center gap-1" accessible accessibilityLabel={`Snoozed until ${wakeText(a().snoozedUntil!)}`}>
+            <Icon name="clock" size={10} tint={tint("faint")} />
+            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+              {wakeText(a().snoozedUntil!)}
+            </Text>
+          </View>
+        </If>
       </If>
     </View>
   );
@@ -144,6 +161,37 @@ function SectionTitle(props: { title: string; count?: number }) {
         </Text>
       </If>
     </View>
+  );
+}
+
+/** Snoozed agents, folded at the sidebar's end: a title that opens it, with how many. */
+function SnoozedSection() {
+  const list = () => timeSections().snoozed;
+  // The agent selected stays visible, even in a folded section.
+  const shown = () => (snoozedOpen() ? list() : list().filter((a) => a.id === selectedAgentId()));
+  return (
+    <If when={list().length > 0}>
+      <View class="gap-[1px]">
+        <View
+          role="button"
+          focusable
+          onPress={() => setSnoozedOpen(!snoozedOpen())}
+          accessibilityLabel={`Snoozed, ${list().length}. ${snoozedOpen() ? "Hide" : "Show"}`}
+          accessibilityState={{ expanded: snoozedOpen() }}
+          class="mx-2 flex-row items-center gap-1 rounded-[6px] px-2 pb-1 pt-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Text class="text-[11px] font-medium text-faint">{TIME_TITLES.snoozed}</Text>
+          <Icon name={snoozedOpen() ? "chevron-down" : "chevron-right"} size={9} tint={tint("faint")} />
+          <View class="flex-1" />
+          <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+            {String(list().length)}
+          </Text>
+        </View>
+        <Each of={shown()} key={(a) => a.id}>
+          {(a) => <AgentRow agent={a} />}
+        </Each>
+      </View>
+    </If>
   );
 }
 
@@ -357,6 +405,7 @@ export function Sidebar() {
             <Section k="yesterday" />
             <Section k="week" />
             <Section k="older" />
+            <SnoozedSection />
           </View>
         </If>
         <If when={selectedWorkspace() && workspaceWorktrees().length > 0}>

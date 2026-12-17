@@ -301,8 +301,14 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 ## Several agents on one prompt (v0.16.16–17)
 
 - **⇧-click a harness** in New Agent to add it, as in T3's model picker. A plain click goes back to one, and the shell is never compared. With one harness chosen, a faint line under them leads there: "⇧-click another to run the same message in several, side by side." The line is in the Shortcuts sheet too. With several chosen, it says what will happen: "2 agents get the same first message, each in its own worktree with its default model (Settings ▸ Agents)." The chosen harnesses all look alike, and the first message has the focus.
-- **Each agent gets its own worktree**, branched from the same base, on `<stem>-<cli>`. The stem is the "Branch name" field, or one made from the first message. A stem whose branches an earlier run already made gets `-2`, `-3`. The note names the real branches. Several agents need a git repository.
+- **Each agent gets its own worktree**, branched from the same base, on `<stem>-<cli>`. The stem is the "Branch name" field, or one made from the first message. A stem whose branches an earlier run already made gets `-2`, `-3`. The note names the suffixes ("on that name plus -claude and -codex"), since the stem is in the field above it. Several agents need a git repository.
 - **The first message is required** with several agents: Start stays dimmed until there is one, with the tooltip "Type the message they'll all get".
 - **Model and mode** are each CLI's own default, so those fields are hidden while several are chosen.
 - **Everything is read once** before the first agent starts. The agents start one after another, so each worktree's folder and branch are free for the next. Cancel and Escape wait for the run, and a failure names its harness ("Couldn't start Codex"). The first agent is selected at the end, not each one in turn.
 - **A CLI's trust question** ("Quick safety check… do you trust…") has its own card label, "Trust Folder", with the lock glyph. It is no longer called Run Command.
+
+## Snooze (v0.16.18)
+
+- **Snooze ▸ For 1 Hour / Until This Evening / Until Tomorrow / Until Next Week**, in an agent's menu next to Pin, with the times Mail uses: an hour, 6 PM (offered before 5 PM), and 9 AM. While the agent works or waits for you, Snooze is disabled, since its turn ending would wake it at once.
+- **A snoozed agent moves to "Snoozed"**, folded at the end of the sidebar, with how many it holds. The title opens it. Its rows show when they come back ("Tomorrow 9:00 AM", with a clock), not when they last moved. The agent selected stays visible even while the section is folded, and ↑ ↓ skip a folded section.
+- **It comes back by itself** when the time comes, when it ends another turn, or when it needs you. The core keeps `{until, turn}` per agent in state.json and sends `snoozedUntil` only while those hold. The app compares against a minute clock that ticks only when a snooze ends. Unsnooze is in the same menu. Archiving drops the snooze.

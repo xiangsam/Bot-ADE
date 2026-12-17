@@ -110,6 +110,8 @@ export interface AgentView {
   turn: number;
   unread: boolean;
   pinned?: boolean;
+  /** Snoozed until then: shown apart until it passes, a new turn ends, or it needs you. */
+  snoozedUntil?: number;
   /** Messages waiting for this turn to end (ADE sends them one by one). */
   queued?: QueuedMessage[];
   /** While it works: since when (the turn's message, or when ADE first saw it working). */
@@ -808,6 +810,7 @@ export class AgentManager extends EventEmitter {
       turn,
       unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
+      snoozedUntil: snoozeLeft(this.state.state.snoozed?.[s.id], turn, state),
       workingSinceMs: working ? s.workingSince : undefined,
       queued: this.state.state.queue?.[s.id]?.length ? this.state.state.queue[s.id] : undefined,
       createdMs: s.createdMs,
@@ -1388,6 +1391,7 @@ export class AgentManager extends EventEmitter {
     this.state.state.archived = this.state.state.archived.slice(0, 200);
     delete this.state.state.seenTurn[id];
     if (this.state.state.pinned) this.state.state.pinned = this.state.state.pinned.filter((x) => x !== id);
+    if (this.state.state.snoozed) delete this.state.state.snoozed[id];
     if (this.state.state.queue) delete this.state.state.queue[id];
     this.noteRetry.delete(id);
     if (this.state.state.markedUnread) this.state.state.markedUnread = this.state.state.markedUnread.filter((x) => x !== id);
@@ -1446,6 +1450,22 @@ export class AgentManager extends EventEmitter {
     this.need(id);
     const list = (this.state.state.pinned ?? []).filter((x) => x !== id);
     this.state.state.pinned = on ? [id, ...list] : list;
+    this.state.save();
+    this.markDirty(id);
+  }
+
+  /** Snooze an agent until `until` (ms), or wake it (null). A turn that ends after this wakes it too. */
+  snooze(id: string, until: number | null) {
+    const s = this.need(id);
+    const all = { ...this.state.state.snoozed };
+    // Entries that woke by themselves go as any other changes.
+    for (const [k, v] of Object.entries(all)) if (v.until <= Date.now() || !this.sessions.has(k)) delete all[k];
+    if (until === null) delete all[id];
+    else {
+      if (!Number.isFinite(until) || until <= Date.now()) throw new Error("A snooze must end in the future.");
+      all[id] = { until, turn: s.term.turn ?? 0 };
+    }
+    this.state.state.snoozed = Object.keys(all).length ? all : undefined;
     this.state.save();
     this.markDirty(id);
   }
@@ -2350,4 +2370,10 @@ export class AgentManager extends EventEmitter {
   async discard(id: string, path: string) {
     await discardFile(this.need(id).term.cwd, path);
   }
+}
+
+/** When a snooze ends, while it still holds: not once its time passed, a later turn ended, or the agent needs you. */
+export function snoozeLeft(z: { until: number; turn: number } | undefined, turn: number, state: string, now = Date.now()): number | undefined {
+  if (!z || z.until <= now || turn > z.turn || state === "blocked" || state === "error") return undefined;
+  return z.until;
 }

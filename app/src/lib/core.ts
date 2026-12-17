@@ -46,6 +46,8 @@ export interface Agent {
   turn: number;
   unread: boolean;
   pinned?: boolean;
+  /** Snoozed until then (ms): out of the way until it passes, a new turn ends, or it needs you. */
+  snoozedUntil?: number;
   workingSinceMs?: number;
   /** Messages ADE holds until the turn ends. */
   queued?: QueuedMessage[];

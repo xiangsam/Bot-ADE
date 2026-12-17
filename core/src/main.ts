@@ -62,6 +62,7 @@ const handlers: Record<string, Handler> = {
   "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
   "agents.sendQueued": (p) => mgr.sendQueuedNow(String(p.id), String(p.key)),
   "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
+  "agents.snooze": (p) => mgr.snooze(String(p.id), p.until == null ? null : Number(p.until)),
   "agents.unread": (p) => mgr.markUnread(String(p.id)),
   "agents.put": (p) => mgr.putFile(p.id, p.name, p.data),
   "agents.screen": (p) => mgr.readScreen(p.id),
