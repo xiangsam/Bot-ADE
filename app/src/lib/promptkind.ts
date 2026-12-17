@@ -5,6 +5,9 @@ import type { ChatItem } from "./core";
 
 export type PromptKind = "command" | "edit" | "read" | "plan" | "question" | "permission";
 
+/** The kinds that ask for permission (to run, change or read): their glyph takes the warning tint. */
+export const ASKS_PERMISSION: ReadonlySet<PromptKind> = new Set(["command", "edit", "read", "permission"]);
+
 export const PROMPT_KIND: Record<PromptKind, { label: string; icon: "terminal" | "pencil" | "doc" | "list" | "chat" | "lock" }> = {
   command: { label: "Run Command", icon: "terminal" },
   edit: { label: "Edit File", icon: "pencil" },

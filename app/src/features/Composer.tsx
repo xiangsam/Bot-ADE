@@ -32,13 +32,14 @@ import {
 } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { Checkbox } from "../ui/Checkbox";
 import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PullDown } from "../ui/PullDown";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
-import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
+import { ASKS_PERMISSION, PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
 
 /** The prompt card's command block: 124 pt before it scrolls, 88 pt in a window under 640 pt
@@ -144,19 +145,19 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     >
       {/* The question and its context read as one group; commands get their own block below. */}
       <View class="gap-1">
-        <View class="ml-[23px] flex-row items-center gap-1">
-          <Icon name={PROMPT_KIND[kind()].icon} size={11} tint={tint("muted-foreground")} />
+        <View class="ml-2.5 flex-row items-center gap-1">
+          {/* The one coloured cue: a request for permission; questions and plans stay muted. */}
+          <Icon name={PROMPT_KIND[kind()].icon} size={11} tint={tint(ASKS_PERMISSION.has(kind()) ? "warning" : "muted-foreground")} />
           <Text class="text-[11px] font-medium text-muted-foreground">{PROMPT_KIND[kind()].label}</Text>
         </View>
-        <View class="flex-row items-center gap-2">
-          <Icon name="warning" size={15} tint={tint("warning")} weight={1.7} />
+        <View class="ml-2.5 flex-row items-center gap-2">
           <Text class="flex-1 text-[13px] font-semibold text-foreground" style={{ numberOfLines: 3 }}>
             {questionLines()[0] || props.agent.statusMsg || "Waiting for your answer"}
           </Text>
         </View>
         <Each of={detailLines()} key="index">
           {(line) => (
-            <Text class="ml-[23px] text-[12px] leading-[16px] text-muted-foreground" style={{ numberOfLines: 4 }}>
+            <Text class="ml-2.5 text-[12px] leading-[16px] text-muted-foreground" style={{ numberOfLines: 4 }}>
               {line()}
             </Text>
           )}
@@ -164,7 +165,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       </View>
       {/* A proposed plan reads as a document, in a well that scrolls. */}
       <If when={plan()}>
-        <Scroll class="ml-[23px] max-h-[240px] rounded-[8px] border border-line bg-well" contentClass="px-3.5 py-3">
+        <Scroll class="ml-2.5 max-h-[240px] rounded-[8px] border border-line bg-well" contentClass="px-3.5 py-3">
           <TextView
             markdown={plan() ?? ""}
             selectable
@@ -191,7 +192,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             <View class="gap-1">
               <Scroll
                 testID={`prompt-command-${index()}`}
-                class="ml-[23px] rounded-[6px] bg-foreground/5"
+                class="ml-2.5 rounded-[6px] bg-foreground/5"
                 style={{ maxHeight: commandBlockHeight() }}
                 contentClass="px-2.5 py-1.5"
                 onScroll={(e) => {
@@ -211,7 +212,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 </Text>
               </Scroll>
               <If when={overflowRows(index()) && !readToEnd()[index()]}>
-                <Text class="ml-[23px] text-[11px] text-muted-foreground">{`${overflowRows(index())} lines · scroll to see all`}</Text>
+                <Text class="ml-2.5 text-[11px] text-muted-foreground">{`${overflowRows(index())} lines · scroll to see all`}</Text>
               </If>
             </View>
           );
@@ -248,14 +249,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
               >
                 <Kbd>{String(index() + 1)}</Kbd>
                 <If when={multi()}>
-                  {/* A Mac checkbox: a rounded square, filled with a tick when on. */}
-                  <View
-                    class={`h-[14px] w-[14px] items-center justify-center rounded-[4px] border ${isChecked(option()) ? "border-primary bg-primary" : "border-border bg-card"}`}
-                  >
-                    <If when={isChecked(option())}>
-                      <Icon name="check" size={10} tint={tint("primary-foreground")} weight={2} />
-                    </If>
-                  </View>
+                  <Checkbox on={isChecked(option())} />
                 </If>
                 <View class="flex-1">
                   <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>
@@ -273,7 +267,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             )}
           </Each>
         </View>
-        <View class="flex-row items-center gap-2 pt-0.5">
+        <View class="flex-row items-center gap-2 pl-2.5 pt-0.5">
           <If
             when={answered()}
             else={

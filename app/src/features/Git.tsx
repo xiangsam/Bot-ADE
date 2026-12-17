@@ -8,6 +8,7 @@ import type { Agent } from "../lib/core";
 import { commitChanges, createPullRequest, gitStateOf, loadChanges, openFile, pullRequestOf, pushBranch, type PullRequest, type RepoState } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { Checkbox } from "../ui/Checkbox";
 import { tint } from "../ui/theme";
 import { parseDiff, type FileChange } from "./Changes";
 
@@ -107,13 +108,7 @@ function CheckRow(props: { on: boolean; mixed?: boolean; label: string; detail?:
       accessibilityLabel={props.label}
       class="h-[26px] flex-row items-center gap-2 rounded-[6px] px-1.5 focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <View
-        class={`h-[14px] w-[14px] items-center justify-center rounded-[3.5px] border ${props.on || props.mixed ? "border-transparent bg-primary" : "border-input bg-card shadow-[0_0.5px_1px_rgba(0,0,0,0.12)]"}`}
-      >
-        <If when={props.mixed} else={<If when={props.on}><Icon name="check" size={10} weight={2.4} tint={tint("primary-foreground")} /></If>}>
-          <View class="h-[1.5px] w-[8px] rounded-full bg-primary-foreground" />
-        </If>
-      </View>
+      <Checkbox on={props.on} mixed={props.mixed} />
       <Text class={`shrink-0 text-[12px] ${props.header ? "text-muted-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>

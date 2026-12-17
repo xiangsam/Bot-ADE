@@ -64,9 +64,10 @@ export function mentionSpans(text: string): Array<{ text: string; mention: boole
   return out;
 }
 
-/** A file name cut where `query` matches it (the first place, any case), for bolding. */
-export function matchParts(name: string, path: string): { text: string; hit: boolean }[] {
-  const query = path.slice(path.lastIndexOf("/") + 1); // "src/ap" bolds "ap" in the name
+/** Text cut where `query` matches it (the first place, any case), for bolding. A file name is matched
+ * by the query's last part: "src/ap" bolds "ap" in "app.ts" (`byName`). */
+export function matchParts(name: string, path: string, byName = true): { text: string; hit: boolean }[] {
+  const query = byName ? path.slice(path.lastIndexOf("/") + 1) : path;
   const at = query ? name.toLowerCase().indexOf(query.toLowerCase()) : -1;
   if (at < 0) return [{ text: name, hit: false }];
   return [

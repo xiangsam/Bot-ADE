@@ -5,6 +5,7 @@ import { Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { core, PROVIDER_LABEL } from "../lib/core";
 import { relativeTime, shortPath } from "../lib/format";
+import { matchParts } from "../lib/mentions";
 import {
   archived,
   cliSessions,
@@ -29,7 +30,16 @@ interface Entry {
   provider: string;
   title: string;
   detail: string;
+  /** Words found in what was said: bolded in the detail. */
+  hit?: string;
   open: () => Promise<void>;
+}
+
+/** The detail, with the found words bold inside the quoted snippet (not in "archived …" before it). */
+function detailParts(e: Entry): { text: string; hit: boolean }[] {
+  const at = e.detail.indexOf("“");
+  if (!e.hit || at < 0) return [{ text: e.detail, hit: false }];
+  return [{ text: e.detail.slice(0, at), hit: false }, ...matchParts(e.detail.slice(at), e.hit, false)];
 }
 
 function Row(props: { entry: Entry; chosen: boolean; onChoose: () => void; onOpen: () => void }) {
@@ -48,7 +58,9 @@ function Row(props: { entry: Entry; chosen: boolean; onChoose: () => void; onOpe
           {props.entry.title}
         </Text>
         <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {props.entry.detail}
+          <Each of={detailParts(props.entry)} key="index">
+            {(part) => <Text class={part().hit ? "font-semibold text-foreground" : ""}>{part().text}</Text>}
+          </Each>
         </Text>
       </View>
     </View>
@@ -107,8 +119,10 @@ export function ArchiveDialog() {
             const who = title === label(a.provider) ? "" : `${label(a.provider)} · `;
             // Found by what was said: the words that matched, in place of when and where.
             const snippet = match(`${a.title ?? ""} ${a.cwd} ${a.provider}`) ? undefined : said()[a.id];
-            const detail = snippet ? `“${snippet}”` : `${who}archived ${relativeTime(a.archivedMs)} · ${shortPath(a.cwd)}`;
-            return { key: a.id, provider: a.provider, title, detail, open: () => restoreArchived(a.id) };
+            const when = `archived ${relativeTime(a.archivedMs)}`;
+            const detail = snippet ? `${when} · “${snippet}”` : `${who}${when} · ${shortPath(a.cwd)}`;
+            const hit = snippet ? query().trim().replace(/^"(.+)"$/, "$1") : undefined;
+            return { key: a.id, provider: a.provider, title, detail, hit, open: () => restoreArchived(a.id) };
           });
   const current = () => entries().find((e) => e.key === chosen()) ?? entries()[0];
   const open = async (e = current()) => {
