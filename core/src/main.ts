@@ -68,7 +68,7 @@ const handlers: Record<string, Handler> = {
   "agents.put": (p) => mgr.putFile(p.id, p.name, p.data),
   "agents.screen": (p) => mgr.readScreen(p.id),
   "chat.open": (p) => mgr.openChat(p.id),
-  "chat.page": (p) => mgr.chatPage(String(p.id), p.limit == null ? undefined : Number(p.limit), p.item == null ? undefined : String(p.item), p.before == null ? undefined : String(p.before)),
+  "chat.page": (p) => mgr.chatPage(String(p.id), p.limit == null ? undefined : Number(p.limit), p.item == null ? undefined : String(p.item), p.before == null ? undefined : String(p.before), p.room == null ? undefined : Number(p.room)),
   "chat.copy": (p) => mgr.copyChat(String(p.id)),
   "chat.close": (p) => mgr.closeChat(p.id),
   "chat.output": (p) => mgr.toolOutput(p.id, p.item),

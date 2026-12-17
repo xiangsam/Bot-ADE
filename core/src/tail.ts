@@ -33,6 +33,7 @@ export class JsonlTail {
 
   private intervalMs = 500;
   private failed = false;
+  private skipping = false;
   /** Where a failed read is reported (the core's log). */
   onError?: (message: string) => void;
 
@@ -134,11 +135,23 @@ export class JsonlTail {
         const n = readSync(fd, buf, 0, Math.min(buf.length, size - this.offset), this.offset);
         if (n <= 0) break;
         this.offset += n;
-        const text = this.partial + this.decoder.write(buf.subarray(0, n));
+        let text = this.partial + this.decoder.write(buf.subarray(0, n));
+        // The rest of a line too long to keep: skipped to its end, not read as a broken line.
+        if (this.skipping) {
+          const nl = text.indexOf("\n");
+          if (nl < 0) text = "";
+          else {
+            text = text.slice(nl + 1);
+            this.skipping = false;
+          }
+        }
         const parts = text.split("\n");
         this.partial = parts.pop() ?? "";
         // No line is this long: a file without newlines (binary, corrupt) isn't held whole.
-        if (this.partial.length > MAX_LINE) this.partial = "";
+        if (this.partial.length > MAX_LINE) {
+          this.partial = "";
+          this.skipping = true;
+        }
         const lines = parts.filter((l) => l.trim().length > 0);
         if (lines.length) this.onLines(lines);
       }

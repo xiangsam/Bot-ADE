@@ -303,6 +303,8 @@ export class Session {
 
 /** The items a chat opens with: the latest ones; earlier ones come a page at a time. */
 export const CHAT_WINDOW = 300;
+/** The most a jump brings into the app at once (it holds at most 20,000 items of a chat). */
+const CHAT_HELD_LIMIT = 19_000;
 
 interface TermStream {
   stream: string;
@@ -1692,7 +1694,7 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Up to `limit` items before the app's window (0: all of them), which then grows to include them. */
-  chatPage(id: string, limit = CHAT_WINDOW, item?: string, before?: string): { items: ChatItem[]; more: number } {
+  chatPage(id: string, limit = CHAT_WINDOW, item?: string, before?: string, room = CHAT_HELD_LIMIT): { items: ChatItem[]; more: number } {
     const s = this.need(id);
     // From the oldest item the app holds, open or not (a closed chat must not page from the end
     // again); without it, from the window's start.
@@ -1702,6 +1704,12 @@ export class AgentManager extends EventEmitter {
     // Down to one item (a jump to an early message): in one page, with a little before it.
     const at = item ? s.pos.get(item) : undefined;
     const from = at !== undefined ? Math.max(0, Math.min(to, at - 20)) : limit > 0 ? Math.max(0, to - limit) : 0;
+    // Further back than the app may hold: not brought in at all.
+    if (at !== undefined && to - from > Math.min(room, CHAT_HELD_LIMIT)) {
+      const e: any = new Error("That message is too far back to show here. Copy Conversation as Markdown has it.");
+      e.kind = "too_far";
+      throw e;
+    }
     if (this.openChats.has(id)) this.openChats.set(id, Math.min(from, this.openChats.get(id)!));
     return { items: s.list(from, to), more: from };
   }

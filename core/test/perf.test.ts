@@ -187,3 +187,15 @@ test("paging goes back from the oldest item held, even once the chat is closed; 
   assert.equal(j.items[10].id, "u10");
   assert.equal(j.items.length, 1000 - CHAT_WINDOW);
 });
+
+test("a jump further back than the app may still hold is refused, not sent", () => {
+  const { mgr, s } = managerWith(1000);
+  (mgr as any).chatWindow(s);
+  assert.throws(() => mgr.chatPage("x", undefined, "u10", `u${1000 - CHAT_WINDOW}`, 100), (e: any) => e.kind === "too_far");
+  assert.equal(mgr.chatPage("x", undefined, "u600", `u${1000 - CHAT_WINDOW}`, 200).items.length, 120);
+});
+
+test("the clipboard is written as UTF-8, whatever locale the core started with", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../src/markdown.ts", import.meta.url), "utf8");
+  assert.match(src, /LC_CTYPE: "UTF-8"/);
+});

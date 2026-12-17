@@ -24,10 +24,18 @@ export function conversationMarkdown(title: string, who: string, items: Iterable
   return out.join("\n\n") + "\n";
 }
 
-/** Onto the macOS clipboard, as text. */
-export function toClipboard(text: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const p = execFile("/usr/bin/pbcopy", (e) => (e ? reject(e) : resolve()));
+/** pbcopy and pbpaste read and write by the locale: the core started from the Dock has none
+ * (launchd's environment), and without UTF-8 they drop or garble anything past ASCII. */
+const UTF8_ENV = () => ({ ...process.env, LC_CTYPE: "UTF-8", LC_ALL: "", LANG: process.env.LANG || "en_US.UTF-8" });
+
+/** Onto the macOS clipboard, as text; read back to be sure it arrived whole. */
+export async function toClipboard(text: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const p = execFile("/usr/bin/pbcopy", { env: UTF8_ENV() }, (e) => (e ? reject(e) : resolve()));
     p.stdin?.end(text, "utf8");
   });
+  const back = await new Promise<string>((resolve) =>
+    execFile("/usr/bin/pbpaste", { env: UTF8_ENV(), maxBuffer: Math.max(1 << 20, text.length * 4 + 1024), encoding: "utf8" }, (e, out) => resolve(e ? "" : out)),
+  );
+  if (back !== text) throw new Error("The clipboard didn't take the whole conversation.");
 }

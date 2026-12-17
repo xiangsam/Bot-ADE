@@ -109,9 +109,27 @@ export async function loadEarlier(id: string, item?: string): Promise<boolean> {
 /** The most items a chat holds in the app: past it, no more earlier pages (its heap is small). */
 export const CHAT_HELD_MAX = 20_000;
 export const chatFull = (id: string) => chatOf(id).length >= CHAT_HELD_MAX;
-/** Back to `item` (a search hit, a message in Go to Message), in one page. */
+/** Back to `item` (a search hit, a message in Go to Message), in one page; or say why not. */
 async function loadUntil(id: string, item: string) {
-  if (!chatOf(id).some((it) => it.id === item)) await loadEarlier(id, item);
+  if (chatOf(id).some((it) => it.id === item) || !earlierCount(id)) return;
+  const tooFar = "That message is too far back to show here. Copy Conversation as Markdown has it.";
+  if (chatFull(id)) return void toast(tooFar);
+  try {
+    const before = chatOf(id)[0]?.id;
+    // No more than the chat may still take: a message further back is refused, not loaded.
+    const room = CHAT_HELD_MAX - chatOf(id).length;
+    const r = await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before, room });
+    batch(() => {
+      chats.update((c) => {
+        const held = c[id] ?? [];
+        const have = new Set(held.map((it) => it.id));
+        return { ...c, [id]: [...r.items.filter((it) => !have.has(it.id)), ...held] };
+      });
+      chatMore.update((m) => ({ ...m, [id]: r.more }));
+    });
+  } catch (e) {
+    toast((e as { kind?: string }).kind === "too_far" ? tooFar : String((e as Error).message));
+  }
 }
 
 /** Tests only (test/ComposerHarness.tsx): the chat the core would send. */
