@@ -266,7 +266,7 @@ export async function createWorktree(o: {
     baseBranch: o.restore ? o.restore.baseBranch : baseBranch && baseBranch !== "HEAD" ? baseBranch : undefined,
     newBranch: o.restore ? o.restore.newBranch : !existing,
     createdMs: Date.now(),
-    ...(o.provisional && !existing && !o.restore ? { provisional: true } : {}),
+    ...(o.provisional && !wanted && !o.restore ? { provisional: true } : {}),
   };
 }
 

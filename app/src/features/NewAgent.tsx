@@ -39,16 +39,18 @@ export function openNewAgentWith(p: { prompt?: string; provider?: ProviderId; pr
 }
 
 /** The branch a new worktree gets when none is typed, as the core names it. */
-const branchPreview = (text: string) =>
-  "ade/" +
-  (text
+export function branchPreview(text: string): string {
+  const s = text
     .toLowerCase()
     .normalize("NFKD")
     .replace(/\p{Mark}/gu, "")
     .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "") || "work");
+    .replace(/^-+|-+$/g, "");
+  // At most 40, ending on a whole word when one fits (as the core cuts it).
+  let cut = s.slice(0, 40);
+  if (s.length > 40 && s[40] !== "-" && cut.lastIndexOf("-") >= 12) cut = cut.slice(0, cut.lastIndexOf("-"));
+  return "ade/" + (cut.replace(/-+$/g, "") || "work");
+}
 /** With several harnesses, each agent's branch: the stem, then the CLI ("ade/fix-login-codex"). */
 export const compareBranches = (stem: string, providers: ProviderId[]) => providers.map((p) => `${stem}-${p}`);
 /** A stem none of whose branches exists yet ("ade/fix-login-2" after a first run made ade/fix-login-claude). */
@@ -339,7 +341,7 @@ export function NewAgentDialog() {
                 <Input
                   value={branch()}
                   onChange={({ value }) => branch.set(value)}
-                  placeholder={branchPreview(prompt().split("\n")[0] ?? "")}
+                  placeholder={prompt().trim() ? branchPreview(prompt().split("\n")[0] ?? "") : "Named from the first message"}
                   accessibilityLabel="New branch name"
                   autoCorrect={false}
                   autoCapitalize="none"

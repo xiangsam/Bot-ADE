@@ -451,6 +451,8 @@ export class AgentManager extends EventEmitter {
         (branch) => {
           if (branch) {
             this.emit("log", `worktree ${w.id}: branch ${w.branch} → ${branch}`);
+            // Archived meanwhile: its record must name the branch it can be restored on.
+            for (const x of this.state.state.archived) if (x.worktree?.path === w.path && x.worktree.branch === w.branch) x.worktree.branch = branch;
             w.branch = branch;
           }
         },
@@ -918,7 +920,7 @@ export class AgentManager extends EventEmitter {
     else if (p.worktree) {
       const name = p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim().split("\n")[0] || "work";
       const reserved = this.state.state.archived.flatMap((x) => (x.worktree ? [x.cwd] : []));
-      const named = !!(p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim());
+      const named = !!(p.worktree.branch?.trim() || p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim());
       wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved, provisional: !named });
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
       this.state.state.worktrees = [wt, ...(this.state.state.worktrees ?? [])];

@@ -227,6 +227,7 @@ test("a provisional branch takes the agent's title, unless it was pushed or move
   assert.equal(git(w.path, "symbolic-ref", "--short", "HEAD"), "ade/fix-login-2");
   // Named once there is a title; never one given, existing, or pushed.
   assert.equal((await createWorktree({ repo: r, name: "x", provisional: true, branch: "ade/fix-login" })).provisional, undefined);
+  assert.equal((await createWorktree({ repo: r, name: "work", provisional: true, branch: "feature-x" })).provisional, undefined);
   const pushed = await createWorktree({ repo: r, name: "work", provisional: true });
   git(r, "update-ref", `refs/remotes/origin/${pushed.branch}`, "HEAD");
   assert.equal(await renameBranch(pushed, "Something"), null);

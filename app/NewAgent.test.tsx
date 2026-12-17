@@ -23,3 +23,9 @@ test("⇧-click picks several harnesses; Start names how many; a plain click goe
   expect(app.texts()).toContain("Start");
   expect(app.texts()).not.toContain("Start 3 Agents");
 });
+
+test("a branch preview is cut on a whole word, as the core names it", async () => {
+  const { branchPreview } = await import("./src/features/NewAgent");
+  expect(branchPreview("Fix the login bug — just reply OK, change nothing")).toBe("ade/fix-the-login-bug-just-reply-ok-change");
+  expect(branchPreview("")).toBe("ade/work");
+});
