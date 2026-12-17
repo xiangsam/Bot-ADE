@@ -74,14 +74,14 @@ export function TodayView() {
       </View>
       <If
         when={groups().length}
-        else={<Text class="px-1 text-[13px] text-muted-foreground">No agent has worked today.</Text>}
+        else={<Text class="px-4 text-[13px] text-muted-foreground">No agent has worked today.</Text>}
       >
         {/* One quiet list, as the sidebar: repo names as headers, plain rows under them. */}
         <View class="gap-3" role="list" accessibilityLabel="Today's agents">
           <Each of={groups()} key={(g) => g.key}>
             {(g) => (
               <View class="gap-0.5">
-                <Text role="header" class="px-2 pb-0.5 text-[12px] font-semibold text-muted-foreground">
+                <Text role="header" class="px-4 pb-0.5 text-[12px] font-semibold text-muted-foreground">
                   {g().name}
                 </Text>
                 <Each of={g().list} key={(a) => a.id}>
@@ -91,7 +91,7 @@ export function TodayView() {
                       focusable
                       onPress={() => select(a().id)}
                       accessibilityLabel={`${a().title}, ${statusOf(a(), now) || "idle"}, ${listTime(a().activityMs)}`}
-                      class="h-[30px] flex-row items-center gap-2.5 rounded-[6px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+                      class="h-[30px] flex-row items-center gap-2.5 rounded-[6px] px-4 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <ProviderGlyph provider={a().provider} size={13} active={a().state !== "ended"} />
                       <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>

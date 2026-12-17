@@ -39,6 +39,8 @@ import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PullDown } from "../ui/PullDown";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
+import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
+import { isLargePaste, pasteFileName } from "../lib/paste";
 import { ASKS_PERMISSION, PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
 
@@ -472,6 +474,34 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       { when: "always" },
     );
   });
+  // ↑ in an empty composer brings back the last prompt, and ↑ again the one before; ↓ comes forward,
+  // past the newest to an empty draft. Bound only while the composer has the focus and the draft is
+  // empty or still the recalled prompt, so ↑ and ↓ move the caret everywhere else.
+  const focused = signal(false);
+  const caret = signal({ start: 0, end: 0 });
+  const recall = signal<{ id: string; at: number } | null>(null);
+  const history = () => promptHistory(chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [i.text] : [])));
+  effect(() => {
+    if (!focused() || suggestions().length || fileSuggestions().length) return;
+    const hist = history();
+    const d = draft();
+    const r = recall();
+    const at = r && r.id === props.agent.id && hist[hist.length - 1 - r.at] === d ? r.at : null;
+    if (d !== "" && at === null) return;
+    const go = (dir: "up" | "down") => {
+      const next = recallStep(hist.length, at, dir);
+      if (next === undefined) return;
+      const text = next === null ? "" : hist[hist.length - 1 - next];
+      recall.set(next === null ? null : { id: props.agent.id, at: next });
+      setDraft(props.agent.id, text);
+      caret.set({ start: text.length, end: text.length });
+    };
+    const keys: Record<string, () => void> = {};
+    if (recallStep(hist.length, at, "up") !== undefined && recallKeyApplies(d, caret(), "up")) keys.up = () => go("up");
+    if (at !== null && recallKeyApplies(d, caret(), "down")) keys.down = () => go("down");
+    if (!Object.keys(keys).length) return;
+    return keymap.bind(keys, { when: "always" });
+  });
   const submit = () => {
     const items = suggestions();
     const files = fileSuggestions();
@@ -525,12 +555,19 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           value={draft()}
           onChange={({ value }) => setDraft(props.agent.id, value)}
           onSubmit={submit}
+          onFocus={() => focused.set(true)}
+          onBlur={() => focused.set(false)}
+          onSelectionChange={(s) => caret.set(s)}
           pasteBehavior="report"
           onPaste={(e) => {
             // Files become attachments; only plain text goes into the message.
             for (const f of e.files) attachData(props.agent.id, f);
             attachPaths(props.agent.id, e.uris);
-            if (!e.files.length && !e.uris.length && e.text) input?.insertText(e.text);
+            if (e.files.length || e.uris.length || !e.text) return;
+            if (isLargePaste(e.text)) {
+              attachData(props.agent.id, new File([e.text], pasteFileName(e.text), { type: "text/plain" }));
+              toast("Long paste attached as a text file");
+            } else input?.insertText(e.text);
           }}
           multiline
           submitBehavior="submit"

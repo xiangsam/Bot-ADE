@@ -292,3 +292,8 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   prompt goes to the bot as "Routine “title”: …" (started if needed; queued while it works). A
   daily run missed while ADE was closed runs once on opening the same day, never a day late. A
   prompt can't start with "!".
+
+## Recall and long pastes (v0.16.13)
+
+- **↑ recalls.** In an empty composer, ↑ brings back the last prompt sent to this agent, and ↑ again the one before (blank prompts dropped, a repeat kept once). ↓ comes forward, and past the newest leaves an empty draft. The keys are bound only while the composer has the focus and its draft is empty or still the recalled prompt, so ↑ and ↓ move the caret in anything typed. A recalled prompt of several lines gives ↑ to history only from its very start, and ↓ only from its very end. Slash and @ suggestions keep ↑ ↓ while they show.
+- **A paste of 32 KiB or more** goes with the message as a text file ("Pasted text 412 lines.txt", under `$ADE_HOME/files`), with a toast to say so. The composer stays readable, and the CLI's prompt isn't flooded with one huge input.

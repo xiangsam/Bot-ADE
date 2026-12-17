@@ -410,3 +410,31 @@ test("routines: typed times become HH:MM; the line reads one time style", async 
   expect(routineLine(r, now)).toBe(`Weekdays at ${timeText("09:00")} · Next: Tomorrow ${timeText("09:00")}`);
   expect(routineLine({ ...r, enabled: false, next: undefined }, now)).toBe(`Weekdays at ${timeText("09:00")} · Off`);
 });
+
+test("↑ recall: history oldest first, repeats once; steps stop at the ends; several lines only from the edges", async () => {
+  const { promptHistory, recallStep, recallKeyApplies } = await import("./src/lib/history");
+  expect(promptHistory(["a", " ", "b", "b ", "a"])).toEqual(["a", "b", "a"]);
+  expect(recallStep(3, null, "up")).toBe(0);
+  expect(recallStep(3, 1, "up")).toBe(2);
+  expect(recallStep(3, 2, "up")).toBe(undefined);
+  expect(recallStep(0, null, "up")).toBe(undefined);
+  expect(recallStep(3, 2, "down")).toBe(1);
+  expect(recallStep(3, 0, "down")).toBe(null);
+  expect(recallStep(3, null, "down")).toBe(undefined);
+  expect(recallKeyApplies("one line", { start: 3, end: 3 }, "up")).toBe(true);
+  expect(recallKeyApplies("a\nb", { start: 3, end: 3 }, "up")).toBe(false);
+  expect(recallKeyApplies("a\nb", { start: 0, end: 0 }, "up")).toBe(true);
+  expect(recallKeyApplies("a\nb", { start: 3, end: 3 }, "down")).toBe(true);
+  expect(recallKeyApplies("a\nb", { start: 0, end: 3 }, "down")).toBe(false);
+});
+
+test("a paste of 32 KiB or more goes as a text file", async () => {
+  const { isLargePaste, pasteFileName, LARGE_PASTE } = await import("./src/lib/paste");
+  expect(isLargePaste("x".repeat(LARGE_PASTE - 1))).toBe(false);
+  expect(isLargePaste("x".repeat(LARGE_PASTE))).toBe(true);
+  // 3 bytes each in UTF-8: 11,000 of them is over 32 KiB though the string is shorter.
+  expect(isLargePaste("中".repeat(11000))).toBe(true);
+  expect(isLargePaste("中".repeat(10000))).toBe(false);
+  expect(pasteFileName("a\nb\nc")).toBe("Pasted text 3 lines.txt");
+  expect(pasteFileName("a")).toBe("Pasted text 1 line.txt");
+});
