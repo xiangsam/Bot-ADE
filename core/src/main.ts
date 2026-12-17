@@ -3,6 +3,7 @@
 //   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
 import { projectFiles, projectPath } from "./projectfiles.ts";
 import { installedClis } from "./installed.ts";
+import { listModels } from "./models.ts";
 import { searchArchived } from "./sessions.ts";
 import { appendFileSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -166,6 +167,7 @@ const handlers: Record<string, Handler> = {
   },
   "cli.archive": (p) => mgr.archive(mgr.resolve(p.id)).then(() => ({ archived: true })),
   "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
+  "providers.models": (p) => listModels(!!p?.fresh),
   "providers.modes": () =>
     Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
   "fs.openAt": (p) => {

@@ -57,7 +57,10 @@ test("launch options become each CLI's flags; bad models and unknown modes are d
   const { launchArgs } = await import("../src/providers.ts");
   assert.deepEqual(launchArgs("claude", { model: "opus", mode: "plan" }), ["--model", "opus", "--permission-mode", "plan"]);
   assert.deepEqual(launchArgs("codex", { model: "gpt-5.5", mode: "read-only" }), ["-m", "gpt-5.5", "--sandbox", "read-only"]);
-  assert.deepEqual(launchArgs("pi", { model: "anthropic/claude-sonnet-5-5:high", mode: "low" }), ["--model", "anthropic/claude-sonnet-5-5:high", "--thinking", "low"]);
+  assert.deepEqual(launchArgs("pi", { model: "anthropic/claude-sonnet-5-5:high", mode: "low" }), ["--provider", "anthropic", "--model", "claude-sonnet-5-5:high", "--thinking", "low"]);
+  // A model id with slashes of its own: only the first one parts the provider.
+  assert.deepEqual(launchArgs("pi", { model: "magpie/kr-magpie/deepseek/deepseek-flash" }), ["--provider", "magpie", "--model", "kr-magpie/deepseek/deepseek-flash"]);
+  assert.deepEqual(launchArgs("pi", { model: "gpt-4o" }), ["--model", "gpt-4o"]);
   assert.deepEqual(launchArgs("claude", { model: "--dangerously-skip-permissions", mode: "bypassPermissions" }), []);
   assert.deepEqual(launchArgs("codex", { model: "a b" }), []);
   assert.deepEqual(launchArgs("codex", { mode: "on-request" }), ["--ask-for-approval", "on-request"]);

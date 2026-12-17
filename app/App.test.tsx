@@ -40,7 +40,7 @@ test("shows the empty state before any agent is selected", async () => {
 test("the empty window's composer hands its text to New Agent when there is no folder yet", async () => {
   const app = await open("./App.tsx", { width: 1100, height: 760 });
   await app.type("label:First message for Claude Code", "fix the login");
-  await app.press("Options…");
+  await app.press("Branch, Base and More…");
   expect(app.texts()).toContain("New Agent");
   await app.keyboard.press("mod+enter");
   expect(app.texts()).toContain("Choose a project folder.");
@@ -611,4 +611,28 @@ test("archiving asks only when something would be lost; Push names the default b
   expect(pushLabel({ branch: "main", defaultBranch: "main", upstream: "origin/main" } as any)).toBe("Push to origin/main");
   expect(pushLabel({ branch: "ade/fix", defaultBranch: "main", upstream: "origin/ade/fix" } as any)).toBe("Push");
   expect(pushLabel(null)).toBe("Push");
+});
+
+test("a CLI's model menu: its default, its models by group (submenus when long), and Other…", async () => {
+  const { providerModels } = await import("./src/store");
+  const { modelItems, modelPickLabel } = await import("./src/features/ModelPicker");
+  providerModels.set({
+    codex: { default: "a", models: [{ id: "a", label: "Model A", group: "Acme" }, { id: "b", label: "Model B", group: "Other Co" }] },
+    pi: { models: Array.from({ length: 16 }, (_, i) => ({ id: `p${i % 2}/m${i}`, label: `m${i}`, group: `p${i % 2}` })) },
+  });
+  const picked: (string | undefined)[] = [];
+  const codex = modelItems("codex", "b", (v) => picked.push(v), () => {});
+  expect(codex.map((x: any) => x.label ?? "—")).toEqual(["Default (Model A)", "—", "Acme", "Model A", "—", "Other Co", "Model B", "—", "Other…"]);
+  expect(codex.find((x: any) => x.label === "Model B").checked).toBe(true);
+  codex.find((x: any) => x.label === "Model A").onSelect();
+  codex[0].onSelect();
+  expect(picked).toEqual(["a", undefined]);
+  // A name the list doesn't have shows, checked, under Default.
+  expect(modelItems("codex", "zz", () => {})[1]).toMatchObject({ label: "zz", checked: true });
+  // Long and in several groups: a submenu each, the chosen one's marked.
+  const pi = modelItems("pi", "p1/m3", () => {});
+  expect(pi.filter((x: any) => x.submenu).map((x: any) => x.label)).toEqual(["p0", "p1 ✓"]);
+  expect(modelPickLabel("codex", undefined)).toBe("Model A");
+  expect(modelPickLabel("codex", "b")).toBe("Model B");
+  providerModels.set({});
 });

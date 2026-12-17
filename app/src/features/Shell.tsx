@@ -7,7 +7,8 @@ import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
 import { PullDown } from "../ui/PullDown";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { shortcutOf } from "../lib/commands";
+import { keyLabel, shortcutOf } from "../lib/commands";
+import { modelItems, modelPickLabel } from "./ModelPicker";
 import { choiceText, snoozeChoices } from "../lib/snooze";
 import { gitStep } from "./Git";
 import { setShortcutsOpen } from "./Shortcuts";
@@ -40,8 +41,8 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode } from "../store";
-import { Button, Kbd } from "../ui/Button";
+  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes } from "../store";
+import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
@@ -66,6 +67,26 @@ export function EmptyState() {
   const folder = () => chosen() ?? projects()[0]?.path ?? "";
   const provider = () => lastProvider();
   const label = () => PROVIDER_LABEL[provider()];
+  loadModels();
+  const model = () => launchModelOf(provider());
+  const mode = () => launchModeOf(provider());
+  const modes = () => providerModes()[provider()];
+  const pickModel = (e?: { pagePosition?: { x: number; y: number } }) =>
+    Menu.popup(
+      modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }), () =>
+        openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined }),
+      ),
+      e?.pagePosition,
+    );
+  const pickMode = (e?: { pagePosition?: { x: number; y: number } }) =>
+    Menu.popup(
+      [
+        { label: "Default", checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
+        { type: "separator" as const },
+        ...(modes()?.options ?? []).map((o) => ({ label: o.label, checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
+      ],
+      e?.pagePosition,
+    );
   const missing = () => cliMissing(provider());
   const start = async () => {
     const prompt = text().trim();
@@ -78,7 +99,14 @@ export function EmptyState() {
     const shell = provider() === "shell";
     // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
     const tree = !shell && inRepo() && lastWhere() === "worktree";
-    const a = await createAgent({ provider: provider(), cwd: folder(), prompt: shell ? undefined : prompt, worktree: tree ? {} : undefined });
+    const a = await createAgent({
+      provider: provider(),
+      cwd: folder(),
+      prompt: shell ? undefined : prompt,
+      model: shell ? undefined : model().trim() || undefined,
+      mode: shell ? undefined : mode() || undefined,
+      worktree: tree ? {} : undefined,
+    });
     busy.set(false);
     if (a && !shell) text.set("");
   };
@@ -165,14 +193,26 @@ export function EmptyState() {
                 onPress={pickWhere}
               />
             </If>
+            {/* The model and mode right here, as the agent's own composer has them. */}
+            <If when={provider() !== "shell"}>
+              <PullDown label={modelPickLabel(provider(), model() || undefined)} a11y={`Model: ${modelPickLabel(provider(), model() || undefined)}. Change`} onPress={pickModel} />
+            </If>
+            <If when={provider() !== "shell" && modes()}>
+              <PullDown
+                label={modes()?.options.find((o) => o.id === mode())?.label ?? `Default ${(modes()?.label ?? "mode").toLowerCase()}`}
+                a11y={`${modes()?.label ?? "Mode"}: ${modes()?.options.find((o) => o.id === mode())?.label ?? "Default"}. Change`}
+                onPress={pickMode}
+              />
+            </If>
             <View class="flex-1" />
-            <BaseButton
+            <IconButton
+              icon="more"
+              label="Branch, Base and More…"
+              shortcut={keyLabel("newAgent")}
+              tone="muted"
+              size="small"
               onPress={() => openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined })}
-              accessibilityLabel="More options: worktree, model, mode"
-              class="h-[24px] flex-row items-center rounded-[7px] px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Text class="text-[12px] text-muted-foreground">Options…</Text>
-            </BaseButton>
+            />
             <BaseButton
               onPress={start}
               disabled={busy() || !text().trim() || missing()}

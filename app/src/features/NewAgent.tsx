@@ -5,7 +5,8 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList, lastWhere, setLastWhere } from "../store";
+import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList, lastWhere, setLastWhere, launchModelOf, launchModeOf, setLaunchFor, loadModels } from "../store";
+import { ModelPicker } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -79,11 +80,12 @@ export function toggleHarness(chosen: ProviderId[], p: ProviderId, shift: boolea
 }
 /** "a, b and c" */
 const listText = (l: string[]) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`);
-const launchMemo = signal<Partial<Record<ProviderId, { model?: string; mode?: string }>>>({});
 
 export function NewAgentDialog() {
   /** The harnesses to start: one, or several side by side (⇧-click), each in its own worktree. */
   const chosen = signal<ProviderId[]>([lastProvider()]);
+  // Each CLI's models, read again on opening (at most once a minute).
+  loadModels();
   const provider = () => chosen()[0];
   const several = () => chosen().length > 1;
   // Per harness: a ⇧Space toggled it, so the press it becomes is not a second toggle.
@@ -175,14 +177,13 @@ export function NewAgentDialog() {
             ? "A pull request is checked out for one agent at a time."
             : null;
 
-  // Model and mode, remembered per CLI while the app runs.
-  // Unchanged here: Settings ▸ Agents' defaults.
-  const modelOf = (p: ProviderId) => launchMemo()[p]?.model ?? settings().launch?.[p]?.model ?? "";
-  const modeOf = (p: ProviderId) => launchMemo()[p]?.mode ?? settings().launch?.[p]?.mode ?? "";
+  // Model and mode, remembered per CLI while the app runs (the empty window's too); unchanged
+  // here: Settings ▸ Agents' defaults.
+  const modelOf = launchModelOf;
+  const modeOf = launchModeOf;
   const model = () => modelOf(provider());
   const mode = () => modeOf(provider());
-  const setLaunch = (patch: { model?: string; mode?: string }) =>
-    launchMemo.set({ ...launchMemo(), [provider()]: { ...launchMemo()[provider()], ...patch } });
+  const setLaunch = (patch: { model?: string; mode?: string }) => setLaunchFor(provider(), patch);
   const modes = () => providerModes()[provider()];
   /** With several: each one's branch, on a stem no earlier run took. */
   const wantedStem = () => branch().trim() || branchPreview(prompt().split("\n")[0] ?? "", branchPrefix());
@@ -450,31 +451,9 @@ export function NewAgentDialog() {
         <View class="flex-row gap-4">
           <View class="flex-1 gap-2">
             <Text class="text-[12px] font-medium text-muted-foreground">Model</Text>
-            <Input
-              value={model()}
-              onChange={({ value }) => setLaunch({ model: value })}
-              placeholder={provider() === "pi" ? "Default (provider/id)" : "Default"}
-              accessibilityLabel="Model"
-              autoCorrect={false}
-              autoCapitalize="none"
-              class="h-[28px] rounded-[7px] border border-input bg-field px-2.5 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
-            />
-            <If when={provider() === "claude"}>
-              <View class="flex-row gap-1.5">
-                <Each of={["opus", "sonnet", "haiku"]} key="index">
-                  {(m) => (
-                    <BaseButton
-                      onPress={() => setLaunch({ model: model() === m() ? "" : m() })}
-                      accessibilityLabel={`Use ${m()}`}
-                      accessibilityState={{ selected: model() === m() }}
-                      class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${model() === m() ? "bg-selection" : "hover:bg-hover"}`}
-                    >
-                      <Text class={`text-[12px] ${model() === m() ? "font-medium text-foreground" : "text-muted-foreground"}`}>{m()[0].toUpperCase() + m().slice(1)}</Text>
-                    </BaseButton>
-                  )}
-                </Each>
-              </View>
-            </If>
+            <View class="flex-row">
+              <ModelPicker provider={provider()} value={model() || undefined} onCommit={(v) => setLaunch({ model: v ?? "" })} />
+            </View>
           </View>
           <If when={modes()}>
             <View class="gap-2">

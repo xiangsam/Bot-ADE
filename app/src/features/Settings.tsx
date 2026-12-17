@@ -27,6 +27,7 @@ import {
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { PullDown } from "../ui/PullDown";
+import { ModelPicker } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
 import { Toggle } from "../ui/Toggle";
 import { cleanUpNow } from "./actions";
@@ -367,7 +368,7 @@ function Agents() {
   return (
     <>
       <Text class="px-1 text-[12px] text-muted-foreground">
-        What New Agent starts each CLI with. A model is named as the CLI names it; left empty, the CLI uses its own default.
+        What New Agent starts each CLI with. The models are the ones each CLI lists; Default is the one its own settings name.
       </Text>
       <Each of={AGENT_CLIS} key={(p) => p}>
         {(p) => {
@@ -388,7 +389,7 @@ function Agents() {
               </View>
               <View class="overflow-hidden rounded-[10px] border border-line bg-card">
                 <Row label="Model">
-                  <ModelField provider={p()} value={launch().model} onCommit={(model) => set({ model })} />
+                  <ModelPicker flush provider={p()} value={launch().model} onCommit={(model) => set({ model })} />
                 </Row>
                 <Row label={modes()?.label ?? "Mode"} last>
                   <PullDown
@@ -425,61 +426,6 @@ function installNote(id: ProviderId): string {
   const c = installedClis()?.find((x) => x.id === id);
   if (!c) return "";
   return c.path ? (c.version ?? "Installed") : "Not installed";
-}
-
-const CLAUDE_MODELS = [
-  { value: "opus", label: "Opus" },
-  { value: "sonnet", label: "Sonnet" },
-  { value: "haiku", label: "Haiku" },
-];
-
-/** A CLI's default model. Claude's is a pop-up of its aliases with "Other…" for any name; the
- * others are a field. A typed name is kept on Return or leaving the field, not per keystroke. */
-function ModelField(props: { provider: ProviderId; value?: string; onCommit: (v: string | undefined) => void }) {
-  const draft = signal(props.value ?? "");
-  const other = signal(false);
-  effect(() => draft.set(props.value ?? ""));
-  const commit = () => {
-    const v = draft().trim() || undefined;
-    if (v !== props.value) props.onCommit(v);
-  };
-  const field = () => (
-    <Input
-      value={draft()}
-      onChange={({ value }) => draft.set(value)}
-      onSubmit={commit}
-      onBlur={commit}
-      autoFocus={other()}
-      placeholder={props.provider === "claude" ? "Model name" : "CLI default"}
-      accessibilityLabel={`${PROVIDER_LABEL[props.provider]} default model`}
-      class="h-[24px] w-[160px] rounded-[6px] border border-input bg-background px-2 text-right text-[12px] text-foreground focus:outline-2 focus:outline-ring"
-    />
-  );
-  if (props.provider !== "claude") return field();
-  const alias = () => CLAUDE_MODELS.find((m) => m.value === props.value);
-  const custom = () => other() || (!!props.value && !alias());
-  return (
-    <View class="flex-row items-center gap-1.5">
-      <If when={custom()}>{field()}</If>
-      <PullDown
-        flush
-        label={alias()?.label ?? (custom() ? "Other" : "CLI default")}
-        a11y="Claude Code default model"
-        onPress={(e) =>
-          Menu.popup(
-            [
-              { label: "CLI default", checked: !props.value && !other(), onSelect: () => (other.set(false), props.onCommit(undefined)) },
-              { type: "separator" as const },
-              ...CLAUDE_MODELS.map((m) => ({ label: m.label, checked: props.value === m.value, onSelect: () => (other.set(false), props.onCommit(m.value)) })),
-              { type: "separator" as const },
-              { label: "Other…", checked: custom(), onSelect: () => other.set(true) },
-            ],
-            e?.pagePosition,
-          )
-        }
-      />
-    </View>
-  );
 }
 
 function Notifications() {

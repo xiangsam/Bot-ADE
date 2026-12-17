@@ -998,6 +998,33 @@ export function slashCommandsOf(id: string): SlashCommand[] {
 export type ModeSet = { label: string; options: { id: string; label: string }[] };
 export const providerModes = signal<Partial<Record<ProviderId, ModeSet>>>({});
 
+// ---- each CLI's models, as the CLI itself lists them (core/src/models.ts) -------------------
+export interface ModelChoice {
+  id: string;
+  label: string;
+  group?: string;
+}
+export interface ModelList {
+  models: ModelChoice[];
+  default?: string;
+}
+export const providerModels = signal<Partial<Record<ProviderId, ModelList>>>({});
+let modelsAt = 0;
+/** Read again at most once a minute, unless `fresh` (a CLI was just installed or set up). */
+export function loadModels(fresh = false) {
+  if (!fresh && Date.now() - modelsAt < 60_000) return;
+  modelsAt = Date.now();
+  core.call("providers.models", { fresh }).then((m) => providerModels.set(m ?? {}), () => (modelsAt = 0));
+}
+
+/** The model and mode a new agent of each CLI starts with: what was last picked while the app
+ * runs (New Agent, the empty window), else Settings ▸ Agents' defaults. */
+const launchMemo = signal<Partial<Record<ProviderId, { model?: string; mode?: string }>>>({});
+export const launchModelOf = (p: ProviderId) => launchMemo()[p]?.model ?? settings().launch?.[p]?.model ?? "";
+export const launchModeOf = (p: ProviderId) => launchMemo()[p]?.mode ?? settings().launch?.[p]?.mode ?? "";
+export const setLaunchFor = (p: ProviderId, patch: { model?: string; mode?: string }) =>
+  launchMemo.set({ ...launchMemo(), [p]: { ...launchMemo()[p], ...patch } });
+
 /** Where the core writes its log (Help ▸ Show Logs in Finder). */
 export const logsPath = () => coreState().logs;
 /** Installed editors and terminals, for the Open In menus (filled when the core starts). */
@@ -1127,6 +1154,7 @@ async function refreshAll() {
     refreshProjects();
     core.call("fs.apps").then((a) => installedApps.set(a), () => {});
     core.call("providers.modes").then((m) => providerModes.set(m), () => {});
+    loadModels(true);
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);

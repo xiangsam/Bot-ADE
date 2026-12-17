@@ -429,3 +429,12 @@ Every item of both reviews is done, except those marked otherwise. Versions are 
 | Claude's Notification/idle_prompt hook (#4) | — | declined as redundant: herdr-core already reports Claude Code's status, needs-you included (`reportsStatus`) |
 | Other machines (#15) | — | out of scope, by the user's choice |
 | Section 3 (ACP/SDK drivers, structured rewind, CLI handoff, mobile, voice, browser tab, plugins, cloud automation, MCP server, bypass modes) | — | skipped, for the reasons the review gives |
+
+## Models from the CLIs, picked in place (v0.16.61)
+
+Each CLI's models are read from the CLI itself (core `models.ts`, RPC `providers.models`, cached five minutes):
+- **Claude Code:** its aliases, plus `modelPicker.options` from `~/.claude/settings.json`. Its default comes from that file's `"model"`.
+- **Codex:** `codex debug models`, which includes custom providers and their catalogs. Hidden models are left out. Its default is the top-level `model` in `config.toml`, which is only read.
+- **Pi:** `pi --list-models`, as `provider/model`. Its default comes from its `settings.json`. A Pi model starts with `--provider p --model rest`, because its own id may contain slashes.
+
+The empty window's composer has Model and Mode pull-downs beside the harness and project, so starting an agent never needs another dialog. The "…" button there still opens New Agent for a branch, base or pull request. New Agent, Settings ▸ Agents and the chat's Claude model menu use the same pop-up (`ModelPicker.tsx`). Its first row is the default the CLI's own config names, and the models follow under their group, in a submenu per group when the list is long. "Other…" takes any name. A typed field shows only when that is chosen, or when the CLI lists nothing.

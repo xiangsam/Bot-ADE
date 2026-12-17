@@ -1,0 +1,120 @@
+// The models each CLI offers, read from the CLI itself, so New Agent and the composer can list
+// them instead of asking for a typed name:
+// - Claude Code: its aliases (Opus, Sonnet, Haiku; ANTHROPIC_DEFAULT_*_MODEL may point them
+//   elsewhere, and Claude Code follows that) plus the user's own `modelPicker.options` in ~/.claude/settings.json; its default from "model".
+// - Codex: `codex debug models` (the catalog as Codex resolves it, custom providers included),
+//   the listed ones only; its default from config.toml's top-level `model` (read, never written).
+// - Pi: `pi --list-models` (provider and model columns); its default from settings.json.
+// Each is read in the user's login shell, as agents start, at most once every five minutes.
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export interface ModelChoice {
+  /** What the CLI is started with (`--model`, `-m`). */
+  id: string;
+  label: string;
+  /** A heading the menu groups it under (Pi's provider, Codex's source). */
+  group?: string;
+}
+export interface ModelList {
+  models: ModelChoice[];
+  /** The model the CLI starts with when none is given, as its own config names it. */
+  default?: string;
+}
+export type ModelsByCli = Partial<Record<"claude" | "codex" | "pi", ModelList>>;
+
+const readText = (p: string) => {
+  try {
+    return readFileSync(p, "utf8");
+  } catch {
+    return "";
+  }
+};
+const readJson = (p: string): any => {
+  try {
+    return JSON.parse(readText(p));
+  } catch {
+    return null;
+  }
+};
+
+/** Claude Code's settings → its choices. */
+export function claudeModels(settings: any): ModelList {
+  const models: ModelChoice[] = ["opus", "sonnet", "haiku"].map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1), group: "Aliases" }));
+  const seen = new Set(models.map((m) => m.id));
+  for (const o of Array.isArray(settings?.modelPicker?.options) ? settings.modelPicker.options : []) {
+    const id = typeof o?.model === "string" ? o.model.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    models.push({ id, label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : id, group: "Your models" });
+  }
+  return { models, default: typeof settings?.model === "string" ? settings.model : undefined };
+}
+
+/** `codex debug models` → the models it lists (hidden ones left out), in its order. */
+export function codexModels(json: string, config: string): ModelList {
+  let d: any;
+  try {
+    d = JSON.parse(json);
+  } catch {
+    d = null;
+  }
+  const list: any[] = Array.isArray(d) ? d : Array.isArray(d?.models) ? d.models : [];
+  const models: ModelChoice[] = [];
+  for (const m of list.slice().sort((a, b) => (a?.priority ?? 0) - (b?.priority ?? 0))) {
+    if (typeof m?.slug !== "string" || m.visibility === "hide") continue;
+    const name = typeof m.display_name === "string" && m.display_name.trim() ? m.display_name.trim() : m.slug;
+    // "DeepSeek V4 Pro · DeepSeek · kr-magpie": the name, under its source.
+    const [label, ...rest] = name.split(" · ");
+    models.push({ id: m.slug, label: label!, group: rest.length ? rest.join(" · ") : undefined });
+  }
+  // Only the top level: a table's `model` (a profile's, a provider's) isn't the default.
+  const top = config.split(/^\s*\[/m)[0] ?? "";
+  const def = top.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
+  return { models, default: def };
+}
+
+/** `pi --list-models`'s table → "provider/model" ids, grouped by provider. */
+export function piModels(table: string, settings: any): ModelList {
+  const models: ModelChoice[] = [];
+  for (const line of table.split("\n")) {
+    const [provider, model] = line.trim().split(/\s+/);
+    if (!provider || !model || provider === "provider") continue;
+    models.push({ id: `${provider}/${model}`, label: model, group: provider });
+  }
+  const def = settings?.defaultProvider && settings?.defaultModel ? `${settings.defaultProvider}/${settings.defaultModel}` : undefined;
+  return { models, default: def };
+}
+
+const DONE = "ade-models-done";
+/** Runs `cmd` in the login shell; its output, or "" when it fails or doesn't finish. */
+function inShell(cmd: string): Promise<string> {
+  const shell = process.env.SHELL || "/bin/zsh";
+  return new Promise((res) =>
+    execFile(shell, ["-ilc", `${cmd} </dev/null 2>/dev/null\nprintf '\\n%s\\n' ${DONE}`], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (_e, out) => {
+      const s = String(out ?? "");
+      const i = s.lastIndexOf(DONE);
+      res(i < 0 ? "" : s.slice(0, i));
+    }),
+  );
+}
+
+let cached: { at: number; list: Promise<ModelsByCli> } | null = null;
+
+export function listModels(fresh = false): Promise<ModelsByCli> {
+  if (!fresh && cached && Date.now() - cached.at < 5 * 60_000) return cached.list;
+  const home = homedir();
+  const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  const codexDir = process.env.CODEX_HOME || join(home, ".codex");
+  const piDir = join(home, ".pi", "agent");
+  // The commands are fixed here, never taken from input.
+  const list = Promise.all([
+    Promise.resolve(claudeModels(readJson(join(claudeDir, "settings.json")))),
+    inShell("command -v codex >/dev/null && codex debug models").then((out) => codexModels(out.trim(), readText(join(codexDir, "config.toml")))),
+    inShell("command -v pi >/dev/null && pi --list-models").then((out) => piModels(out, readJson(join(piDir, "settings.json")))),
+  ]).then(([claude, codex, pi]) => ({ claude, codex, pi }));
+  cached = { at: Date.now(), list };
+  return list;
+}

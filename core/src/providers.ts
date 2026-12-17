@@ -128,7 +128,13 @@ export const validModel = (m: string | undefined) => !!m && /^[A-Za-z0-9][A-Za-z
 export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): string[] {
   if (!o || provider === "shell") return [];
   const out: string[] = [];
-  if (validModel(o.model)) out.push(provider === "codex" ? "-m" : "--model", o.model!);
+  if (validModel(o.model)) {
+    // Pi's list names a model as "provider/model", and a model's own id may hold slashes
+    // ("magpie/kr-magpie/deepseek/…"): the provider goes apart, as Pi's --provider.
+    const slash = o.model!.indexOf("/");
+    if (provider === "pi" && slash > 0) out.push("--provider", o.model!.slice(0, slash), "--model", o.model!.slice(slash + 1));
+    else out.push(provider === "codex" ? "-m" : "--model", o.model!);
+  }
   const mode = MODES[provider]?.options.find((m) => m.id === o.mode);
   if (mode) out.push(...mode.args);
   if (provider === "claude" && o.allow?.length) out.push("--allowedTools", ...o.allow);

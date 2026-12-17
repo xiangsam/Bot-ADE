@@ -1,6 +1,7 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
 import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
 import { keyLabel, shortcutOf } from "../lib/commands";
+import { modelItems, modelName, modelsOf } from "./ModelPicker";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, PromptCard as Card } from "../lib/core";
@@ -695,18 +696,16 @@ const without = (r: Record<string, string>, id: string) => {
 export function modelMenu(a: Agent) {
   const current = (a.usage?.model ?? a.model ?? "").toLowerCase();
   if (a.provider === "claude") {
-    return [
-      ...["opus", "sonnet", "haiku"].map((m) => ({
-        label: m[0].toUpperCase() + m.slice(1),
-        checked: current.includes(m),
-        onSelect: () => {
-          void sendMessage(a.id, `/model ${m}`);
-          if (a.state === "working" || a.state === "starting") modelAfter.set({ ...modelAfter(), [a.id]: m[0].toUpperCase() + m.slice(1) });
-        },
-      })),
-      { type: "separator" as const },
-      { label: "Other Model…", onSelect: () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model") },
-    ];
+    // The models Claude Code lists (its aliases, your model picker); the one it runs checked.
+    const listed = modelsOf("claude");
+    const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? listed.find((m) => m.group === "Aliases" && current.includes(m.id))?.id;
+    const items = modelItems("claude", now, (m) => {
+      if (!m) return;
+      void sendMessage(a.id, `/model ${m}`);
+      if (a.state === "working" || a.state === "starting") modelAfter.set({ ...modelAfter(), [a.id]: modelName("claude", m) ?? m });
+    }, () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model"));
+    // Its first row is "Default": a running session has a model already, so that row goes.
+    return items.slice(items[1]?.type === "separator" ? 2 : 1);
   }
   if (a.provider === "shell") return [{ label: "A terminal has no model", disabled: true }];
   return [
