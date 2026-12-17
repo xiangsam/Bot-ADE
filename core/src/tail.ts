@@ -15,6 +15,11 @@ export class JsonlTail {
   private onLines: (lines: string[]) => void;
   private resolvePath?: () => string;
 
+  /** The file it follows now. */
+  get file(): string {
+    return this.path;
+  }
+
   constructor(path: string, onLines: (lines: string[]) => void, resolvePath?: () => string) {
     this.path = path;
     this.onLines = onLines;

@@ -164,3 +164,10 @@ test("long tool output: the row carries the start, the projector keeps all of it
   const b = pi.push(j({ type: "message", id: "b1", message: { role: "bashExecution", command: "echo hi", output: "hi\n", exitCode: 0 } }));
   assert.deepEqual([(b.upserts[0] as any).result, (b.upserts[0] as any).resultChars, pi.full.size], ["hi", undefined, 0]);
 });
+
+test("claude: a background Agent call keeps running after its launch note", () => {
+  const p = new ClaudeProjector();
+  p.push(j({ type: "assistant", uuid: "a", message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "Review", prompt: "x" } }] } }));
+  const r = p.push(j({ type: "user", uuid: "u", message: { content: [{ type: "tool_result", tool_use_id: "ag", content: [{ type: "text", text: "Async agent launched successfully.\nagentId: a1" }] }] } }));
+  assert.equal(r.upserts.length, 0);
+});

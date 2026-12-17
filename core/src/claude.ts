@@ -86,8 +86,14 @@ export class ClaudeProjector {
             if (b?.type === "tool_result") {
               const t = this.tools.get(b.tool_use_id);
               if (t) {
+                const text = resultText(b.content);
+                if (!b.is_error && /^Async agent launched/.test(text)) {
+                  // A background sub-agent: the row runs on (the core follows the sub-agent's own
+                  // transcript) and its internal launch note is not output.
+                  continue;
+                }
                 t.status = b.is_error ? "error" : "done";
-                Object.assign(t, toolOutput(this.full, t.id, resultText(b.content)));
+                Object.assign(t, toolOutput(this.full, t.id, text));
                 upserts.push({ ...t });
               }
             } else if (b?.type === "text") texts.push(b.text);

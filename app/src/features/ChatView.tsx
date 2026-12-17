@@ -299,6 +299,12 @@ function DiffView(props: { diff: string }) {
   );
 }
 
+/** A sub-agent's work so far: "3 tool uses · Read main.ts" while it runs, the count once done. */
+export function subagentLine(p: { tools: number; last?: string }, running: boolean): string {
+  const n = p.tools === 0 ? "Starting" : `${p.tools} tool use${p.tools === 1 ? "" : "s"}`;
+  return running && p.last ? `${n} · ${p.last}` : n;
+}
+
 /** The most of a whole output the row lays out; Copy Output still takes all of it. */
 const SHOWN_CHARS = 200_000;
 const count = (n: number) => n.toLocaleString("en-US");
@@ -358,6 +364,11 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
           <Chevron open={open()} />
         </If>
       </View>
+      <If when={props.item().progress}>
+        <Text class="mt-1 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
+          {subagentLine(props.item().progress!, props.item().status === "running")}
+        </Text>
+      </If>
       <If when={open()}>
         <View class={props.item().diff ? "mt-1.5 gap-1.5" : "mt-1.5 gap-2 rounded-[8px] border border-line bg-code px-3 py-2.5"}>
           <If when={props.item().diff} else={
@@ -382,10 +393,10 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
               </Text>
             </Scroll>
             <If when={props.item().resultChars && (!full() || full()!.length > SHOWN_CHARS)}>
-              <View class="flex-row items-center justify-between gap-3">
+              <View class="mt-1 flex-row items-center justify-between gap-3 border-t border-line pt-2">
                 <Text class="text-[11px] text-muted-foreground">
                   {full()
-                    ? `Showing the first ${count(SHOWN_CHARS)} of ${count(props.item().resultChars!)} characters. Copy Output takes all of it.`
+                    ? `Showing the first ${count(SHOWN_CHARS)} of ${count(props.item().resultChars!)} characters · Copy Output copies ${full()!.length < props.item().resultChars! ? `the first ${count(full()!.length)}` : "all of it"}`
                     : `Showing the first ${count(4000)} of ${count(props.item().resultChars!)} characters`}
                 </Text>
                 <If when={!full()}>

@@ -6,12 +6,13 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
-import type { ChatItem, Usage } from "./chat.ts";
+import { toolOutput, type ChatItem, type Usage } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { adeHome, StateStore } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
+import { ClaudeSubagents } from "./subagents.ts";
 
 export const L = {
   kind: "ade",
@@ -63,6 +64,9 @@ class Session {
   term: HcTerminal;
   sessionId?: string;
   projector?: Projector;
+  subagents?: ClaudeSubagents;
+  /** Finished Agent rows already looked up. */
+  subagentsDone = new Set<string>();
   tail?: JsonlTail;
   items = new Map<string, ChatItem>();
   order: string[] = [];
@@ -247,6 +251,7 @@ export class AgentManager extends EventEmitter {
       return p;
     });
     s.tail.start(400);
+    if (s.provider === "claude") s.subagents = new ClaudeSubagents(() => s.tail?.file ?? "");
   }
 
   private setSessionId(s: Session, sid: string) {
@@ -258,7 +263,12 @@ export class AgentManager extends EventEmitter {
     const changed: ChatItem[] = [];
     for (const line of lines) {
       const upd = s.projector!.push(line);
-      for (const it of upd.upserts) if (s.upsert(it)) changed.push(it);
+      for (let it of upd.upserts) {
+        // The projector knows nothing of sub-agent progress: keep what the row had.
+        const prev = it.kind === "tool" && !it.progress ? s.items.get(it.id) : undefined;
+        if (prev?.kind === "tool" && prev.progress) it = { ...it, progress: prev.progress };
+        if (s.upsert(it)) changed.push(it);
+      }
       if (upd.title) s.title = upd.title;
     }
     if (s.provider === "codex" && !s.sessionId && s.projector?.sessionId) this.setSessionId(s, s.projector.sessionId);
@@ -350,7 +360,36 @@ export class AgentManager extends EventEmitter {
       }
       this.checkSessionSwitch(s);
       if (s.pendingPrompt) this.maybeFlush(s);
+      if (s.subagents) this.followSubagents(s);
     }
+  }
+
+  /** Put each running Agent call's sub-agent progress on its row. */
+  private followSubagents(s: Session) {
+    // Running calls, and finished ones once (a quick sub-agent, or rows rebuilt after a restart).
+    const calls: string[] = [];
+    for (const it of s.items.values()) {
+      if (it.kind !== "tool" || (it.name !== "Agent" && it.name !== "Task")) continue;
+      if (it.status === "running") calls.push(it.id);
+      else if (!it.progress && !s.subagentsDone.has(it.id)) {
+        calls.push(it.id);
+        s.subagentsDone.add(it.id);
+      }
+    }
+    if (!calls.length) return;
+    const changed: ChatItem[] = [];
+    for (const [call, p] of s.subagents!.scan(calls)) {
+      const row = s.items.get(call);
+      if (row?.kind !== "tool") continue;
+      const next: ChatItem = { ...row, progress: { tools: p.tools, last: p.last } };
+      // A background sub-agent's row runs until the sub-agent ends its turn; its reply is the result.
+      if (p.done && row.status === "running") {
+        next.status = "done";
+        Object.assign(next, toolOutput(s.projector?.full ?? new Map(), call, p.summary ?? ""));
+      }
+      if (s.upsert(next)) changed.push(next);
+    }
+    if (changed.length && this.openChats.has(s.id)) this.emit("chat.items", { id: s.id, items: changed });
   }
 
   /** Send the first message once the CLI is ready for input. */
@@ -836,11 +875,12 @@ export class AgentManager extends EventEmitter {
   }
 
   /** A tool row's whole output, when its chat row carries only the start. */
-  toolOutput(id: string, item: string): { text: string } {
+  toolOutput(id: string, item: string): { text: string; kept: boolean } {
     const s = this.need(id);
     const full = s.projector?.full?.get(item);
     const row = s.items.get(item);
-    return { text: full ?? (row?.kind === "tool" ? (row.result ?? "") : "") };
+    // An old output can be gone from the core's budget; the row's start is all there is then.
+    return { text: full ?? (row?.kind === "tool" ? (row.result ?? "") : ""), kept: full !== undefined || !(row?.kind === "tool" && row.resultChars) };
   }
 
   async readScreen(id: string): Promise<string> {

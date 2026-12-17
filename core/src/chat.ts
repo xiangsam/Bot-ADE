@@ -16,6 +16,8 @@ export type ChatItem =
       result?: string;
       /** The whole output's length when `result` shows only its start (`chat.output` has all of it). */
       resultChars?: number;
+      /** A Claude Code sub-agent's work so far (Agent rows). */
+      progress?: { tools: number; last?: string };
       ts?: string;
     }
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error"; ts?: string }
@@ -46,7 +48,9 @@ export function clip(s: string, n: number): string {
 /** How much of a tool's output a chat row carries. */
 export const RESULT_CHARS = 4000;
 /** The most of one output the core keeps for "Show All". */
-const FULL_CHARS = 2_000_000;
+export const FULL_CHARS = 2_000_000;
+/** The most of all of one agent's outputs the core keeps: the oldest go first. */
+const FULL_BUDGET = 8_000_000;
 
 /** A tool row's output: its first RESULT_CHARS, the whole kept in `full` (by row id) when longer. */
 export function toolOutput(full: Map<string, string>, id: string, text: string): { result: string; resultChars?: number } {
@@ -55,7 +59,15 @@ export function toolOutput(full: Map<string, string>, id: string, text: string):
     full.delete(id);
     return { result: t, resultChars: undefined };
   }
+  full.delete(id);
   full.set(id, t.slice(0, FULL_CHARS));
+  let total = 0;
+  for (const v of full.values()) total += v.length;
+  for (const [k, v] of full) {
+    if (total <= FULL_BUDGET || k === id) break;
+    full.delete(k);
+    total -= v.length;
+  }
   return { result: clip(t, RESULT_CHARS), resultChars: t.length };
 }
 

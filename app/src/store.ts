@@ -289,8 +289,13 @@ export const pressKeys = (id: string, keys: string[], option?: string) =>
 const fullOutputs = signal<Record<string, string>>({});
 export const fullOutputOf = (agent: string, item: string): string | undefined => fullOutputs()[`${agent}\n${item}`];
 export async function loadFullOutput(agent: string, item: string): Promise<string | undefined> {
-  const r = await run("Couldn't load the output", () => core.call<{ text: string }>("chat.output", { id: agent, item }));
-  if (r) fullOutputs.update((m) => ({ ...m, [`${agent}\n${item}`]: r.text }));
+  const r = await run("Couldn't load the output", () => core.call<{ text: string; kept: boolean }>("chat.output", { id: agent, item }));
+  if (r && !r.kept) {
+    toast("This output is too old to keep in full. The terminal view still has it.", "error");
+    return undefined;
+  }
+  // Keep the last dozen loaded: each can be megabytes.
+  if (r) fullOutputs.update((m) => Object.fromEntries([...Object.entries(m).filter(([k]) => k !== `${agent}\n${item}`), [`${agent}\n${item}`, r.text]].slice(-12)));
   return r?.text;
 }
 export const putFile = (id: string, name: string, data: string) =>
