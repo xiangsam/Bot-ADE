@@ -184,3 +184,31 @@ test("changes: git's quoted and tab-ended names become the real paths", async ()
   const files = parseDiff(['diff --git "a/\\346\\227\\245.txt" "b/\\346\\227\\245.txt"', "new file mode 100644", "--- /dev/null", '+++ "b/\\346\\227\\245.txt"', "@@ -0,0 +1 @@", "+x", "diff --git a/with space.txt b/with space.txt", "--- a/with space.txt\t", "+++ b/with space.txt\t", "@@ -1 +1 @@", "-a", "+b"].join("\n"));
   expect(files.map((f) => f.path)).toEqual(["日.txt", "with space.txt"]);
 });
+
+test("folded steps: a finished stretch of two or more becomes one summary line", async () => {
+  const { foldsOf, foldSummary } = await import("./src/features/ChatView");
+  const t = (id: string, name: string, extra: any = {}) => ({ id, kind: "tool", name, title: id, status: "done", ...extra });
+  const items: any[] = [
+    { id: "u", kind: "user", text: "go" },
+    { id: "th", kind: "thinking", text: "hmm", ts: "2026-01-01T00:00:00Z" },
+    t("b1", "Bash"),
+    t("b2", "Bash", { status: "error" }),
+    t("e1", "Edit", { diff: "@@\n+x", detail: "a.ts" }),
+    t("e2", "Edit", { diff: "@@\n+y", detail: "a.ts", ts: "2026-01-01T00:01:12Z" }),
+    { id: "a", kind: "assistant", text: "done" },
+    t("solo", "Bash"),
+    t("live1", "Read"),
+  ];
+  expect(foldSummary(items.slice(1, 6))).toBe("Ran 2 commands, edited 1 file, 1 other step");
+  const f = foldsOf(items, true, {});
+  expect(f.get(1)).toEqual({ head: true, headId: "th", open: false, summary: "Ran 2 commands, edited 1 file, 1 other step · 1m 12s", failed: 1 });
+  expect(f.get(5)?.head).toBe(false);
+  expect(f.has(0) || f.has(6)).toBe(false);
+  // The last stretch is still growing while the agent works; once it rests, it folds too.
+  expect(f.has(7)).toBe(false);
+  expect(foldsOf(items, false, {}).get(7)?.summary).toBe("Ran 1 command, read 1 file");
+  // Opened by the user, or by a find match inside it.
+  expect(foldsOf(items, true, { "fold:th": true }).get(3)?.open).toBe(true);
+  expect(foldsOf(items, true, {}, new Set([4])).get(1)?.open).toBe(true);
+  expect(foldSummary([{ id: "x", kind: "thinking", text: "" }, { id: "y", kind: "thinking", text: "" }] as any)).toBe("Thought 2 times");
+});

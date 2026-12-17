@@ -521,6 +521,100 @@ function replyPlain(markdown: string): string {
   return t;
 }
 
+// ---- folded steps --------------------------------------------------------------
+// As in Alma: once a stretch of tool calls and thinking is over (text, a message or the end of the
+// turn came after it), it folds into one line, "Ran 4 commands, edited 2 files · 1m 12s ›".
+
+/** A finished stretch of two or more steps, as a summary. */
+export function foldSummary(steps: readonly ChatItem[]): string {
+  let commands = 0, edits = 0, reads = 0, searches = 0, thoughts = 0, other = 0;
+  const files = new Set<string>();
+  for (const it of steps) {
+    if (it.kind === "thinking") thoughts++;
+    else if (it.kind !== "tool") other++;
+    else if (it.diff || /edit|write|patch|notebook/i.test(it.name)) {
+      edits++;
+      files.add(it.detail || it.title);
+    } else if (/bash|shell|exec|command/i.test(it.name)) commands++;
+    else if (/^read|view/i.test(it.name)) reads++;
+    else if (/grep|glob|search|find/i.test(it.name)) searches++;
+    else other++;
+  }
+  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  const parts: string[] = [];
+  if (commands) parts.push(`Ran ${n(commands, "command")}`);
+  if (edits) parts.push(`${parts.length ? "edited" : "Edited"} ${n(files.size || edits, "file")}`);
+  if (reads) parts.push(`${parts.length ? "read" : "Read"} ${n(reads, "file")}`);
+  if (searches) parts.push(`${parts.length ? "searched" : "Searched"} ${searches === 1 ? "once" : `${searches} times`}`);
+  const rest = other + (parts.length ? thoughts : 0);
+  if (!parts.length && thoughts && !other) parts.push(thoughts === 1 ? "Thought" : `Thought ${thoughts} times`);
+  else if (rest) parts.push(parts.length ? n(rest, "other step") : n(rest, "step"));
+  return parts.join(", ");
+}
+
+/** "2m 14s" between the first and last step, when the transcript dates them. */
+function spanText(steps: readonly ChatItem[]): string {
+  const ts = steps.map((s) => (s.ts ? Date.parse(s.ts) : NaN)).filter((x) => !Number.isNaN(x));
+  if (ts.length < 2) return "";
+  const sec = Math.round((Math.max(...ts) - Math.min(...ts)) / 1000);
+  if (sec < 1) return "";
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+}
+
+export type Fold = { head: boolean; headId: string; open: boolean; summary: string; failed: number };
+
+/** Which rows fold: index → its stretch. `live`: the agent is still in a turn, so the last
+ * stretch stays open while it grows. `forced`: rows a find match is in (their stretch opens). */
+export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
+  const out = new Map<number, Fold>();
+  const isStep = (it: ChatItem) => it.kind === "tool" || it.kind === "thinking";
+  for (let i = 0; i < items.length; ) {
+    if (!isStep(items[i])) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < items.length && isStep(items[j])) j++;
+    const done = j < items.length || !live;
+    const steps = items.slice(i, j);
+    if (done && steps.length >= 2 && !steps.some((s) => s.kind === "tool" && s.status === "running")) {
+      const headId = items[i].id;
+      let open = !!opened[`fold:${headId}`];
+      for (let k = i; k < j; k++) if (forced.has(k)) open = true;
+      const span = spanText(steps);
+      const summary = foldSummary(steps) + (span ? ` · ${span}` : "");
+      const failed = steps.filter((s) => s.kind === "tool" && s.status === "error").length;
+      for (let k = i; k < j; k++) out.set(k, { head: k === i, headId, open, summary, failed });
+    }
+    i = j;
+  }
+  return out;
+}
+
+function FoldRow(props: { fold: Fold }) {
+  return (
+    <View class={`${COLUMN} py-[2px]`}>
+      <View
+        role="button"
+        focusable
+        accessibilityLabel={`${props.fold.summary}${props.fold.failed ? `, ${props.fold.failed} failed` : ""}`}
+        accessibilityState={{ expanded: props.fold.open }}
+        onPress={() => toggle(`fold:${props.fold.headId}`)}
+        class="-ml-1.5 flex-row items-center gap-1.5 self-start max-w-full rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Icon name="tool" size={13} tint={tint("faint")} />
+        <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {props.fold.summary}
+        </Text>
+        <If when={props.fold.failed}>
+          <Text class="text-[13px] text-destructive">{`· ${props.fold.failed} failed`}</Text>
+        </If>
+        <Chevron open={props.fold.open} />
+      </View>
+    </View>
+  );
+}
+
 /** One find match: in a message, the range of its shown text; in a tool or command row, the row. */
 export type FindMatch = { index: number; start?: number; end?: number };
 
@@ -545,12 +639,24 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind }) {
+function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
+  // A folded stretch: its first row shows the summary, the others nothing until it opens.
   return (
+    <If
+      when={!props.fold || props.fold.open}
+      else={
+        <If when={props.fold?.head} else={<View />}>
+          <FoldRow fold={props.fold!} />
+        </If>
+      }
+    >
     <Enter id={id()}>
       <View>
+      <If when={props.fold?.head}>
+        <FoldRow fold={props.fold!} />
+      </If>
       {kind() === "user" ? (
         <UserRow item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
       ) : kind() === "assistant" ? (
@@ -566,6 +672,7 @@ function Row(props: { agent: string; item: () => ChatItem; provider: string; fin
       )}
       </View>
     </Enter>
+    </If>
   );
 }
 
@@ -644,6 +751,11 @@ export function ChatView(props: { agentId: string }) {
     });
     return out;
   });
+  const folds = computed(() => {
+    const st = agent()?.state;
+    const live = st === "working" || st === "starting" || st === "blocked";
+    return foldsOf(items(), live, expanded(), new Set(rowFinds().keys()));
+  });
   return (
     <View class="flex-1">
       <If when={isFindOpen()}>
@@ -685,7 +797,7 @@ export function ChatView(props: { agentId: string }) {
           </View>
         }
       >
-        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} />}
       </List>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away()} rise={6}>
