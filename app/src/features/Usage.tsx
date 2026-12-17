@@ -1,0 +1,135 @@
+// Usage (⌘U): the tokens each open agent's session has used, read from its transcript, as T3's
+// usage view shows them. Cost only where the CLI records it (Pi); ADE keeps no price list.
+import { keymap, Scroll, signal, Text, View } from "nsh";
+import { Dialog } from "nsh/base";
+import type { Agent } from "../lib/core";
+import { tokens } from "../lib/format";
+import { agents, select } from "../store";
+import { Button } from "../ui/Button";
+import { ProviderGlyph } from "../ui/Icon";
+import { modelLabel } from "../ui/Meter";
+
+const open = signal(false);
+export const openUsage = () => open.set(true);
+
+export interface UsageRow {
+  agent: Agent;
+  input: number;
+  cached: number;
+  output: number;
+  total: number;
+  cost?: number;
+}
+
+/** The agents that used tokens, most first, and their sum. */
+export function usageSummary(list: readonly Agent[]): { rows: UsageRow[]; input: number; cached: number; output: number; total: number; cost?: number } {
+  const rows: UsageRow[] = [];
+  for (const a of list) {
+    const u = a.usage;
+    if (!u || a.provider === "shell") continue;
+    const input = u.input ?? 0;
+    const cached = u.cached ?? 0;
+    const output = u.output ?? 0;
+    const total = input + cached + output;
+    if (total > 0) rows.push({ agent: a, input, cached, output, total, cost: u.cost });
+  }
+  rows.sort((a, b) => b.total - a.total);
+  const sum = (k: "input" | "cached" | "output" | "total") => rows.reduce((n, r) => n + r[k], 0);
+  const costs = rows.filter((r) => r.cost !== undefined);
+  return { rows, input: sum("input"), cached: sum("cached"), output: sum("output"), total: sum("total"), cost: costs.length ? costs.reduce((n, r) => n + r.cost!, 0) : undefined };
+}
+
+/** "$0.42", or "<$0.01". */
+export const dollars = (n: number) => (n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`);
+
+function Stat(props: { label: string; value: string; last?: boolean }) {
+  return (
+    <View class={`flex-1 gap-0.5 px-4 py-3 ${props.last ? "" : "border-r border-line"}`} accessible accessibilityLabel={`${props.label}: ${props.value}`}>
+      <Text class="text-[20px] font-semibold leading-[24px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+        {props.value}
+      </Text>
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+export function UsageSheet() {
+  keymap.bind("mod+u", () => open.set(!open()));
+  const sum = () => usageSummary(agents().filter((a) => a.role !== "bot" || !!a.usage));
+  return (
+    <Dialog
+      open={open()}
+      onOpenChange={(e) => open.set(e.open)}
+      closeOnEscape
+      accessibilityLabel="Usage"
+      animation="fade"
+      backdropClass="bg-transparent"
+      class="mx-auto mt-[10%] w-[560px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+    >
+      <View class="gap-0.5">
+        <Text role="header" class="text-[15px] font-semibold text-foreground">
+          Usage
+        </Text>
+        <Text class="text-[12px] text-muted-foreground">Tokens each open agent's session has used, from its transcript.</Text>
+      </View>
+      <View class="flex-row overflow-hidden rounded-[10px] border border-line bg-card">
+        <Stat label="Input" value={tokens(sum().input)} />
+        <Stat label="Cached" value={tokens(sum().cached)} />
+        <Stat label="Output" value={tokens(sum().output)} last={sum().cost === undefined} />
+        <If when={sum().cost !== undefined}>
+          <Stat label="Cost" value={dollars(sum().cost!)} last />
+        </If>
+      </View>
+      <If
+        when={sum().rows.length > 0}
+        else={<Text class="px-1 py-6 text-center text-[13px] text-muted-foreground">No agent has used tokens yet.</Text>}
+      >
+        <View class="flex-row items-center gap-3 px-2 pt-1">
+          <Text class="flex-1 text-[11px] font-medium text-faint">Agent</Text>
+          <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Input</Text>
+          <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Cached</Text>
+          <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Output</Text>
+        </View>
+        <Scroll class="max-h-[300px]" contentClass="gap-[1px]" role="list" accessibilityLabel="Usage by agent">
+          <Each of={sum().rows} key={(r) => r.agent.id}>
+            {(r) => (
+              <View
+                role="button"
+                onPress={() => {
+                  open.set(false);
+                  select(r().agent.id);
+                }}
+                accessibilityLabel={`${r().agent.title}: ${tokens(r().input)} input, ${tokens(r().cached)} cached, ${tokens(r().output)} output${r().cost !== undefined ? `, ${dollars(r().cost!)}` : ""}`}
+                class="min-h-[40px] flex-row items-center gap-3 rounded-[6px] px-2 py-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <ProviderGlyph provider={r().agent.provider} size={13} active />
+                <View class="min-w-0 flex-1">
+                  <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+                    {r().agent.title}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                    {[r().agent.worktree?.repoName ?? r().agent.project, modelLabel(r().agent.usage?.model), r().cost !== undefined ? dollars(r().cost!) : ""].filter(Boolean).join(" · ")}
+                  </Text>
+                </View>
+                <Text class="w-[56px] text-right text-[12px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                  {tokens(r().input)}
+                </Text>
+                <Text class="w-[56px] text-right text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                  {tokens(r().cached)}
+                </Text>
+                <Text class="w-[56px] text-right text-[12px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                  {tokens(r().output)}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </Scroll>
+      </If>
+      <View class="-mx-4 h-px bg-line" />
+      <View class="flex-row items-center gap-2">
+        <Text class="flex-1 text-[11px] leading-[15px] text-faint">Main conversations only: sub-agents and archived agents aren't counted. Cost shows where the CLI records it.</Text>
+        <Button label="Done" variant="prominent" onPress={() => open.set(false)} />
+      </View>
+    </Dialog>
+  );
+}

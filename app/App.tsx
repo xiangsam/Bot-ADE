@@ -12,6 +12,7 @@ import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
 import { RoutineSheet } from "./src/features/BotHub";
+import { openUsage, UsageSheet } from "./src/features/Usage";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
@@ -79,6 +80,7 @@ function applicationMenu() {
           { type: "separator" },
           { label: "Open Session from a CLI…", onSelect: () => setArchiveOpen(true, "cli") },
           { label: "Archived Sessions…", shortcut: "mod+shift+a", onSelect: () => setArchiveOpen(true, "archived") },
+          { label: "Usage", shortcut: "mod+u", onSelect: openUsage },
         ],
       },
       {
@@ -236,6 +238,7 @@ function App() {
       <ShortcutsDialog />
       <InstallSheet />
       <RoutineSheet />
+      <UsageSheet />
       <Window
         id="settings"
         open={settingsWindow().open}

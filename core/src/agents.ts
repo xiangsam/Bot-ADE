@@ -112,6 +112,8 @@ export interface AgentView {
   pinned?: boolean;
   /** Snoozed until then: shown apart until it passes, a new turn ends, or it needs you. */
   snoozedUntil?: number;
+  /** When ADE sends it "continue" (its usage limit resets then). */
+  resumeAtMs?: number;
   /** Messages waiting for this turn to end (ADE sends them one by one). */
   queued?: QueuedMessage[];
   /** While it works: since when (the turn's message, or when ADE first saw it working). */
@@ -811,6 +813,7 @@ export class AgentManager extends EventEmitter {
       unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
       snoozedUntil: this.snoozedUntil(s.id, turn, state, s.provider === "shell"),
+      resumeAtMs: this.state.state.resumeAt?.[s.id]?.at,
       workingSinceMs: working ? s.workingSince : undefined,
       queued: this.state.state.queue?.[s.id]?.length ? this.state.state.queue[s.id] : undefined,
       createdMs: s.createdMs,
@@ -1392,6 +1395,7 @@ export class AgentManager extends EventEmitter {
     delete this.state.state.seenTurn[id];
     if (this.state.state.pinned) this.state.state.pinned = this.state.state.pinned.filter((x) => x !== id);
     if (this.state.state.snoozed) delete this.state.state.snoozed[id];
+    if (this.state.state.resumeAt) delete this.state.state.resumeAt[id];
     if (this.state.state.queue) delete this.state.state.queue[id];
     this.noteRetry.delete(id);
     if (this.state.state.markedUnread) this.state.state.markedUnread = this.state.state.markedUnread.filter((x) => x !== id);
@@ -1464,6 +1468,45 @@ export class AgentManager extends EventEmitter {
       return undefined;
     }
     return snoozeLeft(z, turn, state, Date.now(), shell);
+  }
+
+  /** Send an agent `text` at `at` (ms): "continue" once its usage limit resets. null cancels. */
+  resumeAt(id: string, at: number | null, text = "continue") {
+    this.need(id);
+    const all = { ...this.state.state.resumeAt };
+    if (at === null) delete all[id];
+    else {
+      if (!Number.isFinite(at) || at <= Date.now() || at > Date.now() + 8 * 86_400_000) throw new Error("Pick a time within the next week.");
+      const t = String(text).trim();
+      if (!t || t.startsWith("!")) throw new Error("Say what to send.");
+      all[id] = { at, text: t };
+    }
+    this.state.state.resumeAt = Object.keys(all).length ? all : undefined;
+    this.state.save();
+    this.markDirty(id);
+  }
+
+  /** The resumes that came due: sent, or queued behind a turn or a prompt. */
+  private async tickResumes(now: number) {
+    const all = this.state.state.resumeAt;
+    if (!all) return;
+    let changed = false;
+    for (const [id, r] of Object.entries(all)) {
+      if (r.at > now) continue;
+      delete all[id];
+      changed = true;
+      const s = this.sessions.get(id);
+      if (!s) continue;
+      const state = this.viewState(s);
+      try {
+        if (state === "working" || state === "blocked" || state === "starting") this.queueMessage(id, r.text);
+        else if (state !== "ended") await this.send(id, r.text);
+      } catch {}
+      this.markDirty(id);
+    }
+    if (!changed) return;
+    if (!Object.keys(all).length) this.state.state.resumeAt = undefined;
+    this.state.save();
   }
 
   /** Snooze an agent until `until` (ms), or wake it (null). A turn that ends after this wakes it too. */
@@ -2011,6 +2054,7 @@ export class AgentManager extends EventEmitter {
       // Saved when something ran (runRoutine saves); otherwise kept in memory: last.at and the
       // today-only rule already stop a run twice or late.
       for (const r of due) await this.runRoutine(r.id, now);
+      await this.tickResumes(now);
     } finally {
       this.ticking = false;
     }

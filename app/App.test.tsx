@@ -488,7 +488,45 @@ test("snooze: an hour, this evening before 5 PM, tomorrow and next Monday at 9; 
   expect(wakeText(nine.getTime(), wed.getTime())).toBe(`Tomorrow ${t(nine)}`);
   const mon = new Date(2026, 11, 21, 9, 0);
   expect(wakeText(mon.getTime(), wed.getTime())).toBe(`${mon.toLocaleDateString(undefined, { weekday: "short" })} ${t(mon)}`);
+  // The menu: the time alone for today and tomorrow, the weekday for next week (a Sunday's too).
+  const { choiceText } = await import("./src/lib/snooze");
+  expect(choiceText(c[2], wed.getTime())).toBe(`Until Tomorrow (${t(nine)})`);
+  expect(choiceText(sun[1], new Date(2026, 11, 20, 18, 0).getTime())).toBe(`Until Next Week (${mon.toLocaleDateString(undefined, { weekday: "short" })} ${t(mon)})`);
   // A week out, from a Monday: still the weekday.
   const nextMon = new Date(2026, 11, 28, 9, 0);
   expect(wakeText(nextMon.getTime(), new Date(2026, 11, 21, 10, 0).getTime())).toBe(`${nextMon.toLocaleDateString(undefined, { weekday: "short" })} ${t(nextMon)}`);
+});
+
+test("usage: agents that used tokens, most first, with their sum; cost only where some agent has it", async () => {
+  const { usageSummary, dollars } = await import("./src/features/Usage");
+  const a = (id: string, provider: string, usage?: any) => ({ id, provider, title: id, usage }) as any;
+  const s = usageSummary([
+    a("small", "claude", { context: 1, input: 100, cached: 0, output: 50 }),
+    a("big", "codex", { context: 1, input: 3000, cached: 6000, output: 400 }),
+    a("none", "claude"),
+    a("zero", "claude", { context: 0 }),
+    a("sh", "shell", { context: 1, input: 9 }),
+  ]);
+  expect(s.rows.map((r) => r.agent.id)).toEqual(["big", "small"]);
+  expect([s.input, s.cached, s.output, s.total]).toEqual([3100, 6000, 450, 9550]);
+  expect(s.cost).toBe(undefined);
+  expect(usageSummary([a("pi", "pi", { context: 1, input: 10, output: 1, cost: 0.004 }), a("pi2", "pi", { context: 1, input: 10, cost: 0.5 })]).cost).toBe(0.504);
+  expect(dollars(0.004)).toBe("<$0.01");
+  expect(dollars(1.5)).toBe("$1.50");
+});
+
+test("usage limits: when each CLI's wording says the limit resets", async () => {
+  const { limitReset } = await import("./src/lib/limits");
+  const now = new Date(2026, 11, 17, 14, 10); // Thursday 2:10 PM
+  const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  expect(limitReset("5-hour limit reached ∙ resets 3pm", now)).toBe(at(17, 15));
+  expect(limitReset("You've hit your limit · resets 7:30pm (Europe/London)", now)).toBe(at(17, 19, 30));
+  expect(limitReset("5-hour limit reached ∙ resets 1am", now)).toBe(at(18, 1));
+  expect(limitReset("Weekly limit reached ∙ resets Mon 9am", now)).toBe(at(21, 9));
+  expect(limitReset("Claude AI usage limit reached|1797500000", now)).toBe(1797500000 * 1000);
+  expect(limitReset("You've hit your usage limit. Upgrade to Pro or try again at 3:45 PM.", now)).toBe(at(17, 15, 45));
+  expect(limitReset("You've hit your usage limit. Try again in 2 hours 13 minutes.", now)).toBe(now.getTime() + (2 * 60 + 13) * 60_000);
+  expect(limitReset("I'll add a rate limit to the API that resets every hour.", now)).toBe(null);
+  expect(limitReset("The test passed.", now)).toBe(null);
+  expect(limitReset("Our API's rate limit resets at 5pm each day.", now)).toBe(null);
 });

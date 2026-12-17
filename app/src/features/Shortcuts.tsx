@@ -15,6 +15,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
       ["Command palette", "⌘K"],
       ["Settings", "⌘,"],
       ["Archived sessions", "⇧⌘A"],
+      ["Usage", "⌘U"],
       ["Show or hide the sidebar", "⌃⌘S"],
       ["Keyboard shortcuts", "⌘/"],
     ],

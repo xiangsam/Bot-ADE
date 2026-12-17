@@ -23,6 +23,7 @@ import {
   removeAttachment,
   restoreAttachments,
   resumeAgent,
+  resumeAgentAt,
   sendMessage,
   setDraft,
   slashCommandsOf,
@@ -41,6 +42,8 @@ import { PullDown } from "../ui/PullDown";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
+import { limitReset } from "../lib/limits";
+import { wakeText } from "../lib/snooze";
 import { ASKS_PERMISSION, PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
 
@@ -525,6 +528,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       <If when={busy()}>
         <RunningStrip agent={props.agent} />
       </If>
+      <If when={!busy() && (props.agent.resumeAtMs || limitResetOf(props.agent.id))}>
+        <LimitStrip agent={props.agent} />
+      </If>
       <If when={suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
@@ -692,6 +698,42 @@ export { elapsed } from "../lib/format";
 import { elapsed } from "../lib/format";
 
 /** As in Alma, above the composer while a turn runs: the step that runs now, for how long, and Stop. */
+/** When the usage limit the agent's latest reply reports resets: only from what it said since your last message. */
+function limitResetOf(id: string): number | null {
+  const items = chatOf(id);
+  for (let i = items.length - 1; i >= 0 && i >= items.length - 8; i--) {
+    const it = items[i];
+    if (it.kind === "user") return null;
+    if (it.kind === "assistant" || it.kind === "system") {
+      // Read against when it was said: a reset that has passed offers nothing.
+      const said = it.ts ? new Date(it.ts) : new Date();
+      const at = limitReset(it.text, Number.isNaN(said.getTime()) ? new Date() : said);
+      if (at) return at > Date.now() ? at : null;
+    }
+  }
+  return null;
+}
+
+/** On the composer's top edge after a usage limit: when it resets, and continuing then. */
+function LimitStrip(props: { agent: Agent }) {
+  const at = () => props.agent.resumeAtMs ?? limitResetOf(props.agent.id);
+  const time = () => (at() ? wakeText(at()!) : "");
+  return (
+    <View class="min-h-[34px] flex-row items-center gap-2 border-b border-line bg-well py-1 pl-3.5 pr-1.5" accessibilityLiveRegion="polite">
+      <Icon name="clock" size={11} tint={tint("muted-foreground")} />
+      <Text class="flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {props.agent.resumeAtMs ? `ADE sends “continue” at ${time()}` : `Usage limit reached · resets ${time()}`}
+      </Text>
+      <If
+        when={props.agent.resumeAtMs}
+        else={<Button label={`Continue at ${time()}`} size="small" onPress={() => resumeAgentAt(props.agent.id, at())} />}
+      >
+        <Button label="Cancel" size="small" onPress={() => resumeAgentAt(props.agent.id, null)} />
+      </If>
+    </View>
+  );
+}
+
 function RunningStrip(props: { agent: Agent }) {
   const now = signal(Date.now());
   effect(() => {

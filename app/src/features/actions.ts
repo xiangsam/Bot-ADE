@@ -1,6 +1,6 @@
 // Agent actions shared by the sidebar's context menu, the toolbar's ⋯ menu,
 // the command palette and the application menu.
-import { snoozeChoices, wakeText } from "../lib/snooze";
+import { choiceText, snoozeChoices } from "../lib/snooze";
 import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { Agent, ChatItem, Worktree } from "../lib/core";
@@ -263,7 +263,7 @@ export function agentMenu(a: Agent) {
                 label: "Snooze",
                 // Its turn ending would wake it at once: snooze what rests.
                 disabled: a.state === "working" || a.state === "starting" || a.state === "blocked" || a.state === "error",
-                submenu: snoozeChoices().map((c) => ({ label: `${c.label} (${wakeText(c.until).replace(/^Tomorrow /, "")})`, onSelect: () => snoozeAgent(a.id, c.until) })) },
+                submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
         ]),
     a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
     { label: "Show Changes", shortcut: "alt+mod+0", onSelect: () => showChanges(a.id) },

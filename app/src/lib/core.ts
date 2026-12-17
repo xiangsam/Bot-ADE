@@ -48,6 +48,8 @@ export interface Agent {
   pinned?: boolean;
   /** Snoozed until then (ms): out of the way until it passes, a new turn ends, or it needs you. */
   snoozedUntil?: number;
+  /** When ADE sends it "continue" (its usage limit resets then). */
+  resumeAtMs?: number;
   workingSinceMs?: number;
   /** Messages ADE holds until the turn ends. */
   queued?: QueuedMessage[];
@@ -62,7 +64,7 @@ export interface Agent {
   model?: string;
   modeLabel?: string;
   /** How full the model's context is, from the transcript. */
-  usage?: { context: number; window?: number; cost?: number; model?: string };
+  usage?: { context: number; window?: number; cost?: number; model?: string; input?: number; cached?: number; output?: number };
   /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree (its setup, or one of its servers), or the personal bot. */

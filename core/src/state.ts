@@ -49,6 +49,8 @@ export interface AdeState {
   queue?: Record<string, QueuedMessage[]>;
   /** Agents pinned to the top of the sidebar. */
   pinned?: string[];
+  /** A message to send an agent at a time: "continue" once a usage limit resets. */
+  resumeAt?: Record<string, { at: number; text: string }>;
   /** Agents snoozed out of the sidebar's way: until when, and the turn they were on (a new turn wakes them). */
   snoozed?: Record<string, { until: number; turn: number }>;
   /** Agents marked unread by hand (until they are next looked at). */

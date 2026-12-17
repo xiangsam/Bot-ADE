@@ -35,3 +35,12 @@ export function wakeText(until: number, now = Date.now()): string {
   if (days <= 7) return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
   return `${d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time}`;
 }
+
+/** A choice as the menu shows it: "Until Tomorrow (9:00 AM)", "Until Next Week (Mon 9:00 AM)", "For 1 Hour (3:23 PM)". */
+export function choiceText(c: SnoozeChoice, now = Date.now()): string {
+  const d = new Date(c.until);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const sameDay = new Date(now).toDateString() === d.toDateString();
+  const when = sameDay || c.label === "Until Tomorrow" ? time : `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
+  return `${c.label} (${when})`;
+}

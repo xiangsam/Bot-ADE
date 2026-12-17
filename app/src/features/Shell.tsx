@@ -1,4 +1,5 @@
 // Empty state, command palette and toasts.
+import { openUsage } from "./Usage";
 import { createMotion, effect, keymap, signal, Text, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -195,6 +196,7 @@ export function CommandPalette() {
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
       { id: "new", label: "New Agent…", group: "Actions", shortcut: "mod+n" },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: "mod+shift+a" },
+      { id: "usage", label: "Usage", group: "Actions", shortcut: "mod+u", keywords: ["tokens", "cost", "limits"] },
       { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
       ...SETTINGS_PANES.map((p) => ({ id: `settings:${p.id}`, label: `${p.label} Settings`, group: "Settings", keywords: ["settings", "preferences", ...p.keywords] })),
     ];
@@ -223,6 +225,7 @@ export function CommandPalette() {
     if (id === "new") setNewAgentOpen(true);
     else if (id === "archived") setArchiveOpen(true, "archived");
     else if (id === "sessions") setArchiveOpen(true, "cli");
+    else if (id === "usage") openUsage();
     else if (id.startsWith("settings:")) openSettings(id.slice(9) as SettingsPane);
     else if (id === "fork" && a) forkAgent(a.id);
     else if (id === "toggle" && a) setViewMode(a.id, viewModeOf(a.id) === "chat" ? "terminal" : "chat");

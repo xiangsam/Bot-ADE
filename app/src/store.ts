@@ -285,6 +285,11 @@ export function openAtMatch(id: string, q: string) {
 }
 
 /** Pin an agent to the top of the sidebar, or unpin it. */
+/** Send an agent "continue" at a time (its usage limit resets then), or cancel that (null). */
+export async function resumeAgentAt(id: string, at: number | null) {
+  await run(at ? "Couldn't plan the resume" : "Couldn't cancel the resume", () => core.call("agents.resumeAt", { id, at }));
+}
+
 export async function snoozeAgent(id: string, until: number | null) {
   // The clock moves to now, so a snooze just set counts from the present minute.
   minuteNow.set(Date.now());
