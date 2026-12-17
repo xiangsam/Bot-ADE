@@ -1,0 +1,62 @@
+# Builds ADE.app and its DMG on macOS. A pushed tag (v0.16.60) publishes them as that tag's
+# GitHub release; a manual run (Actions ▸ Release ▸ Run workflow) only keeps the DMG as an artifact.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version and build number come from tags and history
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install nsh
+        run: brew install longbridge/tap/nsh && nsh --version
+
+      - name: Core tests
+        working-directory: core
+        run: node --test test/*.test.ts
+
+      - name: App tests
+        working-directory: app
+        run: |
+          nsh check
+          for t in *.test.tsx; do nsh test "$t"; done
+
+      - name: Build the DMG
+        run: scripts/build-dmg.sh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ADE-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.dmg --clobber
+          else
+            gh release create "$TAG" dist/*.dmg --title "ADE ${TAG#v}" --generate-notes
+          fi

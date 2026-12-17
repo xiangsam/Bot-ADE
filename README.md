@@ -19,6 +19,9 @@ inside `ADE.app`; open it and drag ADE to Applications. It needs Node 24 or late
 (`hc`) and the CLIs on the machine; it finds them through your login shell. It is signed ad hoc,
 so on another Mac, right-click ▸ Open the first time.
 
+Pushing a tag (`git tag v0.16.61 && git push origin v0.16.61`) has GitHub Actions run the tests,
+build the DMG and attach it to that tag's release (`.github/workflows/release.yml`).
+
 
 Requires `hc` (herdr-core), Node 24, and whichever of `claude`, `codex`, `pi` you use.
 
