@@ -184,6 +184,20 @@ test("a question's card changes in place when the CLI goes on to its next one (n
   expect(app.texts()).toContain("Second question?");
 });
 
+test("⌘1–⌘9 go to the sidebar's agents", async () => {
+  const app = await open("./test/NumbersHarness.tsx", { width: 1100, height: 760, platform: "macos" } as any);
+  const count = (t: string) => app.texts().filter((x) => x === t).length;
+  expect(count("Second agent")).toBe(1);
+  expect(app.texts()).not.toContain("⌘2");
+  // ⌘2: the second agent opens (its name now in the header too).
+  await app.keyboard.press("mod+2");
+  expect(count("Second agent")).toBe(2);
+  await app.keyboard.press("mod+3");
+  expect(count("Third agent")).toBe(2);
+  expect(count("Second agent")).toBe(1);
+  // (Holding ⌘ to show the numbers needs a real ⌘ key event, which tests can't send.)
+});
+
 test("closing the window keeps the app; a Dock click opens it again", async () => {
   const app = await open("./App.tsx", { width: 1100, height: 760, platform: "macos" } as any);
   await app.window("main").pressClose();

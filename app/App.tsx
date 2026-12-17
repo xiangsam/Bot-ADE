@@ -8,7 +8,7 @@ import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
 import { lastProvider, NewAgentDialog, openNewAgentWith } from "./src/features/NewAgent";
-import { shortcutOf } from "./src/lib/commands";
+import { recordingKey, shortcutOf } from "./src/lib/commands";
 import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
@@ -36,6 +36,9 @@ import {
   sidebarWidth,
   setNewAgentOpen,
   startNewAgent,
+  setCmdDown,
+  sidebarOrder,
+  selectNumber,
   setArchiveOpen,
   setPaletteOpen,
   setViewMode,
@@ -57,6 +60,8 @@ function applicationMenu() {
     const a = selected();
     return a ? chatOf(a.id).filter((it) => it.kind === "user").map((it) => it.id).join(" ") : "";
   });
+  // The sidebar's first nine, as the menu names them (titles only: not every agent update).
+  const numbered = computed(() => sidebarOrder().slice(0, 9).map((a) => a.title), { equals: (x, y) => x.join("\n") === y.join("\n") });
   // What the menus show of the agent: not its activity time, which moves with each streamed line.
   const shownKey = computed(() => {
     const a = selected();
@@ -156,6 +161,9 @@ function applicationMenu() {
           { type: "separator" },
           { label: "Previous Agent", shortcut: shortcutOf("prevAgent"), onSelect: () => selectAdjacent(-1) },
           { label: "Next Agent", shortcut: shortcutOf("nextAgent"), onSelect: () => selectAdjacent(1) },
+          // ⌘1–⌘9: the sidebar's first nine, by name (in the menu bar, so they work from the terminal too).
+          ...(numbered().length ? [{ type: "separator" as const }] : []),
+          ...numbered().map((title, i) => ({ label: title, shortcut: recordingKey() ? undefined : `mod+${i + 1}`, checked: untracked(selectedAgentId) === untracked(sidebarOrder)[i]?.id, onSelect: () => selectNumber(i + 1) })),
         ],
       },
       { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }] },
@@ -248,7 +256,12 @@ function App() {
     win.set({ title: a ? `${a.title} — ${a.providerLabel}` : "Shepherd" });
   });
   return (
-    <View class="flex-1 flex-row">
+    <View
+      class="flex-1 flex-row"
+      // ⌘ held alone: the sidebar shows each agent's number (⌘1–⌘9).
+      onKeyDown={(e) => (e.key !== "Meta" ? setCmdDown(false) : !e.repeat && setCmdDown(true))}
+      onKeyUp={() => setCmdDown(false)}
+    >
       <SidebarSlot />
       <View class="flex-1 bg-background" onFocusIn={deactivateSidebar}>
         {selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
@@ -312,6 +325,8 @@ mount(() => (
     id="main"
     open={mainOpen()}
     onOpenChange={(e) => mainOpen.set(e.open)}
+    // A window that loses the focus hears no key going up: ⌘ is let go then.
+    onFocusChange={(e) => !e.focused && setCmdDown(false)}
     ref={(r: any) => (mainRef = r ?? undefined)}
     defaultSize={{ width: 1280, height: 820 }}
     minSize={{ width: 820, height: 520 }}

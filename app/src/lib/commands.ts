@@ -13,31 +13,33 @@ export interface Command {
   key: string;
 }
 
+// Few keys by default (the user's choice): new agent, the palette, Settings, Find. ⌘1–⌘9 go to
+// the sidebar's agents (fixed, below). The rest have none until given one in Settings ▸ Shortcuts; menus and ⌘K still have them.
 export const COMMANDS: readonly Command[] = [
   { id: "newAgent", label: "New agent", group: "General", key: "mod+n" },
-  { id: "newScratch", label: "New scratch agent", group: "General", key: "alt+mod+n" },
+  { id: "newScratch", label: "New scratch agent", group: "General", key: "" },
   { id: "palette", label: "Command palette", group: "General", key: "mod+k" },
   { id: "settings", label: "Settings", group: "General", key: "mod+," },
-  { id: "archived", label: "Archived sessions", group: "General", key: "mod+shift+a" },
-  { id: "usage", label: "Usage", group: "General", key: "mod+u" },
-  { id: "sidebar", label: "Show or hide the sidebar", group: "General", key: "ctrl+mod+s" },
-  { id: "shortcuts", label: "Keyboard shortcuts", group: "General", key: "mod+/" },
-  { id: "prevAgent", label: "Previous agent", group: "Agent", key: "alt+mod+up" },
-  { id: "nextAgent", label: "Next agent", group: "Agent", key: "alt+mod+down" },
-  { id: "focusComposer", label: "Go to the message field", group: "Agent", key: "mod+l" },
-  { id: "pin", label: "Pin or unpin", group: "Agent", key: "mod+shift+p" },
-  { id: "interrupt", label: "Interrupt", group: "Agent", key: "mod+." },
-  { id: "cycleMode", label: "Next mode (Claude Code, Pi)", group: "Agent", key: "mod+shift+m" },
-  { id: "reveal", label: "Reveal in Finder", group: "Agent", key: "mod+shift+r" },
-  { id: "openEditor", label: "Open in editor", group: "Agent", key: "mod+shift+o" },
-  { id: "archive", label: "Archive", group: "Agent", key: "mod+backspace" },
-  { id: "changes", label: "Show or hide changes", group: "Agent", key: "alt+mod+0" },
-  { id: "chat", label: "Chat", group: "Chat", key: "mod+1" },
-  { id: "terminal", label: "Terminal", group: "Chat", key: "mod+2" },
-  { id: "switchView", label: "Switch view", group: "Chat", key: "mod+j" },
+  { id: "archived", label: "Archived sessions", group: "General", key: "" },
+  { id: "usage", label: "Usage", group: "General", key: "" },
+  { id: "sidebar", label: "Show or hide the sidebar", group: "General", key: "" },
+  { id: "shortcuts", label: "Keyboard shortcuts", group: "General", key: "" },
+  { id: "prevAgent", label: "Previous agent", group: "Agent", key: "" },
+  { id: "nextAgent", label: "Next agent", group: "Agent", key: "" },
+  { id: "focusComposer", label: "Go to the message field", group: "Agent", key: "" },
+  { id: "pin", label: "Pin or unpin", group: "Agent", key: "" },
+  { id: "interrupt", label: "Interrupt", group: "Agent", key: "" },
+  { id: "cycleMode", label: "Next mode (Claude Code, Pi)", group: "Agent", key: "" },
+  { id: "reveal", label: "Reveal in Finder", group: "Agent", key: "" },
+  { id: "openEditor", label: "Open in editor", group: "Agent", key: "" },
+  { id: "archive", label: "Archive", group: "Agent", key: "" },
+  { id: "changes", label: "Show or hide changes", group: "Agent", key: "" },
+  { id: "chat", label: "Chat", group: "Chat", key: "" },
+  { id: "terminal", label: "Terminal", group: "Chat", key: "" },
+  { id: "switchView", label: "Switch view", group: "Chat", key: "" },
   { id: "find", label: "Find in chat", group: "Chat", key: "mod+f" },
-  { id: "findNext", label: "Next match", group: "Chat", key: "mod+g" },
-  { id: "findPrev", label: "Previous match", group: "Chat", key: "mod+shift+g" },
+  { id: "findNext", label: "Next match", group: "Chat", key: "" },
+  { id: "findPrev", label: "Previous match", group: "Chat", key: "" },
 ];
 export type CommandId = (typeof COMMANDS)[number]["id"];
 const byId = new Map(COMMANDS.map((c) => [c.id, c]));
@@ -77,6 +79,7 @@ export const resetKeys = () => setSetting("keys", undefined);
 /** Keys a command can't take: macOS's own, the Edit menu's, and the fixed ones ADE binds where
  * they apply (a recorded one would take them over, or never run). What has each, for the refusal. */
 const TAKEN: Record<string, string> = {
+  ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`mod+${i + 1}`, `Go to agent ${i + 1}`])),
   "mod+q": "Quit", "mod+h": "Hide", "alt+mod+h": "Hide Others", "mod+m": "Minimize", "mod+w": "Close Window",
   "mod+tab": "App switcher", "mod+space": "Spotlight", "mod+`": "Window switching", "ctrl+mod+f": "Full Screen",
   "mod+c": "Copy", "mod+v": "Paste", "mod+x": "Cut", "mod+a": "Select All", "mod+z": "Undo", "shift+mod+z": "Redo",

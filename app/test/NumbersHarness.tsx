@@ -1,0 +1,8 @@
+// The app (no core) with three agents in its sidebar: ⌘1–⌘9 and the numbers ⌘ shows.
+import { setAgentFixture } from "../src/store";
+
+const base = { provider: "claude", providerLabel: "Claude Code", state: "idle", project: "p", cwd: "/tmp/p", turn: 1, unread: false, createdMs: 0, items: 0 } as any;
+setAgentFixture({ ...base, id: "a1", title: "First agent", activityMs: 3 });
+setAgentFixture({ ...base, id: "a2", title: "Second agent", activityMs: 2 });
+setAgentFixture({ ...base, id: "a3", title: "Third agent", activityMs: 1 });
+await import("../App");

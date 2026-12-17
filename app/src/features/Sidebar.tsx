@@ -27,6 +27,8 @@ import {
   setListActive,
   setNewAgentOpen,
   startNewAgent,
+  isCmdHeld,
+  agentNumberOf,
   setPaletteOpen,
   setWorkspace,
   sidebarWidth,
@@ -152,7 +154,12 @@ function AgentRow(props: { agent: () => Agent }) {
       >
         {a().title}
       </Text>
-      <Trailing agent={a()} />
+      {/* ⌘ held: its number (⌘1–⌘9) in place of its time or state. */}
+      <If when={isCmdHeld() && agentNumberOf(a().id)} else={<Trailing agent={a()} />}>
+        <Text class="rounded-[4px] bg-hover px-1 text-[11px] font-medium text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+          {`⌘${agentNumberOf(a().id)}`}
+        </Text>
+      </If>
     </View>
   );
 }

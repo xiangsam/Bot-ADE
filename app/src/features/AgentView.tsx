@@ -98,7 +98,7 @@ function Toolbar(props: { id: string }) {
       </View>
       <View class="flex-1" />
       {/* No Interrupt here: in the chat the running strip's Stop does it, and in the terminal the
-          CLI's own Esc or Ctrl+C (⌘. still works in both). */}
+          CLI's own Esc or Ctrl+C (and Agent ▸ Interrupt). */}
       {/* The bot's view is a hub: its chat, today's agents, its routines (⌘2 still shows its terminal). */}
       <If when={a()?.role === "bot"}>
         <Segmented<BotTab>

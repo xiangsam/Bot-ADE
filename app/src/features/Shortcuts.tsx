@@ -11,7 +11,12 @@ export const setShortcutsOpen = (v: boolean) => open.set(v);
 
 /** The rows, with each changeable command's key as it is now (Settings ▸ Shortcuts). */
 const k = (id: string) => keyLabel(id) || "—";
-const groups = (): { title: string; rows: [string, string][] }[] => [
+/** Only what has a key: a command the user left without one isn't listed (Settings ▸ Shortcuts has them all). */
+const groups = (): { title: string; rows: [string, string][] }[] =>
+  allGroups()
+    .map((g) => ({ ...g, rows: g.rows.filter(([, key]) => key.replace(/[—\s/]/g, "") !== "") }))
+    .filter((g) => g.rows.length);
+const allGroups = (): { title: string; rows: [string, string][] }[] => [
   {
     title: "General",
     rows: [
@@ -28,6 +33,7 @@ const groups = (): { title: string; rows: [string, string][] }[] => [
   {
     title: "Agent",
     rows: [
+      ["Go to an agent in the sidebar (hold ⌘ to see their numbers)", "⌘1 – ⌘9"],
       ["Previous / next agent", `${k("prevAgent")}  ${k("nextAgent")}`],
       ["Move through the sidebar", "↑  ↓"],
       ["Your previous / next message", "⌃⌘↑ / ⌃⌘↓"],

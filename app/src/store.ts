@@ -855,6 +855,31 @@ export async function startBot() {
   select(a.id);
 }
 
+// ---- ⌘1–⌘9: the first nine agents in the sidebar ---------------------------------
+/** ⌘ held a moment (alone): the sidebar shows each agent's number. */
+const cmdHeldSig = signal(false);
+export const isCmdHeld = () => cmdHeldSig();
+let cmdTimer: number | undefined;
+/** ⌘ went down alone (`true`) or up, or anything else happened (`false`). The numbers show only
+ * after a short hold, so ⌘C and the like never flash them. */
+export function setCmdDown(down: boolean) {
+  clearTimeout(cmdTimer);
+  cmdTimer = undefined;
+  if (!down) return cmdHeldSig.set(false);
+  cmdTimer = setTimeout(() => cmdHeldSig.set(true), CMD_HOLD_MS);
+}
+const CMD_HOLD_MS = 300;
+/** An agent's number in the sidebar (1–9), or 0 past the ninth. */
+export function agentNumberOf(id: string): number {
+  const i = sidebarOrder().findIndex((a) => a.id === id);
+  return i >= 0 && i < 9 ? i + 1 : 0;
+}
+/** ⌘n: the sidebar's nth agent. */
+export function selectNumber(n: number) {
+  const a = sidebarOrder()[n - 1];
+  if (a) select(a.id);
+}
+
 /** Moves the selection to the next or previous agent in sidebar order. */
 export function selectAdjacent(delta: 1 | -1) {
   const order = sidebarOrder();
