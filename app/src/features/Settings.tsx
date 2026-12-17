@@ -283,8 +283,10 @@ const unusedText = (d: number) => (d ? `After ${d} days` : "Never");
 function Worktrees() {
   const c = () => settings().cleanup ?? {};
   return (
-    <Group title="Worktrees" footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.">
+    <>
+    <Group title="Worktrees">
       <Row
+        last
         label="Branch prefix"
         detail={`New branches are named like ${branchPrefix()}fix-login.`}
         warn={typeof settings().branchPrefix === "string" && branchPrefix() !== settings().branchPrefix!.trim() ? "Only letters, digits and . _ - / work here, so ade/ is used." : undefined}
@@ -299,6 +301,8 @@ function Worktrees() {
           class="h-[24px] w-[108px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
         />
       </Row>
+    </Group>
+    <Group footnote="Only worktrees ADE made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.">
       <Row label="Clean up after merged pull requests" detail="Once its agents are idle, archives them and removes the worktree.">
         <Toggle
           checked={!!c().merged}
@@ -333,6 +337,7 @@ function Worktrees() {
         <Button label="Clean Up Now…" size="small" onPress={() => void cleanUpNow(c().unusedDays || 7)} />
       </Row>
     </Group>
+    </>
   );
 }
 
