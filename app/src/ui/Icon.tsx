@@ -577,7 +577,7 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
   );
 }
 
-/** Shepherd, the personal bot: the sitting collie of the app icon (the same shapes,
+/** Shepherd, the personal bot: the collie of the app icon (the same shapes,
  * ui/shepherd.ts), acting out its state. Working or done, its tail wags; needing you, its raised
  * paw bobs (still with Reduce Motion). `quiet` fades it, for a bot that isn't running. */
 export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean }) {
@@ -596,7 +596,8 @@ export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: bool
       accessibilityElementsHidden
       draw={(c, { width }) => {
         c.scale(width / 100, width / 100);
-        drawShepherd(c as any, pathOf, mood(), phase());
+        // Small, only its head (a whole dog at 20 points is a smudge); larger, all of it.
+        drawShepherd(c as any, pathOf, mood(), phase(), size() >= 40);
       }}
     />
   );

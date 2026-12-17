@@ -476,3 +476,12 @@ The moods are the same, carried by a few parts:
 - **Tail and head:** the tail wags and the head tilts at work.
 
 The icon tile is a plain warm yellow instead of the sky and meadow.
+
+## Shepherd after the reference drawing (v0.16.65)
+
+`app/shepherd.jpeg` is the reference: a chibi tricolour collie, sitting, with dark cartoon outlines. One ear stands up and one is folded, it has big brown eyes and an open smile, and it wears a red bandana with a brass whistle and holds a shepherd's crook with a sheep charm. `ui/shepherd.ts` redraws it in vector paths with the same mood system:
+- **Herding (work):** the crook sways and the tail wags.
+- **Needs you (alert):** the other paw goes up.
+- **Sad or asleep:** the ears and tail drop and the crook leans.
+
+Below 40 points, `ShepherdAvatar` draws only the head, so the sidebar and header marks stay readable. The icon puts the whole dog on a sky-to-field tile with a cloud and sparkles, as the reference has.
