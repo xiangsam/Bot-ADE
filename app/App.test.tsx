@@ -368,6 +368,7 @@ test("a prompt says what it asks about", async () => {
   expect(promptKind("Would you like to proceed?", { name: "ExitPlanMode" })).toBe("plan");
   expect(promptKind("Allow this?\n\n$ rm -rf build")).toBe("command");
   expect(promptKind("Trust this folder?")).toBe("permission");
+  expect(promptKind("Restore to the point before you sent this message:\n\nfix it", { name: "Bash" })).toBe("question");
   const items = [
     { id: "u", kind: "user", text: "go" },
     { id: "t1", kind: "tool", name: "Read", title: "Read", status: "done" },

@@ -28,6 +28,8 @@ export function waitingTool(items: readonly ChatItem[]): Extract<ChatItem, { kin
 }
 
 export function promptKind(question: string, tool?: { name: string }): PromptKind {
+  // Claude Code's /rewind asks what to restore: a choice, not a permission.
+  if (/restore to the point before/i.test(question)) return "question";
   const n = tool?.name ?? "";
   if (n === "ExitPlanMode") return "plan";
   if (n === "AskUserQuestion") return "question";

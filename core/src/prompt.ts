@@ -105,7 +105,7 @@ export function parsePrompt(screen: string): PromptCard | null {
       if (paras.length && blanks >= 2) break;
       continue;
     }
-    if (/^[─━═\-_]{6,}$/.test(l)) break;
+    if (/^[─━═▔\-_]{6,}$/.test(l)) break;
     if (!paras.length || blanks > 0) paras.unshift([]);
     paras[0].unshift(lines[i].trimEnd());
     blanks = 0;
@@ -114,6 +114,8 @@ export function parsePrompt(screen: string): PromptCard | null {
   // Claude Code's question header ("Ask · Fruit", or the tabs "Ask  Color ✔   Pets   Submit") isn't
   // the question.
   if (paras.length > 1 && /^Ask(\s·\s|\s{2,})\S/.test(paras[0]![0]!.trim())) paras.shift();
+  // Nor is a dialog's one-word title (Claude Code's "Rewind").
+  if (paras.length > 1 && paras[0]!.length === 1 && /^(Rewind)$/.test(paras[0]![0]!.trim())) paras.shift();
   const question = paras
     .map((p) => {
       if (!p[0]!.trim().startsWith("$ ")) return p.map((l) => l.trim()).join(" ");

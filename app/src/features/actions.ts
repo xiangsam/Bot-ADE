@@ -215,13 +215,19 @@ async function copyConversation(a: Agent) {
 }
 
 /** "Go to Message": your messages' first lines, newest last (at most 25, the latest). */
+/** A message as a menu item: its first line, with "…" only when that line is cut. */
+function firstLineLabel(text: string) {
+  const line = text.split("\n")[0] || "(attachment)";
+  return line.length > 60 ? `${line.slice(0, 60)}…` : line;
+}
+
 function goToMenu(a: Agent) {
   const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user").slice(-25);
   return {
     label: "Go to Message",
     disabled: users.length === 0,
     submenu: users.map((u) => ({
-      label: (u.text.split("\n")[0] || "(attachment)").slice(0, 60) + (u.text.length > 60 ? "…" : ""),
+      label: firstLineLabel(u.text),
       onSelect: () => goToItem(a.id, u.id),
     })),
   };
@@ -231,10 +237,10 @@ function goToMenu(a: Agent) {
 function goBackMenu(a: Agent) {
   const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user").slice(-25).reverse();
   return {
-    label: "Go Back To",
+    label: "Go Back to",
     disabled: users.length === 0 || (a.state !== "idle" && a.state !== "done"),
     submenu: users.map((u) => ({
-      label: (u.text.split("\n")[0] || "(attachment)").slice(0, 60) + (u.text.length > 60 ? "…" : ""),
+      label: firstLineLabel(u.text),
       onSelect: () => void rewindTo(a.id, u.id),
     })),
   };

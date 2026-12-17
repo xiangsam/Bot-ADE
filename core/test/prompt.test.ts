@@ -79,3 +79,34 @@ test("multi-select question (Claude Code AskUserQuestion): checkboxes and a Subm
   // A plain numbered menu has no submit row.
   assert.equal(parsePrompt(`  Pick a color?\n  ❯ 1. Red\n    2. Blue\n`)!.submit, undefined);
 });
+
+test("Claude Code's rewind confirmation: the question starts under the dialog's top border", () => {
+  const screen = [
+    "✻ Worked for 1s · done 1:03 PM",
+    "",
+    "❯ Reply with just: BETA",
+    "",
+    "⏺ BETA",
+    "",
+    "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+    "  Rewind",
+    "",
+    "  Restore to the point before you sent this message:",
+    "  │ Reply with just: ALPHA",
+    "  │ (1m ago)",
+    "",
+    "  The conversation goes back to before this message.",
+    "  The code will be unchanged.",
+    "",
+    "  ❯ 1. Restore conversation",
+    "    2. Summarize from here",
+    "    3. Summarize up to here",
+    "    4. Never mind",
+    "",
+    "  enter to confirm · esc to go back",
+  ].join("\n");
+  const c = parsePrompt(screen)!;
+  assert.match(c.question, /^Restore to the point before you sent this message: Reply with just: ALPHA/);
+  assert.doesNotMatch(c.question, /Worked for|BETA|Rewind/);
+  assert.deepEqual(c.options.map((o) => o.label), ["Restore conversation", "Summarize from here", "Summarize up to here", "Never mind"]);
+});
