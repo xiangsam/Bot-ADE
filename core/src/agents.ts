@@ -317,6 +317,14 @@ export class AgentManager extends EventEmitter {
 
   private startTail(s: Session) {
     const def = PROVIDERS[s.provider];
+    // A fork leaving its preview of the source: what it showed (perhaps the source's later
+    // messages) goes, and its own transcript starts the chat afresh.
+    if (s.forkPreview) {
+      s.forkPreview = false;
+      s.clearChat();
+      if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, items: [] });
+      this.markDirty(s.id);
+    }
     s.projector = def.projector();
     if (!s.projector) return;
     const claimed = () =>

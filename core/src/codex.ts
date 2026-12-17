@@ -136,9 +136,22 @@ export function codexForkPrefix(line: string, depth = 0): string[] {
   const path = codexRolloutPath(parent);
   if (!path) return [];
   const upTo = Number(meta.payload.forked_from_ordinal_exclusive);
+  // Only the part the fork took (Codex records where it ends): no need to read past it, and a
+  // huge parent never becomes one string.
+  const end = Number(meta.payload.history_base?.end_byte_offset);
+  let text: string;
+  if (Number.isFinite(end) && end > 0) {
+    const fd = openSync(path, "r");
+    try {
+      const buf = Buffer.alloc(Math.min(end, 256 << 20));
+      text = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } else text = readFileSync(path, "utf8");
   const out: string[] = [];
   let i = 0;
-  for (const l of readFileSync(path, "utf8").split("\n")) {
+  for (const l of text.split("\n")) {
     if (!l) continue;
     let ordinal = i++;
     try {
