@@ -33,7 +33,7 @@ function out(msg: unknown) {
 const mgr = new AgentManager();
 // After the agents' transcripts have been read once, which touches the images they still use.
 setTimeout(() => pruneImages(), 60_000).unref();
-for (const ev of ["agents", "worktrees", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "term.data", "term.closed", "connection"]) {
   mgr.on(ev, (d) => out({ ev, d }));
 }
 mgr.on("log", (s) => log(s));
@@ -66,7 +66,16 @@ const handlers: Record<string, Handler> = {
   "worktrees.list": () => mgr.worktrees(),
   "worktrees.branches": (p) => mgr.branches(String(p.cwd ?? "")),
   "worktrees.diff": (p) => mgr.worktreeDiff(String(p.id)),
-  "changes.diff": (p) => mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted"),
+  "changes.diff": (p) => (p.scope === "turn" ? mgr.turnDiff(String(p.id), p.turn ? Number(p.turn) : undefined) : mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted")),
+  // Git around an agent (git.ts): its turns as checkpoints, and commit / push / pull request.
+  "turns.list": (p) => mgr.turns(String(p.id)),
+  "turns.restore": (p) => mgr.restoreTurn(String(p.id), Number(p.n)),
+  "git.state": (p) => mgr.repoState(String(p.id)),
+  "git.commit": (p) => mgr.commit(String(p.id), Array.isArray(p.paths) ? p.paths.map(String) : [], String(p.message ?? "")),
+  "git.push": (p) => mgr.push(String(p.id)),
+  "git.pr": (p) => mgr.pullRequest(String(p.id), !!p.fresh),
+  "git.createPr": (p) => mgr.createPullRequest(String(p.id), { title: String(p.title ?? ""), body: String(p.body ?? ""), draft: !!p.draft }),
+  "git.discard": (p) => mgr.discard(String(p.id), String(p.path ?? "")),
   "worktrees.merge": (p) => mgr.mergeWorktree(String(p.id)),
   "worktrees.remove": (p) => mgr.removeWorktree(String(p.id), !!p.force),
   "archive.list": () => mgr.archived(),

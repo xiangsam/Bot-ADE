@@ -4,7 +4,10 @@
 import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
-import { agentById, changeScopeOf, loadChanges, openFile, revealInFinder, setChangeScope, toast, toggleChanges, type ChangeScope } from "../store";
+import { AlertDialog } from "nsh/base";
+import { agentById, changeScopeOf, discardChanges, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
+import { Button } from "../ui/Button";
+import { GitBar } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/Segmented";
@@ -92,7 +95,31 @@ const MAX_LINES = 4000;
 const STATUS_MARK: Record<FileChange["status"], string> = { added: "A", deleted: "D", renamed: "R", modified: "M" };
 const STATUS_WORD: Record<FileChange["status"], string> = { added: "added", deleted: "deleted", renamed: "renamed", modified: "modified" };
 
-function FileRow(props: { file: () => FileChange; root: string; selected: boolean; onPress: () => void }) {
+async function confirmDiscard(id: string, f: FileChange) {
+  const r = await AlertDialog.show({
+    title: `Discard the changes to “${f.path.split("/").pop()}”?`,
+    description: f.status === "added" ? "The file is new: it will be deleted. This can't be undone." : "It goes back to its last commit. This can't be undone.",
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "discard", label: "Discard Changes", role: "destructive" },
+    ],
+  });
+  if (r.action === "discard") await discardChanges(id, f.path);
+}
+
+async function confirmUndo(id: string, n: number, files: number) {
+  const r = await AlertDialog.show({
+    title: `Undo turn ${n}?`,
+    description: `The ${files} file${files === 1 ? "" : "s"} it changed go back to how they were before it; files it added are removed. Commits, the index and other files are left alone. The conversation doesn't change: tell the agent what you undid.`,
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "undo", label: "Undo Turn", role: "destructive" },
+    ],
+  });
+  if (r.action === "undo") await undoTurn(id, n);
+}
+
+function FileRow(props: { file: () => FileChange; root: string; selected: boolean; onPress: () => void; onDiscard?: () => void }) {
   const name = () => props.file().path.split("/").pop() ?? props.file().path;
   const dir = () => props.file().path.split("/").slice(0, -1).join("/");
   const full = () => `${props.root}/${props.file().path}`;
@@ -109,6 +136,7 @@ function FileRow(props: { file: () => FileChange; root: string; selected: boolea
             { label: "Open", disabled: props.file().status === "deleted", onSelect: () => openFile(full()) },
             { label: "Reveal in Finder", disabled: props.file().status === "deleted", onSelect: () => revealInFinder(full()) },
             { label: "Copy Path", onSelect: () => Clipboard.writeText(props.file().path).then(() => toast("Copied the path"), () => {}) },
+            ...(props.onDiscard ? [{ type: "separator" as const }, { label: "Discard Changes…", destructive: true, onSelect: props.onDiscard }] : []),
           ],
           e.pagePosition,
         )
@@ -143,6 +171,7 @@ export function ChangesPanel(props: { id: string }) {
   const loading = signal(false);
   const error = signal<string | null>(null);
   const base = signal<string | undefined>(undefined);
+  const turn = signal<{ n?: number; running?: boolean }>({});
   const chosen = signal<string | null>(null);
   const scope = () => changeScopeOf(props.id);
   let seq = 0;
@@ -155,6 +184,7 @@ export function ChangesPanel(props: { id: string }) {
       if (my !== seq) return;
       error.set(r.diff === null ? "Not in a git repository." : null);
       base.set(r.base);
+      turn.set({ n: r.turn, running: r.running });
       const list = parseDiff(r.diff ?? "");
       files.set(list);
       if (!list.some((f) => f.path === chosen())) chosen.set(list[0]?.path ?? null);
@@ -170,8 +200,12 @@ export function ChangesPanel(props: { id: string }) {
     scope();
     a()?.turn;
     a()?.state === "working";
+    turnTick(props.id);
     load();
+    void refreshGit(props.id);
   });
+  const latest = () => turnsOf(props.id).at(-1);
+  const canUndo = () => scope() === "turn" && !!turn().n && latest()?.n === turn().n && !latest()?.running && !latest()?.restored && (files()?.length ?? 0) > 0;
 
   const file = () => files()?.find((f) => f.path === chosen());
   const totals = () => (files() ?? []).reduce((t, f) => ({ added: t.added + f.added, removed: t.removed + f.removed }), { added: 0, removed: 0 });
@@ -190,30 +224,34 @@ export function ChangesPanel(props: { id: string }) {
     >
       <View class="gap-2 border-b border-line px-3 pb-2.5 pt-2.5">
         <View class="flex-row items-center gap-2">
-          <If when={a()?.worktree} else={<Text class="flex-1 text-[13px] font-semibold text-foreground">Uncommitted Changes</Text>}>
-            <View class="flex-1">
-              <Segmented<ChangeScope>
-                label="Changes"
-                value={scope()}
-                onChange={(v) => setChangeScope(props.id, v)}
-                options={[
-                  { value: "branch", label: "Branch" },
-                  { value: "uncommitted", label: "Uncommitted" },
-                ]}
-                class="self-start"
-              />
-            </View>
+          <View class="flex-1">
+            <Segmented<ChangeScope>
+              label="Changes"
+              value={scope()}
+              onChange={(v) => setChangeScope(props.id, v)}
+              options={[
+                { value: "turn", label: "This Turn" },
+                { value: "uncommitted", label: "Uncommitted" },
+                ...(a()?.worktree ? [{ value: "branch" as const, label: "Branch" }] : []),
+              ]}
+              class="self-start"
+            />
+          </View>
+          {/* One ring at a time: the refresh glyph turns into the spinner while it loads. */}
+          <If when={!loading()} else={<View class="h-[24px] w-[24px] items-center justify-center"><Spinner size={12} /></View>}>
+            <IconButton icon="refresh" label="Refresh" size="small" tone="muted" onPress={load} />
           </If>
-          <If when={loading()}>
-            <Spinner size={12} />
-          </If>
-          <IconButton icon="refresh" label="Refresh" size="small" tone="muted" onPress={load} />
           <IconButton icon="close" label="Hide Changes" shortcut="⌥⌘0" size="small" tone="muted" onPress={() => toggleChanges(false)} />
         </View>
         <If when={files()?.length}>
-          <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-            {`${files()!.length} file${files()!.length === 1 ? "" : "s"} · +${totals().added} −${totals().removed}${scope() === "branch" && base() ? ` · since ${base()}` : ""}`}
-          </Text>
+          <View class="flex-row items-center gap-2">
+            <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}>
+              {`${scope() === "turn" && turn().n ? `Turn ${turn().n}${turn().running ? " (running)" : ""} · ` : ""}${files()!.length} file${files()!.length === 1 ? "" : "s"} · +${totals().added} −${totals().removed}${scope() === "branch" && base() ? ` · since ${base()}` : ""}`}
+            </Text>
+            <If when={canUndo()}>
+              <Button label="Undo Turn…" size="small" onPress={() => confirmUndo(props.id, turn().n!, files()!.length)} />
+            </If>
+          </View>
         </If>
       </View>
       <If
@@ -224,7 +262,15 @@ export function ChangesPanel(props: { id: string }) {
             <Text class="text-[13px] font-medium text-muted-foreground">{error() ?? (files() ? "No changes" : "Loading…")}</Text>
             <If when={!error() && files()}>
               <Text class="text-center text-[12px] text-muted-foreground">
-                {scope() === "branch" ? "Nothing on this branch yet." : "Everything is committed."}
+                {scope() === "branch"
+                  ? "Nothing on this branch yet."
+                  : scope() === "turn"
+                    ? turn().n
+                      ? latest()?.restored && latest()?.n === turn().n
+                        ? `Turn ${turn().n} was undone.`
+                        : `Turn ${turn().n} changed no files.`
+                      : "Each message you send starts a turn; what it changes shows here."
+                    : "Everything is committed."}
               </Text>
             </If>
           </View>
@@ -232,7 +278,15 @@ export function ChangesPanel(props: { id: string }) {
       >
         <Scroll class="max-h-[38%] shrink-0 border-b border-line" contentClass="py-1.5" role="listbox" accessibilityLabel="Changed files">
           <Each of={files() ?? []} key={(f) => f.path}>
-            {(f) => <FileRow file={f} root={a()?.cwd ?? ""} selected={chosen() === f().path} onPress={() => chosen.set(f().path)} />}
+            {(f) => (
+              <FileRow
+                file={f}
+                root={a()?.cwd ?? ""}
+                selected={chosen() === f().path}
+                onPress={() => chosen.set(f().path)}
+                onDiscard={scope() === "uncommitted" ? () => confirmDiscard(props.id, f()) : undefined}
+              />
+            )}
           </Each>
         </Scroll>
         <View class="min-h-0 flex-1 gap-2 p-3">
@@ -251,6 +305,9 @@ export function ChangesPanel(props: { id: string }) {
             </If>
           </If>
         </View>
+      </If>
+      <If when={a()}>
+        <GitBar agent={a()!} />
       </If>
     </View>
   );

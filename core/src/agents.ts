@@ -10,10 +10,11 @@ import { toolOutput, type ChatItem, type Usage } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, isProvider, launchArgs, validModel, codexNotifyDir, sessionHookFile, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
-import { adeHome, StateStore } from "./state.ts";
+import { adeHome, StateStore, type Checkpoint } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { textImages } from "./images.ts";
+import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -429,6 +430,7 @@ export class AgentManager extends EventEmitter {
     if (!this.connected) return;
     this.followSetups();
     this.followWorkers();
+    this.followTurns();
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") {
         // Its background sub-agents ended with it: a last look, then settle what still runs.
@@ -907,6 +909,9 @@ export class AgentManager extends EventEmitter {
     const s = this.need(id);
     this.noteCommand(s.provider, text);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
+    // A message that starts a turn: the files as they are now, before the agent touches them.
+    // Bounded, so a huge tree never holds the message up for long.
+    if (!this.isBusy(s)) await Promise.race([this.beginTurn(s), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
     const sentMs = Date.now();
     let r;
     if (images.length && s.provider === "codex") {
@@ -1534,5 +1539,173 @@ export class AgentManager extends EventEmitter {
         )
         .finally(() => this.noting.delete(s.id));
     }
+  }
+
+  // ---- turns: checkpoints of the working tree, and git around the agent -----------------
+
+  private turnWork = new Set<string>();
+  /** Turns seen working since their checkpoint, by agent. */
+  private turnSawWork = new Set<string>();
+
+  private isBusy(s: Session) {
+    const st = this.viewState(s);
+    return st === "working" || st === "starting" || st === "blocked";
+  }
+
+  checkpointsOf(id: string): Checkpoint[] {
+    return this.state.state.checkpoints?.[id] ?? [];
+  }
+
+  /** Snapshot the working tree as a turn begins (once per turn). */
+  private async beginTurn(s: Session) {
+    const list = this.checkpointsOf(s.id);
+    if (list.at(-1) && !list.at(-1)!.end) return;
+    if (this.turnWork.has(s.id) || !existsSync(s.term.cwd)) return;
+    this.turnWork.add(s.id);
+    try {
+      const sha = await snapshot(s.term.cwd);
+      if (!sha) return;
+      const n = (list.at(-1)?.n ?? 0) + 1;
+      await keep(s.term.cwd, checkpointRef(s.id, n, "start"), sha);
+      const all = (this.state.state.checkpoints ??= {});
+      const next = [...(all[s.id] ?? []), { n, start: sha, startMs: Date.now() }];
+      // The latest 20 turns; older snapshots are let go.
+      for (const old of next.splice(0, Math.max(0, next.length - 20))) {
+        void drop(s.term.cwd, checkpointRef(s.id, old.n, "start"));
+        void drop(s.term.cwd, checkpointRef(s.id, old.n, "end"));
+      }
+      all[s.id] = next;
+      this.turnSawWork.delete(s.id);
+      this.state.save();
+    } finally {
+      this.turnWork.delete(s.id);
+    }
+  }
+
+  /** Close each turn with a snapshot when it ends; open one for a turn begun in the terminal. */
+  private followTurns() {
+    for (const s of this.sessions.values()) {
+      if (s.provider === "shell" || s.term.labels?.[L.role]) continue;
+      const open = this.checkpointsOf(s.id).at(-1);
+      const busy = this.isBusy(s);
+      if (busy && (!open || open.end)) {
+        void this.beginTurn(s).catch(() => {});
+        continue;
+      }
+      if (!open || open.end) continue;
+      if (busy) {
+        this.turnSawWork.add(s.id);
+        continue;
+      }
+      if (this.turnWork.has(s.id)) continue;
+      if (!this.turnSawWork.has(s.id)) {
+        // A message that never became a turn (refused, or still queued): after a while, forget it.
+        if (Date.now() - open.startMs > 120_000) {
+          void drop(s.term.cwd, checkpointRef(s.id, open.n, "start"));
+          this.state.state.checkpoints![s.id] = this.checkpointsOf(s.id).filter((c) => c !== open);
+          this.state.save();
+        }
+        continue;
+      }
+      this.turnWork.add(s.id);
+      snapshot(s.term.cwd)
+        .then(async (sha) => {
+          if (!sha) return;
+          await keep(s.term.cwd, checkpointRef(s.id, open.n, "end"), sha);
+          open.end = sha;
+          open.endMs = Date.now();
+          this.turnSawWork.delete(s.id);
+          this.state.save();
+          this.emit("turns", { id: s.id });
+        })
+        .catch((e) => this.emit("log", `checkpoint: ${e.message}`))
+        .finally(() => this.turnWork.delete(s.id));
+    }
+  }
+
+  /** The turns an agent can look at: newest last. */
+  turns(id: string) {
+    this.need(id);
+    return this.checkpointsOf(id).map(({ n, startMs, endMs, restored, end }) => ({ n, startMs, endMs, restored, running: !end }));
+  }
+
+  /** What a turn changed (the latest by default; a running one, up to now). */
+  async turnDiff(id: string, n?: number): Promise<{ diff: string | null; turn?: number; running?: boolean }> {
+    const s = this.need(id);
+    const list = this.checkpointsOf(id);
+    const cp = n ? list.find((c) => c.n === n) : list.at(-1);
+    if (!cp) return { diff: "" };
+    const to = cp.end ?? (await snapshot(s.term.cwd));
+    if (!to) return { diff: null };
+    return { diff: await snapshotDiff(s.term.cwd, cp.start, to), turn: cp.n, running: !cp.end };
+  }
+
+  /** Put the files the latest turn changed back as they were before it. Only when the turn is over
+   * and no other live agent works in the same checkout. */
+  async restoreTurn(id: string, n: number) {
+    const s = this.need(id);
+    const list = this.checkpointsOf(id);
+    const cp = list.at(-1);
+    if (!cp || cp.n !== n) throw new Error("Only the latest turn can be undone.");
+    if (!cp.end || this.isBusy(s)) throw new Error("Wait for the turn to end (or stop the agent) first.");
+    const top = await topOf(s.term.cwd);
+    const others = [];
+    for (const o of this.sessions.values()) {
+      if (o.id === s.id || o.term.state !== "live" || o.provider === "shell") continue;
+      if (top && (await topOf(o.term.cwd)) === top) others.push(this.view(o).title);
+    }
+    if (others.length) throw new Error(`Other agents work in this checkout too (${others.join(", ")}): undoing could take back their changes.`);
+    const r = await restoreSnapshot(s.term.cwd, cp.start);
+    cp.restored = true;
+    this.state.save();
+    this.emit("turns", { id });
+    return r;
+  }
+
+  async repoState(id: string) {
+    const s = this.need(id);
+    return existsSync(s.term.cwd) ? repoState(s.term.cwd) : null;
+  }
+
+  async commit(id: string, paths: string[], message: string) {
+    const s = this.need(id);
+    const r = await commitFiles(s.term.cwd, paths, message);
+    this.emit("worktrees", {});
+    return r;
+  }
+
+  async push(id: string) {
+    const r = await push(this.need(id).term.cwd);
+    this.emit("worktrees", {});
+    return r;
+  }
+
+  private prCache = new Map<string, { at: number; pr: PullRequest | null }>();
+  /** The branch's pull request, asked of GitHub at most once a minute unless \`fresh\`. */
+  async pullRequest(id: string, fresh = false): Promise<PullRequest | null> {
+    const s = this.need(id);
+    const st = await repoState(s.term.cwd);
+    if (!st?.branch || !st.upstream || !st.gh) return null;
+    const key = `${await topOf(s.term.cwd)}#${st.branch}`;
+    const hit = this.prCache.get(key);
+    if (hit && !fresh && Date.now() - hit.at < 60_000) return hit.pr;
+    const pr = await pullRequest(s.term.cwd).catch(() => hit?.pr ?? null);
+    this.prCache.set(key, { at: Date.now(), pr });
+    return pr;
+  }
+
+  async createPullRequest(id: string, p: { title: string; body: string; draft?: boolean }) {
+    const s = this.need(id);
+    const st = await repoState(s.term.cwd);
+    if (!st?.branch) throw new Error("Not on a branch.");
+    if (!st.upstream || st.ahead > 0) await push(s.term.cwd);
+    const w = this.worktreeOf(s);
+    const r = await createPullRequest(s.term.cwd, { ...p, base: w?.baseBranch });
+    this.prCache.clear();
+    return r;
+  }
+
+  async discard(id: string, path: string) {
+    await discardFile(this.need(id).term.cwd, path);
   }
 }

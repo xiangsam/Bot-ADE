@@ -22,11 +22,24 @@ export interface ArchivedAgent {
   worktree?: { repo: string; branch: string; path: string; newBranch?: boolean; baseBranch?: string; base?: string };
 }
 
+export interface Checkpoint {
+  n: number;
+  /** The working tree when the turn began and when it ended (commits kept by refs). */
+  start: string;
+  end?: string;
+  startMs: number;
+  endMs?: number;
+  /** Its files were put back as they were before it. */
+  restored?: boolean;
+}
+
 export interface AdeState {
   seenTurn: Record<string, number>;
   /** Each dispatched worker's state and turn as the bot last heard of it: survives a restart, so a
    * worker that finished while ADE was closed is still reported. */
   botSeen?: Record<string, { state: string; turn: number }>;
+  /** Each agent's turns as snapshots of its working tree (see git.ts): the latest 20. */
+  checkpoints?: Record<string, Checkpoint[]>;
   projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;
   archived: ArchivedAgent[];
   prefs: Record<string, unknown>;

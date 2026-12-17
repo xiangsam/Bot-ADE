@@ -3,7 +3,8 @@ import { createMotion, effect, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, interrupt, isChangesShown, isScrolled, isSidebarShown, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
+import { agentById, agents, attachPaths, interrupt, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById } from "../store";
+import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -22,6 +23,11 @@ import { TerminalPane } from "./TerminalPane";
 function Toolbar(props: { id: string }) {
   const a = () => agentById(props.id);
   const chat = () => viewModeOf(props.id) === "chat";
+  // The branch's state and pull request: on opening, and again as each turn ends.
+  effect(() => {
+    a()?.turn;
+    if (a()?.role !== "bot" && a()?.provider !== "shell") void refreshGit(props.id);
+  });
   const project = () => a()?.worktree?.repoName ?? a()?.project ?? "";
   const tree = () => worktreeById(a()?.worktree?.id);
   return (
@@ -71,6 +77,7 @@ function Toolbar(props: { id: string }) {
             </Text>
           </View>
         </If>
+        <PrPill id={props.id} />
         <If when={a()?.state === "blocked" || a()?.state === "error"}>
           <Text class={`text-[12px] ${a()?.state === "error" ? "text-destructive" : "text-warning-text"}`}>{a()?.state === "error" ? "Failed" : "Needs you"}</Text>
         </If>

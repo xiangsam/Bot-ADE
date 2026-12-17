@@ -280,3 +280,22 @@ test("models as people say them, and what the footer shows", async () => {
   expect(modelText({ model: "sonnet" })).toBe("Sonnet");
   expect(modelText({})).toBe("Default model");
 });
+
+test("the git action follows the branch: commit, push, pull request, or why not", async () => {
+  const { nextAction, prText } = await import("./src/features/Git");
+  const st = (o: object) => ({ branch: "ade/x", detached: false, ahead: 0, behind: 0, dirty: 0, hasCommits: true, gh: true, remote: "origin", upstream: "origin/ade/x", ...o }) as any;
+  const pr = { number: 12, url: "u", title: "t", state: "OPEN", draft: false, checks: "pass" } as any;
+  expect(nextAction(null, null).kind).toBe("none");
+  expect(nextAction(st({ dirty: 2 }), null).kind).toBe("commit");
+  expect(nextAction(st({ ahead: 1 }), null).kind).toBe("push");
+  expect(nextAction(st({ upstream: undefined, ahead: 3 }), null).kind).toBe("push");
+  expect(nextAction(st({}), null).kind).toBe("pr");
+  expect(nextAction(st({}), pr).kind).toBe("open-pr");
+  expect(nextAction(st({ ahead: 1 }), pr).kind).toBe("push");
+  expect(nextAction(st({ detached: true, branch: null }), null).reason).toMatch(/Detached/);
+  expect(nextAction(st({ remote: undefined, upstream: undefined, ahead: 1 }), null).reason).toBe("No remote to push to.");
+  expect(nextAction(st({ behind: 2 }), null).reason).toMatch(/pull first/);
+  expect(nextAction(st({ gh: false }), null).kind).toBe("none");
+  expect(prText(pr)).toBe("#12 Open · Checks passing");
+  expect(prText({ ...pr, state: "MERGED", checks: "none" })).toBe("#12 Merged");
+});

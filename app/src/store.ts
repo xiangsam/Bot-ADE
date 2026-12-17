@@ -567,6 +567,10 @@ export function startStore() {
     if (d.agents.some((a) => a.worktree)) refreshWorktreesSoon();
   });
   core.on("worktrees", () => refreshWorktrees());
+  core.on("turns", (d: { id: string }) => {
+    bumpTurns(d.id);
+    void refreshGit(d.id);
+  });
   core.on("agent.removed", (d: { id: string }) => {
     batch(() => {
       agentsById.update((m) => {
@@ -690,7 +694,7 @@ export async function mergeWorktree(id: string) {
 }
 
 // ---- the changes inspector (⌥⌘0) -------------------------------------------------
-export type ChangeScope = "uncommitted" | "branch";
+export type ChangeScope = "turn" | "uncommitted" | "branch";
 const changesShown = signal(false);
 const changeScope = signal<Record<string, ChangeScope>>({});
 export const isChangesShown = () => changesShown();
@@ -701,7 +705,104 @@ export const toggleChanges = (on = !changesShown()) => {
 /** A worktree agent's changes are its branch's by default; other agents', what isn't committed. */
 export const changeScopeOf = (id: string): ChangeScope => changeScope()[id] ?? (agentsById()[id]?.worktree ? "branch" : "uncommitted");
 export const setChangeScope = (id: string, scope: ChangeScope) => changeScope.update((m) => ({ ...m, [id]: scope }));
-export const loadChanges = (id: string, scope: ChangeScope) => core.call<{ diff: string | null; base?: string }>("changes.diff", { id, scope });
+export const loadChanges = (id: string, scope: ChangeScope) =>
+  core.call<{ diff: string | null; base?: string; turn?: number; running?: boolean }>("changes.diff", { id, scope });
+
+// ---- git around an agent: its turns, and commit / push / pull request ----------------------
+export interface RepoState {
+  branch: string | null;
+  detached: boolean;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  remote?: string;
+  dirty: number;
+  hasCommits: boolean;
+  gh: boolean;
+}
+export interface PullRequest {
+  number: number;
+  url: string;
+  title: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  draft: boolean;
+  review?: string;
+  checks: "none" | "pending" | "pass" | "fail";
+}
+export interface Turn {
+  n: number;
+  startMs: number;
+  endMs?: number;
+  restored?: boolean;
+  running: boolean;
+}
+const gitStates = signal<Record<string, RepoState | null>>({});
+const prs = signal<Record<string, PullRequest | null>>({});
+const turnLists = signal<Record<string, Turn[]>>({});
+/** Bumped when an agent's turns change (a checkpoint closed, a turn undone): views reload. */
+const turnTicks = signal<Record<string, number>>({});
+export const gitStateOf = (id: string) => gitStates()[id];
+export const pullRequestOf = (id: string) => prs()[id];
+export const turnsOf = (id: string) => turnLists()[id] ?? [];
+export const turnTick = (id: string) => turnTicks()[id] ?? 0;
+
+/** The agent's repo state, its turns, and its pull request (GitHub is asked at most once a minute). */
+export async function refreshGit(id: string, fresh = false) {
+  const [st, turns] = await Promise.all([
+    core.call<RepoState | null>("git.state", { id }).catch(() => null),
+    core.call<Turn[]>("turns.list", { id }).catch(() => [] as Turn[]),
+  ]);
+  batch(() => {
+    gitStates.update((m) => ({ ...m, [id]: st }));
+    turnLists.update((m) => ({ ...m, [id]: turns }));
+  });
+  if (st?.upstream && st.gh) {
+    const pr = await core.call<PullRequest | null>("git.pr", { id, fresh }).catch(() => null);
+    prs.update((m) => ({ ...m, [id]: pr }));
+  } else prs.update((m) => ({ ...m, [id]: null }));
+}
+
+export async function commitChanges(id: string, paths: string[], message: string, andPush: boolean) {
+  const r = await run("Couldn't commit", () => core.call<{ sha: string }>("git.commit", { id, paths, message }));
+  if (!r) return false;
+  if (andPush) {
+    const p = await run("Committed, but couldn't push", () => core.call<{ upstream: string }>("git.push", { id }));
+    toast(p ? `Committed ${r.sha} and pushed to ${p.upstream}` : `Committed ${r.sha}`);
+  } else toast(`Committed ${r.sha}`);
+  bumpTurns(id);
+  void refreshGit(id, true);
+  return true;
+}
+
+export async function pushBranch(id: string) {
+  const p = await run("Couldn't push", () => core.call<{ upstream: string }>("git.push", { id }));
+  if (p) toast(`Pushed to ${p.upstream}`);
+  void refreshGit(id, true);
+}
+
+export async function createPullRequest(id: string, title: string, body: string, draft: boolean) {
+  const r = await run("Couldn't open the pull request", () => core.call<{ url: string }>("git.createPr", { id, title, body, draft }));
+  if (r) {
+    toast("Pull request opened");
+    void refreshGit(id, true);
+  }
+  return r;
+}
+
+export async function discardChanges(id: string, path: string) {
+  const ok = await run("Couldn't discard", () => core.call("git.discard", { id, path }).then(() => true));
+  if (ok) bumpTurns(id);
+}
+
+export async function undoTurn(id: string, n: number) {
+  const r = await run("Couldn't undo the turn", () => core.call<{ restored: number; removed: number }>("turns.restore", { id, n }));
+  if (r) toast(`Undid turn ${n}: ${r.restored} file${r.restored === 1 ? "" : "s"} put back${r.removed ? `, ${r.removed} removed` : ""}`);
+  bumpTurns(id);
+}
+
+function bumpTurns(id: string) {
+  turnTicks.update((m) => ({ ...m, [id]: (m[id] ?? 0) + 1 }));
+}
 /** Open an agent's changes in the inspector. */
 export function showChanges(id: string, scope?: ChangeScope) {
   select(id);

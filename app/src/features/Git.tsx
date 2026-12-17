@@ -1,0 +1,283 @@
+// Git around an agent, at the foot of the Changes inspector: one action that follows the branch's
+// state (Commit… / Push / Create Pull Request / the pull request itself), the commit sheet with a
+// file checklist, the pull request sheet, and the pull request's pill in the header.
+import { signal, Text, View } from "nsh";
+import { Button as BaseButton, Dialog, Input } from "nsh/base";
+import { windowState } from "nsh/desktop";
+import type { Agent } from "../lib/core";
+import { commitChanges, createPullRequest, gitStateOf, loadChanges, openFile, pullRequestOf, pushBranch, type PullRequest, type RepoState } from "../store";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { tint } from "../ui/theme";
+import { parseDiff, type FileChange } from "./Changes";
+
+/** What the branch can do next, and why not when it can't. */
+export function nextAction(st: RepoState | null | undefined, pr: PullRequest | null | undefined): { kind: "commit" | "push" | "pr" | "open-pr" | "none"; reason?: string } {
+  if (!st) return { kind: "none", reason: "Not in a git repository." };
+  if (st.dirty > 0) return { kind: "commit" };
+  if (st.detached) return { kind: "none", reason: "Detached HEAD: check out a branch to push." };
+  if (!st.hasCommits) return { kind: "none", reason: "Nothing committed yet." };
+  if (pr && pr.state === "OPEN") return st.ahead > 0 && st.remote ? { kind: "push" } : { kind: "open-pr" };
+  if (!st.remote) return { kind: "none", reason: st.ahead ? "No remote to push to." : "Everything is committed." };
+  if (st.ahead > 0) return { kind: "push" };
+  if (st.behind > 0) return { kind: "none", reason: `${st.behind} behind ${st.upstream}: pull first.` };
+  if (st.upstream && st.gh && !pr) return { kind: "pr" };
+  return { kind: "none", reason: "Everything is committed and pushed." };
+}
+
+/** "#12 · Checks passing", for the pill's tooltip and VoiceOver. */
+export function prText(pr: PullRequest): string {
+  const state = pr.state === "MERGED" ? "Merged" : pr.state === "CLOSED" ? "Closed" : pr.draft ? "Draft" : "Open";
+  const checks = { none: "", pending: " · Checks running", pass: " · Checks passing", fail: " · Checks failing" }[pr.checks];
+  const review = pr.review === "APPROVED" ? " · Approved" : pr.review === "CHANGES_REQUESTED" ? " · Changes requested" : "";
+  return `#${pr.number} ${state}${checks}${review}`;
+}
+
+const checksTint = (pr: PullRequest) =>
+  pr.state === "MERGED" ? "bg-[#8e5cd9]" : pr.checks === "fail" ? "bg-destructive" : pr.checks === "pending" ? "bg-warning" : pr.checks === "pass" ? "bg-success" : "bg-faint";
+
+/** The branch's pull request in the agent's header: number and a state dot; opens it on GitHub. */
+export function PrPill(props: { id: string }) {
+  const pr = () => pullRequestOf(props.id);
+  return (
+    <If when={pr()}>
+      <BaseButton
+        onPress={() => openFile(pr()!.url)}
+        accessibilityLabel={`Pull request ${prText(pr()!)}. Open on GitHub`}
+        tooltip={`${prText(pr()!)}\n${pr()!.title}`}
+        class="h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <View class={`h-[6px] w-[6px] rounded-full ${checksTint(pr()!)}`} />
+        <Text class="text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`#${pr()!.number}`}</Text>
+      </BaseButton>
+    </If>
+  );
+}
+
+/** The foot of the Changes inspector. */
+export function GitBar(props: { agent: Agent }) {
+  const st = () => gitStateOf(props.agent.id);
+  const pr = () => pullRequestOf(props.agent.id);
+  const next = () => nextAction(st(), pr());
+  const commitOpen = signal(false);
+  const prOpen = signal(false);
+  const busy = signal(false);
+  const doPush = async () => {
+    busy.set(true);
+    await pushBranch(props.agent.id);
+    busy.set(false);
+  };
+  return (
+    <View class="min-h-[44px] flex-row items-center gap-2 border-t border-line px-3 py-2">
+      <View class="min-w-0 flex-1">
+        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+          {next().reason ??
+            (st()?.branch
+              ? `${st()!.branch}${st()!.ahead && st()!.remote ? ` · ${st()!.ahead} to push` : ""}${st()!.dirty ? ` · ${st()!.dirty} changed` : ""}`
+              : "")}
+        </Text>
+      </View>
+      <If when={next().kind === "commit"}>
+        <Button label="Commit…" size="small" variant="prominent" onPress={() => commitOpen.set(true)} />
+      </If>
+      <If when={next().kind === "push"}>
+        <Button label={busy() ? "Pushing…" : "Push"} size="small" variant="prominent" disabled={busy()} onPress={doPush} />
+      </If>
+      <If when={next().kind === "pr"}>
+        <Button label="Create Pull Request…" size="small" variant="prominent" onPress={() => prOpen.set(true)} />
+      </If>
+      <If when={next().kind === "open-pr"}>
+        <Button label={`Open #${pr()?.number ?? ""}`} size="small" onPress={() => pr() && openFile(pr()!.url)} />
+      </If>
+      <CommitSheet open={commitOpen()} onClose={() => commitOpen.set(false)} agent={props.agent} canPush={!!st()?.remote && !st()?.detached} />
+      <PrSheet open={prOpen()} onClose={() => prOpen.set(false)} agent={props.agent} />
+    </View>
+  );
+}
+
+function CheckRow(props: { on: boolean; label: string; detail?: string; onToggle: () => void }) {
+  return (
+    <BaseButton
+      onPress={props.onToggle}
+      role="checkbox"
+      accessibilityState={{ checked: props.on }}
+      accessibilityLabel={props.label}
+      class="h-[26px] flex-row items-center gap-2 rounded-[6px] px-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      <View class={`h-[14px] w-[14px] items-center justify-center rounded-[4px] border ${props.on ? "border-transparent bg-primary" : "border-input bg-field"}`}>
+        <If when={props.on}>
+          <Icon name="check" size={10} weight={2.4} tint={tint("primary-foreground")} />
+        </If>
+      </View>
+      <Text class="shrink-0 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+        {props.label}
+      </Text>
+      <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {props.detail ?? ""}
+      </Text>
+    </BaseButton>
+  );
+}
+
+/** Commit the chosen files, as git does: whatever else is staged stays staged. */
+function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; canPush: boolean }) {
+  // What isn't committed, whatever the inspector shows: loaded as the sheet opens.
+  const files = signal<FileChange[]>([]);
+  const picked = signal<Set<string>>(new Set());
+  const message = signal("");
+  const busy = signal(false);
+  let lastOpen = false;
+  const sync = () => {
+    // Each opening: every file chosen, the message from the agent's title.
+    if (props.open && !lastOpen) {
+      if (!message()) message.set(props.agent.title);
+      loadChanges(props.agent.id, "uncommitted").then(
+        (r) => {
+          const list = parseDiff(r.diff ?? "");
+          files.set(list);
+          picked.set(new Set(list.map((f) => f.path)));
+        },
+        () => files.set([]),
+      );
+    }
+    lastOpen = props.open;
+    return props.open;
+  };
+  const toggle = (p: string) => {
+    const s = new Set(picked());
+    if (s.has(p)) s.delete(p);
+    else s.add(p);
+    picked.set(s);
+  };
+  const go = async (andPush: boolean) => {
+    if (busy()) return;
+    busy.set(true);
+    const ok = await commitChanges(props.agent.id, [...picked()], message(), andPush);
+    busy.set(false);
+    if (ok) {
+      message.set("");
+      props.onClose();
+    }
+  };
+  return (
+    <Dialog
+      open={sync()}
+      onOpenChange={(e) => !e.open && props.onClose()}
+      accessibilityLabel="Commit"
+      animation="fade"
+      backdropClass="bg-transparent"
+      class="m-auto w-[480px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      style={{ maxHeight: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 32) }}
+    >
+      <View class="gap-1">
+        <Text role="header" class="text-[15px] font-semibold text-foreground">
+          Commit
+        </Text>
+        <Text class="text-[12px] text-muted-foreground">{`${picked().size} of ${files().length} files · in ${props.agent.worktree?.branch ?? props.agent.project}`}</Text>
+      </View>
+      <View class="max-h-[220px] rounded-[8px] border border-line py-1">
+        <View class="flex-row items-center px-2 pb-1">
+          <BaseButton
+            onPress={() => picked.set(picked().size === files().length ? new Set() : new Set(files().map((f) => f.path)))}
+            accessibilityLabel={picked().size === files().length ? "Choose none" : "Choose all"}
+            class="rounded-[5px] px-1 hover:bg-hover"
+          >
+            <Text class="text-[11px] text-muted-foreground">{picked().size === files().length ? "Select None" : "Select All"}</Text>
+          </BaseButton>
+        </View>
+        <Each of={files()} key={(f) => f.path}>
+          {(f) => (
+            <CheckRow
+              on={picked().has(f().path)}
+              label={f().path.split("/").pop() ?? f().path}
+              detail={`${f().path.split("/").slice(0, -1).join("/")}${f().added || f().removed ? `  +${f().added} −${f().removed}` : ""}`}
+              onToggle={() => toggle(f().path)}
+            />
+          )}
+        </Each>
+      </View>
+      <Input
+        value={message()}
+        onChange={({ value }) => message.set(value)}
+        multiline
+        submitBehavior="newline"
+        placeholder="What this commit does"
+        accessibilityLabel="Commit message"
+        class="min-h-[64px] max-h-[140px] rounded-[8px] border border-input bg-field px-3 py-2 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
+      />
+      <View class="flex-row items-center justify-end gap-2">
+        <Button label="Cancel" onPress={props.onClose} />
+        <If when={props.canPush}>
+          <Button label="Commit & Push" disabled={busy() || !picked().size || !message().trim()} onPress={() => go(true)} />
+        </If>
+        <Button label={busy() ? "Committing…" : "Commit"} variant="prominent" disabled={busy() || !picked().size || !message().trim()} onPress={() => go(false)} />
+      </View>
+    </Dialog>
+  );
+}
+
+/** Open a pull request for the branch: pushed first if it needs to be. */
+function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
+  const title = signal("");
+  const body = signal("");
+  const draft = signal(false);
+  const busy = signal(false);
+  let lastOpen = false;
+  const sync = () => {
+    if (props.open && !lastOpen && !title()) title.set(props.agent.title);
+    lastOpen = props.open;
+    return props.open;
+  };
+  const go = async () => {
+    if (busy()) return;
+    busy.set(true);
+    const r = await createPullRequest(props.agent.id, title(), body(), draft());
+    busy.set(false);
+    if (r) {
+      title.set("");
+      body.set("");
+      props.onClose();
+      openFile(r.url);
+    }
+  };
+  return (
+    <Dialog
+      open={sync()}
+      onOpenChange={(e) => !e.open && props.onClose()}
+      accessibilityLabel="Create pull request"
+      animation="fade"
+      backdropClass="bg-transparent"
+      class="m-auto w-[480px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+    >
+      <View class="gap-1">
+        <Text role="header" class="text-[15px] font-semibold text-foreground">
+          Create Pull Request
+        </Text>
+        <Text class="text-[12px] text-muted-foreground">
+          {`${props.agent.worktree?.branch ?? "This branch"} into ${props.agent.worktree ? "its base branch" : "the default branch"}, on GitHub.`}
+        </Text>
+      </View>
+      <Input
+        value={title()}
+        onChange={({ value }) => title.set(value)}
+        placeholder="Title"
+        accessibilityLabel="Pull request title"
+        class="h-[30px] rounded-[7px] border border-input bg-field px-2.5 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
+      />
+      <Input
+        value={body()}
+        onChange={({ value }) => body.set(value)}
+        multiline
+        submitBehavior="newline"
+        placeholder="Description (optional)"
+        accessibilityLabel="Pull request description"
+        class="min-h-[96px] max-h-[200px] rounded-[8px] border border-input bg-field px-3 py-2 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
+      />
+      <CheckRow on={draft()} label="Draft" detail="Not ready for review yet" onToggle={() => draft.set(!draft())} />
+      <View class="flex-row items-center justify-end gap-2">
+        <Button label="Cancel" onPress={props.onClose} />
+        <Button label={busy() ? "Opening…" : "Create"} variant="prominent" disabled={busy() || !title().trim()} onPress={go} />
+      </View>
+    </Dialog>
+  );
+}

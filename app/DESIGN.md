@@ -131,6 +131,22 @@ One Claude Code agent that runs the others. It lives in `~/.ade/bot` (ADE_BOT_DI
   - Thoughts read "Thought for 11s".
   - `/clear` and `/compact` show as the "New" and "Context compacted" dividers.
 
+## Git around the agent (v0.13)
+
+Plain git and `gh`, run by the core in the agent's folder (core/src/git.ts); the CLI is never involved.
+- **Turns as checkpoints:**
+  - When you send a message, the core snapshots the whole working tree (untracked files included, ignored ones not) as a commit. It uses a temporary index, so your index and branch are untouched.
+  - When the turn ends, it snapshots again. A turn started in the terminal is caught when the agent starts working.
+  - The snapshots are kept by refs under `refs/ade/checkpoints/<agent>/`, for the latest 20 turns.
+- **Changes inspector:**
+  - Scopes: **This Turn** (between the two snapshots, or up to now while it runs), **Uncommitted**, and **Branch** in a worktree.
+  - **Undo Turn…** puts back the files the latest turn changed and removes those it added. It's offered only after the turn ended, and refused while another live agent works in the same checkout. It confirms first.
+  - **Discard Changes…** in a file's context menu (Uncommitted scope) goes back to the last commit, or deletes a new file, after a confirm.
+- **Git bar:** the inspector's foot has one action that follows the branch: **Commit…** while anything is uncommitted, **Push** while commits are ahead, **Create Pull Request…** once pushed (needs `gh`), and **Open #12** when there is one. When nothing applies, it says why: detached HEAD, no remote, behind its upstream, or all committed and pushed.
+  - **Commit sheet:** a checklist of the uncommitted files (all chosen) and a message (the agent's title to start). Only the chosen files are committed, and anything else staged stays staged. Buttons: **Commit** and **Commit & Push**.
+  - **Pull request sheet:** title, description and Draft. It pushes first if needed, targets the worktree's base branch, then opens the PR in the browser.
+- **Header:** the branch's pull request shows as a pill, "● #12". The dot reads purple for merged, red for failing, amber for running and green for passing. It opens the PR on GitHub, and its tooltip gives the state, checks and review. GitHub is asked at most once a minute, and again after a push or a new pull request.
+
 ## Accessibility
 
 Every icon-only control has an `accessibilityLabel`. State is conveyed by text (the state pill and section names) and never by colour alone. Focus rings use `ring`. Reduce Motion is honoured.
