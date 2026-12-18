@@ -101,3 +101,4 @@ With those bearer values, an observer can only deny service: they can replace th
 | Revoked | The machine dropped this Mac's key. Remove the machine in **Settings ▸ Machines**, then pair again with a new link. |
 | Machine identity changed | The machine has a new key (`serve rekey`, or a reinstall). If you didn't expect that, find out why before you pair again. |
 | Update Shepherd on … | The two cores speak different protocol versions. Update the older one. |
+| Which version runs where? | **Settings ▸ Machines** shows each machine's core version, and "older than this Mac's" when it is. On the machine, `ade-core --version` is what's installed and `ade-core serve status` what the daemon runs (restart it to run the installed one). |

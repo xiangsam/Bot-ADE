@@ -1,5 +1,6 @@
 // `ade-core serve …`: set up this machine, pair Macs with it, list and revoke them, and run the
 // daemon. The CLI never talks to a running daemon: it writes files the daemon watches.
+import { CORE_VERSION_TEXT } from "../version.ts";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -215,7 +216,8 @@ function status(io: ServeIo): number {
   }
   io.out(JSON.stringify(s, null, 2));
   const alive = pidAlive(Number(s.pid)) && existsSync(join(dir, "daemon.lock"));
-  io.out(alive ? `daemon: running (pid ${s.pid})` : "daemon: not running");
+  io.out(alive ? `daemon: running (pid ${s.pid})${(s as any).version ? `, core ${(s as any).version}` : ""}` : "daemon: not running");
+  if (alive && (s as any).version && (s as any).version !== CORE_VERSION_TEXT) io.out(`installed: core ${CORE_VERSION_TEXT}; restart it to run that (systemctl --user restart ade-core)`);
   return alive ? 0 : 1;
 }
 

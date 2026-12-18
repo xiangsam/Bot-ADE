@@ -5,3 +5,7 @@ app/dist/
 *.log
 /shots/
 dist/
+
+# Stamped by the pack scripts (scripts/version.sh)
+core/version.json
+relay/version.json

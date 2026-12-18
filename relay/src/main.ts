@@ -13,6 +13,7 @@ import { WebSocketServer } from "ws";
 import { DEFAULT_LIMITS, type Limits } from "./limits.ts";
 import { createLogger, type IpMode, type LogLevel } from "./log.ts";
 import { Router } from "./router.ts";
+import { RELAY_COMMIT, RELAY_VERSION, RELAY_VERSION_TEXT } from "./version.ts";
 
 export interface RelayConfig {
   listen: { host: string; port: number };
@@ -131,7 +132,7 @@ export async function startRelay(
   const onRequest = (req: IncomingMessage, res: ServerResponse) => {
     const path = (req.url ?? "/").split("?")[0];
     if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { ok: false });
-    if (path === "/health") return json(res, 200, { ok: true, impl: "ade-relay", proto: 2, features: FEATURES });
+    if (path === "/health") return json(res, 200, { ok: true, impl: "ade-relay", version: RELAY_VERSION, ...(RELAY_COMMIT ? { commit: RELAY_COMMIT } : {}), proto: 2, features: FEATURES });
     if (path === "/ready") {
       const ok = listening && !router.overBudget();
       return json(res, ok ? 200 : 503, { ok });
@@ -299,6 +300,10 @@ export async function startRelay(
 }
 
 async function cli(argv: string[]): Promise<void> {
+  if (argv[0] === "--version") {
+    process.stdout.write(`ade-relay ${RELAY_VERSION_TEXT}\n`);
+    return;
+  }
   if (argv[0] === "token") {
     const token = randomBytes(32).toString("base64url");
     process.stdout.write(JSON.stringify({ token, hash: operatorHash(token) }) + "\n");
@@ -318,7 +323,7 @@ async function cli(argv: string[]): Promise<void> {
     process.exit(1);
   }
   const relay = await startRelay(cfg);
-  process.stdout.write(JSON.stringify({ ev: "listening", port: relay.port }) + "\n");
+  process.stdout.write(JSON.stringify({ ev: "listening", port: relay.port, version: RELAY_VERSION_TEXT }) + "\n");
   // SIGHUP reloads operator hashes, limits, logging and the certificate.
   process.on("SIGHUP", () => {
     try {

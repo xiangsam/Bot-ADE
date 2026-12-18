@@ -5,8 +5,7 @@
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$REPO/dist}"
-VERSION="$(git -C "$REPO" describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')"
-VERSION="${VERSION:-0.1.0}"
+VERSION="$("$REPO/scripts/version.sh" | cut -d' ' -f1)"
 BUILD="$(git -C "$REPO" rev-list --count HEAD 2>/dev/null || echo 1)"
 STAGE="$(mktemp -d /tmp/ade-dmg.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -16,6 +15,7 @@ node "$REPO/scripts/make-icon.ts" >/dev/null
 APP="$STAGE/pkg/Shepherd.app"
 mkdir -p "$APP/Contents/Resources/core"
 cp -R "$REPO/core/src" "$REPO/core/ext" "$REPO/core/bin" "$REPO/core/package.json" "$REPO/core/LICENSES" "$REPO/core/NOTICE" "$APP/Contents/Resources/core/"
+"$REPO/scripts/version.sh" --json > "$APP/Contents/Resources/core/version.json"
 # The core's production dependencies, from the lockfile, with no install scripts (pure JS).
 mkdir -p "$STAGE/deps"
 cp "$REPO/core/package.json" "$REPO/core/package-lock.json" "$STAGE/deps/"

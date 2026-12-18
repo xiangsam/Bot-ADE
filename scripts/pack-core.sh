@@ -16,8 +16,9 @@ while [ $# -gt 0 ]; do
     *) echo "usage: scripts/pack-core.sh [--out DIR] [--relay]" >&2; exit 2 ;;
   esac
 done
-VERSION="$(git -C "$REPO" describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')"
-VERSION="${VERSION:-$(node -p 'require(process.argv[1]).version' "$REPO/core/package.json")}"
+# The version and commit (scripts/version.sh), stamped into each package as version.json.
+VERSION="$("$REPO/scripts/version.sh" | cut -d' ' -f1)"
+VERSION_JSON="$("$REPO/scripts/version.sh" --json)"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ade-pack.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT"
@@ -37,6 +38,7 @@ pack() { # name, source dir, files…
   dir="$STAGE/$name"
   mkdir -p "$dir"
   for f in "$@"; do cp -R "$src/$f" "$dir/"; done
+  printf '%s\n' "$VERSION_JSON" > "$dir/version.json"
   (cd "$dir" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefer-offline >/dev/null)
   find "$dir" \( -name .DS_Store -o -name '._*' \) -exec rm -f {} +
   # Nothing built for this Mac may go in: no native addons, no Mach-O binaries.

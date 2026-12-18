@@ -44,13 +44,8 @@ export const MAX_HANDSHAKES = 8;
 /** Terminal output held for a stream whose attach hasn't answered yet. */
 const UNOWNED_MAX = 1 << 20;
 
-export const CORE_VERSION: string = (() => {
-  try {
-    return JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version ?? "0";
-  } catch {
-    return "0";
-  }
-})();
+export { CORE_VERSION } from "../version.ts";
+import { CORE_VERSION_TEXT } from "../version.ts";
 
 export interface DaemonConfig {
   v: 1;
@@ -355,7 +350,7 @@ export class Daemon {
     const r: HelloReply = {
       proto: PROTO,
       minProto: MIN_PROTO,
-      core: CORE_VERSION,
+      core: CORE_VERSION_TEXT,
       os: platform(),
       arch: arch(),
       host: hostname(),
@@ -519,6 +514,7 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
       try {
         writeJson0600(statusPath, {
           pid: process.pid,
+          version: CORE_VERSION_TEXT,
           relay,
           since,
           sessions: [...daemon.sessions.values()].map((s) => ({ device: s.device, sinceMs: s.sinceMs })),

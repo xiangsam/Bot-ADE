@@ -36,7 +36,11 @@ test("/health lists the features; /ready is 200; other paths are refused", async
   try {
     const res = await fetch(`${base}/health`);
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { ok: true, impl: "ade-relay", proto: 2, features: ["server-auth", "operator-token", "client-admission"] });
+    const { version, commit, ...rest } = await res.json();
+    assert.deepEqual(rest, { ok: true, impl: "ade-relay", proto: 2, features: ["server-auth", "operator-token", "client-admission"] });
+    // Which relay this is (version.json when packed, else the checkout's newest vX.Y.Z commit).
+    assert.match(version, /^\d+\.\d+\.\d+$/);
+    assert.ok(commit === undefined || /^[0-9a-f]{7}(-dirty)?$/.test(commit));
     assert.deepEqual(FEATURES, ["server-auth", "operator-token", "client-admission"]);
     assert.equal((await fetch(`${base}/ready`)).status, 200);
     assert.equal((await fetch(`${base}/metrics`)).status, 404, "metrics are never on the public listener");
@@ -134,7 +138,8 @@ test("the CLI prints the listening line first, reloads on SIGHUP and stops on SI
   const lines = createInterface({ input: child.stdout! })[Symbol.asyncIterator]();
   try {
     const first = JSON.parse((await lines.next()).value);
-    assert.deepEqual(Object.keys(first), ["ev", "port"]);
+    assert.deepEqual(Object.keys(first), ["ev", "port", "version"]);
+    assert.match(first.version, /^\d+\.\d+\.\d+/);
     assert.equal(first.ev, "listening");
     const port = first.port as number;
     assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);

@@ -14,8 +14,14 @@ import { pruneImages } from "./images.ts";
 import { macHandlers } from "./mac.ts";
 import { Hub } from "./remote/hub.ts";
 import { adeHome } from "./state.ts";
+import { CORE_VERSION_TEXT } from "./version.ts";
 
-const VERSION = "0.1.0";
+if (process.argv[2] === "--version") {
+  process.stdout.write(`ade-core ${CORE_VERSION_TEXT}\n`);
+  process.exit(0);
+}
+
+const VERSION = CORE_VERSION_TEXT;
 const logDir = join(adeHome(), "logs");
 mkdirSync(logDir, { recursive: true });
 const logFile = join(logDir, "core.log");

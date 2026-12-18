@@ -131,3 +131,13 @@ test("with nothing paired, no keys footnote; the Add Machine sheet doesn't promi
   await app.press("Add Machine…");
   expect(app.shows("label:On the machine, run ade-core serve pair and paste the link it prints. A link works once, for a few minutes.")).toBe(true);
 });
+
+test("a machine's core older than this Mac's says so; newer, equal or unknown doesn't", async () => {
+  const { coreBehind } = await import("./src/features/Machines");
+  expect(coreBehind("0.16.95 (d00e70b)", "0.18.15 (1a2b3c4)")).toBe(true);
+  expect(coreBehind("0.18.9", "0.18.15")).toBe(true);
+  expect(coreBehind("0.18.15 (aaaaaaa)", "0.18.15 (bbbbbbb)")).toBe(false);
+  expect(coreBehind("0.19.0", "0.18.15")).toBe(false);
+  expect(coreBehind("0.1.0", undefined)).toBe(false);
+  expect(coreBehind(undefined, "0.18.15")).toBe(false);
+});

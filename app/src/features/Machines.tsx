@@ -86,9 +86,21 @@ export const tombstoneText = (m: Machine) =>
   `Waiting for ${m.name} to drop this Mac (up to 30 seconds). To cut it off now, run \`ade-core serve devices rm ${m.device ?? "d_…"}\` there.`;
 
 const relayText = (m: Machine) => (m.relay ? `${m.relay.endpoint} · ${m.relay.useTls ? "TLS" : "E2EE over ws"}` : "");
-/** "Linux x86_64 · core 0.16.81 · herdr-core 0.1.23" (or "herdr-core not running"). */
+/** The "0.18.15" of "0.18.15 (1a2b3c4)", as numbers; null for anything else. */
+const semver = (v: string | undefined) => {
+  const m = v?.match(/^(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+};
+/** Whether a machine's core is older than this Mac's (both known). */
+export function coreBehind(theirs: string | undefined, ours: string | undefined): boolean {
+  const a = semver(theirs), b = semver(ours);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! < b[i]!;
+  return false;
+}
+/** "Linux x86_64 · core 0.16.81 (older than this Mac's) · herdr-core 0.1.23" (or "herdr-core not running"). */
 const systemText = (m: Machine) =>
-  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? " (not connected)" : ""}` : m.hcConnected === false ? "herdr-core not running" : ""]
+  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${coreBehind(m.core, coreInfo().version) ? " (older than this Mac's)" : ""}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? " (not connected)" : ""}` : m.hcConnected === false ? "herdr-core not running" : ""]
     .filter(Boolean)
     .join(" · ");
 const statusText = (m: Machine) =>
@@ -193,7 +205,7 @@ export function MachinesPane() {
         <Button label="Add Machine…" size="small" onPress={() => adding.set(true)} />
       </View>
       <Group title="This Mac">
-        <Row label={local()?.name ?? localName()} detail={coreInfo().hc ? `herdr-core ${coreInfo().hc}` : undefined} last>
+        <Row label={local()?.name ?? localName()} detail={[coreInfo().version ? `core ${coreInfo().version}` : "", coreInfo().hc ? `herdr-core ${coreInfo().hc}` : ""].filter(Boolean).join(" · ") || undefined} last>
           <StateLine state="local" text="This Mac" />
         </Row>
       </Group>

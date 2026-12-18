@@ -35,7 +35,7 @@ const sameAgent = (prev: Agent | undefined, next: Agent): Agent => (prev && JSON
 const selectedId = signal<string | null>(null);
 const chats = signal<Record<string, ChatItem[]>>({});
 const viewModes = signal<Record<string, ViewMode>>({});
-const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string; logs?: string }>({ running: false, connected: false });
+const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string; logs?: string; version?: string }>({ running: false, connected: false });
 const newWorkspaceOpen = signal(false);
 const paletteOpen = signal(false);
 const archiveOpen = signal(false);
@@ -2242,7 +2242,7 @@ export async function archiveAgent(id: string, method: "agents.archive" | "threa
 async function refreshAll() {
   try {
     const hello = await core.call("hello");
-    coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs }));
+    coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs, version: hello.version }));
     if (Array.isArray(hello.machines)) machinesSig.set(hello.machines);
     const list: Agent[] = await core.call("agents.list");
     for (const k of Object.keys(coreAgents)) delete coreAgents[k];

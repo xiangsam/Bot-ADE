@@ -44,7 +44,7 @@ On the host:
 5. Install the unit and start it:
    - `ade-relay.system.service` runs the relay as a throwaway system user (`DynamicUser=yes`) with sandboxing. Copy it to `/etc/systemd/system/ade-relay.service`, then run `systemctl enable --now ade-relay`.
    - `ade-relay.service` is a user unit, for a host where you can't use system units. It needs linger on for its user.
-6. Check it: `curl -fsS 127.0.0.1:7440/health` answers `{"ok":true,"impl":"ade-relay",…}`. Open 7440/tcp in the host's firewall.
+6. Check it: `curl -fsS 127.0.0.1:7440/health` answers `{"ok":true,"impl":"ade-relay","version":"0.18.15","commit":"1a2b3c4",…}`, which says which relay runs; `node src/main.ts --version` says which is installed. Open 7440/tcp in the host's firewall.
 
 The staged deploy script in `scripts/` does all of the above in its `stage2`. Run it with `--dry-run` first to see each step.
 
