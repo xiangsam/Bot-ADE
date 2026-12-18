@@ -98,5 +98,5 @@ test("the system unit runs the daemon as its user, beside that user's hc, and lo
   assert.ok(!/%h/.test(u), "a system unit has no %h for the user");
   const w = shortcutText(o);
   assert.match(w, /^#!\/bin\/sh$/m);
-  assert.match(w, /exec runuser -u ade -- env HOME=\/home\/ade USER=ade XDG_RUNTIME_DIR=\/run\/user\/1001 \/home\/ade\/\.local\/share\/ade-core\/bin\/ade-core "\$@"/);
+  assert.match(w, /exec runuser -u ade -- env HOME=\/home\/ade USER=ade XDG_RUNTIME_DIR=\/run\/user\/1001 ADE_NODE=\/home\/ade\/\.local\/opt\/node\/bin\/node \/home\/ade\/\.local\/share\/ade-core\/bin\/ade-core "\$@"/);
 });

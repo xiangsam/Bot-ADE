@@ -305,7 +305,7 @@ export function systemUnitText(o: { bin: string; user: string; uid: number; home
 /** /usr/local/bin/ade-core: the user's core from any account. Root's commands run as the user, so
  * `ade-core serve pair` reads and writes the user's ~/.ade, never root's. */
 export function shortcutText(o: { bin: string; user: string; uid: number; home: string }): string {
-  const env = `env HOME=${o.home} USER=${o.user} XDG_RUNTIME_DIR=/run/user/${o.uid}`;
+  const env = `env HOME=${o.home} USER=${o.user} XDG_RUNTIME_DIR=/run/user/${o.uid} ADE_NODE=${o.home}/.local/opt/node/bin/node`;
   return [
     "#!/bin/sh",
     `# Shepherd's core for ${o.user}, from any account. Written by \`ade-core serve install-unit --system\`.`,

@@ -255,7 +255,7 @@ fi
 h="$(getent passwd ade | cut -d: -f6)"
 if [ -f "$h/.ade/remote/daemon.json" ]; then
   # install-unit --system restarts the daemon, and moves it off ade's user unit if it was there.
-  step "$h/.local/share/ade-core/bin/ade-core" serve install-unit --system --user ade
+  step env ADE_NODE="$h/.local/opt/node/bin/node" "$h/.local/share/ade-core/bin/ade-core" serve install-unit --system --user ade
   i=0; until systemctl is-active -q ade-core && grep -Eq '"relay": *"connected"' "$h/.ade/remote/status.json" 2>/dev/null; do i=$((i+1)); [ $i -lt 40 ] || { journalctl -u ade-core -n 30 --no-pager; exit 1; }; sleep 1; done
   echo "the daemon is back on the relay"
   step ade-core serve status
@@ -332,7 +332,7 @@ EOF
   # The daemon as a system unit (root's systemctl and journalctl), running as ade.
   script unit.sh <<'EOF'
 h="$(getent passwd ade | cut -d: -f6)"
-step "$h/.local/share/ade-core/bin/ade-core" serve install-unit --system --user ade
+step env ADE_NODE="$h/.local/opt/node/bin/node" "$h/.local/share/ade-core/bin/ade-core" serve install-unit --system --user ade
 # I10: restarting the daemon must leave hc and its terminals alone.
 terms() { runuser -l ade -c "XDG_RUNTIME_DIR=/run/user/$(id -u ade) ~/.local/bin/hc ls" 2>&1 | grep -o '"address":"[^"]*"' | sort; }
 before="$(terms)"

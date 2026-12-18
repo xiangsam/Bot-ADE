@@ -87,7 +87,7 @@ if [ "$(id -u)" = 0 ]; then
   printf '%s\n' "$TOKEN" | runuser -l "$U" -c "export ADE_SYSTEM_UNIT=1 XDG_RUNTIME_DIR=/run/user/$uid ADE_RELEASES='$RELEASES' NODE_VERSION='$NODE_VERSION'; sh $d/install-linux.sh $*"
   if [ -f "$home/.ade/remote/daemon.json" ]; then
     echo "== The daemon, as a system service"
-    "$home/.local/bin/ade-core" serve install-unit --system --user "$U"
+    ADE_NODE="$home/.local/opt/node/bin/node" "$home/.local/bin/ade-core" serve install-unit --system --user "$U"
     echo
     echo "Done. The daemon runs as $U. From root's shell:"
     echo "  systemctl status ade-core       journalctl -u ade-core -f       systemctl restart ade-core"
