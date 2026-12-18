@@ -103,7 +103,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote">;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -141,7 +141,7 @@ const CACHED = new Set(["agents.list", "worktrees.list", "archive.list", "bot.ov
 /** F lists someone is waiting on (Archived Sessions, search): a stalled machine is given less time. */
 const QUICK = new Set(["archive.list", "archived.search", "agents.search", "worktrees.list"]);
 /** Agent-shaped replies of local calls, which gain machine:"local". */
-const LOCAL_AGENT = new Set(["agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
+const LOCAL_AGENT = new Set(["threads.create", "agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
 
 const err = (message: string, kind: string) => new RemoteError(kind, message);
 const str = (x: unknown): x is string => typeof x === "string";
@@ -416,7 +416,11 @@ export class Hub {
     const out: any = spec.reply ? spec.reply(r, slug, link.rec.name, this.#rewrite(link, chat)) : r;
     if (m === "chat.open") link.chats.add(String(p.id));
     if (m === "chat.subagent" && obj(out) && str(out.key)) link.subs.set(out.key, { id: q.id, ref: String(q.ref) });
-    if (m === "cli.dispatch" && obj(out) && str(out.id)) this.#recordWorker(link, out.id);
+    if (m === "cli.dispatch" && obj(out) && str(out.id)) {
+      this.#recordWorker(link, out.id);
+      // Which of Shepherd's threads dispatched it, and its project's thread: where its news goes.
+      this.#o.mgr.recordRemoteWorker?.(out.id, str(p.caller) ? p.caller : undefined, String(p.repo ?? ""));
+    }
     if (via === "cli") this.#o.log(`bot ${m} → ${slug}`);
     return out;
   }

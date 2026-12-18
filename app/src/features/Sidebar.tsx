@@ -9,7 +9,7 @@ import { keyLabel } from "../lib/commands";
 import { agentMenu, worktreeMenu } from "./actions";
 import { steady,
   clock,
-  botAgent,
+  botRowAgent,
   coreStatus,
   canUndoArchive,
   undoArchive,
@@ -442,7 +442,7 @@ function BotRow() {
   return (
     <View class="pb-1 pt-1">
       <If
-        when={botAgent()}
+        when={botRowAgent()}
         else={
           <View
             role="button"
@@ -460,7 +460,8 @@ function BotRow() {
           </View>
         }
       >
-        <AgentRow agent={() => botAgent()!} />
+        {/* One row for all of Shepherd's threads: the one last opened, with any other's need of you. */}
+        <AgentRow agent={() => botRowAgent()!} />
       </If>
     </View>
   );

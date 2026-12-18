@@ -24,7 +24,7 @@ import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropA
 import { listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
-import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, workerEvent, type WorkerEvent } from "./bot.ts";
+import { botAllow, botDir, inboxFeed, matchThread, prepareBotFolder, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -62,6 +62,11 @@ export const L = {
   role: "ade-role",
   /** The agent (ADE id) that dispatched this one: the bot, told when it finishes. */
   dispatcher: "ade-dispatcher",
+  /** One of the bot's threads: "general", "project" or "custom". A bot with none is the General
+   * thread (it was the only one before threads). */
+  thread: "ade-thread",
+  /** A project thread's key; on a worker, the key of the project thread its news goes to. */
+  project: "ade-project",
   /** A fork's source session: its chat shows until the fork's own transcript is written. */
   forkOf: "ade-fork-of",
   /** A project script's run: the folder it belongs to (real path), and a server's port. */
@@ -100,6 +105,12 @@ export function mergeWorkflow(prev: WorkflowRun, next: WorkflowRun): WorkflowRun
   return out;
 }
 
+/** A user's message to the General thread without the feed of other threads ADE put before it. */
+function stripFeed(it: Extract<ChatItem, { kind: "user" }>): Extract<ChatItem, { kind: "user" }> {
+  const text = stripInboxFeed(it.text);
+  return text === it.text ? it : { ...it, text };
+}
+
 function withTextImages(it: Extract<ChatItem, { kind: "user" }>): ChatItem {
   if (!/\.(png|jpe?g|gif|webp|heic|tiff?|bmp)\b/i.test(it.text)) return it;
   const found = textImages(it.text);
@@ -127,9 +138,16 @@ const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => 
   mode: labels?.[L.mode],
   effort: labels?.[L.effort],
   fast: labels?.[L.fast] === "1",
-  // The bot runs `ade` without asking each time.
+  // The bot runs `ade` without asking each time, and each thread is told which one it is.
   allow: labels?.[L.role] === "bot" ? botAllow() : undefined,
+  systemPrompt: labels?.[L.role] === "bot" ? threadPrompt(threadKindOf(labels), labels[L.project], labels[L.title]) : undefined,
 });
+
+/** A bot's thread kind from its labels: none (a bot from before threads) is the General thread. */
+const threadKindOf = (labels: Record<string, string> | undefined): ThreadKind => {
+  const k = labels?.[L.thread];
+  return k === "project" || k === "custom" ? k : "general";
+};
 
 /** Is `effort` one `provider` offers at start? Codex's depend on the model (its catalog). */
 export function effortOffered(provider: ProviderId, effort: string, model?: string): boolean {
@@ -212,6 +230,8 @@ export interface AgentView {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot dispatched it. */
   dispatched?: boolean;
+  /** One of the bot's threads: which kind, and a project thread's key. */
+  thread?: { kind: ThreadKind; project?: string };
 }
 
 /** Keys that empty Claude Code's input when it holds `text` (cursor at its end): each line is
@@ -754,7 +774,7 @@ export class AgentManager extends EventEmitter {
       for (let it of upd.upserts) {
         const t = it.ts ? Date.parse(it.ts) : NaN;
         if (t > latest) latest = t;
-        if (it.kind === "user") it = withTextImages(it);
+        if (it.kind === "user") it = withTextImages(stripFeed(it));
         // Claude's command rows, but not old ones replayed from transcripts at start.
         if (it.kind === "command" && !s.items.has(it.id) && it.ts && Date.parse(it.ts) > this.startedMs) this.noteCommand(s.provider, it.text.split(" ")[0]);
         // The projector knows nothing of sub-agent progress: keep what the row had.
@@ -1299,6 +1319,7 @@ export class AgentManager extends EventEmitter {
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
       role: (["setup", "service", "bot", "script"] as const).find((r) => r === s.term.labels?.[L.role]),
       dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
+      thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
       title,
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
@@ -1377,6 +1398,10 @@ export class AgentManager extends EventEmitter {
     role?: "bot";
     /** The agent that dispatched it (the bot), told when it finishes or needs the user. */
     dispatcher?: string;
+    /** A bot's thread: its kind and a project thread's key. */
+    thread?: { kind: ThreadKind; project?: string };
+    /** A worker: the key of the project thread its news goes to. */
+    threadProject?: string;
     /** No project: a new folder in ~/.ade/scratch (`cwd` is ignored). */
     scratch?: boolean;
   }): Promise<AgentView> {
@@ -1419,6 +1444,9 @@ export class AgentManager extends EventEmitter {
     if (wt) labels[L.worktree] = wt.id;
     if (p.role) labels[L.role] = p.role;
     if (p.dispatcher) labels[L.dispatcher] = p.dispatcher;
+    if (p.role === "bot" && p.thread) labels[L.thread] = p.thread.kind;
+    if (p.role === "bot" && p.thread?.kind === "project" && p.thread.project) labels[L.project] = p.thread.project;
+    if (p.role !== "bot" && p.threadProject) labels[L.project] = p.threadProject;
     if (p.model?.trim()) labels[L.model] = p.model.trim();
     if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
     if (typeof p.effort === "string" && effortOffered(p.provider, p.effort, labels[L.model])) labels[L.effort] = p.effort;
@@ -1492,13 +1520,15 @@ export class AgentManager extends EventEmitter {
 
   // ---- queued messages: held by ADE (so they can be edited or dropped), sent when the agent rests.
 
-  queueMessage(id: string, text: string, images: string[] = []): { key: string } {
+  /** `feed`: the user's own message, which takes the other threads' feed when it goes to the
+   * General thread (built then, so it is current). */
+  queueMessage(id: string, text: string, images: string[] = [], o: { feed?: boolean } = {}): { key: string } {
     const s = this.need(id);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
     if (!text.trim() && !images.length) throw new Error("Nothing to queue.");
     const q = (this.state.state.queue ??= {});
     const key = randomUUID();
-    q[id] = [...(q[id] ?? []), { key, text, images, ms: Date.now() }];
+    q[id] = [...(q[id] ?? []), { key, text, images, ms: Date.now(), ...(o.feed ? { feed: true } : {}) }];
     this.state.save();
     this.markDirty(id);
     return { key };
@@ -1522,7 +1552,7 @@ export class AgentManager extends EventEmitter {
     const m = this.unqueue(id, key);
     if (!m) throw new Error("That message was already sent.");
     try {
-      return await this.send(id, m.text, m.images);
+      return await this.send(id, m.feed ? this.withInboxFeed(id, m.text) : m.text, m.images);
     } catch (e) {
       this.requeue(id, m);
       throw e;
@@ -1558,7 +1588,7 @@ export class AgentManager extends EventEmitter {
       const m = list[0];
       s.flushingQueue = true;
       this.unqueue(id, m.key);
-      this.send(id, m.text, m.images)
+      this.send(id, m.feed ? this.withInboxFeed(id, m.text) : m.text, m.images)
         .catch((e) => {
           this.requeue(id, m);
           this.emit("log", `queue ${id}: ${e.message}`);
@@ -2454,6 +2484,8 @@ export class AgentManager extends EventEmitter {
       fast: s.term.labels?.[L.fast] === "1" || undefined,
       role: s.term.labels?.[L.role] === "bot" ? "bot" : undefined,
       dispatcher: s.term.labels?.[L.dispatcher],
+      thread: s.term.labels?.[L.thread],
+      project: s.term.labels?.[L.project],
       archivedMs: Date.now(),
       createdMs: s.createdMs,
       worktree: (() => {
@@ -2527,10 +2559,12 @@ export class AgentManager extends EventEmitter {
       for (let i = items.length - 1; i >= 0 && hits < 3; i--) {
         const it = items[i];
         if ((it.kind !== "user" && it.kind !== "assistant") || !it.text) continue;
-        const at = exact ? it.text.indexOf(needle) : it.text.toLowerCase().indexOf(needle);
+        // A transcript read here still has the General thread's feed before the user's words.
+        const text = it.kind === "user" ? stripInboxFeed(it.text) : it.text;
+        const at = exact ? text.indexOf(needle) : text.toLowerCase().indexOf(needle);
         if (at < 0) continue;
         const from = Math.max(0, at - 40);
-        const snippet = `${from > 0 ? "…" : ""}${it.text.slice(from, at + needle.length + 60).replace(/\s+/g, " ").trim()}${at + needle.length + 60 < it.text.length ? "…" : ""}`;
+        const snippet = `${from > 0 ? "…" : ""}${text.slice(from, at + needle.length + 60).replace(/\s+/g, " ").trim()}${at + needle.length + 60 < text.length ? "…" : ""}`;
         out.push({ id: s.id, title: this.view(s).title, item: it.id, kind: it.kind as "user" | "assistant", snippet, ts: it.ts });
         hits++;
         if (out.length >= limit) return out;
@@ -3329,6 +3363,8 @@ export class AgentManager extends EventEmitter {
     if (a.fast && provider === "codex") labels[L.fast] = "1";
     if (a.role === "bot") labels[L.role] = "bot";
     if (a.dispatcher) labels[L.dispatcher] = a.dispatcher;
+    if (a.thread && a.role === "bot") labels[L.thread] = a.thread;
+    if (a.project) labels[L.project] = a.project;
     const fresh = def.presetSession ? randomUUID() : undefined;
     if (!a.sessionId && fresh) labels[L.session] = fresh;
     const argv = [...(a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id)), ...launchArgs(provider, launchOf(labels))];
@@ -3579,24 +3615,194 @@ export class AgentManager extends EventEmitter {
   /** After a note failed to go through: when to try again (backing off to a minute). */
   private noteRetry = new Map<string, { at: number; wait: number }>();
 
-  /** The bot: the live one when there are two (an old one restored by hand). */
-  bot(): Session | undefined {
-    // This home's bot: another core (another ADE_HOME) adopts the same herdr-core terminals, and
-    // its bot lives in its own folder.
+  /** The bot's threads in this home: another core (another ADE_HOME) adopts the same herdr-core
+   * terminals, and its bot lives in its own folder. */
+  private botSessions(): Session[] {
     const dir = real(botDir());
-    const bots = [...this.sessions.values()].filter((s) => s.term.labels?.[L.role] === "bot" && real(s.term.cwd) === dir);
+    return [...this.sessions.values()].filter((s) => s.term.labels?.[L.role] === "bot" && real(s.term.cwd) === dir);
+  }
+
+  /** The bot: its General thread, the live one when there are two (an old one restored by hand). */
+  bot(): Session | undefined {
+    const bots = this.botSessions().filter((s) => threadKindOf(s.term.labels) === "general");
     return bots.find((s) => s.term.state === "live") ?? bots[0];
   }
 
-  /** The bot, started (or resumed) when it isn't running. */
+  /** The bot's General thread, started (or resumed) when it isn't running. */
   async ensureBot(): Promise<AgentView> {
     const s = this.bot();
     const dir = prepareBotFolder();
     if (s) return s.term.state === "live" ? this.view(s) : this.resume(s.id);
     // An archived bot comes back with its conversation rather than a second one starting.
-    const archived = this.state.state.archived.find((a) => a.role === "bot" && existsSync(a.cwd));
+    const archived = this.state.state.archived.find((a) => a.role === "bot" && (a.thread ?? "general") === "general" && existsSync(a.cwd));
     if (archived) return this.restoreArchived(archived.id);
-    return this.create({ provider: "claude", cwd: dir, title: "Shepherd", role: "bot" });
+    return this.create({ provider: "claude", cwd: dir, title: "Shepherd", role: "bot", thread: { kind: "general" } });
+  }
+
+  // ---- the bot's threads ------------------------------------------------------------------
+
+  /** Can a note typed into this thread be read now: its CLI runs, isn't starting, and isn't stuck
+   * on a question of its own. */
+  private listening(s: Session): boolean {
+    const st = this.viewState(s);
+    return s.term.state === "live" && st !== "blocked" && st !== "starting";
+  }
+
+  /** The threads as routing sees them. One General thread: an extra bot from before threads (no
+   * kind) counts as a custom one. */
+  private threadRefs(): (ThreadRef & { s: Session })[] {
+    const general = this.bot();
+    return this.botSessions().map((s) => {
+      const k = threadKindOf(s.term.labels);
+      const kind: ThreadKind = k === "general" && s !== general ? "custom" : k;
+      // The title as the view gives it, without making a whole view on each look at the workers.
+      const title = s.customTitle === "Bot" ? "Shepherd" : s.customTitle || s.title || "New Thread";
+      return { id: s.id, kind, project: kind === "project" ? s.term.labels?.[L.project] : undefined, title, listening: this.listening(s), s };
+    });
+  }
+
+  /** The threads: General first, then the latest active. */
+  threads() {
+    const rank = (k: ThreadKind) => (k === "general" ? 0 : 1);
+    return this.threadRefs()
+      .map((t) => ({ t, v: this.view(t.s) }))
+      .sort((a, b) => rank(a.t.kind) - rank(b.t.kind) || b.v.activityMs - a.v.activityMs)
+      .map(({ t, v }) => ({
+        id: t.id,
+        title: t.kind === "general" ? "Inbox" : v.title,
+        kind: t.kind,
+        project: t.project,
+        state: v.state,
+        unread: v.unread,
+        activity: new Date(v.activityMs).toISOString(),
+        lastReply: (t.s.lastText ?? t.s.shelved?.lastText) ? snippet(t.s.lastText ?? t.s.shelved?.lastText, 300) : undefined,
+      }));
+  }
+
+  /** Project threads being made, by key: two dispatches at once make one thread. */
+  private makingThread = new Map<string, Promise<Session>>();
+
+  /** The thread of a project (its key), made when there is none. A custom thread whose title is
+   * the project's name is taken as its thread. */
+  async ensureProjectThread(key: string, name?: string): Promise<Session> {
+    const found = this.threadRefs().find((t) => (t.kind === "project" && t.project === key) || (t.kind === "custom" && projectKey(t.title) === key));
+    if (found) return found.s;
+    const making = this.makingThread.get(key);
+    if (making) return making;
+    const run = (async () => {
+      const dir = prepareBotFolder();
+      const title = (name ?? "").trim().replace(/^#+\s*/, "").split(/[\\/]/).filter(Boolean).pop()?.trim() || key;
+      const v = await this.create({ provider: "claude", cwd: dir, title, role: "bot", thread: { kind: "project", project: key } });
+      return this.need(v.id);
+    })();
+    this.makingThread.set(key, run);
+    try {
+      return await run;
+    } finally {
+      if (this.makingThread.get(key) === run) this.makingThread.delete(key);
+    }
+  }
+
+  /** A known project (one ADE has worked in) whose key this is: its folder. */
+  private knownProject(key: string): string | undefined {
+    const st = this.state.state;
+    return [...(st.projects ?? []).map((p) => p.path), ...(st.worktrees ?? []).map((w) => w.repo)].find((p) => projectKey(p) === key);
+  }
+
+  /** A new thread. With a project (or a name that is a project ADE knows): that project's thread,
+   * the one there is if any. Otherwise a custom thread with this title. */
+  async createThread(p: { title?: string; project?: string }): Promise<AgentView> {
+    const project = String(p.project ?? "").trim();
+    const title = String(p.title ?? "").trim().slice(0, 80);
+    if (project) {
+      const key = projectKey(project);
+      if (!key) throw new Error(`“${project}” isn't a project's name (work on it stays in the Inbox).`);
+      return this.view(await this.ensureProjectThread(key, project));
+    }
+    const key = title ? projectKey(title) : null;
+    if (key && this.knownProject(key)) return this.view(await this.ensureProjectThread(key, title));
+    return this.create({ provider: "claude", cwd: prepareBotFolder(), title: title || "New Thread", role: "bot", thread: { kind: "custom" } });
+  }
+
+  /** Archive a thread (not the General one). It comes back from Archived Sessions. */
+  async archiveThread(id: string) {
+    const t = this.threadRefs().find((x) => x.id === id);
+    if (!t) throw new HcError("That isn't one of Shepherd's threads.", "not_found");
+    if (t.kind === "general") throw new HcError("The Inbox can't be archived.", "refused");
+    await this.archive(id);
+    return { archived: true };
+  }
+
+  /** Another thread's latest messages, for the bot: what the user and it said. */
+  readThread(query: string, n = 10) {
+    const t = matchThread(query, this.threadRefs());
+    if (!t) throw new HcError(`No thread “${query}”. \`ade threads\` lists them.`, "not_found");
+    this.unshelve(t.s);
+    const v = this.view(t.s);
+    const messages = t.s
+      .list()
+      .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
+      .slice(-Math.max(1, Math.min(50, n)))
+      .map((it) => ({ role: it.kind, text: snippet(it.kind === "user" ? stripInboxFeed(it.text) : it.text, 2000), ts: it.ts }));
+    return { id: t.id, title: t.kind === "general" ? "Inbox" : v.title, kind: t.kind, project: t.project, state: v.state, messages };
+  }
+
+  /** Hand a note to a project's thread (made, or resumed, when needed); queued while it works. */
+  async routeToProject(project: string, note: string, caller?: string) {
+    const key = projectKey(project);
+    if (!key) throw new Error(`“${project}” isn't a project's name; keep it in the Inbox.`);
+    const text = String(note ?? "").trim();
+    if (!text) throw new Error("Say what to hand over.");
+    checkBotText(text);
+    const s = await this.ensureProjectThread(key, project);
+    if (caller === s.id) throw new Error(`This is #${key}'s thread already.`);
+    if (s.term.state !== "live") await this.resume(s.id);
+    const from = caller && this.sessions.get(caller) ? this.threadRefs().find((t) => t.id === caller) : undefined;
+    const body = from ? `[From ${from.kind === "general" ? "the Inbox" : `“${from.title}”`}] ${text}` : text;
+    const st = this.viewState(s);
+    if (st === "working" || st === "blocked" || st === "starting") this.queueMessage(s.id, body);
+    else await this.send(s.id, body);
+    return { thread: s.id, title: this.view(s).title, project: key, queued: st === "working" || st === "blocked" || st === "starting" };
+  }
+
+  /** The project key a dispatch into `repo` belongs to: its project thread is made if needed. A
+   * repo whose name says nothing (tmp, a workspace folder) stays with the dispatching thread. */
+  async dispatchThread(repo: string): Promise<string | undefined> {
+    const wt = this.worktreeAt(repo);
+    const key = projectKey(wt ? wt.repo : repo);
+    if (!key) return undefined;
+    await this.ensureProjectThread(key, basename(wt ? wt.repo : repo)).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
+    return key;
+  }
+
+  /** A worker dispatched on another machine: which thread dispatched it and its project, so its
+   * news is routed as a local worker's is. */
+  recordRemoteWorker(id: string, caller: string | undefined, repo: string) {
+    const by = this.agentOfTerminal(caller);
+    const key = projectKey(repo) ?? undefined;
+    const map = (this.state.state.remoteWorkers ??= {});
+    delete map[id];
+    map[id] = { by, project: key };
+    // The latest 200 are kept, as the hub keeps its list of the bot's workers.
+    const ids = Object.keys(map);
+    for (const old of ids.slice(0, Math.max(0, ids.length - 200))) delete map[old];
+    this.state.save();
+    if (key) void this.ensureProjectThread(key, repo).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
+  }
+
+  /** The user's message to the General thread, with what the other threads said lately before it
+   * (a feed block the chat leaves out). Any other thread's, or a slash command, as it is. */
+  withInboxFeed(id: string, text: string, now = Date.now()): string {
+    const general = this.bot();
+    if (!general || general.id !== id || !text.trim() || text.trimStart().startsWith("/")) return text;
+    const items = this.threadRefs()
+      .filter((t) => t.kind !== "general")
+      .map((t) => {
+        const v = this.view(t.s);
+        return { title: t.title ?? v.title, key: t.project ?? t.title ?? t.id.slice(0, 8), activityMs: v.activityMs, reply: t.s.lastText ?? t.s.shelved?.lastText ?? "" };
+      });
+    const feed = inboxFeed(items, now);
+    return feed ? `${feed}\n\n${text}` : text;
   }
 
   // ---- the bot's routines ---------------------------------------------------
@@ -3738,7 +3944,7 @@ export class AgentManager extends EventEmitter {
     const s = this.need(id);
     if (s.provider === "shell") throw new HcError("The bot can't type into a terminal; only into Claude Code, Codex or Pi.", "refused");
     const role = s.term.labels?.[L.role];
-    if (role) throw new HcError(`The bot can't type into ${role === "bot" ? "itself" : `a worktree's ${role}`}.`, "refused");
+    if (role) throw new HcError(role === "bot" ? "The bot can't type into itself or another of its threads; hand a project's thread a note with `ade thread route`." : `The bot can't type into a worktree's ${role}.`, "refused");
     checkBotText(text);
   }
 
@@ -3754,12 +3960,13 @@ export class AgentManager extends EventEmitter {
   /** Tell the bot about its workers: a turn that ended, a question, a failure, an exit. Each change
    * once; the first look at a worker only records where it is. */
   private followWorkers() {
-    const bot = this.bot();
+    let threads: ReturnType<AgentManager["threadRefs"]> | undefined;
     for (const s of this.sessions.values()) {
       const by = s.term.labels?.[L.dispatcher];
       if (!by) continue;
-      const listening = !!bot && bot.id === by && bot.term.state === "live" && this.viewState(bot) !== "blocked";
-      this.followOne(s.id, this.viewState(s), s.term.turn ?? 0, bot, listening, (event) => {
+      threads ??= this.threadRefs();
+      const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] }, threads);
+      this.followOne(s.id, this.viewState(s), s.term.turn ?? 0, to, (event) => {
         const v = this.view(s);
         return {
           title: v.title,
@@ -3775,9 +3982,9 @@ export class AgentManager extends EventEmitter {
    * the same rules and note as a local worker's, with the machine in "where". */
   followRemote(view: AgentView & { machine: string; machineState?: string }, machineName: string) {
     if (view.machineState) return; // the hub's last copy, not news
-    const bot = this.bot();
-    const listening = !!bot && bot.term.state === "live" && this.viewState(bot) !== "blocked";
-    this.followOne(view.id, view.state, view.turn ?? 0, bot, listening, (event) => ({
+    const w = this.state.state.remoteWorkers?.[view.id];
+    const to = this.noteTarget({ dispatcher: w?.by, project: w?.project }, this.threadRefs());
+    this.followOne(view.id, view.state, view.turn ?? 0, to, (event) => ({
       title: view.title,
       where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,
       question: view.prompt?.question.split("\n")[0],
@@ -3785,7 +3992,15 @@ export class AgentManager extends EventEmitter {
     }));
   }
 
-  private followOne(id: string, state: string, turn: number, bot: Session | undefined, listening: boolean, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string }) {
+  /** The thread a worker's note goes to (see routeThread), and whether it can read it now. */
+  private noteTarget(w: { dispatcher?: string; project?: string }, threads: (ThreadRef & { s: Session })[]): { s: Session; listening: boolean } | undefined {
+    const id = routeThread(w, threads);
+    const t = threads.find((x) => x.id === id);
+    return t ? { s: t.s, listening: !!t.listening } : undefined;
+  }
+
+  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string }) {
+    const listening = !!to?.listening;
     const seen = (this.state.state.botSeen ??= {});
     const was = seen[id];
     const record = () => {
@@ -3802,7 +4017,7 @@ export class AgentManager extends EventEmitter {
     if (event === undefined || event === "record") return record();
     const note = wakeNote({ event, id, ...describe(event) });
     this.noting.add(id);
-    this.send(bot!.id, note)
+    this.send(to!.s.id, note)
       .then(
         () => {
           record();

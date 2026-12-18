@@ -1,0 +1,99 @@
+// Shepherd's threads on the fake core (test/fake-core.ts): the list beside its chat, switching,
+// New Thread…, archiving from a thread's menu, the sidebar's one Shepherd row, and the Inbox feed
+// left out of the user's bubble.
+import { expect, open, test, type App } from "nsh/test";
+
+const OPTS = { platform: "macos", width: 1100, height: 760 } as const;
+const callList = (app: App) => (app.texts().find((t) => t.startsWith("calls: ")) ?? "").split(" ").slice(1);
+
+async function threads(app: App) {
+  await app.waitFor("text:Port the parser");
+  await app.press("Play threads");
+  await app.waitFor("label:Shepherd's threads");
+  await app.waitFor("text:Shipping it from #app.");
+}
+
+test("the thread list: the Inbox first, then the latest active, each with its cue", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  expect(app.shows("label:Inbox, Inbox, Idle")).toBe(true);
+  expect(app.shows("label:app, Project thread, Working")).toBe(true);
+  expect(app.shows("label:Release notes, Thread, New reply")).toBe(true);
+  // In the column (the sidebar's workspace chips name "app" too).
+  const texts = app.texts().slice(app.texts().indexOf("Threads"));
+  expect(texts.indexOf("Inbox")).toBeLessThan(texts.indexOf("app"));
+  expect(texts.indexOf("app")).toBeLessThan(texts.indexOf("Release notes"));
+  // Not over Today or Routines.
+  await app.press("Today");
+  expect(app.shows("label:Shepherd's threads")).toBe(false);
+  await app.press("Chat");
+  await app.waitFor("label:Shepherd's threads");
+});
+
+test("the Inbox's feed of the other threads is left out of the user's bubble", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.waitFor("text:Ship the app fix");
+  expect(app.texts().some((t) => t.includes("shepherd-feed") || t.includes("Context only"))).toBe(false);
+  const { stripFeed } = await import("./src/lib/format");
+  expect(stripFeed("<shepherd-feed>\n1. #app: x\n</shepherd-feed>\n\nGo")).toBe("Go");
+  expect(stripFeed("Go <b>on</b>")).toBe("Go <b>on</b>");
+});
+
+test("choosing a thread shows its chat; the sidebar keeps one Shepherd row, which opens the last thread", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("label:app, Project thread, Working");
+  await app.waitFor("text:The login fix is merged in app.");
+  expect(app.shows("text:Shipping it from #app.")).toBe(false);
+  expect(callList(app)).toContain("chat.open");
+  // The header says whose thread it is.
+  expect(app.texts()).toContain("Shepherd");
+  // Away and back through the sidebar: one row for Shepherd, opening #app again.
+  await app.press("Play select login");
+  await app.waitUntil(() => !app.shows("label:Shepherd's threads"));
+  const rows = app.texts().filter((t) => t === "Shepherd");
+  expect(rows.length).toBe(1);
+  await app.press("text:Shepherd >> nth=0");
+  await app.waitFor("text:The login fix is merged in app.");
+});
+
+test("a thread needing you shows on the sidebar's Shepherd row and in the list", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("Play thread blocked");
+  await app.waitFor("label:app, Project thread, Needs you");
+  // The row opens the Inbox, yet says a thread needs you.
+  await app.waitUntil(() => app.shows("label:/^Shepherd, .*Needs you$/"));
+});
+
+test("New Thread… asks for a name and opens the new thread; a project's name opens its thread", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  app.onDialog((d) => (d.title === "New Thread" ? "Create" : null));
+  await app.press("label:New Thread…");
+  expect(app.dialogs().some((d) => d.title === "New Thread")).toBe(true);
+  await app.waitFor("label:New Thread, Thread, Idle");
+  expect(callList(app)).toContain("threads.create");
+  // It is the one shown.
+  await app.waitFor("text:This thread keeps to its topic. Shepherd's other threads go on as they were.");
+  await app.press("Play open app thread");
+  await app.waitFor("text:The login fix is merged in app.");
+  expect(app.texts().filter((t) => t === "app").length).toBeGreaterThan(0);
+});
+
+test("a thread's menu archives it (not the Inbox's); the Inbox shows if it was open", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("label:Release notes, Thread, New reply");
+  await app.waitFor("text:Drafted the release notes.");
+  await app.rightClick("label:/^Release notes, Thread/");
+  expect(app.menu()!.map((e) => e.label)).toEqual(["Rename…", "Archive Thread"]);
+  await app.chooseMenuItem("Archive Thread");
+  await app.waitUntil(() => !app.shows("label:/^Release notes, Thread/"));
+  expect(callList(app)).toContain("threads.archive");
+  await app.waitFor("text:Shipping it from #app.");
+  // The Inbox has no menu: it can't be archived.
+  await app.rightClick("label:Inbox, Inbox, Idle");
+  expect(app.menu()).toBe(null);
+});

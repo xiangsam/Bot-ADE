@@ -275,6 +275,13 @@ export const METHODS: Record<string, MethodSpec> = table({
   "prefs.get": LOCAL,
   "prefs.set": LOCAL,
   "bot.ensure": LOCAL,
+  // Shepherd's threads live on this Mac, with the bot.
+  "threads.list": LOCAL,
+  "threads.create": LOCAL,
+  "threads.archive": LOCAL,
+  "cli.threads": { route: "L", cli: true },
+  "cli.threadRead": { route: "L", cli: true },
+  "cli.threadRoute": { route: "L", cli: true },
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({
     cli: true,

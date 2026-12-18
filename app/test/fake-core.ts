@@ -242,6 +242,21 @@ async function handle(m: string, p: any): Promise<unknown> {
           ],
         },
       };
+    // Shepherd's threads: a project's name opens that project's thread; any other a new topic one.
+    case "threads.create": {
+      const name = String(p.title ?? "").trim();
+      const project = state.agents.find((a) => a.role === "bot" && a.thread?.kind === "project" && a.thread.project === name.toLowerCase());
+      if (project) return project;
+      const t = agent({ id: `thread${state.agents.length}`, title: name || "New Thread", role: "bot", thread: { kind: "custom" }, cwd: "/home/ade/.ade/bot", project: "bot", items: 0, activityMs: Date.now() });
+      state.agents.push(t);
+      emit("agents", { agents: state.agents, full: true });
+      return t;
+    }
+    case "threads.archive":
+      if (state.agents.find((a) => a.id === p.id)?.thread?.kind === "general") throw fail("refused", "The Inbox can't be archived.");
+      state.agents = state.agents.filter((x) => x.id !== p.id);
+      emit("agents", { agents: state.agents, full: true });
+      return { archived: true };
     case "prefs.get":
     case "providers.efforts":
       return {};
@@ -269,6 +284,32 @@ export const play = {
       i % 2 ? { id: `bot-r${i}`, kind: "assistant" as const, text: `Reply ${i}: all agents are idle.\n\nNothing needs you right now.` } : { id: `bot-u${i}`, kind: "user" as const, text: `Question ${i}` },
     );
     state.agents = [...state.agents.filter((a) => a.id !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot" })];
+    emit("agents", { agents: state.agents, full: true });
+  },
+  /** Shepherd with three threads: its Inbox (whose last message from the user carries the feed of
+   * the others, as the core sends it), #app at work, and a topic thread with an unread reply. */
+  threads() {
+    CHATS.bot = [
+      { id: "bot-u1", kind: "user", text: "<shepherd-feed>\nContext only: the latest from your other threads.\n1. #app (5m ago · thread=app): Merged the fix.\n</shepherd-feed>\n\nShip the app fix" },
+      { id: "bot-r1", kind: "assistant", text: "Shipping it from #app." },
+    ];
+    CHATS["bot-app"] = [
+      { id: "app-u1", kind: "user", text: "[ADE] Worker “Fix login” (0fe8e488, app · ade/login) finished its turn. (ade inspect 0fe8e488)" },
+      { id: "app-r1", kind: "assistant", text: "The login fix is merged in app." },
+    ];
+    CHATS["bot-notes"] = [{ id: "notes-r1", kind: "assistant", text: "Drafted the release notes." }];
+    const bot = { role: "bot" as const, cwd: "/home/ade/.ade/bot", project: "bot" };
+    state.agents = [
+      ...state.agents.filter((a) => a.role !== "bot"),
+      agent({ id: "bot", title: "Shepherd", ...bot, thread: { kind: "general" }, activityMs: Date.now() - 600_000 }),
+      agent({ id: "bot-app", title: "app", ...bot, thread: { kind: "project", project: "app" }, state: "working", activityMs: Date.now() - 60_000 }),
+      agent({ id: "bot-notes", title: "Release notes", ...bot, thread: { kind: "custom" }, unread: true, activityMs: Date.now() - 120_000 }),
+    ];
+    emit("agents", { agents: state.agents, full: true });
+  },
+  /** #app stops on a question: the sidebar's one Shepherd row says it needs you. */
+  threadBlocked() {
+    state.agents = state.agents.map((a) => (a.id === "bot-app" ? { ...a, state: "blocked" as const } : a));
     emit("agents", { agents: state.agents, full: true });
   },
   /** Shepherd's turn takes its next step: a command row. */

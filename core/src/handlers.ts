@@ -57,7 +57,8 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
   return {
     "agents.list": () => mgr.list(),
     "agents.create": (p) => mgr.create(p),
-    "agents.send": (p) => mgr.send(p.id, p.text, strings(p.images)),
+    // The user's message to Shepherd's General thread takes the other threads' latest with it.
+    "agents.send": (p, c) => mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images)),
     "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined),
     "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
     "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
@@ -75,7 +76,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "files.list": (p) => projectFiles(mgr.cwdOf(String(p.id)), p?.fresh === true),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
-    "agents.queue": (p) => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images)),
+    "agents.queue": (p, c) => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" }),
     "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
     "agents.sendQueued": (p) => mgr.sendQueuedNow(String(p.id), String(p.key)),
     "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
@@ -186,7 +187,10 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       checkBotText(String(p.task ?? ""));
       const cwd = expandHome(String(p.repo ?? ""));
       if (!cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
-      const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c)));
+      // Its project's thread is made if needed, and the worker's news goes there. Only for the
+      // bot on this Mac: a machine that runs a dispatch for the Mac's bot has no threads.
+      const project = c.via === "cli" ? await mgr.dispatchThread(cwd) : undefined;
+      const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project));
       return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state };
     },
     "cli.message": (p) => {

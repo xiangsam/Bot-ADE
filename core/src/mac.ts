@@ -140,6 +140,13 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     },
     // The personal bot, and what its `ade` command calls (see bot.ts and cli.ts).
     "bot.ensure": () => mgr.ensureBot(),
+    // Shepherd's threads: the app's list and New Thread, and the bot's `ade threads` / `ade thread`.
+    "threads.list": () => mgr.threads(),
+    "threads.create": (p) => mgr.createThread({ title: p?.title == null ? undefined : String(p.title), project: p?.project == null ? undefined : String(p.project) }),
+    "threads.archive": (p) => mgr.archiveThread(String(p.id)),
+    "cli.threads": () => mgr.threads(),
+    "cli.threadRead": (p) => mgr.readThread(String(p.thread ?? ""), Number(p.items) || 10),
+    "cli.threadRoute": (p) => mgr.routeToProject(String(p.project ?? ""), String(p.note ?? ""), mgr.agentOfTerminal(p.caller)),
   };
 }
 

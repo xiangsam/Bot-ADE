@@ -113,3 +113,8 @@ export function workedFor(from: string | number | undefined, to: string | number
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   return `Worked ${h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`}`;
 }
+
+/** The other threads' latest that the core puts before the user's message in Shepherd's Inbox
+ * (context for the bot, not the user's words): left out wherever the chat shows the message. */
+const FEED = /<shepherd-feed>[\s\S]*?<\/shepherd-feed>\s*/g;
+export const stripFeed = (text: string): string => (text.includes("<shepherd-feed>") ? text.replace(FEED, "").replace(/^\s+/, "") : text);
