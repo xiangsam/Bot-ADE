@@ -1,0 +1,77 @@
+// A chat on the fake Mac (test/fake-mac.ts): the messages with tool rows folded, a reply streamed
+// live, sending, stopping, answering a permission prompt by tap, and Shepherd's Inbox.
+import { expect, open, test, type App } from "nsh/test";
+
+const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
+
+async function openLogin(app: App) {
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:Fix the login form, Idle");
+  await app.waitFor("text:Fix the login form >> nth=0");
+  await app.waitFor("label:Read src/login.tsx, done");
+}
+
+test("open a chat: Markdown reply, a folded tool row that opens, the model and mode chips", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openLogin(app);
+  expect(readout(app, "calls")).toContain("chat.open");
+  expect(app.texts().some((t) => t.includes("never enabled"))).toBe(true);
+  expect(app.shows("text:export function Login() {}")).toBe(false);
+  await app.press("label:Read src/login.tsx, done");
+  await app.waitFor("text:export function Login() {}");
+  expect(app.shows("label:Model and mode")).toBe(true);
+  expect(app.texts()).toContain("Opus");
+  expect(app.texts()).toContain("Manual");
+  expect(app.texts()).toContain("Claude Code · Studio · Idle");
+});
+
+test("send a message: shown at once, then the reply streams in", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openLogin(app);
+  expect(app.enabled("label:Send")).toBe(false);
+  await app.type("label:Message", "Now add a test");
+  await app.press("label:Send");
+  await app.waitFor("text:Now add a test");
+  expect(JSON.parse(readout(app, "send"))).toEqual({ id: "a1", text: "Now add a test", images: [] });
+  await app.waitFor("text:Streaming the first half");
+  expect(app.texts()).toContain("Claude Code · Studio · Working");
+  await app.waitFor("text:Streaming the first half, then the rest.");
+  expect(app.count("text:Now add a test")).toBe(1);
+});
+
+test("while it works, Stop interrupts and a message is queued", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:Port the parser, Working");
+  await app.waitFor("text:Codex · buildbox · Working");
+  await app.press("label:Stop");
+  expect(readout(app, "last")).toContain('"m":"agents.interrupt"');
+  expect(readout(app, "last")).toContain('"id":"buildbox:b1"');
+  await app.type("label:Message", "Also the tests");
+  await app.press("label:Send");
+  await app.waitFor("text:Queued: it goes when the turn ends.");
+  expect(readout(app, "calls").split(" ")).toContain("agents.queue");
+});
+
+test("a permission prompt is answered with a tap", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:Deploy the site, Needs you");
+  await app.waitFor("label:The agent asks");
+  expect(app.texts()).toContain("RUN COMMAND");
+  expect(app.texts()).toContain("Run this command?");
+  expect(app.texts()).toContain("$ npm test");
+  await app.press("label:Yes, and don't ask again");
+  expect(JSON.parse(readout(app, "keys"))).toEqual({ id: "a2", keys: ["2"], option: "Yes, and don't ask again" });
+  // The Mac's next update has no prompt: the card goes.
+  await app.waitUntil(() => !app.shows("label:The agent asks"));
+});
+
+test("Shepherd's Inbox: its feed block stays out of the user's bubble", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Inbox, Inbox, Idle");
+  await app.press("label:Inbox, Inbox, Idle");
+  await app.waitFor("text:What's new?");
+  expect(app.texts().some((t) => t.includes("shepherd-feed"))).toBe(false);
+  expect(app.texts()).toContain("Shepherd · Idle");
+});

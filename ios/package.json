@@ -1,0 +1,12 @@
+{
+  "name": "shepherd-ios",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shepherd for iPhone: the NSH app that drives a paired Mac through its relay",
+  "dependencies": {
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0"
+  }
+}

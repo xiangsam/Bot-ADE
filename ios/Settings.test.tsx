@@ -1,0 +1,24 @@
+// Settings on the fake Mac (test/fake-mac.ts): the paired Mac's name, fingerprint and relay, and
+// Forget This Mac, which deletes the keys and goes back to the welcome screen.
+import { expect, open, test, type App } from "nsh/test";
+
+const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
+
+test("the paired Mac, then Forget This Mac", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:Settings");
+  await app.waitFor("label:Paired Mac");
+  expect(app.texts()).toContain("relay.example.net:7440 (no TLS)");
+  expect(app.texts().some((t) => t.startsWith("5164 3eac 9777 b63a"))).toBe(true);
+  expect(app.texts()).toContain("d_0a1b2c3d");
+  expect(app.texts()).toContain("Online");
+  // Cancelled first: nothing happens.
+  app.onDialog(() => "Cancel");
+  await app.press("Forget This Mac");
+  expect(readout(app, "vault")).toBe("Studio");
+  app.onDialog(() => "Forget");
+  await app.press("Forget This Mac");
+  await app.waitFor("text:Scan QR Code");
+  expect(readout(app, "vault")).toBe("none");
+});
