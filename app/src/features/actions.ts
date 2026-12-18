@@ -273,59 +273,73 @@ function goBackMenu(a: Agent) {
   };
 }
 
-/** The actions on one agent, shared by the row's context menu, the toolbar's ⋯ menu and the menu
- * bar's Agent menu (`bar`: with their shortcuts, and without Show Changes, which View has). */
+/** The SF Symbol for the git step a menu offers (Commit…, Push, Create Pull Request…). */
+const gitSymbol = (label: string) => (/^Commit/.test(label) ? "checkmark.circle" : /^Push|^Publish/.test(label) ? "arrow.up.circle" : "arrow.triangle.pull");
+
+/** The actions on one agent: the row's context menu and the toolbar's ⋯ menu, short and with an
+ * icon each; the menu bar's Agent menu (`bar`) also has the conversation's actions and the
+ * shortcuts. What is about one message (copy it, go back to it, edit it, fork from the reply) is
+ * on the message itself, as Alma has it; Show Changes and Files are toolbar buttons. */
 export function agentMenu(a: Agent, bar = false) {
   const live = a.state !== "ended";
   const w = worktreeById(a.worktree?.id);
   const sep = { type: "separator" as const };
   const busy = a.state === "working" || a.state === "starting";
-  // Grouped as Mail's Message menu is: about it, its branch, its conversation, its folder, the
-  // CLI itself, then Archive on its own.
+  const step = gitStep(a);
+  // Finder first, then the editors and terminals: one submenu for "where to look at its folder".
+  const openInItems = () => {
+    const apps = capsOf(a.id).openIn ? openInMenu(a.cwd, bar, (app) => openIn(a.cwd, app, a.id)) : null;
+    const finder = capsOf(a.id).reveal ? { label: "Finder", shortcut: bar ? shortcutOf("reveal") : undefined, onSelect: () => revealInFinder(a.cwd, a.id) } : null;
+    if (!apps && !finder) return [];
+    const items = [finder, ...(apps?.submenu ?? [])].filter(Boolean) as any[];
+    const sub = finder && apps?.submenu.length ? [items[0], sep, ...items.slice(1)] : items;
+    return [{ label: "Open In", symbol: "folder", submenu: sub }];
+  };
   const groups: any[][] = [
     [
-      { label: "Rename…", onSelect: () => rename(a.id, a.title) },
+      { label: "Rename…", symbol: "pencil", onSelect: () => rename(a.id, a.title) },
       ...(a.role === "bot"
-        ? [{ label: "Show Terminal", shortcut: shortcutOf("terminal"), onSelect: () => setViewMode(a.id, "terminal") }]
+        ? [{ label: "Show Terminal", symbol: "terminal", shortcut: shortcutOf("terminal"), onSelect: () => setViewMode(a.id, "terminal") }]
         : [
-            { label: a.pinned ? "Unpin" : "Pin", shortcut: bar ? shortcutOf("pin") : undefined, onSelect: () => pinAgent(a.id, !a.pinned) },
+            { label: a.pinned ? "Unpin" : "Pin", symbol: a.pinned ? "pin.slash" : "pin", shortcut: bar ? shortcutOf("pin") : undefined, onSelect: () => pinAgent(a.id, !a.pinned) },
             isSnoozed(a)
-              ? { label: "Unsnooze", onSelect: () => snoozeAgent(a.id, null) }
+              ? { label: "Unsnooze", symbol: "sun.max", onSelect: () => snoozeAgent(a.id, null) }
               : busy || a.state === "blocked" || a.state === "error"
                 ? // Its turn ending would wake it at once: snooze what rests, and say why not.
-                  { label: busy ? "Can't Snooze While Working" : a.state === "blocked" ? "Can't Snooze While Waiting for You" : "Can't Snooze After an Error", disabled: true }
-                : { label: "Snooze", submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
+                  { label: busy ? "Can't Snooze While Working" : a.state === "blocked" ? "Can't Snooze While Waiting for You" : "Can't Snooze After an Error", symbol: "moon.zzz", disabled: true }
+                : { label: "Snooze", symbol: "moon.zzz", submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
           ]),
-      a.unread ? { label: "Mark as Read", onSelect: () => markSeen(a.id) } : { label: "Mark as Unread", onSelect: () => markUnread(a.id) },
+      a.unread
+        ? { label: "Mark as Read", symbol: "envelope.open", onSelect: () => markSeen(a.id) }
+        : { label: "Mark as Unread", symbol: "envelope.badge", onSelect: () => markUnread(a.id) },
     ],
     [
-      // A scratch folder has no repository: nothing to show until it is a project.
-      ...(a.scratch || bar ? [] : [{ label: "Show Changes", shortcut: shortcutOf("changes"), onSelect: () => showChanges(a.id) }]),
-      ...(gitStep(a) ? [gitStep(a)!] : []),
-      ...(w ? [{ label: `Worktree “${w.branch}”`, submenu: worktreeMenu(w) }] : []),
+      ...(step ? [{ ...step, symbol: gitSymbol(step.label) }] : []),
+      ...(w ? [{ label: `Worktree “${w.branch}”`, symbol: "arrow.triangle.branch", submenu: worktreeMenu(w) }] : []),
     ],
-    [
-      ...(a.provider === "shell" ? [] : [goToMenu(a)]),
-      ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
-      ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
-      ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => void copyConversation(a.id) }]),
-    ],
-    [
-      // Its folder is on another machine: Finder and this Mac's apps can't open it.
-      ...(capsOf(a.id).reveal ? [{ label: "Reveal in Finder", shortcut: bar ? shortcutOf("reveal") : undefined, onSelect: () => revealInFinder(a.cwd, a.id) }] : []),
-      ...(capsOf(a.id).openIn ? [openInMenu(a.cwd, bar, (app) => openIn(a.cwd, app, a.id))] : []),
-      ...(a.scratch ? [{ label: "Turn Into Project", onSelect: () => void promoteScratch(a) }] : []),
-    ],
+    // The menu bar keeps the conversation's actions, for the keyboard and for finding them.
+    bar
+      ? [
+          ...(a.provider === "shell" ? [] : [goToMenu(a)]),
+          ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
+          ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
+          ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => void copyConversation(a.id) }]),
+        ]
+      : [],
+    [...openInItems(), ...(a.scratch ? [{ label: "Turn Into Project", symbol: "folder.badge.plus", onSelect: () => void promoteScratch(a) }] : [])],
     [
       ...(bar ? [{ label: "Interrupt", shortcut: shortcutOf("interrupt"), disabled: a.state !== "working", onSelect: () => interrupt(a.id) }] : []),
       ...(bar
         ? [{ label: a.provider === "pi" ? "Next Thinking Level" : "Next Mode", shortcut: shortcutOf("cycleMode"), disabled: !cyclesMode(a) || !!a.prompt, onSelect: () => void cycleMode(a.id) }]
         : []),
-      live ? { label: `Stop ${a.providerLabel}`, onSelect: () => stopAgent(a.id) } : { label: "Resume", onSelect: () => resumeAgent(a.id) },
+      live
+        ? { label: `Stop ${a.providerLabel}`, symbol: "stop.circle", onSelect: () => stopAgent(a.id) }
+        : { label: "Resume", symbol: "play.circle", onSelect: () => resumeAgent(a.id) },
     ],
     [
       {
         label: archiveAsks(a) ? "Archive…" : "Archive",
+        symbol: "archivebox",
         destructive: true,
         ...(bar ? { shortcut: shortcutOf("archive"), when: "notEditing" as const } : {}),
         onSelect: () => confirmArchive(a.id, a.title, live),

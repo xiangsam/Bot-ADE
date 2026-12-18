@@ -7,9 +7,9 @@ import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
-import { messageTime } from "../lib/format";
+import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, machineName, remoteLoopback } from "../store";
+import { agentById, agents, capsOf, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -153,7 +153,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
     <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
-    <View class={`${COLUMN} items-end gap-1 py-2`}>
+    <View class={`${COLUMN} group items-end gap-1 py-2`}>
       <If when={props.item().from === "parent"}>
         <Text class="text-[11px] text-faint">From the parent agent</Text>
       </If>
@@ -169,6 +169,9 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
           </If>
           <Images count={unseen()} alone={!props.item().text} />
         </View>
+      </If>
+      <If when={props.agent && !props.agent.includes("/")}>
+        <UserActions agent={props.agent!} item={props.item} />
       </If>
     </View>
     </If>
@@ -329,7 +332,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   );
 }
 
-function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind }) {
+function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind; reply?: Reply }) {
   // Paths of the project's files become links that open in the editor (at the line, if given).
   // In a sub-agent's sheet the files are its agent's: its chat key starts with that agent's id.
   const owner = () => ownerOf(props.agent);
@@ -375,6 +378,9 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
           }}
         />
       </View>
+      <If when={props.reply}>
+        <ReplyActions agent={props.agent} reply={props.reply!} />
+      </If>
     </View>
   );
 }
@@ -1104,7 +1110,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean }) {
+export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   // A folded stretch: its first row shows the summary, the others nothing until it opens.
@@ -1125,7 +1131,7 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
       {kind() === "user" ? (
         <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
       ) : kind() === "assistant" ? (
-        <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} />
+        <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={props.reply} />
       ) : kind() === "thinking" ? (
         <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
       ) : kind() === "tool" ? (
@@ -1201,6 +1207,8 @@ export function ChatView(props: { agentId: string }) {
   });
   // Find: matches follow the items and the query; the current one is scrolled to and tinted.
   const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));
+  // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
+  const replies = computed(() => replyEnds(items(), agent()?.state === "working" || agent()?.state === "starting"));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();
@@ -1331,7 +1339,7 @@ export function ChatView(props: { agentId: string }) {
           </View>
         }
       >
-        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} />}
       </List>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away() || laterCount(props.agentId) > 0} rise={6}>
@@ -1417,6 +1425,110 @@ function BotProfile(props: { agentId: string; empty?: boolean }) {
       <Text class="text-[13px] text-muted-foreground">{`Your personal bot, on ${agent()?.providerLabel ?? "its CLI"}`}</Text>
       <If when={props.empty}>
         <Text class="mt-3 max-w-[360px] text-center text-[12px] leading-[18px] text-muted-foreground">Ask it how your agents are doing, to start one, or to keep an eye on a run.</Text>
+      </If>
+    </View>
+  );
+}
+
+/** The end of one reply: its replies' text (the assistant messages since the prompt), the prompt it
+ * answered, when it ended, and whether it is the latest (only that one can be retried or forked). */
+export interface Reply {
+  text: string;
+  prompt?: Extract<ChatItem, { kind: "user" }>;
+  ts?: string;
+  latest: boolean;
+}
+
+/** Each reply's last assistant message, by index: the one the reply's actions go under. A reply
+ * still being written (the agent works after it) has none yet. */
+export function replyEnds(items: readonly ChatItem[], working: boolean): Map<number, Reply> {
+  const out = new Map<number, Reply>();
+  let start = 0;
+  let last = -1;
+  const close = (latest: boolean) => {
+    if (last < 0) return;
+    const prompt = start > 0 && items[start - 1]?.kind === "user" ? (items[start - 1] as Extract<ChatItem, { kind: "user" }>) : undefined;
+    const text = items
+      .slice(start, last + 1)
+      .filter((it): it is Extract<ChatItem, { kind: "assistant" }> => it.kind === "assistant")
+      .map((it) => it.text)
+      .join("\n\n");
+    out.set(last, { text, prompt, ts: items[last].ts, latest });
+  };
+  items.forEach((it, i) => {
+    if (it.kind === "user") {
+      close(false);
+      start = i + 1;
+      last = -1;
+    } else if (it.kind === "assistant") last = i;
+  });
+  if (!working) close(true);
+  return out;
+}
+
+/** Shown on hover (and to the keyboard), the latest reply's always: they take their room either way,
+ * so nothing moves when they appear. */
+const HOVER_ONLY = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";
+
+/** Under a reply: Copy, Retry (the latest, while the agent rests) and More, then when it ended and
+ * how long the turn took. More has the other copies and the conversation's actions. */
+function ReplyActions(props: { agent: string; reply: Reply }) {
+  const a = () => agentById(props.agent);
+  const resting = () => a()?.state === "idle" || a()?.state === "done";
+  const canRetry = () => props.reply.latest && !!props.reply.prompt?.text && resting() && !(isRemote(a()) && a()?.machineState === "offline");
+  const took = () => workedFor(props.reply.prompt?.ts, props.reply.ts);
+  const more = (e?: { pagePosition?: { x: number; y: number } }) =>
+    Menu.popup(
+      [
+        ...(fullTime(props.reply.ts) ? [{ label: fullTime(props.reply.ts)!, disabled: true }, { type: "separator" as const }] : []),
+        { label: "Copy as Markdown", symbol: "doc.on.doc", onSelect: () => copy(props.reply.text, "Reply") },
+        { label: "Copy as Plain Text", symbol: "doc.plaintext", onSelect: () => copy(replyPlain(props.reply.text), "Reply") },
+        { type: "separator" as const },
+        ...(props.reply.latest && a()?.sessionId && !a()?.role
+          ? [{ label: "Fork Conversation", symbol: "arrow.triangle.branch", onSelect: () => void forkAgent(props.agent) }]
+          : []),
+        { label: "Copy Conversation as Markdown", symbol: "text.document", onSelect: () => void copyConversation(props.agent) },
+      ],
+      e?.pagePosition,
+    );
+  return (
+    <View class={`-ml-1.5 mt-1 h-[26px] flex-row items-center gap-0.5 ${props.reply.latest ? "" : HOVER_ONLY}`}>
+      <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.reply.text, "Reply")} />
+      <If when={canRetry()}>
+        <IconButton icon="refresh" label="Retry" a11y="Retry: send the same message again" size="small" tone="muted" onPress={() => void sendMessage(props.agent, props.reply.prompt!.text)} />
+      </If>
+      <IconButton icon="more" label="More" size="small" tone="muted" onPress={more} />
+      <Text class="pl-1.5 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={fullTime(props.reply.ts)}>
+        {[clockTime(props.reply.ts), took()].filter(Boolean).join(" · ")}
+      </Text>
+    </View>
+  );
+}
+
+/** Under one of your messages, on hover: when you sent it, Copy, and in Claude Code Edit (it goes
+ * back to before the message and puts it in the composer, as its /rewind does). */
+function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kind: "user" }> }) {
+  const a = () => agentById(props.agent);
+  const canEdit = () => a()?.provider === "claude" && a()?.state !== "ended";
+  const resting = () => a()?.state === "idle" || a()?.state === "done";
+  return (
+    <View class={`-mr-1.5 h-[24px] flex-row items-center gap-0.5 ${HOVER_ONLY}`}>
+      <Text class="pr-1 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={fullTime(props.item().ts)}>
+        {clockTime(props.item().ts) ?? ""}
+      </Text>
+      <If when={props.item().text}>
+        <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.item().text, "Message")} />
+      </If>
+      <If when={canEdit()}>
+        <IconButton
+          icon="pencil"
+          label={resting() ? "Edit" : "Edit (when Claude Code is done)"}
+          a11y="Edit: go back to before this message and put it in the composer"
+          size="small"
+          tone="muted"
+          disabled={!resting()}
+          onPress={() => void rewindTo(props.agent, props.item().id)}
+        />
       </If>
     </View>
   );

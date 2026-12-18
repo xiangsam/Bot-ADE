@@ -1,0 +1,35 @@
+import { expect, open, test, type App } from "nsh/test";
+import { replyEnds } from "./src/features/ChatView";
+import { workedFor } from "./src/lib/format";
+
+const OPTS = { platform: "macos", width: 1100, height: 760 } as const;
+const callList = (app: App) => (app.texts().find((t) => t.startsWith("calls: ")) ?? "").split(" ").slice(1);
+
+test("a reply ends at its last message before the next prompt; one still being written has no end yet", () => {
+  const items: any[] = [
+    { id: "u1", kind: "user", text: "fix it", ts: "2026-12-09T10:21:00Z" },
+    { id: "a1", kind: "assistant", text: "Looking." },
+    { id: "t1", kind: "tool", title: "Read" },
+    { id: "a2", kind: "assistant", text: "Fixed.", ts: "2026-12-09T10:31:33Z" },
+    { id: "u2", kind: "user", text: "thanks" },
+    { id: "a3", kind: "assistant", text: "Welcome." },
+  ];
+  const done = replyEnds(items, false);
+  expect([...done.keys()]).toEqual([3, 5]);
+  expect(done.get(3)).toEqual({ text: "Looking.\n\nFixed.", prompt: items[0], ts: items[3].ts, latest: false });
+  expect(done.get(5)?.latest).toBe(true);
+  // While the agent works, the last reply may go on: no actions under it yet.
+  expect([...replyEnds(items, true).keys()]).toEqual([3]);
+  expect(workedFor(items[0].ts, items[3].ts)).toBe("Worked 10m 33s");
+  expect(workedFor(items[0].ts, items[0].ts)).toBe(undefined);
+});
+
+test("under the latest reply: Copy copies the reply, Retry sends its prompt again", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitUntil(() => app.texts().includes("Port the parser"));
+  await app.press("text:Port the parser >> nth=0");
+  await app.press("label:Copy >> nth=1");
+  await app.waitUntil(() => (app.clipboard() ?? "").startsWith("Looking at it."));
+  await app.press("label:Retry: send the same message again");
+  await app.waitUntil(() => callList(app).includes("agents.send"));
+});

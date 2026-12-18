@@ -88,3 +88,28 @@ export function formatBytes(n: number): string {
   if (n < 1e9) return `${(n / 1e6).toFixed(1)} MB`;
   return `${(n / 1e9).toFixed(2)} GB`;
 }
+
+const dateOf = (ts: string | number | undefined) => {
+  if (ts === undefined || ts === "") return undefined;
+  const d = new Date(typeof ts === "string" && /^\d+$/.test(ts) ? Number(ts) : ts);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+};
+/** "10:32": a message's time under it. */
+export function clockTime(ts: string | number | undefined): string | undefined {
+  const d = dateOf(ts);
+  return d && `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+/** "Wednesday, December 9, 2026 at 10:32:01": a reply menu's heading and the time's tooltip. */
+export function fullTime(ts: string | number | undefined): string | undefined {
+  const d = dateOf(ts);
+  return d && d.toLocaleString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+/** "Worked 10m 33s": from the prompt to the reply's end; nothing under a second. */
+export function workedFor(from: string | number | undefined, to: string | number | undefined): string | undefined {
+  const a = dateOf(from), b = dateOf(to);
+  if (!a || !b) return undefined;
+  const s = Math.round((b.getTime() - a.getTime()) / 1000);
+  if (!(s >= 1)) return undefined;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return `Worked ${h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`}`;
+}

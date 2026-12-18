@@ -43,29 +43,36 @@ test("an offline machine's agents are dimmed, say since when, and can't be sent 
   expect(app.shows("label:Send: machine offline")).toBe(false);
 });
 
-test("Reveal, Open In and the attach picker are hidden for a remote agent, and shown for a local one", async () => {
+test("Open In (Finder first) and the attach picker are hidden for a remote agent, and shown for a local one", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Port the parser");
   expect(app.shows("label:Attach Files")).toBe(false);
   await app.rightClick("text:Port the parser >> nth=0");
   const remote = app.menu()!.map((e) => e.label);
-  expect(remote).toContain("Copy Conversation as Markdown");
-  expect(remote).not.toContain("Reveal in Finder");
+  // The agent's menu is short: a message's actions are on the message.
+  expect(remote).toEqual([
+    "Rename…",
+    "Pin",
+    ...remote.filter((l) => l.startsWith("Snooze > ")),
+    "Mark as Unread",
+    "Stop Claude Code",
+    "Archive",
+  ]);
   expect(remote.some((l) => l.startsWith("Open In"))).toBe(false);
   await app.closeMenu();
   await opened(app, "Fix the login form");
   expect(app.shows("label:Attach Files")).toBe(true);
   await app.rightClick("text:Fix the login form >> nth=0");
   const local = app.menu()!.map((e) => e.label);
-  expect(local).toContain("Reveal in Finder");
-  expect(local.some((l) => l.startsWith("Open In"))).toBe(true);
+  expect(local.find((l) => l.startsWith("Open In"))).toBe("Open In > Finder");
   await app.closeMenu();
 });
 
 test("Copy Conversation for a remote agent uses chat.markdown and the clipboard, not the core's pbcopy", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Port the parser");
-  await app.rightClick("text:Port the parser >> nth=0");
+  // Under the latest reply: More ▸ Copy Conversation as Markdown.
+  await app.press("label:More");
   await app.chooseMenuItem("Copy Conversation as Markdown");
   await app.waitUntil(() => app.clipboard() === "## You\n\nHere is the trace");
   expect(callList(app)).toContain("chat.markdown");
