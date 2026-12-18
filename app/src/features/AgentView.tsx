@@ -22,7 +22,7 @@ import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 import { Segmented } from "../ui/Segmented";
 import { RoutinesView, TodayView } from "./BotHub";
-import { ThreadList } from "./Threads";
+import { ThreadPane } from "./Threads";
 import { Toasts } from "./Shell";
 
 /** The header, as quiet as Alma's: a breadcrumb (project / title ⌄), the branch, and a few line
@@ -357,15 +357,17 @@ function ChatBody(props: { id: string; shown: boolean }) {
 }
 
 export function AgentView(props: { id: string }) {
+  // The width of the chat's area: Shepherd's thread pane opens unfolded when it fits beside the messages.
+  const room = signal(0);
   return (
     <View class="flex-1 bg-background">
       <Toolbar id={props.id} />
-      <View class="min-h-0 flex-1 flex-row">
-        {/* Shepherd's threads beside its chat (and its terminal), not over Today or Routines. */}
-        <If when={agentById(props.id)?.role === "bot" && botTab() === "chat"}>
-          <ThreadList />
-        </If>
+      <View class="min-h-0 flex-1 flex-row" onLayout={(e) => room.set(e.bounds.size.width)}>
         <Body id={props.id} />
+        {/* Shepherd's threads, a pane at the top right of its chat: not over its terminal, Today or Routines. */}
+        <If when={agentById(props.id)?.role === "bot" && botTab() === "chat" && viewModeOf(props.id) === "chat"}>
+          <ThreadPane room={room} />
+        </If>
         <If when={isChangesShown() && agentById(props.id)?.role !== "bot"}>
           <ChangesPanel id={props.id} />
         </If>

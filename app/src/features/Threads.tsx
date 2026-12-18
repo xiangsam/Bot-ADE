@@ -1,7 +1,8 @@
-// Shepherd's threads: a narrow, quiet column at the left of its chat. The Inbox (the General
-// thread) first, then the project threads (#) and the topic threads, each its own Claude Code
-// conversation in the bot's folder. Choosing one shows its chat; New Thread… asks for a name.
-import { Scroll, Text, View } from "nsh";
+// Shepherd's threads: a small pane at the top right of its chat, over the room beside the
+// messages. The Inbox (the General thread) first, then the project threads (#) and the topic
+// threads, each its own Claude Code conversation in the bot's folder. Choosing one shows its chat;
+// New Thread… asks for a name. Folded, the pane is one line: the thread in view and a cue.
+import { Scroll, signal, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -13,8 +14,13 @@ import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { rename } from "./actions";
 
-/** The column's width: room for a short title and its time, little taken from the chat. */
-export const THREADS_WIDTH = 196;
+/** The pane's width: room for a short title and its time. */
+export const THREADS_WIDTH = 220;
+/** From this width of the chat's area, the pane fits beside the 780 pt message column: it opens
+ * unfolded. Narrower, it starts folded, until the user unfolds it. */
+export const THREADS_ROOMY = 780 + 2 * (THREADS_WIDTH + 16);
+/** The user's choice, folded or not; undefined: by the room there is. */
+const unfolded = signal<boolean | undefined>(undefined);
 
 const kindIcon = (a: Agent): IconName => (threadKind(a) === "general" ? "tray" : threadKind(a) === "project" ? "hash" : "chat");
 const kindLabel = (a: Agent) => (threadKind(a) === "general" ? "Inbox" : threadKind(a) === "project" ? "Project thread" : "Thread");
@@ -87,22 +93,47 @@ function ThreadRow(props: { agent: () => Agent }) {
   );
 }
 
-export function ThreadList() {
+/** Whether any thread but the one in view needs the user, or has a reply they haven't read. */
+const othersCall = () => botThreads().some((t) => t.id !== selectedAgentId() && (t.unread || t.state === "blocked"));
+
+export function ThreadPane(props: { room: () => number }) {
+  const open = () => unfolded() ?? props.room() >= THREADS_ROOMY;
+  const current = () => botThreads().find((t) => t.id === selectedAgentId());
   return (
-    <View class="h-full border-r border-line bg-background" style={{ width: THREADS_WIDTH }}>
-      <View class="h-[34px] flex-row items-center pl-4 pr-2">
-        <Text class="flex-1 text-[11px] font-medium text-faint" role="header">
-          Threads
-        </Text>
+    <View
+      class="absolute right-4 top-3 z-20 overflow-hidden rounded-[10px] border border-border bg-popover shadow-md"
+      style={{ width: THREADS_WIDTH }}
+      accessibilityLabel="Threads"
+    >
+      <View class="h-[34px] flex-row items-center gap-1 pl-3 pr-1.5">
+        <View
+          role="button"
+          focusable
+          accessibilityLabel={open() ? "Fold Threads" : "Show Threads"}
+          accessibilityState={{ expanded: open() }}
+          onPress={() => unfolded.set(!open())}
+          class="h-[26px] min-w-0 flex-1 flex-row items-center gap-1.5 rounded-[6px] hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={11} tint={tint("faint")} />
+          <Text class="min-w-0 flex-1 text-[12px] font-medium text-muted-foreground" role="header" style={{ numberOfLines: 1 }}>
+            {open() || !current() ? "Threads" : threadTitle(current()!)}
+          </Text>
+          {/* Folded, one cue: another thread needs you or has a reply. */}
+          <If when={!open() && othersCall()}>
+            <View class="h-[7px] w-[7px] rounded-full bg-success" />
+          </If>
+        </View>
         <IconButton icon="plus" label="New Thread…" size="small" tone="muted" onPress={() => void askNewThread()} />
       </View>
-      <Scroll class="flex-1" contentClass="gap-[1px] pb-3">
-        <View role="listbox" accessibilityLabel="Shepherd's threads" class="gap-[1px]">
-          <Each of={botThreads()} key={(a) => a.id}>
-            {(a) => <ThreadRow agent={a} />}
-          </Each>
-        </View>
-      </Scroll>
+      <If when={open()}>
+        <Scroll class="max-h-[320px]" contentClass="gap-[1px] pb-1.5">
+          <View role="listbox" accessibilityLabel="Shepherd's threads" class="gap-[1px]">
+            <Each of={botThreads()} key={(a) => a.id}>
+              {(a) => <ThreadRow agent={a} />}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
     </View>
   );
 }

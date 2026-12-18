@@ -9,6 +9,13 @@ import { isTaskNotification, parseTaskNotification } from "./notifications.ts";
 import { nameFromScriptPath, parseWorkflowMeta } from "./workflows.ts";
 import type { Goal } from "./providers.ts";
 
+/** Claude Code keeps a long paste (a message ADE typed in, too) as
+ * `<pasted_content id="e30c">…</pasted_content id="e30c">`: the chat shows what was pasted. */
+export function unwrapPasted(text: string): string {
+  if (!text.includes("<pasted_content")) return text;
+  return text.replace(/<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g, "$2");
+}
+
 export function claudeProjectsDir(): string {
   return join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 }
@@ -467,7 +474,7 @@ export class ClaudeProjector {
   }
 
   private userText(uuid: string, text: string, ts: string | undefined, out: ChatItem[], images: number, paths: string[] = []) {
-    const t = text.trim();
+    const t = unwrapPasted(text).trim();
     if (!t && !images) return;
     if (isTaskNotification(t)) {
       this.notified(t, out);

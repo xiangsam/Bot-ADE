@@ -319,8 +319,10 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   <name> "<note>"`. A message the user sends to the Inbox takes a `<shepherd-feed>` block before it
   (up to 4 threads active in the last 6 hours, under ~1,100 characters); the chat, Find, copy and
   search leave it out.
-- **View:** a 196 pt column at the left of Shepherd's chat (not over Today or Routines): "Threads"
-  with a + (New Thread…, which asks for a name: a project ADE knows makes its thread), then the
+- **View:** a 220 pt pane at the top right of Shepherd's chat, floating over the room beside the
+  780 pt message column (not over its terminal, Today or Routines). It opens unfolded when the chat's
+  area fits it beside the messages, else folded to one line (the thread in view, a green dot when
+  another one has news); the chevron folds and unfolds it. "Threads" with a + (New Thread…, which asks for a name: a project ADE knows makes its thread), then the
   Inbox (tray glyph), project threads (# glyph) and topic threads (chat glyph), the latest active
   first, each with one cue (spinner, orange or red dot, green unread dot, else the time). A
   thread's context menu has Rename… and Archive Thread; the Inbox has none. The sidebar keeps

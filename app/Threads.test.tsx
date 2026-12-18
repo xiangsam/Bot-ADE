@@ -9,6 +9,9 @@ const callList = (app: App) => (app.texts().find((t) => t.startsWith("calls: "))
 async function threads(app: App) {
   await app.waitFor("text:Port the parser");
   await app.press("Play threads");
+  // At this width the pane starts folded beside the messages: unfold it.
+  await app.waitFor("label:Show Threads");
+  await app.press("label:Show Threads");
   await app.waitFor("label:Shepherd's threads");
   await app.waitFor("text:Shipping it from #app.");
 }
@@ -101,4 +104,24 @@ test("a thread's menu archives it (not the Inbox's); the Inbox shows if it was o
   expect((app.menu() ?? []).map((e) => e.label)).toContain("Rename…");
   expect((app.menu() ?? []).map((e) => e.label)).not.toContain("Archive");
   expect((app.menu() ?? []).map((e) => e.label)).not.toContain("Archive…");
+});
+
+test("the pane sits at the top right: folded where the messages need the room, open where it fits", async () => {
+  const narrow = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await narrow.waitFor("text:Port the parser");
+  await narrow.press("Play threads");
+  await narrow.waitFor("label:Show Threads");
+  expect(narrow.shows("label:Shepherd's threads")).toBe(false);
+  // Folded, it names the thread in view, and has a cue when another one has news.
+  expect(narrow.texts()).toContain("Inbox");
+  await narrow.press("label:Show Threads");
+  await narrow.waitFor("label:Shepherd's threads");
+  await narrow.press("label:Fold Threads");
+  await narrow.waitUntil(() => !narrow.shows("label:Shepherd's threads"));
+
+  const wide = await open("test/RemoteAgentHarness.tsx", { ...OPTS, width: 1600 });
+  await wide.waitFor("text:Port the parser");
+  await wide.press("Play threads");
+  await wide.waitFor("label:Shepherd's threads");
+  expect(wide.shows("label:Fold Threads")).toBe(true);
 });

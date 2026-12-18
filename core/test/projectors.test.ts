@@ -248,6 +248,19 @@ test("claude: a pasted image's [Image #1] marker leaves the text; the image is a
   assert.deepEqual([u.text, u.images, u.imagePaths.length], ["what is this?", 1, 1]);
 });
 
+test("claude: a long paste's <pasted_content> markers leave the text, so the dream and the feed are known", () => {
+  const p = new ClaudeProjector();
+  const said = (uuid: string, content: string) => p.push(j({ type: "user", uuid, message: { role: "user", content } })).upserts[0] as any;
+  // As Claude Code writes a message ADE pasted in: the dream reads as the dream.
+  const dream = said("d", '\n\n<pasted_content id="e30c">\n<shepherd-dream date="2026-12-18">\nThreads: none\n</shepherd-dream>\n\nThis is your nightly dream.\n</pasted_content id="e30c">\n');
+  assert.equal(dream.text, '<shepherd-dream date="2026-12-18">\nThreads: none\n</shepherd-dream>\n\nThis is your nightly dream.');
+  // Typed words around a paste stay; two pastes each lose their markers.
+  const mixed = said("m", 'see this:\n<pasted_content id="a1">\nline one\n</pasted_content id="a1">\nand <pasted_content id="b2">two</pasted_content id="b2">');
+  assert.equal(mixed.text, "see this:\nline one\nand two");
+  // Text that only mentions the tag is left alone.
+  assert.equal(said("x", "what is <pasted_content>?").text, "what is <pasted_content>?");
+});
+
 test("claude /rewind: a prompt that branches from an earlier line drops what came after it", () => {
   const p = new ClaudeProjector();
   const L = (o: object) => p.push(JSON.stringify(o));
