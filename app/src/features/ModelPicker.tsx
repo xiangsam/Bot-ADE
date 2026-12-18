@@ -27,18 +27,14 @@ export function modelItems(p: ProviderId, value: string | undefined, pick: (v: s
   const sep = { type: "separator" as const };
   const item = (m: ModelChoice) => ({ label: m.label, checked: value === m.id, onSelect: () => pick(m.id) });
   const groups = [...new Set(list.map((m) => m.group ?? ""))];
+  // One list, its groups under their titles: a long one is filtered by typing (PickDown), never
+  // split into submenus.
   const body: any[] = [];
-  if (groups.length > 1 && list.length > 14)
-    for (const g of groups) {
-      const of = list.filter((m) => (m.group ?? "") === g);
-      body.push({ label: `${g || "Other"}${of.some((m) => m.id === value) ? " ✓" : ""}`, submenu: of.map(item) });
-    }
-  else
-    groups.forEach((g, i) => {
-      if (i) body.push(sep);
-      if (g && groups.length > 1) body.push({ label: g, disabled: true });
-      body.push(...list.filter((m) => (m.group ?? "") === g).map(item));
-    });
+  groups.forEach((g, i) => {
+    if (i) body.push(sep);
+    if (g && groups.length > 1) body.push({ label: g, disabled: true });
+    body.push(...list.filter((m) => (m.group ?? "") === g).map(item));
+  });
   const custom = !!value && !list.some((m) => m.id === value);
   return [
     { label: def ? `Default (${modelName(p, def, machine)})` : "CLI default", checked: !value, onSelect: () => pick(undefined) },

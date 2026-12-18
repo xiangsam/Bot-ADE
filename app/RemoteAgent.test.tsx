@@ -336,3 +336,17 @@ test("a machine without git: the Changes pane says git is missing there, not tha
   await app.press("Show Changes");
   await app.waitFor("text:Git isn't installed on buildbox.");
 });
+
+test("a long model list: one list under a filter field, your models first, no submenus", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.press("label:Model: Default model. Change");
+  await app.waitFor("label:Filter models");
+  const texts = app.texts();
+  expect(texts.indexOf("Your models")).toBeLessThan(texts.indexOf("deepseek-flash"));
+  expect(texts.indexOf("grok-5")).toBeLessThan(texts.indexOf("Opus"));
+  await app.type("label:Filter models", "qwen");
+  await app.waitUntil(() => !app.texts().includes("deepseek-flash"));
+  expect(app.texts()).toContain("qwen-4-coder");
+  expect(app.texts()).not.toContain("Opus");
+});

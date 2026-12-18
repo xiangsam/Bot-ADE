@@ -709,7 +709,7 @@ test("archiving asks only when something would be lost; Push names the default b
   expect(pushLabel(null)).toBe("Push");
 });
 
-test("a CLI's model menu: its default, its models by group (submenus when long), and Other…", async () => {
+test("a CLI's model menu: its default, its models by group (one list, however long), and Other…", async () => {
   const { providerModels } = await import("./src/store");
   const { modelItems, modelPickLabel } = await import("./src/features/ModelPicker");
   providerModels.set({
@@ -725,9 +725,11 @@ test("a CLI's model menu: its default, its models by group (submenus when long),
   expect(picked).toEqual(["a", undefined]);
   // A name the list doesn't have shows, checked, under Default.
   expect(modelItems("codex", "zz", () => {})[1]).toMatchObject({ label: "zz", checked: true });
-  // Long and in several groups: a submenu each, the chosen one's marked.
+  // Long and in several groups: still one list, each group under its title, no submenus.
   const pi = modelItems("pi", "p1/m3", () => {});
-  expect(pi.filter((x: any) => x.submenu).map((x: any) => x.label)).toEqual(["p0", "p1 ✓"]);
+  expect(pi.some((x: any) => x.submenu)).toBe(false);
+  expect(pi.filter((x: any) => x.disabled && !x.onSelect).map((x: any) => x.label)).toEqual(["p0", "p1"]);
+  expect(pi.find((x: any) => x.label === "m3").checked).toBe(true);
   expect(modelPickLabel("codex", undefined)).toBe("Model A");
   expect(modelPickLabel("codex", "b")).toBe("Model B");
   providerModels.set({});

@@ -2,8 +2,8 @@
 // plain list. Each choice can say what it does under its name, sections have titles, and a note at
 // the end explains the setting. The items are given as the system menus take them (separators,
 // checked, disabled, submenu), so the same lists serve both.
-import { Text, View, type JSX } from "nsh";
-import { Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
+import { Scroll, signal, Text, View, type JSX } from "nsh";
+import { Input, Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import type { ProviderId } from "../lib/core";
 import { Icon, ProviderGlyph, type IconName } from "./Icon";
 import { tint } from "./theme";
@@ -45,6 +45,37 @@ export function pickRows(items: readonly (PickItem | null | undefined | false)[]
   });
   while (rows.length && rows[rows.length - 1].kind === "sep") rows.pop();
   return rows;
+}
+
+const inert = (it: PickItem) => !!it.disabled && !it.onSelect && it.checked === undefined && !it.submenu;
+const choices = (items: readonly (PickItem | null | undefined | false)[]) => (items.filter(Boolean) as PickItem[]).filter((it) => it.type !== "separator" && !inert(it));
+
+/** The items whose label has `query` (any case), each group's title kept above its matches; notes
+ * and empty groups go. */
+export function filterPicks(items: readonly (PickItem | null | undefined | false)[], query: string): PickItem[] {
+  const q = query.trim().toLowerCase();
+  const list = items.filter(Boolean) as PickItem[];
+  if (!q) return list;
+  const out: PickItem[] = [];
+  let title: PickItem | null = null;
+  for (const it of list) {
+    if (it.type === "separator") {
+      title = null;
+      continue;
+    }
+    if (inert(it)) {
+      title = it;
+      continue;
+    }
+    if (!(it.label ?? "").toLowerCase().includes(q)) continue;
+    if (title) {
+      if (out.length) out.push({ type: "separator" });
+      out.push(title);
+      title = null;
+    }
+    out.push(it);
+  }
+  return out;
 }
 
 const POPUP = "rounded-[12px] border border-border bg-popover-glass p-1 shadow-xl";
@@ -150,8 +181,15 @@ export function PickDown(props: {
   /** The popup's width; long names wrap their detail line. */
   width?: number;
   placement?: "top" | "bottom";
+  /** A filter field over the list: by default when it has more than ten choices. */
+  search?: boolean;
+  /** The filter field's placeholder. */
+  searchLabel?: string;
 }): JSX.Element {
-  const width = () => props.width ?? 300;
+  const width = () => props.width ?? 240;
+  const query = signal("");
+  const searching = () => props.search ?? choices(props.items()).length > 10;
+  const shown = () => filterPicks(props.items(), query());
   return (
     <Menu
       placement={props.placement ?? "top"}
@@ -162,6 +200,7 @@ export function PickDown(props: {
       popupMacos={{ backdrop: { material: "popover", blending: "behindWindow" } }}
       popupStartingClass="opacity-0 translate-y-1"
       popupEndingClass="opacity-0"
+      onOpenChange={(e) => e.open && query.set("")}
       trigger={
         <View
           focusable
@@ -185,7 +224,25 @@ export function PickDown(props: {
         </View>
       }
     >
-      <Rows items={props.items()} width={width()} />
+      <If when={searching()} else={<Rows items={props.items()} width={width()} />}>
+        <View class="mx-1 mb-1 mt-0.5 h-[28px] flex-row items-center gap-1.5 rounded-[7px] bg-field px-2">
+          <Icon name="search" size={12} tint={tint("muted-foreground")} />
+          <Input
+            value={query()}
+            onChange={({ value }) => query.set(value)}
+            autoFocus
+            placeholder={props.searchLabel ?? "Filter"}
+            accessibilityLabel={props.searchLabel ?? "Filter"}
+            class="min-w-0 flex-1 text-[12px] text-foreground"
+          />
+        </View>
+        {/* A long list scrolls under the field, which stays put. */}
+        <Scroll class="max-h-[340px]">
+          <If when={choices(shown()).length > 0} else={<Text class="px-2 py-2 text-[12px] text-muted-foreground">No matches</Text>}>
+            <Rows items={shown()} width={width()} />
+          </If>
+        </Scroll>
+      </If>
     </Menu>
   );
 }

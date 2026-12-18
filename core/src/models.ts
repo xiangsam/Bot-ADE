@@ -48,15 +48,17 @@ const readJson = (p: string): any => {
 
 /** Claude Code's settings → its choices. */
 export function claudeModels(settings: any): ModelList {
-  const models: ModelChoice[] = ["opus", "sonnet", "haiku"].map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1), group: "Aliases" }));
-  const seen = new Set(models.map((m) => m.id));
+  // Your own picker's models first (what you set up), then Claude Code's aliases.
+  const aliases: ModelChoice[] = ["opus", "sonnet", "haiku"].map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1), group: "Claude" }));
+  const models: ModelChoice[] = [];
+  const seen = new Set(aliases.map((m) => m.id));
   for (const o of Array.isArray(settings?.modelPicker?.options) ? settings.modelPicker.options : []) {
     const id = typeof o?.model === "string" ? o.model.trim() : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);
     models.push({ id, label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : id, group: "Your models" });
   }
-  return { models, default: typeof settings?.model === "string" ? settings.model : undefined };
+  return { models: [...models, ...aliases], default: typeof settings?.model === "string" ? settings.model : undefined };
 }
 
 /** `codex debug models` → the models it lists (hidden ones left out), in its order. */

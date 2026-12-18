@@ -58,7 +58,6 @@ import { TodoStrip, todoStripShown } from "./Todos";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PickDown } from "../ui/PickMenu";
-import { EFFORT_NOTE, effortDetail, modeDetail } from "../lib/choices";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
@@ -726,7 +725,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             }}
           />
         </If>
-        <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => modelMenu(props.agent)} />
+        <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => modelMenu(props.agent)} searchLabel="Filter models" />
         <If when={hasEffort(props.agent)}>
           <PickDown
             keep
@@ -799,7 +798,7 @@ export function modelMenu(a: Agent) {
   if (a.provider === "claude") {
     // The models Claude Code lists (its aliases, your model picker); the one it runs checked.
     const listed = modelsOf("claude");
-    const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? listed.find((m) => m.group === "Aliases" && current.includes(m.id))?.id;
+    const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? listed.find((m) => m.group === "Claude" && current.includes(m.id))?.id;
     const items = modelItems("claude", now, (m) => {
       if (!m) return;
       void sendMessage(a.id, `/model ${m}`);
@@ -835,23 +834,22 @@ export function effortMenu(a: Agent): any[] {
       { label: "Reasoning effort", disabled: true },
       ...effortsFor("claude").map((o) => ({
         label: o.label,
-        detail: effortDetail(o.id),
         checked: o.id === a.effort,
         disabled: !!a.prompt,
         onSelect: () => o.id !== a.effort && void setEffort(a.id, o.id),
       })),
-      { label: `${EFFORT_NOTE} Claude Code also keeps the level for its next sessions.`, disabled: true },
-      sep,
-      { label: "Fast Mode…", icon: "bolt", detail: "Faster output from the same model, in Claude Code's panel", onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") },
+      // Claude Code's /fast is for Opus models only.
+      ...(/opus/i.test(a.usage?.model ?? a.model ?? "")
+        ? [sep, { label: "Fast Mode…", icon: "bolt", onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") }]
+        : []),
     ];
   if (a.provider === "codex")
     return [
       { label: "Reasoning effort", disabled: true },
-      { label: a.effort ? effortText(a) : "Model default", detail: a.effort ? effortDetail(a.effort) : "The level Codex picks for this model", checked: true, disabled: true },
-      ...(a.fast ? [{ label: "Fast mode", icon: "bolt", detail: "On since it started", checked: true, disabled: true }] : []),
-      { label: EFFORT_NOTE, disabled: true },
+      { label: a.effort ? effortText(a) : "Model default", checked: true, disabled: true },
+      ...(a.fast ? [{ label: "Fast mode", icon: "bolt", checked: true, disabled: true }] : []),
       sep,
-      { label: "Change in Terminal…", icon: "terminal", detail: "Codex asks for it after the model", onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
+      { label: "Change in Terminal…", icon: "terminal", onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
     ];
   return [];
 }
@@ -873,12 +871,12 @@ export function modeMenu(a: Agent): any[] {
   return [
     { label: set?.label ?? "Mode", disabled: true },
     ...(list.length
-      ? list.map((m) => ({ label: m, detail: modeDetail(m), checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
-      : [{ label: current, detail: modeDetail(current), checked: true, onSelect: () => {} }]),
+      ? list.map((m) => ({ label: m, checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
+      : [{ label: current, checked: true, onSelect: () => {} }]),
     { type: "separator" as const },
     // Codex's Plan mode sits beside its access level, toggled in place.
     ...(a.provider === "codex" && a.state !== "ended"
-      ? [{ label: "Plan Mode", detail: modeDetail("plan"), checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
+      ? [{ label: "Plan Mode", checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
       : []),
     { label: "Change in Terminal…", icon: "terminal", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];

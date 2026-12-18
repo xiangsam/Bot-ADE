@@ -2,15 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { claudeModels, codexModels, piModels } from "../src/models.ts";
 
-test("Claude Code: its aliases, then the user's model picker, and its default", () => {
+test("Claude Code: the user's model picker first, then its aliases, and its default", () => {
   const r = claudeModels({
     model: "opus[1m]",
     modelPicker: { options: [{ label: "Fast one", model: "acme/fast[1m]" }, { model: "acme/plain" }, { model: "opus" }, {}] },
   });
   assert.equal(r.default, "opus[1m]");
-  assert.deepEqual(r.models.map((m) => m.id), ["opus", "sonnet", "haiku", "acme/fast[1m]", "acme/plain"]);
-  assert.equal(r.models[3]!.label, "Fast one");
-  assert.equal(r.models[4]!.label, "acme/plain");
+  assert.deepEqual(r.models.map((m) => m.id), ["acme/fast[1m]", "acme/plain", "opus", "sonnet", "haiku"]);
+  assert.equal(r.models[0]!.label, "Fast one");
+  assert.equal(r.models[1]!.label, "acme/plain");
+  assert.equal(r.models[2]!.group, "Claude");
   assert.deepEqual(claudeModels(null).models.length, 3);
 });
 

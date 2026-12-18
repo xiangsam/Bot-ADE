@@ -159,8 +159,17 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "sessions.list":
     case "agents.commands":
       return [];
-    case "prefs.get":
+    // A long list of one's own (as a provider proxy gives), then Claude Code's aliases.
     case "providers.models":
+      return {
+        claude: {
+          models: [
+            ...["deepseek-flash", "deepseek-pro", "kimi-k3", "glm-5", "qwen-4-max", "qwen-4-coder", "minimax-m3", "gpt-5.5", "gpt-5.5-mini", "gemini-3-pro", "gemini-3-flash", "grok-5"].map((id) => ({ id, label: id, group: "Your models" })),
+            ...["opus", "sonnet", "haiku"].map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1), group: "Claude" })),
+          ],
+        },
+      };
+    case "prefs.get":
     case "providers.efforts":
       return {};
     default:

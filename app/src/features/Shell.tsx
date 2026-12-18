@@ -6,7 +6,6 @@ import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
 import { PickDown } from "../ui/PickMenu";
-import { EFFORT_NOTE, effortDetail, modeDetail } from "../lib/choices";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { keyLabel, shortcutOf } from "../lib/commands";
 import { modelItems, modelPickLabel } from "./ModelPicker";
@@ -107,11 +106,10 @@ export function EmptyState() {
   const effortItems = (): any[] =>
       [
         { label: "Reasoning effort", disabled: true },
-        { label: "Default", detail: `The level ${label()} picks for this model`, checked: !effort(), onSelect: () => setLaunchFor(provider(), { effort: "" }) },
-        ...efforts().map((o) => ({ label: o.label, detail: effortDetail(o.id), checked: effort() === o.id, onSelect: () => setLaunchFor(provider(), { effort: o.id }) })),
-        { label: EFFORT_NOTE, disabled: true },
+        { label: "Default", checked: !effort(), onSelect: () => setLaunchFor(provider(), { effort: "" }) },
+        ...efforts().map((o) => ({ label: o.label, checked: effort() === o.id, onSelect: () => setLaunchFor(provider(), { effort: o.id }) })),
         ...(fastOffered(provider(), model())
-          ? [{ type: "separator" as const }, { label: "Fast Mode", icon: "bolt", detail: "Codex's faster service tier", checked: fast(), onSelect: () => setLaunchFor(provider(), { fast: !fast() }) }]
+          ? [{ type: "separator" as const }, { label: "Fast Mode", icon: "bolt", checked: fast(), onSelect: () => setLaunchFor(provider(), { fast: !fast() }) }]
           : []),
       ];
   const launchModelItems = (): any[] =>
@@ -121,8 +119,8 @@ export function EmptyState() {
   const modeItems = (): any[] =>
       [
         { label: modes()?.label ?? "Mode", disabled: true },
-        { label: "Default", detail: modeDetail(`default ${(modes()?.label ?? "").toLowerCase()}`) ?? `What ${label()}'s own settings say`, checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
-        ...(modes()?.options ?? []).map((o) => ({ label: o.label, detail: modeDetail(o.label), checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
+        { label: "Default", checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
+        ...(modes()?.options ?? []).map((o) => ({ label: o.label, checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
       ];
   const missing = () => cliMissing(provider());
   const start = async () => {
@@ -170,8 +168,8 @@ export function EmptyState() {
   const whereItems = (): any[] =>
       [
         { label: "Starts in", disabled: true },
-        { label: "Project Folder", icon: "laptop", detail: "Works in the project's own checkout", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
-        { label: "New Worktree", icon: "branch", detail: "A branch and folder of its own, beside the project", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
+        { label: "Project Folder", icon: "laptop", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
+        { label: "New Worktree", icon: "branch", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
       ];
   const harnessItems = (): any[] =>
       PROVIDERS.map((p) =>
@@ -183,7 +181,7 @@ export function EmptyState() {
       [
         ...projects()
           .slice(0, 10)
-          .map((p) => ({ label: p.name, icon: "folder", detail: p.path.replace(/^\/Users\/[^/]+/, "~"), checked: p.path === folder(), onSelect: () => chosen.set(p.path) })),
+          .map((p) => ({ label: p.name, icon: "folder", checked: p.path === folder(), onSelect: () => chosen.set(p.path) })),
         { type: "separator" as const },
         {
           label: "Choose Folder…",
@@ -275,7 +273,7 @@ export function EmptyState() {
             </If>
             {/* The model and mode right here, as the agent's own composer has them. */}
             <If when={provider() !== "shell"}>
-              <PickDown label={modelPickLabel(provider(), model() || undefined)} a11y={`Model: ${modelPickLabel(provider(), model() || undefined)}. Change`} items={launchModelItems} />
+              <PickDown label={modelPickLabel(provider(), model() || undefined)} a11y={`Model: ${modelPickLabel(provider(), model() || undefined)}. Change`} items={launchModelItems} searchLabel="Filter models" />
             </If>
             <If when={provider() !== "shell" && modes()}>
               <PickDown

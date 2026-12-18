@@ -36,13 +36,13 @@ test("a paused Codex goal offers Resume; an achieved one only closes", async () 
   expect(app.texts()).not.toContain("Goal · Achieved");
 });
 
-test("the effort menus: titled, each level explained, with what effort means; Codex's in its own menu; Codex's Plan Mode", async () => {
+test("the effort menus: titled, Fast Mode only for an Opus model; Codex's in its own menu; Codex's Plan Mode", async () => {
   const app = await open("test/GoalHarness.tsx", { platform: "macos", width: 720, height: 420 });
   expect(line(app.texts(), "claude effort:")).toBe(
-    "claude effort: Reasoning effort (off) | Low | Medium | ✓High | Extra High | Max | How long the model reasons before it answers. Higher is slower and uses more tokens. Claude Code also keeps the level for its next sessions. (off) | — | Fast Mode…",
+    "claude effort: Reasoning effort (off) | Low | Medium | ✓High | Extra High | Max",
   );
   expect(line(app.texts(), "codex effort:")).toBe(
-    "codex effort: Reasoning effort (off) | ✓Persistent (off) | ✓Fast mode (off) | How long the model reasons before it answers. Higher is slower and uses more tokens. (off) | — | Change in Terminal…",
+    "codex effort: Reasoning effort (off) | ✓Persistent (off) | ✓Fast mode (off) | — | Change in Terminal…",
   );
   expect(line(app.texts(), "codex mode:")).toBe("codex mode: Access (off) | ✓Default access | — | ✓Plan Mode | — | Change in Terminal…");
 });
