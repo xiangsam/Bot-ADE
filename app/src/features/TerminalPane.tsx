@@ -3,7 +3,7 @@ import { cleanup, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
 import { ANSI, faintFilter } from "../lib/termfaint";
-import { agentById, coreStatus, errorText, hhmm, isRemote, machineBySlug, machineName, machineStuckText, reconnectMachine, terminalFontSize } from "../store";
+import { agentById, coreStatus, errorText, hhmm, isRemote, machineBySlug, machineName, machineStuckText, reconnectMachine, terminalFontFamily, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -157,6 +157,7 @@ export function TerminalPane(props: { agentId: string }) {
             for (const d of queued.splice(0)) r.write(d);
           }}
           class="flex-1"
+          fontFamily={terminalFontFamily() ?? null}
           fontSize={terminalFontSize()}
           lineHeight={Math.round(terminalFontSize() * 1.42)}
           scrollback={5000}

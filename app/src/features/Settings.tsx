@@ -38,6 +38,7 @@ import { tint } from "../ui/theme";
 import { Group, Row } from "../ui/Form";
 import { MachinesPane } from "./Machines";
 import { PhonePane } from "./Phone";
+import { TerminalFontRows } from "./TerminalFont";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
@@ -502,7 +503,6 @@ function Notifications() {
 
 function Appearance() {
   const size = () => settings().chatText ?? "default";
-  const font = () => settings().terminalFont ?? 12;
   return (
     <Group>
       <Row label="Appearance">
@@ -529,24 +529,7 @@ function Appearance() {
           ]}
         />
       </Row>
-      <Row label="Terminal font size" last>
-        <PullDown
-            flush
-          label={`${font()} pt`}
-          a11y="Terminal font size"
-          onPress={(e) =>
-            popUp(
-              e,
-              [11, 12, 13, 14, 15, 16].map((s) => ({
-                value: String(s),
-                label: `${s} pt`,
-              })),
-              String(font()),
-              (v) => setSetting("terminalFont", Number(v) === 12 ? undefined : Number(v)),
-            )
-          }
-        />
-      </Row>
+      <TerminalFontRows />
     </Group>
   );
 }

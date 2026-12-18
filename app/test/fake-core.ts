@@ -222,6 +222,8 @@ async function handle(m: string, p: any): Promise<unknown> {
       if (!(path in DIRS)) throw fail("not_found", "No such folder");
       return { path, dirs: DIRS[path], truncated: false };
     }
+    case "fs.fonts":
+      return ["Menlo", "JetBrains Mono"];
     case "fs.apps":
       return { editors: ["Zed"], terminals: ["Terminal"] };
     case "providers.modes":

@@ -2208,6 +2208,8 @@ export interface Settings {
   /** Light or dark whatever the system shows; absent follows the system. */
   theme?: "light" | "dark";
   terminalFont?: number;
+  /** The terminal's font family; unset is the system's monospaced font (SF Mono). */
+  terminalFontFamily?: string;
   /** Automatic worktree cleanup (core cleanup.ts); unset is off. */
   cleanup?: { merged?: boolean; unusedDays?: number };
   /** Shortcuts the user changed (lib/commands.ts): command id → key, "" for none. */
@@ -2217,7 +2219,7 @@ export interface Settings {
   /** Minutes an agent sits idle before its CLI is stopped (snoozed); unset is 240, 0 is off. */
   snoozeIdleMinutes?: number;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -2243,6 +2245,10 @@ export function chatTextClass() {
   return t === "small" ? "text-[14px] leading-[21px]" : t === "large" ? "text-[17px] leading-[26px]" : "text-[15px] leading-[23px]";
 }
 export const terminalFontSize = () => settings().terminalFont ?? 12;
+export const terminalFontFamily = () => settings().terminalFontFamily?.trim() || undefined;
+/** The monospaced fonts installed on this Mac that the terminal can be set in (core `fs.fonts`). */
+export const monoFonts = signal<string[]>([]);
+export const refreshMonoFonts = () => core.call<string[]>("fs.fonts").then((f) => monoFonts.set(Array.isArray(f) ? f : []), () => {});
 
 const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
 export type SettingsPane = "general" | "agents" | "machines" | "phone" | "notifications" | "appearance" | "shortcuts" | "advanced";

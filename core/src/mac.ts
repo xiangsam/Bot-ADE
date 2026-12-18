@@ -116,6 +116,8 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
       const terminals = ["Terminal", "iTerm", "Ghostty", "Warp", "WezTerm", "kitty", "Alacritty"].filter(has);
       return { editors, terminals };
     },
+    // Settings ▸ Appearance: the monospaced fonts installed here, of those a terminal is set in.
+    "fs.fonts": () => monoFonts(),
     "fs.openAt": (p) => {
       // Only a regular file inside the agent's folder: the path comes from a link in a reply.
       const path = projectPath(mgr.cwdOf(String(p.id)), String(p.path ?? ""));
@@ -208,4 +210,40 @@ function openAt(path: string, line: number, preferred?: string): Promise<null> {
     }
     execFile("/usr/bin/open", ["-t", "--", path], () => res(null));
   });
+}
+
+/** Monospaced families a terminal is often set in, and how their files' names start. */
+const MONO_FONTS: [family: string, file: string][] = [
+  ["Menlo", "menlo"],
+  ["Monaco", "monaco"],
+  ["Courier New", "couriernew"],
+  ["JetBrains Mono", "jetbrainsmono"],
+  ["Fira Code", "firacode"],
+  ["Fira Mono", "firamono"],
+  ["Cascadia Code", "cascadiacode"],
+  ["Cascadia Mono", "cascadiamono"],
+  ["Source Code Pro", "sourcecodepro"],
+  ["IBM Plex Mono", "ibmplexmono"],
+  ["Hack", "hack-"],
+  ["Iosevka", "iosevka"],
+  ["Maple Mono", "maplemono"],
+  ["Sarasa Mono SC", "sarasamonosc"],
+  ["Sarasa Fixed SC", "sarasafixedsc"],
+  ["Victor Mono", "victormono"],
+  ["Inconsolata", "inconsolata"],
+  ["Ubuntu Mono", "ubuntumono"],
+  ["MesloLGS NF", "meslolgsnf"],
+  ["Geist Mono", "geistmono"],
+  ["Berkeley Mono", "berkeleymono"],
+];
+
+/** Which of MONO_FONTS are installed (by their files in the font folders), in that order. */
+export function monoFonts(dirs = ["/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts", join(homedir(), "Library/Fonts")]): string[] {
+  const names: string[] = [];
+  for (const d of dirs) {
+    try {
+      for (const n of readdirSync(d)) names.push(n.toLowerCase().replace(/[ _]/g, ""));
+    } catch {}
+  }
+  return MONO_FONTS.filter(([, f]) => names.some((n) => n.startsWith(f))).map(([family]) => family);
 }
