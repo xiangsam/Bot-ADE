@@ -1,6 +1,6 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
-import { Animated, AnimatedValue, Canvas, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
+import { Animated, AnimatedValue, Canvas, computed, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
 import { drawShepherd, shepherdPose, type Mood, type ShepherdMotion } from "./shepherd";
 import { reduced } from "./motion";
 import { tint } from "./theme";
@@ -482,18 +482,23 @@ const glyphs: Record<IconName, Draw> = {
 
 export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number }) {
   const size = () => props.size ?? 16;
+  // Read through computeds: a caller's expression over a busy signal (an agent) redraws only when
+  // what the icon shows changes.
+  const color = computed(() => props.tint);
+  const name = computed(() => props.name);
+  const weight = computed(() => props.weight ?? 1.55);
   return (
     <Canvas
       style={{ pointerEvents: "none", width: size(), height: size() }}
       accessibilityElementsHidden
       draw={(cx, { width }) => {
         cx.scale(width / 20, width / 20);
-        cx.strokeStyle = props.tint;
-        cx.fillStyle = props.tint;
-        cx.lineWidth = props.weight ?? 1.55;
+        cx.strokeStyle = color();
+        cx.fillStyle = color();
+        cx.lineWidth = weight();
         cx.lineCap = "round";
         cx.lineJoin = "round";
-        glyphs[props.name](cx);
+        glyphs[name()](cx);
       }}
     />
   );
@@ -502,6 +507,7 @@ export function Icon(props: { name: IconName; size?: number; tint: string; weigh
 /** The harness's mark: a small rounded tile in its brand color with its glyph. */
 export function ProviderMark(props: { provider: string; size?: number }) {
   const size = () => props.size ?? 18;
+  const provider = computed(() => props.provider);
   return (
     <Canvas
       style={{ pointerEvents: "none", width: size(), height: size() }}
@@ -520,7 +526,7 @@ export function ProviderMark(props: { provider: string; size?: number }) {
         };
         c.lineCap = "round";
         c.lineJoin = "round";
-        switch (props.provider) {
+        switch (provider()) {
           case "claude": {
             tile("#d97757");
             c.strokeStyle = "#fff8f3";
@@ -583,18 +589,20 @@ export const PROVIDER_COLOR: Record<string, string> = { claude: "#d97757", codex
  * `tone` "active" draws it in the harness's colour, else in the faint grey of a quiet row. */
 export function ProviderGlyph(props: { provider: string; size?: number; active?: boolean }) {
   const size = () => props.size ?? 14;
+  // Redrawn only when its CLI or color changes, not on every update of the agent it stands for.
+  const provider = computed(() => props.provider);
+  const color = computed(() => (props.active ? (props.provider === "codex" ? tint("foreground") : PROVIDER_COLOR[props.provider] ?? tint("foreground")) : tint("faint")));
   return (
     <Canvas
       style={{ pointerEvents: "none", width: size(), height: size() }}
       accessibilityElementsHidden
       draw={(c, { width }) => {
         c.scale(width / 20, width / 20);
-        const color = props.active ? (props.provider === "codex" ? tint("foreground") : PROVIDER_COLOR[props.provider] ?? tint("foreground")) : tint("faint");
-        c.strokeStyle = color;
-        c.fillStyle = color;
+        c.strokeStyle = color();
+        c.fillStyle = color();
         c.lineCap = "round";
         c.lineJoin = "round";
-        switch (props.provider) {
+        switch (provider()) {
           case "claude": {
             c.lineWidth = 2.1;
             for (let i = 0; i < 8; i++) {
@@ -646,7 +654,9 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
  * its perked ears bob (still with Reduce Motion). `quiet` fades it, for a bot that isn't running. */
 export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean }) {
   const size = () => props.size ?? 16;
-  const mood = () => props.mood ?? "sit";
+  // A computed: callers pass moodOf(agent), which changes with every update of the agent; only a
+  // new mood restarts its moves and draws it again.
+  const mood = computed(() => props.mood ?? "sit");
   // Its moves play natively, as animated values the canvas reads while it draws: the head is
   // drawn once per mood, never again each frame (a redraw each frame blinked it).
   const motion = signal<ShepherdMotion | undefined>(undefined);

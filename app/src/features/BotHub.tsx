@@ -1,7 +1,7 @@
 // The bot's own view has three parts (Chat · Today · Routines). Today: how every agent is doing,
 // in four numbers and today's list by repo. Routines: prompts the bot gets on a schedule, as
 // Reminders lists them. The chat is the bot's ordinary chat.
-import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -47,7 +47,7 @@ export function TodayView() {
     return () => clearInterval(id);
   });
   const startOfDay = () => new Date(clock()).setHours(0, 0, 0, 0);
-  const counts = () => {
+  const counts = computed(() => {
     const now = clock();
     const l = workers().filter((a) => a.state !== "ended");
     return {
@@ -56,10 +56,10 @@ export function TodayView() {
       idle: l.filter((a) => (a.state === "idle" || a.state === "done") && !isStale(a, now)).length,
       stale: l.filter((a) => isStale(a, now)).length,
     };
-  };
+  });
   // Shepherd over its herd: asleep with the bot stopped; a paw up while agents need you; at
   // work while they run; pleased once they've all finished.
-  const herd = (): { mood: Mood; line: string } => {
+  const herd = computed((): { mood: Mood; line: string } => {
     const c = counts();
     const n = (k: number) => `${k} agent${k === 1 ? "" : "s"}`;
     if (!botAgent() || botAgent()!.state === "ended") return { mood: "sleep", line: "Shepherd is asleep. Start it from the sidebar to hand it work." };
@@ -68,7 +68,7 @@ export function TodayView() {
     if (c.running) return { mood: "work", line: `Herding ${n(c.running)} at work.` };
     if (c.idle) return { mood: "happy", line: `${n(c.idle)} finished. Nothing needs you.` };
     return { mood: "sit", line: "All quiet. Ask Shepherd for anything." };
-  };
+  });
   const groups = () => {
     const today = workers().filter((a) => a.activityMs >= startOfDay());
     const by = new Map<string, Agent[]>();

@@ -129,7 +129,8 @@ export function noteWorker(text: string, ids: readonly string[]): string | undef
 }
 
 function NoteRow(props: { text: string }) {
-  const worker = () => noteWorker(props.text, agents().map((x) => x.id));
+  // A computed: the note's row redraws only when its worker comes or goes, not on every agent update.
+  const worker = computed(() => noteWorker(props.text, agents().map((x) => x.id)));
   return (
     <View class={`${COLUMN} py-0.5`} onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}>
       <View
@@ -383,7 +384,10 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   };
   return (
     <View class={`${COLUMN} group py-2`}>
-      <View class="min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
+      <View class="min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={(e) =>
+          // Built when the menu opens: scanning for code blocks on every streamed chunk costs a reply's length each time.
+          copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])(e)
+        }>
         <TextView
           markdown={shown()}
           selectable
@@ -649,6 +653,8 @@ export const openSubLabel = (title: string) => `Open Sub-agent ${title.replace(/
 export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind }) {
   const open = () => !!expanded()[props.item().id];
   const sub = computed(() => props.item().sub?.ref);
+  const status = computed(() => (props.item().status === "running" ? "running" : props.item().status === "error" ? "error" : "done"));
+  const toolName = computed(() => toolIcon(props.item().name));
   const full = () => (props.item().resultChars ? fullOutputOf(props.agent, props.item().id) : undefined);
   // A to-do call: TodoWrite and update_plan send the whole list, so it shows under the row; a change
   // to one item (Task*, Pi) shows its line, the list once opened.
@@ -681,13 +687,16 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         class={`-ml-1.5 min-w-0 shrink flex-row items-center gap-1.5 rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${props.find?.rowCurrent ? "bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "bg-find" : "hover:bg-hover"}`}
       >
         <View class="w-[14px] items-center">
-          {props.item().status === "running" ? (
+          {/* Keyed on a computed status: a ternary over props.item() would remount the spinner on every chunk. */}
+          <If when={status() === "running"}>
             <Spinner size={12} />
-          ) : props.item().status === "error" ? (
+          </If>
+          <If when={status() === "error"}>
             <Icon name="close" size={12} weight={2} tint={tint("destructive")} />
-          ) : (
-            <Icon name={toolIcon(props.item().name)} size={13} tint={tint("faint")} />
-          )}
+          </If>
+          <If when={status() === "done"}>
+            <Icon name={toolName()} size={13} tint={tint("faint")} />
+          </If>
         </View>
         <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
           {props.item().title}

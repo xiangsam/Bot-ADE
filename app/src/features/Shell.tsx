@@ -1,6 +1,6 @@
 // Empty state, command palette and toasts.
 import { openUsage } from "./Usage";
-import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -515,6 +515,10 @@ const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", 
 function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
   const agentId = props.entry.id.startsWith("go:") ? props.entry.id.slice(3) : props.hit?.id;
   const a = () => (agentId ? agentById(agentId) : undefined);
+  // Computeds: the row's glyph is swapped only when the agent's kind changes, not on each update.
+  const isBot = computed(() => a()?.role === "bot");
+  const mood = computed(() => moodOf(a()));
+  const provider = computed(() => a()?.provider ?? "shell");
   const file = props.entry.id.startsWith("file:") ? props.entry.id.slice(5) : undefined;
   const icon = () => (file ? "doc" : props.entry.id.startsWith("settings:") ? "gear" : ACTION_ICONS[props.entry.id] ?? "command");
   // An agent's row says what it is doing when that matters.
@@ -525,7 +529,14 @@ function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
   return (
     <View class="flex-1 flex-row items-center gap-2.5">
       {agentId ? (
-        a()?.role === "bot" ? <ShepherdAvatar size={18} mood={moodOf(a())} /> : <ProviderGlyph provider={a()?.provider ?? "shell"} size={14} active />
+        <View class="h-[18px] w-[18px] items-center justify-center">
+          <If when={isBot()}>
+            <ShepherdAvatar size={18} mood={mood()} />
+          </If>
+          <If when={!isBot()}>
+            <ProviderGlyph provider={provider()} size={14} active />
+          </If>
+        </View>
       ) : (
         <View class="h-[16px] w-[16px] items-center justify-center">
           {/* Canvas icons take one tint: a white copy shows on the highlighted row. */}
