@@ -2,7 +2,8 @@
 # Installs Shepherd's relay on a Linux server, as root: Node 24 in /opt/ade-node, the relay in
 # /opt/ade-relay, its config in /etc/ade-relay, and a sandboxed systemd service (a throwaway user,
 # DynamicUser) listening on 0.0.0.0:7440. Every download is checked against its checksum. Run it
-# again to update; the config and the operator token are kept.
+# again to update; the config and the operator token are kept. It never changes the firewall:
+# open the port yourself (it says how when ufw or iptables would block it).
 #
 #   sh install-relay.sh [--port N] [--from ade-relay.tar.gz]
 #
@@ -115,9 +116,13 @@ step systemctl restart ade-relay
 i=0; until curl -fsS "127.0.0.1:$PORT/health" >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 30 ] || { journalctl -u ade-relay -n 30 --no-pager; exit 1; }; sleep 0.5; done
 echo "the relay answers on port $PORT"
 
-# A firewall only this host can open: ufw is opened; a bare iptables DROP is only pointed out.
+# The firewall is yours: this only looks, and says what would open the port. It changes no rules.
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
-  ufw status | grep -q "^$PORT/tcp" || step ufw allow "$PORT/tcp"
+  if ! ufw status | grep -q "^$PORT/tcp"; then
+    echo
+    echo "ufw is active and port $PORT isn't open in it. To open it:"
+    echo "  ufw allow $PORT/tcp"
+  fi
 elif command -v iptables >/dev/null && iptables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT DROP|^-A INPUT -j (DROP|REJECT)'; then
   if ! iptables -S INPUT | grep -q -- "--dport $PORT "; then
     echo

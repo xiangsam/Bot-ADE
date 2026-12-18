@@ -38,7 +38,7 @@ curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install
 sudo sh install-relay.sh            # Node 24, the relay as a systemd service on port 7440
 ```
 
-Open port 7440/tcp in your cloud provider's firewall. The script opens it in `ufw`, and tells you when an `iptables` firewall blocks it. The operator token every machine needs is saved in `/etc/ade-relay/operator-token`.
+Open port 7440/tcp in your firewall yourself (the host's and your cloud provider's): the script never changes firewall rules, but tells you when `ufw` or `iptables` would block it. The operator token every machine needs is saved in `/etc/ade-relay/operator-token`.
 
 **2. Each Linux machine**, as the user the agents should run as (not root). Copy the operator token there first, as a 0600 file:
 

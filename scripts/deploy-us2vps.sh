@@ -7,7 +7,8 @@
 #              /opt/ade-relay; `hc server start`.
 #     stage2   the relay as a system unit with a throwaway user (DynamicUser) on 0.0.0.0:7440;
 #              a fresh operator token, whose hash goes in /etc/ade-relay/config.json and the token
-#              itself in ~ade/.config/ade-relay/token (0600). Opens 7440/tcp if ufw is active.
+#              itself in ~ade/.config/ade-relay/token (0600). Leaves the firewall alone: it says
+#              when ufw would block 7440/tcp, and you open it.
 #     stage3   the daemon as ade's user unit (`serve init`, `serve install-unit`), checks that a
 #              restart leaves hc's terminals alone, then prints a pairing link (needs --public).
 #     stage4   checks: units up, /health, a relay restart that the daemon rides out, then what to
@@ -277,8 +278,7 @@ i=0; until curl -fsS 127.0.0.1:7440/health; do i=$((i+1)); [ $i -lt 20 ] || { jo
 echo
 if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
   if ! ufw status | grep -q '^7440/tcp'; then
-    step ufw allow 7440/tcp
-    touch /var/lib/ade-deploy/opened-ufw
+    echo "ufw is active and 7440/tcp isn't open in it. Open it yourself:  ufw allow 7440/tcp"
   fi
 fi
 EOF
@@ -364,7 +364,7 @@ if [ "$STAGE" = remove ]; then
 for p in /etc/systemd/system/ade-relay.service /opt/ade-relay /etc/ade-relay /opt/ade-node /var/lib/ade-deploy; do [ -e "$p" ] && echo "  $p"; done
 [ -f /var/lib/ade-deploy/created-user ] && echo "  user ade and /home/ade (created by stage1)"
 [ -f /var/lib/ade-deploy/enabled-linger ] && echo "  linger for ade (enabled by stage1)"
-[ -f /var/lib/ade-deploy/opened-ufw ] && echo "  ufw rule 7440/tcp (added by stage2)"
+[ -f /var/lib/ade-deploy/opened-ufw ] && echo "  ufw rule 7440/tcp (added by an older stage2)"
 if id ade >/dev/null 2>&1; then
   h="$(getent passwd ade | cut -d: -f6)"
   for p in .config/systemd/user/ade-core.service .local/share/ade-core .local/bin/hc .local/opt/node .config/ade-relay .ade; do [ -e "$h/$p" ] && echo "  $h/$p"; done
