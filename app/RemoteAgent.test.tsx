@@ -411,10 +411,10 @@ test("Shepherd's face stays at the top of its chat: a small bar once its profile
   await app.scroll("text:Question 22", -100000);
   await app.waitUntil(() => app.shows("text:Your personal bot, on Claude Code"));
   await new Promise((r) => setTimeout(r, 300));
-  expect(app.shows("label:Shepherd, On Claude Code")).toBe(false);
+  expect(app.shows("label:Shepherd, idle")).toBe(false);
   // Read down: the profile goes, the bar stays.
   await app.scroll("text:Your personal bot, on Claude Code", 100000);
-  await app.waitFor("label:Shepherd, On Claude Code");
+  await app.waitFor("label:Shepherd, idle");
 });
 
 test("a new agent's first message shows at once, and the transcript's own row takes its place", async () => {

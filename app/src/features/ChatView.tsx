@@ -1635,26 +1635,22 @@ function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
   );
 }
 
-/** Shepherd's face kept at the top of its chat once its profile has scrolled away: small, still
- * acting out its state, with its name and what it is doing. */
+/** Shepherd's face kept at the top of its chat once its profile has scrolled away: a round badge
+ * with nothing but its face, whose moves say what it is doing (only a screen reader hears it). */
 function BotBar(props: { agentId: string }) {
   const agent = () => agentById(props.agentId);
   const doing = () => {
     const st = agent()?.state;
-    return st === "working" || st === "starting" ? "Working…" : st === "blocked" ? "Needs you" : `On ${agent()?.providerLabel ?? "its CLI"}`;
+    return st === "working" || st === "starting" ? "working" : st === "blocked" ? "needs you" : "idle";
   };
   return (
     <View
-      role="header"
+      role="image"
       accessibilityLabel={`Shepherd, ${doing()}`}
-      class="mt-2 flex-row items-center gap-2.5 rounded-full border border-border bg-popover-glass py-1 pl-1.5 pr-4 shadow-md"
+      class="mt-2 h-[76px] w-[76px] items-center justify-center overflow-hidden rounded-full border border-border bg-popover-glass shadow-md"
       macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
     >
-      <ShepherdAvatar size={40} mood={moodOf(agent())} />
-      <View class="gap-[1px]">
-        <Text class="text-[13px] font-semibold text-foreground">Shepherd</Text>
-        <Text class="text-[11px] text-muted-foreground">{doing()}</Text>
-      </View>
+      <ShepherdAvatar size={72} mood={moodOf(agent())} />
     </View>
   );
 }
