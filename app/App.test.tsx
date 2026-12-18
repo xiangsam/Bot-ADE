@@ -193,6 +193,13 @@ test("terminal: faint text is dimmed toward the ground; inverse cells (a CLI's c
   expect(g("2mb")).toBe("\x1b[38;2;128;128;128mb");
   // Everything else passes as sent.
   expect(g("\x1b[?25l\x1b[H\x1b]0;title\x07")).toBe("\x1b[?25l\x1b[H\x1b]0;title\x07");
+  // REP (CSI n b), which the Terminal ignores, spelled out: a rule drawn as one "─" and a REP.
+  const r = faintFilter("#ffffff", "#000000");
+  expect(r("─\x1b[4b|")).toBe("─────|");
+  // The last character printed, past escapes and OSC text, across chunks; wide ones whole.
+  expect(r("测\x1b]8;;https://x\x07")).toBe("测\x1b]8;;https://x\x07");
+  expect(r("\x1b[1m\x1b[2b")).toBe("\x1b[1m测测");
+  expect(r("😀\x1b[b")).toBe("😀😀");
 });
 
 test("a question's card changes in place when the CLI goes on to its next one (no blink)", async () => {

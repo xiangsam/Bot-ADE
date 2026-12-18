@@ -1,12 +1,15 @@
 // Faint text (SGR 2) for nsh's Terminal, which draws it at full strength. CLIs draw their hints,
 // placeholders and tips faint ("Try \"fix lint errors\""): drawn bright, they read as typed input.
 // This filter follows the stream's colour state and, while faint is on, sets the foreground to the
-// colour mixed halfway to the background, as terminals draw faint; everything else passes as sent.
+// colour mixed halfway to the background, as terminals draw faint. It also spells out REP (CSI n b),
+// which the Terminal ignores; everything else passes as sent.
 
-/** The 16 ANSI colours the terminal is given (its `palette.ansi`), so faint ones can be mixed. */
+/** The 16 ANSI colours the terminal is given (its `palette.ansi`), so faint ones can be mixed.
+ * Ghostty's defaults (muted, as a CLI's reds and greens read beside the app's own), with black and
+ * bright black lifted to show on the darker `terminal` ground. */
 export const ANSI = [
-  "#3a3a3c", "#ff6b62", "#5fd07a", "#f0c454", "#5aa0ff", "#d68cf0", "#5ccfe6", "#d8d8dc",
-  "#8e8e93", "#ff8a80", "#7ee39a", "#ffd76e", "#82b8ff", "#e4a8f7", "#84e0f0", "#ffffff",
+  "#45454a", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
+  "#7c7c82", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
 ];
 
 type Rgb = [number, number, number];
@@ -98,16 +101,49 @@ export function faintFilter(foreground: string, background: string) {
     return out.join(";");
   };
 
-  /** The chunk with faint text dimmed; what a cut sequence holds back comes with the next. */
+  // The last character printed, for REP.
+  let last = "";
+  const note = (text: string) => {
+    for (let i = text.length - 1; i >= 0; i--) {
+      const c = text.charCodeAt(i);
+      if (c < 0x20 || c === 0x7f) continue;
+      // A low surrogate: the character is the pair.
+      last = c >= 0xdc00 && c <= 0xdfff && i > 0 ? text.slice(i - 1, i + 1) : text[i]!;
+      return;
+    }
+  };
+
+  /** The chunk with faint text dimmed and REP spelled out; what a cut sequence holds back comes
+   * with the next. */
   return (chunk: string): string => {
     let s = carry + chunk;
     carry = "";
     // A cut CSI (or a lone ESC) at the end.
-    const cut = s.match(/\x1b(\[[0-9;:?<=>]*)?$/);
+    const cut = s.match(/\x1b(\[[0-9;:?<=>]*[ -/]*)?$/);
     if (cut) {
       carry = cut[0];
       s = s.slice(0, cut.index);
     }
-    return s.replace(/\x1b\[([0-9;:]*)m/g, (_, params: string) => `\x1b[${sgr(params)}m`);
+    let out = "";
+    let at = 0;
+    // CSI sequences, OSC strings (passed whole, so their text isn't taken for printed text), and
+    // other escapes.
+    const seq = /\x1b\[([0-9;:?<=>]*)([ -/]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]/g;
+    for (let m = seq.exec(s); m; m = seq.exec(s)) {
+      const text = s.slice(at, m.index);
+      note(text);
+      out += text;
+      at = m.index + m[0].length;
+      const [whole, params, mid, final] = m;
+      if (final === "m" && !mid && /^[0-9;:]*$/.test(params!)) out += `\x1b[${sgr(params!)}m`;
+      // REP (CSI n b): the last character again n times. nsh's Terminal ignores it, so a line
+      // drawn as "─" and a REP showed one dash where the CLI meant a rule across the screen.
+      else if (final === "b" && !mid && /^[0-9]*$/.test(params!)) {
+        if (last) out += last.repeat(Math.min(Math.max(Number(params) || 1, 1), 4096));
+      } else out += whole;
+    }
+    const rest = s.slice(at);
+    note(rest);
+    return out + rest;
   };
 }
