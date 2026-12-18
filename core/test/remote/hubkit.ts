@@ -33,6 +33,8 @@ export class FakeMachine {
   refuse: string | null = null;
   refuseStatus: number | undefined;
   device = "d_0000beef";
+  /** A link gone quiet with its sockets open: nothing reaches the machine, nothing comes back. */
+  frozen = false;
   constructor(methods: Record<string, Stub> = {}) {
     this.methods = {
       "tunnel.hello": () => ({ proto: 1, minProto: 1, core: "0.1.0", os: "linux", arch: "x64", host: "box", home: "/home/ade", hc: "1.0", hcConnected: true, caps: { reveal: false, openIn: false, pickers: false, clipboard: false }, device: this.device }),
@@ -41,7 +43,21 @@ export class FakeMachine {
       ...methods,
     };
   }
-  serve(ch: FrameChannel): void {
+  serve(raw: FrameChannel): void {
+    const ch: FrameChannel = {
+      sendFrame: (text) => {
+        if (!this.frozen) raw.sendFrame(text);
+      },
+      onFrame: (fn) =>
+        raw.onFrame((text) => {
+          if (!this.frozen) fn(text);
+        }),
+      onClose: (fn) => raw.onClose(fn),
+      close: (code, reason) => raw.close(code, reason),
+      get bufferedAmount() {
+        return raw.bufferedAmount;
+      },
+    };
     const t = new Tunnel(ch, { role: "daemon" });
     this.tunnel = t;
     t.onRequest(async (m, p) => {

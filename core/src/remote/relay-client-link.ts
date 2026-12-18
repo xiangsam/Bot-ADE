@@ -30,7 +30,7 @@ const fail = (kind: string, message: string) => new RemoteError(kind, message);
 /** Status codes before the upgrade, as the hub reports them. */
 export function upgradeError(status: number): RemoteError {
   if (status === 401) return Object.assign(fail("unauthorized", "The relay refused this Mac's token."), { status });
-  if (status === 404) return fail("route_offline", "The machine's daemon isn't connected to the relay.");
+  if (status === 404) return fail("route_offline", "The machine's daemon isn't connected to the relay. If it is running, `ade-core serve status` says why (for example, the relay refused its token).");
   if (status === 503) return fail("route_starting", "The machine is just reconnecting to the relay.");
   if (status === 429) return fail("relay_busy", `The relay is busy (${status}).`);
   return fail("relay_unreachable", `The relay answered ${status}.`);

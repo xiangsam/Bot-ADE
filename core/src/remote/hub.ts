@@ -50,6 +50,16 @@ export interface Machine {
   caps: MachineCaps;
 }
 
+/** A machine removed while this Mac couldn't reach it: its key for this Mac is still there until
+ * `command` runs on it. Kept in ~/.ade/remote/pending-revokes.json until dismissed. */
+export interface PendingRevoke {
+  slug: string;
+  name: string;
+  device: string;
+  command: string;
+  atMs: number;
+}
+
 /** One entry of ~/.ade/remote/machines.json (0600), written only by the hub. */
 export interface MachineRecord {
   slug: string;
@@ -82,6 +92,10 @@ export interface HubTiming {
   routeGoneMs: number; // the route missing this long: say its keys may have changed
   removeMs: number; // a Remove that can't reach the machine: forgotten here after this
   pairRetryMs: number[]; // a pairing link the relay doesn't admit yet: tried again after these
+  forwardMs: number; // a forwarded call's answer, most methods
+  slowForwardMs: number; // the same for those that do real work there (SLOW)
+  stallMs: number; // a call outstanding this long: the link is pinged at once
+  probeMs: number; // and is dead without a pong in this long
   random: () => number;
 }
 const DEFAULT_TIMING: HubTiming = {
@@ -100,6 +114,10 @@ const DEFAULT_TIMING: HubTiming = {
   removeMs: 30_000,
   // One more try: each 401 counts against this Mac's auth-failure budget at the relay (5 in 10 min).
   pairRetryMs: [4_000],
+  forwardMs: 30_000,
+  slowForwardMs: 120_000,
+  stallMs: 5_000,
+  probeMs: 5_000,
   random: Math.random,
 };
 
@@ -140,6 +158,15 @@ const REFUSED = new Set(["forbidden", "not_found", "too_large", "protocol", "unk
 const CACHED = new Set(["agents.list", "worktrees.list", "archive.list", "bot.overview"]);
 /** F lists someone is waiting on (Archived Sessions, search): a stalled machine is given less time. */
 const QUICK = new Set(["archive.list", "archived.search", "agents.search", "worktrees.list"]);
+/** Forwarded calls that do real work on the machine (git, a CLI starting, uploads): given longer. */
+const SLOW = new Set([
+  "agents.create", "agents.put", "agents.putChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "scripts.run", "cli.dispatch",
+  "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff",
+  "git.commit", "git.push", "git.pr", "git.createPr", "git.discard", "turns.restore", "term.attach", "chat.output",
+]);
+/** Forwarded calls that answer with an agent: it joins the machine's cached list at once (its
+ * `agents` event may come after the reply, and agents.list answers from that list). */
+const REMOTE_AGENT = new Set(["agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
 /** Agent-shaped replies of local calls, which gain machine:"local". */
 const LOCAL_AGENT = new Set(["threads.create", "agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
 
@@ -186,6 +213,10 @@ class Link {
   unmappedBytes = 0;
   fetching = 0;
   dropped = new Set<string>();
+  /** A liveness ping in flight after a call stalled. */
+  probing = false;
+  /** A background agents.list in flight (the app was answered from `agents`). */
+  listing = false;
   constructor(rec: MachineRecord, now: number) {
     this.rec = rec;
     this.state = rec.removing ? "removing" : rec.revoked ? "revoked" : "connecting";
@@ -216,6 +247,9 @@ export class Hub {
   #reserved = new Set<string>();
   /** When the next of several dials at once may go (they're spread out, M7). */
   #nextSlot = 0;
+  /** Machines removed while unreachable: what to run there to drop this Mac's key. */
+  #revokes: PendingRevoke[];
+  #revokesPath: string;
 
   constructor(o: HubOptions) {
     this.#o = o;
@@ -225,6 +259,9 @@ export class Hub {
     const dir = remoteDir(o.home);
     this.#path = join(dir, "machines.json");
     this.#cacheRoot = join(dir, "cache");
+    this.#revokesPath = join(dir, "pending-revokes.json");
+    const pend = readJson<unknown>(this.#revokesPath, []);
+    this.#revokes = (Array.isArray(pend) ? pend : []).filter((r): r is PendingRevoke => !!r && str(r.name) && str(r.device) && str(r.command));
     this.#macName = cleanName(o.macName ?? hostname().replace(/\.local$/, "")) || "Mac";
     const recs = readJson<unknown>(this.#path, []);
     for (const r of Array.isArray(recs) ? recs : []) {
@@ -290,6 +327,11 @@ export class Hub {
     return [{ slug: "local", name: this.#macName, state: "local", caps: ALL_CAPS }, ...[...this.#links.values()].map((l) => this.#view(l))];
   }
 
+  /** Machines removed while unreachable, each with the command that drops this Mac's key there. */
+  pendingRevokes(): PendingRevoke[] {
+    return this.#revokes.map((r) => ({ ...r }));
+  }
+
   /** An agent as last heard: this Mac's (a bare or "local:" id) or a paired machine's. */
   agent(id: string): any | undefined {
     const s = split(id);
@@ -346,7 +388,9 @@ export class Hub {
     if (!h) throw err(`unknown method ${m}`, "unknown_method");
     const ctx: CallCtx = { via };
     const r: any = await h(p, ctx);
-    if (m === "hello" && obj(r)) return { ...r, machines: this.machines() };
+    if (m === "hello" && obj(r)) return { ...r, machines: this.machines(), pendingRevokes: this.pendingRevokes() };
+    // The worktree rules every machine keeps too.
+    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
     if (m === "agents.list") return tagLocal(r);
     if (m === "worktrees.list") return Array.isArray(r) ? r.map((w) => (obj(w) ? { ...w, machine: "local" } : w)) : r;
     if (LOCAL_AGENT.has(m) && obj(r) && str(r.id)) return { ...r, machine: "local" };
@@ -383,8 +427,46 @@ export class Hub {
     return q;
   }
 
+  /** Why a call can't reach the machine, in what brings it back. */
   #offline(link: Link): RemoteError {
-    return err(`${link.rec.name} is offline.`, "machine_offline");
+    const name = link.rec.name;
+    if (link.state === "revoked") return err(`${name} revoked this Mac's access. Pair it again to use it.`, "machine_offline");
+    if (link.state === "incompatible") return err(link.error ?? `Update Shepherd on ${name}: its core and this Mac's can't talk to each other.`, "machine_offline");
+    if (link.state === "removing") return err(`${name} is being removed from this Mac.`, "machine_offline");
+    return err(`${name} is offline.`, "machine_offline");
+  }
+
+  /** One call to the machine, given its time; a call that stalls has the link checked at once. */
+  async #call(link: Link, t: Tunnel, m: string, q: any, timeoutMs?: number): Promise<any> {
+    const ms = timeoutMs ?? (SLOW.has(m) ? this.#t.slowForwardMs : this.#t.forwardMs);
+    const stall = setTimeout(() => this.#probe(link, t), Math.min(this.#t.stallMs, ms));
+    stall.unref?.();
+    try {
+      return await t.call(m, q, { timeoutMs: ms });
+    } catch (e: any) {
+      if (e?.kind === "timeout" && /took too long$/.test(String(e?.message))) throw err(`${link.rec.name} didn't answer in time.`, "timeout");
+      throw e;
+    } finally {
+      clearTimeout(stall);
+    }
+  }
+
+  /** A ping now: no pong within probeMs and the link is dead (as the tunnel's own ping timeout),
+   * so it is redialed instead of waiting out deadMs. */
+  #probe(link: Link, t: Tunnel): void {
+    if (link.probing || link.tunnel !== t || t.closed) return;
+    link.probing = true;
+    t.call("tunnel.ping", { t: this.#now() }, { timeoutMs: this.#t.probeMs }).then(
+      () => {
+        link.probing = false;
+      },
+      (e: any) => {
+        link.probing = false;
+        if (e?.kind !== "timeout" || link.tunnel !== t || t.closed) return;
+        this.#o.log(`${link.rec.slug}: no answer to a ping, reconnecting`);
+        t.close(1001, "timeout");
+      },
+    );
   }
 
   async #forward(link: Link, m: string, p: any, spec: MethodSpec, via: "app" | "cli"): Promise<unknown> {
@@ -398,7 +480,7 @@ export class Hub {
       else this.#dropStream(link, key);
       if (link.state !== "online" || !link.tunnel) return null;
       const q = m === "term.detach" ? (daemon ? { stream: daemon } : null) : this.#strip(link, spec, p);
-      if (q) await link.tunnel.call(m, q).catch(() => {});
+      if (q) await this.#call(link, link.tunnel, m, q).catch(() => {});
       return null;
     }
     if (m === "term.resize") {
@@ -420,10 +502,11 @@ export class Hub {
     if (m === "cli.message") botText(p.text);
     const q = this.#strip(link, spec, p);
     if (m === "term.attach") return this.#attach(link, String(p.id), q);
-    if (m === "chat.output" && q.offset == null && q.limit == null) return this.#output(t, q);
-    const r = await t.call(m, q);
+    if (m === "chat.output" && q.offset == null && q.limit == null) return this.#output(link, t, q);
+    const r = await this.#call(link, t, m, q);
     const chat = m === "chat.subagent" ? ns(slug, `${q.id}/sub/${q.ref}`) : m === "chat.subagent.page" ? String(p.key) : str(p.id) ? p.id : "";
     const out: any = spec.reply ? spec.reply(r, slug, link.rec.name, this.#rewrite(link, chat)) : r;
+    if (REMOTE_AGENT.has(m) && obj(out) && str(out.id) && link.agents) link.agents = [...link.agents.filter((a) => a?.id !== out.id), out];
     if (m === "chat.open") link.chats.add(String(p.id));
     if (m === "chat.subagent" && obj(out) && str(out.key)) link.subs.set(out.key, { id: q.id, ref: String(q.ref) });
     if (m === "cli.dispatch" && obj(out) && str(out.id)) {
@@ -436,12 +519,12 @@ export class Hub {
   }
 
   /** A long tool output, a page at a time, put together as the app has always had it. */
-  async #output(t: Tunnel, q: any): Promise<unknown> {
+  async #output(link: Link, t: Tunnel, q: any): Promise<unknown> {
     let text = "";
     let kept = true;
     let total = 0;
     for (let page = 0; page < OUTPUT_PAGES_MAX; page++) {
-      const r: any = await t.call("chat.output", { ...q, offset: text.length, limit: OUTPUT_PAGE });
+      const r: any = await this.#call(link, t, "chat.output", { ...q, offset: text.length, limit: OUTPUT_PAGE });
       const part = str(r?.text) ? r.text : "";
       text += part;
       kept = r?.kept !== false;
@@ -460,13 +543,14 @@ export class Hub {
 
   async #fanoutOne(link: Link, m: string, p: any, spec: MethodSpec): Promise<any[]> {
     if (link.state === "online" && link.tunnel) {
+      // The agents as last heard (events keep them current): at once, checked again behind it, so
+      // one slow machine never holds up the sidebar.
+      if (m === "agents.list" && link.agents) {
+        this.#listAgain(link, spec);
+        return this.#slice(link);
+      }
       try {
-        const r = await link.tunnel.call(m, this.#strip(link, spec, p), { timeoutMs: QUICK.has(m) ? this.#t.quickMs : this.#t.fanoutMs });
-        const out = (spec.reply ? spec.reply(r, link.rec.slug, link.rec.name, this.#rewrite(link, "")) : r) as any[];
-        if (!Array.isArray(out)) return [];
-        if (m === "agents.list") link.agents = out;
-        else if (CACHED.has(m)) link.cache.set(m, out);
-        return out;
+        return await this.#fanoutCall(link, m, p, spec, QUICK.has(m) || m === "agents.list" ? this.#t.quickMs : this.#t.fanoutMs);
       } catch (e: any) {
         this.#o.log(`${link.rec.slug} ${m}: ${e?.message ?? e}`);
       }
@@ -476,6 +560,40 @@ export class Hub {
     return cached ? cached.map((x) => ({ ...x, machineOffline: true })) : [];
   }
 
+  async #fanoutCall(link: Link, m: string, p: any, spec: MethodSpec, timeoutMs: number): Promise<any[]> {
+    const t = link.tunnel!;
+    let r: unknown;
+    try {
+      r = await t.call(m, this.#strip(link, spec, p), { timeoutMs });
+    } catch (e: any) {
+      // Too slow for a list: is the link itself still there?
+      if (e?.kind === "timeout") this.#probe(link, t);
+      throw e;
+    }
+    const out = (spec.reply ? spec.reply(r, link.rec.slug, link.rec.name, this.#rewrite(link, "")) : r) as any[];
+    if (!Array.isArray(out)) return [];
+    if (m === "agents.list") link.agents = out;
+    else if (CACHED.has(m)) link.cache.set(m, out);
+    return out;
+  }
+
+  /** agents.list behind the cached answer: what changed reaches the app as the `agents` event. */
+  #listAgain(link: Link, spec: MethodSpec): void {
+    if (link.listing || !link.tunnel) return;
+    link.listing = true;
+    const before = JSON.stringify(link.agents);
+    this.#fanoutCall(link, "agents.list", {}, spec, this.#t.fanoutMs).then(
+      () => {
+        link.listing = false;
+        if (JSON.stringify(link.agents) !== before) this.#emitAgents();
+      },
+      (e: any) => {
+        link.listing = false;
+        this.#o.log(`${link.rec.slug} agents.list: ${e?.message ?? e}`);
+      },
+    );
+  }
+
   // ---- terminals ------------------------------------------------------------------
 
   async #attach(link: Link, appAgent: string, q: any): Promise<{ stream: string }> {
@@ -483,7 +601,7 @@ export class Hub {
     const rows = Number(q.rows) || 24;
     link.attaching++;
     try {
-      const r: any = await link.tunnel!.call("term.attach", q);
+      const r: any = await this.#call(link, link.tunnel!, "term.attach", q);
       if (!str(r?.stream)) throw err("The machine didn't attach the terminal.", "error");
       const app = ns(link.rec.slug, String(++this.#streamN));
       link.streams.set(app, { daemon: r.stream, agent: split(appAgent)?.id ?? appAgent, cols, rows });
@@ -824,7 +942,22 @@ export class Hub {
     for (const f of this.#failed) if (f.startsWith(mine)) this.#failed.delete(f);
     this.#setState(link, "online");
     this.#o.log(`${link.rec.slug}: online`);
+    void this.#sendUpkeep(link);
     await this.#rebuild(link).catch((e) => this.#o.log(`${link.rec.slug} rebuild: ${e?.message ?? e}`));
+  }
+
+  /** This Mac's worktree rules (cleanup, branch prefix) to the machine: its own prefs are never set
+   * from the app, and its daemon cleans up by them. An older daemon doesn't know the method. */
+  async #sendUpkeep(link: Link): Promise<void> {
+    const t = link.tunnel;
+    const get = this.#o.local["prefs.get"];
+    if (!t || link.state !== "online" || !get) return;
+    try {
+      const prefs: any = await get({}, { via: "app" });
+      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined }, { timeoutMs: this.#t.callMs });
+    } catch (e: any) {
+      if (e?.kind !== "unknown_method") this.#o.log(`${link.rec.slug} upkeep: ${e?.message ?? e}`);
+    }
   }
 
   /** After a (re)connect: lists again, then what the app held open, reopened (§5.5). */
@@ -920,8 +1053,9 @@ export class Hub {
     }
     if (!link.rec.removing) this.#setState(link, "offline");
     this.#emitAgents();
-    if (code === 4000) {
-      link.attempt = 0;
+    // The first redial after a drop goes at once (most drops are a moment's); then backoff.
+    if (code === 4000 || !link.attempt) {
+      link.attempt = code === 4000 ? 0 : 1;
       return this.#soon(link);
     }
     this.#schedule(link);
@@ -1007,10 +1141,20 @@ export class Hub {
   /** Forgotten without the machine hearing it: what to run there to cut this Mac off. */
   #giveUp(link: Link): void {
     if (this.#links.get(link.rec.slug) !== link) return;
+    const name = link.rec.name;
+    const command = `ade-core serve devices rm ${link.rec.device.id}`;
+    this.#revokes = [...this.#revokes.filter((r) => r.device !== link.rec.device.id), { slug: link.rec.slug, name, device: link.rec.device.id, command, atMs: this.#now() }];
+    this.#saveRevokes();
     this.#forget(link);
-    this.#o.emit("notice", {
-      text: `Removed ${link.rec.name} from this Mac, but couldn't reach it to drop this Mac's key. On ${link.rec.name}, run \`ade-core serve devices rm ${link.rec.device.id}\`.`,
-    });
+    this.#o.emit("notice", { text: `Removed ${name} from this Mac, but couldn't reach it to drop this Mac's key. On ${name}, run \`${command}\`.`, tone: "error" });
+  }
+
+  #saveRevokes(): void {
+    try {
+      if (this.#revokes.length || existsSync(this.#revokesPath)) writeJson0600(this.#revokesPath, this.#revokes);
+    } catch (e: any) {
+      this.#o.log(`pending-revokes.json: ${e?.message ?? e}`);
+    }
   }
 
   #setState(link: Link, s: MachineState): void {
@@ -1027,7 +1171,7 @@ export class Hub {
     const send = () => {
       this.#machinesSoon = null;
       this.#machinesSent = this.#now();
-      this.#o.emit("machines", { machines: this.machines() });
+      this.#o.emit("machines", { machines: this.machines(), pendingRevokes: this.pendingRevokes() });
     };
     if (now) {
       if (this.#machinesSoon) clearTimeout(this.#machinesSoon);
@@ -1072,6 +1216,18 @@ export class Hub {
     switch (m) {
       case "machines.list":
         return this.machines();
+      case "machines.revokes":
+        return this.pendingRevokes();
+      case "machines.dismissRevoke": {
+        const device = String(p.device ?? "");
+        const left = this.#revokes.filter((r) => r.device !== device);
+        if (left.length !== this.#revokes.length) {
+          this.#revokes = left;
+          this.#saveRevokes();
+          this.#machinesChanged(true);
+        }
+        return this.pendingRevokes();
+      }
       case "machines.parse": {
         const l = decodeLink(String(p.link ?? ""), this.#now());
         return { name: l.name, relay: l.relay, fingerprint: fingerprint(fromB64url(l.dk)), expMs: l.exp };

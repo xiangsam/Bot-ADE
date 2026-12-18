@@ -28,6 +28,7 @@ import {
   copyConversation,
   isRemote,
   refreshWorktrees,
+  remoteMachines,
   removeWorktree,
   renameAgent,
   resumeAgent,
@@ -148,34 +149,47 @@ export function worktreeMenu(w: Worktree) {
   ];
 }
 
-/** Settings ▸ Clean Up Now: both cleanup rules once, after showing what they would remove. */
+/** Settings ▸ Clean Up Now: both cleanup rules once, on this Mac and every machine online, after
+ * showing what they would remove. */
 export async function cleanUpNow(days: number) {
   type Gone = { id: string; branch: string; reason: string; days?: number };
   const rules = { merged: true, unusedDays: days };
-  let list: Gone[];
+  const remote = remoteMachines().filter((m) => m.state === "online");
+  const on = (slug: string) => (slug === "local" ? {} : { machine: slug });
+  const nameOf = (slug: string) => remote.find((m) => m.slug === slug)?.name ?? slug;
+  // This Mac's answer decides an error; a machine that can't answer is said, and left out.
+  const ask = (slug: string, dryRun: boolean) => core.call<Gone[]>("worktrees.cleanup", { rules, ...on(slug), ...(dryRun ? { dryRun } : {}) });
+  let found: { slug: string; list: Gone[] }[];
   try {
-    list = await core.call<Gone[]>("worktrees.cleanup", { rules, dryRun: true });
+    const skip = (name: string) => (e: Error): Gone[] => {
+      toast(`${name}: ${e.message}`, "error");
+      return [];
+    };
+    const [mine, ...theirs] = await Promise.all([ask("local", true), ...remote.map((m) => ask(m.slug, true).catch(skip(m.name)))]);
+    found = [{ slug: "local", list: mine }, ...remote.map((m, i) => ({ slug: m.slug, list: theirs[i] }))].filter((f) => f.list.length);
   } catch (e) {
     return toast(String((e as Error).message), "error");
   }
+  const list = found.flatMap((f) => f.list.map((g) => ({ ...g, label: f.slug === "local" ? g.branch : `${g.branch} on ${nameOf(f.slug)}` })));
   if (!list.length) return toast(`Nothing to clean up: no worktree is merged and idle, or unused for ${days} days.`);
   const why = (g: Gone) => (g.reason === "merged" ? "pull request merged" : `unused for ${g.days} days`);
   const r = await AlertDialog.show({
-    title: list.length === 1 ? `Remove “${list[0].branch}”?` : `Remove ${list.length} worktrees?`,
-    description: `${list.map((g) => `${g.branch}: ${why(g)}`).join("\n")}\n\nTheir agents are archived; each is checked again just before it goes.`,
+    title: list.length === 1 ? `Remove “${list[0].label}”?` : `Remove ${list.length} worktrees?`,
+    description: `${list.map((g) => `${g.label}: ${why(g)}`).join("\n")}\n\nTheir agents are archived; each is checked again just before it goes.`,
     actions: [
       { id: "cancel", label: "Cancel", role: "cancel" },
       { id: "remove", label: list.length === 1 ? "Remove Worktree" : `Remove ${list.length} Worktrees`, role: "destructive" },
     ],
   });
   if (r.action !== "remove") return;
-  try {
-    const done = await core.call<Gone[]>("worktrees.cleanup", { rules });
-    if (!done.length) toast("Nothing was removed: they changed since.");
-    refreshWorktrees();
-  } catch (e) {
-    toast(String((e as Error).message), "error");
-  }
+  const runs = await Promise.allSettled(found.map((f) => ask(f.slug, false)));
+  let removed = 0;
+  runs.forEach((x, i) => {
+    if (x.status === "fulfilled") removed += x.value.length;
+    else toast(found[i].slug === "local" ? String((x.reason as Error).message) : `${nameOf(found[i].slug)}: ${(x.reason as Error).message}`, "error");
+  });
+  if (!removed && runs.every((x) => x.status === "fulfilled")) toast("Nothing was removed: they changed since.");
+  refreshWorktrees();
 }
 
 /** The last agent in a worktree: archiving it asks what becomes of the worktree. */

@@ -377,3 +377,58 @@ test("a link made while the daemon runs reaches the relay's admission at once, n
     await d.stop();
   }
 });
+
+test("the daemon runs the upkeep the Mac does: a due Continue at is sent, worktree cleanup ticks; the Mac's rules are kept", async () => {
+  const { AgentManager } = await import("../../src/agents.ts");
+  const h = join(scratch, "upkeep");
+  const io = { home: h, out: () => {}, err: () => {}, stdin: async () => "op-token-upkeep-0123456789abcdef", isTTY: false };
+  assert.equal(await runServe(["init", "--relay", "127.0.0.1:9", "--relay-token-file", "-"], io), 0);
+  const mgr: any = new AgentManager();
+  // No herdr-core here: one agent, idle, and what it is sent.
+  const sent: [string, string][] = [];
+  let cleanups = 0;
+  mgr.start = async () => {};
+  mgr.list = () => [];
+  mgr.sessions.set("a1", {});
+  mgr.viewState = () => "idle";
+  mgr.markDirty = () => {};
+  mgr.send = async (id: string, text: string) => void sent.push([id, text]);
+  mgr.tickCleanup = async () => {
+    cleanups++;
+    return [];
+  };
+  mgr.state.state.resumeAt = { a1: { at: Date.now() - 1_000, text: "carry on" } };
+  const d = await startDaemon({ home: h, log: () => {}, mgr, timing: { pollMs: 60_000, baseBackoffMs: 60_000, resumeMs: 20, cleanupFirstMs: 20, cleanupMs: 60_000 } });
+  try {
+    await until(() => sent.length === 1 && cleanups >= 1);
+    assert.deepEqual(sent, [["a1", "carry on"]]);
+    assert.equal(mgr.state.state.resumeAt, undefined);
+    // The hub sends the Mac's cleanup rules and branch prefix; the daemon's prefs keep them.
+    const [a, b] = memoryFrames();
+    d.daemon.addSession(b, "d_upkeep1");
+    const hub = new Tunnel(a, { role: "hub", pingMs: 1e9 });
+    assert.deepEqual(await hub.call("tunnel.upkeep", { cleanup: { merged: true, unusedDays: 5, junk: 1 }, branchPrefix: "sam/" }), { ok: true });
+    assert.deepEqual(mgr.state.state.prefs.cleanup, { merged: true, unusedDays: 5 });
+    assert.equal(mgr.branchPrefix(), "sam/");
+    // Turned off on the Mac: off here too, and the default prefix back.
+    await hub.call("tunnel.upkeep", {});
+    assert.equal(mgr.state.state.prefs.cleanup, undefined);
+    assert.equal(mgr.branchPrefix(), "ade/");
+    hub.close();
+  } finally {
+    await d.stop();
+  }
+  const n = cleanups;
+  await tick(60);
+  assert.equal(cleanups, n, "stopped with the daemon");
+});
+
+test("an older manager without upkeep rules answers tunnel.upkeep with unknown_method", async () => {
+  const d = new Daemon({ mgr: new StubMgr() as any, log: () => {} });
+  const [a, b] = memoryFrames();
+  d.addSession(b, "d_old00001");
+  const hub = new Tunnel(a, { role: "hub", pingMs: 1e9 });
+  await assert.rejects(hub.call("tunnel.upkeep", {}), (e: any) => e.kind === "unknown_method");
+  hub.close();
+  d.stop();
+});

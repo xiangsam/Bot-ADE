@@ -34,9 +34,12 @@ test("agents: this Mac's first, then each machine's, namespaced and tagged, in o
     box.emit("agents", { agents: [agent("a2")] });
     await until(() => k.of("agents").at(-1).agents[0]?.id === "buildbox:a2");
     assert.equal(k.of("agents").at(-1).full, undefined);
-    // agents.list fans out the same way, and asks the machine afresh.
+    // agents.list answers the machine's agents as last heard at once, then asks it afresh: what
+    // changed comes as a full agents event.
     const list: any = await k.hub.request("agents.list", {}, "app");
-    assert.deepEqual(list.map((x: any) => x.id), ["l1", "buildbox:a1"]);
+    assert.deepEqual(list.map((x: any) => x.id), ["l1", "buildbox:a1", "buildbox:a2"]);
+    await until(() => k.of("agents").at(-1).full && k.of("agents").at(-1).agents.length === 2);
+    assert.deepEqual(k.of("agents").at(-1).agents.map((x: any) => x.id), ["l1", "buildbox:a1"]);
   } finally {
     await k.done();
   }
@@ -268,8 +271,10 @@ test("reconnect: chats reopen as chat.reset, terminals come back on the same app
     await until(() => box.calls.some((c) => c.m === "term.input" && c.notify));
     assert.deepEqual(box.last("term.input"), { stream: "d1", data: "ls\r" });
 
+    // Redialed at once: the offline spell may be too short to poll for, but the event says it.
+    const seen = k.of("machines").length;
     box.tunnel!.close(1012, "");
-    await until(() => state(k, "buildbox") !== "online");
+    await until(() => k.of("machines").slice(seen).some((d) => d.machines.find((m: any) => m.slug === "buildbox")?.state !== "online"));
     await online(k);
     await until(() => k.of("term.reset").length === 1);
     assert.deepEqual(k.of("term.reset"), [{ stream }]);

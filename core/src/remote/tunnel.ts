@@ -11,6 +11,7 @@
 //       first, and may use a little more than the window.
 // hc is never held for a slow viewer: a stream's queue is bounded, and on overflow its queued
 // output is dropped for a term.reset and a snapshot of the screen.
+import { CORE_VERSION } from "../version.ts";
 import { ChannelError, type FrameChannel } from "./channel.ts";
 
 export type Priority = 0 | 1 | 2;
@@ -56,7 +57,8 @@ export interface HelloReply {
 export function checkHello(r: HelloReply, name = "the machine"): HelloReply {
   if (!r || typeof r.proto !== "number" || typeof r.minProto !== "number") throw new RemoteError("incompatible", `${name} didn't say which version it speaks.`);
   if (r.minProto > PROTO) throw new RemoteError("incompatible", `Update Shepherd on this Mac: ${name} needs a newer one.`);
-  if (r.proto < MIN_PROTO) throw new RemoteError("incompatible", `Update Shepherd on ${name} (needs core ≥ ${r.core ?? "?"}).`);
+  // It needs at least this Mac's core (its own version is the old one).
+  if (r.proto < MIN_PROTO) throw new RemoteError("incompatible", `Update Shepherd on ${name} (needs core ≥ ${CORE_VERSION}, as on this Mac).`);
   return r;
 }
 

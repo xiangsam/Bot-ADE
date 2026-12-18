@@ -300,9 +300,14 @@ export const METHODS: Record<string, MethodSpec> = table({
   "machines.remove": HUB(),
   "machines.reconnect": HUB(),
   "machines.rename": HUB(),
+  // Machines removed while unreachable: the command that drops this Mac's key there.
+  "machines.revokes": HUB(),
+  "machines.dismissRevoke": HUB(),
   "tunnel.hello": CONTROL,
   "tunnel.ping": CONTROL,
   "tunnel.revokeSelf": CONTROL,
+  // Hub → daemon only: this Mac's worktree rules (cleanup, branch prefix).
+  "tunnel.upkeep": CONTROL,
 });
 
 /** Methods that take `machine` (route M, and the fan-outs' targets are all machines). */

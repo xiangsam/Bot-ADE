@@ -3812,15 +3812,48 @@ export class AgentManager extends EventEmitter {
   // ---- the bot's routines ---------------------------------------------------
 
   private routineTimer?: ReturnType<typeof setInterval>;
-  /** Look for due routines every 30 s while the core runs. */
+  /** Look for due routines every 30 s while the core runs (the Mac's core only). */
   startRoutines() {
     if (this.routineTimer) return;
     this.routineTimer = setInterval(() => void this.tickRoutines(), 30_000);
     this.routineTimer.unref?.();
     setTimeout(() => void this.tickRoutines(), 5_000).unref?.();
-    // Worktree cleanup (off unless turned on): a minute after start, then every ten.
-    setTimeout(() => void this.tickCleanup(), 60_000).unref?.();
-    setInterval(() => void this.tickCleanup(), 10 * 60_000).unref?.();
+    // The routines' tick sends the resumes too.
+    this.startUpkeep({ resumes: false });
+  }
+
+  private upkeepTimers: ReturnType<typeof setTimeout>[] = [];
+  /** What every core keeps doing, a remote machine's daemon too: "Continue at" resumes every 30 s,
+   * and worktree cleanup (off unless turned on) a minute after start, then every ten. */
+  startUpkeep(o: { resumes?: boolean; resumeMs?: number; cleanupFirstMs?: number; cleanupMs?: number } = {}) {
+    if (this.upkeepTimers.length) return;
+    const t = (x: ReturnType<typeof setTimeout>) => (x.unref?.(), this.upkeepTimers.push(x));
+    if (o.resumes !== false) {
+      const resumes = () => void this.tickResumes(Date.now()).catch((e) => this.emit("log", `resumes: ${e.message}`));
+      t(setInterval(resumes, o.resumeMs ?? 30_000));
+      t(setTimeout(resumes, Math.min(5_000, o.resumeMs ?? 5_000)));
+    }
+    t(setTimeout(() => void this.tickCleanup(), o.cleanupFirstMs ?? 60_000));
+    t(setInterval(() => void this.tickCleanup(), o.cleanupMs ?? 10 * 60_000));
+  }
+
+  stopUpkeep() {
+    for (const x of this.upkeepTimers) clearTimeout(x);
+    this.upkeepTimers = [];
+  }
+
+  /** The Mac's worktree rules, as its hub sends them to a remote machine: kept in this core's prefs. */
+  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown }) {
+    const prefs = this.state.state.prefs as Record<string, unknown>;
+    const c = p.cleanup && typeof p.cleanup === "object" ? (p.cleanup as CleanupPrefs) : undefined;
+    const cleanup = c ? { merged: c.merged === true, ...(Number(c.unusedDays) > 0 ? { unusedDays: Number(c.unusedDays) } : {}) } : undefined;
+    const prefix = typeof p.branchPrefix === "string" ? p.branchPrefix : undefined;
+    if (JSON.stringify(prefs.cleanup) === JSON.stringify(cleanup) && prefs.branchPrefix === prefix) return;
+    if (cleanup) prefs.cleanup = cleanup;
+    else delete prefs.cleanup;
+    if (prefix !== undefined) prefs.branchPrefix = prefix;
+    else delete prefs.branchPrefix;
+    this.state.save();
   }
 
   private ticking = false;

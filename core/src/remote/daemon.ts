@@ -33,7 +33,7 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "turns.restore", "git.state", "git.commit", "git.push", "git.discard", "git.pr", "git.createPr", "archive.list", "archive.restore",
   "archived.search", "sessions.list", "sessions.import", "commands.forget", "providers.models", "providers.efforts", "providers.modes",
   "fs.isDir", "fs.listDirs", "images.get", "bot.overview", "cli.dispatch", "cli.message", "cli.archive",
-  "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf",
+  "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf", "tunnel.upkeep",
 ]);
 
 /** AgentManager events every session hears; chat and terminal events are routed (see above). */
@@ -90,7 +90,8 @@ export interface Session {
   ended: boolean;
 }
 
-type Mgr = Pick<AgentManager, "on" | "off" | "list" | "projects" | "readScreen" | "closeChat" | "closeSubagent" | "detach" | "connected" | "hc"> & Partial<Pick<AgentManager, "staleStatus">>;
+type Mgr = Pick<AgentManager, "on" | "off" | "list" | "projects" | "readScreen" | "closeChat" | "closeSubagent" | "detach" | "connected" | "hc"> &
+  Partial<Pick<AgentManager, "staleStatus" | "startUpkeep" | "stopUpkeep" | "setUpkeepRules">>;
 
 export class Daemon {
   readonly sessions = new Map<number, Session>();
@@ -219,6 +220,11 @@ export class Daemon {
         // After the reply has gone: the tunnel sends what it holds before it closes.
         setImmediate(() => this.endSession(s, CLOSE.REVOKED, "revoked"));
         return { revoked: true };
+      case "tunnel.upkeep":
+        // The Mac's worktree rules (cleanup, branch prefix): this machine's prefs are never set otherwise.
+        if (!this.#mgr.setUpkeepRules) throw fail("unknown method tunnel.upkeep", "unknown_method");
+        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix });
+        return { ok: true };
     }
     this.#guard(m, p);
     switch (m) {
@@ -474,7 +480,7 @@ export interface DaemonOptions {
   now?: () => number;
   /** Tests: a stub manager (not started) instead of a real one. */
   mgr?: Mgr & { start?: () => Promise<void> };
-  timing?: Partial<RelayLinkTiming> & { pollMs?: number; statusMs?: number; tickMs?: number; handshakeTimeoutMs?: number };
+  timing?: Partial<RelayLinkTiming> & { pollMs?: number; statusMs?: number; tickMs?: number; handshakeTimeoutMs?: number; resumeMs?: number; cleanupFirstMs?: number; cleanupMs?: number };
   tunnel?: Partial<TunnelOptions>;
   skipHealth?: boolean;
 }
@@ -496,6 +502,8 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
     }
     if (!o.mgr) mgr.on("log", (s: string) => o.log(s));
     await mgr.start?.();
+    // "Continue at" resumes and worktree cleanup, as on the Mac; routines and the dream stay there.
+    mgr.startUpkeep?.({ resumeMs: t.resumeMs, cleanupFirstMs: t.cleanupFirstMs, cleanupMs: t.cleanupMs });
     const daemon = new Daemon({ mgr, log: o.log, now, tunnel: o.tunnel });
     const local = keypairOf(cfg);
     const route = routeOf(cfg);
@@ -668,6 +676,7 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
         if (stopped) return;
         stopped = true;
         for (const x of [poll, status, failureLog, ticker]) clearInterval(x);
+        mgr.stopUpkeep?.();
         if (soon) clearTimeout(soon);
         for (const w of watchers) w.close();
         daemon.stop(1001, "Going away");

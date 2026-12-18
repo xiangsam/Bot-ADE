@@ -2403,7 +2403,7 @@ export function startStore() {
   setInterval(() => worktreeList().length && refreshWorktrees(), 60_000);
   // What the core did by itself (a worktree cleaned up).
   // A remote machine's notice comes named ("buildbox: …").
-  core.on("notice", (d: { text: string; machine?: string }) => toast(d.text));
+  core.on("notice", (d: { text: string; machine?: string; tone?: string }) => (d.tone === "error" ? toast(d.text, "error") : toast(d.text)));
   core.on("phone", (d: PhoneSettings) => phoneSig.set(d));
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
