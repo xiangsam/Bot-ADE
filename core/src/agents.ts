@@ -325,11 +325,15 @@ export class Session {
   /** Each item's place in `order`, for a chat window's bounds. */
   pos = new Map<string, number>();
 
+  /** Tool calls in `items`, kept as they come (counted again when items go). */
+  toolCount = 0;
+
   upsert(it: ChatItem): boolean {
     const prev = this.items.get(it.id);
     if (!prev) {
       this.pos.set(it.id, this.order.length);
       this.order.push(it.id);
+      if (it.kind === "tool") this.toolCount++;
     }
     else if (JSON.stringify(prev) === JSON.stringify(it)) return false;
     this.items.set(it.id, it);
@@ -340,6 +344,7 @@ export class Session {
   /** `order` was cut (a rewind): the places again. */
   reindex() {
     this.pos = new Map(this.order.map((id, i) => [id, i]));
+    this.toolCount = this.order.reduce((n, id) => n + (this.items.get(id)?.kind === "tool" ? 1 : 0), 0);
     this.firstUserId = undefined;
   }
 
@@ -369,6 +374,7 @@ export class Session {
 
   clearChat() {
     this.items.clear();
+    this.toolCount = 0;
     this.order = [];
     this.pos.clear();
     this.firstUserId = undefined;
@@ -1149,7 +1155,7 @@ export class AgentManager extends EventEmitter {
       provider: s.provider,
       providerLabel: def.label,
       model: s.term.labels?.[L.model],
-      usage: (s.projector?.usage ?? s.shelved?.usage) as any,
+      usage: this.usageOf(s),
       modeLabel: s.modeNow ?? MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       effort: s.provider === "claude" || s.provider === "codex" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
       fast: (s.provider === "codex" && s.term.labels?.[L.fast] === "1") || undefined,
@@ -1766,6 +1772,15 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The goal as the transcript has it; Codex's footer (with the text ADE sent) until then. */
+  /** What the composer's meter shows: the transcript's numbers, the tool calls so far, and Claude
+   * Code's 1M window when it was started with one (its transcript never names the window). */
+  private usageOf(s: Session): Usage | undefined {
+    const u = (s.projector?.usage ?? s.shelved?.usage) as Usage | undefined;
+    if (!u) return undefined;
+    const window = u.window ?? (s.provider === "claude" && /\[1m\]$/i.test(s.term.labels?.[L.model] ?? "") ? 1_000_000 : undefined);
+    return { ...u, ...(window ? { window } : {}), ...(s.toolCount ? { tools: s.toolCount } : {}) };
+  }
+
   private goalOf(s: Session): Goal | undefined {
     if (s.provider !== "claude" && s.provider !== "codex") return undefined;
     const g = s.projector?.goal;

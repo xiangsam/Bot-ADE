@@ -280,7 +280,16 @@ export class CodexProjector {
         const tot = p.info.total_token_usage ?? {};
         const cached = tot.cached_input_tokens ?? 0;
         const totals = { input: Math.max(0, (tot.input_tokens ?? 0) - cached), cached, output: tot.output_tokens ?? 0 };
-        if (context > 0) this.usage = { context, window: p.info.model_context_window || undefined, ...(this.model ? { model: this.model } : {}), ...(p.info.total_token_usage ? totals : {}) };
+        // Its input counts the cached part too.
+        const lastCache = last.input_tokens > 0 ? Math.min(1, (last.cached_input_tokens ?? 0) / last.input_tokens) : undefined;
+        if (context > 0)
+          this.usage = {
+            context,
+            window: p.info.model_context_window || undefined,
+            ...(this.model ? { model: this.model } : {}),
+            ...(p.info.total_token_usage ? totals : {}),
+            ...(lastCache !== undefined ? { lastCache } : {}),
+          };
       }
       if (p.type === "task_started") this.turnState = "working";
       else if (p.type === "task_complete") this.turnState = "done";

@@ -1,5 +1,7 @@
 // How full the model's context is, and the model's name as people say it.
 import { Text, View } from "nsh";
+import { HoverCard } from "nsh/base";
+import type { Usage } from "../lib/core";
 import { tokens, usageText } from "../lib/format";
 
 /** How full the model's context is: a slim gauge and the share when the window is known
@@ -17,20 +19,72 @@ export const modelLabel = (m: string | undefined) => {
   return id;
 };
 
-export function ContextMeter(props: { usage: { context: number; window?: number; cost?: number } }) {
-  const share = () => (props.usage.window ? Math.min(1, props.usage.context / props.usage.window) : undefined);
-  const fill = () => ((share() ?? 0) >= 0.9 ? "bg-destructive" : (share() ?? 0) >= 0.75 ? "bg-warning" : "bg-muted-foreground");
-  return (
-    <View class="flex-row items-center gap-1.5 px-1 py-1" accessible accessibilityLabel={usageText(props.usage)} tooltip={usageText(props.usage)}>
-      <If when={share() !== undefined}>
-        <View class="h-[5px] w-[26px] overflow-hidden rounded-full bg-foreground/12">
-          <View class={`h-full rounded-full ${fill()}`} style={{ width: Math.max(2, Math.round(26 * share()!)) }} />
-        </View>
-      </If>
-      <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-        {share() !== undefined ? `${Math.round(share()! * 100)}%` : tokens(props.usage.context)}
-      </Text>
-    </View>
-  );
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const money = (c: number) => `$${c < 0.01 ? c.toFixed(4) : c.toFixed(2)}`;
+
+/** The meter's rows past the context: what the session sent and got back, the latest reply's cache
+ * hits, its cost and its tool calls. Each row only when the transcript gives it. */
+export function usageRows(u: Usage): { label: string; value: string }[] {
+  const rows: { label: string; value: string }[] = [];
+  if (u.input != null || u.output != null) rows.push({ label: "Tokens", value: `${tokens((u.input ?? 0) + (u.cached ?? 0))} ↑ · ${tokens(u.output ?? 0)} ↓` });
+  if (u.lastCache != null) rows.push({ label: "Cache (last reply)", value: pct(u.lastCache) });
+  if (u.cost) rows.push({ label: "Cost", value: money(u.cost) });
+  if (u.tools) rows.push({ label: "Tool calls", value: String(u.tools) });
+  return rows;
 }
 
+/** How full the model's context is: a slim gauge and the share when the window is known, the token
+ * count otherwise. Resting the pointer on it opens a card with the session's numbers. */
+export function ContextMeter(props: { usage: Usage }) {
+  const share = () => (props.usage.window ? Math.min(1, props.usage.context / props.usage.window) : undefined);
+  const fill = () => ((share() ?? 0) >= 0.9 ? "bg-destructive" : (share() ?? 0) >= 0.75 ? "bg-warning" : "bg-muted-foreground");
+  const a11y = () => [usageText(props.usage), ...usageRows(props.usage).map((r) => `${r.label}: ${r.value}`)].join(". ");
+  return (
+    <HoverCard
+      placement="top"
+      align="end"
+      offset={8}
+      openDelay={250}
+      popupClass="w-[264px] rounded-[12px] border border-border bg-popover-glass shadow-xl"
+      popupMacos={{ backdrop: { material: "popover", blending: "behindWindow" } }}
+      popupStartingClass="opacity-0 translate-y-1"
+      popupEndingClass="opacity-0"
+      trigger={
+        <View class="flex-row items-center gap-1.5 rounded-[6px] px-1 py-1 hover:bg-hover" accessible accessibilityLabel={a11y()}>
+          <If when={share() !== undefined}>
+            <View class="h-[5px] w-[26px] overflow-hidden rounded-full bg-foreground/12">
+              <View class={`h-full rounded-full ${fill()}`} style={{ width: Math.max(2, Math.round(26 * share()!)) }} />
+            </View>
+          </If>
+          <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+            {share() !== undefined ? pct(share()!) : tokens(props.usage.context)}
+          </Text>
+        </View>
+      }
+    >
+      <View class="gap-3 px-3.5 py-3">
+        <View class="gap-0.5">
+          <Text class="text-[12px] text-muted-foreground">Context window</Text>
+          <Text class="text-[15px] font-semibold text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+            {share() !== undefined ? `${pct(share()!)} used` : `${tokens(props.usage.context)} tokens`}
+          </Text>
+          <Text class="text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+            {props.usage.window ? `${tokens(props.usage.context)} / ${tokens(props.usage.window)} tokens` : "Window size not reported"}
+          </Text>
+        </View>
+        <If when={usageRows(props.usage).length > 0}>
+          <View class="gap-1.5 border-t border-border pt-2.5">
+            <Each of={usageRows(props.usage)} key={(r) => r.label}>
+              {(r) => (
+                <View class="flex-row items-center justify-between gap-3">
+                  <Text class="text-[12px] text-muted-foreground">{r().label}</Text>
+                  <Text class="text-[12px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>{r().value}</Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+      </View>
+    </HoverCard>
+  );
+}

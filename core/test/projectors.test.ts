@@ -138,12 +138,12 @@ test("usage: context tokens per provider, Codex's window, Pi's running cost", as
   const { PiProjector } = await import("../src/pi.ts");
   const c = new ClaudeProjector();
   c.push(JSON.stringify({ type: "assistant", uuid: "a", message: { role: "assistant", content: [{ type: "text", text: "hi" }], usage: { input_tokens: 2, cache_creation_input_tokens: 30000, cache_read_input_tokens: 1000, output_tokens: 700 } } }));
-  assert.deepEqual(c.usage, { context: 31702, input: 30002, cached: 1000, output: 700 });
+  assert.deepEqual(c.usage, { context: 31702, input: 30002, cached: 1000, output: 700, lastCache: 1000 / 31002 });
   const x = new CodexProjector();
   x.push(JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 19463, output_tokens: 192, total_tokens: 19655 }, model_context_window: 258400 } } }));
-  assert.deepEqual(x.usage, { context: 19655, window: 258400 });
+  assert.deepEqual(x.usage, { context: 19655, window: 258400, lastCache: 0 });
   x.push(JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: null } }));
-  assert.deepEqual(x.usage, { context: 19655, window: 258400 });
+  assert.deepEqual(x.usage, { context: 19655, window: 258400, lastCache: 0 });
   const p = new PiProjector();
   const turn = (id: string, total: number, cost: number) =>
     p.push(JSON.stringify({ type: "message", id, message: { role: "assistant", content: [{ type: "text", text: "ok" }], usage: { totalTokens: total, cost: { total: cost } } } }));
@@ -173,6 +173,10 @@ test("usage totals: Claude counts a message once across its blocks; Codex's runn
   turn("1");
   turn("2");
   assert.deepEqual([p.usage?.input, p.usage?.cached, p.usage?.output], [60, 200, 6]);
+  // The latest request's cached share: Pi's cache reads over all it sent.
+  assert.equal(p.usage?.lastCache, 100 / 130);
+  x.push(JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 1000, cached_input_tokens: 750, total_tokens: 1100 } } } }));
+  assert.equal(x.usage?.lastCache, 0.75);
 });
 test("usage names the model the transcript reports", async () => {
   const { ClaudeProjector } = await import("../src/claude.ts");

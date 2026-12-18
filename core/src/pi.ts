@@ -84,7 +84,9 @@ export class PiProjector {
           cached: (this.usage?.cached ?? 0) + (u.cacheRead ?? 0),
           output: (this.usage?.output ?? 0) + (u.output ?? 0),
         };
-        if (context > 0) this.usage = { context, cost: cost || undefined, ...(model ? { model } : {}), ...totals };
+        const sent = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+        const lastCache = sent > 0 ? (u.cacheRead ?? 0) / sent : undefined;
+        if (context > 0) this.usage = { context, cost: cost || undefined, ...(model ? { model } : {}), ...totals, ...(lastCache !== undefined ? { lastCache } : {}) };
         else if (this.usage) this.usage = { ...this.usage, cost: cost || undefined, ...totals };
       }
       (m.content ?? []).forEach((b: any, i: number) => {

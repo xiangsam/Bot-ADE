@@ -181,7 +181,9 @@ export class ClaudeProjector {
       const was = this.tallied.get(key);
       this.tallied.set(key, t);
       for (const k of ["input", "cached", "output"] as const) this.totals[k] += t[k] - (was?.[k] ?? 0);
-      if (context > 0) this.usage = { context, ...(model ? { model } : {}), ...this.totals };
+      const sent = t.input + t.cached;
+      const lastCache = sent > 0 ? t.cached / sent : undefined;
+      if (context > 0) this.usage = { context, ...(model ? { model } : {}), ...this.totals, ...(lastCache !== undefined ? { lastCache } : {}) };
       else if (this.usage) this.usage = { ...this.usage, ...this.totals };
     }
     switch (o.type) {

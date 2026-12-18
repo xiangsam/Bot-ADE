@@ -126,6 +126,10 @@ export interface Usage {
   input?: number;
   cached?: number;
   output?: number;
+  /** The share (0–1) of the latest request's input read from a cache. */
+  lastCache?: number;
+  /** Tool calls in the conversation (the session adds it; projectors leave it out). */
+  tools?: number;
 }
 
 export interface ProjectionUpdate {

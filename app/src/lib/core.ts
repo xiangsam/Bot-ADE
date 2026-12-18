@@ -82,7 +82,7 @@ export interface Agent {
   /** Its to-do list as the latest to-do call left it (`current`: written this turn). */
   todos?: { items: TodoItem[]; toolId: string; done: number; total: number; current: boolean; stale?: boolean };
   /** How full the model's context is, from the transcript. */
-  usage?: { context: number; window?: number; cost?: number; model?: string; input?: number; cached?: number; output?: number };
+  usage?: Usage;
   /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree (its setup, or one of its servers), or the personal bot. */
@@ -305,3 +305,18 @@ class CoreClient {
 }
 
 export const core = new CoreClient();
+
+/** An agent's token use, from its transcript. `input` is input not read from a cache (cache writes
+ * included), `cached` what was; `lastCache` the latest request's cached share (0–1); `tools` the
+ * conversation's tool calls. */
+export interface Usage {
+  context: number;
+  window?: number;
+  cost?: number;
+  model?: string;
+  input?: number;
+  cached?: number;
+  output?: number;
+  lastCache?: number;
+  tools?: number;
+}
