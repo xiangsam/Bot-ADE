@@ -1199,12 +1199,56 @@ export async function setMode(id: string, mode: string) {
 /** What a route just reported about an agent, shown before its next update arrives. */
 const patchAgent = (id: string, patch: Partial<Agent>) =>
   agentsById.update((m) => (m[id] ? { ...m, [id]: { ...m[id], ...patch } } : m));
+/** A pick the user just made in the composer (an effort, a model): shown at once, and kept over the
+ * core's updates until they agree with it or a few seconds pass, so the button never flicks back
+ * to the old value while the CLI takes the change. */
+const held = new Map<string, { patch: Partial<Agent>; agrees: (a: Agent) => boolean; until: number }>();
+function holdPick(id: string, what: string, patch: Partial<Agent>, agrees: (a: Agent) => boolean, ms = 8000) {
+  held.set(`${id}\n${what}`, { patch, agrees, until: Date.now() + ms });
+  patchAgent(id, patch);
+}
+function dropPick(id: string, what: string) {
+  held.delete(`${id}\n${what}`);
+}
+/** An agent from the core with the picks still held over it. */
+function withPicks(a: Agent): Agent {
+  if (!held.size) return a;
+  let out = a;
+  for (const [key, h] of held) {
+    if (!key.startsWith(`${a.id}\n`)) continue;
+    if (Date.now() > h.until || h.agrees(a)) held.delete(key);
+    else out = { ...out, ...h.patch };
+  }
+  return out;
+}
+/** Claude Code's model, by /model while it rests: the footer names it at once. */
+export async function pickModel(id: string, model: string, label: string) {
+  const prev = agentsById()[id]?.modelChoice;
+  holdPick(id, "model", { modelChoice: { id: model, label } }, (a) => a.modelChoice?.id?.toLowerCase() === model.toLowerCase());
+  try {
+    await core.call("agents.send", { id, text: `/model ${model}`, images: [] });
+  } catch (e) {
+    dropPick(id, "model");
+    patchAgent(id, { modelChoice: prev });
+    toast(`Couldn't change the model: ${errorText(e, id)}`, "error");
+  }
+}
 /** Claude Code's effort, by /effort (which Claude also keeps as its default for new sessions). */
 export async function setEffort(id: string, effort: string) {
-  const r = await run("Couldn't change the effort", () => core.call<{ effort?: string }>("agents.setEffort", { id, effort }));
-  if (!r) return;
-  if (r.effort) patchAgent(id, { effort: r.effort });
-  toast(`Now ${effortLabel(r.effort ?? effort)}`);
+  const prev = agentsById()[id]?.effort;
+  holdPick(id, "effort", { effort }, (a) => a.effort === effort);
+  toast(`Now ${effortLabel(effort)}`);
+  const r = await run("Couldn't change the effort", () => core.call<{ effort?: string } | null>("agents.setEffort", { id, effort }));
+  if (r === undefined) {
+    dropPick(id, "effort");
+    patchAgent(id, { effort: prev });
+    return;
+  }
+  if (r?.effort && r.effort !== effort) {
+    dropPick(id, "effort");
+    patchAgent(id, { effort: r.effort });
+    toast(`Now ${effortLabel(r.effort)}`);
+  }
 }
 /** /goal: set one (the agent starts on it), clear it, or (Codex) pause and resume it. */
 export async function setGoal(id: string, action: "set" | "clear" | "pause" | "resume", text?: string) {
@@ -1738,7 +1782,7 @@ export function startStore() {
       const next: Record<string, Agent> = d.full ? {} : { ...m };
       let changed = !!d.full && Object.keys(m).length !== d.agents.length;
       for (const a of d.agents) {
-        next[a.id] = sameAgent(m[a.id], a);
+        next[a.id] = sameAgent(m[a.id], withPicks(a));
         if (next[a.id] !== m[a.id]) changed = true;
       }
       // Nothing changed: the same map, so nothing that lists agents runs again.

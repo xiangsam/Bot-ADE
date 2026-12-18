@@ -424,6 +424,81 @@ function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }
   );
 }
 
+/** While the agent works between steps: one line at the chat's end with what the CLI's status line
+ * says now ("Unraveling…", Codex's "Planning the fix"), changing as it goes, and for how long. The
+ * thinking itself comes as a Thinking row once the CLI has written it. */
+function LiveActivity(props: { agentId: string }) {
+  const a = () => agentById(props.agentId);
+  // Not while a step runs (its row turns already) or the CLI waits on the user.
+  const text = computed(() => {
+    const x = a();
+    if (x?.state !== "working" || !x.activity) return undefined;
+    const items = chatOf(props.agentId);
+    for (let i = items.length - 1; i >= 0 && i >= items.length - 40; i--) {
+      const it = items[i];
+      if (it.kind === "tool" && it.status === "running") return undefined;
+      if (it.kind === "user") break;
+    }
+    return x.activity;
+  });
+  const shownAt = signal(0);
+  const now = signal(Date.now());
+  effect(() => {
+    if (!text()) return;
+    shownAt.set(Date.now());
+    const t = setInterval(() => now.set(Date.now()), 1000);
+    return () => clearInterval(t);
+  });
+  const secs = () => Math.max(0, Math.floor((now() - shownAt()) / 1000));
+  return (
+    <If when={text()}>
+      <View class={`${COLUMN} py-[2px]`} accessibilityLiveRegion="polite" accessibilityLabel={text()!}>
+        <View class="-ml-1.5 flex-row items-center gap-1.5 self-start px-1.5 py-[3px]">
+          <Breathe>
+            <Icon name="sparkle" size={13} tint={tint("muted-foreground")} />
+          </Breathe>
+          <FadeText text={text()!} />
+          <If when={secs() >= 2}>
+            <Text class="text-[12px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+              {`${secs()}s`}
+            </Text>
+          </If>
+        </View>
+      </View>
+    </If>
+  );
+}
+
+/** Its children breathing, as a working status dot does. */
+function Breathe(props: { children: JSX.Element }) {
+  const m = createMotion();
+  effect(() => {
+    if (reduced()) m.reset();
+    else m.play({ keyframes: { opacity: [1, 0.4, 1] }, duration: 1600, iterations: "infinite", easing: "easeInOut" });
+  });
+  return <View style={m.style}>{props.children}</View>;
+}
+
+/** A line of text that fades in afresh each time it changes. */
+function FadeText(props: { text: string }) {
+  const m = createMotion();
+  let last = "";
+  effect(() => {
+    const t = props.text;
+    if (t === last) return;
+    const first = !last;
+    last = t;
+    if (!first && !reduced()) m.play({ keyframes: { opacity: [0.2, 1], translateY: [3, 0] }, duration: dur.base, easing: settle });
+  });
+  return (
+    <View style={m.style} class="shrink">
+      <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {props.text}
+      </Text>
+    </View>
+  );
+}
+
 /** A disclosure chevron that turns a quarter as its row opens. */
 function Chevron(props: { open: boolean }) {
   const m = createMotion(props.open ? { initial: { rotate: 90 } } : undefined);
@@ -1389,6 +1464,7 @@ export function ChatView(props: { agentId: string }) {
                 </View>
               </View>
             </If>
+            <LiveActivity agentId={props.agentId} />
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
               {(m) => <QueuedRow agentId={props.agentId} item={m()} to={agent()?.providerLabel ?? "the agent"} />}
             </Each>

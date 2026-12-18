@@ -374,3 +374,31 @@ test("a new agent's first message shows at once, and the transcript's own row ta
   await app.waitFor("text:Working…");
   expect(app.texts().filter((t) => t === "Add a dark mode toggle").length).toBe(3);
 });
+
+test("while the agent thinks, one line at the chat's end says what its status line says, as it changes", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play new agent");
+  await app.type("First message", "Think it through");
+  await app.press("Start");
+  await app.press("Play first sent");
+  await app.press("Play thinking");
+  await app.waitFor("text:Unraveling…");
+  await app.press("Play thinking");
+  await app.waitFor("text:Pondering…");
+  expect(app.shows("text:Unraveling…")).toBe(false);
+});
+
+test("an effort picked in the composer shows at once and stays while Claude Code takes it", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.waitFor("label:Reasoning effort: Max. Change");
+  await app.press("label:Reasoning effort: Max. Change");
+  await app.press("text:High");
+  // At once, and not back to Max when the core's next update (still Max) comes.
+  await new Promise((r) => setTimeout(r, 150));
+  expect(app.shows("label:Reasoning effort: High. Change")).toBe(true);
+  expect(app.shows("label:Reasoning effort: Max. Change")).toBe(false);
+  await new Promise((r) => setTimeout(r, 500));
+  expect(app.shows("label:Reasoning effort: High. Change")).toBe(true);
+});

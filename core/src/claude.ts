@@ -110,7 +110,14 @@ export class ClaudeProjector {
    * reply after it names the model itself. `id` when the command named it; `label` as Claude said. */
   modelChoice?: { id?: string; label: string };
   /** A command's output: a /model that took is the model from now on. */
+  /** The level the latest /effort set, as Claude's reply said it (typed in ADE or the terminal). */
+  effortChoice?: string;
   private noteOutput(cmd: Extract<ChatItem, { kind: "command" }>, out: string) {
+    if (/^\/effort\b/.test(cmd.text.trim())) {
+      const e = /Set effort level to (low|medium|high|xhigh|max)\b/.exec(out)?.[1];
+      if (e) this.effortChoice = e;
+      return;
+    }
     const m = /^\/model\b\s*(.*)$/.exec(cmd.text.trim());
     const said = /^Set model to\s+`?([^`\n]+?)`?(?:\s+and\b|\s*$)/m.exec(out.trim());
     if (!m || !said) return;

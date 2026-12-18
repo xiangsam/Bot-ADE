@@ -285,3 +285,14 @@ test("Claude Code's recap (its away summary) is a recap card, without the hint t
   assert.deepEqual(r.upserts.map((x: any) => [x.kind, x.tone, x.text]), [["system", "recap", "You're fixing the login flow; next, run the tests."]]);
   assert.equal(p.push(j({ type: "system", subtype: "away_summary", uuid: "r2", content: " (turn off recaps in /config)" })).upserts.length, 0);
 });
+
+test("claude: a /effort that took is the effort, from ADE or typed in the terminal", () => {
+  const p = new ClaudeProjector();
+  p.push(j({ type: "system", subtype: "local_command", uuid: "e1", content: "<command-name>/effort</command-name>\n<command-args>high</command-args>" }));
+  p.push(j({ type: "system", subtype: "local_command", uuid: "e2", content: "<local-command-stdout>Set effort level to high (saved as your default)</local-command-stdout>" }));
+  assert.equal(p.effortChoice, "high");
+  // One that didn't take leaves it.
+  p.push(j({ type: "system", subtype: "local_command", uuid: "e3", content: "<command-name>/effort</command-name>\n<command-args>huge</command-args>" }));
+  p.push(j({ type: "system", subtype: "local_command", uuid: "e4", content: "<local-command-stdout>Unknown effort level</local-command-stdout>" }));
+  assert.equal(p.effortChoice, "high");
+});

@@ -27,13 +27,14 @@ Promise.all([
   mount(() => (
     <Window id="main" defaultSize={{ width: 1100, height: 760 }}>
       <View class="flex-1">
-        <View class="h-[16px] flex-row items-center gap-1">
+        <View class="min-h-[16px] flex-row flex-wrap items-center gap-1">
           {/* The readouts first: the controls after them may run past the window's edge. */}
           <Text class="text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
           <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
           <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>
           <Control label="Play first sent" run={play.firstSent} />
           <Control label="Play working" run={play.working} />
+          <Control label="Play thinking" run={play.thinking} />
           <Control label="Play offline" run={play.offline} />
           <Control label="Play online" run={play.online} />
           <Control label="Play fill image" run={play.fillImage} />

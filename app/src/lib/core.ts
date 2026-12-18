@@ -47,6 +47,8 @@ export interface Agent {
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;
+  /** What the CLI's status line says it is doing now ("Unraveling…", "Planning the fix"). */
+  activity?: string;
   turn: number;
   unread: boolean;
   pinned?: boolean;

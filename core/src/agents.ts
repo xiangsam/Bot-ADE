@@ -10,7 +10,7 @@ import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, d
 import { releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { codexEfforts, knownModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
@@ -164,6 +164,8 @@ export interface AgentView {
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;
+  /** What the CLI's status line says it is doing now (its chat open, while it works). */
+  activity?: string;
   turn: number;
   unread: boolean;
   pinned?: boolean;
@@ -360,6 +362,11 @@ export class Session {
   modeNow?: string;
   /** The effort its screen last showed (Claude's comes and goes, so the last one seen is kept). */
   effortNow?: string;
+  /** The effort changed since the start (ADE's /effort or one in the transcript): the start
+   * banner's level no longer holds. */
+  effortSet?: boolean;
+  /** The transcript's latest /effort level, as last applied. */
+  effortChoiceSeen?: string;
   /** Codex: Plan mode, as its footer last showed it or ADE last set it. */
   planNow?: boolean;
   /** Codex: the goal's state as its footer last showed it, and the goal text ADE last sent. */
@@ -370,6 +377,8 @@ export class Session {
   /** Something was sent to the CLI (from the chat or the first message): a Codex rollout must exist. */
   sentAny = false;
   /** Codex: the last text ADE sent and when, to recognise the rollout a /new started. */
+  /** Its status line's current activity, while it works (see `activityOnScreen`). */
+  activityNow?: string;
   lastSent?: { text: string; ms: number };
 
   constructor(id: string, provider: ProviderId, term: HcTerminal) {
@@ -755,6 +764,13 @@ export class AgentManager extends EventEmitter {
       if (compacted && this.state.state.rewound?.[s.id]?.guessed) return this.undoGuessedRewind(s);
       if (this.applyRewound(s, sawUser)) reset = true;
     }
+    // A /effort, from ADE or typed in the terminal: its level holds over the start banner's.
+    const effortChose = s.provider === "claude" ? s.projector?.effortChoice : undefined;
+    if (effortChose && effortChose !== s.effortChoiceSeen) {
+      s.effortChoiceSeen = effortChose;
+      s.effortSet = true;
+      s.effortNow = effortChose;
+    }
     // A /model that named its model: Resume, Fork and Restore start on it, not the one it began with.
     const chose = s.provider === "claude" ? s.projector?.modelChoice?.id : undefined;
     if (chose && s.term.labels?.[L.model] !== chose && s.term.state === "live") {
@@ -902,7 +918,13 @@ export class AgentManager extends EventEmitter {
         this.markDirty(s.id);
       }
       // Its effort, Plan mode and goal footer, while its chat is open: one read every few seconds.
-      if ((s.provider === "claude" || s.provider === "codex") && this.openChats.has(s.id) && Date.now() - s.screenMs > 4000) this.lookAtScreen(s);
+      // While it works, each pass (1.5 s): its status line moves on.
+      const working = this.viewState(s) === "working";
+      if ((s.provider === "claude" || s.provider === "codex") && this.openChats.has(s.id) && Date.now() - s.screenMs > (working ? 1000 : 4000)) this.lookAtScreen(s);
+      else if (s.activityNow && (!this.openChats.has(s.id) || !working)) {
+        s.activityNow = undefined;
+        this.markDirty(s.id);
+      }
       // Claude Code's /rewind, until it is answered (wherever it was).
       if (s.rewinding) this.followRewind(s);
       this.checkSessionSwitch(s);
@@ -1256,6 +1278,7 @@ export class AgentManager extends EventEmitter {
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
       statusMsg: s.term.status?.msg ?? s.prompt?.question.split("\n")[0],
+      activity: s.activityNow,
       turn,
       unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
@@ -1869,17 +1892,34 @@ export class AgentManager extends EventEmitter {
     if (s.provider !== "claude") throw new Error(`${PROVIDERS[s.provider].label} has no effort to set.`);
     if (!EFFORTS.claude.some((e) => e.id === effort)) throw new Error(`“${effort}” isn't one of Claude Code's efforts.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
-    await this.send(id, `/effort ${effort}`);
+    // Shown at once: the reply confirms it (or says otherwise) a moment later.
+    const was = { now: s.effortNow, set: s.effortSet };
+    s.effortNow = effort;
+    s.effortSet = true;
+    s.screenMs = Date.now();
+    this.markDirty(id);
+    try {
+      await this.send(id, `/effort ${effort}`);
+    } catch (e) {
+      s.effortNow = was.now;
+      s.effortSet = was.set;
+      this.markDirty(id);
+      throw e;
+    }
     let seen: string | undefined;
     for (const ms of [300, 500, 800, 1200]) {
       await new Promise((r) => setTimeout(r, ms));
       const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
-      // Its reply says it; the indicator may still show the old level for a moment.
+      // Its reply says it; the indicator may still show the old level for a moment (and the start
+      // banner names the old one), so only the reply or the new level counts.
       const said = screen.match(/Set effort level to (low|medium|high|xhigh|max)\b/)?.[1];
-      seen = said ?? effortOnScreen("claude", screen);
-      if (said || seen === effort) break;
+      if (said || effortOnScreen("claude", screen, [], false) === effort) {
+        seen = said ?? effort;
+        break;
+      }
     }
-    if (seen) {
+    seen ??= effort;
+    {
       s.effortNow = seen;
       s.screenMs = Date.now();
       // Resume, Fork and Restore start it with the level chosen last, not the one it started with.
@@ -1985,7 +2025,7 @@ export class AgentManager extends EventEmitter {
     this.noteRewind(s, text);
     const before = JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]);
     const model = s.term.labels?.[L.model];
-    const effort = effortOnScreen(s.provider, text, s.provider === "codex" ? codexEfforts(knownModels()?.codex, model) : []);
+    const effort = effortOnScreen(s.provider, text, s.provider === "codex" ? codexEfforts(knownModels()?.codex, model) : [], !s.effortSet);
     if (effort) s.effortNow = effort;
     if (s.provider === "codex") {
       const plan = codexPlanOnScreen(text);
@@ -1995,7 +2035,11 @@ export class AgentManager extends EventEmitter {
         s.goalOnScreen = codexGoalOnScreen(text);
       }
     }
-    if (JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]) !== before) this.markDirty(s.id);
+    // While it works: what its status line says it is doing, which the chat shows as it changes.
+    const doing = this.viewState(s) === "working" ? activityOnScreen(s.provider, text) : undefined;
+    const changed = doing !== s.activityNow;
+    s.activityNow = doing;
+    if (changed || JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]) !== before) this.markDirty(s.id);
   }
 
   /** One screen read for `noteScreen`, never two at once. */

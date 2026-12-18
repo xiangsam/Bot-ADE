@@ -39,6 +39,7 @@ import {
   cyclesMode,
   setMode,
   setEffort,
+  pickModel,
   setGoal,
   setPlan,
   effortLabel,
@@ -816,8 +817,10 @@ export function modelMenu(a: Agent) {
     const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? listed.find((m) => m.group === "Claude" && current.includes(m.id))?.id;
     const items = modelItems("claude", now, (m) => {
       if (!m) return;
-      void sendMessage(a.id, `/model ${m}`);
-      if (a.state === "working" || a.state === "starting") modelAfter.set({ ...modelAfter(), [a.id]: modelName("claude", m, a.machine) ?? m });
+      if (a.state === "working" || a.state === "starting") {
+        void sendMessage(a.id, `/model ${m}`);
+        modelAfter.set({ ...modelAfter(), [a.id]: modelName("claude", m, a.machine) ?? m });
+      } else void pickModel(a.id, m, modelName("claude", m, a.machine) ?? m);
     }, () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model"), a.machine);
     // Its first row is "Default": a running session has a model already, so that row goes.
     return items.slice(items[1]?.type === "separator" ? 2 : 1);
@@ -1028,8 +1031,8 @@ function LimitStrip(props: { agent: Agent }) {
 }
 
 /** On the composer's top edge while the agent works: what it is doing now (the running step's
- * title and its command, or what the CLI says), how long this turn has run, and a thin line sweeping
- * along the bottom edge. Stopping is the send button's (a stop square while it works). */
+ * title and its command, or what the CLI says) and how long this turn has run. Stopping is the
+ * send button's (a stop square while it works). */
 function RunningStrip(props: { agent: Agent }) {
   const now = signal(Date.now());
   effect(() => {
@@ -1065,7 +1068,7 @@ function RunningStrip(props: { agent: Agent }) {
   };
   return (
     <View
-      class="relative h-[32px] flex-row items-center gap-2 border-b border-line pl-3.5 pr-3"
+      class="h-[32px] flex-row items-center gap-2 border-b border-line pl-3.5 pr-3"
       accessibilityLiveRegion="polite"
       accessibilityLabel={step() ? `Running ${title()}` : doing()}
     >
@@ -1090,7 +1093,6 @@ function RunningStrip(props: { agent: Agent }) {
           {elapsed(since()!)}
         </Text>
       </If>
-      <SweepLine />
     </View>
   );
 }
@@ -1107,29 +1109,6 @@ function Breathing(props: { class: string; children: string }) {
       <Text class={props.class} style={{ numberOfLines: 1 }}>
         {props.children}
       </Text>
-    </View>
-  );
-}
-
-/** An indeterminate progress line: a short soft segment crossing the strip's bottom edge. */
-function SweepLine() {
-  const width = signal(0);
-  const m = createMotion({ initial: { translateX: -120 } });
-  effect(() => {
-    const w = width();
-    if (!w || reduced()) return m.reset();
-    m.play({ keyframes: { translateX: [-120, w] }, duration: Math.max(1200, w * 2.4), iterations: "infinite", easing: "easeInOut" });
-  });
-  return (
-    <View
-      class="absolute bottom-[-1px] left-0 right-0 h-[1.5px] overflow-hidden"
-      style={{ pointerEvents: "none" }}
-      accessibilityElementsHidden
-      onLayout={(e) => width.set(Math.round(e.bounds.size.width))}
-    >
-      <If when={!reduced()}>
-        <View class="h-full w-[120px] rounded-full bg-primary/70" style={m.style} />
-      </If>
     </View>
   );
 }

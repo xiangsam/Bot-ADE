@@ -46,7 +46,7 @@ const agent = (a: Partial<Agent> & Pick<Agent, "id" | "title">): Agent => ({
 
 /** The same folder on both machines: two workspaces, two groups. */
 export const AGENTS: Agent[] = [
-  agent({ id: "a1", title: "Fix the login form" }),
+  agent({ id: "a1", title: "Fix the login form", effort: "max" }),
   agent({ id: "buildbox:b1", title: "Port the parser", machine: "buildbox", terminal: "buildbox/t3", activityMs: now - 30_000 }),
   agent({ id: "buildbox:s1", title: "Remote shell", machine: "buildbox", provider: "shell", providerLabel: "Terminal", terminal: "buildbox/t4", activityMs: now - 90_000 }),
 ];
@@ -165,6 +165,13 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents.push(a);
       return a;
     }
+    // As Claude Code takes a moment: the core's next update still has the old level.
+    case "agents.setEffort":
+      emit("agents", { agents: state.agents, full: true });
+      await new Promise((r) => setTimeout(r, 400));
+      state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, effort: p.effort } : x));
+      emit("agents", { agents: state.agents, full: true });
+      return { effort: p.effort };
     case "git.state":
       return { branch: "ade/fix", detached: false, upstream: "origin/ade/fix", ahead: 0, behind: 0, remote: "origin", dirty: 0, hasCommits: true, gh: true };
     case "git.pr":
@@ -256,6 +263,13 @@ export const play = {
     state.agents = state.agents.map((x) => (x.id === a.id ? { ...x, firstText: undefined, firstWaiting: undefined, sentAny: true, state: "working" as const } : x));
     emit("agents", { agents: state.agents, full: true });
     emit("chat.items", { id: a.id, items: [{ id: "first-u", kind: "user", text, ts: new Date().toISOString() }] });
+  },
+  /** The newest agent thinks: its status line's word, then another. */
+  thinking() {
+    const a = state.agents[state.agents.length - 1];
+    const next = a.activity === "Unraveling…" ? "Pondering…" : "Unraveling…";
+    state.agents = state.agents.map((x) => (x.id === a.id ? { ...x, state: "working" as const, activity: next } : x));
+    emit("agents", { agents: state.agents, full: true });
   },
   /** "Fix the login form" at work: a command running for a while. */
   working() {

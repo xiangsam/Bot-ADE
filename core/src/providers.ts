@@ -150,18 +150,41 @@ const CODEX_EFFORT_WORDS = new Set(["none", "minimal", "low", "medium", "high", 
 /** The effort a running CLI shows: Claude Code's indicator above its box ("● high · /effort",
  * there for about 20 s after a start or a change), else its start banner ("… with high effort");
  * Codex's status line, the word before " · <cwd>". Undefined when the screen doesn't say. */
-export function effortOnScreen(provider: ProviderId, screen: string, known: string[] = []): string | undefined {
+export function effortOnScreen(provider: ProviderId, screen: string, known: string[] = [], banner = true): string | undefined {
   const lines = screen.split("\n");
   if (provider === "claude") {
     const ind = lines.slice(-12).join("\n").match(/([○◐●◉◈])\s+(low|medium|high|xhigh|max)\s+·\s+\/effort/);
     if (ind) return ind[2];
-    // The banner is near the top until it scrolls away; text further down could be anything.
+    // The banner is near the top until it scrolls away; text further down could be anything. It
+    // names the level the session started with: `banner` false once the effort has changed since.
+    if (!banner) return undefined;
     return lines.slice(0, 8).join("\n").match(/with (low|medium|high|xhigh|max) effort/)?.[1];
   }
   if (provider === "codex") {
     for (const l of lines.slice(-6).reverse()) {
       const m = l.match(/\s([a-z]{1,16})(?:\s+flex)?\s+·\s+[~\/][^·]*$/);
       if (m && (CODEX_EFFORT_WORDS.has(m[1]!) || known.includes(m[1]!))) return m[1];
+    }
+  }
+  return undefined;
+}
+
+/** What a working CLI's status line says it is doing now, the one line that changes as it goes:
+ * Claude Code's spinner word ("✻ Unraveling…"; its thinking reaches the transcript only once a
+ * block is done), Codex's current reasoning heading ("• Planning the fix (12s • esc to interrupt)").
+ * Undefined when the screen shows none. */
+export function activityOnScreen(provider: ProviderId, screen: string): string | undefined {
+  const lines = screen.split("\n").slice(-24).reverse();
+  if (provider === "claude") {
+    for (const l of lines) {
+      const m = l.match(/^\s*[·✢✳✶✻✽*]\s+([A-Z][^…\n()]{0,60}…)/);
+      if (m) return m[1]!.trim();
+    }
+  }
+  if (provider === "codex") {
+    for (const l of lines) {
+      const m = l.match(/^\s*[•◦]\s+(.+?)\s+\((?:\d+[hms]\s*)+[^)]*esc to interrupt\)/);
+      if (m) return m[1]!.trim();
     }
   }
   return undefined;
@@ -234,6 +257,8 @@ export interface Projector {
   finalized?: Set<string>;
   /** The goal (/goal) as the transcript last set it: none once cleared. */
   goal?: Goal;
+  /** Claude Code: the level the latest /effort set, as its reply said. */
+  effortChoice?: string;
   /** The agent's to-do list as its latest to-do call left it. */
   todos?: Todos;
 }

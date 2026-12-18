@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { codexGoalOnScreen, codexPlanOnScreen, effortOnScreen, launchArgs, modeOnScreen, MODES, EFFORTS } from "../src/providers.ts";
+import { activityOnScreen, codexGoalOnScreen, codexPlanOnScreen, effortOnScreen, launchArgs, modeOnScreen, MODES, EFFORTS } from "../src/providers.ts";
 import { codexEfforts, codexModels } from "../src/models.ts";
 import { ClaudeProjector } from "../src/claude.ts";
 import { CodexProjector } from "../src/codex.ts";
@@ -163,4 +163,24 @@ test("the bot's ade dispatch picks no mode, effort or fast tier", () => {
   for (const k of ["mode", "effort", "fast"]) assert.equal(k in o, false);
   assert.equal(o.provider, "codex");
   assert.equal(o.dispatcher, "bot1");
+});
+
+test("activityOnScreen: Claude Code's spinner word and Codex's reasoning heading, nothing once done", () => {
+  const rule = "─".repeat(40);
+  const claude = (line: string) => ["❯ Think it through", line, rule, "❯ ", rule, "  ⏵⏵ bypass permissions on · esc to interrupt"].join("\n");
+  assert.equal(activityOnScreen("claude", claude("✻ Unraveling…")), "Unraveling…");
+  assert.equal(activityOnScreen("claude", claude("✽ Pondering… (esc to interrupt · 5s · ↓ 120 tokens)")), "Pondering…");
+  assert.equal(activityOnScreen("claude", claude("✻ Worked for 7s · done 3:17 PM")), undefined);
+  assert.equal(activityOnScreen("claude", claude("⏺ 927")), undefined);
+  const codex = (line: string) => ["› Fix it", "", line, "", "› ", "  gpt-5.5 high · ~/app"].join("\n");
+  assert.equal(activityOnScreen("codex", codex("• Planning the parser fix (12s • esc to interrupt)")), "Planning the parser fix");
+  assert.equal(activityOnScreen("codex", codex("◦ Working (1m 05s • esc to interrupt)")), "Working");
+  assert.equal(activityOnScreen("codex", codex("• Ran npm test")), undefined);
+});
+
+test("effortOnScreen: the start banner's level counts only until the effort has changed", () => {
+  const screen = ["Claude Code v2", "Opus 5.5 with max effort", "", "❯ hi", "", "─".repeat(20), "❯ "].join("\n");
+  assert.equal(effortOnScreen("claude", screen), "max");
+  assert.equal(effortOnScreen("claude", screen, [], false), undefined);
+  assert.equal(effortOnScreen("claude", screen + "\n  ● high · /effort", [], false), "high");
 });
