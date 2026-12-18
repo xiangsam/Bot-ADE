@@ -407,13 +407,17 @@ test("the daemon runs the upkeep the Mac does: a due Continue at is sent, worktr
     const [a, b] = memoryFrames();
     d.daemon.addSession(b, "d_upkeep1");
     const hub = new Tunnel(a, { role: "hub", pingMs: 1e9 });
-    assert.deepEqual(await hub.call("tunnel.upkeep", { cleanup: { merged: true, unusedDays: 5, junk: 1 }, branchPrefix: "sam/" }), { ok: true });
+    assert.deepEqual(await hub.call("tunnel.upkeep", { cleanup: { merged: true, unusedDays: 5, junk: 1 }, branchPrefix: "sam/", snoozeIdleMinutes: 60 }), { ok: true });
     assert.deepEqual(mgr.state.state.prefs.cleanup, { merged: true, unusedDays: 5 });
     assert.equal(mgr.branchPrefix(), "sam/");
-    // Turned off on the Mac: off here too, and the default prefix back.
+    assert.equal(mgr.snoozeIdleMinutes(), 60);
+    await hub.call("tunnel.upkeep", { snoozeIdleMinutes: 0 });
+    assert.equal(mgr.snoozeIdleMinutes(), 0, "auto-snooze off on the Mac: off here");
+    // Turned off on the Mac: off here too, and the defaults back.
     await hub.call("tunnel.upkeep", {});
     assert.equal(mgr.state.state.prefs.cleanup, undefined);
     assert.equal(mgr.branchPrefix(), "ade/");
+    assert.equal(mgr.snoozeIdleMinutes(), 240);
     hub.close();
   } finally {
     await d.stop();

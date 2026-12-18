@@ -551,7 +551,7 @@ test("a trust prompt is Trust Folder", async () => {
   expect(promptKind("Allow this command?\n$ rm -rf build")).toBe("command");
 });
 
-test("snooze: an hour, this evening before 5 PM, tomorrow and next Monday at 9; wake times read short", async () => {
+test("remind me later: an hour, this evening before 5 PM, tomorrow and next Monday at 9; wake times read short", async () => {
   const { snoozeChoices, wakeText } = await import("./src/lib/snooze");
   const wed = new Date(2026, 11, 16, 14, 30); // a Wednesday afternoon
   const c = snoozeChoices(wed);
@@ -580,6 +580,11 @@ test("snooze: an hour, this evening before 5 PM, tomorrow and next Monday at 9; 
   // A week out, from a Monday: still the weekday.
   const nextMon = new Date(2026, 11, 28, 9, 0);
   expect(wakeText(nextMon.getTime(), new Date(2026, 11, 21, 10, 0).getTime())).toBe(`${nextMon.toLocaleDateString(undefined, { weekday: "short" })} ${t(nextMon)}`);
+  // Said in full (the row's label): "Back at …".
+  const { backText } = await import("./src/lib/snooze");
+  expect(backText(new Date(2026, 11, 16, 18, 0).getTime(), wed.getTime())).toBe(`Back at ${t(new Date(2026, 11, 16, 18, 0))}`);
+  expect(backText(nine.getTime(), wed.getTime())).toBe(`Back tomorrow at ${t(nine)}`);
+  expect(backText(mon.getTime(), wed.getTime())).toBe(`Back ${mon.toLocaleDateString(undefined, { weekday: "short" })} at ${t(mon)}`);
 });
 
 test("usage: agents that used tokens, most first, with their sum; cost only where some agent has it", async () => {

@@ -630,7 +630,7 @@ async function changeAgent<K extends keyof Agent>(id: string, field: K, value: A
 export async function snoozeAgent(id: string, until: number | null) {
   // The clock moves to now, so a snooze just set counts from the present minute.
   minuteNow.set(Date.now());
-  await changeAgent(id, "snoozedUntil", until ?? undefined, until ? "Couldn't snooze" : "Couldn't wake it", () => core.call("agents.snooze", { id, until }));
+  await changeAgent(id, "snoozedUntil", until ?? undefined, until ? "Couldn't set the reminder" : "Couldn't bring it back", () => core.call("agents.snooze", { id, until }));
 }
 
 export async function pinAgent(id: string, pinned: boolean) {
@@ -1239,7 +1239,7 @@ export const TIME_TITLES: Record<TimeKey, string> = {
   yesterday: "Yesterday",
   week: "Previous 7 Days",
   older: "Older",
-  snoozed: "Snoozed",
+  snoozed: "Later",
 };
 export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday", "week", "older", "snoozed"];
 
@@ -1318,14 +1318,14 @@ export const workspaceWorktrees = computed(() => {
 });
 
 /** The agents in the order the sidebar shows them. */
-/** The Snoozed section is folded until opened (for this run of the app). */
+/** The Later section ("Remind Me Later") is folded until opened (for this run of the app). */
 const snoozedOpenSig = signal(false);
 export const snoozedOpen = () => snoozedOpenSig();
 export const setSnoozedOpen = (open: boolean) => snoozedOpenSig.set(open);
 
 export function sidebarOrder(): Agent[] {
   const bot = botRowAgent();
-  // ↑ ↓ skip a folded Snoozed section, unless the agent selected is in it.
+  // ↑ ↓ skip a folded Later section, unless the agent selected is in it.
   const sel = selectedId();
   const listed = (s: Record<TimeKey, Agent[]>) => {
     const showSnoozed = snoozedOpen() || s.snoozed.some((a) => a.id === sel);
@@ -1575,7 +1575,8 @@ function checkDelivered(id: string, key: string, hold: string) {
   setTimeout(() => {
     if (!untracked(pendingSends)[id]?.some((p) => p.key === key && !p.failed)) return;
     const a = untracked(agentsById)[id];
-    if (a && a.state !== "working" && !a.prompt) {
+    // Still starting, or woken from a snooze with the message waiting for its CLI: not yet.
+    if (a && a.state !== "working" && a.state !== "starting" && !a.firstWaiting && !a.prompt) {
       dropPick(id, hold);
       failPending(id, key, `${a.providerLabel ?? "The agent"} didn't take it.`);
     } else checkDelivered(id, key, hold);
@@ -1624,6 +1625,10 @@ export async function sendMessage(id: string, text: string, images: string[] = [
       if (key) failPending(id, key, "Couldn't send it.");
       dropPick(id, hold);
       stopAfterSend.delete(id);
+    } else if ((r as { queued?: boolean } | null)?.queued) {
+      // The core queued it behind a message still waiting for the CLI (one that woke it): its queue shows it.
+      if (key) dropPending(id, key);
+      dropPick(id, hold);
     } else if (key) checkDelivered(id, key, hold);
     return r;
   } finally {
@@ -2209,8 +2214,10 @@ export interface Settings {
   keys?: Record<string, string>;
   /** What new worktree branches start with; unset is "ade/". */
   branchPrefix?: string;
+  /** Minutes an agent sits idle before its CLI is stopped (snoozed); unset is 240, 0 is off. */
+  snoozeIdleMinutes?: number;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup", "keys", "branchPrefix"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;

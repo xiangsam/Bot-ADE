@@ -274,6 +274,9 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
 }
 
 const UNUSED_DAYS = [0, 3, 7, 30];
+/** Auto-snooze's choices, in minutes idle (0 is off); unset is 4 hours. */
+const SNOOZE_MINUTES = [0, 60, 240, 1440];
+const snoozeText = (m: number) => (!m ? "Off" : m === 1440 ? "After 1 day" : m % 60 === 0 ? `After ${m / 60} hour${m === 60 ? "" : "s"}` : `After ${m} minutes`);
 const unusedText = (d: number) => (d ? `After ${d} days` : "Never");
 
 /** Automatic cleanup: both off until turned on. */
@@ -433,6 +436,23 @@ function Agents() {
           );
         }}
       </Each>
+      <Group footnote="Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open.">
+        <Row label="Snooze idle agents" last>
+          <PullDown
+            flush
+            label={snoozeText(settings().snoozeIdleMinutes ?? 240)}
+            a11y="Snooze idle agents"
+            onPress={(e) =>
+              popUp(
+                e,
+                SNOOZE_MINUTES.map((m) => ({ value: String(m), label: snoozeText(m) })),
+                String(settings().snoozeIdleMinutes ?? 240),
+                (v) => setSetting("snoozeIdleMinutes", Number(v)),
+              )
+            }
+          />
+        </Row>
+      </Group>
     </>
   );
 }

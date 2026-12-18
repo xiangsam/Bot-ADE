@@ -328,11 +328,11 @@ export function agentMenu(a: Agent, bar = false) {
         : [
             { label: a.pinned ? "Unpin" : "Pin", symbol: a.pinned ? "pin.slash" : "pin", shortcut: bar ? shortcutOf("pin") : undefined, onSelect: () => pinAgent(a.id, !a.pinned) },
             isSnoozed(a)
-              ? { label: "Unsnooze", symbol: "sun.max", onSelect: () => snoozeAgent(a.id, null) }
+              ? { label: "Bring Back Now", symbol: "bell", onSelect: () => snoozeAgent(a.id, null) }
               : busy || a.state === "blocked" || a.state === "error"
-                ? // Its turn ending would wake it at once: snooze what rests, and say why not.
-                  { label: busy ? "Can't Snooze While Working" : a.state === "blocked" ? "Can't Snooze While Waiting for You" : "Can't Snooze After an Error", symbol: "moon.zzz", disabled: true }
-                : { label: "Snooze", symbol: "moon.zzz", submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
+                ? // Its turn ending would bring it back at once: offered for what rests, and why not.
+                  { label: busy ? "Can't Remind Later While Working" : a.state === "blocked" ? "Can't Remind Later While Waiting for You" : "Can't Remind Later After an Error", symbol: "clock", disabled: true }
+                : { label: "Remind Me Later…", symbol: "clock", submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
           ]),
       a.unread
         ? { label: "Mark as Read", symbol: "envelope.open", onSelect: () => markSeen(a.id) }

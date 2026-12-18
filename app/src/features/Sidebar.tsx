@@ -4,7 +4,7 @@ import { computed, createMotion, effect, keymap, Scroll, signal, Text, View, typ
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
-import { wakeText } from "../lib/snooze";
+import { backText, wakeText } from "../lib/snooze";
 import { keyLabel } from "../lib/commands";
 import { agentMenu, confirmArchive, worktreeMenu } from "./actions";
 import { modeIcon } from "../lib/modeicons";
@@ -94,7 +94,8 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
   const a = () => steady(props.agent)!;
   const quiet = () => !a().unread && (a().state === "idle" || a().state === "done" || a().state === "ended");
   const coding = () => !a().role && (a().provider === "claude" || a().provider === "codex");
-  const asleep = () => a().state === "ended" && !a().role && a().provider !== "shell";
+  // A leaf while its CLI sleeps: snoozed by Shepherd (a message wakes it), or stopped with a session to resume.
+  const asleep = () => !!a().asleep || (a().state === "ended" && !a().role && a().provider !== "shell");
   const live = () => a().state !== "ended";
   // Its machine away: nothing it says is current, so nothing turns or counts, and nothing that
   // needs the machine is offered on hover.
@@ -118,7 +119,11 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       </If>
       <If when={!props.hovered || a().role === "bot" || away()}>
       <If when={asleep() && quiet() && !isSnoozed(a())}>
-        <View tooltip="Asleep: the CLI isn't running. Open it or send a message to resume." accessible accessibilityLabel="Asleep">
+        <View
+          tooltip={a().asleep ? "Snoozed: its CLI was stopped to save memory. Send a message to wake it." : "Stopped: its CLI isn't running. Open it and press Resume to go on."}
+          accessible
+          accessibilityLabel={a().asleep ? "Snoozed" : "Stopped"}
+        >
           <Icon name="leaf" size={11} tint={tint("success")} />
         </View>
       </If>
@@ -149,7 +154,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
       <If when={quiet() && a().role !== "service"}>
-        {/* A snoozed agent says when it comes back. */}
+        {/* One set to Remind Me Later says when it comes back. */}
         <If
           when={isSnoozed(a())}
           else={
@@ -158,7 +163,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
             </Text>
           }
         >
-          <View class="flex-row items-center gap-1" accessible accessibilityLabel={`Snoozed until ${wakeText(a().snoozedUntil!)}`}>
+          <View class="flex-row items-center gap-1" accessible accessibilityLabel={backText(a().snoozedUntil!)}>
             <Icon name="clock" size={9} tint={tint("faint")} />
             <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
               {wakeText(a().snoozedUntil!)}
@@ -248,7 +253,7 @@ function SectionTitle(props: { title: string; count?: number }) {
   );
 }
 
-/** Snoozed agents, folded at the sidebar's end: a title that opens it, with how many. */
+/** Agents set to Remind Me Later, folded at the sidebar's end ("Later"): a title that opens it, with how many. */
 function SnoozedSection(props: { list: () => Agent[] }) {
   const list = () => props.list();
   // The agent selected stays visible, even in a folded section.
@@ -260,7 +265,7 @@ function SnoozedSection(props: { list: () => Agent[] }) {
           role="button"
           focusable
           onPress={() => setSnoozedOpen(!snoozedOpen())}
-          accessibilityLabel={`Snoozed, ${list().length}. ${snoozedOpen() ? "Hide" : "Show"}`}
+          accessibilityLabel={`${TIME_TITLES.snoozed}, ${list().length}. ${snoozedOpen() ? "Hide" : "Show"}`}
           accessibilityState={{ expanded: snoozedOpen() }}
           class="mx-2 flex-row items-center gap-1 rounded-[6px] px-2 pb-1 pt-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
         >
@@ -293,7 +298,7 @@ function Section(props: { k: TimeKey; list: () => Agent[] }) {
   );
 }
 
-/** One list's sections: what needs you, what works, then by when it last moved; snoozed at the end. */
+/** One list's sections: what needs you, what works, then by when it last moved; Later at the end. */
 function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
   return (
     <View>

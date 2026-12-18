@@ -53,7 +53,7 @@ test("Open In (Finder first) and the attach picker are hidden for a remote agent
   expect(remote).toEqual([
     "Rename…",
     "Pin",
-    ...remote.filter((l) => l.startsWith("Snooze > ")),
+    ...remote.filter((l) => l.startsWith("Remind Me Later… > ")),
     "Mark as Unread",
     "Stop Claude Code",
     "Archive",
@@ -569,9 +569,9 @@ test("a row shows its mode, a leaf while its CLI sleeps, and Archive and Stop on
   expect(app.shows("label:Stop Claude Code")).toBe(true);
   await app.press("label:Stop Claude Code");
   expect(callList(app)).toContain("agents.stop");
-  // Asleep: a leaf, and no Stop to offer.
+  // Stopped: a leaf, and no Stop to offer.
   await app.hover("text:Port the parser");
-  await app.waitFor("label:Asleep");
+  await app.waitFor("label:Stopped");
   await app.hover("label:/^Fix the login form, /");
   await app.waitFor("label:Archive");
   expect(app.shows("label:Stop Claude Code")).toBe(false);
@@ -780,4 +780,43 @@ test("New Workspace offers only the CLIs the machine has; with none, a terminal 
   // The folder's suggestions are labelled, and there is no empty line under the field.
   await app.waitFor("text:Recent");
   await app.press("Cancel");
+});
+
+test("a snoozed agent keeps its place with a leaf; its chat shows, its composer says a message wakes it, and one does", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Fix the login form");
+  await app.press("Play snoozed");
+  await app.waitFor("label:Snoozed");
+  expect(app.shows("label:Stopped")).toBe(false);
+  // Opened: its chat, no Resume bar, and nothing resumed by looking.
+  await opened(app, "Fix the login form");
+  await app.waitFor("text:Snoozed · send a message to wake it");
+  expect(app.shows("text:Session ended")).toBe(false);
+  expect(app.shows("label:Resume")).toBe(false);
+  expect(callList(app)).not.toContain("agents.resume");
+  await app.type("Message", "Back to the form");
+  expect(app.enabled("label:Send")).toBe(true);
+  await app.press("label:Send");
+  await app.waitUntil(() => callList(app).includes("agents.send"));
+  expect(callList(app)).not.toContain("agents.resume");
+  await app.waitUntil(() => !app.shows("text:Snoozed · send a message to wake it"));
+  expect(app.texts()).toContain("Back to the form");
+});
+
+test("Remind Me Later: the menu says so, the row says when it's back, and its group is Later", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Fix the login form");
+  await app.rightClick("text:Fix the login form >> nth=0");
+  const later = app.menu()!.map((e) => e.label).filter((l) => l.startsWith("Remind Me Later… > "));
+  expect(later[0]).toMatch(/^Remind Me Later… > For 1 Hour \(/);
+  await app.chooseMenuItem(later[0]);
+  await app.waitFor("label:/^Later, 1\\. /");
+  expect(app.texts()).toContain("Later");
+  expect(app.shows("text:Snoozed")).toBe(false);
+  // Folded: opened, its row says when it comes back.
+  await app.press("label:/^Later, 1\\. Show/");
+  await app.waitFor("label:/^Back at /");
+  await app.rightClick("text:Fix the login form >> nth=0");
+  expect(app.menu()!.map((e) => e.label)).toContain("Bring Back Now");
+  await app.closeMenu();
 });

@@ -1,5 +1,5 @@
-// The live app (scratch ADE_HOME) with two shell terminals, one snoozed until tomorrow, for
-// screenshots of the Snoozed section. Archive them after (snooze-cleanup.mjs).
+// The live app (scratch ADE_HOME) with two shell terminals, one set to Remind Me Later until tomorrow, for
+// screenshots of the Later section. Archive them after (snooze-cleanup.mjs).
 import { core } from "../src/lib/core";
 
 core.command = 'ADE_HOME=/tmp/ade-hook/snz/home exec "$HOME/.ade/bin/ade-core"';

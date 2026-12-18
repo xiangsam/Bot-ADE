@@ -656,6 +656,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       <If when={!shownBusy() && (props.agent.resumeAtMs || limitResetOf(props.agent.id))}>
         <LimitStrip agent={props.agent} />
       </If>
+      <If when={props.agent.asleep && props.agent.state === "ended"}>
+        <SnoozedStrip />
+      </If>
       <If when={todoStripShown(props.agent)}>
         <TodoStrip agent={props.agent} />
       </If>
@@ -1049,6 +1052,18 @@ function limitResetOf(id: string): number | null {
     }
   }
   return null;
+}
+
+/** On the composer's top edge while Shepherd has the agent's CLI stopped: a message wakes it. */
+function SnoozedStrip() {
+  return (
+    <View class="min-h-[30px] flex-row items-center gap-2 border-b border-line bg-well py-1 pl-3.5 pr-3" accessible accessibilityLabel="Snoozed. Send a message to wake it.">
+      <Icon name="leaf" size={11} tint={tint("success")} />
+      <Text class="flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        Snoozed · send a message to wake it
+      </Text>
+    </View>
+  );
 }
 
 /** On the composer's top edge after a usage limit: when it resets, and continuing then. */

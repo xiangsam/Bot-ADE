@@ -221,9 +221,9 @@ export class Daemon {
         setImmediate(() => this.endSession(s, CLOSE.REVOKED, "revoked"));
         return { revoked: true };
       case "tunnel.upkeep":
-        // The Mac's worktree rules (cleanup, branch prefix): this machine's prefs are never set otherwise.
+        // The Mac's upkeep rules (cleanup, branch prefix, auto-snooze): this machine's prefs are never set otherwise.
         if (!this.#mgr.setUpkeepRules) throw fail("unknown method tunnel.upkeep", "unknown_method");
-        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix });
+        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes });
         return { ok: true };
     }
     this.#guard(m, p);
@@ -480,7 +480,7 @@ export interface DaemonOptions {
   now?: () => number;
   /** Tests: a stub manager (not started) instead of a real one. */
   mgr?: Mgr & { start?: () => Promise<void> };
-  timing?: Partial<RelayLinkTiming> & { pollMs?: number; statusMs?: number; tickMs?: number; handshakeTimeoutMs?: number; resumeMs?: number; cleanupFirstMs?: number; cleanupMs?: number };
+  timing?: Partial<RelayLinkTiming> & { pollMs?: number; statusMs?: number; tickMs?: number; handshakeTimeoutMs?: number; resumeMs?: number; cleanupFirstMs?: number; cleanupMs?: number; snoozeMs?: number };
   tunnel?: Partial<TunnelOptions>;
   skipHealth?: boolean;
 }
@@ -503,7 +503,7 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
     if (!o.mgr) mgr.on("log", (s: string) => o.log(s));
     await mgr.start?.();
     // "Continue at" resumes and worktree cleanup, as on the Mac; routines and the dream stay there.
-    mgr.startUpkeep?.({ resumeMs: t.resumeMs, cleanupFirstMs: t.cleanupFirstMs, cleanupMs: t.cleanupMs });
+    mgr.startUpkeep?.({ resumeMs: t.resumeMs, cleanupFirstMs: t.cleanupFirstMs, cleanupMs: t.cleanupMs, snoozeMs: t.snoozeMs });
     const daemon = new Daemon({ mgr, log: o.log, now, tunnel: o.tunnel });
     const local = keypairOf(cfg);
     const route = routeOf(cfg);

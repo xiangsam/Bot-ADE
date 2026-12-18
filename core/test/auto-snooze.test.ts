@@ -1,0 +1,161 @@
+// Auto-snooze: an agent left idle long enough has its CLI stopped (a green leaf in the sidebar),
+// and the next message resumes it, then gives it the message once the CLI is ready.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.ADE_HOME = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "ade-auto-snooze-"));
+const { AgentManager, Session, SNOOZE_IDLE_DEFAULT } = await import("../src/agents.ts");
+
+const HOUR = 3_600_000;
+const now = Date.now();
+
+/** A manager with a fake herdr-core, and agents idle for five hours unless told otherwise. */
+function rig() {
+  const mgr: any = new AgentManager();
+  const calls: [string, any][] = [];
+  let n = 0;
+  mgr.hc = {
+    async call(m: string, p: any) {
+      calls.push([m, p]);
+      if (m === "terminal.kill") {
+        const s = [...mgr.sessions.values()].find((x: any) => x.term.address === p.terminal);
+        if (s) s.term = { ...s.term, state: "exited", exit_code: 143 };
+      }
+      if (m === "terminal.run") return { id: `r${++n}`, address: `r${n}`, state: "live", labels: p.labels, cwd: p.cwd };
+      return {};
+    },
+  };
+  mgr.connected = true;
+  mgr.canResume = () => true;
+  mgr.startTail = () => {};
+  const add = (id: string, o: { provider?: string; idleMs?: number; state?: string; labels?: Record<string, string>; sid?: string | null; live?: boolean } = {}) => {
+    const at = now - (o.idleMs ?? 5 * HOUR);
+    const labels = { "ade-session": o.sid === null ? "" : (o.sid ?? `sid-${id}`), ...(o.labels ?? {}) };
+    const s: any = new Session(id, (o.provider ?? "claude") as any, { id, address: `t-${id}`, cwd: "/tmp/p", state: o.live === false ? "exited" : "live", labels, created_ms: at, status_ms: at, status: { state: o.state ?? "idle" } } as any);
+    mgr.sessions.set(id, s);
+    return s;
+  };
+  const killed = () => calls.filter(([m]) => m === "terminal.kill").map(([, p]) => p.terminal);
+  return { mgr, calls, add, killed };
+}
+
+test("an agent idle past the limit is snoozed: its CLI stopped, marked asleep, and its view says so", async () => {
+  const r = rig();
+  r.add("a");
+  r.add("done", { state: "done" });
+  assert.equal(r.mgr.snoozeIdleMinutes(), SNOOZE_IDLE_DEFAULT);
+  assert.deepEqual(await r.mgr.tickSnooze(now), ["a", "done"]);
+  assert.deepEqual(r.killed(), ["t-a", "t-done"]);
+  assert.deepEqual(r.mgr.state.state.asleep, ["a", "done"]);
+  const v = r.mgr.view(r.mgr.sessions.get("a"));
+  assert.equal(v.state, "ended");
+  assert.equal(v.asleep, true);
+  // Already asleep: not killed again.
+  assert.deepEqual(await r.mgr.tickSnooze(now), []);
+});
+
+test("auto-snooze skips each agent that isn't resting out of sight with nothing waiting", async () => {
+  const r = rig();
+  r.add("working", { state: "working" });
+  r.add("blocked", { state: "blocked" }).prompt = { question: "Allow?", options: [] };
+  r.add("queued");
+  r.mgr.state.state.queue = { queued: [{ key: "k", text: "next", images: [], ms: now }] };
+  r.add("continue");
+  r.mgr.state.state.resumeAt = { continue: { at: now + HOUR, text: "continue" } };
+  r.add("open");
+  r.mgr.openChats.set("open", 1);
+  r.add("attached");
+  r.mgr.streams.set("st1", { stream: "st1", agentId: "attached", channel: 1, decoder: new TextDecoder() });
+  r.add("bot", { labels: { "ade-role": "bot" } });
+  r.add("shell", { provider: "shell" });
+  r.add("recent", { idleMs: HOUR });
+  r.add("fresh", { sid: null });
+  r.add("ended", { live: false });
+  r.add("waiting").pendingPrompt = "first message";
+  // A background shell (or sub-agent) still running would end with the CLI.
+  r.add("background").upsert({ id: "sh", kind: "tool", name: "Bash", title: "Run the dev server", status: "running", bg: "shell" });
+  assert.deepEqual(await r.mgr.tickSnooze(now), []);
+  assert.deepEqual(r.killed(), []);
+  // A session the CLI has no transcript for can't be resumed with its chat: kept running.
+  r.add("gone");
+  r.mgr.canResume = (_p: string, _c: string, sid: string) => sid !== "sid-gone";
+  assert.deepEqual(await r.mgr.tickSnooze(now), []);
+});
+
+test("the limit is the user's: shorter, longer, or off", async () => {
+  const r = rig();
+  r.add("a", { idleMs: 2 * HOUR });
+  r.mgr.state.state.prefs.snoozeIdleMinutes = 0;
+  assert.equal(r.mgr.snoozeIdleMinutes(), 0);
+  assert.deepEqual(await r.mgr.tickSnooze(now), [], "off");
+  r.mgr.state.state.prefs.snoozeIdleMinutes = 24 * 60;
+  assert.deepEqual(await r.mgr.tickSnooze(now), [], "a day");
+  r.mgr.state.state.prefs.snoozeIdleMinutes = 60;
+  assert.deepEqual(await r.mgr.tickSnooze(now), ["a"], "an hour");
+});
+
+test("a message to a snoozed agent resumes its CLI, then goes once the CLI is ready", async () => {
+  const r = rig();
+  const s = r.add("a");
+  await r.mgr.tickSnooze(now);
+  const flushed: string[] = [];
+  r.mgr.flushPending = async (x: any) => void flushed.push(x.pendingPrompt);
+  const res = await r.mgr.send("a", "hello again", ["/tmp/p/shot.png"]);
+  assert.deepEqual(res, { started: true, woke: true });
+  const run = r.calls.find(([m]) => m === "terminal.run")![1];
+  assert.ok(run.argv.includes("sid-a"), `resumed its session: ${run.argv.join(" ")}`);
+  assert.equal(s.term.state, "live");
+  // Not typed yet: waits for the CLI, as a new agent's first message does.
+  assert.ok(!r.calls.some(([m]) => m === "terminal.send"));
+  assert.equal(s.pendingPrompt, "hello again\n/tmp/p/shot.png");
+  assert.equal(r.mgr.state.state.asleep, undefined, "awake");
+  assert.equal(r.mgr.view(s).asleep, undefined);
+  assert.equal(r.mgr.view(s).firstWaiting, true);
+  // A second message while it wakes waits in the queue behind the first.
+  assert.deepEqual(await r.mgr.send("a", "and this"), { started: false, queued: true });
+  assert.equal(r.mgr.state.state.queue.a[0].text, "and this");
+  // Its first idle sends it.
+  r.mgr.onEvent({ method: "event", params: { type: "status", terminal: s.term.address, data: { status: { state: "idle" } } } });
+  assert.deepEqual(flushed, ["hello again\n/tmp/p/shot.png"]);
+});
+
+test("Codex keeps a waking message's images as pastes", async () => {
+  const r = rig();
+  const s = r.add("c", { provider: "codex" });
+  await r.mgr.tickSnooze(now);
+  await r.mgr.send("c", "look", ["/tmp/p/a.png"]);
+  assert.deepEqual(s.pendingImages, { text: "look", images: ["/tmp/p/a.png"] });
+});
+
+test("an agent the user stopped isn't asleep, but a message still resumes it; a shell's doesn't", async () => {
+  const r = rig();
+  const s = r.add("a");
+  await r.mgr.tickSnooze(now);
+  await r.mgr.resume("a");
+  await r.mgr.stop("a");
+  assert.equal(r.mgr.view(s).asleep, undefined);
+  r.mgr.flushPending = async () => {};
+  assert.deepEqual(await r.mgr.send("a", "back to it"), { started: true, woke: true });
+  const sh = r.add("sh", { provider: "shell", live: false });
+  await assert.rejects(r.mgr.send("sh", "ls"), /ended/);
+  assert.equal(sh.term.state, "exited");
+});
+
+test("a message to a stopped agent with nothing to resume says so, as before", async () => {
+  const r = rig();
+  r.add("a", { live: false });
+  r.mgr.canResume = () => false;
+  await assert.rejects(r.mgr.send("a", "hi"), /Resume it first/);
+});
+
+test("archiving drops the asleep mark", async () => {
+  const r = rig();
+  r.add("a");
+  await r.mgr.tickSnooze(now);
+  r.mgr.closeSubagents = () => {};
+  await r.mgr.archive("a");
+  assert.equal(r.mgr.state.state.asleep, undefined);
+});

@@ -393,8 +393,8 @@ export class Hub {
     const ctx: CallCtx = { via };
     const r: any = await h(p, ctx);
     if (m === "hello" && obj(r)) return { ...r, machines: this.machines(), pendingRevokes: this.pendingRevokes() };
-    // The worktree rules every machine keeps too.
-    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
+    // The upkeep rules every machine keeps too.
+    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p || "snoozeIdleMinutes" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
     if (m === "agents.list") return tagLocal(r);
     if (m === "worktrees.list") return Array.isArray(r) ? r.map((w) => (obj(w) ? { ...w, machine: "local" } : w)) : r;
     if (LOCAL_AGENT.has(m) && obj(r) && str(r.id)) return { ...r, machine: "local" };
@@ -972,7 +972,7 @@ export class Hub {
     await this.#rebuild(link).catch((e) => this.#o.log(`${link.rec.slug} rebuild: ${e?.message ?? e}`));
   }
 
-  /** This Mac's worktree rules (cleanup, branch prefix) to the machine: its own prefs are never set
+  /** This Mac's upkeep rules (cleanup, branch prefix, auto-snooze) to the machine: its own prefs are never set
    * from the app, and its daemon cleans up by them. An older daemon doesn't know the method. */
   async #sendUpkeep(link: Link): Promise<void> {
     const t = link.tunnel;
@@ -980,7 +980,8 @@ export class Hub {
     if (!t || link.state !== "online" || !get) return;
     try {
       const prefs: any = await get({}, { via: "app" });
-      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined }, { timeoutMs: this.#t.callMs });
+      const snooze = typeof prefs?.snoozeIdleMinutes === "number" ? prefs.snoozeIdleMinutes : undefined;
+      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined, snoozeIdleMinutes: snooze }, { timeoutMs: this.#t.callMs });
     } catch (e: any) {
       if (e?.kind !== "unknown_method") this.#o.log(`${link.rec.slug} upkeep: ${e?.message ?? e}`);
     }

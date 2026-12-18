@@ -4,7 +4,7 @@
 import { mount, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { callNames, installFakeCore, play } from "./fake-core";
+import { callNames, calls, installFakeCore, play } from "./fake-core";
 
 const Control = (props: { label: string; run: () => void }) => (
   <BaseButton onPress={props.run} accessibilityLabel={props.label} class="h-[14px] px-1">
@@ -27,9 +27,11 @@ Promise.all([import("../src/store"), import("../src/features/Settings")]).then((
           <Control label="Play offline" run={play.offline} />
           <Control label="Play newer core" run={play.newerCore} />
           <Control label="Play pending revoke" run={play.pendingRevoke} />
+          <Control label="Play agents pane" run={() => store.setSettingsPane("agents")} />
         </View>
         <SettingsView />
         <Text class="absolute bottom-0 left-0 text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
+        <Text class="absolute bottom-0 right-0 text-[1px] opacity-0">{`prefs: ${JSON.stringify(calls().filter((c) => c.m === "prefs.set").pop()?.p ?? null)}`}</Text>
       </View>
     </Window>
   ));

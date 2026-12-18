@@ -84,6 +84,7 @@ Promise.all([
           <Control label="Play parser row" run={() => emit("chat.items", { id: "buildbox:b1", items: [{ id: "r2", kind: "assistant", text: "Found the bug in the lexer." }] })} />
           <Control label="Play buildbox worktrees" run={() => emit("worktrees", { machine: "buildbox" })} />
           <Control label="Play local worktrees" run={() => emit("worktrees", {})} />
+          <Control label="Play snoozed" run={play.snoozed} />
           <Control label="Play dream" run={() => (play.dream(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">

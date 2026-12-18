@@ -204,6 +204,8 @@ export interface AgentView {
   pinned?: boolean;
   /** Snoozed until then: shown apart until it passes, a new turn ends, or it needs you. */
   snoozedUntil?: number;
+  /** Its CLI was stopped by Shepherd after it sat idle; a message wakes it (resumes the CLI). */
+  asleep?: boolean;
   /** When ADE sends it "continue" (its usage limit resets then). */
   resumeAtMs?: number;
   /** Messages waiting for this turn to end (ADE sends them one by one). */
@@ -531,6 +533,8 @@ export class Session {
 /** The items a chat opens with: the latest ones; earlier ones come a page at a time. */
 export const CHAT_WINDOW = 300;
 /** An ended agent's chat this long is put away while it isn't open (see `shelve`). */
+/** Auto-snooze's default: an agent idle four hours has its CLI stopped. */
+export const SNOOZE_IDLE_DEFAULT = 240;
 const SHELVE_MIN = 2_000;
 /** The most a jump brings into the app at once (it holds at most 20,000 items of a chat). */
 const CHAT_HELD_LIMIT = 19_000;
@@ -1367,6 +1371,7 @@ export class AgentManager extends EventEmitter {
       unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
       snoozedUntil: this.snoozedUntil(s.id, turn, state, s.provider === "shell"),
+      asleep: (state === "ended" && this.state.state.asleep?.includes(s.id)) || undefined,
       resumeAtMs: this.state.state.resumeAt?.[s.id]?.at,
       workingSinceMs: working ? s.workingSince : undefined,
       queued: this.state.state.queue?.[s.id]?.length ? this.state.state.queue[s.id] : undefined,
@@ -1676,6 +1681,7 @@ export class AgentManager extends EventEmitter {
     if (shelvedOne) this.unshelve(shelvedOne);
     const hc = this.needHc();
     const s = this.need(id);
+    this.wake(id);
     if (s.term.state === "live") return this.view(s);
     // The resumed CLI's background sub-agents are settled again when it ends.
     s.subagentsSettled = false;
@@ -1755,7 +1761,36 @@ export class AgentManager extends EventEmitter {
 
   async send(id: string, text: string, images: string[] = []) {
     const s = this.need(id);
+    // Snoozed (or ended with a session to go back to): the message wakes it.
+    if (s.term.state !== "live" && this.wakes(s)) return this.wakeWith(s, text, images);
+    // Its first message (or the one that woke it) still waits for the CLI: this one goes after it.
+    if (s.term.state === "live" && s.pendingPrompt && !text.startsWith("/") && (text.trim() || images.length)) {
+      this.queueMessage(s.id, text, images);
+      return { started: false, queued: true };
+    }
     return this.inOrder(s, () => this.sendNow(s, text, images));
+  }
+
+  /** Whether a message to this ended agent may resume its CLI: one Shepherd snoozed, or any agent
+   * CLI (not a shell or a worktree's script) whose session the CLI can still resume. */
+  private wakes(s: Session): boolean {
+    if (s.provider === "shell" || !s.sessionId) return false;
+    const role = s.term.labels?.[L.role];
+    if (role && role !== "bot") return false;
+    return !!this.state.state.asleep?.includes(s.id) || this.canResume(s.provider, s.term.cwd, s.sessionId);
+  }
+
+  /** Resume the CLI, and give it the message once it is ready, as a new agent's first message goes
+   * (see flushPending): after its first idle, or Codex's composer on screen. A second message sent
+   * meanwhile waits in the queue behind it (see `send`). */
+  private async wakeWith(s: Session, text: string, images: string[]) {
+    await this.resume(s.id);
+    if (!text.trim() && !images.length) return { started: false };
+    this.noteCommand(s.provider, text);
+    if (images.length && s.provider === "codex") s.pendingImages = { text, images };
+    this.setPending(s, [text, images.map(pathArg).join(" ")].filter((x) => x.trim()).join("\n"));
+    this.markDirty(s.id);
+    return { started: true, woke: true };
   }
 
   /** A level read from the screen or transcript that an effort ADE just picked holds over. */
@@ -2537,7 +2572,78 @@ export class AgentManager extends EventEmitter {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address });
+    // Stopped by the user: ended as they asked, not snoozed.
+    this.wake(id);
     this.markDirty(id);
+  }
+
+  // ---- auto-snooze: an agent left idle long enough has its CLI stopped to free memory. It keeps its
+  // place in the sidebar (a green leaf) and its chat; a message resumes the CLI (see `send`).
+
+  /** Minutes an agent may sit idle before Shepherd stops its CLI (prefs.snoozeIdleMinutes): 240 unless
+   * the user chose another; 0 is off. */
+  snoozeIdleMinutes(): number {
+    const v = this.state.state.prefs.snoozeIdleMinutes;
+    if (v === undefined || v === null) return SNOOZE_IDLE_DEFAULT;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  /** Drop an agent's asleep mark (resumed, stopped by the user, or gone). */
+  private wake(id: string, save = true) {
+    const list = this.state.state.asleep;
+    if (!list?.includes(id)) return;
+    const rest = list.filter((x) => x !== id);
+    this.state.state.asleep = rest.length ? rest : undefined;
+    if (save) this.state.save();
+    this.markDirty(id);
+  }
+
+  /** Whether Shepherd may snooze it now: an agent CLI resting where nobody looks, with nothing waiting
+   * on it, idle since before `cutoff`, and a session its CLI can resume. */
+  private maySnooze(s: Session, cutoff: number): boolean {
+    if (s.provider !== "claude" && s.provider !== "codex" && s.provider !== "pi") return false;
+    if (s.term.labels?.[L.role]) return false;
+    if (s.term.state !== "live") return false;
+    const st = this.viewState(s);
+    if (st !== "idle" && st !== "done") return false;
+    if (s.prompt || s.pendingPrompt || s.rewinding || s.typing || s.flushingQueue) return false;
+    if (this.state.state.queue?.[s.id]?.length || this.state.state.resumeAt?.[s.id]) return false;
+    if (this.openChats.has(s.id) || [...this.streams.values()].some((t) => t.agentId === s.id)) return false;
+    if (this.turnJobs.has(s.id) || this.busyEarly.has(s.id)) return false;
+    // Its background sub-agents and shells would end with the CLI.
+    for (const id of s.tasks) if (s.items.get(id)?.kind === "tool" && (s.items.get(id) as { status: string }).status === "running") return false;
+    if (Math.max(this.view(s).activityMs, s.lastSendMs ?? 0) > cutoff) return false;
+    return !!s.sessionId && this.canResume(s.provider, s.term.cwd, s.sessionId);
+  }
+
+  private snoozing = false;
+  /** Snooze the agents that sat idle past the user's limit (every minute, on each machine). */
+  async tickSnooze(now = Date.now()): Promise<string[]> {
+    const mins = this.snoozeIdleMinutes();
+    if (!mins || !this.hc || !this.connected || this.snoozing) return [];
+    this.snoozing = true;
+    const done: string[] = [];
+    try {
+      for (const s of [...this.sessions.values()]) {
+        if (!this.maySnooze(s, now - mins * 60_000)) continue;
+        // Marked first, so the end the kill brings shows as a snooze, not an exit.
+        this.state.state.asleep = [...(this.state.state.asleep ?? []).filter((x) => x !== s.id), s.id];
+        this.state.save();
+        try {
+          await this.hc.call("terminal.kill", { terminal: s.term.address });
+          done.push(s.id);
+          this.emit("log", `snoozed ${s.id} after ${mins} idle minutes`);
+        } catch (e) {
+          this.wake(s.id);
+          this.emit("log", `snooze ${s.id}: ${(e as Error).message}`);
+        }
+        this.markDirty(s.id);
+      }
+    } finally {
+      this.snoozing = false;
+    }
+    return done;
   }
 
   /** Stop an agent and keep it in the archive; with `forget` (a worktree's own terminals), it just goes. */
@@ -2580,6 +2686,7 @@ export class AgentManager extends EventEmitter {
     delete this.state.state.seenTurn[id];
     if (this.state.state.pinned) this.state.state.pinned = this.state.state.pinned.filter((x) => x !== id);
     if (this.state.state.snoozed) delete this.state.state.snoozed[id];
+    this.wake(id, false);
     if (this.state.state.resumeAt) delete this.state.state.resumeAt[id];
     if (this.state.state.queue) delete this.state.state.queue[id];
     this.noteRetry.delete(id);
@@ -3898,8 +4005,9 @@ export class AgentManager extends EventEmitter {
 
   private upkeepTimers: ReturnType<typeof setTimeout>[] = [];
   /** What every core keeps doing, a remote machine's daemon too: "Continue at" resumes every 30 s,
-   * and worktree cleanup (off unless turned on) a minute after start, then every ten. */
-  startUpkeep(o: { resumes?: boolean; resumeMs?: number; cleanupFirstMs?: number; cleanupMs?: number } = {}) {
+   * worktree cleanup (off unless turned on) a minute after start, then every ten, and auto-snooze
+   * every minute. */
+  startUpkeep(o: { resumes?: boolean; resumeMs?: number; cleanupFirstMs?: number; cleanupMs?: number; snoozeMs?: number } = {}) {
     if (this.upkeepTimers.length) return;
     const t = (x: ReturnType<typeof setTimeout>) => (x.unref?.(), this.upkeepTimers.push(x));
     if (o.resumes !== false) {
@@ -3909,6 +4017,7 @@ export class AgentManager extends EventEmitter {
     }
     t(setTimeout(() => void this.tickCleanup(), o.cleanupFirstMs ?? 60_000));
     t(setInterval(() => void this.tickCleanup(), o.cleanupMs ?? 10 * 60_000));
+    t(setInterval(() => void this.tickSnooze().catch((e) => this.emit("log", `snooze: ${e.message}`)), o.snoozeMs ?? 60_000));
   }
 
   stopUpkeep() {
@@ -3917,16 +4026,21 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The Mac's worktree rules, as its hub sends them to a remote machine: kept in this core's prefs. */
-  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown }) {
+  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown; snoozeIdleMinutes?: unknown }) {
     const prefs = this.state.state.prefs as Record<string, unknown>;
     const c = p.cleanup && typeof p.cleanup === "object" ? (p.cleanup as CleanupPrefs) : undefined;
     const cleanup = c ? { merged: c.merged === true, ...(Number(c.unusedDays) > 0 ? { unusedDays: Number(c.unusedDays) } : {}) } : undefined;
     const prefix = typeof p.branchPrefix === "string" ? p.branchPrefix : undefined;
-    if (JSON.stringify(prefs.cleanup) === JSON.stringify(cleanup) && prefs.branchPrefix === prefix) return;
+    // Missing: the Mac keeps the default, and so does this machine.
+    const n = Number(p.snoozeIdleMinutes);
+    const snooze = p.snoozeIdleMinutes == null || !Number.isFinite(n) ? undefined : Math.max(0, n);
+    if (JSON.stringify(prefs.cleanup) === JSON.stringify(cleanup) && prefs.branchPrefix === prefix && prefs.snoozeIdleMinutes === snooze) return;
     if (cleanup) prefs.cleanup = cleanup;
     else delete prefs.cleanup;
     if (prefix !== undefined) prefs.branchPrefix = prefix;
     else delete prefs.branchPrefix;
+    if (snooze !== undefined) prefs.snoozeIdleMinutes = snooze;
+    else delete prefs.snoozeIdleMinutes;
     this.state.save();
   }
 

@@ -104,6 +104,8 @@ export const state = {
   /** Machines removed while out of reach (the hub's pending-revokes.json). */
   revokes: [] as { slug: string; name: string; device: string; command: string; atMs: number }[],
   agents: AGENTS.map((a) => ({ ...a })),
+  /** What Settings saved (prefs.set). */
+  prefs: {} as Record<string, unknown>,
   /** Settings ▸ Phone, as phone.get gives it: off, nothing paired. */
   phone: {
     enabled: false,
@@ -236,7 +238,8 @@ async function handle(m: string, p: any): Promise<unknown> {
       // A message the CLI never gets.
       if (String(p.text).includes("[lost]")) throw new Error("The terminal went away.");
       if (!String(p.text).startsWith("/")) {
-        state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1 } : x));
+        // A snoozed agent wakes: its CLI resumed, the message given it once ready.
+        state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1, asleep: undefined } : x));
         emit("agents", { agents: state.agents, full: true });
         emit("chat.items", { id: p.id, items: [{ id: `sent-${calls().length}`, kind: "user", text: p.text, ts: new Date().toISOString() }] });
       }
@@ -335,7 +338,11 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "clis.installed":
       if (p.machine === "buildbox" && state.bareBuildbox) return [{ id: "claude" }, { id: "codex" }, { id: "pi" }];
       return p.machine === "buildbox" ? [{ id: "claude", path: "/usr/bin/claude" }, { id: "codex" }, { id: "pi", path: "/usr/bin/pi" }] : null;
+    case "prefs.set":
+      state.prefs = { ...state.prefs, ...p };
+      return state.prefs;
     case "prefs.get":
+      return { ...state.prefs };
     case "providers.efforts":
       return {};
     default:
@@ -364,6 +371,11 @@ function setBuildbox(m: Partial<Machine>) {
 
 /** The scripted changes a harness's buttons play. */
 export const play = {
+  /** The login agent sat idle long enough: Shepherd stopped its CLI (snoozed). */
+  snoozed() {
+    state.agents = state.agents.map((x) => (x.id === "a1" ? { ...x, state: "ended" as const, asleep: true, exitCode: 143, sessionId: "s-a1" } : x));
+    emit("agents", { agents: state.agents, full: true });
+  },
   /** buildbox removed while out of reach: forgotten here, its key for this Mac still there. */
   pendingRevoke() {
     state.revokes = [{ slug: "buildbox", name: "buildbox", device: "d_41ab09ee", command: "ade-core serve devices rm d_41ab09ee", atMs: now }];

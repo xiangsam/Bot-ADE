@@ -16,8 +16,8 @@ const agent = (id: string) => ({ id, title: id, terminal: "t1", provider: "claud
 const online = (k: ReturnType<typeof makeHub>, slug = "buildbox") => until(() => state(k, slug) === "online", 3_000, `${slug} online`);
 const hang = () => new Promise(() => {});
 
-test("this Mac's worktree rules reach each machine after its hello and when they change; an older daemon is left alone quietly", async () => {
-  const prefs: any = { cleanup: { merged: true, unusedDays: 7 }, branchPrefix: "sam/", theme: "dark" };
+test("this Mac's upkeep rules (worktrees, auto-snooze) reach each machine after its hello and when they change; an older daemon is left alone quietly", async () => {
+  const prefs: any = { cleanup: { merged: true, unusedDays: 7 }, branchPrefix: "sam/", snoozeIdleMinutes: 60, theme: "dark" };
   const local = {
     "agents.list": () => [],
     hello: () => ({}),
@@ -31,9 +31,12 @@ test("this Mac's worktree rules reach each machine after its hello and when they
     await online(k);
     await online(k, "oldbox");
     await until(() => box.names().includes("tunnel.upkeep") && old.names().includes("tunnel.upkeep"));
-    assert.deepEqual(box.last("tunnel.upkeep"), { cleanup: { merged: true, unusedDays: 7 }, branchPrefix: "sam/" });
+    assert.deepEqual(box.last("tunnel.upkeep"), { cleanup: { merged: true, unusedDays: 7 }, branchPrefix: "sam/", snoozeIdleMinutes: 60 });
     await k.hub.request("prefs.set", { branchPrefix: "x/" }, "app");
     await until(() => box.last("tunnel.upkeep").branchPrefix === "x/");
+    // Auto-snooze's limit goes too, so idle agents there are snoozed as they are here.
+    await k.hub.request("prefs.set", { snoozeIdleMinutes: 0 }, "app");
+    await until(() => box.last("tunnel.upkeep").snoozeIdleMinutes === 0);
     // Other prefs aren't the machine's business.
     const n = box.names().filter((m) => m === "tunnel.upkeep").length;
     await k.hub.request("prefs.set", { theme: "light" }, "app");

@@ -62,6 +62,8 @@ export interface AdeState {
   resumeAt?: Record<string, { at: number; text: string }>;
   /** Agents snoozed out of the sidebar's way: until when, and the turn they were on (a new turn wakes them). */
   snoozed?: Record<string, { until: number; turn: number }>;
+  /** Agents whose CLI Shepherd stopped after they sat idle (auto-snooze): they wake on the next message. */
+  asleep?: string[];
   /** Agents marked unread by hand (until they are next looked at). */
   markedUnread?: string[];
   /** Each dispatched worker's state and turn as the bot last heard of it: survives a restart, so a

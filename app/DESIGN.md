@@ -366,11 +366,17 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **Everything is read once** before the first agent starts. The agents start one after another, so each worktree's folder and branch are free for the next. Cancel and Escape wait for the run, and a failure names its harness ("Couldn't start Codex"). The first agent is selected at the end, not each one in turn.
 - **A CLI's trust question** ("Quick safety check… do you trust…") has its own card label, "Trust Folder", with the lock glyph. It is no longer called Run Command.
 
-## Snooze (v0.16.18)
+## Snooze: idle agents' CLIs stopped
 
-- **Snooze ▸ For 1 Hour / Until This Evening / Until Tomorrow / Until Next Week**, in an agent's menu next to Pin, with the times Mail uses: an hour, 6 PM (offered before 5 PM), and 9 AM. Each item shows its time ("Until Tomorrow (9:00 AM)", "Until Next Week (Mon 9:00 AM)"). Next week is the coming Monday; on a Sunday that is tomorrow, so "Until Tomorrow" isn't offered too. A snooze that a prompt woke is dropped for good, and a shell wakes only at its time, since its turns are just commands ending. While the agent works or waits for you, Snooze is disabled, since its turn ending would wake it at once.
-- **A snoozed agent moves to "Snoozed"**, folded at the end of the sidebar, with how many it holds. The title opens it. Its rows show when they come back ("Tomorrow 9:00 AM", with a clock), not when they last moved. The agent selected stays visible even while the section is folded, and ↑ ↓ skip a folded section.
-- **It comes back by itself** when the time comes, when it ends another turn, or when it needs you. The core keeps `{until, turn}` per agent in state.json and sends `snoozedUntil` only while those hold. The app compares against a minute clock that ticks only when a snooze ends. Unsnooze is in the same menu. Archiving drops the snooze.
+- **Snooze is Alma's green leaf.** An agent left idle has its CLI stopped to free memory. It keeps its place in the sidebar, with a green leaf (tooltip "Snoozed: its CLI was stopped to save memory. Send a message to wake it."), and its chat. Opening it shows the chat without resuming anything. The composer stays, with a quiet line on its top edge: leaf, "Snoozed · send a message to wake it". Sending wakes it: the core resumes the CLI on its session and gives it the message once the CLI is ready, as a new agent's first message goes (Claude Code and Pi after their first idle, Codex once its composer shows). A second message sent meanwhile waits in the queue behind it. Images go too (Codex's as pastes).
+- **When.** Every minute, on this Mac and on each machine (the upkeep timer), the core snoozes an agent that is a Claude Code, Codex or Pi agent (not Shepherd, a script or a shell); is live and idle or done (not starting, working or waiting for you); has nothing queued, no first message waiting, no "Continue at"; isn't open on screen or attached in a terminal; has a session its CLI can resume; and has been idle longer than the limit. **Settings ▸ Agents ▸ Snooze idle agents**: Off, After 1 hour, After 4 hours (the default), After 1 day (`prefs.snoozeIdleMinutes`). The hub sends it to each machine with the worktree rules (`tunnel.upkeep`).
+- **Snoozed, not stopped.** The core marks the agent (`asleep` in state.json) before it stops the CLI, and the view says `asleep: true`. Resuming, Stop and Archive drop the mark. An agent that ended by itself or that you stopped keeps the Session ended bar with Resume; its row shows the leaf too, with the tooltip "Stopped: its CLI isn't running. Open it and press Resume to go on."
+
+## Remind Me Later (v0.16.18, first called Snooze)
+
+- **Remind Me Later… ▸ For 1 Hour / Until This Evening / Until Tomorrow / Until Next Week**, in an agent's menu next to Pin, with the times Mail uses: an hour, 6 PM (offered before 5 PM), and 9 AM. Each item shows its time ("Until Tomorrow (9:00 AM)", "Until Next Week (Mon 9:00 AM)"). Next week is the coming Monday; on a Sunday that is tomorrow, so "Until Tomorrow" isn't offered too. A reminder that a prompt ended is dropped for good, and a shell comes back only at its time, since its turns are just commands ending. While the agent works or waits for you, the item is disabled ("Can't Remind Later While Working"), since its turn ending would bring it back at once.
+- **The agent moves to "Later"**, folded at the end of the sidebar, with how many it holds. The title opens it. Its rows show when they come back ("Tomorrow 9:00 AM", with a clock; read aloud as "Back tomorrow at 9:00 AM"), not when they last moved. The agent selected stays visible even while the section is folded, and ↑ ↓ skip a folded section.
+- **It comes back by itself** when the time comes, when it ends another turn, or when it needs you. The core keeps `{until, turn}` per agent in state.json (`snoozed`, its old name) and sends `snoozedUntil` only while those hold. The app compares against a minute clock that ticks only when one ends. Bring Back Now is in the same menu. Archiving drops it.
 
 ## Usage, and continuing after a limit (v0.16.20)
 
@@ -467,7 +473,7 @@ Every item of both reviews is done, except those marked otherwise. Versions are 
 | Settings window, rebindable shortcuts with clashes | `Settings.tsx`, `lib/commands.ts` | done |
 | @-mentions and file quick open in ⌘K | `lib/mentions.ts`, `Shell.tsx` | done |
 | Prompt type, plan card, multi-select checkboxes | `lib/promptkind.ts`, `Composer.tsx`, core `prompt.ts` | done |
-| Pin (⇧⌘P, v0.16.59), snooze, mark unread, group by repo; working rows keep their place (by turn start, v0.16.59) | `actions.ts`, `Sidebar.tsx`, `store.ts` `timeSections` | done |
+| Pin (⇧⌘P, v0.16.59), Remind Me Later, auto-snooze, mark unread, group by repo; working rows keep their place (by turn start, v0.16.59) | `actions.ts`, `Sidebar.tsx`, `store.ts` `timeSections` | done |
 | Live durations, go to message, rewind, copy as Markdown | `ChatView.tsx`, `actions.ts`, `markdown.ts` | done |
 | Onboarding: installed CLIs, recent folders | `Welcome.tsx` | done |
 | File paths as links | `lib/filelinks.ts` | done |

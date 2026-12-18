@@ -329,7 +329,8 @@ const CARD_HOLD_MS = 600;
 
 function ChatBody(props: { id: string; shown: boolean }) {
   const a = () => agentById(props.id);
-  const ended = computed(() => a()?.state === "ended");
+  // A snoozed agent keeps its composer: a message wakes it.
+  const ended = computed(() => a()?.state === "ended" && !a()?.asleep);
   const blocked = computed(() => a()?.state === "blocked");
   // The card stays a moment after the agent stops waiting. An answer often takes the CLI straight
   // to its next prompt (the next of several questions) with a read of the screen between, where

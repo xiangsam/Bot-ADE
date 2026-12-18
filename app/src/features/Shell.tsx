@@ -396,8 +396,8 @@ export function CommandPalette() {
       if (!a.role) {
         list.push({ id: "pin", label: a.pinned ? `Unpin “${a.title}”` : `Pin “${a.title}”`, group: "Actions", shortcut: shortcutOf("pin") });
         const resting = !(a.state === "working" || a.state === "starting" || a.state === "blocked" || a.state === "error");
-        if (isSnoozed(a)) list.push({ id: "unsnooze", label: `Unsnooze “${a.title}”`, group: "Actions" });
-        else if (resting) snoozeChoices().forEach((c, i) => list.push({ id: `snooze:${i}`, label: `Snooze ${choiceText(c)}`, group: "Actions", keywords: ["later", "hide"] }));
+        if (isSnoozed(a)) list.push({ id: "unsnooze", label: `Bring Back “${a.title}”`, group: "Actions" });
+        else if (resting) snoozeChoices().forEach((c, i) => list.push({ id: `snooze:${i}`, label: `Remind Me Later: ${choiceText(c)}`, group: "Actions", keywords: ["later", "remind", "hide"] }));
       }
       list.push({ id: "archive", label: `Archive “${a.title}”${archiveAsks(a) ? "…" : ""}`, group: "Actions" });
     }

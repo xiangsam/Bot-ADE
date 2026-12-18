@@ -1,5 +1,6 @@
-// Snooze: an agent out of the way until a time, as Mail and T3 snooze. It comes back by itself when
-// the time comes, when it finishes another turn, or when it needs you (the core decides the last two).
+// Remind Me Later: an agent out of the way until a time, as Mail's snooze. It comes back by itself
+// when the time comes, when it finishes another turn, or when it needs you (the core decides the
+// last two). (Not the sidebar's "Snoozed" leaf: that is an agent whose idle CLI Shepherd stopped.)
 
 export interface SnoozeChoice {
   label: string;
@@ -34,6 +35,19 @@ export function wakeText(until: number, now = Date.now()): string {
   if (days === 1) return `Tomorrow ${time}`;
   if (days <= 7) return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
   return `${d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time}`;
+}
+
+/** When it comes back, said in full: "Back at 6:00 PM", "Back tomorrow at 9:00 AM", "Back Mon at 9:00 AM". */
+export function backText(until: number, now = Date.now()): string {
+  const d = new Date(until);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const day0 = new Date(now);
+  day0.setHours(0, 0, 0, 0);
+  const days = Math.floor((until - day0.getTime()) / 86_400_000);
+  if (days <= 0) return `Back at ${time}`;
+  if (days === 1) return `Back tomorrow at ${time}`;
+  if (days <= 7) return `Back ${d.toLocaleDateString(undefined, { weekday: "short" })} at ${time}`;
+  return `Back ${d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} at ${time}`;
 }
 
 /** A choice as the menu shows it: "Until Tomorrow (9:00 AM)", "Until Next Week (Mon 9:00 AM)", "For 1 Hour (3:23 PM)". */

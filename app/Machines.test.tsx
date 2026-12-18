@@ -175,3 +175,21 @@ test("a machine removed while out of reach stays listed with the command that re
   expect(called(app, "machines.dismissRevoke")).toBe(true);
   await app.waitUntil(() => !app.texts().includes("ade-core serve devices rm d_41ab09ee"));
 });
+
+test("Settings ▸ Agents: Snooze idle agents, after 4 hours unless changed; Off, 1 hour or 1 day are kept", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Play agents pane");
+  await app.waitFor("text:Snooze idle agents");
+  expect(app.texts()).toContain("After 4 hours");
+  expect(app.texts().some((t) => t.startsWith("Its CLI is stopped to save memory."))).toBe(true);
+  await app.press("label:Snooze idle agents");
+  expect(app.menu()!.map((e) => e.label)).toEqual(["Off", "After 1 hour", "After 4 hours", "After 1 day"]);
+  await app.chooseMenuItem("After 1 hour");
+  await app.waitFor("text:After 1 hour");
+  expect(app.texts()).toContain(`prefs: ${JSON.stringify({ snoozeIdleMinutes: 60 })}`);
+  await app.press("label:Snooze idle agents");
+  await app.chooseMenuItem("Off");
+  await app.waitFor("text:Off");
+  expect(app.texts()).toContain(`prefs: ${JSON.stringify({ snoozeIdleMinutes: 0 })}`);
+});
