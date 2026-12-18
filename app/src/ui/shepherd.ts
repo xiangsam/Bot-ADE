@@ -43,6 +43,10 @@ export interface Group {
   x?: number;
   y?: number;
   rotate?: number;
+  /** Drawn on a canvas only: a turn (radians) and a drop that move by themselves (an animated
+   * value the canvas reads as it draws), on top of `rotate` and `y`. */
+  spin?: unknown;
+  lift?: unknown;
   ox?: number;
   oy?: number;
   scale?: number;
@@ -120,21 +124,44 @@ function eyes(mood: Mood): Group[] {
   return [{ parts: [socket(204), socket(308)] }, bead(204), bead(308)];
 }
 
-/** The head in a mood. `phase` (radians, advancing over time) twitches an ear at work, bobs it
- * when happy and perks its ears when it needs you. Shapes are on the 512 grid ([GRID]). */
-export function shepherd(mood: Mood, phase = 0): Group[] {
+/** What moves, as animated values a canvas plays by itself (see ShepherdAvatar): the upright
+ * ear's and the flopped ear's turns and the head's tilt (radians, all of each), and its drop. */
+export interface ShepherdMotion {
+  earUp?: unknown;
+  earFlop?: unknown;
+  tilt?: unknown;
+  drop?: unknown;
+}
+
+/** The parts of a mood that move with `phase` (degrees, and the drop in grid units). */
+export function shepherdPose(mood: Mood, phase = 0) {
   const s = Math.sin(phase);
-  // The upright ear: down when sad, relaxed asleep, perked (and bobbing) when it needs you.
-  const earUp = mood === "sad" ? 26 : mood === "sleep" ? 12 : mood === "alert" ? -6 + s * 2 : mood === "work" ? Math.max(0, s) * 5 : 0;
-  // The flopped ear lifts when it needs you, sinks when it's sad.
-  const earFlop = mood === "alert" ? -12 + s * 2 : mood === "sad" ? 10 : mood === "sleep" ? 5 : 0;
-  const tilt = mood === "work" ? -5 : mood === "sad" ? 3 : mood === "happy" ? s * 3 : 0;
-  const drop = mood === "sad" || mood === "sleep" ? 6 : mood === "happy" ? -Math.abs(s) * 5 : 0;
+  return {
+    earUp: mood === "sad" ? 26 : mood === "sleep" ? 12 : mood === "alert" ? -6 + s * 2 : mood === "work" ? Math.max(0, s) * 5 : 0,
+    earFlop: mood === "alert" ? -12 + s * 2 : mood === "sad" ? 10 : mood === "sleep" ? 5 : 0,
+    tilt: mood === "work" ? -5 : mood === "sad" ? 3 : mood === "happy" ? s * 3 : 0,
+    drop: mood === "sad" || mood === "sleep" ? 6 : mood === "happy" ? -Math.abs(s) * 5 : 0,
+  };
+}
+
+/** The head in a mood. `phase` (radians, advancing over time) twitches an ear at work, bobs it
+ * when happy and perks its ears when it needs you; or `motion` moves them on a canvas by itself.
+ * Shapes are on the 512 grid ([GRID]). */
+export function shepherd(mood: Mood, phase = 0, motion?: ShepherdMotion): Group[] {
+  const pose = shepherdPose(mood, phase);
+  // The upright ear: down when sad, relaxed asleep, perked (and bobbing) when it needs you. The
+  // flopped ear lifts when it needs you, sinks when it's sad. What `motion` moves, it moves whole.
+  const earUp = motion?.earUp ? 0 : pose.earUp;
+  const earFlop = motion?.earFlop ? 0 : pose.earFlop;
+  const tilt = motion?.tilt ? 0 : pose.tilt;
+  const drop = motion?.drop ? 0 : pose.drop;
   const face: Group = {
     parts: [],
     shadow: SOFT_DROP,
     y: drop,
     rotate: tilt,
+    spin: motion?.tilt,
+    lift: motion?.drop,
     ox: 256,
     oy: 330,
     children: [
@@ -144,6 +171,7 @@ export function shepherd(mood: Mood, phase = 0): Group[] {
           { d: EAR_UP_IN, fill: "#3C3835", opacity: 0.45, soften: 3.2 },
         ],
         rotate: earUp,
+        spin: motion?.earUp,
         ox: 370,
         oy: 210,
       },
@@ -159,6 +187,7 @@ export function shepherd(mood: Mood, phase = 0): Group[] {
         parts: [{ d: EAR_FLOP_UNDER, fill: "#3D3936" }, { d: EAR_FLOP, fill: EAR_FLOP_FUR }],
         shadow: EAR_SHADOW,
         rotate: earFlop,
+        spin: motion?.earFlop,
         ox: 205,
         oy: 150,
       },
@@ -270,7 +299,7 @@ export interface Ctx {
 /** Draws the head on the 512 grid; `makePath` turns an SVG path into the canvas's Path2D, and
  * `pointsPerUnit` (the drawn size ÷ 512) sizes the shadows, which a canvas gives in points. A
  * group's shadow goes under each of its parts, which reads the same at the app's sizes. */
-export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = "sit", phase = 0, pointsPerUnit = 1) {
+export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = "sit", phase = 0, pointsPerUnit = 1, motion?: ShepherdMotion) {
   c.lineCap = "round";
   c.lineJoin = "round";
   const paint = (f: string | Paint) => {
@@ -288,9 +317,11 @@ export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = 
   const group = (g: Group, inherited?: Shadow) => {
     c.save();
     if (g.x || g.y) c.translate(g.x ?? 0, g.y ?? 0);
-    if (g.rotate) {
+    if (g.lift) c.translate(0, g.lift as number);
+    if (g.rotate || g.spin) {
       c.translate(g.ox ?? 0, g.oy ?? 0);
-      c.rotate((g.rotate * Math.PI) / 180);
+      if (g.rotate) c.rotate((g.rotate * Math.PI) / 180);
+      if (g.spin) c.rotate(g.spin as number);
       c.translate(-(g.ox ?? 0), -(g.oy ?? 0));
     }
     if (g.scale && g.scale !== 1) c.scale(g.scale, g.scale);
@@ -313,7 +344,7 @@ export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = 
     for (const ch of g.children ?? []) group(ch, own);
     c.restore();
   };
-  for (const g of shepherd(mood, phase)) group(g);
+  for (const g of shepherd(mood, phase, motion)) group(g);
   shade(undefined);
   c.globalAlpha = 1;
 }

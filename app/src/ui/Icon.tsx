@@ -1,7 +1,7 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
-import { Canvas, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
-import { drawShepherd, type Mood } from "./shepherd";
+import { Animated, AnimatedValue, Canvas, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
+import { drawShepherd, shepherdPose, type Mood, type ShepherdMotion } from "./shepherd";
 import { reduced } from "./motion";
 import { tint } from "./theme";
 
@@ -647,14 +647,15 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
 export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean }) {
   const size = () => props.size ?? 16;
   const mood = () => props.mood ?? "sit";
-  const phase = signal(0);
+  // Its moves play natively, as animated values the canvas reads while it draws: the head is
+  // drawn once per mood, never again each frame (a redraw each frame blinked it).
+  const motion = signal<ShepherdMotion | undefined>(undefined);
   effect(() => {
     const m = mood();
-    if (reduced() || (m !== "work" && m !== "happy" && m !== "alert")) return phase.set(0);
-    const id = setInterval(() => phase.set(phase() + (m === "alert" ? 0.35 : 0.55)), 60);
-    // Done or needing you, it bobs a few seconds and then sits still: an unread bot can wait hours.
-    const rest = m === "work" ? undefined : setTimeout(() => (clearInterval(id), phase.set(0)), 4000);
-    return () => (clearInterval(id), clearTimeout(rest));
+    if (reduced() || (m !== "work" && m !== "happy" && m !== "alert")) return motion.set(undefined);
+    const played = moveShepherd(m);
+    motion.set(played.motion);
+    return () => played.stop();
   });
   return (
     <Canvas
@@ -662,10 +663,40 @@ export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: bool
       accessibilityElementsHidden
       draw={(c, { width }) => {
         c.scale(width / 512, width / 512);
-        drawShepherd(c as any, pathOf, mood(), phase(), width / 512);
+        drawShepherd(c as any, pathOf, mood(), 0, width / 512, motion());
       }}
     />
   );
+}
+
+/** A mood's moves as looping animated values: each a sine sampled over one swing (as the phase
+ * advanced before), working without end; done or needing you, a few seconds, ending at rest. */
+function moveShepherd(m: Mood): { motion: ShepherdMotion; stop: () => void } {
+  // One swing: the phase went 0.55 rad (0.35 needing you) every 60 ms.
+  const period = Math.round(((2 * Math.PI) / (m === "alert" ? 0.35 : 0.55)) * 60);
+  const iterations: number | "infinite" = m === "work" ? "infinite" : Math.max(1, Math.round(4000 / period));
+  const SAMPLES = 16;
+  const poses = Array.from({ length: SAMPLES + 1 }, (_, i) => shepherdPose(m, (2 * Math.PI * i) / SAMPLES));
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  const channels: { key: keyof ShepherdMotion; at: (p: ReturnType<typeof shepherdPose>) => number }[] = [
+    { key: "earUp", at: (p) => rad(p.earUp) },
+    { key: "earFlop", at: (p) => rad(p.earFlop) },
+    { key: "tilt", at: (p) => rad(p.tilt) },
+    { key: "drop", at: (p) => p.drop },
+  ];
+  const motion: ShepherdMotion = {};
+  const runs: { stop(): void }[] = [];
+  for (const ch of channels) {
+    const frames = poses.map(ch.at);
+    // A part this mood doesn't move stays a number in the drawing.
+    if (frames.every((v) => Math.abs(v - frames[0]) < 1e-6)) continue;
+    const v = new AnimatedValue(frames[0]);
+    const run = Animated.keyframes(v, { keyframes: frames, duration: period, easing: "linear", iterations, frameRate: 30 });
+    void run.start();
+    runs.push(run);
+    motion[ch.key] = v;
+  }
+  return { motion, stop: () => runs.forEach((r) => r.stop()) };
 }
 
 /** Parsed once: the dog redraws each frame while it wags. */
