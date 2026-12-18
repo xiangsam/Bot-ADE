@@ -10,21 +10,22 @@ import { Button } from "../ui/Button";
 import { EmptyRow, Group, PaneHeader, Row, Value } from "../ui/Form";
 import { Toggle } from "../ui/Toggle";
 import { CodeText } from "./Machines";
+import { tr } from "../lib/i18n";
 
 /** Where the host stands with the relay, in a few words. */
 export function phoneStateText(s: Pick<PhoneSettings, "state" | "enabled" | "error">): string {
-  if (!s.enabled || s.state === "off") return "Off";
+  if (!s.enabled || s.state === "off") return tr("Off");
   switch (s.state) {
     case "connected":
-      return "Ready for your phone";
+      return tr("Ready for your phone");
     case "connecting":
-      return "Connecting to the relay…";
+      return tr("Connecting to the relay…");
     case "refused":
-      return "The relay refused this Mac";
+      return tr("The relay refused this Mac");
     case "displaced":
-      return "Another Mac is using this route";
+      return tr("Another Mac is using this route");
   }
-  return "Off";
+  return tr("Off");
 }
 
 export function phoneDotClass(s: Pick<PhoneSettings, "state" | "enabled">): string {
@@ -41,19 +42,19 @@ export function countdownText(ms: number): string {
 }
 
 /** "Online", "Last seen 14:02", "Never connected". */
-export const phoneSeenText = (d: PhoneDevice) => (d.online ? "Online" : d.lastSeenMs ? `Last seen ${listTime(d.lastSeenMs)}` : "Never connected");
+export const phoneSeenText = (d: PhoneDevice) => (d.online ? tr("Online") : d.lastSeenMs ? tr("Last seen %{time}", { time: tr(listTime(d.lastSeenMs)) }) : tr("Never connected"));
 
 async function confirmRemove(d: PhoneDevice) {
   const r = await AlertDialog.show({
-    title: `Remove ${d.name}?`,
-    description: `${d.name} can't reach this Mac any more, at once. To use it again, pair it with a new code.`,
+    title: tr("Remove %{name}?", { name: d.name }),
+    description: tr("%{name} can't reach this Mac any more, at once. To use it again, pair it with a new code.", { name: d.name }),
     actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "remove", label: "Remove", role: "destructive" },
+      { id: "cancel", label: tr("Cancel"), role: "cancel" },
+      { id: "remove", label: tr("Remove"), role: "destructive" },
     ],
   });
   if (r.action !== "remove") return;
-  if (await removePhone(d.id)) toast(`Removed ${d.name}`);
+  if (await removePhone(d.id)) toast(tr("Removed %{name}", { name: d.name }));
 }
 
 const FIELD = "h-[24px] w-[220px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring";
@@ -108,45 +109,45 @@ export function PhonePane() {
   const devices = () => s()?.devices ?? [];
   return (
     <>
-      <PaneHeader title="Phone">
-        <Button label="Pair iPhone…" size="small" disabled={!s()?.enabled} tooltip={s()?.enabled ? undefined : "Turn on Phone access first"} onPress={() => pairing.set(true)} />
+      <PaneHeader title={tr("Phone")}>
+        <Button label={tr("Pair iPhone…")} size="small" disabled={!s()?.enabled} tooltip={s()?.enabled ? undefined : tr("Turn on Phone access first")} onPress={() => pairing.set(true)} />
       </PaneHeader>
       <Group>
         <Row
-          label="Phone access"
+          label={tr("Phone access")}
           dot={s() ? phoneDotClass(s()!) : "bg-faint"}
           detail={s() ? phoneStateText(s()!) : undefined}
           warn={errorAt("access") ?? (s()?.enabled && s()?.error ? s()!.error : undefined)}
           last
         >
-          <Toggle checked={!!s()?.enabled} onChange={(e) => void toggle(e.checked)} accessibilityLabel="Phone access" />
+          <Toggle checked={!!s()?.enabled} onChange={(e) => void toggle(e.checked)} accessibilityLabel={tr("Phone access")} />
         </Row>
       </Group>
-      <Group title="Paired phones">
-        <If when={devices().length > 0} else={<EmptyRow text="No paired phones" />}>
+      <Group title={tr("Paired phones")}>
+        <If when={devices().length > 0} else={<EmptyRow text={tr("No paired phones")} />}>
           <Each of={devices()} key={(d) => d.id}>
             {(d) => (
-              <View accessibilityLabel={`Phone ${d().name}, ${phoneSeenText(d())}`}>
+              <View accessibilityLabel={tr("Phone %{name}, %{state}", { name: d().name, state: phoneSeenText(d()) })}>
                 <Row label={d().name} dot={d().online ? "bg-success" : "bg-faint"} detail={`${phoneSeenText(d())} · ${d().fingerprint}`} last={d().id === devices()[devices().length - 1]?.id}>
-                  <Button label="Remove…" size="small" variant="destructive" onPress={() => void confirmRemove(d())} />
+                  <Button label={tr("Remove…")} size="small" variant="destructive" onPress={() => void confirmRemove(d())} />
                 </Row>
               </View>
             )}
           </Each>
         </If>
       </Group>
-      <Group title="Relay">
+      <Group title={tr("Relay")}>
         <Row
-          label="Address"
+          label={tr("Address")}
           warn={errorAt("relay")}
           accessory={
             <If when={suggested()}>
               <BaseButton
                 onPress={useSuggested}
-                accessibilityLabel={`Use ${suggested()!.endpoint}`}
+                accessibilityLabel={tr("Use %{relay}", { relay: suggested()!.endpoint })}
                 class="self-start rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
               >
-                <Text class="text-[11px] text-primary">{`Use ${suggested()!.endpoint}`}</Text>
+                <Text class="text-[11px] text-primary">{tr("Use %{relay}", { relay: suggested()!.endpoint })}</Text>
               </BaseButton>
             </If>
           }
@@ -157,18 +158,18 @@ export function PhonePane() {
             onBlur={() => void saveRelay()}
             onSubmit={() => void saveRelay()}
             placeholder={suggested()?.endpoint ?? "relay.example.net:7440"}
-            accessibilityLabel="Relay address"
+            accessibilityLabel={tr("Relay address")}
             autoCorrect={false}
             autoCapitalize="none"
             class={FIELD}
           />
         </Row>
-        <Row label="TLS" help="Use wss:// once the relay has a certificate.">
-          <Toggle checked={!!s()?.relay?.useTls} disabled={!s()?.relay} onChange={(e) => void save({ useTls: e.checked }, "relay")} accessibilityLabel="Relay TLS" />
+        <Row label="TLS" help={tr("Use wss:// once the relay has a certificate.")}>
+          <Toggle checked={!!s()?.relay?.useTls} disabled={!s()?.relay} onChange={(e) => void save({ useTls: e.checked }, "relay")} accessibilityLabel={tr("Relay TLS")} />
         </Row>
         <Row
-          label="Operator token"
-          help={s()?.hasToken ? "Saved on this Mac. Enter a new one to replace it." : "The relay's operator token, entered once."}
+          label={tr("Operator token")}
+          help={s()?.hasToken ? tr("Saved on this Mac. Enter a new one to replace it.") : tr("The relay's operator token, entered once.")}
           warn={errorAt("token")}
           last={!s()?.fingerprint}
         >
@@ -178,15 +179,15 @@ export function PhonePane() {
             onChange={({ value }) => token.set(value)}
             onBlur={() => void saveToken()}
             onSubmit={() => void saveToken()}
-            placeholder={s()?.hasToken ? "Saved" : "Token"}
-            accessibilityLabel="Operator token"
+            placeholder={s()?.hasToken ? tr("Saved") : tr("Token")}
+            accessibilityLabel={tr("Operator token")}
             autoCorrect={false}
             autoCapitalize="none"
             class={FIELD}
           />
         </Row>
         <If when={s()?.fingerprint}>
-          <Row label="This Mac's key" help="Your phone shows this key when it pairs: check that they match." last>
+          <Row label={tr("This Mac's key")} help={tr("Your phone shows this key when it pairs: check that they match.")} last>
             <Value mono text={s()!.fingerprint!} />
           </Row>
         </If>
@@ -235,7 +236,7 @@ export function PairPhoneSheet(props: { open: boolean; onClose: () => void }) {
     const p = phonePaired();
     if (!props.open || !p || p.at < since || done()) return;
     done.set(p.name);
-    toast(`Paired: ${p.name}`);
+    toast(tr("Paired: %{name}", { name: p.name }));
     closing = setTimeout(close, 1200);
   });
   const left = () => (pairing() ? pairing()!.expMs - nowMs() : 0);
@@ -244,29 +245,29 @@ export function PairPhoneSheet(props: { open: boolean; onClose: () => void }) {
     <Dialog
       open={props.open}
       onOpenChange={(e) => !e.open && close()}
-      accessibilityLabel="Pair iPhone"
+      accessibilityLabel={tr("Pair iPhone")}
       animation="fade"
       backdropClass="bg-transparent"
       class="m-auto w-[400px] max-w-full items-center gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
     >
       <View class="w-full gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">
-          Pair iPhone
+          {tr("Pair iPhone")}
         </Text>
-        <Text class="text-[12px] leading-[16px] text-muted-foreground">Open the Camera on your iPhone and point it at the code. It works once, for a few minutes.</Text>
+        <Text class="text-[12px] leading-[16px] text-muted-foreground">{tr("Open the Camera on your iPhone and point it at the code. It works once, for a few minutes.")}</Text>
       </View>
       <If
         when={done()}
         else={
           <View class="h-[248px] w-[248px] items-center justify-center rounded-[10px] border border-line bg-white p-1">
-            <If when={pairing() && !expired()} else={<Text class="text-[12px] text-muted-foreground">{expired() ? "This code has expired." : error() ? "" : "Making a code…"}</Text>}>
-              <Image src={pairing()!.png} accessibilityLabel="Pairing QR code" class="h-[236px] w-[236px]" />
+            <If when={pairing() && !expired()} else={<Text class="text-[12px] text-muted-foreground">{expired() ? tr("This code has expired.") : error() ? "" : tr("Making a code…")}</Text>}>
+              <Image src={pairing()!.png} accessibilityLabel={tr("Pairing QR code")} class="h-[236px] w-[236px]" />
             </If>
           </View>
         }
       >
         <View class="h-[248px] w-[248px] items-center justify-center">
-          <Text class="text-[15px] font-semibold text-foreground">{`Paired: ${done()}`}</Text>
+          <Text class="text-[15px] font-semibold text-foreground">{tr("Paired: %{name}", { name: done()! })}</Text>
         </View>
       </If>
       <If when={error()}>
@@ -274,27 +275,27 @@ export function PairPhoneSheet(props: { open: boolean; onClose: () => void }) {
       </If>
       <If when={pairing() && !done()}>
         <View class="w-full overflow-hidden rounded-[10px] border border-line bg-card">
-          <Row label="This Mac's key" detail={pairing()!.fingerprint}>
+          <Row label={tr("This Mac's key")} detail={pairing()!.fingerprint}>
             <View />
           </Row>
-          <Row label={expired() ? "Expired" : "Expires in"} last>
-            <Text class="font-mono text-[12px] text-muted-foreground" accessibilityLabel={expired() ? "Expired" : `Expires in ${countdownText(left())}`}>
+          <Row label={expired() ? tr("Expired") : tr("Expires in")} last>
+            <Text class="font-mono text-[12px] text-muted-foreground" accessibilityLabel={expired() ? tr("Expired") : tr("Expires in %{time}", { time: countdownText(left()) })}>
               {expired() ? "—" : countdownText(left())}
             </Text>
           </Row>
         </View>
-        <Text class="w-full text-[11px] leading-[15px] text-muted-foreground">The phone shows this key before it pairs: check that they match. Anyone with the code can pair until it is used.</Text>
+        <Text class="w-full text-[11px] leading-[15px] text-muted-foreground">{tr("The phone shows this key before it pairs: check that they match. Anyone with the code can pair until it is used.")}</Text>
       </If>
       <View class="w-full flex-row items-center justify-end gap-2">
         <If when={expired()}>
-          <Button label="New Code" onPress={() => void fetchLink()} />
+          <Button label={tr("New Code")} onPress={() => void fetchLink()} />
         </If>
         <Button
-          label="Copy Link"
+          label={tr("Copy Link")}
           disabled={!pairing() || expired() || !!done()}
-          onPress={() => void Clipboard.writeText(pairing()!.link).then(() => toast("Copied the pairing link"), () => {})}
+          onPress={() => void Clipboard.writeText(pairing()!.link).then(() => toast(tr("Copied the pairing link")), () => {})}
         />
-        <Button label="Done" variant="prominent" onPress={close} />
+        <Button label={tr("Done")} variant="prominent" onPress={close} />
       </View>
     </Dialog>
   );

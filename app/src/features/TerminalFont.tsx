@@ -5,6 +5,7 @@ import { monoFonts, refreshMonoFonts, setSetting, settings, terminalFontFamily, 
 import { Row } from "../ui/Form";
 import { PickDown, type PickItem } from "../ui/PickMenu";
 import { tint } from "../ui/theme";
+import { tr } from "../lib/i18n";
 
 const SYSTEM = "SF Mono";
 export const TERMINAL_SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20];
@@ -16,11 +17,11 @@ export function terminalFontItems(installed: readonly string[], current: string 
   const listed = [...installed];
   if (current && !listed.includes(current)) listed.push(current);
   return [
-    { label: `System (${SYSTEM})`, checked: !current, onSelect: () => set(undefined) },
+    { label: tr("System (%{font})", { font: SYSTEM }), checked: !current, onSelect: () => set(undefined) },
     ...(listed.length ? [{ type: "separator" as const }] : []),
     ...listed.map((f) => ({ label: f, checked: current === f, onSelect: () => set(f) })),
     { type: "separator" as const },
-    { label: "Other…", onSelect: other },
+    { label: tr("Other…"), onSelect: other },
   ];
 }
 
@@ -37,14 +38,14 @@ export function TerminalFontRows() {
   const size = () => terminalFontSize();
   return (
     <>
-      <Row label="Font">
+      <Row label={tr("Font")}>
         <If
           when={typing()}
           else={
             <PickDown
               keep
               label={terminalFontFamily() ?? SYSTEM}
-              a11y={`Terminal font: ${terminalFontFamily() ?? SYSTEM}. Change`}
+              a11y={tr("Terminal font: %{font}. Change", { font: terminalFontFamily() ?? SYSTEM })}
               placement="bottom"
               align="end"
               items={() => terminalFontItems(monoFonts(), terminalFontFamily(), () => (draft.set(""), typing.set(true)))}
@@ -57,26 +58,26 @@ export function TerminalFontRows() {
             onSubmit={commit}
             onBlur={commit}
             autoFocus
-            placeholder={terminalFontFamily() ?? "Font name"}
-            accessibilityLabel="Terminal font name"
+            placeholder={terminalFontFamily() ?? tr("Font name")}
+            accessibilityLabel={tr("Terminal font name")}
             autoCorrect={false}
             autoCapitalize="none"
             class="h-[26px] w-[180px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
           />
         </If>
       </Row>
-      <Row label="Size">
+      <Row label={tr("Size")}>
         <PickDown
           keep
           label={`${size()} pt`}
-          a11y="Terminal font size"
+          a11y={tr("Terminal font size")}
           placement="bottom"
           align="end"
           items={() => TERMINAL_SIZES.map((s) => ({ label: `${s} pt`, checked: s === size(), onSelect: () => setSetting("terminalFont", s === 12 ? undefined : s) }))}
         />
       </Row>
       {/* The terminal's own ground and font: what a CLI's screen will look like. */}
-      <View class="mx-3.5 my-2.5 rounded-[8px] bg-terminal px-3 py-2" accessibilityLabel="Terminal font preview">
+      <View class="mx-3.5 my-2.5 rounded-[8px] bg-terminal px-3 py-2" accessibilityLabel={tr("Terminal font preview")}>
         <Text class={terminalFontFamily() ? "" : "font-mono"} style={{ ...(terminalFontFamily() ? { fontFamily: terminalFontFamily() } : {}), fontSize: size(), color: tint("terminal-foreground") }}>
           {"❯ npm test  0O 1lI  {}[]  中文对齐  ──────"}
         </Text>

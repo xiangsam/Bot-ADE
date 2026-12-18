@@ -40,6 +40,7 @@ import {
   worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText } from "../store";
 import { startInWorktreeItems } from "./NewMenu";
 import { gitStep } from "./Git";
+import { tr } from "../lib/i18n";
 
 export async function rename(id: string, current: string) {
   const r = await AlertDialog.show({
@@ -162,7 +163,7 @@ export async function cleanUpNow(days: number) {
   let found: { slug: string; list: Gone[] }[];
   try {
     const skip = (name: string) => (e: Error): Gone[] => {
-      toast(`${name}: ${e.message}`, "error");
+      toast(tr("%{name}: %{error}", { name, error: e.message }), "error");
       return [];
     };
     const [mine, ...theirs] = await Promise.all([ask("local", true), ...remote.map((m) => ask(m.slug, true).catch(skip(m.name)))]);
@@ -170,15 +171,15 @@ export async function cleanUpNow(days: number) {
   } catch (e) {
     return toast(String((e as Error).message), "error");
   }
-  const list = found.flatMap((f) => f.list.map((g) => ({ ...g, label: f.slug === "local" ? g.branch : `${g.branch} on ${nameOf(f.slug)}` })));
-  if (!list.length) return toast(`Nothing to clean up: no worktree is merged and idle, or unused for ${days} days.`);
-  const why = (g: Gone) => (g.reason === "merged" ? "pull request merged" : `unused for ${g.days} days`);
+  const list = found.flatMap((f) => f.list.map((g) => ({ ...g, label: f.slug === "local" ? g.branch : tr("%{branch} on %{machine}", { branch: g.branch, machine: nameOf(f.slug) }) })));
+  if (!list.length) return toast(tr("Nothing to clean up: no worktree is merged and idle, or unused for %{days} days.", { days }));
+  const why = (g: Gone) => (g.reason === "merged" ? tr("pull request merged") : tr("unused for %{days} days", { days: g.days ?? 0 }));
   const r = await AlertDialog.show({
-    title: list.length === 1 ? `Remove “${list[0].label}”?` : `Remove ${list.length} worktrees?`,
-    description: `${list.map((g) => `${g.label}: ${why(g)}`).join("\n")}\n\nTheir agents are archived; each is checked again just before it goes.`,
+    title: list.length === 1 ? tr("Remove “%{name}”?", { name: list[0].label }) : tr("Remove %{n} worktrees?", { n: list.length }),
+    description: `${list.map((g) => tr("%{name}: %{error}", { name: g.label, error: why(g) })).join("\n")}\n\n${tr("Their agents are archived; each is checked again just before it goes.")}`,
     actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "remove", label: list.length === 1 ? "Remove Worktree" : `Remove ${list.length} Worktrees`, role: "destructive" },
+      { id: "cancel", label: tr("Cancel"), role: "cancel" },
+      { id: "remove", label: list.length === 1 ? tr("Remove Worktree") : tr("Remove %{n} Worktrees", { n: list.length }), role: "destructive" },
     ],
   });
   if (r.action !== "remove") return;
@@ -186,9 +187,9 @@ export async function cleanUpNow(days: number) {
   let removed = 0;
   runs.forEach((x, i) => {
     if (x.status === "fulfilled") removed += x.value.length;
-    else toast(found[i].slug === "local" ? String((x.reason as Error).message) : `${nameOf(found[i].slug)}: ${(x.reason as Error).message}`, "error");
+    else toast(found[i].slug === "local" ? String((x.reason as Error).message) : tr("%{name}: %{error}", { name: nameOf(found[i].slug), error: (x.reason as Error).message }), "error");
   });
-  if (!removed && runs.every((x) => x.status === "fulfilled")) toast("Nothing was removed: they changed since.");
+  if (!removed && runs.every((x) => x.status === "fulfilled")) toast(tr("Nothing was removed: they changed since."));
   refreshWorktrees();
 }
 

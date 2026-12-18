@@ -4,6 +4,7 @@ import { readFile } from "fs/promises";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime, stripFeed } from "./lib/format";
+import { tr } from "./lib/i18n";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
@@ -963,7 +964,7 @@ export interface PendingRevoke {
 const pendingRevokesSig = signal<PendingRevoke[]>([]);
 export const pendingRevokes = () => pendingRevokesSig();
 export async function dismissRevoke(device: string) {
-  const l = await run("Couldn't dismiss it", () => core.call<PendingRevoke[]>("machines.dismissRevoke", { device }));
+  const l = await run(tr("Couldn't dismiss it"), () => core.call<PendingRevoke[]>("machines.dismissRevoke", { device }));
   if (Array.isArray(l)) pendingRevokesSig.set(l);
 }
 export const isLocalSlug = (slug: string | undefined) => !slug || slug === "local";
@@ -1058,14 +1059,14 @@ export async function pairMachine(link: string): Promise<Machine> {
 }
 /** Remove a machine: it drops this Mac's key now, or (offline) once it is reachable again. */
 export async function removeMachine(slug: string): Promise<{ removed: boolean; pending: boolean } | undefined> {
-  const r = await run("Couldn't remove the machine", () => core.call<{ removed: boolean; pending: boolean }>("machines.remove", { slug }));
+  const r = await run(tr("Couldn't remove the machine"), () => core.call<{ removed: boolean; pending: boolean }>("machines.remove", { slug }));
   if (r && !r.pending) machinesSig.update((l) => l.filter((m) => m.slug !== slug));
   else if (r) machinesSig.update((l) => l.map((m) => (m.slug === slug ? { ...m, state: "removing" } : m)));
   return r;
 }
-export const reconnectMachine = (slug: string) => run("Couldn't reconnect", () => core.call("machines.reconnect", { slug }));
+export const reconnectMachine = (slug: string) => run(tr("Couldn't reconnect"), () => core.call("machines.reconnect", { slug }));
 export async function renameMachine(slug: string, name: string) {
-  const m = await run("Couldn't rename the machine", () => core.call<Machine>("machines.rename", { slug, name }));
+  const m = await run(tr("Couldn't rename the machine"), () => core.call<Machine>("machines.rename", { slug, name }));
   if (m) machinesSig.update((l) => l.map((x) => (x.slug === slug ? m : x)));
 }
 
@@ -1090,7 +1091,7 @@ export async function setPhone(p: { endpoint?: string; useTls?: boolean; token?:
 }
 export const pairPhone = () => core.call<PhonePairing>("phone.pair");
 export async function removePhone(id: string) {
-  const r = await run("Couldn't remove the phone", () => core.call("phone.remove", { id }));
+  const r = await run(tr("Couldn't remove the phone"), () => core.call("phone.remove", { id }));
   if (r) await refreshPhone();
   return !!r;
 }
@@ -2218,8 +2219,10 @@ export interface Settings {
   branchPrefix?: string;
   /** Minutes an agent sits idle before its CLI is stopped (snoozed); unset is 240, 0 is off. */
   snoozeIdleMinutes?: number;
+  /** The app's language (lib/i18n.ts); unset is English. */
+  language?: "en" | "zh";
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;

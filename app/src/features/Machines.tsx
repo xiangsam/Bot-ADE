@@ -13,6 +13,7 @@ import { Icon } from "../ui/Icon";
 import { PickDown, type PickItem } from "../ui/PickMenu";
 import { tint } from "../ui/theme";
 import { codeSpans } from "./Composer";
+import { fill, tr } from "../lib/i18n";
 
 /** Words with `commands` in them: the commands monospaced, as the user would type them. VoiceOver
  * (and tests) read it without the backticks. */
@@ -35,23 +36,28 @@ export function machineDotClass(state: MachineState): string {
   return "bg-faint";
 }
 
-/** "Online", "Offline · last seen 14:02", "Connecting…": where a machine stands, in a few words. */
-export function machineStateText(m: Pick<Machine, "state" | "lastSeenMs" | "name" | "error">): string {
+type StateOf = Pick<Machine, "state" | "lastSeenMs" | "name" | "error">;
+/** "Online", "Offline · last seen 14:02", "Connecting…": where a machine stands, in a few words. In
+ * English: the sidebar and New Agent's menu say it too, and they aren't translated yet. */
+export const machineStateText = (m: StateOf) => stateWords(m, fill);
+/** The same, in Settings' language. */
+const machineStateTr = (m: StateOf) => stateWords(m, tr);
+function stateWords(m: StateOf, tr: (text: string, vars?: Record<string, string>) => string): string {
   switch (m.state) {
     case "local":
-      return "This Mac";
+      return tr("This Mac");
     case "online":
-      return "Online";
+      return tr("Online");
     case "connecting":
-      return "Connecting…";
+      return tr("Connecting…");
     case "offline":
-      return m.lastSeenMs ? `Offline · last seen ${listTime(m.lastSeenMs)}` : "Offline";
+      return m.lastSeenMs ? tr("Offline · last seen %{time}", { time: tr(listTime(m.lastSeenMs)) }) : tr("Offline");
     case "revoked":
-      return "Access revoked";
+      return tr("Access revoked");
     case "incompatible":
-      return "Needs an update";
+      return tr("Needs an update");
     case "removing":
-      return "Removing…";
+      return tr("Removing…");
   }
 }
 
@@ -59,37 +65,43 @@ export function machineStateText(m: Pick<Machine, "state" | "lastSeenMs" | "name
 export function pairErrorText(e: { kind?: string; message?: string }, preview?: PairPreview | null): string {
   switch (e.kind) {
     case "link_invalid":
-      return "That isn't a pairing link. Paste the whole ade://pair#… line that `ade-core serve pair` prints on the machine.";
+      return tr("That isn't a pairing link. Paste the whole ade://pair#… line that `ade-core serve pair` prints on the machine.");
     case "link_expired":
-      return "This link has expired. Run `ade-core serve pair` on the machine for a new one.";
+      return tr("This link has expired. Run `ade-core serve pair` on the machine for a new one.");
     case "link_used":
-      return "This link was already used. On the machine, run `ade-core serve devices` to see who paired.";
+      return tr("This link was already used. On the machine, run `ade-core serve devices` to see who paired.");
     case "relay_unreachable":
-      return `Couldn't reach the relay${preview ? ` at ${preview.relay.endpoint}` : ""}. Check that it is running and that this Mac can reach it.`;
+      return preview
+        ? tr("Couldn't reach the relay at %{relay}. Check that it is running and that this Mac can reach it.", { relay: preview.relay.endpoint })
+        : tr("Couldn't reach the relay. Check that it is running and that this Mac can reach it.");
     case "route_offline":
-      return "The machine's daemon isn't connected to the relay. Start it there: `sudo systemctl start ade-core` (or `systemctl --user start ade-core` for a per-user install). If it is running, `ade-core serve status` says why (for example, the relay refused its token).";
+      return tr(
+        "The machine's daemon isn't connected to the relay. Start it there: `sudo systemctl start ade-core` (or `systemctl --user start ade-core` for a per-user install). If it is running, `ade-core serve status` says why (for example, the relay refused its token).",
+      );
     case "route_starting":
-      return "The machine is just reconnecting to the relay. Try again in a few seconds.";
+      return tr("The machine is just reconnecting to the relay. Try again in a few seconds.");
     case "unauthorized":
-      return "The machine refused this Mac. Run `ade-core serve pair` there for a new link.";
+      return tr("The machine refused this Mac. Run `ade-core serve pair` there for a new link.");
     case "identity_changed":
-      return "Machine identity changed: it answered with a key that isn't the one in the link. Don't pair until you know why.";
+      return tr("Machine identity changed: it answered with a key that isn't the one in the link. Don't pair until you know why.");
     case "incompatible":
-      return `Update Shepherd on ${preview?.name ?? "the machine"}: its core and this Mac's can't talk to each other.`;
+      return tr("Update Shepherd on %{name}: its core and this Mac's can't talk to each other.", { name: preview?.name ?? tr("the machine") });
     default:
-      return e.message || "Couldn't pair with the machine.";
+      return e.message || tr("Couldn't pair with the machine.");
   }
 }
 
 /** Why a machine stopped, and what brings it back (said once, in red). */
 export const refusedText = (m: Machine) =>
-  m.state === "revoked" ? `${m.error ?? `${m.name} revoked this Mac's access.`} To use it again, pair it with a new link from the machine.` : (m.error ?? `Update Shepherd on ${m.name}.`);
+  m.state === "revoked"
+    ? tr("%{reason} To use it again, pair it with a new link from the machine.", { reason: m.error ?? tr("%{name} revoked this Mac's access.", { name: m.name }) })
+    : (m.error ?? tr("Update Shepherd on %{name}.", { name: m.name }));
 
 /** A removed machine still out of reach: what happens, and how to cut it off at once. */
 export const tombstoneText = (m: Machine) =>
-  `Waiting for ${m.name} to drop this Mac (up to 30 seconds). To cut it off now, run \`ade-core serve devices rm ${m.device ?? "d_…"}\` there.`;
+  tr("Waiting for %{name} to drop this Mac (up to 30 seconds). To cut it off now, run `%{command}` there.", { name: m.name, command: `ade-core serve devices rm ${m.device ?? "d_…"}` });
 
-const relayText = (m: Machine) => (m.relay ? `${m.relay.endpoint} · ${m.relay.useTls ? "TLS" : "E2EE over ws"}` : "");
+const relayText = (m: Machine) => (m.relay ? `${m.relay.endpoint} · ${m.relay.useTls ? "TLS" : tr("E2EE over ws")}` : "");
 /** The "0.18.15" of "0.18.15 (1a2b3c4)", as numbers; null for anything else. */
 const semver = (v: string | undefined) => {
   const m = v?.match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -104,37 +116,37 @@ export function coreBehind(theirs: string | undefined, ours: string | undefined)
 }
 /** "(older than this Mac's)", or "(newer than this Mac's · update Shepherd here)": which one to update. */
 export const versionNote = (theirs: string | undefined, ours: string | undefined) =>
-  coreBehind(theirs, ours) ? " (older than this Mac's)" : coreBehind(ours, theirs) ? " (newer than this Mac's · update Shepherd here)" : "";
+  coreBehind(theirs, ours) ? tr(" (older than this Mac's)") : coreBehind(ours, theirs) ? tr(" (newer than this Mac's · update Shepherd here)") : "";
 /** "Linux x86_64 · core 0.16.81 (older than this Mac's) · herdr-core 0.1.23" (or "herdr-core not running"). */
 const systemText = (m: Machine) =>
-  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${versionNote(m.core, coreInfo().version)}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? " (not connected)" : ""}` : m.hcConnected === false ? "herdr-core not running" : ""]
+  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${versionNote(m.core, coreInfo().version)}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? tr(" (not connected)") : ""}` : m.hcConnected === false ? tr("herdr-core not running") : ""]
     .filter(Boolean)
     .join(" · ");
 const statusText = (m: Machine) =>
-  [machineStateText(m), m.state === "online" && m.rttMs != null ? `${Math.round(m.rttMs)} ms` : ""].filter(Boolean).join(" · ");
+  [machineStateTr(m), m.state === "online" && m.rttMs != null ? `${Math.round(m.rttMs)} ms` : ""].filter(Boolean).join(" · ");
 
 async function confirmRemove(m: Machine) {
   const r = await AlertDialog.show({
-    title: `Remove ${m.name}?`,
-    description: `Revokes this Mac's access to ${m.name}. Its agents leave the sidebar here; they keep running there.`,
+    title: tr("Remove %{name}?", { name: m.name }),
+    description: tr("Revokes this Mac's access to %{name}. Its agents leave the sidebar here; they keep running there.", { name: m.name }),
     actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "remove", label: "Remove", role: "destructive" },
+      { id: "cancel", label: tr("Cancel"), role: "cancel" },
+      { id: "remove", label: tr("Remove"), role: "destructive" },
     ],
   });
   if (r.action !== "remove") return;
   const done = await removeMachine(m.slug);
-  if (done && !done.pending) toast(`Removed ${m.name}`);
+  if (done && !done.pending) toast(tr("Removed %{name}", { name: m.name }));
 }
 
 async function askRename(m: Machine) {
   const r = await AlertDialog.show({
-    title: "Rename Machine",
-    description: "Only this Mac uses the name.",
-    input: { defaultValue: m.name, placeholder: "Machine name", selectTextOnFocus: true },
+    title: tr("Rename Machine"),
+    description: tr("Only this Mac uses the name."),
+    input: { defaultValue: m.name, placeholder: tr("Machine name"), selectTextOnFocus: true },
     actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "rename", label: "Rename" },
+      { id: "cancel", label: tr("Cancel"), role: "cancel" },
+      { id: "rename", label: tr("Rename") },
     ],
   });
   if (r.action === "rename" && typeof r.value === "string" && r.value.trim() && r.value.trim() !== m.name) await renameMachine(m.slug, r.value.trim());
@@ -164,7 +176,7 @@ function MoreMenu(props: { a11y: string; items: () => PickItem[] }) {
           focusable
           role="button"
           accessibilityLabel={props.a11y}
-          tooltip="Actions"
+          tooltip={tr("Actions")}
           class="-mr-1.5 h-[24px] w-[28px] shrink-0 items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Icon name="more" size={16} tint={tint("muted-foreground")} />
@@ -205,17 +217,17 @@ function MachineCard(props: { machine: () => Machine }) {
   const actions = (): PickItem[] => [
     // A machine that revoked this Mac takes a new pairing, not a reconnect.
     {
-      label: trying() ? "Trying…" : "Reconnect",
+      label: trying() ? tr("Trying…") : tr("Reconnect"),
       icon: "refresh",
       disabled: m().state === "online" || m().state === "revoked" || trying(),
       onSelect: () => void reconnect(),
     },
-    { label: "Rename…", icon: "pencil", onSelect: () => void askRename(m()) },
+    { label: tr("Rename…"), icon: "pencil", onSelect: () => void askRename(m()) },
     { type: "separator" },
-    { label: "Remove…", icon: "close", destructive: true, onSelect: () => void confirmRemove(m()) },
+    { label: tr("Remove…"), icon: "close", destructive: true, onSelect: () => void confirmRemove(m()) },
   ];
   return (
-    <Group a11y={`Machine ${m().name}, ${machineStateText(m())}`}>
+    <Group a11y={tr("Machine %{name}, %{state}", { name: m().name, state: machineStateTr(m()) })}>
       {/* A refusal is said once, in red; any other error is a grey detail. */}
       <Row
         label={m().name}
@@ -224,11 +236,11 @@ function MachineCard(props: { machine: () => Machine }) {
         warn={refused() ? refusedText(m()) : undefined}
       >
         <If when={trying()}>
-          <Text class="text-[12px] text-muted-foreground">Trying…</Text>
+          <Text class="text-[12px] text-muted-foreground">{tr("Trying…")}</Text>
         </If>
         {/* A long name gives way, not the menu. */}
         <If when={!removing()}>
-          <MoreMenu a11y={`Actions for ${m().name}`} items={actions} />
+          <MoreMenu a11y={tr("Actions for %{name}", { name: m().name })} items={actions} />
         </If>
       </Row>
       {/* Removed while out of reach: what happens next, and how to cut it off at once. */}
@@ -237,16 +249,16 @@ function MachineCard(props: { machine: () => Machine }) {
           <CodeText class="text-[12px] leading-[17px] text-muted-foreground" text={tombstoneText(m())} />
         </View>
       </If>
-      <DisclosureRow label="Details" a11y={`Details for ${m().name}`} open={details()} onToggle={() => details.set(!details())} last={!details()} />
+      <DisclosureRow label={tr("Details")} a11y={tr("Details for %{name}", { name: m().name })} open={details()} onToggle={() => details.set(!details())} last={!details()} />
       <If when={details()}>
-        <Row label="Machine's key">
+        <Row label={tr("Machine's key")}>
           <Value mono text={m().fingerprint ?? "…"} />
         </Row>
-        <Row label="This Mac's key" help={KEYS_NOTE} last={!m().relay}>
+        <Row label={tr("This Mac's key")} help={tr(KEYS_NOTE)} last={!m().relay}>
           <Value mono text={m().deviceFingerprint ?? "…"} />
         </Row>
         <If when={m().relay}>
-          <Row label="Relay" last>
+          <Row label={tr("Relay")} last>
             <Value text={relayText(m())} />
           </Row>
         </If>
@@ -264,19 +276,19 @@ function RevokeCard(props: { revoke: () => PendingRevoke }) {
   const r = () => props.revoke();
   const copy = () =>
     Clipboard.writeText(r().command).then(
-      () => toast(`Copied. Run it on ${r().name}.`),
-      () => toast("Couldn't copy the command.", "error"),
+      () => toast(tr("Copied. Run it on %{name}.", { name: r().name })),
+      () => toast(tr("Couldn't copy the command."), "error"),
     );
   return (
-    <Group a11y={`Not yet revoked on ${r().name}`}>
-      <Row label={r().name} dot="bg-destructive" detail="Not yet revoked" help="This Mac's key still works there until you run this command on it.">
-        <Button label="Dismiss" size="small" onPress={() => void dismissRevoke(r().device)} />
+    <Group a11y={tr("Not yet revoked on %{name}", { name: r().name })}>
+      <Row label={r().name} dot="bg-destructive" detail={tr("Not yet revoked")} help={tr("This Mac's key still works there until you run this command on it.")}>
+        <Button label={tr("Dismiss")} size="small" onPress={() => void dismissRevoke(r().device)} />
       </Row>
       <View class="min-h-[40px] flex-row items-center gap-3 px-3.5 py-[7px]">
         <Text class="min-w-0 flex-1 font-mono text-[12px] text-foreground" style={{ numberOfLines: 2 }}>
           {r().command}
         </Text>
-        <Button label="Copy" accessibilityLabel="Copy Command" icon="copy" size="small" onPress={() => void copy()} />
+        <Button label={tr("Copy")} accessibilityLabel={tr("Copy Command")} icon="copy" size="small" onPress={() => void copy()} />
       </View>
     </Group>
   );
@@ -288,19 +300,19 @@ export function MachinesPane() {
   const remotes = () => machines().filter((m) => m.slug !== "local");
   return (
     <>
-      <PaneHeader title="Machines">
-        <Button label="Add Machine…" size="small" onPress={() => adding.set(true)} />
+      <PaneHeader title={tr("Machines")}>
+        <Button label={tr("Add Machine…")} size="small" onPress={() => adding.set(true)} />
       </PaneHeader>
       <Group>
-        <Row label={local()?.name ?? localName()} detail={[coreInfo().version ? `core ${coreInfo().version}` : "", coreInfo().hc ? `herdr-core ${coreInfo().hc}` : ""].filter(Boolean).join(" · ") || undefined} last>
-          <StateLine state="local" text="This Mac" />
+        <Row label={local()?.name ?? tr(localName())} detail={[coreInfo().version ? `core ${coreInfo().version}` : "", coreInfo().hc ? `herdr-core ${coreInfo().hc}` : ""].filter(Boolean).join(" · ") || undefined} last>
+          <StateLine state="local" text={tr("This Mac")} />
         </Row>
       </Group>
       <If
         when={remotes().length > 0}
         else={
           <Group>
-            <EmptyRow text="No other machines" />
+            <EmptyRow text={tr("No other machines")} />
           </Group>
         }
       >
@@ -349,7 +361,7 @@ export function AddMachineSheet(props: { open: boolean; onClose: () => void }) {
     error.set("");
     try {
       const m = await pairMachine(link().trim());
-      toast(`Paired with ${m.name}`);
+      toast(tr("Paired with %{name}", { name: m.name }));
       close();
     } catch (e) {
       error.set(pairErrorText(e as { kind?: string; message?: string }, p));
@@ -361,16 +373,16 @@ export function AddMachineSheet(props: { open: boolean; onClose: () => void }) {
     <Dialog
       open={props.open}
       onOpenChange={(e) => !e.open && !busy() && close()}
-      accessibilityLabel="Add Machine"
+      accessibilityLabel={tr("Add Machine")}
       animation="fade"
       backdropClass="bg-transparent"
       class="m-auto w-[480px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
     >
       <View class="gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">
-          Add Machine
+          {tr("Add Machine")}
         </Text>
-        <CodeText class="text-[12px] leading-[16px] text-muted-foreground" text="On the machine, run `ade-core serve pair` and paste the link it prints. A link works once, for a few minutes." />
+        <CodeText class="text-[12px] leading-[16px] text-muted-foreground" text={tr("On the machine, run `ade-core serve pair` and paste the link it prints. A link works once, for a few minutes.")} />
       </View>
       <Input
         autoFocus
@@ -378,34 +390,34 @@ export function AddMachineSheet(props: { open: boolean; onClose: () => void }) {
         onChange={({ value }) => check(value)}
         onSubmit={() => void add()}
         placeholder="ade://pair#…"
-        accessibilityLabel="Pairing link"
+        accessibilityLabel={tr("Pairing link")}
         autoCorrect={false}
         autoCapitalize="none"
         class={`h-[30px] rounded-[7px] border bg-field px-2.5 font-mono text-[12px] text-foreground focus:outline-2 focus:outline-ring ${error() ? "border-destructive" : "border-input"}`}
       />
       <If when={preview()}>
-        <View class="overflow-hidden rounded-[10px] border border-line bg-card" accessibilityLabel="Pairing preview">
-          <Row label="Name" detail={preview()!.name}>
+        <View class="overflow-hidden rounded-[10px] border border-line bg-card" accessibilityLabel={tr("Pairing preview")}>
+          <Row label={tr("Name")} detail={preview()!.name}>
             <View />
           </Row>
-          <Row label="Relay" detail={`${preview()!.relay.endpoint} · ${preview()!.relay.useTls ? "TLS" : "E2EE over ws"}`}>
+          <Row label={tr("Relay")} detail={`${preview()!.relay.endpoint} · ${preview()!.relay.useTls ? "TLS" : tr("E2EE over ws")}`}>
             <View />
           </Row>
-          <Row label="Fingerprint" detail={preview()!.fingerprint}>
+          <Row label={tr("Fingerprint")} detail={preview()!.fingerprint}>
             <View />
           </Row>
-          <Row label="Expires" detail={listTime(preview()!.expMs)} last>
+          <Row label={tr("Expires")} detail={tr(listTime(preview()!.expMs))} last>
             <View />
           </Row>
         </View>
-        <Text class="text-[11px] leading-[15px] text-muted-foreground">Check that the fingerprint is the one the machine printed before you add it.</Text>
+        <Text class="text-[11px] leading-[15px] text-muted-foreground">{tr("Check that the fingerprint is the one the machine printed before you add it.")}</Text>
       </If>
       <If when={error()}>
         <CodeText class="text-[12px] leading-[16px] text-destructive" text={error()} />
       </If>
       <View class="flex-row items-center justify-end gap-2">
-        <Button label="Cancel" disabled={busy()} onPress={close} />
-        <Button label={busy() ? "Pairing…" : "Add"} variant="prominent" disabled={busy() || !preview()} onPress={() => void add()} />
+        <Button label={tr("Cancel")} disabled={busy()} onPress={close} />
+        <Button label={busy() ? tr("Pairing…") : tr("Add")} variant="prominent" disabled={busy() || !preview()} onPress={() => void add()} />
       </View>
     </Dialog>
   );

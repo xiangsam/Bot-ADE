@@ -31,11 +31,13 @@ import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { PullDown } from "../ui/PullDown";
 import { ModelPicker } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
+import { language, type Language } from "../lib/i18n";
 import { Toggle } from "../ui/Toggle";
 import { cleanUpNow } from "./actions";
 import { COMMANDS, conflictsOf, keyLabel, keyOf, keystrokeOf, takenBy, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
 import { tint } from "../ui/theme";
 import { Group, PaneHeader, Row } from "../ui/Form";
+import { tr } from "../lib/i18n";
 import { MachinesPane } from "./Machines";
 import { PhonePane } from "./Phone";
 import { TerminalFontRows } from "./TerminalFont";
@@ -57,18 +59,18 @@ export function SettingsView() {
   return (
     <View class="flex-1 flex-row bg-background">
       {/* The source list. */}
-      <View class="w-[180px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[46px]" role="tablist" accessibilityLabel="Settings">
+      <View class="w-[180px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[46px]" role="tablist" accessibilityLabel={tr("Settings")}>
         <Each of={PANES} key={(p) => p.id}>
           {(p) => (
             <BaseButton
               role="tab"
-              accessibilityLabel={p().label}
+              accessibilityLabel={tr(p().label)}
               accessibilityState={{ selected: pane() === p().id }}
               onPress={() => setSettingsPane(p().id)}
               class={`h-[28px] flex-row items-center gap-2 rounded-[6px] px-2 focus-visible:outline-2 focus-visible:outline-ring ${pane() === p().id ? "bg-selection" : "hover:bg-hover"}`}
             >
               <Icon name={p().icon} size={14} tint={tint(pane() === p().id ? "foreground" : "muted-foreground")} />
-              <Text class="text-[13px] text-foreground">{p().label}</Text>
+              <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>{tr(p().label)}</Text>
             </BaseButton>
           )}
         </Each>
@@ -126,31 +128,43 @@ function General() {
   const provider = () => settings().defaultProvider ?? "claude";
   return (
     <>
-      <PaneHeader title="General" />
+      <PaneHeader title={tr("General")} />
       <Group>
-        <Row label="Default agent" help="New Agent starts with this one, then remembers the last one you used.">
+        {/* The two languages are named in their own words, whichever is shown. */}
+        <Row label={tr("Language")}>
+          <Segmented<Language>
+            label={tr("Language")}
+            value={language()}
+            onChange={(v) => setSetting("language", v === "en" ? undefined : v)}
+            options={[
+              { value: "en", label: "English" },
+              { value: "zh", label: "中文" },
+            ]}
+          />
+        </Row>
+        <Row label={tr("Default agent")} help={tr("New Agent starts with this one, then remembers the last one you used.")}>
           <PullDown
             flush
-            label={PROVIDER_LABEL[provider()]}
+            label={tr(PROVIDER_LABEL[provider()])}
             glyph={provider()}
-            a11y="Default agent"
+            a11y={tr("Default agent")}
             onPress={(e) =>
               popUp(
                 e,
-                (["claude", "codex", "pi", "shell"] as ProviderId[]).map((p) => ({ value: p, label: PROVIDER_LABEL[p] })),
+                (["claude", "codex", "pi", "shell"] as ProviderId[]).map((p) => ({ value: p, label: tr(PROVIDER_LABEL[p]) })),
                 provider(),
                 (v) => setSetting("defaultProvider", v),
               )
             }
           />
         </Row>
-        <Row label="Open files in" last>
+        <Row label={tr("Open files in")} last>
           <PullDown
             flush
-            label={editor() || (editors()[0] ? `Automatic (${editors()[0]})` : "Automatic")}
-            a11y="Open files in"
+            label={editor() || (editors()[0] ? tr("Automatic (%{name})", { name: editors()[0] }) : tr("Automatic"))}
+            a11y={tr("Open files in")}
             onPress={(e) =>
-              popUp(e, [{ value: "", label: "Automatic" }, ...editors().map((n) => ({ value: n, label: n }))], editor(), (v) =>
+              popUp(e, [{ value: "", label: tr("Automatic") }, ...editors().map((n) => ({ value: n, label: n }))], editor(), (v) =>
                 setSetting("editor", v || undefined),
               )
             }
@@ -176,18 +190,18 @@ export function ShortcutsPane() {
   const groups = (["General", "Agent", "Chat"] as const).map((g) => ({ title: g, list: COMMANDS.filter((c) => c.group === g) }));
   return (
     <>
-      <PaneHeader title="Shortcuts">
+      <PaneHeader title={tr("Shortcuts")}>
         <If when={!!settings().keys}>
-          <Button label="Restore Defaults" size="small" onPress={resetKeys} />
+          <Button label={tr("Restore Defaults")} size="small" onPress={resetKeys} />
         </If>
       </PaneHeader>
       <Each of={groups} key={(g) => g.title}>
         {(g) => (
-          <Group title={g().title}>
+          <Group title={tr(g().title)}>
             <Each of={g().list} key={(c) => c.id}>
               {(c, i) => (
                 <Row
-                  label={c().label}
+                  label={tr(c().label)}
                   warn={refused()?.id === c().id ? refused()!.text : takenText(c().id) ?? clashText(c().id)}
                   last={i() === g().list.length - 1}
                 >
@@ -211,15 +225,22 @@ export function ShortcutsPane() {
 function takenText(id: string): string | undefined {
   const k = keyOf(id);
   const owner = k ? takenBy(k) : null;
-  return owner ? `${keymap.label(k)} is taken by ${owner}: choose another.` : undefined;
+  return owner ? tr("%{key} is taken by %{owner}: choose another.", { key: keymap.label(k), owner: ownerText(owner) }) : undefined;
+}
+
+/** What has a key, in the chosen language ("Go to agent 3" carries its number). */
+function ownerText(owner: string): string {
+  const n = owner.match(/^Go to agent (\d+)$/)?.[1];
+  return n ? tr("Go to agent %{n}", { n }) : tr(owner);
 }
 
 /** "Command palette uses it too: only one of them runs." */
 function clashText(id: string): string | undefined {
-  const others = conflictsOf(id).map((x, i) => (i ? x.label.toLowerCase() : x.label));
+  const zh = language() === "zh";
+  const others = conflictsOf(id).map((x, i) => (i && !zh ? x.label.toLowerCase() : tr(x.label)));
   if (!others.length) return undefined;
-  const names = others.length < 2 ? others[0] : `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}`;
-  return `${names} ${others.length < 2 ? "uses" : "use"} it too: only one of them runs.`;
+  const names = others.length < 2 ? others[0] : tr("%{a} and %{b}", { a: others.slice(0, -1).join(zh ? "、" : ", "), b: others[others.length - 1] });
+  return tr(others.length < 2 ? "%{names} uses it too: only one of them runs." : "%{names} use it too: only one of them runs.", { names });
 }
 
 /** A command's key, quiet as text until pressed; then it takes the next keystroke as the new one. */
@@ -231,9 +252,9 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
       role="button"
       focusable
       captureKeys={props.recording ? "all" : "none"}
-      accessibilityLabel={`${props.command.label}: ${props.recording ? "type the new shortcut" : keyLabel(props.command.id) || "none"}`}
-      accessibilityHint="Press to change"
-      tooltip={props.recording ? undefined : "Click, then press the new keys. Esc cancels; ⌫ clears it."}
+      accessibilityLabel={`${tr(props.command.label)}: ${props.recording ? tr("type the new shortcut") : keyLabel(props.command.id) || tr("none")}`}
+      accessibilityHint={tr("Press to change")}
+      tooltip={props.recording ? undefined : tr("Click, then press the new keys. Esc cancels; ⌫ clears it.")}
       onPress={() => {
         props.onRecord(!props.recording);
         ref?.focus?.();
@@ -242,7 +263,7 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
       // One row at a time back to its own default, as System Settings does.
       onContextMenu={(e) =>
         Menu.popup(
-          [{ label: "Restore Default", disabled: keyOf(props.command.id) === props.command.key, onSelect: () => setKey(props.command.id, undefined) }],
+          [{ label: tr("Restore Default"), disabled: keyOf(props.command.id) === props.command.key, onSelect: () => setKey(props.command.id, undefined) }],
           e.pagePosition,
         )
       }
@@ -260,7 +281,7 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
         // macOS's, the Edit menu's or a fixed one of ADE's: it would never run, or take theirs.
         const owner = takenBy(k);
         if (owner) {
-          props.onRefuse(`${keymap.label(k)} is taken by ${owner}. Choose another.`);
+          props.onRefuse(tr("%{key} is taken by %{owner}. Choose another.", { key: keymap.label(k), owner: ownerText(owner) }));
           return props.onRecord(false);
         }
         setKey(props.command.id, k);
@@ -269,7 +290,7 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
       class={`h-[24px] w-[108px] flex-row items-center justify-center rounded-[6px] border px-2 focus-visible:outline-2 focus-visible:outline-ring ${props.recording ? "border-ring bg-field" : "border-transparent hover:bg-hover"}`}
     >
       <Text class={`text-[12px] ${props.recording || keyLabel(props.command.id) ? "text-muted-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
-        {props.recording ? "Type shortcut…" : keyLabel(props.command.id) || "None"}
+        {props.recording ? tr("Type shortcut…") : keyLabel(props.command.id) || tr("None")}
       </Text>
     </View>
   );
@@ -278,8 +299,9 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
 const UNUSED_DAYS = [0, 3, 7, 30];
 /** Auto-snooze's choices, in minutes idle (0 is off); unset is 4 hours. */
 const SNOOZE_MINUTES = [0, 60, 240, 1440];
-const snoozeText = (m: number) => (!m ? "Off" : m === 1440 ? "After 1 day" : m % 60 === 0 ? `After ${m / 60} hour${m === 60 ? "" : "s"}` : `After ${m} minutes`);
-const unusedText = (d: number) => (d ? `After ${d} days` : "Never");
+const snoozeText = (m: number) =>
+  !m ? tr("Off") : m === 1440 ? tr("After 1 day") : m === 60 ? tr("After 1 hour") : m % 60 === 0 ? tr("After %{n} hours", { n: m / 60 }) : tr("After %{n} minutes", { n: m });
+const unusedText = (d: number) => (d ? tr("After %{n} days", { n: d }) : tr("Never"));
 
 /** Automatic cleanup: both off until turned on. */
 function Worktrees() {
@@ -295,11 +317,11 @@ function Worktrees() {
   cleanup(savePrefix);
   const c = () => settings().cleanup ?? {};
   return (
-    <Group title="Worktrees">
+    <Group title={tr("Worktrees")}>
       <Row
-        label="Branch prefix"
-        help={`New branches are named like ${branchPrefix()}fix-login.${branchPrefix() && !/[\/-]$/.test(branchPrefix()) ? " End it with / to keep them in a folder." : ""}`}
-        warn={typeof settings().branchPrefix === "string" && branchPrefix() !== settings().branchPrefix!.trim() ? "Only letters, digits and . _ - / work here, so ade/ is used." : undefined}
+        label={tr("Branch prefix")}
+        help={`${tr("New branches are named like %{example}.", { example: `${branchPrefix()}fix-login` })}${branchPrefix() && !/[\/-]$/.test(branchPrefix()) ? tr(" End it with / to keep them in a folder.") : ""}`}
+        warn={typeof settings().branchPrefix === "string" && branchPrefix() !== settings().branchPrefix!.trim() ? tr("Only letters, digits and . _ - / work here, so ade/ is used.") : undefined}
       >
         <Input
           value={prefix() ?? settings().branchPrefix ?? "ade/"}
@@ -311,28 +333,28 @@ function Worktrees() {
           }}
           onBlur={savePrefix}
           onSubmit={savePrefix}
-          placeholder="None"
-          accessibilityLabel="Branch prefix"
+          placeholder={tr("None")}
+          accessibilityLabel={tr("Branch prefix")}
           autoCorrect={false}
           autoCapitalize="none"
           class="h-[24px] w-[108px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
         />
       </Row>
       <Row
-        label="Clean up after merged pull requests"
-        help="Only worktrees Shepherd made, once their agents are idle. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept."
+        label={tr("Clean up after merged pull requests")}
+        help={tr("Only worktrees Shepherd made, once their agents are idle. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.")}
       >
         <Toggle
           checked={!!c().merged}
           onChange={(e) => setSetting("cleanup", { ...c(), merged: e.checked })}
-          accessibilityLabel="Clean up worktrees whose pull request is merged"
+          accessibilityLabel={tr("Clean up worktrees whose pull request is merged")}
         />
       </Row>
-      <Row label="Remove unused worktrees" help="Worktrees with no open agent for this long, by the same rules.">
+      <Row label={tr("Remove unused worktrees")} help={tr("Worktrees with no open agent for this long, by the same rules.")}>
         <PullDown
           flush
           label={unusedText(c().unusedDays ?? 0)}
-          a11y="Remove unused worktrees"
+          a11y={tr("Remove unused worktrees")}
           onPress={(e) =>
             popUp(
               e,
@@ -343,8 +365,8 @@ function Worktrees() {
           }
         />
       </Row>
-      <Row label="Check now" last>
-        <Button label="Clean Up Now…" size="small" onPress={() => void cleanUpNow(c().unusedDays || 7)} />
+      <Row label={tr("Check now")} last>
+        <Button label={tr("Clean Up Now…")} size="small" onPress={() => void cleanUpNow(c().unusedDays || 7)} />
       </Row>
     </Group>
   );
@@ -354,7 +376,7 @@ function Agents() {
   void refreshWelcome();
   return (
     <>
-      <PaneHeader title="Agents" />
+      <PaneHeader title={tr("Agents")} />
       <Each of={AGENT_CLIS} key={(p) => p}>
         {(p) => {
           const launch = () => settings().launch?.[p()] ?? {};
@@ -411,7 +433,7 @@ function Agents() {
                   </Row>
                 </If>
                 <If when={fast()}>
-                  <Row label="Fast" help="Codex's fast service tier, for the models that offer it." last>
+                  <Row label="Fast" help={tr("Codex's fast service tier, for the models that offer it.")} last>
                     <Toggle checked={!!launch().fast} onChange={(e) => set({ fast: e.checked || undefined })} accessibilityLabel={`${PROVIDER_LABEL[p()]} fast mode`} />
                   </Row>
                 </If>
@@ -419,12 +441,16 @@ function Agents() {
           );
         }}
       </Each>
-      <Group title="Behavior">
-        <Row label="Snooze idle agents" help="Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open." last>
+      <Group title={tr("Behavior")}>
+        <Row
+          label={tr("Snooze idle agents")}
+          help={tr("Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open.")}
+          last
+        >
           <PullDown
             flush
             label={snoozeText(settings().snoozeIdleMinutes ?? 240)}
-            a11y="Snooze idle agents"
+            a11y={tr("Snooze idle agents")}
             onPress={(e) =>
               popUp(
                 e,
@@ -444,7 +470,7 @@ function Agents() {
 function installNote(id: ProviderId): string {
   const c = installedClis()?.find((x) => x.id === id);
   if (!c) return "";
-  return c.path ? (c.version ?? "Installed") : "Not installed";
+  return c.path ? (c.version ?? tr("Installed")) : tr("Not installed");
 }
 
 function Notifications() {
@@ -452,29 +478,29 @@ function Notifications() {
   const toggle = (k: "needs" | "done" | "error" | "badge" | "sound") => (e: { checked: boolean }) => setSetting("notify", { ...n(), [k]: e.checked });
   return (
     <>
-      <PaneHeader title="Notifications" />
-      <Group title="Notify me when an agent" help="Not while you're looking at that agent. macOS asks once for permission.">
-        <Row label="Needs you">
-          <Toggle checked={notifyOn("needs")} onChange={toggle("needs")} accessibilityLabel="Notify when an agent needs you" />
+      <PaneHeader title={tr("Notifications")} />
+      <Group title={tr("Notify me when an agent")} help={tr("Not while you're looking at that agent. macOS asks once for permission.")}>
+        <Row label={tr("Needs you")}>
+          <Toggle checked={notifyOn("needs")} onChange={toggle("needs")} accessibilityLabel={tr("Notify when an agent needs you")} />
         </Row>
-        <Row label="Finishes">
-          <Toggle checked={notifyOn("done")} onChange={toggle("done")} accessibilityLabel="Notify when an agent finishes" />
+        <Row label={tr("Finishes")}>
+          <Toggle checked={notifyOn("done")} onChange={toggle("done")} accessibilityLabel={tr("Notify when an agent finishes")} />
         </Row>
-        <Row label="Stops with an error" last>
-          <Toggle checked={notifyOn("error")} onChange={toggle("error")} accessibilityLabel="Notify when an agent stops with an error" />
+        <Row label={tr("Stops with an error")} last>
+          <Toggle checked={notifyOn("error")} onChange={toggle("error")} accessibilityLabel={tr("Notify when an agent stops with an error")} />
         </Row>
       </Group>
       <Group>
-        <Row label="Play a sound" disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}>
+        <Row label={tr("Play a sound")} disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}>
           <Toggle
             checked={notifyOn("sound")}
             disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}
             onChange={toggle("sound")}
-            accessibilityLabel="Play a sound with notifications"
+            accessibilityLabel={tr("Play a sound with notifications")}
           />
         </Row>
-        <Row label="Badge on the Dock icon" help="Counts the agents that need you or have something to review." last>
-          <Toggle checked={notifyOn("badge")} onChange={toggle("badge")} accessibilityLabel="Badge on the Dock icon" />
+        <Row label={tr("Badge on the Dock icon")} help={tr("Counts the agents that need you or have something to review.")} last>
+          <Toggle checked={notifyOn("badge")} onChange={toggle("badge")} accessibilityLabel={tr("Badge on the Dock icon")} />
         </Row>
       </Group>
     </>
@@ -485,34 +511,34 @@ function Appearance() {
   const size = () => settings().chatText ?? "default";
   return (
     <>
-    <PaneHeader title="Appearance" />
+    <PaneHeader title={tr("Appearance")} />
     <Group>
-      <Row label="Appearance">
+      <Row label={tr("Appearance")}>
         <Segmented<"system" | "light" | "dark">
-          label="Appearance"
+          label={tr("Appearance")}
           value={settings().theme ?? "system"}
           onChange={(v) => setSetting("theme", v === "system" ? undefined : v)}
           options={[
-            { value: "system", label: "System" },
-            { value: "light", label: "Light" },
-            { value: "dark", label: "Dark" },
+            { value: "system", label: tr("System") },
+            { value: "light", label: tr("Light") },
+            { value: "dark", label: tr("Dark") },
           ]}
         />
       </Row>
-      <Row label="Chat text" last>
+      <Row label={tr("Chat text")} last>
         <Segmented<ChatTextSize>
-          label="Chat text size"
+          label={tr("Chat text size")}
           value={size()}
           onChange={(v) => setSetting("chatText", v === "default" ? undefined : v)}
           options={[
-            { value: "small", label: "Small" },
-            { value: "default", label: "Default" },
-            { value: "large", label: "Large" },
+            { value: "small", label: tr("Small") },
+            { value: "default", label: tr("Default") },
+            { value: "large", label: tr("Large") },
           ]}
         />
       </Row>
     </Group>
-    <Group title="Terminal">
+    <Group title={tr("Terminal")}>
       <TerminalFontRows />
     </Group>
     </>
@@ -546,42 +572,42 @@ function Advanced() {
   const c = () => coreInfo();
   return (
     <>
-      <PaneHeader title="Advanced" />
+      <PaneHeader title={tr("Advanced")} />
       <Group title="Shepherd">
-        <Row label="Data folder" detail={info() ? shortPath(info()!.home) : "…"}>
-          <Button label="Show in Finder" size="small" disabled={!info()} onPress={() => info() && revealInFinder(info()!.home)} />
+        <Row label={tr("Data folder")} detail={info() ? shortPath(info()!.home) : "…"}>
+          <Button label={tr("Show in Finder")} size="small" disabled={!info()} onPress={() => info() && revealInFinder(info()!.home)} />
         </Row>
-        <Row label="Logs" detail={logsPath() ? shortPath(logsPath()!) : "…"}>
-          <Button label="Show in Finder" size="small" disabled={!logsPath()} onPress={() => logsPath() && revealInFinder(logsPath()!)} />
+        <Row label={tr("Logs")} detail={logsPath() ? shortPath(logsPath()!) : "…"}>
+          <Button label={tr("Show in Finder")} size="small" disabled={!logsPath()} onPress={() => logsPath() && revealInFinder(logsPath()!)} />
         </Row>
         <Row
-          label="Image cache"
-          detail={info() ? `${info()!.imageCount} image${info()!.imageCount === 1 ? "" : "s"} · ${formatBytes(info()!.imageBytes)}` : "…"}
-          help="Images from transcripts, made again when needed. Those on screen are kept."
+          label={tr("Image cache")}
+          detail={info() ? tr(info()!.imageCount === 1 ? "%{n} image · %{size}" : "%{n} images · %{size}", { n: info()!.imageCount, size: formatBytes(info()!.imageBytes) }) : "…"}
+          help={tr("Images from transcripts, made again when needed. Those on screen are kept.")}
           last
         >
           <Button
-            label="Clear"
+            label={tr("Clear")}
             size="small"
             disabled={!info()?.imageCount}
             onPress={() =>
               core.call("images.clear").then(
                 () => {
-                  toast("Image cache cleared");
+                  toast(tr("Image cache cleared"));
                   void load();
                 },
-                () => toast("Couldn't clear the image cache", "error"),
+                () => toast(tr("Couldn't clear the image cache"), "error"),
               )
             }
           />
         </Row>
       </Group>
       <Group title="herdr-core">
-        <Row label="Status" last>
+        <Row label={tr("Status")} last>
           <View class="flex-row items-center gap-1.5">
             <View class={`h-[6px] w-[6px] rounded-full ${c().connected ? "bg-success" : "bg-destructive"}`} />
             <Text class="text-[12px] text-muted-foreground">
-              {c().connected ? `Connected${c().hc ? ` · ${c().hc}` : ""}` : (c().error ?? "Not connected")}
+              {c().connected ? (c().hc ? tr("Connected · %{version}", { version: c().hc! }) : tr("Connected")) : (c().error ?? tr("Not connected"))}
             </Text>
           </View>
         </Row>
