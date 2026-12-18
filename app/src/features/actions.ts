@@ -37,7 +37,7 @@ import {
   toast,
   worktreeById,
   worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode } from "../store";
-import { openNewAgentIn } from "./NewAgent";
+import { startInWorktreeItems } from "./NewMenu";
 import { gitStep } from "./Git";
 
 export async function rename(id: string, current: string) {
@@ -131,7 +131,7 @@ export function worktreeMenu(w: Worktree) {
   const canMerge = !!w.baseBranch && !!w.status?.ahead && !w.status.merged && !w.status.dirty;
   return [
     { label: "Show Changes", disabled: !first, onSelect: () => first && showChanges(first.id, "branch") },
-    { label: "New Agent in This Worktree…", onSelect: () => openNewAgentIn(w.path) },
+    { label: "New Agent in This Worktree", submenu: startInWorktreeItems(w) },
     { type: "separator" as const },
     {
       label: w.baseBranch ? `Merge into ${w.baseBranch}…` : "Merge…",

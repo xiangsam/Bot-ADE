@@ -36,7 +36,7 @@ const selectedId = signal<string | null>(null);
 const chats = signal<Record<string, ChatItem[]>>({});
 const viewModes = signal<Record<string, ViewMode>>({});
 const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string; logs?: string }>({ running: false, connected: false });
-const newAgentOpen = signal(false);
+const newWorkspaceOpen = signal(false);
 const paletteOpen = signal(false);
 const archiveOpen = signal(false);
 export interface ArchivedAgent {
@@ -293,7 +293,7 @@ export const setAgentFixture = (a: Agent) => {
 };
 export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentById(id)?.provider === "shell" ? "terminal" : "chat");
 export const coreStatus = () => coreState();
-export const isNewAgentOpen = () => newAgentOpen();
+export const isNewWorkspaceOpen = () => newWorkspaceOpen();
 export const isPaletteOpen = () => paletteOpen();
 export const isArchiveOpen = () => archiveOpen();
 export const archived = () => archivedList();
@@ -425,7 +425,7 @@ export async function refreshArchived() {
 export function setArchiveOpen(open: boolean, tab?: SessionsTab) {
   if (open) {
     paletteOpen.set(false);
-    newAgentOpen.set(false);
+    newWorkspaceOpen.set(false);
     if (tab) sessionsTab.set(tab);
     refreshArchived();
     refreshCliSessions();
@@ -664,31 +664,31 @@ export async function restoreArchived(id: string) {
   });
 }
 
-/** New Agent (⌘N, the sidebar's compose button): the empty window's start screen, as at first
- * launch. Pick the CLI, project, model and permissions in its composer and type; the full New Agent
- * sheet (branches, a base, several CLIs) stays a click away there. */
+/** The empty window's start screen, as at first launch (⌘N before any project, Shepherd's "New
+ * Agent"): pick the CLI, project, model and permissions in its composer and type. */
 const startFocus = signal(0);
 export const startFocusRequest = () => startFocus();
 export function startNewAgent() {
   paletteOpen.set(false);
   archiveOpen.set(false);
-  newAgentOpen.set(false);
+  newWorkspaceOpen.set(false);
   select(null);
   refreshProjects();
   startFocus.set(startFocus() + 1);
 }
 
-export function setNewAgentOpen(open: boolean) {
+/** New Workspace…: a folder on any machine, and the CLI to start there. */
+export function setNewWorkspaceOpen(open: boolean) {
   if (open) {
     paletteOpen.set(false);
     archiveOpen.set(false);
   }
-  newAgentOpen.set(open);
+  newWorkspaceOpen.set(open);
   if (open) refreshProjects();
 }
 
 export function setPaletteOpen(open: boolean) {
-  if (open && newAgentOpen()) return;
+  if (open && newWorkspaceOpen()) return;
   paletteOpen.set(open);
 }
 

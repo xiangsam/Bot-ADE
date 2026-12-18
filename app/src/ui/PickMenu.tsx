@@ -195,6 +195,8 @@ export function PickDown(props: {
   search?: boolean;
   /** The filter field's placeholder. */
   searchLabel?: string;
+  /** What opens it, in place of the pill (a toolbar's icon button). */
+  trigger?: JSX.Element;
 }): JSX.Element {
   const width = () => props.width ?? 240;
   const query = signal("");
@@ -212,6 +214,7 @@ export function PickDown(props: {
       popupEndingClass="opacity-0"
       onOpenChange={(e) => e.open && query.set("")}
       trigger={
+        props.trigger ?? (
         <View
           focusable
           role="button"
@@ -232,6 +235,7 @@ export function PickDown(props: {
           </If>
           <Icon name="chevron-down" size={9} tint={tint("faint")} />
         </View>
+        )
       }
     >
       <If when={searching()} else={<Rows items={props.items()} width={width()} />}>

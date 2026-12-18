@@ -38,13 +38,15 @@ test("shows the empty state before any agent is selected", async () => {
   expect(app.texts()).toContain("Claude Code runs as the real CLI, as a chat or in its terminal.");
 });
 
-test("the empty window's composer hands its text to New Agent when there is no folder yet", async () => {
+test("the empty window's composer asks for a folder when there is none yet, and keeps what was typed", async () => {
   const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
-  await app.type("label:First message for Claude Code", "fix the login");
-  await app.press("Branch, Base and More…");
-  expect(app.texts()).toContain("New Agent");
+  const field = "label:First message for Claude Code";
+  await app.type(field, "fix the login");
   await app.keyboard.press("mod+enter");
-  expect(app.texts()).toContain("Choose a project folder.");
+  // No core here, so the folder picker returns nothing: no agent, and the text stays.
+  expect(app.value(field)).toBe("fix the login");
+  expect(app.texts()).toContain("Choose a project");
+  expect(app.texts()).not.toContain("New Agent");
 });
 
 test("the empty window's composer takes pasted files and a long paste as attachments", async () => {
@@ -229,14 +231,6 @@ test("New Agent opens the start screen, not the New Agent sheet", async () => {
   await app.press("label:New Agent");
   expect(app.texts()).toContain("What should we work on?");
   expect(app.texts()).not.toContain("Harness");
-});
-
-test("⌘Return starts from inside New Agent's message field (here: asks for a folder)", async () => {
-  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
-  await app.press("label:Branch, Base and More…");
-  await app.type("label:First message", "hi");
-  await app.keyboard.press("mod+enter");
-  expect(app.texts()).toContain("Choose a project folder.");
 });
 
 test("context meter text: short token counts, share of the window, cost", async () => {
@@ -550,22 +544,7 @@ test("a paste of 32 KiB or 200 lines goes as a text file, named without spaces",
   expect(pasteLabel("a\n".repeat(1412))).toBe(`Pasted text · ${(1412).toLocaleString()} lines`);
 });
 
-test("several harnesses: ⇧-click adds and removes, the shell stays alone; each gets its own branch", async () => {
-  const { toggleHarness, compareBranches } = await import("./src/features/NewAgent");
-  expect(toggleHarness(["claude"], "codex", true)).toEqual(["claude", "codex"]);
-  expect(toggleHarness(["claude", "codex"], "claude", true)).toEqual(["codex"]);
-  expect(toggleHarness(["codex"], "codex", true)).toEqual(["codex"]);
-  expect(toggleHarness(["claude", "codex"], "pi", false)).toEqual(["pi"]);
-  expect(toggleHarness(["claude"], "shell", true)).toEqual(["shell"]);
-  expect(toggleHarness(["shell"], "pi", true)).toEqual(["pi"]);
-  expect(compareBranches("ade/fix-login", ["claude", "codex"])).toEqual(["ade/fix-login-claude", "ade/fix-login-codex"]);
-});
-
-test("several agents again: a stem whose branches are all free; a trust prompt is Trust Folder", async () => {
-  const { freeStem } = await import("./src/features/NewAgent");
-  expect(freeStem("ade/fix", ["claude", "pi"], ["main"])).toBe("ade/fix");
-  expect(freeStem("ade/fix", ["claude", "pi"], ["main", "ade/fix-pi"])).toBe("ade/fix-2");
-  expect(freeStem("ade/fix", ["claude"], ["ade/fix-claude", "ade/fix-2-claude"])).toBe("ade/fix-3");
+test("a trust prompt is Trust Folder", async () => {
   const { promptKind } = await import("./src/lib/promptkind");
   expect(promptKind("Accessing workspace: /tmp/x Quick safety check: Is this a project you created or one you trust? Claude Code'll be able to read, edit, and execute files here.")).toBe("trust");
   expect(promptKind("Do you trust the files in this folder?")).toBe("trust");

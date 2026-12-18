@@ -25,7 +25,7 @@ import { shownState,
   isListActive,
   draftOf,
   isMessageFocused,
-  isNewAgentOpen,
+  isNewWorkspaceOpen,
   isPaletteOpen,
   filesOf,
   interrupt,
@@ -193,7 +193,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // after a send) while it is empty, since a CLI with a menu open takes no message anyway. Typed
   // text keeps its digits, and so does every other field (⌘K, Find, New Agent, a commit message).
   const typing = () => draftOf(props.agent.id).length > 0;
-  const fromField = () => isMessageFocused() && !typing() && !isPaletteOpen() && !isNewAgentOpen();
+  const fromField = () => isMessageFocused() && !typing() && !isPaletteOpen() && !isNewWorkspaceOpen();
   effect(() => {
     const c = props.card;
     if (!c || inert()) return;

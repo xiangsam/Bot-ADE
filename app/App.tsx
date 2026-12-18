@@ -7,7 +7,7 @@ import { agentMenu } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
-import { lastProvider, NewAgentDialog, openNewAgentWith } from "./src/features/NewAgent";
+import { lastProvider, NewWorkspaceDialog, newScratch, startHere } from "./src/features/NewMenu";
 import { recordingKey, shortcutOf } from "./src/lib/commands";
 import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
@@ -17,7 +17,7 @@ import { toggleUsage, UsageSheet } from "./src/features/Usage";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
-  isNewAgentOpen,
+  isNewWorkspaceOpen,
   isPaletteOpen,
   isSidebarShown,
   isChangesShown,
@@ -34,8 +34,7 @@ import {
   SIDEBAR_MAX,
   SIDEBAR_MIN,
   sidebarWidth,
-  setNewAgentOpen,
-  startNewAgent,
+  setNewWorkspaceOpen,
   setCmdDown,
   sidebarOrder,
   selectNumber,
@@ -102,8 +101,9 @@ function applicationMenu() {
       {
         label: "File",
         submenu: [
-          { label: "New Agent", shortcut: shortcutOf("newAgent"), onSelect: startNewAgent },
-          { label: "New Scratch Agent…", shortcut: shortcutOf("newScratch"), onSelect: () => openNewAgentWith({ scratch: true }) },
+          { label: "New Agent", shortcut: shortcutOf("newAgent"), onSelect: startHere },
+          { label: "New Scratch Agent", shortcut: shortcutOf("newScratch"), onSelect: newScratch },
+          { label: "New Workspace…", onSelect: () => setNewWorkspaceOpen(true) },
           { label: "Command Palette…", shortcut: shortcutOf("palette"), onSelect: () => setPaletteOpen(!isPaletteOpen()) },
           { type: "separator" },
           { label: "Open Session from a CLI…", onSelect: () => setArchiveOpen(true, "cli") },
@@ -278,8 +278,8 @@ function App() {
         {selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
       </View>
       <Toasts />
-      <If when={isNewAgentOpen()}>
-        <NewAgentDialog />
+      <If when={isNewWorkspaceOpen()}>
+        <NewWorkspaceDialog />
       </If>
       <CommandPalette />
       <ArchiveDialog />

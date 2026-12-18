@@ -26,8 +26,6 @@ import { steady,
   selectedWorkspace,
   setArchiveOpen,
   setListActive,
-  setNewAgentOpen,
-  startNewAgent,
   isCmdHeld,
   agentNumberOf,
   setPaletteOpen,
@@ -50,6 +48,8 @@ import { steady,
 } from "../store";
 import { machineDotClass, machineStateText } from "./Machines";
 import { IconButton } from "../ui/Button";
+import { PickDown } from "../ui/PickMenu";
+import { newMenuItems } from "./NewMenu";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner, stateLabel } from "../ui/Status";
@@ -509,7 +509,25 @@ export function Sidebar() {
         <IconButton icon="sidebar" label="Hide Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
         <IconButton icon="search" label="Search" shortcut={keyLabel("palette")} tone="muted" onPress={() => setPaletteOpen(true)} />
         <View class="flex-1" />
-        <IconButton icon="compose" label="New Agent" shortcut={keyLabel("newAgent")} tone="muted" onPress={startNewAgent} />
+        {/* As Alma's: a short menu headed by the workspace in view, each CLI to start there at once. */}
+        <PickDown
+          label=""
+          a11y="New Agent"
+          placement="bottom"
+          width={230}
+          items={newMenuItems}
+          trigger={
+            <View
+              focusable
+              role="button"
+              accessibilityLabel="New Agent"
+              tooltip={keyLabel("newAgent") ? `New Agent  ${keyLabel("newAgent")}` : "New Agent"}
+              class="h-[28px] w-[28px] items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Icon name="compose" size={16} tint={tint("muted-foreground")} weight={1.7} />
+            </View>
+          }
+        />
       </View>
       <Scroll class="flex-1" contentClass="pb-3">
         <BotRow />

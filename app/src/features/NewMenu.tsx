@@ -1,0 +1,264 @@
+// Starting agents, as Alma does: the sidebar's compose button opens a short menu headed by the
+// workspace in view, with each installed CLI to start there at once, and New Workspace… for a
+// folder on any machine. ⌘N starts the last CLI used, in the workspace in view.
+import { signal, Text, View } from "nsh";
+import { Menu } from "nsh/desktop";
+import { Button as BaseButton, Dialog } from "nsh/base";
+import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
+import { shortPath } from "../lib/format";
+import {
+  chooseFolder,
+  createAgent,
+  installedClis,
+  isLocalSlug,
+  isNewWorkspaceOpen,
+  isRemote,
+  launchEffortOf,
+  launchFastOf,
+  launchModelOf,
+  launchModeOf,
+  loadMachineLists,
+  localName,
+  machineBySlug,
+  machineName,
+  projects,
+  refreshProjects,
+  remoteMachines,
+  repoKey,
+  selected,
+  selectedWorkspace,
+  setNewWorkspaceOpen,
+  startNewAgent,
+  worktreeKey,
+  worktreeList,
+  agents,
+} from "../store";
+import type { PickItem } from "../ui/PickMenu";
+import { PullDown } from "../ui/PullDown";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { tint } from "../ui/theme";
+import { machineStateText } from "./Machines";
+import { RemoteFolderPicker } from "./RemoteFolder";
+import { cliMissing, showInstall } from "./Welcome";
+
+/** The CLIs, as the menu lists them: the terminal first, as Alma's. */
+export const PROVIDERS: { id: ProviderId; label: string }[] = [
+  { id: "shell", label: PROVIDER_LABEL.shell },
+  { id: "claude", label: PROVIDER_LABEL.claude },
+  { id: "codex", label: PROVIDER_LABEL.codex },
+  { id: "pi", label: PROVIDER_LABEL.pi },
+];
+
+/** The CLI started last: ⌘N starts it again, and the empty window's composer opens on it. */
+export const lastProvider = signal<ProviderId>("claude");
+
+/** Where a new agent starts: a folder on a machine, or No Project (a scratch folder). */
+export interface Place {
+  path: string;
+  name: string;
+  /** Another machine's slug; undefined on this Mac. */
+  machine?: string;
+  scratch?: boolean;
+}
+
+/** The workspace in view: the selected agent's (its repository, not its worktree), else the chosen
+ * workspace chip's, else the latest project on this Mac. Shepherd's folder is no workspace. */
+export function placeInView(): Place | undefined {
+  const fromAgent = (a: ReturnType<typeof selected>): Place | undefined =>
+    a && a.role !== "bot" && a.role !== "setup"
+      ? { path: a.worktree?.repo ?? a.cwd, name: a.worktree?.repoName ?? a.project, machine: isRemote(a) ? a.machine : undefined, scratch: a.scratch || undefined }
+      : undefined;
+  const here = fromAgent(selected());
+  if (here) return here;
+  const ws = selectedWorkspace();
+  if (ws) {
+    const a = agents().find((x) => x.role !== "bot" && repoKey(x) === ws);
+    if (a) return fromAgent(a);
+    const w = worktreeList().find((x) => worktreeKey(x) === ws);
+    if (w) return { path: w.repo, name: w.repoName, machine: isLocalSlug(w.machine) ? undefined : w.machine };
+  }
+  const p = projects()[0];
+  return p ? { path: p.path, name: p.name } : undefined;
+}
+
+/** Start a CLI in a place at once, with the model, mode and effort last picked for it. */
+export async function startIn(provider: ProviderId, place: Place) {
+  lastProvider.set(provider);
+  const shell = provider === "shell";
+  const model = shell ? undefined : launchModelOf(provider).trim() || undefined;
+  return createAgent(
+    {
+      provider,
+      cwd: place.scratch ? "" : place.path,
+      scratch: place.scratch,
+      machine: place.machine,
+      model,
+      mode: shell ? undefined : launchModeOf(provider) || undefined,
+      effort: shell ? undefined : launchEffortOf(provider, model, place.machine) || undefined,
+      fast: shell ? undefined : launchFastOf(provider, model, place.machine) || undefined,
+    },
+    { failure: `Couldn't start ${PROVIDER_LABEL[provider]}` },
+  );
+}
+
+/** ⌘N: the last CLI, in the workspace in view; with none yet (a first run), the start screen. */
+export function startHere() {
+  const place = placeInView();
+  if (!place || cliMissing(lastProvider())) return startNewAgent();
+  void startIn(lastProvider(), place);
+}
+
+/** New Scratch Agent: the last CLI in a new scratch folder, no project. */
+export function newScratch() {
+  const p = lastProvider();
+  void startIn(cliMissing(p) ? "shell" : p, { path: "", name: "Scratch", scratch: true });
+}
+
+/** Whether a CLI can start there: this Mac knows what it has installed; another machine says so
+ * only when one is started (it then explains what is missing). */
+const installedOn = (id: ProviderId, machine?: string) => id === "shell" || !!machine || !cliMissing(id);
+
+/** The compose button's menu. */
+export function newMenuItems(): PickItem[] {
+  const place = placeInView();
+  const offline = place?.machine && machineBySlug(place.machine)?.state !== "online";
+  const missing = (installedClis() ?? []).filter((c) => !c.path);
+  return [
+    ...(place
+      ? [
+          { label: place.machine ? `${place.name} · ${machineName(place.machine)}` : place.scratch ? "No Project" : place.name, disabled: true },
+          ...PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({
+            label: p.label,
+            glyph: p.id,
+            disabled: !!offline,
+            onSelect: () => void startIn(p.id, place),
+          })),
+        ]
+      : []),
+    ...(missing.length ? [{ label: "Install More Agents…", icon: "arrow-down" as const, onSelect: () => showInstall(missing[0].id) }] : []),
+    { type: "separator" as const },
+    { label: "New Workspace…", icon: "plus" as const, onSelect: () => setNewWorkspaceOpen(true) },
+  ];
+}
+
+/** A worktree's row: each CLI, started in that worktree. */
+export function startInWorktreeItems(w: { path: string; repoName: string; machine?: string }): PickItem[] {
+  const place: Place = { path: w.path, name: w.repoName, machine: isLocalSlug(w.machine) ? undefined : w.machine };
+  return PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({ label: p.label, onSelect: () => void startIn(p.id, place) }));
+}
+
+/** New Workspace: a folder on this Mac or on a paired machine, and the CLI to start there. */
+export function NewWorkspaceDialog() {
+  const machine = signal("local");
+  const remote = () => !isLocalSlug(machine());
+  const folder = signal(projects()[0]?.path ?? "");
+  const remoteDir = signal<{ ok: boolean; path: string }>({ ok: false, path: "" });
+  const provider = signal<ProviderId>(lastProvider());
+  const busy = signal(false);
+  refreshProjects();
+  const pickMachine = (slug: string) => {
+    if (slug === machine()) return;
+    machine.set(slug);
+    remoteDir.set({ ok: false, path: "" });
+    folder.set(isLocalSlug(slug) ? projects()[0]?.path ?? "" : "");
+    loadMachineLists(slug);
+    if (!installedOn(provider(), isLocalSlug(slug) ? undefined : slug)) provider.set("shell");
+  };
+  const ready = () => !busy() && (remote() ? remoteDir().ok : !!folder());
+  const create = async () => {
+    if (!ready()) return;
+    busy.set(true);
+    const path = remote() ? remoteDir().path : folder();
+    const a = await startIn(provider(), { path, name: path.split("/").pop() ?? path, machine: remote() ? machine() : undefined });
+    busy.set(false);
+    if (a) setNewWorkspaceOpen(false);
+  };
+  return (
+    <Dialog
+      open={isNewWorkspaceOpen()}
+      onOpenChange={(e) => (e.open || !busy()) && setNewWorkspaceOpen(e.open)}
+      accessibilityLabel="New workspace"
+      animation="fade"
+      backdropClass="bg-transparent"
+      class="m-auto w-[440px] max-w-full gap-5 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+    >
+      <Text role="header" class="text-[15px] font-semibold text-foreground">
+        New Workspace
+      </Text>
+      <If when={remoteMachines().length > 0}>
+        <View class="gap-2">
+          <Text class="text-[12px] font-medium text-muted-foreground">Machine</Text>
+          <View class="flex-row">
+            <PullDown
+              icon="globe"
+              label={machineName(machine())}
+              a11y={`Machine: ${machineName(machine())}. Change`}
+              onPress={(e) =>
+                Menu.popup(
+                  [
+                    { label: localName(), checked: !remote(), onSelect: () => pickMachine("local") },
+                    { type: "separator" as const },
+                    ...[...remoteMachines()]
+                      .sort((x, y) => Number(y.state === "online") - Number(x.state === "online"))
+                      .map((m) => ({
+                        label: m.state === "online" ? m.name : `${m.name} (${machineStateText(m)})`,
+                        checked: machine() === m.slug,
+                        disabled: m.state !== "online",
+                        onSelect: () => pickMachine(m.slug),
+                      })),
+                  ],
+                  e?.pagePosition,
+                )
+              }
+            />
+          </View>
+        </View>
+      </If>
+      <View class="gap-2">
+        <Text class="text-[12px] font-medium text-muted-foreground">{remote() ? `Folder on ${machineName(machine())}` : "Folder"}</Text>
+        <If
+          when={remote()}
+          else={
+            <BaseButton
+              onPress={async () => {
+                const r = await chooseFolder();
+                if (r?.path) folder.set(r.path);
+              }}
+              accessibilityLabel={folder() ? `Folder ${folder()}. Choose another` : "Choose a folder"}
+              class="h-[34px] flex-row items-center gap-2 rounded-[8px] border border-input bg-field px-3 hover:bg-hover active:bg-pressed"
+            >
+              <Icon name="folder" size={15} tint={tint("muted-foreground")} />
+              <Text class={`flex-1 text-[13px] ${folder() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
+                {folder() ? shortPath(folder()) : "Choose a folder…"}
+              </Text>
+              <Text class="text-[12px] text-muted-foreground">Choose…</Text>
+            </BaseButton>
+          }
+        >
+          <RemoteFolderPicker machine={machine()} value={folder()} onChange={(v) => folder.set(v)} onCheck={(ok, path) => remoteDir.set({ ok, path })} />
+        </If>
+      </View>
+      <View class="gap-2">
+        <Text class="text-[12px] font-medium text-muted-foreground">Start</Text>
+        <View class="flex-row">
+          <PullDown
+            glyph={provider()}
+            label={PROVIDER_LABEL[provider()]}
+            a11y={`Start ${PROVIDER_LABEL[provider()]}. Change`}
+            onPress={(e) =>
+              Menu.popup(
+                PROVIDERS.filter((p) => installedOn(p.id, remote() ? machine() : undefined)).map((p) => ({ label: p.label, checked: p.id === provider(), onSelect: () => provider.set(p.id) })),
+                e?.pagePosition,
+              )
+            }
+          />
+        </View>
+      </View>
+      <View class="flex-row items-center justify-end gap-2">
+        <Button label="Cancel" disabled={busy()} onPress={() => setNewWorkspaceOpen(false)} />
+        <Button label={busy() ? "Starting…" : "Create"} variant="prominent" disabled={!ready()} onPress={() => void create()} />
+      </View>
+    </Dialog>
+  );
+}

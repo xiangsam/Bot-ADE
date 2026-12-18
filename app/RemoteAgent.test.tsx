@@ -79,18 +79,17 @@ test("Copy Conversation for a remote agent uses chat.markdown and the clipboard,
   expect(callList(app)).not.toContain("chat.copy");
 });
 
-test("New Agent on buildbox: its projects, a path checked there, and a browser of its folders", async () => {
+test("New Workspace on buildbox: its projects, a path checked there, and a browser of its folders", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
-  await app.press("Play new agent");
+  await app.press("Play new workspace");
   await app.press("label:Machine: Studio. Change");
   expect(app.menu()!.map((e) => e.label)).toEqual(["Studio", "buildbox"]);
   await app.chooseMenuItem("buildbox");
-  await app.waitFor("text:Project on buildbox");
+  await app.waitFor("text:Folder on buildbox");
   // The machine's projects and recent folders, the first one chosen.
   await app.waitFor("label:Use tools on buildbox");
   expect(app.value("label:Folder on buildbox")).toBe("/home/ade/app");
-  expect(app.shows("text:No Project")).toBe(false);
   // A path that isn't a folder there says so.
   await app.clear("label:Folder on buildbox");
   await app.type("label:Folder on buildbox", "~/nope");
@@ -109,10 +108,10 @@ test("New Agent on buildbox: its projects, a path checked there, and a browser o
   expect(app.value("label:Folder on buildbox")).toBe("/home/ade/notes");
   await app.waitUntil(() => !app.texts().some((t) => t.startsWith("No folder")));
   for (const m of ["fs.listDirs", "fs.isDir", "projects.list", "projects.recent"]) expect(callList(app)).toContain(m);
-  await app.type("First message", "Check the notes");
-  await app.press("Start");
+  // Create starts the CLI chosen there, on buildbox.
+  await app.press("Create");
   await app.waitUntil(() => lastCreate(app) !== null);
-  expect(lastCreate(app)).toMatchObject({ machine: "buildbox", cwd: "/home/ade/notes", provider: "claude", prompt: "Check the notes" });
+  expect(lastCreate(app)).toMatchObject({ machine: "buildbox", cwd: "/home/ade/notes", provider: "claude" });
 });
 
 test("a pasted image for a remote agent is uploaded with agents.putChunk, never agents.put", async () => {
@@ -181,22 +180,31 @@ test("a long machine name gives way in the header before the agent's title", asy
   expect(app.layout("label:Port the parser. Agent actions")!.width).toBeGreaterThan(100);
 });
 
-test("a bad folder on buildbox: one red line, the picker's", async () => {
+test("a bad folder on buildbox: the picker says so, and nothing starts", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
-  await app.press("Play new agent");
+  await app.press("Play new workspace");
   await app.press("label:Machine: Studio. Change");
   await app.chooseMenuItem("buildbox");
   await app.waitFor("label:Use tools on buildbox");
   await app.clear("label:Folder on buildbox");
   await app.type("label:Folder on buildbox", "~/nope");
   await app.waitFor("text:No folder ~/nope on buildbox.");
-  await app.type("First message", "Check");
-  await app.press("Start");
-  expect(app.shows("text:Choose a folder on buildbox.")).toBe(false);
-  // An empty field still says what's missing.
-  await app.clear("label:Folder on buildbox");
-  await app.waitFor("text:Choose a folder on buildbox.");
+  expect(app.accessibility("Create")?.disabled).toBe(true);
+  expect(callList(app)).not.toContain("agents.create");
+});
+
+test("New Agent is a short menu: the workspace in view, then each CLI, which starts there at once", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("text:Fix the login form");
+  await app.press("label:New Agent");
+  await app.waitFor("text:New Workspace…");
+  await app.press("text:Codex");
+  await app.waitUntil(() => lastCreate(app) !== null);
+  expect(lastCreate(app)).toMatchObject({ provider: "codex", cwd: "/home/ade/app" });
+  expect(lastCreate(app).machine).toBe(undefined);
+  expect(lastCreate(app).prompt).toBe(undefined);
 });
 
 test("an image not fetched yet is a placeholder tile, then the image", async () => {
@@ -453,9 +461,7 @@ test("Shepherd's turns one after another keep the composer's strip: it doesn't g
 test("a new agent's first message shows at once, and the transcript's own row takes its place", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
-  await app.press("Play new agent");
-  await app.type("First message", "Add a dark mode toggle");
-  await app.press("Start");
+  await app.press("Play start dark mode");
   // The sidebar row and the header name it; the bubble is the third, before the CLI has it.
   await app.waitUntil(() => app.texts().filter((t) => t === "Add a dark mode toggle").length === 3);
   await app.waitFor("text:Starting Claude Code…");
@@ -467,9 +473,7 @@ test("a new agent's first message shows at once, and the transcript's own row ta
 test("while the agent thinks, one line at the chat's end says what its status line says, as it changes", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
-  await app.press("Play new agent");
-  await app.type("First message", "Think it through");
-  await app.press("Start");
+  await app.press("Play start think");
   await app.press("Play first sent");
   await app.press("Play thinking");
   await app.waitFor("text:Unraveling…");

@@ -18,11 +18,11 @@ Promise.all([
   import("../src/store"),
   import("../src/features/Sidebar"),
   import("../src/features/AgentView"),
-  import("../src/features/NewAgent"),
+  import("../src/features/NewMenu"),
   import("../src/features/TerminalPane"),
   import("../src/features/Composer"),
   import("../src/ui/Presence"),
-]).then(([store, { Sidebar }, { AgentView }, { NewAgentDialog }, pane, composer, presence]) => {
+]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog }, pane, composer, presence]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
@@ -50,7 +50,10 @@ Promise.all([
           <Control label="Play term data" run={() => play.termData("old line\r\n")} />
           <Control label="Play term reset" run={play.resetTerminal} />
           <Control label="Play count resets" run={() => resets.set(pane.terminalResets)} />
-          <Control label="Play new agent" run={() => store.setNewAgentOpen(true)} />
+          <Control label="Play new workspace" run={() => store.setNewWorkspaceOpen(true)} />
+          {/* As the empty window's composer starts one: with a first message. */}
+          <Control label="Play start dark mode" run={() => void store.createAgent({ provider: "claude", cwd: "/home/ade/app", prompt: "Add a dark mode toggle" })} />
+          <Control label="Play start think" run={() => void store.createAgent({ provider: "claude", cwd: "/home/ade/app", prompt: "Think it through" })} />
           <Control label="Play revoked" run={play.revoked} />
           <Control label="Play outdated" run={play.outdated} />
           <Control label="Play long name" run={play.longName} />
@@ -64,8 +67,8 @@ Promise.all([
         <View class="flex-1 flex-row">
           <Sidebar />
           <View class="flex-1 bg-background">{store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <View />}</View>
-          <If when={store.isNewAgentOpen()}>
-            <NewAgentDialog />
+          <If when={store.isNewWorkspaceOpen()}>
+            <NewWorkspaceDialog />
           </If>
         </View>
       </View>

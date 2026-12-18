@@ -6,7 +6,7 @@
 // of a switch), and ⌃⇧0 lets it go.
 import { keymap, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
-import { lastProvider } from "../src/features/NewAgent";
+import { lastProvider } from "../src/features/NewMenu";
 import { EmptyState } from "../src/features/Shell";
 import { heroPen } from "../src/ui/HarnessHero";
 

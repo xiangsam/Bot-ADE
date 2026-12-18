@@ -4,7 +4,8 @@ import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, 
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
-import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
+import { lastProvider, newScratch, PROVIDERS, startHere } from "./NewMenu";
+import { setNewWorkspaceOpen } from "../store";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { keyLabel, shortcutOf } from "../lib/commands";
@@ -46,8 +47,6 @@ import { steady,
   select,
   selected,
   setArchiveOpen,
-  setNewAgentOpen,
-  startNewAgent,
   startFocusRequest,
   setPaletteOpen,
   setViewMode,
@@ -116,9 +115,7 @@ export function EmptyState() {
           : []),
       ];
   const launchModelItems = (): any[] =>
-      modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }), () =>
-        openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined }),
-      );
+      modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }));
   const modeItems = (): any[] =>
       [
         { label: modes()?.label ?? "Mode", disabled: true },
@@ -311,13 +308,6 @@ export function EmptyState() {
                 }}
               />
             </If>
-            <IconButton
-              icon="more"
-              label="Branch, Base and More…"
-              tone="muted"
-              size="small"
-              onPress={() => openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined })}
-            />
             <BaseButton
               onPress={start}
               disabled={busy() || !ready() || missing()}
@@ -385,8 +375,8 @@ export function CommandPalette() {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
       { id: "new", label: "New Agent", group: "Actions", shortcut: shortcutOf("newAgent") },
-      { id: "pr", label: "Check Out Pull Request…", group: "Actions", keywords: ["pr", "github", "review", "worktree"] },
-      { id: "scratch", label: "New Scratch Agent…", group: "Actions", shortcut: shortcutOf("newScratch"), keywords: ["no project", "scratch", "temporary"] },
+      { id: "workspace", label: "New Workspace…", group: "Actions", keywords: ["folder", "project", "machine", "remote"] },
+      { id: "scratch", label: "New Scratch Agent", group: "Actions", shortcut: shortcutOf("newScratch"), keywords: ["no project", "scratch", "temporary"] },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: shortcutOf("archived") },
       { id: "usage", label: "Usage", group: "Actions", shortcut: shortcutOf("usage"), keywords: ["tokens", "cost", "limits"] },
       { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
@@ -427,9 +417,9 @@ export function CommandPalette() {
   const run = (id: string) => {
     setPaletteOpen(false);
     const a = selected();
-    if (id === "new") startNewAgent();
-    else if (id === "scratch") openNewAgentWith({ scratch: true });
-    else if (id === "pr") openNewAgentWith({ pullRequest: true });
+    if (id === "new") startHere();
+    else if (id === "scratch") newScratch();
+    else if (id === "workspace") setNewWorkspaceOpen(true);
     else if (id === "archived") setArchiveOpen(true, "archived");
     else if (id === "sessions") setArchiveOpen(true, "cli");
     else if (id === "usage") openUsage();
