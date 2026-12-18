@@ -3,7 +3,7 @@
 import { CORE_VERSION_TEXT } from "../version.ts";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +35,7 @@ Commands:
   pair            print a pairing link for Shepherd ▸ Settings ▸ Machines ▸ Add Machine…
   devices         list the paired Macs; \`devices rm ID\` revokes one
   status          whether the daemon runs, is on the relay, and which core it runs
-  install-unit    run the daemon as a systemd service (user, or system with --system)
+  install-unit    run the daemon as a systemd service (yours, or a system one with --system)
   rotate-route    a new route on the relay; every Mac pairs again
   rekey           a new key and route; every Mac pairs again
   --version       the version of this core
@@ -71,14 +71,15 @@ Lists the Macs paired with this machine, with their ids and key fingerprints.
 
 Says whether the daemon runs, whether it is on the relay (and why not), which core it runs,
 and how it is installed as a service.`,
-  "install-unit": `Usage: ade-core serve install-unit [--system --user NAME]
+  "install-unit": `Usage: ade-core serve install-unit [--system [--user NAME]]
 
 Runs the daemon as a systemd service that starts with the machine.
   (no options)   your own user service: systemctl --user status ade-core,
                  journalctl --user -u ade-core -f
-  --system       as root: a system service that runs as --user NAME (systemctl status ade-core,
-                 journalctl -u ade-core -f), and /usr/local/bin/ade-core for root's shell
-  --user NAME    the account the daemon and its agents run as`,
+  --system       as root: a system service (systemctl status ade-core, journalctl -u ade-core -f),
+                 and /usr/local/bin/ade-core. It runs as the account whose core this is: root
+                 when root installed it.
+  --user NAME    run it as another account that has its own core installed`,
   "rotate-route": `Usage: ade-core serve rotate-route
 
 Gives this machine a new route on the relay and revokes every Mac: each pairs again.
@@ -421,21 +422,25 @@ function installSystemUnit(user: string | undefined, io: ServeIo): number {
     io.err("install-unit --system writes /etc/systemd/system: run it as root (sudo).");
     return 1;
   }
-  if (!user || !USER_NAME.test(user)) throw new Usage("--system needs --user NAME: the account the daemon and its agents run as");
-  if (user === "root") throw new Usage("--user root: agents shouldn't run as root (Claude Code refuses some modes there)");
   const sh = (cmd: string, a: string[]) => execFileSync(cmd, a, { encoding: "utf8", timeout: 30_000 });
-  const pw = sh("getent", ["passwd", user]).trim().split(":");
+  // This core, as its account installed it (~/.local/share/ade-core).
+  const bin = fileURLToPath(new URL("../../bin/ade-core", import.meta.url));
+  if (user !== undefined && !USER_NAME.test(user)) throw new Usage("--user takes an account name");
+  // By default the account whose core this is: whoever installed it, root too.
+  const pw = sh("getent", ["passwd", user ?? String(statSync(bin).uid)]).trim().split(":");
+  user = pw[0];
   const uid = Number(pw[2]);
   const home = pw[5];
-  if (!Number.isInteger(uid) || !home) throw new Error(`No account ${user}.`);
-  // This core, as the user installed it (~user/.local/share/ade-core), not a copy of root's.
-  const bin = fileURLToPath(new URL("../../bin/ade-core", import.meta.url));
+  if (!user || !Number.isInteger(uid) || !home) throw new Error(`No account ${user}.`);
   if (!bin.startsWith(home + "/")) {
-    io.err(`Run the ${user}'s own core: ${home}/.local/bin/ade-core serve install-unit --system --user ${user}`);
+    io.err(`Run ${user}'s own core: ${home}/.local/bin/ade-core serve install-unit --system --user ${user}`);
     return 1;
   }
+  const root = uid === 0;
   // The user's manager keeps hc's socket and terminals; linger keeps it without a login.
-  sh("loginctl", ["enable-linger", user]);
+  try {
+    sh("loginctl", ["enable-linger", user]);
+  } catch {}
   for (let i = 0; i < 40 && !existsSync(`/run/user/${uid}`); i++) execFileSync("sleep", ["0.25"]);
   // The user's own unit goes: two daemons would fight over the lock.
   const asUser = (a: string[]) => {
@@ -454,7 +459,7 @@ function installSystemUnit(user: string | undefined, io: ServeIo): number {
   writeFileSync(SYSTEM_UNIT, systemUnitText(o), { mode: 0o644 });
   io.out(`Wrote ${SYSTEM_UNIT}`);
   writeFileSync(SYSTEM_SHORTCUT, shortcutText(o), { mode: 0o755 });
-  io.out(`Wrote ${SYSTEM_SHORTCUT} (ade-core as ${user}, from any account)`);
+  io.out(`Wrote ${SYSTEM_SHORTCUT}${root ? "" : ` (ade-core as ${user}, from any account)`}`);
   sh("systemctl", ["daemon-reload"]);
   sh("systemctl", ["enable", "ade-core"]);
   // Restarted rather than started: an update runs the new core.
@@ -464,6 +469,7 @@ function installSystemUnit(user: string | undefined, io: ServeIo): number {
   io.out("  logs:     journalctl -u ade-core -f");
   io.out("  restart:  systemctl restart ade-core");
   io.out("  pair:     ade-core serve pair --wait");
+  if (root) io.out("Agents run as root. Claude Code refuses its Bypass permissions mode there; the other modes work.");
   return 0;
 }
 

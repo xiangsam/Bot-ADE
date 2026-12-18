@@ -128,8 +128,6 @@ export function RemoteFolderPicker(props: {
 export function RemoteBrowser(props: { machine: string; start: string; onPick: (path: string) => void }) {
   const at = signal<{ path: string; dirs: string[]; truncated: boolean } | null>(null);
   const error = signal("");
-  // The machine's home folder: nothing above it can be listed, so ↑ stops there.
-  const home = signal("");
   // The latest listing asked for wins.
   let asked = 0;
   const go = (path: string) => {
@@ -148,20 +146,16 @@ export function RemoteBrowser(props: { machine: string; start: string; onPick: (
   };
   // Starts again when another machine is chosen.
   effect(() => {
-    const m = props.machine;
+    props.machine;
     untracked(() => {
       at.set(null);
-      home.set("");
       go(props.start);
     });
-    isDirOn(m, "~").then(
-      (r) => r.ok && m === untracked(() => props.machine) && home.set(r.path),
-      () => {},
-    );
   });
+  // Up to the machine's root, as far as its account can read.
   const parent = () => {
     const p = at()?.path ?? "/";
-    return p === "/" || p === home() ? null : p.replace(/\/[^/]+\/?$/, "") || "/";
+    return p === "/" ? null : p.replace(/\/[^/]+\/?$/, "") || "/";
   };
   const join = (dir: string) => `${at()!.path === "/" ? "" : at()!.path}/${dir}`;
   return (

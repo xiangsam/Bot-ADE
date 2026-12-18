@@ -10,7 +10,7 @@ There are three parts, and every connection dials out to the relay:
 
 ## Set up a machine
 
-The quick way, as the user the agents should run as (a dedicated user such as `ade` is a good idea; not root), with the relay's operator token in a 0600 file:
+The quick way, as the user the agents should run as (root works too), with the relay's operator token in a 0600 file:
 
 ```sh
 curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install-linux.sh
@@ -34,9 +34,9 @@ By hand:
    - When the daemon reaches the relay at a different address from your Mac (for example, when both run on the same host), add `--relay 127.0.0.1:7440 --public relay.example.net:7440`.
    - `--tls` and `--public-tls` turn on wss:// once the relay has a certificate.
    - `--name` sets the name your Mac shows. It defaults to the host name.
-5. Start the daemon as a service. As root: `~USER/.local/bin/ade-core serve install-unit --system --user USER` runs it as the system service `ade-core` for that account (`systemctl status ade-core`, `journalctl -u ade-core -f`) and writes `/usr/local/bin/ade-core`, which runs the core as that account from any shell. Without root: `ade-core serve install-unit` makes it your own user service; if it reports that lingering is off, run `loginctl enable-linger $USER` once, so it keeps running after you log out. `install-linux.sh` does this step for you. Do it before you pair: a pairing link works only while the daemon is running and connected to the relay.
+5. Start the daemon as a service. As root: `ade-core serve install-unit --system` runs it as the system service `ade-core` (`systemctl status ade-core`, `journalctl -u ade-core -f`) and writes `/usr/local/bin/ade-core`. As another user: `ade-core serve install-unit` makes it your own user service; if it reports that lingering is off, run `loginctl enable-linger $USER` once, so it keeps running after you log out. `install-linux.sh` does this step for you. Do it before you pair: a pairing link works only while the daemon is running and connected to the relay.
 
-The staged deploy script in `scripts/` sets up a relay and a machine together on a fresh host over ssh, and prints every step first. Run it with `--dry-run` to see what it would do.
+The deploy script in `scripts/` runs both install scripts on a host over ssh as root, from your checkout (`install`, `update`, `status`, `remove`), and prints every command first. Run it with `--dry-run` to see what it would do.
 
 ## Pair your Mac
 

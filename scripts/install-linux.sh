@@ -3,10 +3,10 @@
 # ~/.local/opt/node, herdr-core in ~/.local/bin/hc and the core in ~/.local/share/ade-core, with
 # ~/.local/bin/ade-core to start it. Every download is checked against its checksum. Run it again
 # to update; your settings and pairings are kept.
-# As root, it installs for the account --user names (default ade, made if missing) and runs the
-# daemon as a system service: systemctl status ade-core, journalctl -u ade-core -f, and
-# /usr/local/bin/ade-core runs the core as that account from root's shell. As any other user, the
-# daemon is that user's own service (systemctl --user, journalctl --user).
+# It installs for the account that runs it, and the agents run as that account. As root, the
+# daemon is a system service (systemctl status ade-core, journalctl -u ade-core -f) and
+# /usr/local/bin/ade-core is the command; as another user, it is that user's own service
+# (systemctl --user, journalctl --user). --user, as root, installs for another account instead.
 #
 #   sh install-linux.sh [--from ade-core.tar.gz] [--relay HOST:PORT --token-file FILE|-]
 #                       [--public HOST:PORT] [--name NAME] [--user NAME]
@@ -17,7 +17,8 @@
 #   --public      where your Mac reaches the relay, when that differs from --relay (the relay on
 #                 this same host: --relay 127.0.0.1:7440 --public relay.example.net:7440).
 #   --name        the name your Mac shows (default: the host name).
-#   --user        as root: the account the daemon and its agents run as (default ade).
+#   --user        as root: install for this account instead (made if missing), its daemon a system
+#                 service that runs as it.
 #   --from        a core tarball you built with scripts/pack-core.sh, instead of the latest release.
 # Environment: ADE_RELEASES (default the project's GitHub releases), NODE_VERSION (default v24.21.0).
 set -eu
@@ -61,11 +62,10 @@ if [ -n "$TOKEN_FILE" ]; then
   [ -n "$TOKEN" ] || { echo "The token file is empty." >&2; exit 1; }
 fi
 
-# As root: the same install as the agents' account, then the daemon as a system service.
-if [ "$(id -u)" = 0 ]; then
-  U="${AS_USER:-ade}"
+# As root with --user: the same install as that account, then its daemon as a system service.
+if [ "$(id -u)" = 0 ] && [ -n "$AS_USER" ] && [ "$AS_USER" != root ]; then
+  U="$AS_USER"
   echo "$U" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' || { echo "--user: a plain account name" >&2; exit 2; }
-  [ "$U" != root ] || { echo "The agents shouldn't run as root (Claude Code refuses some modes there): pick another --user." >&2; exit 2; }
   command -v systemctl >/dev/null || { echo "Needs systemd. Without it, run this as the agents' user and start \`ade-core serve\` yourself." >&2; exit 1; }
   echo "== The account $U"
   id "$U" >/dev/null 2>&1 || step useradd -m -s /bin/bash "$U"
@@ -176,6 +176,27 @@ ln -sfn "$L/share/ade-core/bin/ade-core" "$L/bin/ade-core"
 export PATH="$L/bin:$L/opt/node/bin:$PATH"
 step hc server start >/dev/null
 
+# The daemon as a service, (re)started on this core: a system one as root, else this user's own.
+start_daemon() {
+  if [ "$(id -u)" = 0 ]; then
+    command -v systemctl >/dev/null || { echo "Needs systemd to run as a service; run \`ade-core serve\` yourself." >&2; exit 1; }
+    ade-core serve install-unit --system
+    return
+  fi
+  if [ -f /etc/systemd/system/ade-core.service ]; then
+    echo "The daemon is a system service: restart it as root (sudo systemctl restart ade-core)."
+    return
+  fi
+  ade-core serve install-unit
+  # Already running (an update): start it again on the new core.
+  systemctl --user restart ade-core
+  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+    echo
+    echo "Lingering is off, so the daemon stops when you log out. Turn it on once, as root:"
+    echo "  sudo loginctl enable-linger $(id -un)"
+  fi
+}
+
 if [ -n "$RELAY" ]; then
   echo "== The daemon"
   set -- --relay "$RELAY" --relay-token-file -
@@ -186,32 +207,16 @@ if [ -n "$RELAY" ]; then
   else
     printf '%s\n' "$TOKEN" | ade-core serve init "$@"
   fi
-  # Run as root, the system service is set up after this (by the root half of this script).
+  # Run as root for another account, the system service is set up after this (by the root half).
   [ -z "${ADE_SYSTEM_UNIT:-}" ] || exit 0
-  if [ -f /etc/systemd/system/ade-core.service ]; then
-    echo "Updated. The daemon is a system service: restart it as root (sudo systemctl restart ade-core)."
-    exit 0
-  fi
-  ade-core serve install-unit
-  # Already running (an update): start it again on the new core.
-  systemctl --user restart ade-core
-  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
-    echo
-    echo "Lingering is off, so the daemon stops when you log out. Turn it on once, as root:"
-    echo "  sudo loginctl enable-linger $(id -un)"
-  fi
+  start_daemon
   echo
   echo "Done. To pair your Mac, run:  ade-core serve pair --wait"
   echo "and paste the link in Shepherd ▸ Settings ▸ Machines ▸ Add Machine…"
 elif [ -f "${ADE_HOME:-$HOME/.ade}/remote/daemon.json" ]; then
   [ -z "${ADE_SYSTEM_UNIT:-}" ] || exit 0
-  if [ -f /etc/systemd/system/ade-core.service ]; then
-    echo "Updated. The daemon is a system service: restart it as root (sudo systemctl restart ade-core)."
-    exit 0
-  fi
   # An update: the daemon starts again on the new core.
-  ade-core serve install-unit
-  systemctl --user restart ade-core
+  start_daemon
   echo
   echo "Updated. The daemon runs the new core; your pairings are kept."
 else
@@ -219,7 +224,7 @@ else
   echo
   echo "Installed. Next, point it at your relay (the token is the one install-relay.sh saved):"
   echo "  ade-core serve init --relay relay.example.net:7440 --relay-token-file ~/relay-token"
-  echo "  ade-core serve install-unit"
+  echo "  ade-core serve install-unit$( [ "$(id -u)" = 0 ] && echo " --system")"
   echo "  ade-core serve pair --wait"
 fi
 grep -qs '\.local/bin' "$HOME/.profile" "$HOME/.bashrc" 2>/dev/null || echo "(Add ~/.local/bin to your PATH to type ade-core and hc directly.)"

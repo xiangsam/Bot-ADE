@@ -72,7 +72,7 @@ test("chat.markdown returns the conversation, not the clipboard", async () => {
   assert.equal(r.chars, r.markdown.length);
 });
 
-test("fs.listDirs stays under the home folder and caps at 500", () => {
+test("fs.listDirs lists any folder, links included, and caps at 500", () => {
   mkdirSync(join(home, "proj", "b"), { recursive: true });
   mkdirSync(join(home, "proj", "a"), { recursive: true });
   mkdirSync(join(home, "proj", ".hidden"), { recursive: true });
@@ -80,12 +80,13 @@ test("fs.listDirs stays under the home folder and caps at 500", () => {
   symlinkSync("/", join(home, "proj", "rootlink"));
   symlinkSync(join(home, "proj", "a"), join(home, "proj", "alink"));
   const r = listDirs("~/proj");
-  assert.deepEqual(r.dirs, ["a", "alink", "b"]);
+  assert.deepEqual(r.dirs, ["a", "alink", "b", "rootlink"]);
   assert.equal(r.truncated, false);
-  assert.deepEqual(listDirs("~/proj", true).dirs, [".hidden", "a", "alink", "b"]);
-  assert.throws(() => listDirs("/"), (e: any) => e.kind === "forbidden");
-  assert.throws(() => listDirs("~/proj/rootlink"), (e: any) => e.kind === "forbidden");
-  assert.throws(() => listDirs("~/../.."), (e: any) => e.kind === "forbidden");
+  assert.deepEqual(listDirs("~/proj", true).dirs, [".hidden", "a", "alink", "b", "rootlink"]);
+  // Any folder the account can read, outside the home folder too.
+  assert.ok(listDirs("/").dirs.length > 0);
+  assert.equal(listDirs("~/proj/rootlink").path, "/");
+  assert.throws(() => listDirs("~/proj/file.txt"), (e: any) => e.kind === "not_found");
   const many = join(home, "many");
   for (let i = 0; i < 510; i++) mkdirSync(join(many, `d${String(i).padStart(3, "0")}`), { recursive: true });
   const m = listDirs(many);

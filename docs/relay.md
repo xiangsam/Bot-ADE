@@ -46,7 +46,7 @@ On the host:
    - `ade-relay.service` is a user unit, for a host where you can't use system units. It needs linger on for its user.
 6. Check it: `curl -fsS 127.0.0.1:7440/health` answers `{"ok":true,"impl":"ade-relay","version":"0.18.15","commit":"1a2b3c4",…}`, which says which relay runs; `node src/main.ts --version` says which is installed. Open 7440/tcp in the host's firewall.
 
-The staged deploy script in `scripts/` does all of the above in its `stage2`. Run it with `--dry-run` first to see each step.
+The deploy script in `scripts/` runs `install-relay.sh` on a host over ssh (its `install` and `update` stages). Run it with `--dry-run` first to see each step.
 
 `systemctl reload ade-relay` (SIGHUP) rereads the operator hashes, the limits, the logging settings and the TLS certificate. A changed `listen` or `metrics` setting needs a restart. Daemons reconnect by themselves after a restart, and so do the Macs.
 

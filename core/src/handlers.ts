@@ -170,7 +170,8 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       const path = expandHome(String(p.path ?? ""));
       return { path, ok: !!path && existsSync(path) && statSync(path).isDirectory() };
     },
-    // New Agent's folder browser for another machine: folders under the home folder only.
+    // New Workspace's folder browser for another machine: any folder its account can read (the
+    // same account a paired Mac's terminals already run as).
     "fs.listDirs": (p) => listDirs(String(p?.path ?? "~"), !!p?.all),
     // An image or attachment a chat row names, a page at a time; only what ADE itself wrote.
     "images.get": (p) => imagePage(String(p?.path ?? ""), p?.offset, p?.limit),
@@ -212,22 +213,25 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
   };
 }
 
-/** The folders in `path` (`~` allowed), which must be the home folder or inside it. */
+/** The folders in `path` (`~` allowed), as its account sees them. */
 export function listDirs(path: string, all = false): { path: string; dirs: string[]; truncated: boolean } {
-  const home = real(homedir());
   const at = real(resolve(expandHome(path || "~")));
-  if (!home || !at || !within(at, home)) throw err("Only folders in the home folder can be listed.", "forbidden");
-  if (!statSync(at).isDirectory()) throw err("That isn't a folder.", "not_found");
+  if (!at || !statSync(at).isDirectory()) throw err("That isn't a folder.", "not_found");
   const dirs: string[] = [];
   let truncated = false;
-  const names = readdirSync(at, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  let names;
+  try {
+    names = readdirSync(at, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    throw err(`Can't read ${at}.`, "forbidden");
+  }
   for (const d of names) {
     if (!all && d.name.startsWith(".")) continue;
     let dir = d.isDirectory();
-    // A link to a folder counts, but only one that stays in the home folder.
+    // A link to a folder counts.
     if (d.isSymbolicLink()) {
       const t = real(join(at, d.name));
-      dir = !!t && within(t, home) && statSync(t).isDirectory();
+      dir = !!t && statSync(t).isDirectory();
     }
     if (!dir) continue;
     if (dirs.length >= LIST_DIRS_MAX) {
