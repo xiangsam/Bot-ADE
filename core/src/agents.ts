@@ -1603,9 +1603,7 @@ export class AgentManager extends EventEmitter {
   /** Claude Code: go back to before one of the user's messages, with its own /rewind. ADE opens
    * the menu and moves to that message; the CLI's next step (restore the conversation, the code,
    * or both) shows as the prompt card. */
-  /** Claude Code's /rewind to before one of your messages. `edit`: Edit in the chat, which restores
-   * the conversation only (the code stays) without asking, and the message goes to the composer. */
-  async rewind(id: string, item: string, o: { edit?: boolean } = {}) {
+  async rewind(id: string, item: string) {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.provider !== "claude") throw new Error("Only Claude Code can go back in its conversation.");
@@ -1651,20 +1649,12 @@ export class AgentManager extends EventEmitter {
       }
       s.rewinding = { text: it.text, item };
       await hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
-      if (o.edit) {
-        // Edit: answer Claude's "Restore to the point before…" with Restore conversation at once.
-        for (let k = 0; k < 40; k++) {
-          await sleep(50);
-          const card = parsePrompt(await read());
-          const conv = card && /point before/i.test(card.question) ? card.options.find((x) => /^Restore conversation$/i.test(x.label)) : undefined;
-          if (conv) {
-            s.prompt = card;
-            await this.keys(id, conv.keys, conv.label);
-            return { ok: true };
-          }
-        }
+      // Claude's next question (restore the conversation, the code, both; summarize) shows as the
+      // card as soon as it is drawn, not after a fixed wait.
+      for (let k = 0; k < 40; k++) {
+        await sleep(50);
+        if (/point before/i.test(await read())) break;
       }
-      await sleep(o.edit ? 0 : 400);
       await this.refreshPrompt(s);
       return { ok: true };
     };

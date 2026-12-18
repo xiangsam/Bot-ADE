@@ -5,7 +5,8 @@ import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from 
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { lastProvider, openNewAgentWith, PROVIDERS } from "./NewAgent";
-import { PullDown } from "../ui/PullDown";
+import { PickDown } from "../ui/PickMenu";
+import { EFFORT_NOTE, effortDetail, modeDetail } from "../lib/choices";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { keyLabel, shortcutOf } from "../lib/commands";
 import { modelItems, modelPickLabel } from "./ModelPicker";
@@ -103,34 +104,26 @@ export function EmptyState() {
   // of its menu.
   const effortName = () => efforts().find((o) => o.id === effort())?.label;
   const effortText = () => [effortName(), fast() ? "Fast" : ""].filter(Boolean).join(" · ");
-  const pickEffort = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
+  const effortItems = (): any[] =>
       [
-        { label: "Default", checked: !effort(), onSelect: () => setLaunchFor(provider(), { effort: "" }) },
-        { type: "separator" as const },
-        ...efforts().map((o) => ({ label: o.label, checked: effort() === o.id, onSelect: () => setLaunchFor(provider(), { effort: o.id }) })),
+        { label: "Reasoning effort", disabled: true },
+        { label: "Default", detail: `The level ${label()} picks for this model`, checked: !effort(), onSelect: () => setLaunchFor(provider(), { effort: "" }) },
+        ...efforts().map((o) => ({ label: o.label, detail: effortDetail(o.id), checked: effort() === o.id, onSelect: () => setLaunchFor(provider(), { effort: o.id }) })),
+        { label: EFFORT_NOTE, disabled: true },
         ...(fastOffered(provider(), model())
-          ? [{ type: "separator" as const }, { label: "Fast Mode", checked: fast(), onSelect: () => setLaunchFor(provider(), { fast: !fast() }) }]
+          ? [{ type: "separator" as const }, { label: "Fast Mode", icon: "bolt", detail: "Codex's faster service tier", checked: fast(), onSelect: () => setLaunchFor(provider(), { fast: !fast() }) }]
           : []),
-      ],
-      e?.pagePosition,
-    );
-  const pickModel = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
+      ];
+  const launchModelItems = (): any[] =>
       modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }), () =>
         openNewAgentWith({ prompt: text().trim(), folder: folder() || undefined }),
-      ),
-      e?.pagePosition,
-    );
-  const pickMode = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
+      );
+  const modeItems = (): any[] =>
       [
-        { label: "Default", checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
-        { type: "separator" as const },
-        ...(modes()?.options ?? []).map((o) => ({ label: o.label, checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
-      ],
-      e?.pagePosition,
-    );
+        { label: modes()?.label ?? "Mode", disabled: true },
+        { label: "Default", detail: modeDetail(`default ${(modes()?.label ?? "").toLowerCase()}`) ?? `What ${label()}'s own settings say`, checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
+        ...(modes()?.options ?? []).map((o) => ({ label: o.label, detail: modeDetail(o.label), checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
+      ];
   const missing = () => cliMissing(provider());
   const start = async () => {
     const prompt = text().trim();
@@ -174,40 +167,33 @@ export function EmptyState() {
     inRepo.set(false);
     if (f) void branchesOf(f).then((r) => folder() === f && inRepo.set(!!r));
   });
-  const pickWhere = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
+  const whereItems = (): any[] =>
       [
-        { label: "Project Folder", symbol: "laptopcomputer", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
-        { label: "New Worktree", symbol: "arrow.triangle.branch", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
-      ],
-      e?.pagePosition,
-    );
-  const pickHarness = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
+        { label: "Starts in", disabled: true },
+        { label: "Project Folder", icon: "laptop", detail: "Works in the project's own checkout", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
+        { label: "New Worktree", icon: "branch", detail: "A branch and folder of its own, beside the project", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
+      ];
+  const harnessItems = (): any[] =>
       PROVIDERS.map((p) =>
         cliMissing(p.id)
-          ? { label: `${p.label} — not installed`, disabled: true }
-          : { label: p.label, checked: p.id === provider(), onSelect: () => lastProvider.set(p.id) },
-      ),
-      e?.pagePosition,
-    );
-  const pickProject = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
+          ? { label: p.label, glyph: p.id, detail: "Not installed", disabled: true, checked: false }
+          : { label: p.label, glyph: p.id, checked: p.id === provider(), onSelect: () => lastProvider.set(p.id) },
+      );
+  const projectItems = (): any[] =>
       [
         ...projects()
           .slice(0, 10)
-          .map((p) => ({ label: p.name, checked: p.path === folder(), onSelect: () => chosen.set(p.path) })),
+          .map((p) => ({ label: p.name, icon: "folder", detail: p.path.replace(/^\/Users\/[^/]+/, "~"), checked: p.path === folder(), onSelect: () => chosen.set(p.path) })),
         { type: "separator" as const },
         {
           label: "Choose Folder…",
+          icon: "plus",
           onSelect: async () => {
             const r = await chooseFolder();
             if (r?.path) chosen.set(r.path);
           },
         },
-      ],
-      e?.pagePosition,
-    );
+      ];
   return (
     <View
       class="flex-1 bg-background"
@@ -271,35 +257,35 @@ export function EmptyState() {
           <View class="h-[36px] flex-row items-center gap-1 pl-1.5 pr-1.5">
             {/* The harness and where by their glyphs alone (named above, in the field and the
                 tooltips): the row keeps its width for the project, model, mode and effort. */}
-            <PullDown label="" glyph={provider()} tooltip={label()} a11y={`Harness ${label()}. Change`} onPress={pickHarness} />
-            <PullDown
+            <PickDown label="" glyph={provider()} tooltip={label()} a11y={`Harness ${label()}. Change`} items={harnessItems} />
+            <PickDown
               label={folder() ? shortName(folder()) : "Choose a project"}
               icon="folder"
               a11y={folder() ? `Project ${folder()}. Change` : "Choose a project"}
-              onPress={pickProject}
+              items={projectItems}
             />
             <If when={inRepo() && provider() !== "shell"}>
-              <PullDown
+              <PickDown
                 label=""
                 tooltip={lastWhere() === "worktree" ? "New Worktree" : "Project Folder"}
                 icon={lastWhere() === "worktree" ? "branch" : "laptop"}
                 a11y={lastWhere() === "worktree" ? "Starts in a new worktree. Change" : "Starts in the folder itself. Change"}
-                onPress={pickWhere}
+                items={whereItems}
               />
             </If>
             {/* The model and mode right here, as the agent's own composer has them. */}
             <If when={provider() !== "shell"}>
-              <PullDown label={modelPickLabel(provider(), model() || undefined)} a11y={`Model: ${modelPickLabel(provider(), model() || undefined)}. Change`} onPress={pickModel} />
+              <PickDown label={modelPickLabel(provider(), model() || undefined)} a11y={`Model: ${modelPickLabel(provider(), model() || undefined)}. Change`} items={launchModelItems} />
             </If>
             <If when={provider() !== "shell" && modes()}>
-              <PullDown
+              <PickDown
                 label={modes()?.options.find((o) => o.id === mode())?.label ?? `Default ${(modes()?.label ?? "mode").toLowerCase()}`}
                 a11y={`${modes()?.label ?? "Mode"}: ${modes()?.options.find((o) => o.id === mode())?.label ?? "Default"}. Change`}
-                onPress={pickMode}
+                items={modeItems}
               />
             </If>
             <If when={provider() !== "shell" && efforts().length > 0}>
-              <PullDown icon="bars" label={effortText()} a11y={`Effort: ${effortText() || "Default"}. Change`} tooltip={effortText() ? undefined : "Effort: Default"} onPress={pickEffort} />
+              <PickDown icon="bars" label={effortText()} a11y={`Effort: ${effortText() || "Default"}. Change`} tooltip={effortText() ? undefined : "Effort: Default"} items={effortItems} />
             </If>
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}

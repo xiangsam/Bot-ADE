@@ -498,9 +498,9 @@ export async function markUnread(id: string) {
 
 /** Claude Code: go back to before one of your messages (its own /rewind). The CLI then asks what to
  * restore; restoring the conversation puts the message back in the composer. */
-export async function rewindTo(id: string, item: string, o: { edit?: boolean } = {}) {
+export async function rewindTo(id: string, item: string) {
   if (viewModeOf(id) !== "chat") setViewMode(id, "chat");
-  await run(o.edit ? "Couldn't edit the message" : "Couldn't go back", () => core.call("agents.rewind", { id, item, ...(o.edit ? { edit: true } : {}) }));
+  await run("Couldn't go back", () => core.call("agents.rewind", { id, item }));
 }
 
 /** A new agent that carries on from a copy of this one's conversation. */
@@ -1415,7 +1415,7 @@ export function loadModels(fresh = false) {
 export type EffortChoice = { id: string; label: string };
 export const providerEfforts = signal<Partial<Record<ProviderId, EffortChoice[]>>>({});
 /** "xhigh" → "Xhigh", "persistent" → "Persistent", as the core labels them. */
-export const effortLabel = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+export const effortLabel = (id: string) => (id === "xhigh" ? "Extra High" : id.charAt(0).toUpperCase() + id.slice(1));
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** The model a launch runs: the one chosen, else the CLI's default. */
 const launchModelChoice = (p: ProviderId, model: string, machine?: string) => {
@@ -1428,7 +1428,7 @@ const launchModelChoice = (p: ProviderId, model: string, machine?: string) => {
 export function effortsFor(p: ProviderId, model = "", machine?: string): EffortChoice[] {
   // Another machine: what its CLIs report (they may be other versions than this Mac's).
   const efforts = isLocalSlug(machine) ? providerEfforts() : machineLists(machine)?.efforts ?? {};
-  if (p === "claude") return efforts.claude ?? CLAUDE_EFFORTS.map((id) => ({ id, label: effortLabel(id) }));
+  if (p === "claude") return (efforts.claude ?? CLAUDE_EFFORTS.map((id) => ({ id, label: effortLabel(id) }))).map((o) => (o.id === "xhigh" ? { ...o, label: "Extra High" } : o));
   if (p !== "codex") return [];
   const levels = launchModelChoice(p, model, machine)?.efforts;
   return levels?.length ? levels.map((id) => ({ id, label: effortLabel(id) })) : efforts.codex ?? [];

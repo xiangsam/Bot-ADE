@@ -1527,7 +1527,7 @@ function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kin
           size="small"
           tone="muted"
           disabled={!resting()}
-          onPress={() => void rewindTo(props.agent, props.item().id, { edit: true })}
+          onPress={() => void rewindTo(props.agent, props.item().id)}
         />
       </If>
     </View>

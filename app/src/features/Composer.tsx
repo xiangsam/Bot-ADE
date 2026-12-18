@@ -57,7 +57,8 @@ import { Spinner } from "../ui/Status";
 import { TodoStrip, todoStripShown } from "./Todos";
 import { dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
-import { PullDown } from "../ui/PullDown";
+import { PickDown } from "../ui/PickMenu";
+import { EFFORT_NOTE, effortDetail, modeDetail } from "../lib/choices";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
@@ -725,18 +726,19 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             }}
           />
         </If>
-        <PullDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} onPress={(e) => Menu.popup(modelMenu(props.agent), e?.pagePosition)} />
+        <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => modelMenu(props.agent)} />
         <If when={hasEffort(props.agent)}>
-          <PullDown
+          <PickDown
             keep
             icon="bars"
             label={props.agent.fast ? `${effortText(props.agent)} · Fast` : effortText(props.agent)}
-            a11y={`Effort: ${effortText(props.agent)}${props.agent.fast ? ", fast mode" : ""}. Change`}
-            onPress={(e) => Menu.popup(effortMenu(props.agent), e?.pagePosition)}
+            a11y={`Reasoning effort: ${effortText(props.agent)}${props.agent.fast ? ", fast mode" : ""}. Change`}
+            tooltip="Reasoning effort"
+            items={() => effortMenu(props.agent)}
           />
         </If>
         <If when={props.agent.provider !== "shell" && providerModes()[props.agent.provider]}>
-          <PullDown label={modeText(props.agent)} a11y={`${modeText(props.agent)}. Change`} onPress={(e) => Menu.popup(modeMenu(props.agent), e?.pagePosition)} />
+          <PickDown label={modeText(props.agent)} a11y={`${modeText(props.agent)}. Change`} items={() => modeMenu(props.agent)} />
         </If>
         <View class="flex-1" />
         <If when={props.agent.usage}>
@@ -820,7 +822,7 @@ const hasGoals = hasEffort;
 
 /** The effort in the footer: the level its screen or launch names, else "Effort". */
 function effortText(a: Agent): string {
-  if (!a.effort) return "Effort";
+  if (!a.effort) return "Default effort";
   return effortsFor(a.provider).find((o) => o.id === a.effort)?.label ?? effortLabel(a.effort);
 }
 
@@ -830,29 +832,32 @@ export function effortMenu(a: Agent): any[] {
   const sep = { type: "separator" as const };
   if (a.provider === "claude")
     return [
+      { label: "Reasoning effort", disabled: true },
       ...effortsFor("claude").map((o) => ({
         label: o.label,
+        detail: effortDetail(o.id),
         checked: o.id === a.effort,
         disabled: !!a.prompt,
         onSelect: () => o.id !== a.effort && void setEffort(a.id, o.id),
       })),
+      { label: `${EFFORT_NOTE} Claude Code also keeps the level for its next sessions.`, disabled: true },
       sep,
-      { label: "Claude Code keeps it as its default for new sessions", disabled: true },
-      sep,
-      { label: "Fast Mode…", onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") },
+      { label: "Fast Mode…", icon: "bolt", detail: "Faster output from the same model, in Claude Code's panel", onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") },
     ];
   if (a.provider === "codex")
     return [
-      { label: a.effort ? effortText(a) : "Model default", checked: true, disabled: true },
+      { label: "Reasoning effort", disabled: true },
+      { label: a.effort ? effortText(a) : "Model default", detail: a.effort ? effortDetail(a.effort) : "The level Codex picks for this model", checked: true, disabled: true },
+      ...(a.fast ? [{ label: "Fast mode", icon: "bolt", detail: "On since it started", checked: true, disabled: true }] : []),
+      { label: EFFORT_NOTE, disabled: true },
       sep,
-      { label: "Change in Terminal…", onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
-      ...(a.fast ? [{ label: "Fast mode on (set at start)", disabled: true }] : []),
+      { label: "Change in Terminal…", icon: "terminal", detail: "Codex asks for it after the model", onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
     ];
   return [];
 }
 
 /** The start modes, the current one checked; a running CLI changes them in its own terminal. */
-export function modeMenu(a: Agent) {
+export function modeMenu(a: Agent): any[] {
   const set = providerModes()[a.provider];
   const hint =
     a.provider === "claude"
@@ -866,15 +871,16 @@ export function modeMenu(a: Agent) {
   const names = cyclesMode(a) ? RUNNING_MODES[a.provider] ?? [] : [];
   const list = names.includes(current) || !names.length ? names : [current, ...names];
   return [
+    { label: set?.label ?? "Mode", disabled: true },
     ...(list.length
-      ? list.map((m) => ({ label: m, checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
-      : [{ label: current, checked: true, onSelect: () => {} }]),
+      ? list.map((m) => ({ label: m, detail: modeDetail(m), checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
+      : [{ label: current, detail: modeDetail(current), checked: true, onSelect: () => {} }]),
     { type: "separator" as const },
     // Codex's Plan mode sits beside its access level, toggled in place.
     ...(a.provider === "codex" && a.state !== "ended"
-      ? [{ label: "Plan Mode", checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
+      ? [{ label: "Plan Mode", detail: modeDetail("plan"), checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
       : []),
-    { label: "Change in Terminal…", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
+    { label: "Change in Terminal…", icon: "terminal", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
 }
 
