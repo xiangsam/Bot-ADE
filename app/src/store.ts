@@ -575,6 +575,19 @@ export function setDraft(id: string, text: string) {
 }
 
 /** A toast; with an `action` (e.g. Undo), it stays long enough to use it. */
+/** Toasts show over the composer while a chat with one is in view (they belong to what was just
+ * done there), else over the window. A docked host counts itself while it is mounted. */
+const toastDocks = signal(0);
+export const toastsDocked = () => toastDocks() > 0;
+export function dockToasts(): () => void {
+  toastDocks.update((n) => n + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    toastDocks.update((n) => n - 1);
+  };
+}
 export function toast(title: string, tone: ToastTone = "info", action?: ToastAction) {
   const id = toastId++;
   toasts.update((t) => [...t.slice(-2), { id, title, tone, action }]);

@@ -55,7 +55,7 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone } from "../store";
+  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -600,12 +600,24 @@ function ToastView(props: { id: number; title: string; tone: ToastTone; leaving?
   );
 }
 
-export function Toasts() {
-  return (
-    <View class="absolute bottom-24 left-0 right-0 items-center gap-2" style={{ pointerEvents: "box-none" }}>
-      <Each of={toastList()} key={(t) => t.id}>
-        {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} leaving={t().leaving} action={t().action} />}
-      </Each>
+/** The toasts: `docked` just above a chat's composer, centred on it (see `dockToasts`); else over
+ * the window, when no chat is in view. */
+export function Toasts(props: { docked?: boolean }) {
+  if (props.docked) cleanup(dockToasts());
+  const list = (
+    <Each of={toastList()} key={(t) => t.id}>
+      {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} leaving={t().leaving} action={t().action} />}
+    </Each>
+  );
+  return props.docked ? (
+    <View class="absolute left-0 right-0 z-20 items-center gap-2 pb-3" style={{ bottom: "100%", pointerEvents: "box-none" }}>
+      {list}
     </View>
+  ) : (
+    <If when={!toastsDocked()}>
+      <View class="absolute bottom-24 left-0 right-0 items-center gap-2" style={{ pointerEvents: "box-none" }}>
+        {list}
+      </View>
+    </If>
   );
 }

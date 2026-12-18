@@ -22,6 +22,7 @@ import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 import { Segmented } from "../ui/Segmented";
 import { RoutinesView, TodayView } from "./BotHub";
+import { Toasts } from "./Shell";
 
 /** The header, as quiet as Alma's: a breadcrumb (project / title ⌄), the branch, and a few line
  * icons at the right. The title is a pull-down with the agent's actions. */
@@ -236,7 +237,7 @@ function Body(props: { id: string }) {
           it is where it was (its scroll, a prompt card's state). */}
       <View class={`flex-1 ${view() === "chat" ? "" : "hidden"}`} accessibilityElementsHidden={view() !== "chat"}>
         <If when={chatMade()}>
-          <ChatBody id={props.id} />
+          <ChatBody id={props.id} shown={view() === "chat"} />
         </If>
       </View>
       {/* Only a change of what shows makes it again: an agent's update must not (it remade the
@@ -300,7 +301,7 @@ function SetupNote(props: { id: string }) {
 /** How long a prompt card stays after its agent stops waiting, for the CLI's next prompt. */
 const CARD_HOLD_MS = 600;
 
-function ChatBody(props: { id: string }) {
+function ChatBody(props: { id: string; shown: boolean }) {
   const a = () => agentById(props.id);
   const ended = computed(() => a()?.state === "ended");
   const blocked = computed(() => a()?.state === "blocked");
@@ -331,7 +332,11 @@ function ChatBody(props: { id: string }) {
         </View>
       </If>
       <ChatView agentId={props.id} />
-      <View class={`${COLUMN} gap-2.5 pb-4 pt-1`}>
+      <View class={`${COLUMN} relative gap-2.5 pb-4 pt-1`}>
+        {/* Toasts over the composer, centred on it, while this chat shows. */}
+        <If when={props.shown}>
+          <Toasts docked />
+        </If>
         <SetupNote id={props.id} />
         <Presence when={held()}>
           <PromptCard agent={a()!} card={a()?.prompt} leaving={!blocked()} />
