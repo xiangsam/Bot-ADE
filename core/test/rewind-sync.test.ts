@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.ADE_HOME = mkdtempSync(join(tmpdir(), "ade-rewind-sync-"));
-const { AgentManager, Session, claudeInputLine, rewindCardMessage } = await import("../src/agents.ts");
+const { AgentManager, Session, claudeInputLine, rewindCardMessage, rewindOpen } = await import("../src/agents.ts");
 const { ClaudeProjector } = await import("../src/claude.ts");
 
 /** A Claude transcript: each message a prompt line and a reply line, chained by parentUuid. */
@@ -70,6 +70,15 @@ const card = (msg: string, sel = 1) =>
 const list = (entries: string[], at: number) =>
   ["Rewind", "Restore the code and/or conversation to the point before…", ...[...entries, "(current)"].map((e, i) => `${i === at ? "  ❯" : "   "} ${e}`), "↑/↓ to navigate · enter to continue · esc to cancel"].join("\n");
 const input = (text: string) => `⏺ reply first\n────────\n❯ ${text}\n────────\n  ⏵⏵ bypass permissions on`;
+
+test("rewindOpen: the list or card on screen now, not the same words in the conversation above the input box", () => {
+  assert.equal(rewindOpen(/Restore the code and\/or conversation/, list(["a", "b"], 1)), true);
+  assert.equal(rewindOpen(/Restore to the point before you sent this message/i, card("second message")), true);
+  // Quoted in a reply (a grep, a diff): the input box is under it.
+  const quoted = `⏺ It matches "Restore the code and/or conversation to the point before…"\n${input("")}`;
+  assert.equal(rewindOpen(/Restore the code and\/or conversation/, quoted), false);
+  assert.equal(rewindOpen(/Restore to the point before you sent this message/i, `⏺ Restore to the point before you sent this message: a card\n${input("")}`), false);
+});
 
 test("screen helpers read Claude's input and the rewind card's message", () => {
   assert.equal(claudeInputLine(input("second message")), "second message");

@@ -55,3 +55,12 @@ test("Max, then High: the last change's reply still on screen doesn't send it ba
   const f = fake(300, "❯ /effort max\n  ⎿  Set effort level to max (this session only)\n\n⏺ ok");
   assert.deepEqual(await f.mgr.setEffort("a", "high"), { effort: "high" });
 });
+
+test("Max, then High: Claude's indicator still saying max a moment after doesn't take it back", async () => {
+  const f = fake(100);
+  await f.mgr.setEffort("a", "high");
+  f.mgr.viewState = () => "idle";
+  f.mgr.noteRewind = () => {};
+  f.mgr.noteScreen(f.mgr.need("a"), "⏺ ok\n                ● max · /effort\n────────\n❯ \n────────");
+  assert.equal(f.mgr.need("a").effortNow, "high");
+});

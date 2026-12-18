@@ -147,15 +147,17 @@ export function modeOnScreen(provider: ProviderId, screen: string): string | und
  * so a provider's name in the same place is never taken for one. */
 const CODEX_EFFORT_WORDS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 
-/** Claude Code's reply to the /effort just typed: only what comes after that command's own line,
- * since an earlier change's reply may still be on screen above it (else the newest reply there). */
+/** Claude Code's reply to the /effort just typed: only what comes after that command's own line
+ * (and before the next /effort), since an earlier change's reply may still be on screen above it. */
 export function effortReplyOnScreen(screen: string, effort: string): string | undefined {
   const lines = screen.split("\n");
   let from = -1;
   for (let i = lines.length - 1; i >= 0 && from < 0; i--) if (new RegExp(`/effort ${effort}\\b`).test(lines[i])) from = i;
   let to = lines.length;
   if (from >= 0) for (let i = from + 1; i < lines.length && to === lines.length; i++) if (/\/effort (low|medium|high|xhigh|max|auto)\b/.test(lines[i])) to = i;
-  const tail = from >= 0 ? lines.slice(from, to).join("\n") : screen;
+  // Its own line not drawn yet: nothing (an earlier reply above isn't this one's).
+  if (from < 0) return undefined;
+  const tail = lines.slice(from, to).join("\n");
   const all = [...tail.matchAll(/Set effort level to (low|medium|high|xhigh|max)\b/g)];
   return all.length ? all[all.length - 1][1] : undefined;
 }
@@ -223,7 +225,8 @@ export function activityOnScreen(provider: ProviderId, screen: string, sent = ""
 export function codexPlanOnScreen(screen: string): boolean | undefined {
   const tail = screen.split("\n").slice(-6).join("\n");
   if (/Plan mode \(⇧tab/.test(tail)) return true;
-  return /^\s*›/m.test(screen) || /\s·\s+[~\/][^·]*$/m.test(tail) ? false : undefined;
+  // Its composer (›) at the bottom, not a message of the user's in the history above (also ›).
+  return /^\s*›/m.test(tail) || /\s·\s+[~\/][^·]*$/m.test(tail) ? false : undefined;
 }
 
 export type GoalStatus = "active" | "paused" | "achieved";

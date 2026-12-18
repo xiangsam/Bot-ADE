@@ -245,7 +245,8 @@ function showsMessage(raw: string, text: string): boolean {
 const REWIND_CARD = /Restore to the point before you sent this message/i;
 export function rewindCardMessage(screen: string): string | undefined {
   const lines = screen.split("\n");
-  const at = lines.findIndex((l) => REWIND_CARD.test(l));
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0 && at < 0; i--) if (REWIND_CARD.test(lines[i]!)) at = i;
   if (at < 0) return undefined;
   const line = lines.slice(at + 1).find((l) => /^\s*[│┃]\s*\S/.test(l));
   return line?.replace(/^\s*[│┃]\s*/, "").trim();
@@ -257,6 +258,16 @@ export function rewindCursor(text: string): string {
   return m ? m.replace(/[│┃]/g, "").replace(/^\s*[❯›]\s*/, "").replace(/\s+/g, " ").trim().toLowerCase() : "";
 }
 const REWIND_LIST = /Restore the code and\/or conversation/;
+/** Claude Code's rewind list or card up now: its line on screen with no input box (a rule, then
+ * its ❯ at the left edge) drawn below it. The same words in the conversation don't count. */
+export function rewindOpen(what: RegExp, screen: string): boolean {
+  const lines = screen.split("\n");
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0 && at < 0; i--) if (what.test(lines[i]!)) at = i;
+  if (at < 0) return false;
+  for (let j = at + 1; j < lines.length - 1; j++) if (/^\s*─{4,}/.test(lines[j]!) && /^❯/.test(lines[j + 1]!)) return false;
+  return true;
+}
 
 /** What Claude Code's input holds (its first line): the last line its ❯ starts at the left edge
  * (a list's ❯ is indented). Empty when it holds nothing. */
@@ -300,6 +311,11 @@ export class Session {
   forkPreview = false;
   /** Claude Code's /rewind, opened by ADE at this message: its text goes back to the composer once
    * the user restores the conversation (Claude puts it in its own input, which ADE clears). */
+  /** An effort ADE just changed to: the old level, still on screen or in the transcript a while,
+   * isn't taken over it until `until` (Infinity while the change is under way). */
+  effortPicked?: { effort: string; until: number };
+  /** A mode change of ADE's under way: the screen's mode is read by it, not by `noteScreen`. */
+  modeBusy?: boolean;
   /** The last thing being typed into it (see `inOrder`). */
   typing?: Promise<void>;
   /** A rewind call of ours under way (its /rewind still being typed and chosen). */
@@ -773,7 +789,8 @@ export class AgentManager extends EventEmitter {
     if (effortChose && effortChose !== s.effortChoiceSeen) {
       s.effortChoiceSeen = effortChose;
       s.effortSet = true;
-      s.effortNow = effortChose;
+      // An earlier /effort's reply, read after ADE changed it again: not taken over the new one.
+      if (!this.effortHeld(s, effortChose)) s.effortNow = effortChose;
     }
     // A /model that named its model: Resume, Fork and Restore start on it, not the one it began with.
     const chose = s.provider === "claude" ? s.projector?.modelChoice?.id : undefined;
@@ -1671,6 +1688,12 @@ export class AgentManager extends EventEmitter {
     return this.inOrder(s, () => this.sendNow(s, text, images));
   }
 
+  /** A level read from the screen or transcript that an effort ADE just picked holds over. */
+  private effortHeld(s: Session, level: string): boolean {
+    const p = s.effortPicked;
+    return !!p && Date.now() < p.until && level !== p.effort;
+  }
+
   /** One thing typed into a session at a time, each waiting for the one before it to be done
    * (a command like /effort until its reply is seen): a message typed while the CLI still
    * handles a command can be lost. */
@@ -1758,14 +1781,15 @@ export class AgentManager extends EventEmitter {
     // one left over with neither (it ended unseen) doesn't hold the next one back.
     if (s.rewinding) {
       const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
-      if (s.rewindCall || REWIND_LIST.test(screen) || REWIND_CARD.test(screen)) throw new Error("Claude Code is already going back. Finish that first.");
+      if (s.rewindCall || rewindOpen(REWIND_LIST, screen) || rewindOpen(REWIND_CARD, screen)) throw new Error("Claude Code is already going back. Finish that first.");
       s.rewinding = undefined;
     }
     // Followed as ADE's from the start (not taken for one the user opened in the terminal).
     s.rewinding = { text: it.text, item, since: Date.now() };
     s.rewindCall = true;
     try {
-      return await this.rewindTo(s, it, item);
+      // In turn with what is typed into it: a message never lands in its list (its Enter would pick).
+      return await this.inOrder(s, () => this.rewindTo(s, it, item));
     } catch (e) {
       if (s.rewinding?.item === item && !s.prompt) s.rewinding = undefined;
       throw e;
@@ -1817,7 +1841,7 @@ export class AgentManager extends EventEmitter {
       // card as soon as it is drawn, not after a fixed wait.
       for (let k = 0; k < 40; k++) {
         await sleep(50);
-        if (/point before/i.test(await read())) break;
+        if (rewindOpen(REWIND_CARD, await read())) break;
       }
       await this.refreshPrompt(s);
       const sel = s.prompt?.options.find((o) => o.selected)?.label;
@@ -1876,15 +1900,24 @@ export class AgentManager extends EventEmitter {
     if (s.provider !== "claude" && s.provider !== "pi") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
     const now = async () => modeOnScreen(s.provider, (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
-    const before = await now();
-    await hc.call("terminal.keys", { terminal: s.term.address, keys: ["shift+tab"] });
+    s.modeBusy = true;
     let mode: string | undefined;
-    // Read until the screen shows a change, for a CLI slow to redraw.
-    for (const ms of [120, 250, 500]) {
-      await new Promise((r) => setTimeout(r, ms));
-      mode = await now();
-      if (mode && mode !== before) break;
+    try {
+      const before = await now();
+      await hc.call("terminal.keys", { terminal: s.term.address, keys: ["shift+tab"] });
+      // Read until the screen shows a change, for a CLI slow to redraw (busy streaming).
+      for (const ms of [120, 250, 500, 800, 1200]) {
+        await new Promise((r) => setTimeout(r, ms));
+        const seen = await now();
+        if (seen && seen !== before) {
+          mode = seen;
+          break;
+        }
+      }
+    } finally {
+      s.modeBusy = false;
     }
+    // Not seen to change: unknown (not the old mode), and noteScreen picks it up when it redraws.
     if (mode) {
       s.modeNow = mode;
       this.markDirty(id);
@@ -1896,10 +1929,20 @@ export class AgentManager extends EventEmitter {
    * the cycle, reading the screen after each step, until the screen shows it. A mode this session
    * never reaches (not enabled for it) ends the cycle where it began, and says so. */
   async setMode(id: string, target: string): Promise<{ mode?: string }> {
-    const hc = this.needHc();
     const s = this.need(id);
     if (s.provider !== "claude" && s.provider !== "pi") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    s.modeBusy = true;
+    try {
+      return await this.stepToMode(s, target);
+    } finally {
+      s.modeBusy = false;
+    }
+  }
+
+  private async stepToMode(s: Session, target: string): Promise<{ mode?: string }> {
+    const hc = this.needHc();
+    const id = s.id;
     const read = async () => modeOnScreen(s.provider, (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
     const start = await read();
     if (!start) throw new Error("Couldn't tell the mode from its screen. Change it in the terminal.");
@@ -1950,6 +1993,7 @@ export class AgentManager extends EventEmitter {
     const id = s.id;
     // Shown at once: the reply confirms it (or says otherwise) a moment later.
     const was = { now: s.effortNow, set: s.effortSet };
+    s.effortPicked = { effort, until: Infinity };
     s.effortNow = effort;
     s.effortSet = true;
     s.screenMs = Date.now();
@@ -1957,6 +2001,7 @@ export class AgentManager extends EventEmitter {
     try {
       await this.sendNow(s, `/effort ${effort}`);
     } catch (e) {
+      s.effortPicked = undefined;
       s.effortNow = was.now;
       s.effortSet = was.set;
       this.markDirty(id);
@@ -1976,6 +2021,8 @@ export class AgentManager extends EventEmitter {
     }
     seen ??= effort;
     {
+      // Claude's indicator keeps the old level up to ~20 s after a change.
+      s.effortPicked = { effort: seen, until: Date.now() + 20_000 };
       s.effortNow = seen;
       s.screenMs = Date.now();
       // Resume, Fork and Restore start it with the level chosen last, not the one it started with.
@@ -2087,10 +2134,16 @@ export class AgentManager extends EventEmitter {
     }
     if (s.provider !== "claude" && s.provider !== "codex") return;
     this.noteRewind(s, text);
-    const before = JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]);
+    const before = JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen, s.modeNow]);
     const model = s.term.labels?.[L.model];
     const effort = effortOnScreen(s.provider, text, s.provider === "codex" ? codexEfforts(knownModels()?.codex, model) : [], !s.effortSet);
-    if (effort) s.effortNow = effort;
+    if (effort && !this.effortHeld(s, effort)) s.effortNow = effort;
+    // Claude Code's and Pi's mode, as its footer shows it now (a change made in the terminal, or
+    // one that redrew after ADE stopped looking): only from its own input box, no card over it.
+    if (s.provider === "claude" && !s.modeBusy && !s.prompt && /^❯/m.test(text.split("\n").slice(-8).join("\n"))) {
+      const mode = modeOnScreen("claude", text);
+      if (mode && mode !== s.modeNow) s.modeNow = mode;
+    }
     if (s.provider === "codex") {
       const plan = codexPlanOnScreen(text);
       // Only a screen with its footer says anything (not a menu over it).
@@ -2103,7 +2156,7 @@ export class AgentManager extends EventEmitter {
     const doing = this.viewState(s) === "working" ? activityOnScreen(s.provider, text, s.lastSent?.text) : undefined;
     const changed = doing !== s.activityNow;
     s.activityNow = doing;
-    if (changed || JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]) !== before) this.markDirty(s.id);
+    if (changed || JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen, s.modeNow]) !== before) this.markDirty(s.id);
   }
 
   /** One screen read for `noteScreen`, never two at once. */
@@ -2154,7 +2207,7 @@ export class AgentManager extends EventEmitter {
       s.restoreClear = (async () => {
         for (let i = 0; i < 50; i++) {
           await sleep(60);
-          if (!REWIND_CARD.test(await read())) break;
+          if (!rewindOpen(REWIND_CARD, await read())) break;
         }
         await sleep(120);
         await clear();
@@ -2244,7 +2297,7 @@ export class AgentManager extends EventEmitter {
     }
     const r = s.rewinding;
     if (!r) return;
-    if (REWIND_CARD.test(screen)) {
+    if (rewindOpen(REWIND_CARD, screen)) {
       if (r.byUser) this.placeRewind(s, r, rewindCardMessage(screen));
       const card = parsePrompt(screen);
       const sel = card?.options.find((o) => o.selected)?.label;
@@ -2256,7 +2309,7 @@ export class AgentManager extends EventEmitter {
       return;
     }
     // Its list of messages (Esc went back to it): still under way.
-    if (REWIND_LIST.test(screen)) {
+    if (rewindOpen(REWIND_LIST, screen)) {
       r.choice = undefined;
       if (r.byUser) this.placeRewind(s, r, rewindCursor(screen));
       return;
@@ -2296,9 +2349,10 @@ export class AgentManager extends EventEmitter {
    * from here, so its answer reaches the chat. */
   private noteRewind(s: Session, screen: string) {
     if (s.provider !== "claude" || s.rewinding || s.term.state !== "live") return;
-    if (!REWIND_LIST.test(screen) && !REWIND_CARD.test(screen)) return;
+    const card = rewindOpen(REWIND_CARD, screen);
+    if (!card && !rewindOpen(REWIND_LIST, screen)) return;
     const r: NonNullable<Session["rewinding"]> = { text: "", item: "", since: Date.now(), byUser: true };
-    this.placeRewind(s, r, REWIND_CARD.test(screen) ? rewindCardMessage(screen) : rewindCursor(screen));
+    this.placeRewind(s, r, card ? rewindCardMessage(screen) : rewindCursor(screen));
     s.rewinding = r;
   }
 

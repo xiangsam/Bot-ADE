@@ -71,6 +71,8 @@ test("Codex's footer: Plan mode and the goal", () => {
   assert.equal(codexPlanOnScreen("• Model changed to m1 medium for Plan mode.\n› \n  Plan mode (⇧tab to cycle)"), true);
   assert.equal(codexPlanOnScreen("› \n  Model X high · /tmp/x"), false);
   assert.equal(codexPlanOnScreen("  1. Yes\n  2. No\n  Press enter to confirm"), undefined);
+  // A card over the footer, with the user's own messages (›) in the history above: not "Plan off".
+  assert.equal(codexPlanOnScreen(["› fix the parser", "• Done.", "", "› run the tests", "• Running…", "", "  Allow command?", "  1. Yes", "  2. No", "", "  Press enter to confirm"].join("\n")), undefined);
   assert.equal(codexGoalOnScreen("› \n  Model X high · /tmp/x        Pursuing goal (12s)"), "active");
   assert.equal(codexGoalOnScreen("› \n  Goal paused (/goal resume)"), "paused");
   assert.equal(codexGoalOnScreen("› \n  Goal achieved (9s)"), "achieved");
@@ -202,6 +204,6 @@ test("effortReplyOnScreen: only the reply to the /effort just typed, not an earl
   const older = ["❯ /effort high", "  ⎿  Set effort level to high", ...earlier];
   assert.equal(effortReplyOnScreen([...older, "❯ /effort high", "  ⎿  Set effort level to high"].join("\n"), "high"), "high");
   assert.equal(effortReplyOnScreen([...older].join("\n"), "high"), "high");
-  // Its own line scrolled away: the newest reply.
-  assert.equal(effortReplyOnScreen("  ⎿  Set effort level to max\n  ⎿  Set effort level to high", "high"), "high");
+  // Its own line not drawn yet: nothing, not the last change's reply.
+  assert.equal(effortReplyOnScreen("❯ /effort max\n  ⎿  Set effort level to max", "high"), undefined);
 });
