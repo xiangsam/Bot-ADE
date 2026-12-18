@@ -3,7 +3,8 @@ import { mount, Scroll } from "nsh";
 import { Window } from "nsh/desktop";
 import { QueuedRow, UserRow } from "../src/features/ChatView";
 
-const SHOTS = "/Users/samrito/workspace/ade/shots";
+// Any six PNGs with these names; a missing one shows as the placeholder a lost image gets.
+const SHOTS = "/tmp/ade-shots";
 const pics = ["v1011-find-reply-light.png", "v1013-image-bubbles-dark.png", "v105-output-light.png", "v101-slash-dark.png", "v1011-find-user-dark.png", "v106-output-dark.png"].map((f) => `${SHOTS}/${f}`);
 const user = (id: string, text: string, images?: number, imagePaths?: string[]) => () => ({ id, kind: "user" as const, text, images, imagePaths, ts: new Date().toISOString() });
 

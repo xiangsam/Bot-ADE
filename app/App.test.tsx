@@ -32,14 +32,14 @@ test("slash suggestions: prefix matches first, then substrings; none once an arg
 });
 
 test("shows the empty state before any agent is selected", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./test/AppHarness.tsx");
   expect(app.texts()).toContain("What should we work on?");
   // The harness chip is its glyph alone; the line under the title names it.
   expect(app.texts()).toContain("Claude Code runs as the real CLI, as a chat or in its terminal.");
 });
 
 test("the empty window's composer hands its text to New Agent when there is no folder yet", async () => {
-  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
   await app.type("label:First message for Claude Code", "fix the login");
   await app.press("Branch, Base and More…");
   expect(app.texts()).toContain("New Agent");
@@ -141,7 +141,7 @@ test("message times read like Messages: today, yesterday, then the date", async 
 });
 
 test("the sidebar resizes by dragging its edge, within 220–360 pt", async () => {
-  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
   // The handle sits 3 pt inside the sidebar's edge.
   const width = () => app.layout("label:Sidebar width")!.x + 3;
   expect(width()).toBe(260);
@@ -200,7 +200,7 @@ test("⌘1–⌘9 go to the sidebar's agents", async () => {
 });
 
 test("closing the window keeps the app; a Dock click opens it again", async () => {
-  const app = await open("./App.tsx", { width: 1100, height: 760, platform: "macos" } as any);
+  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760, platform: "macos" } as any);
   await app.window("main").pressClose();
   expect(app.quit()).toBe(false);
   expect(app.windowIds()).not.toContain("main");
@@ -210,14 +210,14 @@ test("closing the window keeps the app; a Dock click opens it again", async () =
 });
 
 test("New Agent opens the start screen, not the New Agent sheet", async () => {
-  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
   await app.press("label:New Agent");
   expect(app.texts()).toContain("What should we work on?");
   expect(app.texts()).not.toContain("Harness");
 });
 
 test("⌘Return starts from inside New Agent's message field (here: asks for a folder)", async () => {
-  const app = await open("./App.tsx", { width: 1100, height: 760 });
+  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
   await app.press("label:Branch, Base and More…");
   await app.type("label:First message", "hi");
   await app.keyboard.press("mod+enter");
