@@ -106,6 +106,17 @@ export class ClaudeProjector {
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
   private commands = new Map<string, Extract<ChatItem, { kind: "command" }>>();
   private lastCommand?: Extract<ChatItem, { kind: "command" }>;
+  /** The model a /model chose (from ADE's footer or in the terminal) since the last reply: the
+   * reply after it names the model itself. `id` when the command named it; `label` as Claude said. */
+  modelChoice?: { id?: string; label: string };
+  /** A command's output: a /model that took is the model from now on. */
+  private noteOutput(cmd: Extract<ChatItem, { kind: "command" }>, out: string) {
+    const m = /^\/model\b\s*(.*)$/.exec(cmd.text.trim());
+    const said = /^Set model to\s+`?([^`\n]+?)`?(?:\s+and\b|\s*$)/m.exec(out.trim());
+    if (!m || !said) return;
+    const label = said[1]!.split(" · ")[0]!.trim();
+    this.modelChoice = { ...(m[1] ? { id: m[1].trim() } : {}), label };
+  }
   title?: string;
   /** The goal /goal set: active until Claude's Stop hook finds it met (achieved, shown until the
    * next message) or /goal clear takes it away. */
@@ -196,6 +207,8 @@ export class ClaudeProjector {
       const sent = t.input + t.cached;
       const lastCache = sent > 0 ? t.cached / sent : undefined;
       if (context > 0) this.usage = { context, ...(model ? { model } : {}), ...this.totals, ...(lastCache !== undefined ? { lastCache } : {}) };
+      // A reply names its model: a /model before it is no longer news.
+      if (context > 0 && model) this.modelChoice = undefined;
       else if (this.usage) this.usage = { ...this.usage, ...this.totals };
     }
     switch (o.type) {
@@ -343,6 +356,7 @@ export class ClaudeProjector {
             upserts.push({ ...cmd });
           } else if (out != null && this.lastCommand) {
             this.lastCommand.output = clip(out, 2000);
+            this.noteOutput(this.lastCommand, out);
             upserts.push({ ...this.lastCommand });
           }
         } else if (o.subtype === "away_summary" && typeof o.content === "string") {
@@ -456,6 +470,7 @@ export class ClaudeProjector {
       const stdout = tagValue(t, "local-command-stdout");
       if (stdout != null && this.lastCommand) {
         this.lastCommand.output = clip(stdout, 2000);
+        this.noteOutput(this.lastCommand, stdout);
         out.push({ ...this.lastCommand });
       }
       return;

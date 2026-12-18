@@ -83,6 +83,8 @@ export interface Agent {
   todos?: { items: TodoItem[]; toolId: string; done: number; total: number; current: boolean; stale?: boolean };
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
+  /** Claude Code: the model a /model chose since its last reply (which names its model in `usage`). */
+  modelChoice?: { id?: string; label: string };
   /** The worktree it works in (its own checkout and branch, under ~/.ade/worktrees). */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree (its setup, or one of its servers), or the personal bot. */

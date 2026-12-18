@@ -200,6 +200,8 @@ export interface AgentView {
   todos?: { items: TodoItem[]; toolId: string; done: number; total: number; current: boolean; stale?: boolean };
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
+  /** Claude Code: the model a /model chose since its last reply (which names its model in `usage`). */
+  modelChoice?: { id?: string; label: string };
   /** The worktree it works in. */
   worktree?: { id: string; branch: string; repo: string; repoName: string; path: string };
   /** A terminal ADE runs for its worktree rather than one the user started. */
@@ -751,6 +753,12 @@ export class AgentManager extends EventEmitter {
       if (compacted && this.state.state.rewound?.[s.id]?.guessed) return this.undoGuessedRewind(s);
       if (this.applyRewound(s, sawUser)) reset = true;
     }
+    // A /model that named its model: Resume, Fork and Restore start on it, not the one it began with.
+    const chose = s.provider === "claude" ? s.projector?.modelChoice?.id : undefined;
+    if (chose && s.term.labels?.[L.model] !== chose && s.term.state === "live") {
+      s.term.labels = { ...(s.term.labels ?? {}), [L.model]: chose };
+      this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.model]: chose } }).catch(() => {});
+    }
     if (reset && this.openChats.has(s.id)) this.resetChat(s);
     else if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
     this.markDirty(s.id);
@@ -1229,6 +1237,7 @@ export class AgentManager extends EventEmitter {
       providerLabel: def.label,
       model: s.term.labels?.[L.model],
       usage: this.usageOf(s),
+      modelChoice: s.provider === "claude" ? s.projector?.modelChoice : undefined,
       modeLabel: s.modeNow ?? MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       effort: s.provider === "claude" || s.provider === "codex" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
       fast: (s.provider === "codex" && s.term.labels?.[L.fast] === "1") || undefined,

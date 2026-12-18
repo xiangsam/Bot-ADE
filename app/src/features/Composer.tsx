@@ -777,8 +777,11 @@ function offlineInert(offline: boolean, items: any[]): any[] {
   return offline ? items.map((it) => (it && it.type !== "separator" ? { ...it, disabled: true } : it)) : items;
 }
 
-/** The model in the footer: what the CLI last answered with, else what it was started with. */
-export function modelText(a: Pick<Agent, "model" | "usage">): string {
+/** The model in the footer: one chosen since the last reply (/model), else what the CLI last
+ * answered with, else what it was started with. */
+export function modelText(a: Pick<Agent, "model" | "usage" | "modelChoice" | "machine">): string {
+  const c = a.modelChoice;
+  if (c) return (c.id && modelName("claude", c.id, a.machine)) || c.label;
   return modelLabel(a.usage?.model) ?? modelLabel(a.model) ?? "Default model";
 }
 
@@ -793,7 +796,7 @@ function modeText(a: Agent): string {
 function inTerminal(a: Agent, hint: string, command?: string) {
   if (command) void sendMessage(a.id, command);
   setViewMode(a.id, "terminal");
-  toast(hint);
+  toast(hint, "hint");
 }
 
 /** A model chosen while a turn runs, by agent: shown until the turn ends. */
@@ -806,7 +809,7 @@ const without = (r: Record<string, string>, id: string) => {
 
 /** Claude Code switches models by name mid-session (/model); the others pick in their own menu. */
 export function modelMenu(a: Agent) {
-  const current = (a.usage?.model ?? a.model ?? "").toLowerCase();
+  const current = (a.modelChoice?.id ?? a.usage?.model ?? a.model ?? "").toLowerCase();
   if (a.provider === "claude") {
     // The models Claude Code lists (its aliases, your model picker); the one it runs checked.
     const listed = modelsOf("claude", a.machine);

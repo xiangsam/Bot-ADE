@@ -55,7 +55,7 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered } from "../store";
+  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -558,7 +558,7 @@ function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
   );
 }
 
-function ToastView(props: { id: number; title: string; tone: "info" | "error"; leaving?: boolean; action?: ToastAction }) {
+function ToastView(props: { id: number; title: string; tone: ToastTone; leaving?: boolean; action?: ToastAction }) {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 12 } });
   if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [12, 0] }, duration: dur.slow, easing: settle });
   effect(() => {
@@ -571,7 +571,11 @@ function ToastView(props: { id: number; title: string; tone: "info" | "error"; l
       class="flex-row items-center gap-2.5 rounded-[10px] border border-border bg-popover-glass px-3.5 py-2.5 shadow-xl"
       macos={{ backdrop: { material: "hudWindow", blending: "withinWindow" } }}
     >
-      <Icon name={props.tone === "error" ? "warning" : "check"} size={15} tint={props.tone === "error" ? tint("destructive") : tint("success")} />
+      <Icon
+        name={props.tone === "error" ? "warning" : props.tone === "hint" ? "clock" : "check"}
+        size={15}
+        tint={props.tone === "error" ? tint("destructive") : props.tone === "hint" ? tint("muted-foreground") : tint("success")}
+      />
       <Text class="max-w-[420px] text-[12px] text-foreground" style={{ numberOfLines: 3 }}>
         {props.title}
       </Text>

@@ -58,7 +58,9 @@ export interface ToastAction {
   label: string;
   run: () => void;
 }
-const toasts = signal<Array<{ id: number; title: string; tone: "info" | "error"; leaving?: boolean; action?: ToastAction }>>([]);
+/** A toast's kind: done (a check), a hint of where to go on (no check: nothing is done yet), or an error. */
+export type ToastTone = "info" | "hint" | "error";
+const toasts = signal<Array<{ id: number; title: string; tone: ToastTone; leaving?: boolean; action?: ToastAction }>>([]);
 const recentProjects = signal<Array<{ path: string; name: string }>>([]);
 const drafts = signal<Record<string, string>>({});
 const sidebarShown = signal(true);
@@ -439,7 +441,7 @@ export function fileSetOf(id: string): Set<string> {
 export function openProjectFile(id: string, rel: string, line?: number) {
   if (!agentsById()[id] || !fileSetOf(id).has(rel)) return toast("That isn't one of this project's files.", "error");
   // Its files are on that machine, where no editor of this Mac's can open them.
-  if (isRemote(agentsById()[id])) return toast(`${rel} is on ${machineName(agentsById()[id].machine)}.`);
+  if (isRemote(agentsById()[id])) return toast(`${rel} is on ${machineName(agentsById()[id].machine)}.`, "hint");
   void run("Couldn't open the file", () => core.call("fs.openAt", { id, path: rel, line }));
 }
 
@@ -573,7 +575,7 @@ export function setDraft(id: string, text: string) {
 }
 
 /** A toast; with an `action` (e.g. Undo), it stays long enough to use it. */
-export function toast(title: string, tone: "info" | "error" = "info", action?: ToastAction) {
+export function toast(title: string, tone: ToastTone = "info", action?: ToastAction) {
   const id = toastId++;
   toasts.update((t) => [...t.slice(-2), { id, title, tone, action }]);
   setTimeout(() => dismissToast(id), tone === "error" || action ? 6000 : 3200);
@@ -1148,7 +1150,7 @@ export async function sendMessage(id: string, text: string, images: string[] = [
     return run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }), id);
   }
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
-  const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
+  const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…", "hint"), 1500);
   try {
     // Sent from a window around an old message: back to the end, where the reply will come.
     void reopenLatest(id);

@@ -363,7 +363,7 @@ test("the bot's chat: ADE notes, dispatched workers, and steps that stay in sigh
 });
 
 test("Alma's labels: thought time, start-over dividers, running time", async () => {
-  const { thoughtLabel, commandDivider } = await import("./src/features/ChatView");
+  const { thoughtLabel, commandDivider, quietCommand } = await import("./src/features/ChatView");
   const { elapsed } = await import("./src/features/Composer");
   expect(thoughtLabel("2026-01-01T00:00:00Z", "2026-01-01T00:00:11Z")).toBe("Thought for 11s");
   expect(thoughtLabel("2026-01-01T00:00:00Z", "2026-01-01T00:02:05Z")).toBe("Thought for 2m 5s");
@@ -371,6 +371,11 @@ test("Alma's labels: thought time, start-over dividers, running time", async () 
   expect(commandDivider("/clear")).toBe("New");
   expect(commandDivider(" /compact keep the plan")).toBe("Context compacted");
   expect(commandDivider("/model opus")).toBe(undefined);
+  expect(commandDivider("/goal tests pass")).toBe("Goal: tests pass");
+  expect(commandDivider("/goal clear")).toBe("Goal cleared");
+  // Settings the composer shows aren't conversation: the chat leaves them out.
+  for (const c of ["/model opus", "/effort high", "/fast", "/permissions", "/rewind"]) expect(quietCommand(c)).toBe(true);
+  for (const c of ["/cost", "/compact", "/review", "/goal x"]) expect(quietCommand(c)).toBe(false);
   expect(elapsed(12_400)).toBe("12s");
   expect(elapsed(317_000)).toBe("5:17");
 });
@@ -394,6 +399,8 @@ test("models as people say them, and what the footer shows", async () => {
   expect(modelText({ model: "sonnet", usage: { context: 1, model: "claude-opus-5-5" } })).toBe("Opus 5.5");
   expect(modelText({ model: "sonnet" })).toBe("Sonnet");
   expect(modelText({})).toBe("Default model");
+  // Chosen with /model since the last reply: that, before the reply's or the launch's.
+  expect(modelText({ model: "sonnet", usage: { context: 1, model: "claude-opus-5-5" }, modelChoice: { label: "Gemini 4 Hydrogen @ 300k" } })).toBe("Gemini 4 Hydrogen @ 300k");
 });
 
 test("the git action follows the branch: commit, push, pull request, or why not", async () => {

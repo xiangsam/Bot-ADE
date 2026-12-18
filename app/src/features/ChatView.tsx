@@ -839,11 +839,23 @@ function WorkflowCard(props: { agent: string; item: () => Extract<ChatItem, { ki
 
 /** A slash command that starts over, as the divider Alma draws for it ("New", "Context compacted"). */
 export function commandDivider(text: string): string | undefined {
-  const cmd = text.trim().split(/\s/)[0];
+  const t = text.trim();
+  const cmd = t.split(/\s/)[0];
   if (cmd === "/clear" || cmd === "/new" || cmd === "/reset") return "New";
   if (cmd === "/compact") return "Context compacted";
+  if (cmd === "/goal") {
+    const goal = t.slice(5).trim();
+    if (/^clear$/i.test(goal)) return "Goal cleared";
+    if (goal) return `Goal: ${goal.length > 90 ? `${goal.slice(0, 89)}…` : goal}`;
+  }
   return undefined;
 }
+
+/** Commands that change a setting the composer already shows (the model, effort, fast mode,
+ * permissions) or that ADE works through (/rewind): sent from the footer or typed in the terminal,
+ * they aren't conversation, so the chat leaves them out. */
+const QUIET_COMMANDS = new Set(["/model", "/effort", "/fast", "/permissions", "/rewind", "/plan"]);
+export const quietCommand = (text: string) => QUIET_COMMANDS.has(text.trim().split(/\s/)[0] ?? "");
 
 function Divider(props: { text: string; color?: string }) {
   return (
@@ -1106,7 +1118,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
     if (it.kind === "user" || it.kind === "assistant") {
       const text = searchText(it);
       for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + q.length)) out.push({ index, start: at, end: at + q.length });
-    } else if ((it.kind === "tool" || it.kind === "command") && searchText(it).includes(q)) out.push({ index });
+    } else if ((it.kind === "tool" || (it.kind === "command" && !quietCommand(it.text))) && searchText(it).includes(q)) out.push({ index });
   });
   return out;
 }
@@ -1119,7 +1131,9 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   const id = computed(() => props.item().id);
   // A folded stretch: its first row shows the summary, the others nothing until it opens. The
   // summary stays the same view as the fold opens and closes; only the rows under it come and go.
-  const hidden = () => !!props.fold && !props.fold.open && !props.fold.head;
+  // A quiet command (a setting the composer shows) isn't drawn at all.
+  const quiet = () => kind() === "command" && quietCommand((props.item() as Extract<ChatItem, { kind: "command" }>).text);
+  const hidden = () => quiet() || (!!props.fold && !props.fold.open && !props.fold.head);
   return (
     <If when={!hidden()} else={<Seen id={id()} />}>
       <Enter id={id()}>

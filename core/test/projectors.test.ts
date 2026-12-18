@@ -34,6 +34,24 @@ test("claude: slash command with output", () => {
   assert.equal((b.upserts[0] as any).output, "Kept model");
 });
 
+test("claude: a /model that took is the model until the next reply names its own", () => {
+  const p = new ClaudeProjector();
+  p.push(j({ type: "system", subtype: "local_command", uuid: "m1", content: "<command-name>/model</command-name>\n<command-args>remote-magpie/cursor/gemini-4-hydrogen@300k</command-args>" }));
+  p.push(j({ type: "system", subtype: "local_command", uuid: "m2", content: "<local-command-stdout>Set model to `Gemini 4 Hydrogen @ 300k · Remote magpie › Cursor` and saved as your default for new sessions</local-command-stdout>" }));
+  assert.deepEqual(p.modelChoice, { id: "remote-magpie/cursor/gemini-4-hydrogen@300k", label: "Gemini 4 Hydrogen @ 300k" });
+  // Chosen in Claude's own picker (no argument): its name as Claude said it.
+  p.push(j({ type: "system", subtype: "local_command", uuid: "m3", content: "<command-name>/model</command-name>\n<command-args></command-args>" }));
+  p.push(j({ type: "system", subtype: "local_command", uuid: "m4", content: "<local-command-stdout>Set model to Opus 5.5</local-command-stdout>" }));
+  assert.deepEqual(p.modelChoice, { label: "Opus 5.5" });
+  // Kept, or a failure: no change.
+  p.push(j({ type: "system", subtype: "local_command", uuid: "m5", content: "<command-name>/model</command-name>\n<command-args>nope</command-args>" }));
+  p.push(j({ type: "system", subtype: "local_command", uuid: "m6", content: "<local-command-stdout>Model 'nope' not found</local-command-stdout>" }));
+  assert.deepEqual(p.modelChoice, { label: "Opus 5.5" });
+  p.push(j({ type: "assistant", uuid: "a1", message: { id: "x", model: "claude-opus-5-5", content: [{ type: "text", text: "Hi" }], usage: { input_tokens: 10, output_tokens: 2 } } }));
+  assert.equal(p.modelChoice, undefined);
+  assert.equal(p.usage?.model, "claude-opus-5-5");
+});
+
 test("codex: items and turn state", () => {
   const p = new CodexProjector();
   p.push(j({ type: "session_meta", payload: { id: "abc", cwd: "/x" } }));
