@@ -1,6 +1,7 @@
 // The bot's own view has three parts (Chat · Today · Routines). Today: how every agent is doing,
-// in four numbers and today's list by repo. Routines: prompts the bot gets on a schedule, as
-// Reminders lists them. The chat is the bot's ordinary chat.
+// in four numbers and today's list by repo, and what last night's dream changed. Routines: the
+// built-in nightly dream, then prompts the bot gets on a schedule, as Reminders lists them. The
+// chat is the bot's ordinary chat.
 import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -9,6 +10,9 @@ import { listTime } from "../lib/format";
 import {
   agents,
   botAgent,
+  dream,
+  dreamNow,
+  refreshDream,
   refreshRoutines,
   removeRoutine,
   repoKey,
@@ -19,6 +23,8 @@ import {
   sendMessage,
   isSending,
   setBotTab,
+  setDream,
+  type Dream,
   type Routine,
   type Schedule,
 } from "../store";
@@ -39,7 +45,15 @@ const isStale = (a: Agent, now: number) => (a.state === "idle" || a.state === "d
 
 // ---- Today -------------------------------------------------------------------------------------
 
+/** What last night's dream changed, as one line: a summary from the last 18 hours, else nothing. */
+export function lastNight(d: Dream | null, now: number): string | undefined {
+  const l = d?.last;
+  if (!l || !l.summary || l.skipped || now - l.at > 18 * 3_600_000) return undefined;
+  return l.summary.replace(/\s*\n\s*/g, " ");
+}
+
 export function TodayView() {
+  void refreshDream();
   // The clock, each minute: Today and Stale move on while the tab stays open.
   const clock = signal(Date.now());
   effect(() => {
@@ -91,6 +105,16 @@ export function TodayView() {
         <ShepherdAvatar size={56} mood={herd().mood} />
         <Text class="flex-1 text-[14px] leading-[20px] text-foreground">{herd().line}</Text>
       </View>
+      <If when={lastNight(dream(), clock())}>
+        <View class="flex-row items-start gap-2 px-1" accessible accessibilityLabel={`Last night: ${lastNight(dream(), clock())}`}>
+          <View class="mt-[3px]">
+            <Icon name="moon" size={12} tint={tint("faint")} />
+          </View>
+          <Text class="min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+            {`Last night: ${lastNight(dream(), clock())}`}
+          </Text>
+        </View>
+      </If>
       <View class="flex-row overflow-hidden rounded-[10px] border border-line bg-card" accessibilityLabel="Agents now">
         <Stat label="Running" value={counts().running} />
         <Stat label="Needs You" value={counts().needs} tone={counts().needs ? "warning" : undefined} />
@@ -231,6 +255,7 @@ const editRoutine = (r: Partial<Routine>) => editing.set({ ...r, schedule: r.sch
 
 export function RoutinesView() {
   void refreshRoutines();
+  void refreshDream();
   // The "next" times move on: read again each minute while the list shows.
   effect(() => {
     const t = setInterval(() => void refreshRoutines(), 60_000);
@@ -243,6 +268,11 @@ export function RoutinesView() {
         <Text class="flex-1 text-[12px] text-muted-foreground">The bot gets each prompt at its time, while Shepherd is open.</Text>
         <Button label="New Routine" size="small" onPress={() => editRoutine({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
       </View>
+      <If when={dream()}>
+        <View class="overflow-hidden rounded-[10px] border border-line bg-card" role="list" accessibilityLabel="Built in">
+          <DreamRow d={dream()!} />
+        </View>
+      </If>
       <If
         when={list().length}
         else={
@@ -315,6 +345,121 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
       </View>
       <Toggle checked={r().enabled} onChange={(e) => void saveRoutine({ id: r().id, enabled: e.checked })} accessibilityLabel={`${r().title} on`} />
     </View>
+  );
+}
+
+// ---- the nightly dream: built in, above the user's routines -------------------------------------
+
+/** "Nightly at 3:00 AM while you're away". */
+export const dreamWhen = (d: Dream) => `Nightly at ${timeText(d.time)} while you're away`;
+
+/** How the last dream went: its summary, a skip, or the error. */
+export function dreamResult(d: Dream, now = Date.now()): string | undefined {
+  const l = d.last;
+  if (d.running) return "Dreaming…";
+  if (!l) return undefined;
+  const when = whenText(l.at, now);
+  if (l.skipped) return `Skipped: ${l.skipped === "busy" ? "you were busy" : "nothing new"} · ${when}`;
+  if (!l.ok) return `${l.error ?? "Failed"} · ${when}`;
+  if (!l.summary) return `Dreamt ${when}`;
+  const flat = l.summary.replace(/\s*\n\s*/g, " ").trim();
+  return `${flat.charAt(0).toUpperCase()}${flat.slice(1)} · ${when}`;
+}
+
+/** The Dream Time sheet: open, and the time as typed (its own signal, so the field keeps its focus). */
+const editingDream = signal(false);
+const dreamTime = signal("");
+const editDreamTime = (d: Dream) => {
+  dreamTime.set(timeText(d.time));
+  editingDream.set(true);
+};
+
+function DreamRow(props: { d: Dream }) {
+  const d = () => props.d;
+  const menu = (at?: { x: number; y: number }) =>
+    Menu.popup(
+      [
+        { label: "Change Time…", symbol: "clock", onSelect: () => editDreamTime(d()) },
+        { label: "Dream Now", symbol: "moon.zzz", disabled: !!d().running, onSelect: () => void dreamNow() },
+      ],
+      at,
+    );
+  return (
+    <View class="group min-h-[52px] flex-row items-center gap-3 px-3.5 py-2" onContextMenu={(ev) => menu(ev.pagePosition)}>
+      <Icon name="moon" size={16} tint={tint(d().enabled ? "muted-foreground" : "faint")} />
+      <View
+        role="button"
+        focusable
+        onPress={() => editDreamTime(d())}
+        accessibilityLabel={`Dream. ${dreamWhen(d())}${dreamResult(d()) ? `. ${dreamResult(d())}` : ""}. Change time`}
+        class="min-w-0 flex-1 gap-0.5 rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Text class={`text-[13px] ${d().enabled ? "text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+          Dream
+        </Text>
+        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {d().enabled ? dreamWhen(d()) : `${dreamWhen(d())} · Off`}
+        </Text>
+        <If when={dreamResult(d())}>
+          <Text class={`text-[11px] ${d().last && !d().last!.ok && !d().running ? "text-destructive" : "text-faint"}`} style={{ numberOfLines: 2 }}>
+            {dreamResult(d())}
+          </Text>
+        </If>
+      </View>
+      <View class="hidden group-hover:flex group-focus-within:flex">
+        <Button label="Dream Now" size="small" disabled={!!d().running} onPress={() => void dreamNow()} />
+      </View>
+      <Toggle checked={d().enabled} onChange={(e) => void setDream({ enabled: e.checked })} accessibilityLabel="Dream on" />
+    </View>
+  );
+}
+
+/** The dream's time, as a routine's is edited: typed as the Mac shows times, saved as "HH:MM". */
+export function DreamSheet() {
+  const e = () => editingDream();
+  const close = () => editingDream.set(false);
+  const ok = () => !!parseTime(dreamTime());
+  const save = async () => {
+    if (!ok()) return;
+    if (await setDream({ time: parseTime(dreamTime())! })) close();
+  };
+  effect(() => {
+    if (e()) return keymap.bind({ "mod+enter": () => void save() }, { when: "always" });
+  });
+  return (
+    <Dialog
+      open={e()}
+      onOpenChange={(ev) => !ev.open && close()}
+      closeOnEscape
+      accessibilityLabel="Dream Time"
+      animation="fade"
+      backdropClass="bg-transparent"
+      class="mx-auto mt-[12%] w-[360px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+    >
+      <If when={e()}>
+        <Text role="header" class="text-[15px] font-semibold text-foreground">
+          Dream Time
+        </Text>
+        <Text class="text-[12px] text-muted-foreground">Shepherd tidies its memory once a night, when you've been away for half an hour.</Text>
+        <View class="min-h-[40px] flex-row items-center gap-2 rounded-[10px] border border-line bg-card px-3.5">
+          <Text class="flex-1 text-[13px] text-foreground">Nightly at</Text>
+          <Input
+            value={dreamTime()}
+            onChange={({ value }) => dreamTime.set(value)}
+            autoFocus
+            placeholder={timeText("03:00")}
+            accessibilityLabel="Time"
+            class={`h-[24px] w-[84px] rounded-[6px] border px-2 text-center text-[12px] text-foreground focus:outline-2 focus:outline-ring ${ok() ? "border-input" : "border-destructive"}`}
+            style={{ fontVariant: ["tabular-nums"] }}
+          />
+        </View>
+        <View class="-mx-4 h-px bg-line" />
+        <View class="flex-row items-center justify-end gap-2">
+          <Button label="Cancel" onPress={close} />
+          <Button label="Save" variant="prominent" disabled={!ok()} onPress={() => void save()} />
+        </View>
+      </If>
+    </Dialog>
   );
 }
 

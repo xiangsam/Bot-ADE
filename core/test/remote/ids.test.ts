@@ -27,6 +27,14 @@ test("the D column is the daemon's REMOTE_METHODS, and the CLI column is the ade
   for (const m of ["agents.create", "agents.setMode", "agents.setEffort", "agents.keys", "agents.send", "term.attach", "term.input"]) assert.equal(METHODS[m].cli, undefined, m);
 });
 
+test("Shepherd's threads, routines and dream stay on this Mac", () => {
+  for (const m of ["threads.list", "threads.create", "threads.archive", "routines.run", "dream.get", "dream.set", "dream.run"]) {
+    assert.equal(METHODS[m].route, "L", m);
+    assert.equal(METHODS[m].daemon, undefined, m);
+    assert.equal(METHODS[m].cli, undefined, m);
+  }
+});
+
 test("ns and split: slugs only, bare ids are local", () => {
   assert.equal(ns("buildbox", "a1"), "buildbox:a1");
   assert.deepEqual(split("buildbox:a1/sub/r:1"), { slug: "buildbox", id: "a1/sub/r:1" });

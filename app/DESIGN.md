@@ -300,7 +300,8 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - The core keeps routines in state.json and looks every 30 s while it runs: a due routine's
   prompt goes to the bot as "Routine “title”: …" (started if needed; queued while it works). A
   daily run missed while ADE was closed runs once on opening the same day, never a day late. A
-  prompt can't start with "!".
+  prompt can't start with "!". The built-in nightly dream sits above them (see "Shepherd's
+  dream").
 
 ## Shepherd's threads
 
@@ -324,6 +325,30 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   first, each with one cue (spinner, orange or red dot, green unread dot, else the time). A
   thread's context menu has Rename… and Archive Thread; the Inbox has none. The sidebar keeps
   one Shepherd row: it opens the thread last opened and shows any thread that needs you.
+
+## Shepherd's dream
+
+- Once a night the Inbox rewrites the shared memory (MEMORY.md, PROJECTS.md; never CLAUDE.md):
+  durable facts kept, finished work folded into a line, stale or wrong things dropped, duplicates
+  merged. No idle heartbeat: this one pass only.
+- **When:** built in, not a routine (`dream.get` / `dream.set` / `dream.run`, Mac-only), on at
+  03:00 by default. Due as a daily routine is (missed while ADE was closed: once on opening the same
+  day, never a day late). It goes only while the user is away: nothing sent from the app for 30
+  min and the Inbox resting with nothing queued; else it looks again every 15 min and gives up 3 h
+  after its time ("Skipped: you were busy"). A night with no thread messages and no worker
+  started, finished or failed is skipped without a turn ("Skipped: nothing new").
+- **The message:** a `<shepherd-dream date="…">` block (a digest of each thread and worker since
+  the last dream, ≤ 3,000 characters), then the rules, which CLAUDE.md's "Dreaming" section
+  repeats. The reply ends with "Dreamt: …", kept as the last result.
+- **Safety net:** both files are copied to `~/.ade/bot/.dreams/<date>/` first (14 nights kept). A
+  file the dream emptied or cut by more than 80 % is put back, and the result says so (red).
+- **View:** in the chat the dream's message is a small centred note, a faint moon and "Shepherd
+  dreamt · 3:02" in muted 11 pt, never a bubble; Find, search and `ade thread read` leave it out.
+  Routines opens with a "Dream" card above the user's routines: moon glyph, "Nightly at 3:00 AM
+  while you're away", the last result in faint 11 pt, Dream Now on hover, a switch. A press (or
+  Change Time… in its menu) opens a small Dream Time sheet with the time field routines use.
+  Today shows "Last night: …" as one quiet muted line with the moon when the last dream (within
+  18 h) has a summary.
 
 ## Recall and long pastes (v0.16.13)
 

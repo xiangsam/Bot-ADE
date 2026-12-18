@@ -11,6 +11,8 @@ export type ChatItem =
       imagePaths?: string[];
       /** In a sub-agent's chat: a message its parent sent it, not its prompt. */
       from?: "parent";
+      /** Shepherd's nightly dream (the night's date): ADE sent it, not the user; shown as a note. */
+      dream?: string;
     }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }

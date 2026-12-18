@@ -841,6 +841,38 @@ export async function runRoutineNow(r: Routine) {
   void refreshRoutines();
 }
 
+// ---- Shepherd's nightly dream: built in, above the user's routines ---------------------------
+export interface Dream {
+  enabled: boolean;
+  /** Local "HH:MM". */
+  time: string;
+  last?: { at: number; ok: boolean; error?: string; summary?: string; skipped?: "busy" | "quiet" };
+  next?: number;
+  running?: boolean;
+}
+const dreamSig = signal<Dream | null>(null);
+/** null until first loaded. */
+export const dream = () => dreamSig();
+export async function refreshDream() {
+  try {
+    dreamSig.set(await core.call<Dream>("dream.get"));
+  } catch {}
+}
+export async function setDream(p: { enabled?: boolean; time?: string }): Promise<boolean> {
+  const before = dreamSig();
+  if (before) dreamSig.set({ ...before, ...p });
+  const r = await run("Couldn't change the dream", () => core.call<Dream>("dream.set", p));
+  if (r) dreamSig.set(r);
+  else if (before) dreamSig.set(before);
+  return !!r;
+}
+export async function dreamNow() {
+  const last = await run("Shepherd couldn't dream", () => core.call<Dream["last"]>("dream.run"));
+  if (last && !last.ok) toast(`Shepherd couldn't dream: ${last.error ?? "unknown error"}`, "error");
+  else if (last) toast("Shepherd is dreaming", "info", { label: "Show", run: () => setBotTab("chat") });
+  void refreshDream();
+}
+
 // ---- the welcome screen: which CLIs are installed, and where the CLIs were used lately --------
 export interface CliInstall {
   id: "claude" | "codex" | "pi";
@@ -2346,7 +2378,7 @@ export function startStore() {
   // What the core did by itself (a worktree cleaned up).
   // A remote machine's notice comes named ("buildbox: …").
   core.on("notice", (d: { text: string; machine?: string }) => toast(d.text));
-  core.on("routines", () => void refreshRoutines());
+  core.on("routines", () => (void refreshRoutines(), void refreshDream()));
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);
     void refreshGit(d.id);

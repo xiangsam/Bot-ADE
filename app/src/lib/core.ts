@@ -205,7 +205,8 @@ export interface SubHeader extends SubRef {
 
 export type ChatItem =
   // A remote agent's image path is "" until the hub has fetched it; a later chat.items fills it in.
-  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent" }
+  // `dream`: Shepherd's nightly dream (its night), which ADE sent: a quiet note, not a bubble.
+  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
   | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; ts?: string }

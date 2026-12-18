@@ -118,3 +118,8 @@ export function workedFor(from: string | number | undefined, to: string | number
  * (context for the bot, not the user's words): left out wherever the chat shows the message. */
 const FEED = /<shepherd-feed>[\s\S]*?<\/shepherd-feed>\s*/g;
 export const stripFeed = (text: string): string => (text.includes("<shepherd-feed>") ? text.replace(FEED, "").replace(/^\s+/, "") : text);
+
+/** Shepherd's nightly dream: the message ADE sent its Inbox (the core marks it; a raw one still
+ * starts with its block). Shown as a quiet note, never as the user's bubble. */
+export const isDreamItem = (it: { kind: string; text?: string; dream?: string }): boolean =>
+  it.kind === "user" && (!!it.dream || /^\s*<shepherd-dream\b/.test(it.text ?? ""));

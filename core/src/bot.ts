@@ -226,6 +226,20 @@ latest replies, context only (the user didn't write it, so don't quote it back).
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 
+## Dreaming
+
+Once a night, while the user is away, ADE sends the General thread a message that starts with a
+\`<shepherd-dream>\` block: what happened since the last dream (from ADE, not the user). The user may
+also ask you to dream. Either way:
+
+- Read MEMORY.md and PROJECTS.md; \`${bin} thread read <thread>\` if you need more.
+- Rewrite both, concise: keep durable facts about the user and their work; fold finished work
+  into a short line; drop what is stale or wrong; merge duplicates. Write dates as absolute dates
+  (2026-12-18, never "yesterday"). Never write secrets, tokens or passwords.
+- Never edit CLAUDE.md (ADE writes it). Don't dispatch, message, route or answer anyone, and don't
+  start work.
+- End your reply with 1–3 lines starting with "Dreamt:" that say what you changed.
+
 ## Other machines
 
 You also run agents on the user's other machines. \`${bin} machines\` lists them; \`dispatch --machine

@@ -54,12 +54,16 @@ const strings = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string =>
  * images.get, chat.markdown, agents.putChunk, and paged chat.output. */
 export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: CallCtx): string | undefined }): Record<string, Handler> {
   const uploads = new Uploads();
+  /** The user did something (not the bot's \`ade\`): Shepherd's dream waits until they're away. */
+  const user = (c: CallCtx) => {
+    if (c?.via !== "cli") mgr.noteUserActivity?.();
+  };
   return {
     "agents.list": () => mgr.list(),
-    "agents.create": (p) => mgr.create(p),
+    "agents.create": (p, c) => (user(c), mgr.create(p)),
     // The user's message to Shepherd's General thread takes the other threads' latest with it.
-    "agents.send": (p, c) => mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images)),
-    "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined),
+    "agents.send": (p, c) => (user(c), mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images))),
+    "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined)),
     "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
     "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
     // Effort (Claude Code's /effort), /goal, and Codex's Plan mode: typed into the CLI as a message is.
@@ -76,9 +80,9 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "files.list": (p) => projectFiles(mgr.cwdOf(String(p.id)), p?.fresh === true),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
-    "agents.queue": (p, c) => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" }),
+    "agents.queue": (p, c) => (user(c), mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" })),
     "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
-    "agents.sendQueued": (p) => mgr.sendQueuedNow(String(p.id), String(p.key)),
+    "agents.sendQueued": (p, c) => (user(c), mgr.sendQueuedNow(String(p.id), String(p.key))),
     "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
     "agents.resumeAt": (p) => mgr.resumeAt(String(p.id), p.at == null ? null : Number(p.at), p.text == null ? undefined : String(p.text)),
     "agents.snooze": (p) => mgr.snooze(String(p.id), p.until == null ? null : Number(p.until)),
@@ -118,7 +122,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "chat.subagent.page": (p) => mgr.subagentPage(String(p.key), p.before == null ? undefined : String(p.before), p.limit == null ? undefined : Number(p.limit)),
     "chat.subagent.close": (p) => mgr.closeSubagent(String(p.key)),
     "term.attach": (p) => mgr.attach(p.id, p.cols, p.rows),
-    "term.input": (p) => mgr.termInput(p.stream, p.data),
+    "term.input": (p, c) => (user(c), mgr.termInput(p.stream, p.data)),
     "term.resize": (p) => mgr.termResize(p.stream, p.cols, p.rows),
     "term.focus": (p) => mgr.termFocus(p.stream, p.focused),
     "term.detach": (p) => mgr.detach(p.stream),

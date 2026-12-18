@@ -24,6 +24,7 @@ import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropA
 import { listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
+import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { botAllow, botDir, inboxFeed, matchThread, prepareBotFolder, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -105,8 +106,10 @@ export function mergeWorkflow(prev: WorkflowRun, next: WorkflowRun): WorkflowRun
   return out;
 }
 
-/** A user's message to the General thread without the feed of other threads ADE put before it. */
-function stripFeed(it: Extract<ChatItem, { kind: "user" }>): Extract<ChatItem, { kind: "user" }> {
+/** A user's message to the General thread without the feed of other threads ADE put before it.
+ * The nightly dream's message is a quiet row instead: the user didn't type it. */
+export function stripFeed(it: Extract<ChatItem, { kind: "user" }>): Extract<ChatItem, { kind: "user" }> {
+  if (isDreamText(it.text)) return { ...it, text: "Nightly dream", dream: dreamDate(it.text) || "dream" };
   const text = stripInboxFeed(it.text);
   return text === it.text ? it : { ...it, text };
 }
@@ -2560,6 +2563,7 @@ export class AgentManager extends EventEmitter {
         const it = items[i];
         if ((it.kind !== "user" && it.kind !== "assistant") || !it.text) continue;
         // A transcript read here still has the General thread's feed before the user's words.
+        if (it.kind === "user" && ((it as { dream?: string }).dream || isDreamText(it.text))) continue;
         const text = it.kind === "user" ? stripInboxFeed(it.text) : it.text;
         const at = exact ? text.indexOf(needle) : text.toLowerCase().indexOf(needle);
         if (at < 0) continue;
@@ -3743,7 +3747,7 @@ export class AgentManager extends EventEmitter {
       .list()
       .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
       .slice(-Math.max(1, Math.min(50, n)))
-      .map((it) => ({ role: it.kind, text: snippet(it.kind === "user" ? stripInboxFeed(it.text) : it.text, 2000), ts: it.ts }));
+      .map((it) => ({ role: it.kind, text: it.kind === "user" && (it.dream || isDreamText(it.text)) ? "(ADE's nightly dream: a digest of the day, then the rewrite of MEMORY.md and PROJECTS.md)" : snippet(it.kind === "user" ? stripInboxFeed(it.text) : it.text, 2000), ts: it.ts }));
     return { id: t.id, title: t.kind === "general" ? "Inbox" : v.title, kind: t.kind, project: t.project, state: v.state, messages };
   }
 
@@ -3832,6 +3836,7 @@ export class AgentManager extends EventEmitter {
       // today-only rule already stop a run twice or late.
       for (const r of due) await this.runRoutine(r.id, now);
       await this.tickResumes(now);
+      await this.tickDream(now).catch((e) => this.emit("log", `dream: ${e.message}`));
     } finally {
       this.ticking = false;
     }
@@ -3883,6 +3888,174 @@ export class AgentManager extends EventEmitter {
     this.state.save();
     this.emit("routines", {});
     return r.last;
+  }
+
+  // ---- Shepherd's nightly dream (see dream.ts) ---------------------------------------------
+
+  /** When the user last sent something from the app (a message, keys, a new agent): the dream
+   * waits until they've been away 30 min. 0 until they do, so a Mac left open at night counts. */
+  lastUserActivity = 0;
+  noteUserActivity(now = Date.now()) {
+    this.lastUserActivity = now;
+  }
+  /** Not away at the last look: when to look again. */
+  private dreamRetryAt?: number;
+  /** The pending dream's General thread was seen at work. */
+  private dreamSawWork = false;
+  private dreaming = false;
+
+  private dreamState(): DreamSetting {
+    const d = dreamSetting(this.state.state.dream);
+    this.state.state.dream = d;
+    return d;
+  }
+
+  /** The setting, the next time it would dream, and whether one is under way. */
+  dream() {
+    const d = this.dreamState();
+    const now = Date.now();
+    return { enabled: d.enabled, time: d.time, last: d.last, next: d.enabled ? nextRun({ kind: "daily", time: d.time }, now) : undefined, running: !!d.pending };
+  }
+
+  setDream(p: { enabled?: unknown; time?: unknown }) {
+    const d = this.dreamState();
+    if (p.time !== undefined) {
+      const s = cleanSchedule({ kind: "daily", time: p.time });
+      if (!s || s.kind === "every") throw new Error("Choose a time like 03:00.");
+      d.time = s.time;
+    }
+    if (p.enabled !== undefined) d.enabled = !!p.enabled;
+    this.dreamRetryAt = undefined;
+    this.state.save();
+    this.emit("routines", {});
+    return this.dream();
+  }
+
+  /** The General thread can take the dream now: not at work or on a question, nothing queued. */
+  private botIdle(): boolean {
+    const s = this.bot();
+    if (!s) return true;
+    if (this.state.state.queue?.[s.id]?.length) return false;
+    if (s.term.state !== "live") return true;
+    const st = this.viewState(s);
+    return (st === "idle" || st === "done") && !s.prompt && !s.pendingPrompt;
+  }
+
+  /** What happened since `since`: the threads with messages after it (not the dream's), and the
+   * workers the threads dispatched that started, finished or failed after it. */
+  private dreamFacts(since: number): { threads: DigestThread[]; workers: DigestWorker[] } {
+    const threads: DigestThread[] = [];
+    for (const t of this.threadRefs()) {
+      const v = this.view(t.s);
+      if (v.activityMs <= since) continue;
+      this.unshelve(t.s);
+      const msgs = t.s
+        .list()
+        .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
+        .filter((it) => !(it.kind === "user" && (it.dream || isDreamText(it.text))));
+      const after = msgs.filter((it) => !it.ts || Date.parse(it.ts) > since);
+      // Only the dream's own turn since then: nothing happened here.
+      if (!after.length) continue;
+      threads.push({
+        title: t.kind === "general" ? "Inbox" : (t.title ?? v.title),
+        key: t.kind === "general" ? "inbox" : (t.project ?? t.title ?? t.id.slice(0, 8)),
+        activityMs: v.activityMs,
+        messages: after.slice(-4).map((it) => ({ role: it.kind, text: it.kind === "user" ? stripInboxFeed(it.text) : it.text })),
+      });
+    }
+    const workers: DigestWorker[] = [];
+    for (const s of this.sessions.values()) {
+      if (!s.term.labels?.[L.dispatcher]) continue;
+      const v = this.view(s);
+      const started = v.createdMs > since;
+      const settled = v.activityMs > since && ["idle", "done", "error", "ended"].includes(v.state);
+      if (!started && !settled) continue;
+      workers.push({ title: v.title, project: s.term.labels?.[L.project] ?? v.project, state: v.state, started, reply: s.lastText });
+    }
+    return { threads, workers };
+  }
+
+  /** Each tick: end a dream under way, else dream when it's due and the user is away. */
+  async tickDream(now = Date.now()) {
+    if (this.dreaming) return;
+    const d = this.dreamState();
+    if (d.pending) return this.checkDream(now);
+    const step = dreamStep(d, now, { lastUserActivity: this.lastUserActivity, botIdle: this.botIdle(), retryAt: this.dreamRetryAt });
+    if (step.do === "none") return;
+    if (step.do === "wait") {
+      this.dreamRetryAt = step.retryAt;
+      return;
+    }
+    this.dreamRetryAt = undefined;
+    if (step.do === "skip") {
+      d.last = { at: now, ok: true, skipped: step.skipped };
+      this.state.save();
+      this.emit("routines", {});
+      return;
+    }
+    await this.runDream(now);
+  }
+
+  /** Dream now: the nightly pass, or the app's Dream Now (`force`: even with nothing new). */
+  async runDream(now = Date.now(), o: { force?: boolean } = {}) {
+    const d = this.dreamState();
+    if (d.pending || this.dreaming) throw new Error("Shepherd is dreaming already.");
+    if (!this.botIdle()) throw new Error("Shepherd is busy; it dreams once it rests.");
+    this.dreaming = true;
+    try {
+      const since = d.since ?? now - 86_400_000;
+      const facts = this.dreamFacts(since);
+      const digest = dreamDigest(facts.threads, facts.workers);
+      if (!digest && !o.force) {
+        d.last = { at: now, ok: true, skipped: "quiet" };
+        this.state.save();
+        this.emit("routines", {});
+        return d.last;
+      }
+      const date = localDate(now);
+      const bot = await this.ensureBot();
+      backupMemory(botDir(), date);
+      const s = this.need(bot.id);
+      const text = dreamMessage(date, digest);
+      d.pending = { id: bot.id, date, at: now, turn: s.term.turn ?? 0 };
+      d.last = { at: now, ok: true };
+      this.dreamSawWork = false;
+      this.state.save();
+      try {
+        if (bot.state === "starting") this.queueMessage(bot.id, text);
+        else await this.send(bot.id, text);
+      } catch (e) {
+        d.pending = undefined;
+        d.last = { at: now, ok: false, error: (e as Error).message };
+      }
+      this.state.save();
+      this.emit("routines", {});
+      return d.last;
+    } finally {
+      this.dreaming = false;
+    }
+  }
+
+  /** A dream under way: once its turn ended (or it ran 30 min), put back a file it emptied or cut
+   * by more than 80%, and keep its "Dreamt:" lines. */
+  private checkDream(now: number) {
+    const d = this.dreamState();
+    const p = d.pending!;
+    const s = this.sessions.get(p.id);
+    const queued = !!this.state.state.queue?.[p.id]?.some((m) => isDreamText(m.text));
+    const st = s ? this.viewState(s) : "ended";
+    if (st === "working" || st === "starting") this.dreamSawWork = true;
+    const resting = !s || s.term.state !== "live" || ((st === "idle" || st === "done") && !s.prompt);
+    const ended = !queued && resting && (this.dreamSawWork || (s?.term.turn ?? 0) !== p.turn);
+    if (!ended && now - p.at < DREAM_TIMEOUT_MS) return;
+    const back = restoreShrunk(botDir(), p.date);
+    const summary = dreamSummary(s?.lastText);
+    d.last = { at: p.at, ok: !back.length, summary, ...(back.length ? { error: `${back.join(" and ")} shrank too much; restored` } : {}) };
+    d.since = now;
+    d.pending = undefined;
+    this.dreamSawWork = false;
+    this.state.save();
+    this.emit("routines", {});
   }
 
   /** Every agent as the bot reads it. */
