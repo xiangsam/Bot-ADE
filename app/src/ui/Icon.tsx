@@ -46,6 +46,7 @@ export type IconName =
   | "circle"
   | "circle-half"
   | "branch"
+  | "laptop"
   | "diff"
   | "refresh"
   | "target"
@@ -412,6 +413,12 @@ const glyphs: Record<IconName, Draw> = {
     c.fill();
   },
   // A branch: a trunk with a side line curving off it, rings at the ends (SF's arrow.triangle.branch family).
+  // In place, in the project's own checkout (SF's laptopcomputer): a screen on a base.
+  laptop: (c) => {
+    roundRect(c, 4.5, 5, 11, 7.6, 1.4);
+    c.stroke();
+    line(c, [2.5, 15, 17.5, 15]);
+  },
   branch: (c) => {
     line(c, [6.5, 6.8, 6.5, 13.2]);
     c.beginPath();

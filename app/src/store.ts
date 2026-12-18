@@ -498,9 +498,9 @@ export async function markUnread(id: string) {
 
 /** Claude Code: go back to before one of your messages (its own /rewind). The CLI then asks what to
  * restore; restoring the conversation puts the message back in the composer. */
-export async function rewindTo(id: string, item: string) {
+export async function rewindTo(id: string, item: string, o: { edit?: boolean } = {}) {
   if (viewModeOf(id) !== "chat") setViewMode(id, "chat");
-  await run("Couldn't go back", () => core.call("agents.rewind", { id, item }));
+  await run(o.edit ? "Couldn't edit the message" : "Couldn't go back", () => core.call("agents.rewind", { id, item, ...(o.edit ? { edit: true } : {}) }));
 }
 
 /** A new agent that carries on from a copy of this one's conversation. */

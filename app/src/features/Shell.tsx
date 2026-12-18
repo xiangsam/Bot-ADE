@@ -177,8 +177,8 @@ export function EmptyState() {
   const pickWhere = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
       [
-        { label: "Project Folder", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
-        { label: "New Worktree", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
+        { label: "Project Folder", symbol: "laptopcomputer", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
+        { label: "New Worktree", symbol: "arrow.triangle.branch", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
       ],
       e?.pagePosition,
     );
@@ -282,7 +282,7 @@ export function EmptyState() {
               <PullDown
                 label=""
                 tooltip={lastWhere() === "worktree" ? "New Worktree" : "Project Folder"}
-                icon={lastWhere() === "worktree" ? "branch" : "folder"}
+                icon={lastWhere() === "worktree" ? "branch" : "laptop"}
                 a11y={lastWhere() === "worktree" ? "Starts in a new worktree. Change" : "Starts in the folder itself. Change"}
                 onPress={pickWhere}
               />

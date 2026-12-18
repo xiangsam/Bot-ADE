@@ -1603,7 +1603,9 @@ export class AgentManager extends EventEmitter {
   /** Claude Code: go back to before one of the user's messages, with its own /rewind. ADE opens
    * the menu and moves to that message; the CLI's next step (restore the conversation, the code,
    * or both) shows as the prompt card. */
-  async rewind(id: string, item: string) {
+  /** Claude Code's /rewind to before one of your messages. `edit`: Edit in the chat, which restores
+   * the conversation only (the code stays) without asking, and the message goes to the composer. */
+  async rewind(id: string, item: string, o: { edit?: boolean } = {}) {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.provider !== "claude") throw new Error("Only Claude Code can go back in its conversation.");
@@ -1629,8 +1631,8 @@ export class AgentManager extends EventEmitter {
     // Pasted, not "sent": hc waits on what looks like a draft, and Claude's dim suggestion does.
     await this.pasteAndSubmit(s, ["/rewind"], { waitForEnter: false });
     let screen = "";
-    for (let i = 0; i < 20 && !/Restore the code and\/or conversation/.test(screen); i++) {
-      await sleep(150);
+    for (let i = 0; i < 50 && !/Restore the code and\/or conversation/.test(screen); i++) {
+      await sleep(60);
       screen = await read();
     }
     if (!/Restore the code and\/or conversation/.test(screen)) throw new Error("Claude Code didn't open its rewind list.");
@@ -1649,10 +1651,41 @@ export class AgentManager extends EventEmitter {
       }
       s.rewinding = { text: it.text, item };
       await hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
-      await sleep(400);
+      if (o.edit) {
+        // Edit: answer Claude's "Restore to the point before…" with Restore conversation at once.
+        for (let k = 0; k < 40; k++) {
+          await sleep(50);
+          const card = parsePrompt(await read());
+          const conv = card && /point before/i.test(card.question) ? card.options.find((x) => /^Restore conversation$/i.test(x.label)) : undefined;
+          if (conv) {
+            s.prompt = card;
+            await this.keys(id, conv.keys, conv.label);
+            return { ok: true };
+          }
+        }
+      }
+      await sleep(o.edit ? 0 : 400);
       await this.refreshPrompt(s);
       return { ok: true };
     };
+    // The list is most often as the chat: jump to the message at once, and check its text there.
+    const cursorNow = async (from: string) => {
+      for (let k = 0; k < 12; k++) {
+        await sleep(50);
+        screen = await read();
+        if (cursor(screen) !== from) break;
+      }
+      return cursor(screen);
+    };
+    if (steps > 1 && skip === 0) {
+      const from = cursor(screen);
+      await hc.call("terminal.keys", { terminal: s.term.address, keys: Array(steps).fill("up") });
+      const at = await cursorNow(from);
+      if (at && at !== "(current)" && fits(at)) return choose(0);
+      // Not it: back to "(current)", and up one at a time.
+      await hc.call("terminal.keys", { terminal: s.term.address, keys: Array(steps).fill("down") });
+      await cursorNow(at);
+    }
     let i = 0;
     for (; i < 200; i++) {
       const at = cursor(screen);
@@ -1663,7 +1696,7 @@ export class AgentManager extends EventEmitter {
       if (i > steps && fallback >= 0) return choose(i - fallback);
       const before = screen;
       await hc.call("terminal.keys", { terminal: s.term.address, keys: ["up"] });
-      await sleep(120);
+      await sleep(60);
       screen = await read();
       if (screen === before) {
         // Unchanged: the top of the list, unless Claude was slow to redraw.
@@ -1908,12 +1941,12 @@ export class AgentManager extends EventEmitter {
       // waits for this) and hand the text to the composer.
       s.restoreClear = (async () => {
         const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-        for (let i = 0; i < 20; i++) {
-          await sleep(150);
+        for (let i = 0; i < 50; i++) {
+          await sleep(60);
           const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
           if (!/Restore to the point before/i.test(screen)) break;
         }
-        await sleep(250);
+        await sleep(120);
         await hc.call("terminal.keys", { terminal: s.term.address, keys: clearKeys(restoredText) }).catch(() => {});
         this.emit("composer.fill", { id: s.id, text: restoredText });
       })().finally(() => {

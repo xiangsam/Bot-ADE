@@ -503,7 +503,7 @@ export function NewAgentDialog() {
           <Segmented
             label="Work in"
             options={[
-              { value: "local", label: "Project Folder", icon: "folder" },
+              { value: "local", label: "Project Folder", icon: "laptop" },
               { value: "worktree", label: "New Worktree", icon: "branch" },
             ]}
             value={where()}

@@ -65,7 +65,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.setEffort": (p) => mgr.setEffort(String(p.id), String(p.effort ?? "")),
     "agents.goal": (p) => mgr.goal(String(p.id), String(p.action ?? ""), p.text),
     "agents.setPlan": (p) => mgr.setPlan(String(p.id), !!p.on),
-    "agents.rewind": (p) => mgr.rewind(String(p.id), String(p.item)),
+    "agents.rewind": (p) => mgr.rewind(String(p.id), String(p.item), { edit: !!p.edit }),
     "agents.interrupt": (p) => mgr.interrupt(p.id),
     "agents.stop": (p) => mgr.stop(p.id),
     "agents.resume": (p) => mgr.resume(p.id),
