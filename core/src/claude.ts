@@ -138,19 +138,7 @@ export class ClaudeProjector {
       if (o.parentUuid == null || at >= 0) {
         const dropped = this.chain.slice(at + 1).flatMap((c) => c.items);
         // Only a real rewind: it goes back before a message the user sent, never just a line or two.
-        if (dropped.some((id) => this.prompts.has(id))) {
-          removes = dropped;
-          this.chain = this.chain.slice(0, at + 1);
-          for (const id of dropped) {
-            this.seen.delete(id);
-            this.prompts.delete(id);
-            this.tools.delete(id);
-            this.taskInputs.delete(id);
-          }
-          // The list is the latest one left; the Task tools go on from it.
-          this.todos.drop(dropped);
-          this.tasks = new Map((this.todos.list?.items ?? []).filter((t) => t.id).map((t) => [t.id!, t]));
-        }
+        if (dropped.some((id) => this.prompts.has(id))) removes = this.dropFrom(at + 1);
       }
     }
     const upd = this.project(o);
@@ -166,6 +154,30 @@ export class ClaudeProjector {
       this.chain.push({ uuid: o.uuid, items: fresh });
     }
     return removes ? { ...upd, removes } : upd;
+  }
+
+  /** The chain's lines from `at` on are gone: what they made, and what is known of it. */
+  private dropFrom(at: number): string[] {
+    const dropped = this.chain.slice(at).flatMap((c) => c.items);
+    this.chain = this.chain.slice(0, at);
+    for (const id of dropped) {
+      this.seen.delete(id);
+      this.prompts.delete(id);
+      this.tools.delete(id);
+      this.taskInputs.delete(id);
+    }
+    // The list is the latest one left; the Task tools go on from it.
+    this.todos.drop(dropped);
+    this.tasks = new Map((this.todos.list?.items ?? []).filter((t) => t.id).map((t) => [t.id!, t]));
+    return dropped;
+  }
+
+  /** Claude Code's /rewind restored the conversation to before this message of the user's. Claude
+   * writes nothing for that until the next message (whose parent then says so), so the core says
+   * it: the message and all after it go. Undefined when the message isn't in the chain. */
+  cutBefore(item: string): string[] | undefined {
+    const at = this.chain.findIndex((c) => c.items.includes(item));
+    return at < 0 ? undefined : this.dropFrom(at);
   }
 
   private project(o: any): ProjectionUpdate {

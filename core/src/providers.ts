@@ -220,6 +220,8 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
 
 export interface Projector {
   push(line: string): ProjectionUpdate;
+  /** Claude Code: a /rewind restored the conversation to before this message (see ClaudeProjector). */
+  cutBefore?(item: string): string[] | undefined;
   title?: string;
   turnState?: string;
   sessionId?: string;

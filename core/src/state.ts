@@ -69,6 +69,10 @@ export interface AdeState {
   /** First messages waiting for their CLI to be ready, by agent: kept so a core restart in the
    * meantime still sends them. */
   pending?: Record<string, string>;
+  /** Claude Code /rewinds that restored the conversation, by agent, until Claude writes its next
+   * message: its transcript still has what was dropped, so a core restart reading it again cuts
+   * there too. Only for that terminal and session: a resumed Claude loads the old messages again. */
+  rewound?: Record<string, { term: string; session: string; item: string }>;
   /** Slash commands sent to each CLI (names, newest last), offered even when no list has them. */
   usedCommands?: Record<string, string[]>;
   /** Scratch folders turned into projects (see scratch.ts). */

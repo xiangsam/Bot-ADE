@@ -217,6 +217,52 @@ function clearKeys(text: string): string[] {
   return keys;
 }
 
+/** A user's message as Claude's /rewind shows it (its list, its card, its input): the markers its
+ * input showed ("[Image #1]", "[Pasted text #1 +40 lines]") that the chat leaves out are taken
+ * away, on both sides, and so is case. */
+const bareText = (x: string) => x.replace(/\[(image|pasted text) #\d+[^\]]*\]/gi, " ").replace(/\s+/g, " ").trim().toLowerCase();
+/** A message's first line with something in it, bare. */
+const firstKey = (x: string) => bareText(x.split("\n").find((l) => bareText(l)) ?? "");
+/** Whether a line Claude shows (perhaps cut with "…", or by a place-holder where the text went on)
+ * is this message's first line. */
+function showsMessage(raw: string, text: string): boolean {
+  const target = firstKey(text);
+  const entry = bareText(raw);
+  if (!entry || !target) return false;
+  if (entry === target) return true;
+  const cut = entry.endsWith("…") ? entry.slice(0, -1).trimEnd() : entry;
+  return cut.length >= 8 && target.startsWith(cut);
+}
+
+/** Claude Code's /rewind card: "Restore to the point before you sent this message:", then the
+ * message (its first line, in a bar). */
+const REWIND_CARD = /Restore to the point before you sent this message/i;
+export function rewindCardMessage(screen: string): string | undefined {
+  const lines = screen.split("\n");
+  const at = lines.findIndex((l) => REWIND_CARD.test(l));
+  if (at < 0) return undefined;
+  const line = lines.slice(at + 1).find((l) => /^\s*[│┃]\s*\S/.test(l));
+  return line?.replace(/^\s*[│┃]\s*/, "").trim();
+}
+
+/** The highlighted line of a list on screen (Claude's /rewind list), bare of its bars and case. */
+export function rewindCursor(text: string): string {
+  const m = text.split("\n").reverse().find((l) => /^\s*[❯›]\s/.test(l.replace(/[│┃]/g, "")));
+  return m ? m.replace(/[│┃]/g, "").replace(/^\s*[❯›]\s*/, "").replace(/\s+/g, " ").trim().toLowerCase() : "";
+}
+const REWIND_LIST = /Restore the code and\/or conversation/;
+
+/** What Claude Code's input holds (its first line): the last line its ❯ starts at the left edge
+ * (a list's ❯ is indented). Empty when it holds nothing. */
+export function claudeInputLine(screen: string): string {
+  const lines = screen.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i]!.match(/^❯\s?(.*)$/);
+    if (m) return m[1]!.trim();
+  }
+  return "";
+}
+
 /** A worktree's status is reused this long whatever happens, and at most STATUS_MAX_MS while
  * its agents rest. */
 const STATUS_FRESH_MS = 10_000;
@@ -248,7 +294,16 @@ export class Session {
   forkPreview = false;
   /** Claude Code's /rewind, opened by ADE at this message: its text goes back to the composer once
    * the user restores the conversation (Claude puts it in its own input, which ADE clears). */
-  rewinding?: { text: string; item: string };
+  rewinding?: {
+    /** The message (empty while the user's list in the terminal is on none of the chat's). */
+    text: string;
+    item: string;
+    since: number;
+    /** The card's choice last seen highlighted (it decides when the card is answered in the terminal). */
+    choice?: string;
+    /** Opened in the terminal by the user, not by ADE: ADE leaves its input alone. */
+    byUser?: boolean;
+  };
   /** Clearing Claude's input after a restore: a message sent meanwhile waits for it. */
   restoreClear?: Promise<void>;
   /** When ADE first saw the current turn working. */
@@ -643,6 +698,8 @@ export class AgentManager extends EventEmitter {
     // A Codex fork: the parent's conversation up to the fork comes first.
     const lines = s.provider === "codex" ? raw.flatMap((l) => [...codexForkPrefix(l), l]) : raw;
     let reset = false;
+    let sawUser = false;
+    let compacted = false;
     for (const line of lines) {
       const upd = s.projector!.push(line);
       if (upd.removes?.length) {
@@ -667,6 +724,8 @@ export class AgentManager extends EventEmitter {
           if (prev.sub && !it.sub) it = { ...it, sub: prev.sub };
         }
         it = syncSub(it);
+        if (it.kind === "user") sawUser = true;
+        if (it.kind === "system" && it.text === "Conversation compacted" && !s.items.has(it.id)) compacted = true;
         if (s.upsert(it)) changed.push(it);
       }
       if (upd.title) s.title = upd.title;
@@ -680,6 +739,11 @@ export class AgentManager extends EventEmitter {
     if (latest) s.lastTranscriptMs = Math.max(s.lastTranscriptMs, Math.min(latest, Date.now()));
     else if (!first) s.lastTranscriptMs = Date.now();
     else s.lastTranscriptMs = 1;
+    // A /rewind Claude hasn't written yet (see `cutBefore`); or, taken for a restore, a summary.
+    if (s.provider === "claude") {
+      if (compacted && this.state.state.rewound?.[s.id]?.guessed) return this.undoGuessedRewind(s);
+      if (this.applyRewound(s, sawUser)) reset = true;
+    }
     if (reset && this.openChats.has(s.id)) this.resetChat(s);
     else if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
     this.markDirty(s.id);
@@ -822,6 +886,8 @@ export class AgentManager extends EventEmitter {
       }
       // Its effort, Plan mode and goal footer, while its chat is open: one read every few seconds.
       if ((s.provider === "claude" || s.provider === "codex") && this.openChats.has(s.id) && Date.now() - s.screenMs > 4000) this.lookAtScreen(s);
+      // Claude Code's /rewind, until it is answered (wherever it was).
+      if (s.rewinding) this.followRewind(s);
       this.checkSessionSwitch(s);
       if (s.pendingPrompt) this.maybeFlush(s);
       if (s.subagents) this.followSubagents(s);
@@ -1613,21 +1679,23 @@ export class AgentManager extends EventEmitter {
     const t = await hc.call("terminal.get", { terminal: s.term.address });
     if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer Claude Code's question first.");
     if (this.isBusy(s)) throw new Error("Wait until Claude Code finishes this turn.");
-    // Claude's list shows each message's first line (cut with "…" when long), newest at the bottom.
-    // Claude's list keeps the markers its input showed ("[Image #1]", "[Pasted text #1 +40 lines]")
-    // that the chat leaves out, and a pasted text's place-holder stands where the chat has the
-    // text: both sides are compared without them.
-    const bare = (x: string) => x.replace(/\[(image|pasted text) #\d+[^\]]*\]/gi, " ").replace(/\s+/g, " ").trim().toLowerCase();
-    const key = (x: string) => bare(x.split("\n").find((l) => bare(l)) ?? "");
-    const target = key(it.text);
-    const fits = (raw: string) => {
-      const entry = bare(raw);
-      if (!entry || !target) return false;
-      if (entry === target) return true;
-      const cut = entry.endsWith("…") ? entry.slice(0, -1).trimEnd() : entry;
-      // Cut short by Claude ("…"), or by a place-holder where the text went on.
-      return cut.length >= 8 && target.startsWith(cut);
-    };
+    // Followed as ADE's from the start (not taken for one the user opened in the terminal).
+    s.rewinding = { text: it.text, item, since: Date.now() };
+    try {
+      return await this.rewindTo(s, it, item);
+    } catch (e) {
+      if (s.rewinding?.item === item && !s.prompt) s.rewinding = undefined;
+      throw e;
+    }
+  }
+
+  private async rewindTo(s: Session, it: Extract<ChatItem, { kind: "user" }>, item: string) {
+    const hc = this.needHc();
+    // Claude's list shows each message's first line (cut with "…" when long), newest at the bottom,
+    // compared as `showsMessage` does.
+    const target = firstKey(it.text);
+    const key = firstKey;
+    const fits = (raw: string) => showsMessage(raw, it.text);
     // Claude's list has the user's messages in order, as the chat does: the chosen one is as many
     // steps up from "(current)" as it is from the end, checked by its text. If the two disagree,
     // the text decides, skipping the newer messages with the same first line.
@@ -1646,10 +1714,7 @@ export class AgentManager extends EventEmitter {
     }
     if (!/Restore the code and\/or conversation/.test(screen)) throw new Error("Claude Code didn't open its rewind list.");
     // The highlighted line of the list.
-    const cursor = (text: string) => {
-      const m = text.split("\n").reverse().find((l) => /^\s*[❯›]\s/.test(l.replace(/[│┃]/g, "")));
-      return m ? m.replace(/[│┃]/g, "").replace(/^\s*[❯›]\s*/, "").replace(/\s+/g, " ").trim().toLowerCase() : "";
-    };
+    const cursor = rewindCursor;
     // From "(current)" up, one message at a time, to the chosen one; the top is where Up changes nothing.
     let seen = 0;
     let fallback = -1;
@@ -1661,7 +1726,7 @@ export class AgentManager extends EventEmitter {
         await hc.call("terminal.keys", { terminal: s.term.address, keys: Array(down).fill("down") });
         await sleep(150);
       }
-      s.rewinding = { text: it.text, item };
+      s.rewinding = { text: it.text, item, since: Date.now() };
       await hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
       // Claude's next question (restore the conversation, the code, both; summarize) shows as the
       // card as soon as it is drawn, not after a fixed wait.
@@ -1670,6 +1735,8 @@ export class AgentManager extends EventEmitter {
         if (/point before/i.test(await read())) break;
       }
       await this.refreshPrompt(s);
+      const sel = s.prompt?.options.find((o) => o.selected)?.label;
+      if (s.rewinding && sel && /point before/i.test(s.prompt?.question ?? "")) s.rewinding.choice = sel;
       return { ok: true };
     };
     // The list is most often as the chat: jump to the message at once, and check its text there.
@@ -1888,6 +1955,7 @@ export class AgentManager extends EventEmitter {
   private noteScreen(s: Session, text: string) {
     s.screenMs = Date.now();
     if (s.provider !== "claude" && s.provider !== "codex") return;
+    this.noteRewind(s, text);
     const before = JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]);
     const model = s.term.labels?.[L.model];
     const effort = effortOnScreen(s.provider, text, s.provider === "codex" ? codexEfforts(knownModels()?.codex, model) : []);
@@ -1917,47 +1985,197 @@ export class AgentManager extends EventEmitter {
     }
   }
 
-  async keys(id: string, keys: string[], option?: string, text?: string) {
-    const hc = this.needHc();
-    const s = this.need(id);
-    // The rewind's last step: restoring the conversation puts the message in Claude's input. ADE
-    // clears it there (so the next message isn't typed after it) and hands it to the composer.
-    const rewinding = s.rewinding;
-    s.rewinding = undefined;
-    const restoring = rewinding && !!option && /^Restore\b/i.test(option) && !/code$/i.test(option) && /point before/i.test(s.prompt?.question ?? "");
-    const restoredText = restoring ? rewinding.text : undefined;
-    if (rewinding && !restoredText) {
-      // Cancelled (Esc) or "Never mind": Claude goes back to its list of messages; leave it too.
-      setTimeout(async () => {
-        const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
-        if (/Restore the code and\/or conversation/.test(screen)) await hc.call("terminal.keys", { terminal: s.term.address, keys: ["esc"] }).catch(() => {});
-        setTimeout(() => this.refreshPrompt(s), 300);
-      }, 500);
+  /** Claude Code's /rewind card was answered: `choice` is the option taken (none: Esc). On ADE's
+   * card (`onCard`) or in the terminal, where the user answered it.
+   * - Restore conversation: the chat goes back to before the message, as Claude's has (and stays
+   *   so, see `cutBefore`).
+   * - Restoring or summarizing puts the message in Claude's input. When ADE opened the rewind and
+   *   its card was answered, ADE clears it there (so the next message isn't typed after it) and
+   *   hands it to the composer. Answered in the terminal, it stays where the user sees it.
+   * - Backed out (Esc, Never mind): Claude goes back to its list of messages; ADE leaves it too. */
+  private endRewind(s: Session, r: NonNullable<Session["rewinding"]>, choice: string | undefined, onCard: boolean) {
+    const hc = this.hc;
+    if (!hc) return;
+    if (!choice || /^never mind/i.test(choice)) {
+      if (onCard && !r.byUser)
+        setTimeout(async () => {
+          const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
+          if (/Restore the code and\/or conversation/.test(screen)) await hc.call("terminal.keys", { terminal: s.term.address, keys: ["esc"] }).catch(() => {});
+          setTimeout(() => this.refreshPrompt(s), 300);
+        }, 500);
+      return;
     }
-    if (restoredText && rewinding) {
-      // The chat goes back now: Claude writes the branch only with the next message.
-      const at = s.order.indexOf(rewinding.item);
-      if (at >= 0) {
-        for (const id of s.order.slice(at)) s.items.delete(id);
-        s.order = s.order.slice(0, at);
-        s.reindex();
-        if (this.openChats.has(s.id)) this.resetChat(s);
-      }
-      // Once Claude's dialog has closed and its input holds the message, clear it there (a send
-      // waits for this) and hand the text to the composer.
+    const restores = /^Restore\b/i.test(choice) && !/code$/i.test(choice);
+    if (restores && r.item) this.cutBefore(s, r.item, !onCard && !r.choice);
+    if (!onCard || r.byUser) return;
+    const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    const read = async () => (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
+    const clear = async () => {
+      await hc.call("terminal.keys", { terminal: s.term.address, keys: clearKeys(r.text) }).catch(() => {});
+      this.emit("composer.fill", { id: s.id, text: r.text });
+    };
+    if (restores) {
+      // Once Claude's dialog has closed (its input then holds the message): a send waits for this.
       s.restoreClear = (async () => {
-        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
         for (let i = 0; i < 50; i++) {
           await sleep(60);
-          const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
-          if (!/Restore to the point before/i.test(screen)) break;
+          if (!REWIND_CARD.test(await read())) break;
         }
         await sleep(120);
-        await hc.call("terminal.keys", { terminal: s.term.address, keys: clearKeys(restoredText) }).catch(() => {});
-        this.emit("composer.fill", { id: s.id, text: restoredText });
+        await clear();
       })().finally(() => {
         s.restoreClear = undefined;
       });
+      return;
+    }
+    // Summarizing: the message comes back to Claude's input once the summary is written (or
+    // never, for some choices). Looked for, and cleared if it comes, without holding up a send.
+    const from = Date.now();
+    void (async () => {
+      for (let i = 0; i < 360; i++) {
+        await sleep(250);
+        if (s.term.state !== "live" || s.lastSendMs >= from) return;
+        if (showsMessage(claudeInputLine(await read()), r.text)) return clear();
+      }
+    })();
+  }
+
+  /** The chat goes back to before this message of the user's, as Claude's conversation has. Kept
+   * (see `rewound` in the state) until Claude writes its next message, which says so itself, so
+   * that reading the transcript again (a core restart) cuts there too. */
+  private cutBefore(s: Session, item: string, guessed = false) {
+    if (!s.sessionId) return;
+    const r = { term: s.term.address, session: s.sessionId, item, ...(guessed ? { guessed } : {}) };
+    this.state.state.rewound = { ...(this.state.state.rewound ?? {}), [s.id]: r };
+    this.state.save();
+    if (this.applyRewound(s) && this.openChats.has(s.id)) this.resetChat(s);
+    this.markDirty(s.id);
+  }
+
+  /** A restored /rewind on this chat: what came after it goes. True when the chat changed. Let go
+   * once it means nothing more: another terminal or session (a resumed Claude loads the old
+   * messages again), or the message gone (the next message branched before it). */
+  private applyRewound(s: Session, sawUser = false): boolean {
+    const r = this.state.state.rewound?.[s.id];
+    if (!r) return false;
+    const stale = r.term !== s.term.address || (!!s.sessionId && r.session !== s.sessionId) || (sawUser && !s.items.has(r.item));
+    if (stale) {
+      this.forgetRewound(s);
+      return false;
+    }
+    if (!s.items.has(r.item)) return false;
+    const dropped = new Set(s.projector?.cutBefore?.(r.item) ?? s.order.slice(s.order.indexOf(r.item)));
+    for (const id of dropped) s.items.delete(id);
+    s.order = s.order.filter((id) => s.items.has(id));
+    s.reindex();
+    return true;
+  }
+
+  private forgetRewound(s: Session) {
+    if (!this.state.state.rewound?.[s.id]) return;
+    const rest = { ...this.state.state.rewound };
+    delete rest[s.id];
+    this.state.state.rewound = Object.keys(rest).length ? rest : undefined;
+    this.state.save();
+  }
+
+  /** A restore the core only inferred (the card answered in the terminal, its choice unseen) was a
+   * summary after all: Claude keeps the messages, so the chat reads them again. */
+  private undoGuessedRewind(s: Session) {
+    this.forgetRewound(s);
+    setTimeout(() => {
+      if (this.sessions.get(s.id) !== s || s.shelved) return;
+      s.clearChat();
+      this.startTail(s);
+      s.tail?.poll();
+      this.resettle(s);
+      if (this.openChats.has(s.id)) this.resetChat(s);
+      this.markDirty(s.id);
+    }, 0);
+  }
+
+  /** Claude Code's /rewind while it is up (see `noteRewind`): the message, the choice highlighted,
+   * and the answer when it was given in the terminal (the card gone without ADE's). */
+  private async followRewind(s: Session) {
+    if (!this.hc || s.provider !== "claude" || s.term.state !== "live" || s.reading) return;
+    s.reading = true;
+    let screen: string;
+    try {
+      screen = (await this.hc.call("terminal.read", { terminal: s.term.address })).text ?? "";
+    } catch {
+      return;
+    } finally {
+      s.reading = false;
+    }
+    const r = s.rewinding;
+    if (!r) return;
+    if (REWIND_CARD.test(screen)) {
+      if (r.byUser) this.placeRewind(s, r, rewindCardMessage(screen));
+      const card = parsePrompt(screen);
+      const sel = card?.options.find((o) => o.selected)?.label;
+      if (sel) r.choice = sel;
+      if (!s.prompt && card && !r.byUser) {
+        s.prompt = card;
+        this.markDirty(s.id);
+      }
+      return;
+    }
+    // Its list of messages (Esc went back to it): still under way.
+    if (REWIND_LIST.test(screen)) {
+      r.choice = undefined;
+      if (r.byUser) this.placeRewind(s, r, rewindCursor(screen));
+      return;
+    }
+    // A screen between the list and the card, as Claude redraws: looked at again.
+    if (Date.now() - r.since < 2500) return;
+    // Gone, and not by ADE's card: answered in the terminal. Restoring or summarizing leaves the
+    // message in Claude's input; without it there, it was backed out of. A choice not seen (it was
+    // quick) is taken as Claude's first, Restore conversation, until the transcript says otherwise.
+    s.rewinding = undefined;
+    if (s.prompt) {
+      s.prompt = null;
+      this.markDirty(s.id);
+    }
+    const there = !!r.item && showsMessage(claudeInputLine(screen), r.text);
+    this.endRewind(s, r, there ? (r.choice ?? "Restore conversation") : undefined, false);
+  }
+
+  /** The message the user's /rewind in the terminal is at: the latest of the chat's that `shown`
+   * (its list's highlighted line, or its card's) is. */
+  private placeRewind(s: Session, r: NonNullable<Session["rewinding"]>, shown: string | undefined) {
+    if (!shown || shown === "(current)") {
+      r.text = r.item = "";
+      return;
+    }
+    if (r.item && showsMessage(shown, r.text)) return;
+    const it = s
+      .list()
+      .filter((x) => x.kind === "user")
+      .reverse()
+      .find((x) => showsMessage(shown, x.text));
+    r.text = it?.text ?? "";
+    r.item = it?.id ?? "";
+  }
+
+  /** The user opened Claude's /rewind in the terminal (its list or its card on screen): followed
+   * from here, so its answer reaches the chat. */
+  private noteRewind(s: Session, screen: string) {
+    if (s.provider !== "claude" || s.rewinding || s.term.state !== "live") return;
+    if (!REWIND_LIST.test(screen) && !REWIND_CARD.test(screen)) return;
+    const r: NonNullable<Session["rewinding"]> = { text: "", item: "", since: Date.now(), byUser: true };
+    this.placeRewind(s, r, REWIND_CARD.test(screen) ? rewindCardMessage(screen) : rewindCursor(screen));
+    s.rewinding = r;
+  }
+
+  async keys(id: string, keys: string[], option?: string, text?: string) {
+    const hc = this.needHc();
+    const s = this.need(id);
+    // The rewind's last step, answered on ADE's card.
+    const rewinding = s.rewinding;
+    s.rewinding = undefined;
+    if (rewinding) {
+      const choice = option && /point before/i.test(s.prompt?.question ?? "") ? option : undefined;
+      this.endRewind(s, rewinding, choice, true);
     }
     // Arrow menus: the selection may have moved in the terminal since the card was drawn;
     // re-read the screen and use the keys for the option as it stands now.
@@ -2045,6 +2263,7 @@ export class AgentManager extends EventEmitter {
     if (this.state.state.markedUnread) this.state.state.markedUnread = this.state.state.markedUnread.filter((x) => x !== id);
     if (this.state.state.botSeen) delete this.state.state.botSeen[id];
     if (this.state.state.pending) delete this.state.state.pending[id];
+    if (this.state.state.rewound) delete this.state.state.rewound[id];
     this.state.save();
     rmSync(sessionHookFile(id), { force: true });
     rmSync(codexNotifyDir(id), { recursive: true, force: true });
