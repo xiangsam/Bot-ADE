@@ -14,6 +14,7 @@ import {
   interrupt,
   forkAgent,
   rewindTo,
+  rewindingTo,
   goToItem,
   installedApps,
   markSeen,
@@ -265,7 +266,7 @@ function goBackMenu(a: Agent) {
   const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user").slice(-25).reverse();
   return {
     label: "Go Back to",
-    disabled: users.length === 0 || (a.state !== "idle" && a.state !== "done"),
+    disabled: users.length === 0 || (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id),
     submenu: users.map((u) => ({
       label: firstLineLabel(u.text),
       onSelect: () => void rewindTo(a.id, u.id),

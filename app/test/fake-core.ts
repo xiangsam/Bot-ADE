@@ -165,6 +165,31 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents.push(a);
       return a;
     }
+    // As the core does: a snapshot of the files, the CLI, then its transcript has the message.
+    case "agents.send": {
+      await new Promise((r) => setTimeout(r, 500));
+      if (!String(p.text).startsWith("/")) {
+        state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1 } : x));
+        emit("agents", { agents: state.agents, full: true });
+        emit("chat.items", { id: p.id, items: [{ id: `sent-${calls().length}`, kind: "user", text: p.text, ts: new Date().toISOString() }] });
+      }
+      return { sent: true };
+    }
+    // Each slow as the core's are, with an update meanwhile that still has the old state.
+    case "agents.archive":
+      emit("agents", { agents: state.agents, full: true });
+      await new Promise((r) => setTimeout(r, 400));
+      state.agents = state.agents.filter((x) => x.id !== p.id);
+      emit("agents", { agents: state.agents, full: true });
+      return { archived: true };
+    case "agents.setMode":
+      emit("agents", { agents: state.agents, full: true });
+      await new Promise((r) => setTimeout(r, 600));
+      state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, modeLabel: p.mode } : x));
+      emit("agents", { agents: state.agents, full: true });
+      return { mode: p.mode };
+    case "agents.queue":
+      return { key: `q${calls().length}` };
     // As Claude Code takes a moment: the core's next update still has the old level.
     case "agents.setEffort":
       emit("agents", { agents: state.agents, full: true });

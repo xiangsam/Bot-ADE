@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
+import { agentById, agents, capsOf, chatOf, pendingSendsOf, userRowsLike, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -161,7 +161,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
     const a = props.agent ? agentById(props.agent) : undefined;
     const items: MenuItem[] = [{ label: "Copy Message", onSelect: () => copy(props.item().text, "Message") }];
     if (a?.provider === "claude" && a.state !== "ended")
-      items.push({ type: "separator" }, { label: "Go Back to Before This Message…", disabled: a.state !== "idle" && a.state !== "done", onSelect: () => void rewindTo(a.id, props.item().id) });
+      items.push({ type: "separator" }, { label: "Go Back to Before This Message…", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id), onSelect: () => void rewindTo(a.id, props.item().id) });
     Menu.popup(items, e.pagePosition);
   };
   const shots = () => props.item().imagePaths ?? [];
@@ -1261,12 +1261,20 @@ export function ChatView(props: { agentId: string }) {
     const h = firstHeld();
     return h && !items().some((it) => it.kind === "user") ? h : undefined;
   });
-  /** The items for the list; the transcript's first message, while one is held, enters quietly. */
+  // Messages sent since, still on their way to the transcript (see sendMessage).
+  const sending = computed(() => {
+    const l = items();
+    return pendingSendsOf(props.agentId).filter((p) => userRowsLike(props.agentId, p.text, l) <= p.before);
+  });
+  /** The items for the list; a message shown while on its way enters quietly when its row comes. */
   const listed = () => {
     const l = items();
     if (untracked(firstHeld)) {
       const u = l.find((it) => it.kind === "user");
       if (u) entered.add(u.id);
+    }
+    if (untracked(() => pendingSendsOf(props.agentId).length)) {
+      for (let i = l.length - 1; i >= 0 && i >= l.length - 8; i--) if (l[i].kind === "user") entered.add(l[i].id);
     }
     return l;
   };
@@ -1405,7 +1413,7 @@ export function ChatView(props: { agentId: string }) {
         class="flex-1"
         contentClass="pt-4 pb-6"
         empty={
-          <If when={!firstPending()}>
+          <If when={!firstPending() && !sending().length}>
           <If when={agent()?.role !== "bot"} else={<BotProfile agentId={props.agentId} empty />}>
           <View class="flex-1 items-center justify-center gap-2 pt-24">
             <ProviderGlyph provider={agent()?.provider ?? "shell"} size={30} active />
@@ -1464,6 +1472,13 @@ export function ChatView(props: { agentId: string }) {
                 </View>
               </View>
             </If>
+            <Each of={sending()} key={(p) => p.key}>
+              {(p) => (
+                <Enter id={p().key}>
+                  <UserRow item={() => ({ id: p().key, kind: "user", text: p().text, images: p().images || undefined })} />
+                </Enter>
+              )}
+            </Each>
             <LiveActivity agentId={props.agentId} />
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
               {(m) => <QueuedRow agentId={props.agentId} item={m()} to={agent()?.providerLabel ?? "the agent"} />}
@@ -1658,15 +1673,24 @@ function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kin
         <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.item().text, "Message")} />
       </If>
       <If when={canEdit()}>
-        <IconButton
-          icon="pencil"
-          label={resting() ? "Edit" : "Edit (when Claude Code is done)"}
-          a11y="Edit: go back to before this message and put it in the composer"
-          size="small"
-          tone="muted"
-          disabled={!resting()}
-          onPress={() => void rewindTo(props.agent, props.item().id)}
-        />
+        <If
+          when={rewindingTo(props.agent) !== props.item().id}
+          else={
+            <View class="h-[24px] w-[24px] items-center justify-center" accessibilityLabel="Going back to before this message">
+              <Spinner size={11} />
+            </View>
+          }
+        >
+          <IconButton
+            icon="pencil"
+            label={resting() ? "Edit" : "Edit (when Claude Code is done)"}
+            a11y="Edit: go back to before this message and put it in the composer"
+            size="small"
+            tone="muted"
+            disabled={!resting() || !!rewindingTo(props.agent)}
+            onPress={() => void rewindTo(props.agent, props.item().id)}
+          />
+        </If>
       </If>
     </View>
   );

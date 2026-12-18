@@ -35,6 +35,8 @@ Promise.all([
           <Control label="Play first sent" run={play.firstSent} />
           <Control label="Play working" run={play.working} />
           <Control label="Play thinking" run={play.thinking} />
+          <Control label="Play archive" run={() => void store.archiveAgent("a1")} />
+          <Control label="Play plan mode" run={() => void store.setMode("a1", "Plan mode")} />
           <Control label="Play offline" run={play.offline} />
           <Control label="Play online" run={play.online} />
           <Control label="Play fill image" run={play.fillImage} />

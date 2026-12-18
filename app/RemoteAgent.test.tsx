@@ -402,3 +402,38 @@ test("an effort picked in the composer shows at once and stays while Claude Code
   await new Promise((r) => setTimeout(r, 500));
   expect(app.shows("label:Reasoning effort: High. Change")).toBe(true);
 });
+
+test("a message shows in the chat at once, the agent works at once, and one sent right after waits its turn", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.type("Message", "Check the tests");
+  await app.press("label:Send");
+  await new Promise((r) => setTimeout(r, 150));
+  // Before the core has answered (it takes 500 ms): the bubble, and the working strip.
+  expect(app.texts()).toContain("Check the tests");
+  expect(app.texts()).toContain("Working…");
+  await app.type("Message", "And the lint");
+  await app.submit("Message");
+  await app.waitUntil(() => callList(app).includes("agents.queue"));
+  expect(callList(app).filter((c) => c === "agents.send").length).toBe(1);
+  // The transcript's row takes the bubble's place: one copy.
+  await new Promise((r) => setTimeout(r, 700));
+  expect(app.texts().filter((t) => t === "Check the tests").length).toBe(1);
+});
+
+test("Archive takes the agent off the list at once; a mode picked shows at once and holds", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.press("Play plan mode");
+  await new Promise((r) => setTimeout(r, 150));
+  expect(app.texts()).toContain("Plan mode");
+  await new Promise((r) => setTimeout(r, 700));
+  expect(app.texts()).toContain("Plan mode");
+  await app.press("Play archive");
+  await new Promise((r) => setTimeout(r, 150));
+  // Before the core has archived it (400 ms), and not back with the update meanwhile.
+  expect(app.shows("text:Fix the login form")).toBe(false);
+  await app.waitFor("text:Archived “Fix the login form” · ⌘Z to undo");
+  await new Promise((r) => setTimeout(r, 500));
+  expect(app.shows("text:Fix the login form")).toBe(false);
+});

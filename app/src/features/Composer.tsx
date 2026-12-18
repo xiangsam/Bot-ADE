@@ -40,6 +40,7 @@ import {
   setMode,
   setEffort,
   pickModel,
+  isStopping,
   setGoal,
   setPlan,
   effortLabel,
@@ -754,17 +755,22 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         <BaseButton
           onPress={() => (showStop() ? interrupt(props.agent.id) : send())}
           disabled={!showStop() && !canSend()}
-          accessibilityLabel={offline() ? "Send: machine offline" : showStop() ? "Stop" : hasContent() && uploading() ? "Uploading attachments…" : "Send"}
+          accessibilityLabel={offline() ? "Send: machine offline" : showStop() ? (isStopping(props.agent.id) ? "Stopping" : "Stop") : hasContent() && uploading() ? "Uploading attachments…" : "Send"}
           tooltip={offline() ? "Machine offline" : undefined}
           class={`h-[26px] w-[26px] items-center justify-center rounded-full ${showStop() || canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <View style={glyph.style}>
-            <Icon
-              name={showStop() ? "stop" : "send"}
-              size={showStop() ? 11 : 13}
-              weight={2.2}
-              tint={showStop() || canSend() ? tint("background") : tint("faint")}
-            />
+            <If
+              when={!(showStop() && isStopping(props.agent.id))}
+              else={<Spinner size={12} role="background" />}
+            >
+              <Icon
+                name={showStop() ? "stop" : "send"}
+                size={showStop() ? 11 : 13}
+                weight={2.2}
+                tint={showStop() || canSend() ? tint("background") : tint("faint")}
+              />
+            </If>
           </View>
         </BaseButton>
       </View>
@@ -930,10 +936,14 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
   });
   // The core takes up to 4,000 characters.
   const ready = () => !!goalLine(text()) && goalLine(text()).length <= 4000 && !props.agent.prompt;
-  // Closes once the core took it: on an error the text stays to try again.
+  // Closes at once (the goal shows set); on an error it opens again with the text to try again.
   const submit = async () => {
     if (!ready()) return;
-    if (await setGoal(props.agent.id, "set", goalLine(text()))) props.onClose();
+    const typed = goalLine(text());
+    props.onClose();
+    if (await setGoal(props.agent.id, "set", typed)) return;
+    props.onEdit();
+    setTimeout(() => text.set(typed), 0);
   };
   // A question waits in the CLI: /goal would be typed into it.
   const asking = () => !!props.agent.prompt;

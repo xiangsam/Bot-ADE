@@ -1724,6 +1724,8 @@ export class AgentManager extends EventEmitter {
     const t = await hc.call("terminal.get", { terminal: s.term.address });
     if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer Claude Code's question first.");
     if (this.isBusy(s)) throw new Error("Wait until Claude Code finishes this turn.");
+    // One at a time: a second /rewind would be typed into the first one's list.
+    if (s.rewinding && Date.now() - s.rewinding.since < 30_000) throw new Error("Claude Code is already going back. Finish that first.");
     // Followed as ADE's from the start (not taken for one the user opened in the terminal).
     s.rewinding = { text: it.text, item, since: Date.now() };
     try {
@@ -1875,12 +1877,19 @@ export class AgentManager extends EventEmitter {
         if (mode && mode !== before) break;
       }
       if (!mode || mode === before) break;
-      s.modeNow = mode;
-      this.markDirty(id);
-      if (mode === target) return { mode };
+      // Only where it ends is said: the modes on the way are not news (the app shows the pick).
+      if (mode === target) {
+        s.modeNow = mode;
+        this.markDirty(id);
+        return { mode };
+      }
       // Round again to where it began: the target isn't in this session's cycle.
       if (seen.has(mode)) break;
       seen.add(mode);
+    }
+    if (mode) {
+      s.modeNow = mode;
+      this.markDirty(id);
     }
     throw new Error(`${target} isn't available in this session${mode ? ` (it's on ${mode})` : ""}.`);
   }
