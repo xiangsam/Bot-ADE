@@ -7,7 +7,7 @@ import { elapsed, listTime, shortPath } from "../lib/format";
 import { wakeText } from "../lib/snooze";
 import { keyLabel } from "../lib/commands";
 import { agentMenu, worktreeMenu } from "./actions";
-import {
+import { steady,
   clock,
   botAgent,
   coreStatus,
@@ -74,7 +74,8 @@ export const deactivateSidebar = () => setListActive(false);
 
 /** The right end of a row: what it needs (a dot), that it works (a ring), else when it last moved. */
 function Trailing(props: { agent: Agent }) {
-  const a = () => props.agent;
+  // As shown: a turn that just ended keeps its spinner a moment (see `shownState`).
+  const a = () => steady(props.agent)!;
   const quiet = () => !a().unread && (a().state === "idle" || a().state === "done" || a().state === "ended");
   return (
     <View class="flex-row items-center gap-1.5">
@@ -161,7 +162,7 @@ function AgentRow(props: { agent: () => Agent }) {
       {/* Dimmed inside the row: the row's own opacity is its entrance motion's. */}
       <View class={`min-w-0 flex-1 flex-row items-center gap-2 ${offline() ? "opacity-50" : ""}`}>
       <If when={a().role === "bot"} else={<ProviderGlyph provider={a().provider} size={13} active={active()} />}>
-        <ShepherdAvatar size={20} mood={moodOf(a())} />
+        <ShepherdAvatar size={20} mood={moodOf(steady(a()))} />
       </If>
       <Text
         class={`min-w-0 flex-1 text-[13px] ${a().unread ? "font-semibold text-foreground" : a().state === "ended" ? "text-muted-foreground" : "text-foreground"}`}

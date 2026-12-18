@@ -271,6 +271,14 @@ export const play = {
     state.agents = [...state.agents.filter((a) => a.id !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot" })];
     emit("agents", { agents: state.agents, full: true });
   },
+  /** Shepherd reading notes one after another: each turn ends and the next starts 300 ms later. */
+  botTurns() {
+    const set = (st: "working" | "done") => {
+      state.agents = state.agents.map((a) => (a.id === "bot" ? { ...a, state: st } : a));
+      emit("agents", { agents: state.agents, full: true });
+    };
+    for (let i = 0; i < 6; i++) setTimeout(() => set(i % 2 ? "done" : "working"), i * 300);
+  },
   /** buildbox drops off: its agents stay, dimmed, as the hub's cached copies. */
   offline() {
     setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, state: "offline" as const, lastSeenMs: new Date().setHours(14, 2, 0, 0) } : x)));

@@ -20,10 +20,12 @@ Promise.all([
   import("../src/features/AgentView"),
   import("../src/features/NewAgent"),
   import("../src/features/TerminalPane"),
-]).then(([store, { Sidebar }, { AgentView }, { NewAgentDialog }, pane]) => {
+  import("../src/features/Composer"),
+]).then(([store, { Sidebar }, { AgentView }, { NewAgentDialog }, pane, composer]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
+  const strips = signal(0);
   mount(() => (
     <Window id="main" defaultSize={{ width: 1100, height: 760 }}>
       <View class="flex-1">
@@ -32,6 +34,7 @@ Promise.all([
           <Text class="text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
           <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
           <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>
+          <Text class="text-[9px] text-faint">{`strips: ${strips()}`}</Text>
           <Control label="Play first sent" run={play.firstSent} />
           <Control label="Play working" run={play.working} />
           <Control label="Play thinking" run={play.thinking} />
@@ -49,6 +52,8 @@ Promise.all([
           <Control label="Play outdated" run={play.outdated} />
           <Control label="Play long name" run={play.longName} />
           <Control label="Play pair lab" run={play.pairLab} />
+          <Control label="Play bot turns" run={play.botTurns} />
+          <Control label="Play count strips" run={() => strips.set(composer.runningStripsMade)} />
           <Control label="Play bot" run={() => (play.bot(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">

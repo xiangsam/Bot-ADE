@@ -91,6 +91,43 @@ export const agentById = (id: string): Agent | undefined => {
 export const selected = () => (selectedId() ? agentById(selectedId()!) : undefined);
 export const selectedAgentId = () => selectedId();
 export const chatOf = (id: string) => chats()[id] ?? [];
+
+// ---- a turn's end, held a moment in what shows ----------------------------------------------------
+// Shepherd (and any agent handed one message after another) ends a turn and starts the next within
+// a second. Shown as it comes, every sign of work (the composer's strip, the chat's live line, the
+// reply's actions, spinners, the face's moves) goes and comes back at once: the window blinks.
+// Views read `shownState`; what ADE does (send or queue, interrupt) keeps the core's state.
+const BUSY_HOLD_MS = 1500;
+const busyHeld = signal<Record<string, true>>({});
+const busyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const isBusy = (s: string | undefined) => s === "working" || s === "starting";
+function dropBusyHold(id: string) {
+  clearTimeout(busyTimers.get(id));
+  busyTimers.delete(id);
+  if (untracked(busyHeld)[id]) busyHeld.update(({ [id]: _, ...rest }) => rest);
+}
+function noteBusy(id: string, was: string | undefined, now: string) {
+  if (isBusy(now) || !(now === "idle" || now === "done")) return dropBusyHold(id);
+  // Stopped by the user: it shows stopped at once.
+  if (!isBusy(was) || untracked(stoppingSig)[id]) return;
+  busyHeld.update((m) => ({ ...m, [id]: true }));
+  clearTimeout(busyTimers.get(id));
+  busyTimers.set(id, setTimeout(() => dropBusyHold(id), BUSY_HOLD_MS));
+}
+/** An agent's state as the views show it: a turn that just ended still "working" for a moment. */
+export function shownState(a: Agent | undefined): Agent["state"] | undefined {
+  if (!a) return undefined;
+  return busyHeld()[a.id] && (a.state === "idle" || a.state === "done") ? "working" : a.state;
+}
+const steadyCache = new WeakMap<Agent, Agent>();
+/** The agent with its shown state (the same object while that is its own). */
+export function steady(a: Agent | undefined): Agent | undefined {
+  const st = shownState(a);
+  if (!a || st === a.state) return a;
+  let s = steadyCache.get(a);
+  if (!s) steadyCache.set(a, (s = { ...a, state: st! }));
+  return s;
+}
 /** How many items came before the ones held (a long chat opens on its latest). */
 const chatMore = signal<Record<string, number>>({});
 export const earlierCount = (id: string) => chatMore()[id] ?? 0;
@@ -2202,13 +2239,16 @@ export function startStore() {
     setDraft(d.id, draft ? `${d.text}\n\n${draft}` : d.text);
     if (selectedId() === d.id) focusComposer();
   });
-  core.on("agents", (d: { agents: Agent[]; full?: boolean }) => {
+  // In one batch: a turn's held end let go and the agent's new state are seen together, never the
+  // one without the other (a blink of "done" between two turns).
+  core.on("agents", (d: { agents: Agent[]; full?: boolean }) => batch(() => {
     // An agent in a worktree whose state changed (a turn began or ended) may have changed its files
     // or commits; a streamed reply alone did not.
     const before = agentsById();
     const moved = d.agents.some((a) => a.worktree && before[a.id]?.state !== a.state);
     if (d.full) for (const k of Object.keys(coreAgents)) if (!d.agents.some((a) => a.id === k)) delete coreAgents[k];
     for (const a of d.agents) {
+      noteBusy(a.id, coreAgents[a.id]?.state, a.state);
       notePassedOn(a.id, coreAgents[a.id]?.queued, a.queued);
       coreAgents[a.id] = a;
       noteMode(a);
@@ -2229,7 +2269,7 @@ export function startStore() {
     if (sel && sel !== keptUnread && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
     for (const a of d.agents) if (a.role === "script") noteRunEnded(a);
     if (moved) refreshWorktreesSoon();
-  });
+  }));
   core.on("worktrees", () => refreshWorktrees());
   core.on("machines", (d: { machines: Machine[] }) => {
     if (!Array.isArray(d?.machines)) return;

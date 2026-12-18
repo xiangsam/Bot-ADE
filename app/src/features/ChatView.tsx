@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
+import { shownState, steady, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -451,17 +451,24 @@ function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }
  * thinking itself comes as a Thinking row once the CLI has written it. */
 function LiveActivity(props: { agentId: string }) {
   const a = () => agentById(props.agentId);
-  // Not while a step runs (its row turns already) or the CLI waits on the user.
+  // Through the whole turn as shown, keeping its last words between the CLI's: a line that went
+  // and came back with each step moved the chat under it each time.
+  let lastWords: string | undefined;
   const text = computed(() => {
     const x = a();
-    if (x?.state !== "working" || !x.activity) return undefined;
+    if (shownState(x) !== "working") return (lastWords = undefined);
+    if (x?.activity) lastWords = x.activity;
+    return lastWords;
+  });
+  // While a step runs its row turns already: the line keeps its place, unseen.
+  const stepRunning = computed(() => {
     const items = chatOf(props.agentId);
     for (let i = items.length - 1; i >= 0 && i >= items.length - 40; i--) {
       const it = items[i];
-      if (it.kind === "tool" && it.status === "running") return undefined;
+      if (it.kind === "tool" && it.status === "running") return true;
       if (it.kind === "user") break;
     }
-    return x.activity;
+    return false;
   });
   const shownAt = signal(0);
   const now = signal(Date.now());
@@ -474,7 +481,7 @@ function LiveActivity(props: { agentId: string }) {
   const secs = () => Math.max(0, Math.floor((now() - shownAt()) / 1000));
   return (
     <If when={text()}>
-      <View class={`${COLUMN} py-[2px]`} accessibilityLiveRegion="polite" accessibilityLabel={text()!}>
+      <View class={`${COLUMN} py-[2px] transition-opacity duration-150 ${stepRunning() ? "opacity-0" : "opacity-100"}`} accessibilityElementsHidden={stepRunning()} accessibilityLiveRegion="polite" accessibilityLabel={text()!}>
         <View class="-ml-1.5 flex-row items-center gap-1.5 self-start px-1.5 py-[3px]">
           <Breathe>
             <Icon name="sparkle" size={13} tint={tint("muted-foreground")} />
@@ -1300,7 +1307,8 @@ export function ChatView(props: { agentId: string }) {
   const agent = () => agentById(props.agentId);
   const items = () => chatOf(props.agentId);
   // Just the state: the agent changes on every update, its state seldom.
-  const agentState = computed(() => agent()?.state);
+  // As shown: a turn that just ended still counts as working a moment (see `shownState`).
+  const agentState = computed(() => shownState(agent()));
   // Mark the rows present when the view opens as entered: only new ones animate.
   for (const it of items()) entered.add(it.id);
   let list: ListRef | undefined;
@@ -1668,7 +1676,7 @@ function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
 function BotBar(props: { agentId: string }) {
   const agent = () => agentById(props.agentId);
   const doing = () => {
-    const st = agent()?.state;
+    const st = shownState(agent());
     return st === "working" || st === "starting" ? "working" : st === "blocked" ? "needs you" : "idle";
   };
   return (
@@ -1678,7 +1686,7 @@ function BotBar(props: { agentId: string }) {
       class="mt-2 h-[76px] w-[76px] items-center justify-center overflow-hidden rounded-full border border-border bg-popover-glass shadow-md"
       macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
     >
-      <ShepherdAvatar size={72} mood={moodOf(agent())} />
+      <ShepherdAvatar size={72} mood={moodOf(steady(agent()))} />
     </View>
   );
 }
@@ -1689,7 +1697,7 @@ function BotProfile(props: { agentId: string; empty?: boolean }) {
   const agent = () => agentById(props.agentId);
   return (
     <View class={`items-center gap-1 ${props.empty ? "flex-1 justify-center pt-16" : "pb-6 pt-6"}`}>
-      <ShepherdAvatar size={88} mood={moodOf(agent())} />
+      <ShepherdAvatar size={88} mood={moodOf(steady(agent()))} />
       <Text class="mt-2 text-[17px] font-semibold text-foreground">Shepherd</Text>
       <Text class="text-[13px] text-muted-foreground">{`Your personal bot, on ${agent()?.providerLabel ?? "its CLI"}`}</Text>
       <If when={props.empty}>

@@ -4,7 +4,7 @@ import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { steady, agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
@@ -60,7 +60,7 @@ function Toolbar(props: { id: string }) {
       <View class="min-w-0 shrink flex-row items-center gap-1.5">
         {/* The bot's folder is its own business: its header is its face and "Shepherd ⌄". */}
         <If when={a()?.role === "bot"}>
-          <ShepherdAvatar size={22} mood={moodOf(a())} />
+          <ShepherdAvatar size={22} mood={moodOf(steady(a()))} />
         </If>
         <If when={a()?.role !== "bot"}>
           {/* Where it runs, always said for another machine's agent. */}

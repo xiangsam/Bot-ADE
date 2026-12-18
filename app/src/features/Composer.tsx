@@ -5,7 +5,7 @@ import { modelItems, modelName, modelsOf } from "./ModelPicker";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, ChatItem, PromptCard as Card } from "../lib/core";
-import {
+import { shownState,
   agentOffline,
   machineStuckText,
   capsOf,
@@ -483,6 +483,12 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   let input: InputRef | undefined;
   const draft = () => draftOf(props.agent.id);
   const busy = () => props.agent.state === "working" || props.agent.state === "starting";
+  // What shows: a turn that just ended still "working" a moment, so its strip and placeholder
+  // don't go and come back when the next turn starts at once (see `shownState`).
+  const shownBusy = computed(() => {
+    const st = shownState(props.agent);
+    return st === "working" || st === "starting";
+  });
   // A model chosen mid-turn is the CLI's next turn's: the note goes once this one ends.
   effect(() => {
     if (!busy() && untrackedModelAfter(props.agent.id)) modelAfter.set(without(modelAfter(), props.agent.id));
@@ -640,10 +646,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
       <View class="overflow-hidden rounded-[12px] border border-input bg-card">
       {/* As in Alma, the running step sits on the composer's top edge, part of the same box. */}
-      <If when={busy()}>
+      <If when={shownBusy()}>
         <RunningStrip agent={props.agent} />
       </If>
-      <If when={!busy() && (props.agent.resumeAtMs || limitResetOf(props.agent.id))}>
+      <If when={!shownBusy() && (props.agent.resumeAtMs || limitResetOf(props.agent.id))}>
         <LimitStrip agent={props.agent} />
       </If>
       <If when={todoStripShown(props.agent)}>
@@ -708,7 +714,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={offline() ? (machineStuckText(props.agent.machine) ?? "Machine offline") : busy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
+          placeholder={offline() ? (machineStuckText(props.agent.machine) ?? "Machine offline") : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
@@ -1057,7 +1063,10 @@ function LimitStrip(props: { agent: Agent }) {
 /** On the composer's top edge while the agent works: what it is doing now (the running step's
  * title and its command, or what the CLI says) and how long this turn has run. Stopping is the
  * send button's (a stop square while it works). */
+/** Tests: how many running strips were made (one per turn as shown, not per turn the core reports). */
+export let runningStripsMade = 0;
 function RunningStrip(props: { agent: Agent }) {
+  runningStripsMade++;
   const now = signal(Date.now());
   effect(() => {
     const timer = setInterval(() => now.set(Date.now()), 1000);

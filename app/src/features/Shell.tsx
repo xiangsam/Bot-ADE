@@ -14,7 +14,7 @@ import { gitStep } from "./Git";
 import { setShortcutsOpen } from "./Shortcuts";
 import { AttachmentChips } from "./Composer";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
-import {
+import { steady,
   agentById,
   draftOf,
   focusComposer,
@@ -517,7 +517,7 @@ function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {
   const a = () => (agentId ? agentById(agentId) : undefined);
   // Computeds: the row's glyph is swapped only when the agent's kind changes, not on each update.
   const isBot = computed(() => a()?.role === "bot");
-  const mood = computed(() => moodOf(a()));
+  const mood = computed(() => moodOf(steady(a())));
   const provider = computed(() => a()?.provider ?? "shell");
   const file = props.entry.id.startsWith("file:") ? props.entry.id.slice(5) : undefined;
   const icon = () => (file ? "doc" : props.entry.id.startsWith("settings:") ? "gear" : ACTION_ICONS[props.entry.id] ?? "command");

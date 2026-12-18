@@ -417,6 +417,19 @@ test("Shepherd's face stays at the top of its chat: a small bar once its profile
   await app.waitFor("label:Shepherd, idle");
 });
 
+test("Shepherd's turns one after another keep the composer's strip: it doesn't go and come back", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play bot");
+  await app.waitFor("text:Your personal bot, on Claude Code");
+  await app.press("Play bot turns");
+  await app.waitFor("text:Working…");
+  // Three turns 300 ms apart; after the last, held 1.5 s, the strip goes. It was made once.
+  await app.waitUntil(() => !app.shows("text:Working…"), { timeout: 6000 });
+  await app.press("Play count strips");
+  await app.waitFor("text:strips: 1");
+});
+
 test("a new agent's first message shows at once, and the transcript's own row takes its place", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
