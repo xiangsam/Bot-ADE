@@ -1,19 +1,28 @@
-// The context meter alone: Codex's numbers (a known window) and Claude Code's (none).
-import { mount, View } from "nsh";
+// The context meter at the levels that change its look, for screenshots (no core needed).
+import { mount, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ContextMeter } from "../src/ui/Meter";
 
+const WINDOW = 258_400;
+const LEVELS = [
+  { name: "2%", usage: { context: 5_200, window: WINDOW } },
+  { name: "40%", usage: { context: 103_000, window: WINDOW } },
+  { name: "80%", usage: { context: 206_700, window: WINDOW } },
+  { name: "95%", usage: { context: 245_500, window: WINDOW } },
+  { name: "no window", usage: { context: 8_796, cost: 0.0012 } },
+];
+
 mount(() => (
-  <Window id="main" defaultSize={{ width: 520, height: 340 }}>
-    <View class="flex-1 justify-end bg-background p-4">
-      <View class="items-end gap-2">
-        <View testID="claude">
-          <ContextMeter usage={{ context: 61_200, input: 9_400, cached: 412_000, output: 8_500, lastCache: 0.93, tools: 12 }} />
-        </View>
-        <View testID="codex">
-          <ContextMeter usage={{ context: 192_000, window: 400_000, input: 1_100_000, cached: 700_000, output: 8_500, lastCache: 0.48, cost: 5.82, tools: 30 }} />
-        </View>
-      </View>
+  <Window id="main" defaultSize={{ width: 420, height: 260 }}>
+    <View class="flex-1 gap-2 bg-background p-6">
+      <Each of={LEVELS} key="index">
+        {(l) => (
+          <View class="h-[36px] flex-row items-center gap-4 border-b border-line">
+            <Text class="w-[90px] text-[12px] text-muted-foreground">{l().name}</Text>
+            <ContextMeter usage={l().usage} />
+          </View>
+        )}
+      </Each>
     </View>
   </Window>
 ));

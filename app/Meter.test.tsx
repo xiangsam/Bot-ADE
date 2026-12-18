@@ -12,7 +12,7 @@ test("the meter's rows: what was sent and got back, the last reply's cache, cost
 });
 
 test("resting on the meter opens the card with the window and the numbers", async () => {
-  const app = await open("test/MeterHarness.tsx", { platform: "macos", width: 520, height: 340 });
+  const app = await open("test/MeterCardHarness.tsx", { platform: "macos", width: 520, height: 340 });
   expect(app.texts()).toContain("48%");
   await app.hover("text:48%");
   await app.waitFor("text:48% used");
