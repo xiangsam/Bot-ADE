@@ -2,7 +2,7 @@
 // with namespaced agents, playing the hub's methods and events in process (no core runs). A
 // harness installs it before it imports the app, then drives it with its own buttons ("Play …").
 import { signal } from "nsh";
-import { core, type Agent, type ChatItem, type Machine } from "../src/lib/core";
+import { core, type Agent, type ChatItem, type Machine, type PhoneSettings } from "../src/lib/core";
 
 const NO_CAPS = { reveal: false, openIn: false, pickers: false, clipboard: false };
 const ALL_CAPS = { reveal: true, openIn: true, pickers: true, clipboard: true };
@@ -100,6 +100,16 @@ const fail = (kind: string, message = kind) => Object.assign(new Error(message),
 export const state = {
   machines: [LOCAL, BUILDBOX] as Machine[],
   agents: AGENTS.map((a) => ({ ...a })),
+  /** Settings ▸ Phone, as phone.get gives it: off, nothing paired. */
+  phone: {
+    enabled: false,
+    relay: null,
+    hasToken: false,
+    state: "off",
+    fingerprint: "sha256:5e1f00aa",
+    suggestedRelay: { endpoint: "relay.example.net:7440", useTls: false },
+    devices: [],
+  } as PhoneSettings,
   /** Shepherd's nightly dream, as dream.get gives it. */
   dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
 };
@@ -139,6 +149,30 @@ async function handle(m: string, p: any): Promise<unknown> {
       setMachines(state.machines.map((x) => (x.slug === p.slug ? { ...x, name: p.name } : x)));
       return state.machines.find((x) => x.slug === p.slug);
     }
+    case "phone.get":
+      return state.phone;
+    case "phone.set": {
+      const ph = { ...state.phone };
+      if (p.endpoint !== undefined) {
+        if (!/^[\w.-]+:\d+$/.test(p.endpoint)) throw fail("bad_request", "The relay's address is host:port, as in relay.example.net:7440.");
+        ph.relay = { endpoint: p.endpoint, useTls: ph.relay?.useTls ?? false };
+      }
+      if (p.useTls !== undefined && ph.relay) ph.relay = { ...ph.relay, useTls: !!p.useTls };
+      if (typeof p.token === "string" && p.token) ph.hasToken = true;
+      if (p.enabled !== undefined) {
+        if (p.enabled && (!ph.relay || !ph.hasToken)) throw fail("phone_setup", "Enter the relay's address and its operator token first.");
+        ph.enabled = !!p.enabled;
+        ph.state = ph.enabled ? "connected" : "off";
+      }
+      setPhone(ph);
+      return state.phone;
+    }
+    case "phone.pair":
+      if (!state.phone.enabled) throw fail("phone_off", "Turn on Phone access first.");
+      return { link: "ade://pair#phone-test", png: QR_PNG, svg: "<svg/>", fingerprint: "sha256:5e1f00aa", expMs: Date.now() + 300_000, name: "Studio" };
+    case "phone.remove":
+      setPhone({ ...state.phone, devices: state.phone.devices.filter((d) => d.id !== p.id) });
+      return { removed: true };
     case "chat.open":
       return { items: CHATS[p.id] ?? [], more: 0, agent: state.agents.find((a) => a.id === p.id) };
     // A long conversation for a1: 39 earlier messages the chat doesn't hold, then its own.
@@ -280,6 +314,14 @@ async function handle(m: string, p: any): Promise<unknown> {
   }
 }
 
+/** A tiny PNG: what the Pair iPhone sheet shows as the code. */
+const QR_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+function setPhone(ph: PhoneSettings) {
+  state.phone = ph;
+  emit("phone", ph);
+}
+
 function setMachines(list: Machine[]) {
   state.machines = list;
   emit("machines", { machines: list });
@@ -383,6 +425,23 @@ export const play = {
   /** A second machine paired, with no agents. */
   pairLab() {
     setMachines([...state.machines, { ...BUILDBOX, slug: "lab", name: "lab", state: "offline", lastSeenMs: new Date().setHours(14, 2, 0, 0) }]);
+  },
+  /** An iPhone scanned the code: the core says who paired, and lists it. */
+  phonePaired() {
+    const d = { id: "d_1a2b3c4d", name: "Test iPhone", fingerprint: "sha256:aa11bb22", addedMs: Date.now(), online: true };
+    setPhone({ ...state.phone, devices: [...state.phone.devices, d] });
+    emit("phone.paired", { id: d.id, name: d.name, fingerprint: d.fingerprint });
+  },
+  /** Phone access on, one phone paired a while ago. */
+  phoneReady() {
+    setPhone({
+      ...state.phone,
+      enabled: true,
+      relay: { endpoint: "relay.example.net:7440", useTls: false },
+      hasToken: true,
+      state: "connected",
+      devices: [{ id: "d_99aa88bb", name: "Work iPhone", fingerprint: "sha256:cc33dd44", addedMs: now - 86_400_000, lastSeenMs: new Date().setHours(14, 2, 0, 0), online: false }],
+    });
   },
   /** Nothing paired but this Mac. */
   alone() {

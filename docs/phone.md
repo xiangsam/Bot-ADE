@@ -1,0 +1,138 @@
+# Shepherd on your iPhone
+
+An iPhone can pair with your Mac and drive Shepherd from anywhere. From the phone you can see your agents and Shepherd's threads, read their chats as they happen, answer their questions, send and queue messages, and start new coding agents. That covers the agents on this Mac and those on the machines the Mac is paired with ([remote.md](remote.md)).
+
+The phone dials your Mac through your own relay ([relay.md](relay.md)), the same one your machines use. The Mac hosts a route of its own there, as `ade-core serve` does on a Linux machine, and traffic is encrypted end to end between the phone and the Mac.
+
+## Turn on Phone access
+
+1. On the Mac, open **Settings ▸ Phone**.
+2. Under **Relay**, enter the relay's `host:port`. When your machines already use a relay, the row offers it: click **Use It**. Turn on **TLS** once the relay has a certificate.
+3. Under **Operator token**, paste the relay's operator token (on the relay host, it is in `/etc/ade-relay/operator-token`). It is entered once and kept in `~/.ade/remote/host/operator-token` (0600). Shepherd never shows it again, never logs it and never sends it to the phone.
+4. Turn on **Phone access**. When the Mac is on the relay, the row says **Ready for your phone**.
+
+The Mac connects to the relay only while Phone access is on. It reconnects by itself, with backoff, and at once after the Mac wakes from sleep.
+
+## Pair an iPhone
+
+1. Click **Pair iPhone…**. The sheet shows a QR code, this Mac's key ("sha256:…") and how long the code is good for (5 minutes).
+2. On the iPhone, point the Camera at the code and open the link (`ade://pair#…`). The Shepherd app shows the Mac's name and key: check that the key is the one on the Mac's sheet, then pair.
+3. The sheet says **Paired: <phone>** and closes. The phone is listed under **Paired phones**.
+
+**Copy Link** puts the same link on the clipboard, for a phone that can't scan the screen. Shepherd writes the clipboard only when you click it.
+
+A code works once. Anyone who has the code or the link before it is used can pair with it, so treat it like a password until it expires.
+
+## Remove a phone
+
+In **Settings ▸ Phone**, click **Remove…** beside the phone. Its connection closes at once, and the relay stops admitting it. To use that phone again, pair it with a new code.
+
+## What a phone can and can't do
+
+A phone is you, away from the Mac. It can:
+
+- list agents and Shepherd's threads, and hear when they change;
+- open a chat, page back through it, and get its new rows as they come;
+- send a message, queue one, take it back or send it now, interrupt, and answer a permission prompt or a question;
+- mark an agent seen or unread, rename it, pin it, stop it, and resume it;
+- start Claude Code, Codex or Pi on this Mac or another machine, with the model, mode and effort you choose, as the Mac's New Agent does;
+- start a thread.
+
+It can't:
+
+- start a terminal (the `shell` harness), see one, or type into one. That includes the terminals ADE runs for worktree setups, servers and scripts;
+- read or browse files, attach files or images, or use git;
+- change settings, routines or the nightly dream;
+- pair, rename or remove machines, or pair another phone;
+- use the bot's `ade` socket.
+
+On this Mac, a phone starts an agent only in your home folder, in a project Shepherd knows, or in a new scratch folder. A machine checks its own folders, as it does for the Mac.
+
+## Security
+
+The phone and the Mac speak Noise (`Noise_XK_25519_ChaChaPoly_SHA256`), and both ends are authenticated by key. The phone pins the Mac's key when it pairs. The Mac keeps the phone's key and refuses any other.
+
+As for your machines, the relay is plain `ws://` by default, and TLS is optional. Without TLS, someone on the network path can see the bearer values (the route secret, the operator token, a phone's admission token) and use them to deny service, but not to read or change anything, or to pair.
+
+| Who | Can | Can't |
+|---|---|---|
+| The relay's operator, or someone on the path | see IPs, timing and sizes; capture the bearer values and use them to deny service | read or forge traffic; pair a phone; pose as the Mac |
+| Someone with an unused pairing code or link | pair before it expires (5 minutes) | use it after it has been used or has expired |
+| Someone with a paired phone, unlocked | what you can do from it (above) | use a terminal, files, git or settings; pair another device |
+| Someone with a copy of `~/.ade/remote/host/` | pose as this Mac to your phones, and use the relay as the Mac does | anything once you start over with a new key (below) and pair the phones again |
+| A compromised remote machine | lie in what it sends | reach the phone, or anything else the Mac refuses it |
+
+`~/.ade/remote/host/` (0700) holds the Mac's host key and route secret (`host.json`), the operator token, the paired phones (`devices.json`) and the codes not yet used (`pairing/`), all 0600. Like the keys for your machines, it is readable by every program you run as yourself. If you think it has leaked, start over with a new key: turn Phone access off, quit Shepherd, delete `~/.ade/remote/host/`, then set up Phone access again and pair your phones with new codes (remove the Mac in the phone app first).
+
+## Phone API
+
+What follows is what the phone app implements. The wire is the same as between a Mac and a machine ([remote.md](remote.md)), with the phone in the Mac's place:
+
+1. **Pairing link.** `ade://pair#<base64url of JSON>`:
+
+   ```json
+   {"v":1,"name":"Studio","sid":"<route id, 43>","dk":"<Mac's X25519 key, b64url 43>","relay":{"endpoint":"relay.example.net:7440","useTls":false},"pt":"<pairing token>","ct":"<admission token>","exp":1797000000000}
+   ```
+
+   `exp` is in ms. The Mac's name in a link is cut to 32 characters, so most links stay under 400 characters and scan easily. The format is the one `ade-core serve pair` prints.
+
+2. **Relay socket.** `ws(s)://<relay.endpoint>/ws?role=client&serverId=<sid>&v=2`, with the header `Authorization: Bearer <admission>`. While pairing, `<admission>` is the link's `ct`, and after that the `relayToken` from `tunnel.hello`. Per-message deflate off. The relay answers 401 for an admission it doesn't know (an expired, spent or revoked one, or a link the Mac hasn't published yet: try again once a few seconds later), 404 when the Mac isn't on the relay, and 503 while its route restarts.
+
+3. **Noise XK.** The phone is the initiator, with its own static X25519 key and the Mac's key from `dk`. The prologue is `"ade-relay-e2ee/1\0" + sid`. Binary messages: `0x01` msg1 (empty payload), `0x02` msg2 (payload `{"v":1}`), `0x03` msg3 with payload `{"v":1,"pair":"<pt>","name":"<phone's name>"}` while pairing and `{"v":1}` after. Then `0x10` protected records, framed as in `core/src/remote/records.ts`. The Mac closes with 4003 when it refuses the phone (an unknown key, or a spent or expired `pt`).
+
+4. **Tunnel.** One JSON message per frame. Request `{"id":1,"m":"…","p":{…}}`; reply `{"id":1,"r":…}` or `{"id":1,"e":{"message":"…","kind":"…"}}`; event `{"ev":"…","d":…}`. The phone sends `tunnel.ping` at least every 15 s: the Mac closes a tunnel it hasn't heard from in 45 s.
+
+5. **Close codes.** 4000 another session of the same phone took over, or the Mac woke from sleep (reconnect); 4003 refused; 4004 protocol error; 4009 or 1008 "Revoked": the phone was removed (don't reconnect; pair again); 1001 the Mac turned Phone access off or quit (reconnect with backoff).
+
+### Methods
+
+Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one on a machine a namespaced id (`buildbox:1a2b3c4d`). Every agent carries `machine`: `"local"` or the machine's slug. Params not listed are dropped. Any other method is refused with `kind: "phone_refused"`.
+
+| Method | Params | Result |
+|---|---|---|
+| `tunnel.hello` | `{proto: 1, minProto: 1}` | `{proto, minProto, core, os, arch, host, home, hcConnected, caps, device, kind: "mac", relayToken?}`. `relayToken` comes once, in the first hello after pairing: keep it (Keychain), it is the phone's admission from then on. |
+| `tunnel.ping` | `{t?}` | `{t}` |
+| `tunnel.revokeSelf` | | `{revoked: true}`; the Mac forgets the phone and closes with 4009. |
+| `hello` | | `{version, core, connected, hc, machines: Machine[], device}` |
+| `agents.list` | | `Agent[]` (as `app/src/lib/core.ts` declares it) |
+| `agents.create` | `{provider: "claude"\|"codex"\|"pi", cwd?, prompt?, title?, model?, mode?, effort?, fast?, worktree?: {branch?, base?, name?}, scratch?, machine?}` | `Agent`. `machine` is a machine's slug (absent or `"local"`: this Mac); `cwd` is a path there. `scratch: true` needs no `cwd`. Modes and efforts are those `providers.modes` / `providers.efforts` list. |
+| `agents.send` | `{id, text}` | `null` |
+| `agents.keys` | `{id, keys: string[], option?: number, text?}` | `null`: answers the agent's `prompt` card, with an option's `keys` (and `text` for an input row). |
+| `agents.queue` | `{id, text}` | |
+| `agents.unqueue` | `{id, key}` | |
+| `agents.sendQueued` | `{id, key}` | |
+| `agents.interrupt` | `{id}` | |
+| `agents.resume` | `{id}` | `Agent` |
+| `agents.stop` | `{id}` | |
+| `agents.seen` / `agents.unread` | `{id}` | |
+| `agents.rename` | `{id, title}` | |
+| `agents.pin` | `{id, pinned: boolean}` | |
+| `chat.open` | `{id}` | `{items: ChatItem[], more, agent}`: the last page; `more` rows come before it. The phone then hears the chat's events until `chat.close`. |
+| `chat.page` | `{id, before?, limit?, item?, room?}` | `{items, more}`: rows before `before` (the oldest row the phone holds). |
+| `chat.around` | `{id, item}` | `{items, more, later}`: a window around an old row; `chat.later` pages forward from it. |
+| `chat.later` | `{id, after}` | `{items, later}` |
+| `chat.users` | `{id}` | `{users: [{id, text, n, images?}]}` |
+| `chat.close` | `{id}` | `null` |
+| `threads.list` | | `[{id, title, kind: "general"\|"project"\|"custom", project?, state, unread, activity, lastReply?}]` |
+| `threads.create` | `{title?, project?}` | `Agent` (a thread is an agent with `role: "bot"`) |
+| `projects.list` | `{machine?}` | `[{path, name}]` |
+| `machines.list` | | `Machine[]` (the first is this Mac, slug `"local"`) |
+| `providers.models` | `{machine?, fresh?}` | the models per harness |
+| `providers.modes` | `{machine?}` | `{claude: {label, options: [{id, label}]}, …}` |
+| `providers.efforts` | `{machine?}` | the effort levels per harness |
+
+Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt` and `agents.resume`.
+
+Error kinds the phone should know: `phone_refused` (not a phone's to call), `forbidden` (a folder outside the home folder and the known projects), `not_found`, `machine_offline` (the agent's machine is out of reach), `unknown_machine`, `bad_request`.
+
+### Events
+
+| Event | Data | Sent |
+|---|---|---|
+| `agents` | `{agents: Agent[], full?: true}` | Always. With `full`, it is the whole list; without, the agents that changed. Threads change through it too (agents with `role: "bot"`). |
+| `agent.removed` | `{id}` | Always. |
+| `machines` | `{machines: Machine[]}` | Always. |
+| `chat.items` | `{id, items: ChatItem[]}` | For a chat this phone has open: rows that changed and new rows. A row the phone doesn't hold that someone else paged in isn't sent. |
+| `chat.reset` | `{id, items, more}` | For a chat this phone has open: replace what it holds. |
+
+Image paths in chat rows (`imagePaths`) are files on the Mac: the phone gets `""` for each, so it can count them but not fetch them.

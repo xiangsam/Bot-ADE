@@ -37,11 +37,13 @@ import { COMMANDS, conflictsOf, keyLabel, keyOf, keystrokeOf, takenBy, recording
 import { tint } from "../ui/theme";
 import { Group, Row } from "../ui/Form";
 import { MachinesPane } from "./Machines";
+import { PhonePane } from "./Phone";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
   { id: "agents", label: "Agents", icon: "sparkle" },
   { id: "machines", label: "Machines", icon: "globe" },
+  { id: "phone", label: "Phone", icon: "phone" },
   { id: "notifications", label: "Notifications", icon: "bell" },
   { id: "appearance", label: "Appearance", icon: "contrast" },
   { id: "shortcuts", label: "Shortcuts", icon: "command" },
@@ -80,6 +82,9 @@ export function SettingsView() {
         </If>
         <If when={pane() === "machines"}>
           <MachinesPane />
+        </If>
+        <If when={pane() === "phone"}>
+          <PhonePane />
         </If>
         <If when={pane() === "notifications"}>
           <Notifications />

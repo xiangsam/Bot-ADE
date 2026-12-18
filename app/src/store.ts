@@ -4,7 +4,7 @@ import { readFile } from "fs/promises";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime, stripFeed } from "./lib/format";
-import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
+import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -1005,6 +1005,32 @@ export const reconnectMachine = (slug: string) => run("Couldn't reconnect", () =
 export async function renameMachine(slug: string, name: string) {
   const m = await run("Couldn't rename the machine", () => core.call<Machine>("machines.rename", { slug, name }));
   if (m) machinesSig.update((l) => l.map((x) => (x.slug === slug ? m : x)));
+}
+
+// ---- phone: this Mac as a host an iPhone pairs with over the relay -------------------
+// The core hosts the route and keeps the keys and the operator token; the app sets it up, shows
+// the pairing QR code and lists the paired phones (remote/phone.ts in the core).
+const phoneSig = signal<PhoneSettings | null>(null);
+export const phoneSettings = () => phoneSig();
+const phonePairedSig = signal<{ id: string; name: string; fingerprint: string; at: number } | null>(null);
+/** The phone that paired last (the `phone.paired` event), while the Pair iPhone sheet waits for it. */
+export const phonePaired = () => phonePairedSig();
+export async function refreshPhone() {
+  try {
+    phoneSig.set(await core.call<PhoneSettings>("phone.get"));
+  } catch {}
+}
+/** {endpoint?, useTls?, token?, enabled?}; rejects with the core's words (a bad address, no token). */
+export async function setPhone(p: { endpoint?: string; useTls?: boolean; token?: string; enabled?: boolean }): Promise<PhoneSettings> {
+  const r = await core.call<PhoneSettings>("phone.set", p);
+  phoneSig.set(r);
+  return r;
+}
+export const pairPhone = () => core.call<PhonePairing>("phone.pair");
+export async function removePhone(id: string) {
+  const r = await run("Couldn't remove the phone", () => core.call("phone.remove", { id }));
+  if (r) await refreshPhone();
+  return !!r;
 }
 
 /** A remote machine's projects and recent folders, for New Agent there. */
@@ -2136,7 +2162,7 @@ export function chatTextClass() {
 export const terminalFontSize = () => settings().terminalFont ?? 12;
 
 const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
-export type SettingsPane = "general" | "agents" | "machines" | "notifications" | "appearance" | "shortcuts" | "advanced";
+export type SettingsPane = "general" | "agents" | "machines" | "phone" | "notifications" | "appearance" | "shortcuts" | "advanced";
 export const settingsWindow = () => settingsOpen();
 export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
 export const closeSettings = () => settingsOpen.update((s) => ({ ...s, open: false }));
@@ -2378,6 +2404,8 @@ export function startStore() {
   // What the core did by itself (a worktree cleaned up).
   // A remote machine's notice comes named ("buildbox: …").
   core.on("notice", (d: { text: string; machine?: string }) => toast(d.text));
+  core.on("phone", (d: PhoneSettings) => phoneSig.set(d));
+  core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);

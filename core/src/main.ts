@@ -13,6 +13,7 @@ import { CHANGES_GIT, portableHandlers } from "./handlers.ts";
 import { pruneImages } from "./images.ts";
 import { macHandlers } from "./mac.ts";
 import { Hub } from "./remote/hub.ts";
+import { ChatShare, HOST_APP_METHODS, PhoneHost } from "./remote/phone.ts";
 import { adeHome } from "./state.ts";
 import { CORE_VERSION_TEXT } from "./version.ts";
 
@@ -43,7 +44,21 @@ const handlers = {
   ...portableHandlers(mgr, { dispatcher: (p) => mgr.agentOfTerminal(p.caller) }),
   ...macHandlers(mgr, { version: VERSION, logDir }),
 };
-const hub = new Hub({ mgr, local: handlers, home: adeHome(), emit: (ev, d) => out({ ev, d }), log: (s) => log(s) });
+// Paired phones hear what the app hears, filtered (remote/phone.ts); `phones` is made just below.
+let phones: PhoneHost | undefined;
+const hub = new Hub({
+  mgr,
+  local: handlers,
+  home: adeHome(),
+  emit: (ev, d) => {
+    out({ ev, d });
+    phones?.event(ev, d);
+  },
+  log: (s) => log(s),
+});
+// The app and the phones each hold chats open; the manager closes one when the last lets go.
+const share = new ChatShare((m, p, via) => hub.request(m, p, via));
+phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m) => CHANGES_GIT.has(m) && mgr.staleStatus() });
 
 for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice"]) {
   mgr.on(ev, (d) => hub.localEvent(ev, d));
@@ -68,7 +83,9 @@ async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set
   }
   if (msg.id == null && !allowed) return hub.notify(String(msg.m), msg.p ?? {});
   try {
-    const r = await hub.request(String(msg.m), msg.p ?? {}, allowed ? "cli" : "app");
+    const m = String(msg.m);
+    // Settings ▸ Phone: the app's alone (the bot's socket never gets here with phone.*).
+    const r = !allowed && HOST_APP_METHODS.has(m) ? await phones!.appCall(m, msg.p ?? {}) : allowed ? await hub.request(m, msg.p ?? {}, "cli") : await share.request("app", m, msg.p ?? {}, "app");
     if (CHANGES_GIT.has(msg.m)) mgr.staleStatus();
     if (msg.id != null) reply({ id: msg.id, r: r ?? null });
   } catch (e: any) {
@@ -121,6 +138,7 @@ rl.on("close", () => {
     if (sockIno && statSync(socketPath()).ino === sockIno) rmSync(socketPath(), { force: true });
   } catch {}
   mgr.state.flush();
+  void phones?.stop();
   void hub.stop();
   process.exit(0);
 });

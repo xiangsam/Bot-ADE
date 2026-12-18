@@ -145,6 +145,40 @@ export interface PairPreview {
   expMs: number;
 }
 
+/** A phone paired with this Mac (Settings ▸ Phone). */
+export interface PhoneDevice {
+  id: string;
+  name: string;
+  fingerprint: string;
+  addedMs: number;
+  lastSeenMs?: number;
+  online: boolean;
+}
+/** Settings ▸ Phone, as `phone.get` and the `phone` event give it. The operator token never comes
+ * back: `hasToken` says one is saved. */
+export interface PhoneSettings {
+  enabled: boolean;
+  relay: { endpoint: string; useTls: boolean } | null;
+  hasToken: boolean;
+  state: "off" | "connecting" | "connected" | "displaced" | "refused";
+  error?: string;
+  /** This Mac's key, as a phone pins it. */
+  fingerprint?: string;
+  /** A paired machine's relay: offered when none is set. */
+  suggestedRelay?: { endpoint: string; useTls: boolean };
+  devices: PhoneDevice[];
+}
+/** A one-time pairing link for a phone (`phone.pair`), and its QR code. */
+export interface PhonePairing {
+  link: string;
+  /** A PNG data URL of the link's QR code (`svg`: the same as SVG text). */
+  png: string;
+  svg: string;
+  fingerprint: string;
+  expMs: number;
+  name: string;
+}
+
 export interface Worktree {
   /** "local" or absent: on this Mac; else the machine's slug (and the id is namespaced). */
   machine?: string;

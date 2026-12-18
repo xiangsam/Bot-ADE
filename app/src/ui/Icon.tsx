@@ -58,7 +58,8 @@ export type IconName =
   | "pause"
   | "flow"
   | "history"
-  | "moon";
+  | "moon"
+  | "phone";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -427,6 +428,11 @@ const glyphs: Record<IconName, Draw> = {
   },
   // A branch: a trunk with a side line curving off it, rings at the ends (SF's arrow.triangle.branch family).
   // In place, in the project's own checkout (SF's laptopcomputer): a screen on a base.
+  phone: (c) => {
+    roundRect(c, 6, 2.8, 8, 14.4, 2);
+    c.stroke();
+    line(c, [8.8, 14.6, 11.2, 14.6]);
+  },
   laptop: (c) => {
     roundRect(c, 4.5, 5, 11, 7.6, 1.4);
     c.stroke();
