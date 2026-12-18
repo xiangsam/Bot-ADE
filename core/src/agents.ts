@@ -300,6 +300,8 @@ export class Session {
   forkPreview = false;
   /** Claude Code's /rewind, opened by ADE at this message: its text goes back to the composer once
    * the user restores the conversation (Claude puts it in its own input, which ADE clears). */
+  /** A rewind call of ours under way (its /rewind still being typed and chosen). */
+  rewindCall?: boolean;
   rewinding?: {
     /** The message (empty while the user's list in the terminal is on none of the chat's). */
     text: string;
@@ -1725,14 +1727,23 @@ export class AgentManager extends EventEmitter {
     if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer Claude Code's question first.");
     if (this.isBusy(s)) throw new Error("Wait until Claude Code finishes this turn.");
     // One at a time: a second /rewind would be typed into the first one's list.
-    if (s.rewinding && Date.now() - s.rewinding.since < 30_000) throw new Error("Claude Code is already going back. Finish that first.");
+    // Going back is what the screen says (its list or its card up), or a call of ours still typing it;
+    // one left over with neither (it ended unseen) doesn't hold the next one back.
+    if (s.rewinding) {
+      const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
+      if (s.rewindCall || REWIND_LIST.test(screen) || REWIND_CARD.test(screen)) throw new Error("Claude Code is already going back. Finish that first.");
+      s.rewinding = undefined;
+    }
     // Followed as ADE's from the start (not taken for one the user opened in the terminal).
     s.rewinding = { text: it.text, item, since: Date.now() };
+    s.rewindCall = true;
     try {
       return await this.rewindTo(s, it, item);
     } catch (e) {
       if (s.rewinding?.item === item && !s.prompt) s.rewinding = undefined;
       throw e;
+    } finally {
+      s.rewindCall = false;
     }
   }
 

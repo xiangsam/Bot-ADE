@@ -220,7 +220,10 @@ export async function reopenLatest(id: string) {
 /** Tests only (test/ComposerHarness.tsx): the chat the core would send. */
 export const setChatFixture = (id: string, items: ChatItem[]) => chats.update((c) => ({ ...c, [id]: items }));
 /** Tests: an agent as the core would send it (`agents`), without a core. */
-export const setAgentFixture = (a: Agent) => agentsById.update((m) => ({ ...m, [a.id]: sameAgent(m[a.id], a) }));
+export const setAgentFixture = (a: Agent) => {
+  coreAgents[a.id] = a;
+  agentsById.update((m) => ({ ...m, [a.id]: sameAgent(m[a.id], a) }));
+};
 export const viewModeOf = (id: string): ViewMode => viewModes()[id] ?? (agentById(id)?.provider === "shell" ? "terminal" : "chat");
 export const coreStatus = () => coreState();
 export const isNewAgentOpen = () => newAgentOpen();
@@ -310,6 +313,8 @@ function openChat(id: string): Promise<void> {
         chats.update((c) => ({ ...c, [id]: r.items }));
         chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
         chatLaterSig.update((m) => ({ ...m, [id]: 0 }));
+        coreAgents[id] = r.agent;
+        queueMicrotask(() => prunePending(id));
         agentsById.update((m) => ({ ...m, [id]: withPicks(r.agent) }));
       });
       chatOpenFailed.delete(id);
@@ -401,7 +406,7 @@ export async function importCliSession(s: CliSession) {
   const a = await run("Couldn't open the session", () => core.call<Agent>("sessions.import", { provider: s.provider, sessionId: s.sessionId, cwd: s.cwd }));
   if (!a) return;
   cliSessionList.update((l) => l?.filter((x) => x.sessionId !== s.sessionId) ?? null);
-  agentsById.update((m) => ({ ...m, [a.id]: a }));
+  putAgent(a);
   setArchiveOpen(false);
   select(a.id);
 }
@@ -502,13 +507,10 @@ export async function resumeAgentAt(id: string, at: number | null) {
 /** A change to one of an agent's own fields, shown at once and held until the core agrees; put
  * back as it was if the core couldn't make it. */
 async function changeAgent<K extends keyof Agent>(id: string, field: K, value: Agent[K], failure: string, call: () => Promise<unknown>) {
-  const prev = agentsById()[id]?.[field];
-  holdPick(id, String(field), { [field]: value } as Partial<Agent>, (a) => (a[field] ?? undefined) === (value ?? undefined));
+  const hold = holdName(String(field));
+  holdPick(id, hold, { [field]: value } as Partial<Agent>, (a) => (a[field] ?? undefined) === (value ?? undefined));
   const r = await run(failure, call, id);
-  if (r === undefined) {
-    dropPick(id, String(field));
-    patchAgent(id, { [field]: prev } as Partial<Agent>);
-  }
+  if (r === undefined) dropPick(id, hold);
   return r;
 }
 
@@ -557,7 +559,7 @@ export async function forkAgent(id: string) {
     toast("Forking…", "hint");
     const a = await run("Couldn't fork", () => core.call<Agent>("agents.fork", { id }));
     if (!a) return;
-    agentsById.update((m) => ({ ...m, [a.id]: a }));
+    putAgent(a);
     select(a.id);
   });
 }
@@ -589,7 +591,7 @@ export async function restoreArchived(id: string) {
       if (row) archivedList.update((l) => (l.some((x) => x.id === id) ? l : [row, ...l]));
       return;
     }
-    agentsById.update((m) => ({ ...m, [a.id]: a }));
+    putAgent(a);
     select(a.id);
   });
 }
@@ -1136,7 +1138,7 @@ export async function startBot() {
   try {
     const a = await run("Couldn't start the bot", () => core.call<Agent>("bot.ensure"));
     if (!a) return;
-    agentsById.update((m) => ({ ...m, [a.id]: a }));
+    putAgent(a);
     select(a.id);
   } finally {
     botStarting.set(false);
@@ -1209,7 +1211,7 @@ export async function createAgent(p: {
 }, o: { select?: boolean; failure?: string } = {}) {
   const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", isLocalSlug(p.machine) ? { ...p, machine: undefined } : p));
   if (!a) return undefined;
-  agentsById.update((m) => ({ ...m, [a.id]: a }));
+  putAgent(a);
   if (o.select !== false) select(a.id);
   return a;
 }
@@ -1225,31 +1227,81 @@ export const queuedOf = (id: string) => agentsById()[id]?.queued ?? [];
 // A message shows in the chat the moment it is sent, as a bubble of its own, and the agent shows as
 // working: the core first takes a snapshot of the files (for Undo Turn) and the CLI then writes the
 // message to its transcript, which can take a second or more. The transcript's own row takes the
-// bubble's place when it comes.
+// bubble's place when it comes: the first user row after where the chat ended when it was sent,
+// whatever its text (a CLI may rewrite it; an image may have none).
 
-export type PendingSend = { key: string; text: string; images: number; before: number; ms: number };
+/** `after`: the chat's last item when it was sent ("" for an empty chat; undefined when the chat
+ * showed a window around an old message, where its row is found by its text instead). */
+export type PendingSend = { key: string; text: string; images: number; after?: string; ms: number };
 const pendingSends = signal<Record<string, PendingSend[]>>({});
 export const pendingSendsOf = (id: string) => pendingSends()[id] ?? [];
 /** Sends still on their way to the core, per agent: another message waits behind them. */
-const sendsInFlight = new Map<string, number>();
+const sendsInFlight = signal<Record<string, number>>({});
+export const isSending = (id: string) => (sendsInFlight()[id] ?? 0) > 0;
+const bumpSending = (id: string, by: 1 | -1) =>
+  sendsInFlight.update((m) => {
+    const n = (m[id] ?? 0) + by;
+    const { [id]: _, ...rest } = m;
+    return n > 0 ? { ...m, [id]: n } : rest;
+  });
+/** A Stop pressed while a send was on its way: it goes once the core has sent it. */
+const stopAfterSend = new Set<string>();
 let pendingKeys = 0;
 
 /** The start of a message as its transcript row shows it, for matching the two. */
 const sentKey = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 80);
-/** How many of the chat's user rows read as this message. */
-export function userRowsLike(id: string, text: string, items = chatOf(id)): number {
-  const k = sentKey(text);
-  if (!k) return 0;
-  let n = 0;
-  for (const it of items) if (it.kind === "user" && sentKey(it.text).startsWith(k)) n++;
-  return n;
+/** Which pending sends the chat's rows now show, and the rows that show them. */
+export function matchSends(pending: readonly PendingSend[], items: readonly ChatItem[]): { done: Set<string>; rows: Set<string> } {
+  const done = new Set<string>();
+  const rows = new Set<string>();
+  if (!pending.length) return { done, rows };
+  const index = new Map(items.map((it, i) => [it.id, i]));
+  for (const p of pending) {
+    let from = p.after === "" ? 0 : p.after !== undefined && index.has(p.after) ? index.get(p.after)! + 1 : -1;
+    let hit: ChatItem | undefined;
+    if (from >= 0) {
+      for (let i = from; i < items.length && !hit; i++) if (items[i].kind === "user" && !rows.has(items[i].id)) hit = items[i];
+    } else {
+      // Its place is not in the window held: the latest rows, by text (or by images, with none).
+      const k = sentKey(p.text);
+      for (let i = items.length - 1; i >= 0 && i >= items.length - 12 && !hit; i--) {
+        const it = items[i];
+        if (it.kind !== "user" || rows.has(it.id)) continue;
+        if (k ? sentKey(it.text).startsWith(k) : (it.images ?? 0) > 0) hit = it;
+      }
+    }
+    if (hit) {
+      done.add(p.key);
+      rows.add(hit.id);
+    }
+  }
+  return { done, rows };
 }
-function dropPending(id: string, key: string) {
+function dropPending(id: string, keys: Set<string> | string) {
+  const gone = typeof keys === "string" ? new Set([keys]) : keys;
   pendingSends.update((m) => {
-    const l = (m[id] ?? []).filter((p) => p.key !== key);
+    if (!m[id]) return m;
+    const l = m[id].filter((p) => !gone.has(p.key));
     const { [id]: _, ...rest } = m;
     return l.length ? { ...m, [id]: l } : rest;
   });
+}
+/** Pending sends the chat now shows, let go (after each update of its rows). */
+function prunePending(id: string) {
+  const l = untracked(pendingSends)[id];
+  if (!l?.length) return;
+  const { done } = matchSends(l, untracked(chats)[id] ?? []);
+  if (done.size) dropPending(id, done);
+}
+/** A message shown in the chat as on its way (sent, or handed on from the queue). */
+function addPending(id: string, text: string, images: number) {
+  const key = `send:${++pendingKeys}`;
+  const items = untracked(chats)[id] ?? [];
+  const after = laterCount(id) > 0 ? undefined : items.length ? items[items.length - 1].id : "";
+  pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text, images, after, ms: Date.now() }] }));
+  // Gone by itself if the transcript never shows it.
+  setTimeout(() => dropPending(id, key), 60_000);
+  return key;
 }
 
 export async function sendMessage(id: string, text: string, images: string[] = []) {
@@ -1257,29 +1309,20 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   // while the agent works, behind messages already waiting, or behind one still on its way.
   const a = agentsById()[id];
   const command = text.startsWith("/");
-  if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0 || (sendsInFlight.get(id) ?? 0) > 0) && !command) {
+  if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0 || isSending(id)) && !command) {
     void reopenLatest(id);
-    // On the list at once, dimmed as Queued; the core's own entry takes its place.
-    const before = a?.queued ?? [];
-    const temp: QueuedMessage = { key: `local:${++pendingKeys}`, text, images, ms: Date.now() };
-    holdPick(id, `queue:${temp.key}`, { queued: [...before, temp] }, (x) => (x.queued?.length ?? 0) > before.length);
-    const r = await run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }), id);
-    if (r === undefined) {
-      dropPick(id, `queue:${temp.key}`);
-      patchAgent(id, { queued: (agentsById()[id]?.queued ?? []).filter((q) => q.key !== temp.key) });
-    }
-    return r;
+    return queueMessage(id, text, images);
   }
-  // Shown at once (not a command, whose row the chat keeps quiet).
-  const key = `send:${++pendingKeys}`;
-  if (!command && (text.trim() || images.length)) {
-    pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text, images: images.length, before: userRowsLike(id, text), ms: Date.now() }] }));
+  // Shown at once: not a command (its row is kept quiet), nor Claude Code's !shell line (its
+  // transcript keeps it as a command of its own).
+  let key: string | undefined;
+  const hold = holdName("state");
+  if (!command && !(a?.provider === "claude" && text.startsWith("!")) && (text.trim() || images.length)) {
+    key = addPending(id, text, images.length);
     const turn = a?.turn;
-    holdPick(id, "state", { state: "working" }, (x) => x.state !== "idle" && x.state !== "done" ? true : x.turn !== turn, 15_000);
-    // Gone by itself if the transcript never says it (a CLI that rewrote it).
-    setTimeout(() => dropPending(id, key), 60_000);
+    holdPick(id, hold, { state: "working" }, (x) => (x.state !== "idle" && x.state !== "done" ? true : x.turn !== turn), 15_000);
   }
-  sendsInFlight.set(id, (sendsInFlight.get(id) ?? 0) + 1);
+  bumpSending(id, 1);
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
   const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…", "hint"), 1500);
   try {
@@ -1287,47 +1330,87 @@ export async function sendMessage(id: string, text: string, images: string[] = [
     void reopenLatest(id);
     const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images }), id);
     if (r === undefined) {
-      dropPending(id, key);
-      dropPick(id, "state");
-      const now = agentsById()[id];
-      if (now && (now.state === "working" || now.state === "starting") && a && a.state !== now.state) patchAgent(id, { state: a.state });
+      if (key) dropPending(id, key);
+      dropPick(id, hold);
+      stopAfterSend.delete(id);
     }
     return r;
   } finally {
     clearTimeout(slow);
-    const n = (sendsInFlight.get(id) ?? 1) - 1;
-    if (n > 0) sendsInFlight.set(id, n);
-    else sendsInFlight.delete(id);
+    bumpSending(id, -1);
+    // Stop was pressed while it was on its way: now there is a turn to stop.
+    if (stopAfterSend.has(id) && !isSending(id)) {
+      stopAfterSend.delete(id);
+      setTimeout(() => void core.call("agents.interrupt", { id }).catch(() => {}), 300);
+    }
   }
 }
 
-/** Take a queued message back into the composer to change it. */
-/** A queued message taken off the list at once (Edit, Remove, Send Now); back on it if the core
- * couldn't. */
-async function takeQueued<T>(id: string, key: string, failure: string, call: () => Promise<T>): Promise<T | undefined> {
-  const before = agentsById()[id]?.queued ?? [];
-  if (!before.some((q) => q.key === key)) return undefined;
-  holdPick(id, `queued:${key}`, { queued: before.filter((q) => q.key !== key) }, (a) => !(a.queued ?? []).some((q) => q.key === key));
-  const r = await run(failure, call, id);
-  if (r === undefined) {
-    dropPick(id, `queued:${key}`);
-    patchAgent(id, { queued: before });
+/** Into ADE's queue, on the list at once (dimmed, Queued) under a key of its own until the core
+ * gives it its own; that row's actions wait for that key. */
+async function queueMessage(id: string, text: string, images: string[]) {
+  const temp: QueuedMessage = { key: `local:${++pendingKeys}`, text, images, ms: Date.now() };
+  const local = holdName(`queue:${temp.key}`);
+  const add = (entry: QueuedMessage) => (x: Agent) => ({ queued: (x.queued ?? []).some((q) => q.key === entry.key) ? x.queued : [...(x.queued ?? []), entry] });
+  holdPick(id, local, add(temp), () => false, 15_000);
+  const r = await run("Couldn't queue the message", () => core.call<{ key?: string } | null>("agents.queue", { id, text, images }), id);
+  dropPick(id, local);
+  if (r?.key) {
+    const real = { ...temp, key: r.key };
+    holdPick(id, holdName(`queue:${r.key}`), add(real), (x) => (x.queued ?? []).some((q) => q.key === r.key));
   }
   return r;
 }
+
+/** Queued messages the user took off the list (Edit, Remove, Send Now): not shown again as sent
+ * on when they leave it. */
+const takenQueued = new Set<string>();
+/** A queued message taken off the list at once (Edit, Remove, Send Now); back on it if the core
+ * couldn't. */
+async function takeQueued<T>(id: string, key: string, failure: string, call: () => Promise<T>): Promise<T | undefined> {
+  if (key.startsWith("local:") || !(agentsById()[id]?.queued ?? []).some((q) => q.key === key)) return undefined;
+  takenQueued.add(key);
+  const hold = holdName(`queued:${key}`);
+  holdPick(id, hold, (x) => ({ queued: (x.queued ?? []).filter((q) => q.key !== key) }), (x) => !(x.queued ?? []).some((q) => q.key === key));
+  const r = await run(failure, call, id);
+  if (r === undefined) {
+    takenQueued.delete(key);
+    dropPick(id, hold);
+  }
+  return r;
+}
+/** Take a queued message back into the composer to change it: there at once, from the row's own
+ * text; taken back out (if left as it was) when the core couldn't, or had sent it already. */
 export async function editQueued(id: string, key: string) {
-  // Into the composer at once, from the row's own text; taken back out if the core kept it.
   const m = (agentsById()[id]?.queued ?? []).find((q) => q.key === key);
-  if (!m) return;
-  const draft = draftOf(id).trim();
-  setDraft(id, draft ? `${draft}\n${m.text}` : m.text);
+  if (!m || key.startsWith("local:")) return;
+  const before = draftOf(id);
+  const composed = before.trim() ? `${before.trim()}\n${m.text}` : m.text;
+  setDraft(id, composed);
   focusComposer();
   const r = await takeQueued(id, key, "Couldn't edit the message", () => core.call<QueuedMessage | null>("agents.unqueue", { id, key }));
-  if (r === undefined) setDraft(id, draft);
+  if (r) return;
+  if (draftOf(id) === composed) setDraft(id, before);
+  if (r === null) toast("That message was already sent.", "hint");
 }
 export const removeQueued = (id: string, key: string) => takeQueued(id, key, "Couldn't remove the message", () => core.call("agents.unqueue", { id, key }));
-/** Send it now: into the CLI's own queue, which runs it after the current turn. */
-export const sendQueuedNow = (id: string, key: string) => takeQueued(id, key, "Couldn't send", () => core.call("agents.sendQueued", { id, key }));
+/** Send it now: into the CLI's own queue, which runs it after the current turn; shown as on its
+ * way until the transcript has it. */
+export async function sendQueuedNow(id: string, key: string) {
+  const m = (agentsById()[id]?.queued ?? []).find((q) => q.key === key);
+  const r = await takeQueued(id, key, "Couldn't send", () => core.call("agents.sendQueued", { id, key }));
+  if (r !== undefined && m) addPending(id, m.text, m.images.length);
+  return r;
+}
+/** Queued messages the core sent on by itself (the turn ended): shown as on their way. */
+function notePassedOn(id: string, before: readonly QueuedMessage[] | undefined, after: readonly QueuedMessage[] | undefined) {
+  if (!before?.length) return;
+  for (const q of before) {
+    if ((after ?? []).some((x) => x.key === q.key)) continue;
+    if (takenQueued.delete(q.key)) continue;
+    addPending(id, q.text, q.images.length);
+  }
+}
 
 /** ⇧⇥ in a Claude Code or Pi agent's own box: the next permission mode or thinking level, then
  * the one its screen shows now. */
@@ -1338,49 +1421,93 @@ function inModeOrder<T>(id: string, fn: () => Promise<T>): Promise<T> {
   modeChains.set(id, next.catch(() => {}));
   return next;
 }
+/** The modes each agent has been seen in: a guess at the next one skips those its session never
+ * showed (Auto, Bypass where they are off). */
+const modesSeen = new Map<string, Set<string>>();
+function noteMode(a: Agent) {
+  if (!a.modeLabel) return;
+  const set = modesSeen.get(a.id) ?? new Set<string>();
+  set.add(a.modeLabel);
+  modesSeen.set(a.id, set);
+}
 export async function cycleMode(id: string) {
-  // The next one in its usual cycle, shown at once; the screen says where it really went.
+  // The next one in its cycle, shown at once once the cycle is known (every mode in it seen); the
+  // screen says where it really went.
   const a = agentsById()[id];
-  const cycle = a ? RUNNING_MODES[a.provider] ?? [] : [];
+  const seen = modesSeen.get(id);
+  const cycle = (a ? RUNNING_MODES[a.provider] ?? [] : []).filter((m) => seen?.has(m));
   const at = a?.modeLabel ? cycle.indexOf(a.modeLabel) : -1;
-  const guess = at >= 0 ? cycle[(at + 1) % cycle.length] : undefined;
-  const prev = a?.modeLabel;
-  if (guess) holdPick(id, "mode", { modeLabel: guess }, (x) => x.modeLabel === guess);
+  const guess = at >= 0 && cycle.length >= 2 && (seen?.size ?? 0) >= (RUNNING_MODES[a!.provider]?.length ?? 99) ? cycle[(at + 1) % cycle.length] : undefined;
+  const hold = holdName("mode");
+  if (guess) holdPick(id, hold, { modeLabel: guess }, (x) => x.modeLabel === guess);
   const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string }>("agents.cycleMode", { id })));
-  if (!r) {
-    dropPick(id, "mode");
-    if (guess) patchAgent(id, { modeLabel: prev });
-    return;
-  }
+  if (!r) return dropPick(id, hold);
   if (r.mode && r.mode !== guess) {
-    dropPick(id, "mode");
+    dropPick(id, hold);
     patchAgent(id, { modeLabel: r.mode });
   }
+  if (r.mode) noteMode({ ...a!, modeLabel: r.mode });
   if (!guess) toast(r.mode ? `Now ${r.mode}` : "Mode changed. See the terminal for which.");
 }
 /** A running CLI's mode, chosen by name: shown at once while the core steps ⇧⇥ through its
- * cycle to it; put back if it can't get there. */
+ * cycle to it; the core's word again if it can't get there. */
 export async function setMode(id: string, mode: string) {
-  const prev = agentsById()[id]?.modeLabel;
-  holdPick(id, "mode", { modeLabel: mode }, (a) => a.modeLabel === mode, 20_000);
+  const hold = holdName("mode");
+  holdPick(id, hold, { modeLabel: mode }, (a) => a.modeLabel === mode, 20_000);
   const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string }>("agents.setMode", { id, mode })));
   if (r?.mode === mode) return;
-  dropPick(id, "mode");
-  patchAgent(id, { modeLabel: r?.mode ?? prev });
+  dropPick(id, hold);
+  if (r?.mode) patchAgent(id, { modeLabel: r.mode });
 }
-/** What a route just reported about an agent, shown before its next update arrives. */
-const patchAgent = (id: string, patch: Partial<Agent>) =>
-  agentsById.update((m) => (m[id] ? { ...m, [id]: { ...m[id], ...patch } } : m));
-/** A pick the user just made in the composer (an effort, a model): shown at once, and kept over the
- * core's updates until they agree with it or a few seconds pass, so the button never flicks back
- * to the old value while the CLI takes the change. */
-const held = new Map<string, { patch: Partial<Agent>; agrees: (a: Agent) => boolean; until: number }>();
-function holdPick(id: string, what: string, patch: Partial<Agent>, agrees: (a: Agent) => boolean, ms = 8000) {
+/** Each agent as the core last said it. What shows (`agentsById`) is this with the picks still held
+ * over it, so a hold that ends (agreed, timed out, dropped on an error) shows the core's own value,
+ * never a guess made when the button was pressed. */
+const coreAgents: Record<string, Agent> = {};
+/** The agent shown again from the core's word and the holds left. */
+function showAgent(id: string) {
+  const c = coreAgents[id];
+  if (!c) return;
+  agentsById.update((m) => (m[id] ? { ...m, [id]: sameAgent(m[id], withPicks(c)) } : m));
+}
+/** An agent the core just handed back (made, forked, restored): kept and shown. */
+function putAgent(a: Agent) {
+  coreAgents[a.id] = a;
+  agentsById.update((m) => ({ ...m, [a.id]: withPicks(a) }));
+}
+/** What a route just reported about an agent: the core's word, shown before its next update. */
+const patchAgent = (id: string, patch: Partial<Agent>) => {
+  if (coreAgents[id]) {
+    coreAgents[id] = { ...coreAgents[id], ...patch };
+    showAgent(id);
+  } else agentsById.update((m) => (m[id] ? { ...m, [id]: { ...m[id], ...patch } } : m));
+};
+/** A pick the user just made (an effort, a mode, a queued message): shown at once, and held over the
+ * core's updates until they agree with it or `ms` pass. A patch may be a function of the core's
+ * agent, to add or take one item of a list rather than replace it. */
+type Hold = { patch: Partial<Agent> | ((a: Agent) => Partial<Agent>); agrees: (a: Agent) => boolean; until: number };
+const held = new Map<string, Hold>();
+let holdSeq = 0;
+/** A name for a hold of its own (one call's), so another call's drop leaves it. */
+const holdName = (what: string) => `${what}#${++holdSeq}`;
+function holdPick(id: string, what: string, patch: Hold["patch"], agrees: (a: Agent) => boolean, ms = 8000) {
+  // A newer pick of the same kind replaces an older one still held (Set, then Clear: Clear shows,
+  // though it already agrees with a core that hasn't caught up with Set). Steps (a function) stack.
+  if (typeof patch !== "function") {
+    const kind = `${id}\n${what.split("#")[0]}#`;
+    for (const [key, h] of held) if (key.startsWith(kind) && typeof h.patch !== "function") held.delete(key);
+  }
   held.set(`${id}\n${what}`, { patch, agrees, until: Date.now() + ms });
-  patchAgent(id, patch);
+  if (coreAgents[id]) showAgent(id);
+  else agentsById.update((m) => (m[id] ? { ...m, [id]: { ...m[id], ...(typeof patch === "function" ? patch(m[id]) : patch) } } : m));
+  // When it runs out with no update to show it: the core's value comes back by itself.
+  setTimeout(() => showAgent(id), ms + 20);
 }
 function dropPick(id: string, what: string) {
-  held.delete(`${id}\n${what}`);
+  if (held.delete(`${id}\n${what}`)) showAgent(id);
+}
+/** Every hold on an agent let go (it was archived or removed). */
+function dropPicksOf(id: string) {
+  for (const key of [...held.keys()]) if (key.startsWith(`${id}\n`)) held.delete(key);
 }
 /** An agent from the core with the picks still held over it. */
 function withPicks(a: Agent): Agent {
@@ -1389,35 +1516,33 @@ function withPicks(a: Agent): Agent {
   for (const [key, h] of held) {
     if (!key.startsWith(`${a.id}\n`)) continue;
     if (Date.now() > h.until || h.agrees(a)) held.delete(key);
-    else out = { ...out, ...h.patch };
+    else out = { ...out, ...(typeof h.patch === "function" ? h.patch(out) : h.patch) };
   }
   return out;
 }
 /** Claude Code's model, by /model while it rests: the footer names it at once. */
 export async function pickModel(id: string, model: string, label: string) {
-  const prev = agentsById()[id]?.modelChoice;
-  holdPick(id, "model", { modelChoice: { id: model, label } }, (a) => a.modelChoice?.id?.toLowerCase() === model.toLowerCase());
+  const hold = holdName("model");
+  holdPick(id, hold, { modelChoice: { id: model, label } }, (a) => a.modelChoice?.id?.toLowerCase() === model.toLowerCase());
   try {
     await core.call("agents.send", { id, text: `/model ${model}`, images: [] });
   } catch (e) {
-    dropPick(id, "model");
-    patchAgent(id, { modelChoice: prev });
+    dropPick(id, hold);
     toast(`Couldn't change the model: ${errorText(e, id)}`, "error");
   }
 }
 /** Claude Code's effort, by /effort (which Claude also keeps as its default for new sessions). */
 export async function setEffort(id: string, effort: string) {
-  const prev = agentsById()[id]?.effort;
-  holdPick(id, "effort", { effort }, (a) => a.effort === effort);
+  const hold = holdName("effort");
+  holdPick(id, hold, { effort }, (a) => a.effort === effort);
   toast(`Now ${effortLabel(effort)}`);
   const r = await run("Couldn't change the effort", () => core.call<{ effort?: string } | null>("agents.setEffort", { id, effort }));
   if (r === undefined) {
-    dropPick(id, "effort");
-    patchAgent(id, { effort: prev });
+    dropPick(id, hold);
     return;
   }
   if (r?.effort && r.effort !== effort) {
-    dropPick(id, "effort");
+    dropPick(id, hold);
     patchAgent(id, { effort: r.effort });
     toast(`Now ${effortLabel(r.effort)}`);
   }
@@ -1426,23 +1551,24 @@ export async function setEffort(id: string, effort: string) {
 /** Goal changes on their way, per agent: a second press waits for nothing and does nothing. */
 const goalBusy = new Set<string>();
 export async function setGoal(id: string, action: "set" | "clear" | "pause" | "resume", text?: string) {
-  if (goalBusy.has(id)) return undefined;
+  // Busy with one already: null (not an error, which is undefined).
+  if (goalBusy.has(id)) return null;
   const prev = agentsById()[id]?.goal;
+  const hold = holdName("goal");
   // Shown at once; the CLI takes it a moment later.
   const next: Agent["goal"] =
     action === "set" ? { text: text ?? "", status: "active" } : action === "clear" ? undefined : prev && { ...prev, status: action === "pause" ? "paused" : "active" };
   const same = (g: Agent["goal"]) => (next ? g?.text === next.text && g?.status === next.status : !g);
-  holdPick(id, "goal", { goal: next }, (a) => same(a.goal), 15_000);
+  holdPick(id, hold, { goal: next }, (a) => same(a.goal), 15_000);
   goalBusy.add(id);
   try {
     const r = await run("Couldn't change the goal", () => core.call<{ goal?: Agent["goal"] | null }>("agents.goal", { id, action, text }));
     if (!r) {
-      dropPick(id, "goal");
-      patchAgent(id, { goal: prev });
+      dropPick(id, hold);
       return undefined;
     }
     if (!same(r.goal ?? undefined)) {
-      dropPick(id, "goal");
+      dropPick(id, hold);
       patchAgent(id, { goal: r.goal ?? undefined });
     }
     return r;
@@ -1452,12 +1578,12 @@ export async function setGoal(id: string, action: "set" | "clear" | "pause" | "r
 }
 /** Codex's Plan mode, on or off. */
 export async function setPlan(id: string, on: boolean) {
-  const prev = !!agentsById()[id]?.plan;
-  holdPick(id, "plan", { plan: on }, (a) => !!a.plan === on, 12_000);
+  const hold = holdName("plan");
+  holdPick(id, hold, { plan: on }, (a) => !!a.plan === on, 12_000);
   const r = await run("Couldn't change Plan mode", () => core.call<{ plan?: boolean }>("agents.setPlan", { id, on }));
   if (!r || !!r.plan !== on) {
-    dropPick(id, "plan");
-    patchAgent(id, { plan: r ? !!r.plan : prev });
+    dropPick(id, hold);
+    if (r) patchAgent(id, { plan: !!r.plan });
   }
 }
 /** The modes a running CLI's ⇧⇥ goes through, as its screen names them (core's modeOnScreen).
@@ -1583,6 +1709,11 @@ export async function interrupt(id: string) {
   stoppingSig.update((m) => ({ ...m, [id]: true }));
   const done = () => stoppingSig.update(({ [id]: _, ...rest }) => rest);
   const timer = setTimeout(done, 3000);
+  // The message is still on its way (the CLI hasn't a turn yet): stopped once it has one.
+  if (untracked(() => isSending(id))) {
+    stopAfterSend.add(id);
+    return null;
+  }
   const r = await run("Couldn't interrupt", () => core.call("agents.interrupt", { id }), id);
   if (r === undefined) {
     clearTimeout(timer);
@@ -1592,7 +1723,11 @@ export async function interrupt(id: string) {
 }
 export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("agents.stop", { id }), id);
 export const resumeAgent = (id: string) => run("Couldn't resume", () => core.call("agents.resume", { id }), id);
-export const renameAgent = (id: string, title: string) => changeAgent(id, "title", title, "Couldn't rename", () => core.call("agents.rename", { id, title }));
+/** The core trims the name; an empty one gives the agent its automatic title back (not held). */
+export const renameAgent = (id: string, title: string) =>
+  title.trim()
+    ? changeAgent(id, "title", title.trim(), "Couldn't rename", () => core.call("agents.rename", { id, title }))
+    : run("Couldn't rename", () => core.call("agents.rename", { id, title }), id);
 /** Show a file in Finder. The core checks the path: inside the agent `id`'s folder or worktree (or
  * one of its images), else inside Shepherd's data folder (its logs, the image cache). */
 export const revealInFinder = (path: string, id?: string) => run("Couldn't open Finder", () => core.call("fs.reveal", id ? { id, path } : { path }));
@@ -1894,6 +2029,8 @@ export async function archiveAgent(id: string) {
     if (next && next.id !== id) select(next.id);
   }
   agentsById.update(({ [id]: _, ...rest }) => rest);
+  dropPicksOf(id);
+  pendingSends.update(({ [id]: _, ...rest }) => rest);
   lastArchived.set(id);
   clearTimeout(lastArchivedTimer);
   lastArchivedTimer = setTimeout(() => lastArchived() === id && lastArchived.set(null), 30_000);
@@ -1905,7 +2042,7 @@ export async function archiveAgent(id: string) {
   archiving.delete(id);
   if (!ok) {
     if (lastArchived() === id) lastArchived.set(null);
-    agentsById.update((m) => (m[id] ? m : { ...m, [id]: was }));
+    agentsById.update((m) => (m[id] ? m : { ...m, [id]: coreAgents[id] ?? was }));
   }
 }
 
@@ -1918,7 +2055,10 @@ async function refreshAll() {
     coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs }));
     if (Array.isArray(hello.machines)) machinesSig.set(hello.machines);
     const list: Agent[] = await core.call("agents.list");
-    agentsById.set(Object.fromEntries(list.map((a) => [a.id, a])));
+    for (const k of Object.keys(coreAgents)) delete coreAgents[k];
+    for (const a of list) coreAgents[a.id] = a;
+    // Picks still held, and agents on their way to the archive, as an update has them.
+    agentsById.set(Object.fromEntries(list.filter((a) => !archiving.has(a.id)).map((a) => [a.id, withPicks(a)])));
     refreshProjects();
     core.call("fs.apps").then((a) => installedApps.set(a), () => {});
     core.call("providers.modes").then((m) => providerModes.set(m), () => {});
@@ -2003,6 +2143,12 @@ export function startStore() {
     // or commits; a streamed reply alone did not.
     const before = agentsById();
     const moved = d.agents.some((a) => a.worktree && before[a.id]?.state !== a.state);
+    if (d.full) for (const k of Object.keys(coreAgents)) if (!d.agents.some((a) => a.id === k)) delete coreAgents[k];
+    for (const a of d.agents) {
+      notePassedOn(a.id, coreAgents[a.id]?.queued, a.queued);
+      coreAgents[a.id] = a;
+      noteMode(a);
+    }
     agentsById.update((m) => {
       const next: Record<string, Agent> = d.full ? {} : { ...m };
       let changed = !!d.full && Object.keys(m).length !== d.agents.length;
@@ -2043,6 +2189,9 @@ export function startStore() {
     void refreshGit(d.id);
   });
   core.on("agent.removed", (d: { id: string }) => {
+    delete coreAgents[d.id];
+    dropPicksOf(d.id);
+    pendingSends.update(({ [d.id]: _, ...rest }) => rest);
     batch(() => {
       agentsById.update((m) => {
         const { [d.id]: _, ...rest } = m;
@@ -2074,6 +2223,7 @@ export function startStore() {
       }
       return { ...c, [d.id]: list };
     });
+    prunePending(d.id);
   });
   core.start();
   // A reload of the UI (hot update) keeps the core; ask for the list again.

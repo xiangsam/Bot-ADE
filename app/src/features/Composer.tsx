@@ -41,6 +41,7 @@ import {
   setEffort,
   pickModel,
   isStopping,
+  pendingSendsOf,
   setGoal,
   setPlan,
   effortLabel,
@@ -953,7 +954,8 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
     if (!ready()) return;
     const typed = goalLine(text());
     props.onClose();
-    if (await setGoal(props.agent.id, "set", typed)) return;
+    // undefined: it failed (null: another change was still going, nothing to redo).
+    if ((await setGoal(props.agent.id, "set", typed)) !== undefined) return;
     props.onEdit();
     setTimeout(() => text.set(typed), 0);
   };
@@ -1078,7 +1080,9 @@ function RunningStrip(props: { agent: Agent }) {
   });
   const step = () => scan().step;
   const since = () => {
-    const t = scan().began ? Date.parse(scan().began!) : NaN;
+    // A message still on its way starts this turn's clock (the transcript's row comes after).
+    const sent = pendingSendsOf(props.agent.id)[0]?.ms;
+    const t = sent ?? (scan().began ? Date.parse(scan().began!) : NaN);
     return Number.isNaN(t) ? undefined : now() - t;
   };
   const doing = () =>

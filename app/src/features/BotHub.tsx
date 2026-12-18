@@ -17,6 +17,7 @@ import {
   saveRoutine,
   select,
   sendMessage,
+  isSending,
   setBotTab,
   type Routine,
   type Schedule,
@@ -76,7 +77,8 @@ export function TodayView() {
   };
   const tidy = () => {
     const bot = botAgent();
-    if (!bot) return;
+    // Once: while it goes, or the bot works on it, a second press would ask twice.
+    if (!bot || isSending(bot.id) || bot.state === "working") return;
     void sendMessage(
       bot.id,
       "Tidy up: read `ade overview`, then tell me which agents look finished, stale or duplicated and could be archived, and which need me. Don't archive anything until I say so.",
@@ -137,7 +139,7 @@ export function TodayView() {
         </View>
       </If>
       <View class="flex-row">
-        <Button label="Ask Shepherd to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended" || botAgent()!.state === "error"} />
+        <Button label="Ask Shepherd to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended" || botAgent()!.state === "error" || botAgent()!.state === "working" || isSending(botAgent()!.id)} />
       </View>
     </Scroll>
   );

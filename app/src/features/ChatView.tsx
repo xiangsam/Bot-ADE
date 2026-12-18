@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, pendingSendsOf, userRowsLike, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
+import { agentById, agents, capsOf, chatOf, pendingSendsOf, matchSends, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -308,6 +308,8 @@ function QueuedAction(props: { label: string; hidden?: boolean; tooltip?: string
  * dimmed as Messages shows one not sent yet, marked Queued. */
 export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: string }) {
   const n = () => props.item.images.length;
+  // Shown before the core has queued it: its actions wait for the core's own key.
+  const local = () => props.item.key.startsWith("local:");
   const text = () => props.item.text;
   const queuedMenu = () => [
     { label: n() > 0 ? "Edit (not with images attached)" : "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
@@ -320,7 +322,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
       class={`${COLUMN} items-end gap-1 py-2`}
       role="group"
       accessibilityLabel={`Queued: ${text() || `${n()} image${n() === 1 ? "" : "s"}`}`}
-      onContextMenu={(e) => Menu.popup(queuedMenu(), e.pagePosition)}
+      onContextMenu={(e) => !local() && Menu.popup(queuedMenu(), e.pagePosition)}
     >
       <If when={n()}>
         <View class="max-w-full items-end opacity-45">
@@ -340,9 +342,9 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
         <Text class="text-[11px] text-muted-foreground" tooltip={n() > 0 ? "A message with images can't go back into the message field to edit: remove it and send it again." : undefined}>
           Queued · sends when this turn ends
         </Text>
-        <QueuedAction label="Edit" hidden={n() > 0} onPress={() => editQueued(props.agentId, props.item.key)} />
-        <QueuedAction label={`Send to ${props.to}`} tooltip={`Hands it to ${props.to}'s own queue now, instead of waiting for this turn to end`} onPress={() => sendQueuedNow(props.agentId, props.item.key)} />
-        <QueuedAction label="Remove" onPress={() => removeQueued(props.agentId, props.item.key)} />
+        <QueuedAction label="Edit" hidden={n() > 0 || local()} onPress={() => editQueued(props.agentId, props.item.key)} />
+        <QueuedAction label={`Send to ${props.to}`} hidden={local()} tooltip={`Hands it to ${props.to}'s own queue now, instead of waiting for this turn to end`} onPress={() => sendQueuedNow(props.agentId, props.item.key)} />
+        <QueuedAction label="Remove" hidden={local()} onPress={() => removeQueued(props.agentId, props.item.key)} />
       </View>
     </View>
   );
@@ -1276,8 +1278,9 @@ export function ChatView(props: { agentId: string }) {
   });
   // Messages sent since, still on their way to the transcript (see sendMessage).
   const sending = computed(() => {
-    const l = items();
-    return pendingSendsOf(props.agentId).filter((p) => userRowsLike(props.agentId, p.text, l) <= p.before);
+    const pending = pendingSendsOf(props.agentId);
+    const { done } = matchSends(pending, items());
+    return pending.filter((p) => !done.has(p.key));
   });
   /** The items for the list; a message shown while on its way enters quietly when its row comes. */
   const listed = () => {
@@ -1286,9 +1289,8 @@ export function ChatView(props: { agentId: string }) {
       const u = l.find((it) => it.kind === "user");
       if (u) entered.add(u.id);
     }
-    if (untracked(() => pendingSendsOf(props.agentId).length)) {
-      for (let i = l.length - 1; i >= 0 && i >= l.length - 8; i--) if (l[i].kind === "user") entered.add(l[i].id);
-    }
+    const pending = untracked(() => pendingSendsOf(props.agentId));
+    if (pending.length) for (const id of matchSends(pending, l).rows) entered.add(id);
     return l;
   };
   // Scrolled up past the autoscroll threshold: new rows stop following, so offer the way back.
@@ -1667,7 +1669,16 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
     <View class={`-ml-1.5 mt-1 h-[26px] flex-row items-center gap-0.5 ${props.reply.latest ? "" : HOVER_ONLY}`}>
       <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.reply.text, "Reply")} />
       <If when={canRetry()}>
-        <IconButton icon="refresh" label="Retry" a11y="Retry: send the same message again" size="small" tone="muted" onPress={() => void sendMessage(props.agent, props.reply.prompt!.text, shots())} />
+        <IconButton
+          icon="refresh"
+          label="Retry"
+          a11y="Retry: send the same message again"
+          size="small"
+          tone="muted"
+          // Once: while it goes (and the turn it starts runs), a second press would send it twice.
+          disabled={isSending(props.agent) || agentById(props.agent)?.state === "working"}
+          onPress={() => !isSending(props.agent) && void sendMessage(props.agent, props.reply.prompt!.text, shots())}
+        />
       </If>
       <IconButton icon="more" label="More" size="small" tone="muted" onPress={more} />
       <Text class="pl-1.5 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={fullTime(props.reply.ts)}>
