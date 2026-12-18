@@ -437,3 +437,14 @@ test("Archive takes the agent off the list at once; a mode picked shows at once 
   await new Promise((r) => setTimeout(r, 500));
   expect(app.shows("text:Fix the login form")).toBe(false);
 });
+
+test("Pin moves the agent under Pinned at once, before the core has answered", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Fix the login form");
+  expect(app.shows("text:Pinned")).toBe(false);
+  await app.press("Play pin");
+  await new Promise((r) => setTimeout(r, 150));
+  expect(app.shows("text:Pinned")).toBe(true);
+  await new Promise((r) => setTimeout(r, 500));
+  expect(app.shows("text:Pinned")).toBe(true);
+});

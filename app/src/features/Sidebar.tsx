@@ -17,6 +17,7 @@ import {
   setSnoozedOpen,
   snoozedOpen,
   startBot,
+  botStarting,
   focusComposer,
   isListActive,
   select,
@@ -451,7 +452,10 @@ function BotRow() {
             class="mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >
             <ShepherdAvatar size={20} mood="sleep" quiet />
-            <Text class="flex-1 text-[13px] text-muted-foreground">Start Shepherd</Text>
+            <Text class="flex-1 text-[13px] text-muted-foreground">{botStarting() ? "Starting Shepherd…" : "Start Shepherd"}</Text>
+            <If when={botStarting()}>
+              <Spinner size={11} />
+            </If>
           </View>
         }
       >

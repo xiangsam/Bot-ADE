@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, pendingSendsOf, userRowsLike, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
+import { agentById, agents, capsOf, chatOf, pendingSendsOf, userRowsLike, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -599,15 +599,28 @@ const SHOWN_CHARS = 200_000;
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** "Open ›" after a row whose sub-agent has a chat of its own: it opens in the sheet. */
-function OpenSub(props: { label: string; onPress: () => void }) {
+function OpenSub(props: { label: string; onPress: () => void | Promise<unknown> }) {
+  // Its transcript loads first (longer from another machine): a spinner says it's on its way.
+  const opening = signal(false);
+  const press = async () => {
+    if (opening()) return;
+    opening.set(true);
+    try {
+      await props.onPress();
+    } finally {
+      opening.set(false);
+    }
+  };
   return (
     <BaseButton
-      onPress={props.onPress}
+      onPress={() => void press()}
       accessibilityLabel={props.label}
       class="h-[20px] shrink-0 flex-row items-center gap-0.5 rounded-[5px] pl-1.5 pr-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Text class="text-[12px] text-muted-foreground">Open</Text>
-      <Icon name="chevron-right" size={10} tint={tint("faint")} />
+      <If when={opening()} else={<Icon name="chevron-right" size={10} tint={tint("faint")} />}>
+        <Spinner size={10} />
+      </If>
     </BaseButton>
   );
 }
@@ -670,7 +683,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         </If>
       </View>
       <If when={sub()}>
-        <OpenSub label={openSubLabel(props.item().title)} onPress={() => void openSubagent(props.agent, sub()!)} />
+        <OpenSub label={openSubLabel(props.item().title)} onPress={() => openSubagent(props.agent, sub()!)} />
       </If>
       </View>
       <If when={props.item().progress}>
@@ -893,7 +906,7 @@ function WorkflowCard(props: { agent: string; item: () => Extract<ChatItem, { ki
                         <Text class="shrink text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
                           {workflowAgentLine(a())}
                         </Text>
-                        <OpenSub label={openSubLabel(a().label)} onPress={() => void openSubagent(props.agent, `claude:${a().id}`)} />
+                        <OpenSub label={openSubLabel(a().label)} onPress={() => openSubagent(props.agent, `claude:${a().id}`)} />
                       </View>
                     )}
                   </Each>
@@ -1413,6 +1426,11 @@ export function ChatView(props: { agentId: string }) {
         class="flex-1"
         contentClass="pt-4 pb-6"
         empty={
+          <If when={!chatLoading(props.agentId)} else={
+            <View class="flex-1 items-center justify-center pt-24" accessibilityLabel="Loading the conversation">
+              <Spinner size={16} />
+            </View>
+          }>
           <If when={!firstPending() && !sending().length}>
           <If when={agent()?.role !== "bot"} else={<BotProfile agentId={props.agentId} empty />}>
           <View class="flex-1 items-center justify-center gap-2 pt-24">
@@ -1421,6 +1439,7 @@ export function ChatView(props: { agentId: string }) {
             <Text class="text-[13px] text-muted-foreground">{agent()?.project ? `in ${agent()!.project}` : ""}</Text>
             <Text class="mt-3 text-[12px] text-muted-foreground">Messages appear here as the session runs.</Text>
           </View>
+          </If>
           </If>
           </If>
         }

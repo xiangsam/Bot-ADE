@@ -188,6 +188,12 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, modeLabel: p.mode } : x));
       emit("agents", { agents: state.agents, full: true });
       return { mode: p.mode };
+    case "agents.pin":
+      emit("agents", { agents: state.agents, full: true });
+      await new Promise((r) => setTimeout(r, 400));
+      state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, pinned: p.pinned || undefined } : x));
+      emit("agents", { agents: state.agents, full: true });
+      return { pinned: p.pinned };
     case "agents.queue":
       return { key: `q${calls().length}` };
     // As Claude Code takes a moment: the core's next update still has the old level.

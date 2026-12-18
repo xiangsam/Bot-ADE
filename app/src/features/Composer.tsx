@@ -354,8 +354,20 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             </View>
           </If>
           <BaseButton
-            onPress={() => pressKeys(props.agent.id, ["esc"])}
-            disabled={!!props.leaving}
+            onPress={() => {
+              // Answered as a cancel: the card dims at once, and a second press sends no second Escape.
+              if (inert()) return;
+              answered.set(true);
+              chosen.set(null);
+              answeredKey = JSON.stringify(props.card);
+              void pressKeys(props.agent.id, ["esc"]).then((r) => {
+                if (r === undefined) {
+                  answered.set(false);
+                  answeredKey = "";
+                }
+              });
+            }}
+            disabled={inert()}
             accessibilityLabel="Cancel the prompt (Escape)"
             class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           >

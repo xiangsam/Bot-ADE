@@ -97,7 +97,9 @@ const MAX_LINES = 4000;
 const STATUS_MARK: Record<FileChange["status"], string> = { added: "A", deleted: "D", renamed: "R", modified: "M" };
 const STATUS_WORD: Record<FileChange["status"], string> = { added: "added", deleted: "deleted", renamed: "renamed", modified: "modified" };
 
-async function confirmDiscard(id: string, f: FileChange) {
+/** `hide`: take the file off the list at once; the list loads again after (it comes back if the
+ * discard failed). */
+async function confirmDiscard(id: string, f: FileChange, hide: () => void) {
   const r = await AlertDialog.show({
     title: `Discard the changes to “${f.path.split("/").pop()}”?`,
     description: f.status === "added" ? "The file is new: it will be deleted. This can't be undone." : "It goes back to its last commit. This can't be undone.",
@@ -106,10 +108,12 @@ async function confirmDiscard(id: string, f: FileChange) {
       { id: "discard", label: "Discard Changes", role: "destructive" },
     ],
   });
-  if (r.action === "discard") await discardChanges(id, f.path);
+  if (r.action !== "discard") return;
+  hide();
+  await discardChanges(id, f.path);
 }
 
-async function confirmUndo(id: string, n: number, files: number) {
+async function confirmUndo(id: string, n: number, files: number, hide: () => void) {
   const r = await AlertDialog.show({
     title: `Undo turn ${n}?`,
     description: `The ${files} file${files === 1 ? "" : "s"} it changed go back to how they were before it; files it added are removed. Commits, the index and other files are left alone, and if any of these files changed since the turn ended, nothing is undone. The conversation doesn't change: tell the agent what you undid.`,
@@ -118,7 +122,9 @@ async function confirmUndo(id: string, n: number, files: number) {
       { id: "undo", label: "Undo Turn", role: "destructive" },
     ],
   });
-  if (r.action === "undo") await undoTurn(id, n);
+  if (r.action !== "undo") return;
+  hide();
+  await undoTurn(id, n);
 }
 
 function FileRow(props: {
@@ -325,7 +331,7 @@ export function ChangesPanel(props: { id: string }) {
               {`${scope() === "turn" && turn().n ? `Turn ${turn().n}${turn().running ? " · running" : ""} · ` : ""}${files()!.length} file${files()!.length === 1 ? "" : "s"} · +${totals().added} −${totals().removed}${scope() === "branch" && base() ? ` · since ${base()}` : ""}`}
             </Text>
             <If when={canUndo()}>
-              <Button label="Undo Turn…" size="small" onPress={() => confirmUndo(props.id, turn().n!, files()!.length)} />
+              <Button label="Undo Turn…" size="small" onPress={() => confirmUndo(props.id, turn().n!, files()!.length, () => files.set([]))} />
             </If>
           </View>
         </If>
@@ -361,7 +367,7 @@ export function ChangesPanel(props: { id: string }) {
                 agent={props.id}
                 selected={chosen() === f().path}
                 onPress={() => chosen.set(f().path)}
-                onDiscard={scope() === "uncommitted" ? () => confirmDiscard(props.id, f()) : undefined}
+                onDiscard={scope() === "uncommitted" ? () => confirmDiscard(props.id, f(), () => files.set((files() ?? []).filter((x) => x.path !== f().path))) : undefined}
                 onStep={(by) => step(f().path, by)}
                 setRef={(el) => rowRefs.set(f().path, el)}
               />

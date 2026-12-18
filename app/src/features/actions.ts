@@ -80,11 +80,16 @@ function stakeText(w: Worktree): string {
  * core refuse, and the user is told. */
 const removeShown = (w: Worktree) => removeWorktree(w.id, !!w.status?.dirty || !!w.status?.detached);
 
+/** The worktrees read again before a dialog says what is at stake, but the dialog waits for that
+ * at most a moment: the list held is seldom stale, and the core refuses to remove anything changed
+ * since the dialog showed it. */
+const freshEnough = () => Promise.race([refreshWorktrees(), new Promise((r) => setTimeout(r, 300))]);
+
 /** The agents working in a worktree (not its setup or server terminals). */
 const workersIn = (id: string) => agents().filter((a) => a.worktree?.id === id && !a.role);
 
 export async function confirmRemoveWorktree(id: string) {
-  await refreshWorktrees();
+  await freshEnough();
   const w = worktreeById(id);
   if (!w) return;
   const n = agents().filter((a) => a.worktree?.id === id).length;
@@ -191,7 +196,7 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
   // The last agent in a worktree: say what the worktree holds, and offer to remove it too.
   const tree = lastInTree(a);
   if (tree) {
-    await refreshWorktrees();
+    await freshEnough();
     const w = worktreeById(tree.id) ?? tree;
     const r = await AlertDialog.show({
       title: `Archive “${title}”?`,

@@ -99,7 +99,7 @@ const chatLaterSig = signal<Record<string, number>>({});
 export const laterCount = (id: string) => chatLaterSig()[id] ?? 0;
 /** The chats held: the selected one and the few seen before it, most recent last. */
 let chatsHeld: string[] = [];
-const CHATS_HELD = 3;
+const CHATS_HELD = 6;
 function holdChat(id: string) {
   chatsHeld = [...chatsHeld.filter((x) => x !== id), id];
   const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD));
@@ -321,8 +321,16 @@ function openChat(id: string): Promise<void> {
     }
   })();
   chatOpening.set(id, p);
+  if (!(untracked(chats)[id]?.length)) {
+    chatLoadingSig.update((m) => ({ ...m, [id]: true }));
+    void p.finally(() => chatLoadingSig.update(({ [id]: _, ...rest }) => rest));
+  }
   return p;
 }
+/** A chat on its way from the core with nothing of it held yet: the view shows it loading, not
+ * empty. */
+const chatLoadingSig = signal<Record<string, true>>({});
+export const chatLoading = (id: string) => !!chatLoadingSig()[id];
 
 export function setViewMode(id: string, mode: ViewMode) {
   viewModes.update((m) => ({ ...m, [id]: mode }));
@@ -491,26 +499,39 @@ export async function resumeAgentAt(id: string, at: number | null) {
   await run(at ? "Couldn't plan the resume" : "Couldn't cancel the resume", () => core.call("agents.resumeAt", { id, at }));
 }
 
+/** A change to one of an agent's own fields, shown at once and held until the core agrees; put
+ * back as it was if the core couldn't make it. */
+async function changeAgent<K extends keyof Agent>(id: string, field: K, value: Agent[K], failure: string, call: () => Promise<unknown>) {
+  const prev = agentsById()[id]?.[field];
+  holdPick(id, String(field), { [field]: value } as Partial<Agent>, (a) => (a[field] ?? undefined) === (value ?? undefined));
+  const r = await run(failure, call, id);
+  if (r === undefined) {
+    dropPick(id, String(field));
+    patchAgent(id, { [field]: prev } as Partial<Agent>);
+  }
+  return r;
+}
+
 export async function snoozeAgent(id: string, until: number | null) {
   // The clock moves to now, so a snooze just set counts from the present minute.
   minuteNow.set(Date.now());
-  await run(until ? "Couldn't snooze" : "Couldn't wake it", () => core.call("agents.snooze", { id, until }));
+  await changeAgent(id, "snoozedUntil", until ?? undefined, until ? "Couldn't snooze" : "Couldn't wake it", () => core.call("agents.snooze", { id, until }));
 }
 
 export async function pinAgent(id: string, pinned: boolean) {
-  await run(pinned ? "Couldn't pin" : "Couldn't unpin", () => core.call("agents.pin", { id, pinned }));
+  await changeAgent(id, "pinned", pinned || undefined, pinned ? "Couldn't pin" : "Couldn't unpin", () => core.call("agents.pin", { id, pinned }));
 }
 
 export async function markSeen(id: string) {
   if (keptUnread === id) keptUnread = null;
-  await run("Couldn't mark as read", () => core.call("agents.seen", { id }));
+  await changeAgent(id, "unread", false, "Couldn't mark as read", () => core.call("agents.seen", { id }));
 }
 
 /** The selected agent marked unread stays so until another is chosen. */
 let keptUnread: string | null = null;
 export async function markUnread(id: string) {
   if (selectedId() === id) keptUnread = id;
-  await run("Couldn't mark as unread", () => core.call("agents.unread", { id }));
+  await changeAgent(id, "unread", true, "Couldn't mark as unread", () => core.call("agents.unread", { id }));
 }
 
 /** Claude Code: go back to before one of your messages (its own /rewind). The CLI then asks what to
@@ -532,22 +553,45 @@ export async function rewindTo(id: string, item: string) {
 
 /** A new agent that carries on from a copy of this one's conversation. */
 export async function forkAgent(id: string) {
-  const a = await run("Couldn't fork", () => core.call<Agent>("agents.fork", { id }));
-  if (!a) return;
-  agentsById.update((m) => ({ ...m, [a.id]: a }));
-  select(a.id);
+  return once(`fork:${id}`, async () => {
+    toast("Forking…", "hint");
+    const a = await run("Couldn't fork", () => core.call<Agent>("agents.fork", { id }));
+    if (!a) return;
+    agentsById.update((m) => ({ ...m, [a.id]: a }));
+    select(a.id);
+  });
 }
 
 /** Bring an archived session back: its CLI resumes the same conversation. */
+/** Starts on their way (a fork, a restore, the bot): one at a time each, so a second press of the
+ * same thing doesn't make a second agent. */
+const starting = new Set<string>();
+async function once<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
+  if (starting.has(what)) return undefined;
+  starting.add(what);
+  try {
+    return await fn();
+  } finally {
+    starting.delete(what);
+  }
+}
 export async function restoreArchived(id: string) {
-  // Undone before the archive had gone through: once it has.
-  if (archiveCalls.has(id)) await archiveCalls.get(id);
-  const a = await run("Couldn't restore", () => core.call<Agent>("archive.restore", { id }));
-  if (!a) return;
-  archivedList.update((l) => l.filter((x) => x.id !== id));
-  agentsById.update((m) => ({ ...m, [a.id]: a }));
-  setArchiveOpen(false);
-  select(a.id);
+  return once(`restore:${id}`, async () => {
+    // Off the archive list and the sheet closed at once; the CLI then resumes.
+    const row = archivedList().find((x) => x.id === id);
+    archivedList.update((l) => l.filter((x) => x.id !== id));
+    setArchiveOpen(false);
+    toast(row?.title ? `Restoring “${row.title}”…` : "Restoring…", "hint");
+    // Undone before the archive had gone through: once it has.
+    if (archiveCalls.has(id)) await archiveCalls.get(id);
+    const a = await run("Couldn't restore", () => core.call<Agent>("archive.restore", { id }));
+    if (!a) {
+      if (row) archivedList.update((l) => (l.some((x) => x.id === id) ? l : [row, ...l]));
+      return;
+    }
+    agentsById.update((m) => ({ ...m, [a.id]: a }));
+    select(a.id);
+  });
 }
 
 /** New Agent (⌘N, the sidebar's compose button): the empty window's start screen, as at first
@@ -700,8 +744,12 @@ export async function refreshRoutines() {
   } catch {}
 }
 export async function saveRoutine(r: Partial<Routine>): Promise<boolean> {
+  // A change to one already listed (its switch) shows at once; the list is read again after.
+  const before = routinesSig();
+  if (r.id && before) routinesSig.set(before.map((x) => (x.id === r.id ? ({ ...x, ...r } as Routine) : x)));
   const ok = await run("Couldn't save the routine", () => core.call("routines.save", r));
-  if (ok) void refreshRoutines();
+  if (!ok && r.id && before) routinesSig.set(before);
+  void refreshRoutines();
   return !!ok;
 }
 export async function removeRoutine(id: string) {
@@ -1081,11 +1129,18 @@ export function sidebarOrder(): Agent[] {
 export const botAgent = computed(() => agents().find((a) => a.role === "bot"));
 
 /** Start the bot (or resume it) and open it. */
+export const botStarting = signal(false);
 export async function startBot() {
-  const a = await run("Couldn't start the bot", () => core.call<Agent>("bot.ensure"));
-  if (!a) return;
-  agentsById.update((m) => ({ ...m, [a.id]: a }));
-  select(a.id);
+  if (botStarting()) return;
+  botStarting.set(true);
+  try {
+    const a = await run("Couldn't start the bot", () => core.call<Agent>("bot.ensure"));
+    if (!a) return;
+    agentsById.update((m) => ({ ...m, [a.id]: a }));
+    select(a.id);
+  } finally {
+    botStarting.set(false);
+  }
 }
 
 // ---- ⌘1–⌘9: the first nine agents in the sidebar ---------------------------------
@@ -1204,7 +1259,16 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   const command = text.startsWith("/");
   if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0 || (sendsInFlight.get(id) ?? 0) > 0) && !command) {
     void reopenLatest(id);
-    return run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }), id);
+    // On the list at once, dimmed as Queued; the core's own entry takes its place.
+    const before = a?.queued ?? [];
+    const temp: QueuedMessage = { key: `local:${++pendingKeys}`, text, images, ms: Date.now() };
+    holdPick(id, `queue:${temp.key}`, { queued: [...before, temp] }, (x) => (x.queued?.length ?? 0) > before.length);
+    const r = await run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }), id);
+    if (r === undefined) {
+      dropPick(id, `queue:${temp.key}`);
+      patchAgent(id, { queued: (agentsById()[id]?.queued ?? []).filter((q) => q.key !== temp.key) });
+    }
+    return r;
   }
   // Shown at once (not a command, whose row the chat keeps quiet).
   const key = `send:${++pendingKeys}`;
@@ -1238,16 +1302,32 @@ export async function sendMessage(id: string, text: string, images: string[] = [
 }
 
 /** Take a queued message back into the composer to change it. */
+/** A queued message taken off the list at once (Edit, Remove, Send Now); back on it if the core
+ * couldn't. */
+async function takeQueued<T>(id: string, key: string, failure: string, call: () => Promise<T>): Promise<T | undefined> {
+  const before = agentsById()[id]?.queued ?? [];
+  if (!before.some((q) => q.key === key)) return undefined;
+  holdPick(id, `queued:${key}`, { queued: before.filter((q) => q.key !== key) }, (a) => !(a.queued ?? []).some((q) => q.key === key));
+  const r = await run(failure, call, id);
+  if (r === undefined) {
+    dropPick(id, `queued:${key}`);
+    patchAgent(id, { queued: before });
+  }
+  return r;
+}
 export async function editQueued(id: string, key: string) {
-  const m = await run("Couldn't edit the message", () => core.call<QueuedMessage | null>("agents.unqueue", { id, key }));
+  // Into the composer at once, from the row's own text; taken back out if the core kept it.
+  const m = (agentsById()[id]?.queued ?? []).find((q) => q.key === key);
   if (!m) return;
   const draft = draftOf(id).trim();
   setDraft(id, draft ? `${draft}\n${m.text}` : m.text);
   focusComposer();
+  const r = await takeQueued(id, key, "Couldn't edit the message", () => core.call<QueuedMessage | null>("agents.unqueue", { id, key }));
+  if (r === undefined) setDraft(id, draft);
 }
-export const removeQueued = (id: string, key: string) => run("Couldn't remove the message", () => core.call("agents.unqueue", { id, key }));
+export const removeQueued = (id: string, key: string) => takeQueued(id, key, "Couldn't remove the message", () => core.call("agents.unqueue", { id, key }));
 /** Send it now: into the CLI's own queue, which runs it after the current turn. */
-export const sendQueuedNow = (id: string, key: string) => run("Couldn't send", () => core.call("agents.sendQueued", { id, key }));
+export const sendQueuedNow = (id: string, key: string) => takeQueued(id, key, "Couldn't send", () => core.call("agents.sendQueued", { id, key }));
 
 /** ⇧⇥ in a Claude Code or Pi agent's own box: the next permission mode or thinking level, then
  * the one its screen shows now. */
@@ -1512,7 +1592,7 @@ export async function interrupt(id: string) {
 }
 export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("agents.stop", { id }), id);
 export const resumeAgent = (id: string) => run("Couldn't resume", () => core.call("agents.resume", { id }), id);
-export const renameAgent = (id: string, title: string) => run("Couldn't rename", () => core.call("agents.rename", { id, title }), id);
+export const renameAgent = (id: string, title: string) => changeAgent(id, "title", title, "Couldn't rename", () => core.call("agents.rename", { id, title }));
 /** Show a file in Finder. The core checks the path: inside the agent `id`'s folder or worktree (or
  * one of its images), else inside Shepherd's data folder (its logs, the image cache). */
 export const revealInFinder = (path: string, id?: string) => run("Couldn't open Finder", () => core.call("fs.reveal", id ? { id, path } : { path }));
@@ -2124,7 +2204,7 @@ export const worktreeById = (id: string | undefined) => (id ? worktreesSig().fin
 let worktreesTimer: ReturnType<typeof setTimeout> | undefined;
 export async function refreshWorktrees() {
   try {
-    worktreesSig.set(await core.call<Worktree[]>("worktrees.list"));
+    worktreesSig.set((await core.call<Worktree[]>("worktrees.list")).filter((w) => !removingWorktrees.has(w.id)));
   } catch {}
 }
 function refreshWorktreesSoon() {
@@ -2138,27 +2218,43 @@ function refreshWorktreesSoon() {
 export const branchesOf = (cwd: string, machine?: string) =>
   core.call<{ repo: string; current: string; branches: string[] } | null>("worktrees.branches", isLocalSlug(machine) ? { cwd } : { cwd, machine }).catch(() => null);
 /** Remove a worktree with its agents. Without `force`, uncommitted changes refuse it ("dirty"). */
+/** Worktrees on their way out: off the list at once, and kept off it until the core is done. */
+const removingWorktrees = new Set<string>();
 export async function removeWorktree(id: string, force: boolean): Promise<boolean> {
+  const w = worktreeById(id);
+  if (removingWorktrees.has(id)) return false;
+  removingWorktrees.add(id);
+  worktreesSig.update((l) => l.filter((x) => x.id !== id));
   try {
     const r = await core.call<{ branchDeleted: boolean }>("worktrees.remove", { id, force });
-    const w = worktreeById(id);
     toast(w ? `Removed ${w.branch}${r.branchDeleted ? " and its merged branch" : ""}` : "Worktree removed");
-    worktreesSig.update((l) => l.filter((x) => x.id !== id));
     return true;
   } catch (e) {
     toast(`Couldn't remove the worktree: ${(e as Error).message}`, "error");
+    if (w) worktreesSig.update((l) => (l.some((x) => x.id === id) ? l : [...l, w]));
     return false;
+  } finally {
+    removingWorktrees.delete(id);
   }
 }
 /** A worktree's setup run again, after it failed or was stopped. */
 export async function rerunSetup(id: string) {
   await run("Couldn't run the setup", () => core.call("worktrees.setup", { id }));
 }
+const merging = new Set<string>();
 export async function mergeWorktree(id: string) {
-  const r = await run("Couldn't merge", () => core.call<{ into: string }>("worktrees.merge", { id }));
-  if (r) toast(`Merged ${worktreeById(id)?.branch ?? "the branch"} into ${r.into}`);
-  refreshWorktrees();
-  return r;
+  if (merging.has(id)) return undefined;
+  merging.add(id);
+  const w = worktreeById(id);
+  toast(`Merging ${w?.branch ?? "the branch"}${w?.baseBranch ? ` into ${w.baseBranch}` : ""}…`, "hint");
+  try {
+    const r = await run("Couldn't merge", () => core.call<{ into: string }>("worktrees.merge", { id }));
+    if (r) toast(`Merged ${w?.branch ?? "the branch"} into ${r.into}`);
+    refreshWorktrees();
+    return r;
+  } finally {
+    merging.delete(id);
+  }
 }
 
 // ---- the changes inspector (⌥⌘0) -------------------------------------------------
@@ -2286,8 +2382,9 @@ export async function createPullRequest(id: string, title: string, body: string,
 }
 
 export async function discardChanges(id: string, path: string) {
-  const ok = await run("Couldn't discard", () => core.call("git.discard", { id, path }).then(() => true));
-  if (ok) bumpTurns(id);
+  await run("Couldn't discard", () => core.call("git.discard", { id, path }).then(() => true));
+  // Read again either way: a failed discard's file comes back on the list.
+  bumpTurns(id);
 }
 
 export async function undoTurn(id: string, n: number) {
