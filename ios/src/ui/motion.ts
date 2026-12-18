@@ -1,0 +1,24 @@
+// Motion tokens: the only durations and curves the app uses.
+import { reduceMotion, type Easing } from "nsh";
+
+export const dur = {
+  instant: 120,
+  fast: 180,
+  base: 240,
+  slow: 340,
+  slower: 480,
+} as const;
+
+/** Apple's soft settle for presses and entrances. */
+export const settle: Easing = [0.22, 1, 0.36, 1];
+export const easeOut: Easing = "easeOut";
+export const easeInOut: Easing = "easeInOut";
+
+/** A gentle spring, critically damped (structural motion). */
+export const spring = { stiffness: 260, damping: 30, mass: 1 };
+
+export const reduced = () => reduceMotion();
+
+/** Classes for the layered press feedback on any pressable view. */
+export const pressClass = "transition-transform duration-[120ms] ease-out active:scale-[0.97] motion-reduce:active:scale-100";
+export const iconPressClass = "transition-transform duration-[120ms] ease-out active:scale-[0.94] motion-reduce:active:scale-100";

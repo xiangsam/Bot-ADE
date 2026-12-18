@@ -1,0 +1,29 @@
+{
+  "name": "Shepherd",
+  "id": "dev.ade.shepherd",
+  "version": "0.1.0",
+  "build": 1,
+  "icon": "./icon.svg",
+  "appearance": "system",
+  "theme": "./theme.json",
+  "schemes": ["ade"],
+  "capabilities": {
+    "network": {
+      "hosts": ["*"]
+    },
+    "clipboard": true,
+    "openUrl": {
+      "schemes": ["https", "http"]
+    },
+    "fs": {
+      "read": ["${dataDir}"],
+      "write": ["${dataDir}"]
+    }
+  },
+  "store": {
+    "ios": {
+      "usesNonExemptEncryption": false,
+      "betaGroups": ["Internal Testers"]
+    }
+  }
+}

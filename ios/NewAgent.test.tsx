@@ -1,0 +1,41 @@
+// New Agent on the fake Mac (test/fake-mac.ts): machine, folder, CLI and that machine's own model,
+// mode and effort lists, then the first message; the new agent's chat opens.
+import { expect, open, test, type App } from "nsh/test";
+
+const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
+
+test("start a Claude Code agent on the Mac with a model, mode and effort", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Folder: app");
+  // The Mac's lists; no terminal among the CLIs.
+  expect(app.shows("label:Agent: Terminal")).toBe(false);
+  await app.waitFor("label:Model: Opus");
+  await app.press("label:Folder: site");
+  await app.press("label:Model: Sonnet");
+  await app.press("label:Mode: Plan");
+  await app.press("label:Effort: Max");
+  await app.type("label:First message", "Tidy the footer");
+  await app.press("Start");
+  await app.waitFor("text:Claude Code · Studio · Starting");
+  expect(JSON.parse(readout(app, "create"))).toEqual({ provider: "claude", cwd: "/Users/me/src/site", model: "sonnet", mode: "plan", effort: "max", prompt: "Tidy the footer" });
+  await app.waitFor("text:Tidy the footer >> nth=1");
+});
+
+test("on buildbox: its folders and Codex's models and efforts from there", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Machine: buildbox");
+  await app.press("label:Machine: buildbox");
+  await app.waitFor("label:Folder: parser");
+  await app.press("label:Agent: Codex");
+  await app.waitFor("label:Model: GPT-5.5 Codex");
+  await app.press("label:Model: GPT-5.5 Codex");
+  await app.waitFor("label:Effort: Medium");
+  await app.press("label:Effort: Medium");
+  await app.press("Start");
+  await app.waitFor("text:Codex · buildbox · Starting");
+  expect(JSON.parse(readout(app, "create"))).toEqual({ provider: "codex", cwd: "/home/ade/parser", machine: "buildbox", model: "gpt-5.5-codex", effort: "medium" });
+});
