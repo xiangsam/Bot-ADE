@@ -4,6 +4,19 @@ An iPhone can pair with your Mac and drive Shepherd from anywhere. From the phon
 
 The phone dials your Mac through your own relay ([relay.md](relay.md)), the same one your machines use. The Mac hosts a route of its own there, as `ade-core serve` does on a Linux machine, and traffic is encrypted end to end between the phone and the Mac.
 
+## How it connects
+
+Every connection goes through your relay, and the phone talks only to your Mac:
+
+```
+Linux machines (ade-core serve)  ⇄  relay  ⇄  Mac (Shepherd's core)  ⇄  relay  ⇄  iPhone
+```
+
+- Each machine dials the relay; your Mac reaches it there, as it does today.
+- The phone dials the relay too, and reaches only your Mac. It never connects to a machine, holds no machine's key, and needs nothing set up on the machines.
+- The Mac passes the phone's calls on: the phone sees every machine your Mac is paired with, with its agents (ids like `buildbox:1a2b3c4d`), and hears when a machine goes offline or comes back.
+- **So the phone needs the Mac awake and online, with Shepherd running.** While the Mac sleeps or is offline, the phone can't reach it or any machine, even if the machines are up.
+
 ## Turn on Phone access
 
 1. On the Mac, open **Settings ▸ Phone**.
