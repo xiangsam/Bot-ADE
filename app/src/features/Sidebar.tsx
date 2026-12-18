@@ -75,14 +75,13 @@ let primed = false;
 const sidebarFocused = isListActive;
 export const deactivateSidebar = () => setListActive(false);
 
-/** A coding agent's permission mode as a glyph, as Alma's rows show it: the "asks nothing" modes
- * (Bypass permissions, Full access) in the warning color, the selected row's in the accent. */
+/** A coding agent's permission mode as a glyph, as Alma's rows show it, quiet like the rest of the
+ * row (the "asks nothing" modes are a bolt, not an alarm); the selected row's in the accent. */
 function ModeMark(props: { agent: Agent; selected: boolean }) {
   const icon = computed(() => modeIcon(props.agent.provider, props.agent.modeLabel));
-  const risky = () => icon() === "warning";
   return (
     <View tooltip={props.agent.modeLabel ?? "Default permissions"} accessible accessibilityLabel={`Mode: ${props.agent.modeLabel ?? "Default permissions"}`}>
-      <Icon name={icon()} size={12} tint={tint(risky() ? "warning" : props.selected ? "primary" : "faint")} />
+      <Icon name={icon()} size={12} tint={tint(props.selected ? "primary" : "faint")} />
     </View>
   );
 }

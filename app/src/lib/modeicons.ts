@@ -13,8 +13,8 @@ const BY_NAME: Record<string, IconName> = {
   acceptedits: "pencil",
   "accept edits": "pencil",
   auto: "shield-check",
-  bypasspermissions: "warning",
-  "bypass permissions": "warning",
+  bypasspermissions: "bolt",
+  "bypass permissions": "bolt",
   // Codex
   "read-only": "eye",
   "read only": "eye",
@@ -23,8 +23,8 @@ const BY_NAME: Record<string, IconName> = {
   "default access": "shield",
   "approve-for-me": "shield-check",
   "approve for me": "shield-check",
-  "full-access": "warning",
-  "full access": "warning",
+  "full-access": "bolt",
+  "full access": "bolt",
 };
 
 export function modeIcon(provider: string, mode: string | undefined): IconName {
