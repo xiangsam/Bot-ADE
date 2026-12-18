@@ -47,6 +47,21 @@ test("the empty window's composer hands its text to New Agent when there is no f
   expect(app.texts()).toContain("Choose a project folder.");
 });
 
+test("the empty window's composer takes pasted files and a long paste as attachments", async () => {
+  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
+  const field = "label:First message for Claude Code";
+  await app.paste(field, { uris: ["file:///tmp/ade-shots/two%20words.png"] });
+  expect(app.texts()).toContain("two words.png");
+  expect(app.value(field)).toBe("");
+  await app.press("Remove two words.png");
+  expect(app.texts()).not.toContain("two words.png");
+  await app.paste(field, { text: "line\n".repeat(7000) });
+  expect(app.value(field)).toBe("");
+  expect(app.texts()).toContain("Attached the paste as a text file");
+  await app.press("Paste as Text");
+  expect(app.value(field)).toBe("line\n".repeat(7000));
+});
+
 test("prompt option labels split backtick-quoted code into spans", async () => {
   const { codeSpans } = await import("./src/features/Composer");
   expect(codeSpans("start with `mkdir -p x` (p)")).toEqual([

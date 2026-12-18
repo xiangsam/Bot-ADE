@@ -12,6 +12,8 @@ import { modelItems, modelPickLabel } from "./ModelPicker";
 import { choiceText, snoozeChoices } from "../lib/snooze";
 import { gitStep } from "./Git";
 import { setShortcutsOpen } from "./Shortcuts";
+import { AttachmentChips } from "./Composer";
+import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import {
   agentById,
   draftOf,
@@ -19,6 +21,16 @@ import {
   setDraft,
   agents,
   chooseFolder,
+  attachData,
+  attachmentsOf,
+  attachPaths,
+  chooseFiles,
+  clearAttachments,
+  NEW_DRAFT,
+  removeAttachment,
+  restoreAttachments,
+  toast,
+  withAttachments,
   createAgent,
   dismissToast,
   filesOf,
@@ -63,7 +75,12 @@ export function EmptyState() {
   const chosen = signal<string | null>(null);
   // Picking a recent folder puts the cursor back in the field.
   const focusField = signal(0);
-  let field: { focus(): void } | undefined;
+  let field: { focus(): void; insertText(t: string): void } | undefined;
+  // Pasted, dropped or picked files wait here until the agent starts, then go with the first message.
+  const files = () => attachmentsOf(NEW_DRAFT);
+  const uploading = () => files().some((f) => !f.path);
+  const dragging = signal(false);
+  const ready = () => !!text().trim() || files().length > 0;
   effect(() => {
     if (focusField()) field?.focus();
   });
@@ -117,7 +134,8 @@ export function EmptyState() {
   const missing = () => cliMissing(provider());
   const start = async () => {
     const prompt = text().trim();
-    if (busy() || !prompt) return;
+    if (busy() || !ready()) return;
+    if (uploading()) return toast("Wait for the files to finish attaching", "info");
     if (missing()) return showInstall(provider() as "claude" | "codex" | "pi");
     // Without a folder (a first run), the folder picker asks for one right here; what was typed stays.
     if (!folder()) {
@@ -130,10 +148,15 @@ export function EmptyState() {
     const shell = provider() === "shell";
     // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
     const tree = !shell && inRepo() && lastWhere() === "worktree";
+    // A terminal keeps them too: they stay here for the next agent.
+    const sent = shell ? [] : files();
+    const first = withAttachments(prompt, sent);
+    if (!shell) clearAttachments(NEW_DRAFT);
     const a = await createAgent({
       provider: provider(),
       cwd: folder(),
-      prompt: shell ? undefined : prompt,
+      prompt: shell ? undefined : first.text || undefined,
+      images: first.images.length ? first.images : undefined,
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
       effort: shell ? undefined : effort() || undefined,
@@ -142,6 +165,7 @@ export function EmptyState() {
     });
     busy.set(false);
     if (a && !shell) text.set("");
+    else if (!a) restoreAttachments(NEW_DRAFT, sent);
   };
   // Whether the folder is in a git repository: only then can it start in a new worktree.
   const inRepo = signal(false);
@@ -185,10 +209,24 @@ export function EmptyState() {
       e?.pagePosition,
     );
   return (
-    <View class="flex-1 bg-background">
+    <View
+      class="flex-1 bg-background"
+      onFileDragEnter={() => dragging.set(true)}
+      onFileDragLeave={() => dragging.set(false)}
+      onFileDrop={(e) => {
+        dragging.set(false);
+        attachPaths(NEW_DRAFT, e.uris);
+        field?.focus();
+      }}
+    >
+      <If when={dragging()}>
+        <View class="absolute inset-3 z-10 items-center justify-center rounded-[14px] border-2 border-dashed border-primary bg-info-tint" style={{ pointerEvents: "none" }}>
+          <Text class="text-[13px] font-medium text-primary">Drop to attach</Text>
+        </View>
+      </If>
       <View class="h-[52px]" desktop={{ windowDrag: true }} />
       <View class="flex-1 items-center justify-center gap-6 px-8 pb-20" style={m.style}>
-        <HarnessHero provider={provider()} size={64} engaged={!!text().trim()} />
+        <HarnessHero provider={provider()} size={64} engaged={ready()} />
         <View class="items-center gap-2">
           <Text class="text-[26px] font-semibold text-foreground">What should we work on?</Text>
           <Text class="max-w-[460px] text-center text-[14px] leading-[20px] text-muted-foreground">
@@ -196,6 +234,7 @@ export function EmptyState() {
           </Text>
         </View>
         <View class="w-[680px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
+          <AttachmentChips id={NEW_DRAFT} />
           <Input
             value={text()}
             onChange={({ value }) => text.set(value)}
@@ -206,6 +245,25 @@ export function EmptyState() {
             onFocus={() => setMessageFocus(true)}
             onBlur={() => setMessageFocus(false)}
             ref={(r: any) => (field = r)}
+            pasteBehavior="report"
+            onPaste={(e) => {
+              // Files become attachments, as in an agent's composer; only plain text goes in the field.
+              for (const f of e.files) attachData(NEW_DRAFT, f);
+              attachPaths(NEW_DRAFT, e.uris);
+              if (e.files.length || e.uris.length || !e.text) return;
+              if (isLargePaste(e.text)) {
+                const pasted = e.text;
+                const key = attachData(NEW_DRAFT, new File([pasted], pasteFileName(pasted), { type: "text/plain" }), pasteLabel(pasted));
+                toast("Attached the paste as a text file", "info", {
+                  label: "Paste as Text",
+                  run: () => {
+                    removeAttachment(NEW_DRAFT, key);
+                    field?.focus();
+                    field?.insertText(pasted);
+                  },
+                });
+              } else field?.insertText(e.text);
+            }}
             placeholder={missing() ? `${label()} isn't installed on this Mac` : `Message ${label()}`}
             accessibilityLabel={`First message for ${label()}`}
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
@@ -246,6 +304,19 @@ export function EmptyState() {
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}
             <View class="shrink-0 flex-row items-center gap-1">
+            <If when={provider() !== "shell"}>
+              <IconButton
+                icon="paperclip"
+                label="Attach Files"
+                tone="muted"
+                size="small"
+                onPress={async () => {
+                  const paths = await chooseFiles();
+                  attachPaths(NEW_DRAFT, paths.map((p) => "file://" + p.split("/").map(encodeURIComponent).join("/")));
+                  field?.focus();
+                }}
+              />
+            </If>
             <IconButton
               icon="more"
               label="Branch, Base and More…"
@@ -255,12 +326,12 @@ export function EmptyState() {
             />
             <BaseButton
               onPress={start}
-              disabled={busy() || !text().trim() || missing()}
+              disabled={busy() || !ready() || missing()}
               accessibilityLabel={missing() ? `${label()} isn't installed` : `Start ${label()}`}
               tooltip={missing() ? `${label()} isn't installed` : undefined}
-              class={`h-[26px] w-[26px] items-center justify-center rounded-full ${text().trim() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
+              class={`h-[26px] w-[26px] items-center justify-center rounded-full ${ready() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
             >
-              <Icon name="send" size={13} weight={2.2} tint={text().trim() ? tint("background") : tint("faint")} />
+              <Icon name="send" size={13} weight={2.2} tint={ready() ? tint("background") : tint("faint")} />
             </BaseButton>
             </View>
           </View>

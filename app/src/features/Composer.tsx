@@ -645,31 +645,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       <If when={fileSuggestions().length > 0}>
         <FileList items={fileSuggestions()} query={mentionAt(draft())?.query ?? ""} selected={slashSel()} onPick={completeFile} />
       </If>
-      <If when={files().length > 0}>
-        <View class="flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5">
-          <Each of={files()} key={(f) => f.key}>
-            {(f) => (
-              <View class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-selection pl-2 pr-1">
-                {f().path ? <Icon name={f().image ? "image" : "doc"} size={13} tint={tint("muted-foreground")} /> : <Spinner size={11} />}
-                <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-                  {f().label ?? f().name}
-                </Text>
-                {/* A large file on its way to another machine. */}
-                <If when={f().progress != null}>
-                  <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${Math.round(f().progress! * 100)}%`}</Text>
-                </If>
-                <BaseButton
-                  onPress={() => removeAttachment(props.agent.id, f().key)}
-                  accessibilityLabel={`Remove ${f().label ?? f().name}`}
-                  class="h-[18px] w-[18px] items-center justify-center rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <Icon name="close" size={10} tint={tint("muted-foreground")} />
-                </BaseButton>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
+      <AttachmentChips id={props.agent.id} />
       <Input
           ref={(r) => (input = r)}
           value={draft()}
@@ -1104,5 +1080,37 @@ export function EndedBar(props: { agent: Agent }) {
       </View>
       <Button label="Resume" icon="play" variant="prominent" onPress={() => resumeAgent(props.agent.id)} />
     </View>
+  );
+}
+
+/** The files a message will carry, each with its remove button (a spinner until it has a path). */
+export function AttachmentChips(props: { id: string; class?: string }) {
+  const files = () => attachmentsOf(props.id);
+  return (
+      <If when={files().length > 0}>
+        <View class={`flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5 ${props.class ?? ""}`}>
+          <Each of={files()} key={(f) => f.key}>
+            {(f) => (
+              <View class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-selection pl-2 pr-1">
+                {f().path ? <Icon name={f().image ? "image" : "doc"} size={13} tint={tint("muted-foreground")} /> : <Spinner size={11} />}
+                <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+                  {f().label ?? f().name}
+                </Text>
+                {/* A large file on its way to another machine. */}
+                <If when={f().progress != null}>
+                  <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${Math.round(f().progress! * 100)}%`}</Text>
+                </If>
+                <BaseButton
+                  onPress={() => removeAttachment(props.id, f().key)}
+                  accessibilityLabel={`Remove ${f().label ?? f().name}`}
+                  class="h-[18px] w-[18px] items-center justify-center rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Icon name="close" size={10} tint={tint("muted-foreground")} />
+                </BaseButton>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
   );
 }

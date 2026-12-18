@@ -93,6 +93,8 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "routines.run": (p) => mgr.runRoutine(String(p.id)),
     "fs.chooseFolder": (p) => chooseFolder(p?.prompt),
     "fs.chooseFiles": (p) => chooseFiles(p?.prompt),
+    // The start page's pasted files, kept until the agent they go to starts (agents.create images).
+    "files.stage": (p) => mgr.stageFile(p.name, p.data),
     "fs.reveal": async (p) => {
       await exec("/usr/bin/open", ["-R", sinkPath(mgr, p, { open: false })]);
       return null;

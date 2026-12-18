@@ -1102,6 +1102,8 @@ export async function createAgent(p: {
   scratch?: boolean;
   /** Another machine's slug: it starts there (`cwd` is a path on that machine). */
   machine?: string;
+  /** Files attached on the start page, as paths: the first message carries them. */
+  images?: string[];
 }, o: { select?: boolean; failure?: string } = {}) {
   const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", isLocalSlug(p.machine) ? { ...p, machine: undefined } : p));
   if (!a) return undefined;
@@ -1758,11 +1760,18 @@ export function attachData(id: string, file: File, label?: string): number {
   return key;
 }
 
+/** The start page's attachments: no agent yet, so pasted bytes wait in the core's staging folder
+ * and move into the agent's own folder when it starts (`agents.create` `images`). */
+export const NEW_DRAFT = "__new__";
+
 async function upload(id: string, key: number, name: string, file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (isRemote(agentsById()[id])) return uploadChunks(id, key, name, bytes);
   const data = toBase64(bytes);
-  const r = await putFile(id, name, data);
+  const r =
+    id === NEW_DRAFT
+      ? await run("Couldn't attach the file", () => core.call<{ path: string }>("files.stage", { name, data }))
+      : await putFile(id, name, data);
   if (r?.path) setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, path: r.path } : a)));
   else setAttachments(id, (l) => l.filter((a) => a.key !== key));
 }

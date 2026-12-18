@@ -4,7 +4,7 @@
 import { conversationMarkdown, toClipboard } from "./markdown.ts";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
@@ -110,6 +110,18 @@ function withTextImages(it: Extract<ChatItem, { kind: "user" }>): ChatItem {
 
 /** A path as a CLI's composer reads it: quoted when it has spaces. */
 export const pathArg = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
+
+const STAGE_MAX_BYTES = 25 * 1024 * 1024;
+/** A file named after `name` (made safe, never clobbering) in `dir`: written, or with no bytes
+ * only its free path chosen. */
+function writeUpload(dir: string, name: string, bytes: Buffer | undefined): string {
+  mkdirSync(dir, { recursive: true });
+  const safe = basename(String(name)).replace(/[^\w.@+-]+/g, "-").replace(/^[-.]+/, "").slice(-120) || "file";
+  let path = join(dir, safe);
+  for (let n = 2; existsSync(path); n++) path = join(dir, safe.replace(/(\.[^.]*)?$/, `-${n}$1`));
+  if (bytes) writeFileSync(path, bytes);
+  return path;
+}
 const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({
   model: labels?.[L.model],
   mode: labels?.[L.mode],
@@ -260,6 +272,8 @@ export class Session {
   customTitle?: string;
   prompt: PromptCard | null = null;
   pendingPrompt?: string;
+  /** Codex's first message with images: pasted with them (see `create`). */
+  pendingImages?: { text: string; images: string[] };
   /** A worktree setup's end was acted on. */
   setupHandled = false;
   lastTranscriptMs = 0;
@@ -1074,8 +1088,11 @@ export class AgentManager extends EventEmitter {
     // In a new worktree the first message waits for its setup (installs and the like) to end.
     if (this.setupRunning(this.worktreeOf(s)?.id)) return;
     s.pendingPrompt = undefined;
+    const withImages = s.pendingImages;
     try {
-      await this.hc.call("terminal.send", { terminal: s.term.address, text });
+      if (withImages) await this.pasteAndSubmit(s, [...withImages.images.map(pathArg), withImages.text].filter((x) => x.trim()));
+      else await this.hc.call("terminal.send", { terminal: s.term.address, text });
+      s.pendingImages = undefined;
       s.sentAny = true;
       s.tail?.lookSoon();
       s.lastSendMs = Date.now();
@@ -1205,6 +1222,8 @@ export class AgentManager extends EventEmitter {
     provider: ProviderId;
     cwd: string;
     prompt?: string;
+    /** Files for the first message: staged ones (`stageFile`) move into the agent's folder. */
+    images?: string[];
     title?: string;
     model?: string;
     mode?: string;
@@ -1275,7 +1294,13 @@ export class AgentManager extends EventEmitter {
     }
     const full: HcTerminal = { ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd };
     const s = this.adopt(full)!;
-    if (p.prompt?.trim()) this.setPending(s, p.prompt.trim());
+    const images = this.claimStaged(id, p.images);
+    const first = p.prompt?.trim() ?? "";
+    // Codex attaches an image only as a paste: kept for the first send. The saved text names the
+    // files too, so a restart before it goes still sends them, as paths.
+    if (images.length && s.provider === "codex") s.pendingImages = { text: first, images };
+    const opening = [first, images.map(pathArg).join(" ")].filter((x) => x.trim()).join("\n");
+    if (opening) this.setPending(s, opening);
     // Recent projects name the repo, not its worktrees; a scratch folder is none.
     this.touchProject(wt ? wt.repo : p.cwd);
     this.markDirty(id);
@@ -2132,13 +2157,49 @@ export class AgentManager extends EventEmitter {
    * outlives the terminal: Resume and Restore start a new one, and the CLI may read it again. */
   async putFile(id: string, name: string, base64: string): Promise<{ path: string }> {
     this.need(id);
-    const dir = join(adeHome(), "files", id);
-    mkdirSync(dir, { recursive: true });
-    const safe = basename(String(name)).replace(/[^\w.@+-]+/g, "-").replace(/^[-.]+/, "").slice(-120) || "file";
-    let path = join(dir, safe);
-    for (let n = 2; existsSync(path); n++) path = join(dir, safe.replace(/(\.[^.]*)?$/, `-${n}$1`));
-    writeFileSync(path, Buffer.from(base64, "base64"));
-    return { path };
+    return { path: writeUpload(join(adeHome(), "files", id), name, Buffer.from(String(base64), "base64")) };
+  }
+
+  /** A file for an agent not started yet (the start page's attachments): kept in files/new until
+   * `create` takes it. Ones left there over a day are let go. */
+  stageFile(name: string, base64: string): { path: string } {
+    const bytes = Buffer.from(String(base64), "base64");
+    if (bytes.length > STAGE_MAX_BYTES) throw new Error("That file is over 25 MiB.");
+    const dir = join(adeHome(), "files", "new");
+    try {
+      for (const f of readdirSync(dir)) {
+        const p = join(dir, f);
+        if (Date.now() - statSync(p).mtimeMs > 86_400_000) rmSync(p, { force: true });
+      }
+    } catch {}
+    return { path: writeUpload(dir, name, bytes) };
+  }
+
+  /** The first message's files: staged ones move into the agent's own folder, others stay as given. */
+  private claimStaged(id: string, paths: unknown): string[] {
+    if (!Array.isArray(paths)) return [];
+    const staged = join(adeHome(), "files", "new");
+    let real = staged;
+    try {
+      real = realpathSync(staged);
+    } catch {}
+    const out: string[] = [];
+    for (const p of paths.slice(0, 50)) {
+      if (typeof p !== "string" || !p.startsWith("/")) continue;
+      let at = p;
+      try {
+        at = realpathSync(p);
+      } catch {
+        continue;
+      }
+      if (at.startsWith(real + "/") && !at.slice(real.length + 1).includes("/")) {
+        const dir = join(adeHome(), "files", id);
+        const to = writeUpload(dir, basename(at), undefined);
+        renameSync(at, to);
+        out.push(to);
+      } else out.push(p);
+    }
+    return out;
   }
 
   /** The chat's latest items and how many came before them (see `chatPage`). */

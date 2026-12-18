@@ -259,6 +259,8 @@ export const METHODS: Record<string, MethodSpec> = table({
   "fs.listDirs": M(),
   "fs.chooseFolder": LOCAL,
   "fs.chooseFiles": LOCAL,
+  // The start page's attachments, before there is an agent; it starts agents on this Mac only.
+  "files.stage": LOCAL,
   "fs.apps": LOCAL,
   "fs.reveal": { route: "X", params: { id: "A", worktree: "W" } },
   "fs.openIn": { route: "X", params: { id: "A", worktree: "W" } },

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 test("pasted files land under ADE_HOME/files/<agent>, renamed on collision and sanitised", async () => {
@@ -15,4 +15,24 @@ test("pasted files land under ADE_HOME/files/<agent>, renamed on collision and s
   assert.equal(b.path, join(process.env.ADE_HOME!, "files", "abc", "shot-1-2.png"));
   assert.equal(c.path, join(process.env.ADE_HOME!, "files", "abc", "passwd"));
   assert.equal(readFileSync(b.path, "utf8"), "y");
+});
+
+test("the start page's files: staged before there is an agent, moved into its folder when it starts", async () => {
+  process.env.ADE_HOME = realpathSync(mkdtempSync(join(tmpdir(), "ade-stage-")));
+  const { AgentManager } = await import("../src/agents.ts");
+  const mgr: any = Object.create(AgentManager.prototype);
+  const a = mgr.stageFile("shot 1.png", Buffer.from("x").toString("base64"));
+  const b = mgr.stageFile("shot 1.png", Buffer.from("y").toString("base64"));
+  assert.equal(a.path, join(process.env.ADE_HOME!, "files", "new", "shot-1.png"));
+  assert.equal(b.path, join(process.env.ADE_HOME!, "files", "new", "shot-1-2.png"));
+  assert.throws(() => mgr.stageFile("big.bin", Buffer.alloc(25 * 1024 * 1024 + 1).toString("base64")), /over 25 MiB/);
+  // A dropped file elsewhere stays where it is; a relative path or a missing file is no file.
+  const other = join(process.env.ADE_HOME!, "notes.txt");
+  writeFileSync(other, "n");
+  const got = mgr.claimStaged("ag1", [a.path, b.path, other, "relative.png", join(process.env.ADE_HOME!, "gone.png")]);
+  const home = realpathSync(process.env.ADE_HOME!);
+  assert.deepEqual(got, [join(home, "files", "ag1", "shot-1.png"), join(home, "files", "ag1", "shot-1-2.png"), other]);
+  assert.equal(readFileSync(got[1], "utf8"), "y");
+  assert.ok(!existsSync(a.path), "moved, not copied");
+  assert.deepEqual(mgr.claimStaged("ag1", "not a list"), []);
 });
