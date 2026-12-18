@@ -2,7 +2,7 @@
 // ignore, or (outside git) a capped walk that skips the usual heavy folders. Paths are relative to
 // the folder asked about, "/"-separated.
 import { execFile } from "node:child_process";
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
 
 const MAX = 20_000;
@@ -64,5 +64,29 @@ export function projectPath(cwd: string, rel: string): string | null {
     return statSync(real).isFile() ? real : null;
   } catch {
     return null;
+  }
+}
+
+/** The most of a file the Files pane is sent: past it the text is cut (`truncated`). */
+export const READ_MAX = 512 * 1024;
+
+/** One of the agent's files, for the Files pane: its text (cut at `READ_MAX`), or `binary` when it
+ * isn't text (a NUL in its first 8 KiB). Only a regular file inside `cwd` (`projectPath`). */
+export function readProjectFile(cwd: string, rel: string): { path: string; size: number; text?: string; binary?: true; truncated?: true } {
+  const real = projectPath(cwd, String(rel ?? ""));
+  if (!real) throw Object.assign(new Error("That isn't one of this project's files."), { kind: "not_found" });
+  const size = statSync(real).size;
+  const fd = openSync(real, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(size, READ_MAX));
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const bytes = buf.subarray(0, n);
+    if (bytes.subarray(0, 8192).includes(0)) return { path: rel, size, binary: true };
+    let text = bytes.toString("utf8");
+    // A cut through a character: drop its broken end.
+    if (size > n) text = text.replace(/\uFFFD+$/, "");
+    return { path: rel, size, text, ...(size > n ? { truncated: true as const } : {}) };
+  } finally {
+    closeSync(fd);
   }
 }

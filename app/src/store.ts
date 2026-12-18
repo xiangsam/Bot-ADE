@@ -1886,13 +1886,40 @@ const changeScope = signal<Record<string, ChangeScope>>({});
 export const isChangesShown = () => changesShown();
 export const toggleChanges = (on = !changesShown()) => {
   if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
-  changesShown.set(on);
+  // One inspector at a time: Changes or Files.
+  batch(() => {
+    changesShown.set(on);
+    if (on) filesShown.set(false);
+  });
 };
+/** The Files pane: the agent's project, a file at a time (read where the agent runs). */
+const filesShown = signal(false);
+export const isFilesShown = () => filesShown();
+export const toggleFiles = (on = !filesShown()) => {
+  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
+  batch(() => {
+    filesShown.set(on);
+    if (on) changesShown.set(false);
+  });
+};
+export interface FileText {
+  path: string;
+  size: number;
+  text?: string;
+  binary?: true;
+  truncated?: true;
+}
+export const readProjectFile = (id: string, path: string) => core.call<FileText>("files.read", { id, path });
+/** The project's files again now, not when the 20 s cache lapses. */
+export function refreshFiles(id: string) {
+  delete filesAsked[id];
+  filesOf(id);
+}
 /** A worktree agent's changes are its branch's by default; other agents', what isn't committed. */
 export const changeScopeOf = (id: string): ChangeScope => changeScope()[id] ?? (agentsById()[id]?.worktree ? "branch" : "uncommitted");
 export const setChangeScope = (id: string, scope: ChangeScope) => changeScope.update((m) => ({ ...m, [id]: scope }));
 export const loadChanges = (id: string, scope: ChangeScope) =>
-  core.call<{ diff: string | null; base?: string; turn?: number; running?: boolean }>("changes.diff", { id, scope });
+  core.call<{ diff: string | null; base?: string; turn?: number; running?: boolean; noGit?: boolean }>("changes.diff", { id, scope });
 
 // ---- git around an agent: its turns, and commit / push / pull request ----------------------
 export interface RepoState {

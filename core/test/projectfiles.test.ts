@@ -26,3 +26,26 @@ test("only a regular file inside the agent's folder may be opened", () => {
     rmSync(top, { recursive: true, force: true });
   }
 });
+
+test("the Files pane reads text, cut at its cap; binary files and others' files are refused", async () => {
+  const { readProjectFile, READ_MAX } = await import("../src/projectfiles.ts");
+  const top = mkdtempSync(join(tmpdir(), "ade-rf-"));
+  const cwd = join(top, "repo");
+  mkdirSync(cwd, { recursive: true });
+  writeFileSync(join(cwd, "a.ts"), "const a = 1;\n");
+  writeFileSync(join(cwd, "pic.png"), Buffer.from([0x89, 0x50, 0x00, 0x01]));
+  // A big file whose cut falls inside a three-byte character.
+  writeFileSync(join(cwd, "big.txt"), "x".repeat(READ_MAX - 1) + "€€");
+  writeFileSync(join(top, "secret.txt"), "s");
+  try {
+    assert.deepEqual(readProjectFile(cwd, "a.ts"), { path: "a.ts", size: 13, text: "const a = 1;\n" });
+    assert.deepEqual(readProjectFile(cwd, "pic.png"), { path: "pic.png", size: 4, binary: true });
+    const big = readProjectFile(cwd, "big.txt");
+    assert.equal(big.truncated, true);
+    assert.equal(big.text, "x".repeat(READ_MAX - 1));
+    assert.throws(() => readProjectFile(cwd, "../secret.txt"), /isn't one of this project's files/);
+    assert.throws(() => readProjectFile(cwd, "nope.ts"), /isn't one of this project's files/);
+  } finally {
+    rmSync(top, { recursive: true, force: true });
+  }
+});

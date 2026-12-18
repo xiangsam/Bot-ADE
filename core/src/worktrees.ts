@@ -111,6 +111,13 @@ export function git(cwd: string, args: string[], timeoutMs = 60_000): Promise<st
   );
 }
 
+let gitThere: Promise<boolean> | undefined;
+/** Whether git can run on this machine at all (asked once): without it every folder looks like no
+ * repository, which isn't what to tell the user. */
+export function hasGit(): Promise<boolean> {
+  return (gitThere ??= new Promise((res) => execFile("git", ["--version"], { timeout: 10_000 }, (err) => res(!err))));
+}
+
 /** The repo a folder belongs to (its main checkout, also from inside a worktree), or null. */
 export async function repoOf(cwd: string): Promise<string | null> {
   try {

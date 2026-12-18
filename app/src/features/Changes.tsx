@@ -7,7 +7,7 @@ import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { AlertDialog, Input } from "nsh/base";
 import { commentRange, commentText, numberDiff, type DiffRow } from "../lib/diff";
-import { agentById, capsOf, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
+import { agentById, isRemote, machineName, capsOf, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
 import { Button } from "../ui/Button";
 import { GitBar } from "./Git";
 import { IconButton } from "../ui/Button";
@@ -186,7 +186,8 @@ export function ChangesPanel(props: { id: string }) {
     try {
       const r = await loadChanges(props.id, scope());
       if (my !== seq) return;
-      error.set(r.diff === null ? "Not in a git repository." : null);
+      const where = isRemote(a()) ? machineName(a()!.machine) : "this Mac";
+      error.set(r.diff === null ? (r.noGit ? `Git isn't installed on ${where}.` : "Not in a git repository.") : null);
       base.set(r.base);
       turn.set({ n: r.turn, running: r.running });
       const list = parseDiff(r.diff ?? "");

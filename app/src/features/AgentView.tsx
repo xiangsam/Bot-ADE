@@ -4,13 +4,14 @@ import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
+import { FilesPanel } from "./Files";
 import { SubagentSheet } from "./Subagent";
 import { worktreeSummary } from "./Sidebar";
 import { dur, reduced, settle } from "../ui/motion";
@@ -140,6 +141,15 @@ function Toolbar(props: { id: string }) {
             const at = e?.pagePosition && e.position ? { x: e.pagePosition.x - e.position.x, y: e.pagePosition.y - e.position.y + 30 } : e?.pagePosition;
             Menu.popup(scriptsMenu(props.id, await refreshScripts(props.id)), at);
           }}
+        />
+      </If>
+      <If when={a()?.role !== "bot" && a()?.cwd}>
+        <IconButton
+          icon="folder"
+          label={isFilesShown() ? "Hide Files" : "Show Files"}
+          tone="muted"
+          selected={isFilesShown()}
+          onPress={() => toggleFiles()}
         />
       </If>
       <If when={a()?.role !== "bot"}>
@@ -318,6 +328,9 @@ export function AgentView(props: { id: string }) {
         <Body id={props.id} />
         <If when={isChangesShown()}>
           <ChangesPanel id={props.id} />
+        </If>
+        <If when={isFilesShown() && agentById(props.id)?.role !== "bot"}>
+          <FilesPanel id={props.id} />
         </If>
       </View>
       <SubagentSheet />

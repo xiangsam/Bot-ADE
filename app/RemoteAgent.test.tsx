@@ -300,3 +300,32 @@ test("store: an empty machine has no group (but one that needs you does, under A
   s.setMachinesFixture([{ slug: "local", name: "Studio", state: "local", caps }, { slug: "buildbox", name: "buildbox", state: "incompatible", caps }]);
   expect(s.offlineText(s.agentById("buildbox:b1")!)).toBe("buildbox needs an update");
 });
+
+test("a remote agent's Files pane shows that machine's files; its Changes pane, that machine's diff", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.press("Show Files");
+  await app.waitFor("label:src, folder");
+  // Folders first, closed; files under the root after them.
+  expect(app.shows("label:README.md")).toBe(true);
+  expect(app.shows("label:parse.ts")).toBe(false);
+  await app.press("label:src, folder");
+  await app.press("label:parse.ts");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("return lex(src);")));
+  expect(callList(app)).toContain("files.read");
+  // A binary file says so instead of showing bytes.
+  await app.type("Filter files", "logo");
+  await app.press("label:assets/logo.png");
+  await app.waitFor("text:A binary file: nothing to show as text.");
+  // Changes takes the same place: one inspector at a time.
+  await app.press("Show Changes");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("1 file · +1 −1")));
+  expect(app.shows("label:Files")).toBe(false);
+});
+
+test("a machine without git: the Changes pane says git is missing there, not that there's no repository", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Remote shell");
+  await app.press("Show Changes");
+  await app.waitFor("text:Git isn't installed on buildbox.");
+});

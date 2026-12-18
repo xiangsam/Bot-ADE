@@ -9,7 +9,8 @@ import { dispatchOptions } from "./bot.ts";
 import { installedClis } from "./installed.ts";
 import { conversationMarkdown } from "./markdown.ts";
 import { listModels } from "./models.ts";
-import { projectFiles } from "./projectfiles.ts";
+import { projectFiles, readProjectFile } from "./projectfiles.ts";
+import { hasGit } from "./worktrees.ts";
 import { EFFORTS, MODES } from "./providers.ts";
 import { searchArchived } from "./sessions.ts";
 import { slashCommands } from "./slash.ts";
@@ -72,6 +73,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.rename": (p) => mgr.rename(p.id, p.title),
     "agents.seen": (p) => mgr.markSeen(p.id),
     "files.list": (p) => projectFiles(mgr.cwdOf(String(p.id))),
+    "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
     "agents.queue": (p) => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images)),
     "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
@@ -135,7 +137,11 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       }),
     "worktrees.pullRequest": (p) => mgr.pullRequestBranch(String(p?.cwd ?? ""), String(p?.pr ?? "")),
     "worktrees.diff": (p) => mgr.worktreeDiff(String(p.id)),
-    "changes.diff": (p) => (p.scope === "turn" ? mgr.turnDiff(String(p.id), p.turn ? Number(p.turn) : undefined) : mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted")),
+    "changes.diff": async (p) => {
+      const r = await (p.scope === "turn" ? mgr.turnDiff(String(p.id), p.turn ? Number(p.turn) : undefined) : mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted"));
+      // No repository because there is no git: the pane says that instead.
+      return r && r.diff === null && !(await hasGit()) ? { ...r, noGit: true } : r;
+    },
     // Git around an agent (git.ts): its turns as checkpoints, and commit / push / pull request.
     "turns.list": (p) => mgr.turns(String(p.id)),
     "turns.restore": (p) => mgr.restoreTurn(String(p.id), Number(p.n)),

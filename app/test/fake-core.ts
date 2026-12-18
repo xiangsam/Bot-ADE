@@ -143,11 +143,20 @@ async function handle(m: string, p: any): Promise<unknown> {
       return { branch: "ade/fix", detached: false, upstream: "origin/ade/fix", ahead: 0, behind: 0, remote: "origin", dirty: 0, hasCommits: true, gh: true };
     case "git.pr":
       return { number: 12, url: "https://github.com/example/app/pull/12", title: "Port the parser", state: "OPEN", draft: false, checks: "pass" };
+    // buildbox's project, read there: the Files pane and the Changes pane of a remote agent.
+    case "files.list":
+      return ["README.md", "src/parse.ts", "src/lex/token.ts", "assets/logo.png"];
+    case "files.read":
+      if (p.path === "assets/logo.png") return { path: p.path, size: 2048, binary: true };
+      if (p.path === "src/parse.ts") return { path: p.path, size: 58, text: "export function parse(src: string) {\n  return lex(src);\n}\n" };
+      throw Object.assign(new Error("That isn't one of this project's files."), { kind: "not_found" });
+    case "changes.diff":
+      if (p.id === "buildbox:s1") return { diff: null, noGit: true };
+      return { diff: "diff --git a/src/parse.ts b/src/parse.ts\n--- a/src/parse.ts\n+++ b/src/parse.ts\n@@ -1,3 +1,3 @@\n export function parse(src: string) {\n-  return tokens(src);\n+  return lex(src);\n }\n" };
     case "turns.list":
     case "worktrees.list":
     case "archive.list":
     case "sessions.list":
-    case "files.list":
     case "agents.commands":
       return [];
     case "prefs.get":

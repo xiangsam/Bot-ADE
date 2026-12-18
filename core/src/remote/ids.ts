@@ -192,6 +192,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "agents.answer": I({ cli: true, prefix: true }),
   "agents.inspect": I({ cli: true, prefix: true, reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug } : r) }),
   "files.list": I(),
+  "files.read": I(),
   "chat.open": I({
     reply: (r, slug, name, x) => {
       const o = withItems(r, slug, name, x);
