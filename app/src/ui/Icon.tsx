@@ -51,6 +51,10 @@ export type IconName =
   | "refresh"
   | "target"
   | "bars"
+  | "shield"
+  | "shield-check"
+  | "eye"
+  | "pause"
   | "flow"
   | "history";
 
@@ -478,7 +482,41 @@ const glyphs: Record<IconName, Draw> = {
     line(c, [10, 15.5, 10, 8.5]);
     line(c, [15, 15.5, 15, 4.5]);
   },
+  // Permission modes: asks first (a shield), decides itself (a shield with a check), only looks
+  // (an eye), plans before acting (paused, as Claude Code's ⏸ plan mode).
+  shield: (c) => shieldPath(c),
+  "shield-check": (c) => {
+    shieldPath(c);
+    line(c, [7.4, 10.1, 9.3, 12, 12.7, 8.4]);
+  },
+  eye: (c) => {
+    c.beginPath();
+    c.moveTo(2.8, 10);
+    c.quadraticCurveTo(10, 2.2, 17.2, 10);
+    c.quadraticCurveTo(10, 17.8, 2.8, 10);
+    c.closePath();
+    c.stroke();
+    c.beginPath();
+    c.arc(10, 10, 2.3, 0, Math.PI * 2);
+    c.stroke();
+  },
+  pause: (c) => {
+    line(c, [7.5, 5.5, 7.5, 14.5]);
+    line(c, [12.5, 5.5, 12.5, 14.5]);
+  },
 };
+
+function shieldPath(c: CanvasRenderingContext2D) {
+  c.beginPath();
+  c.moveTo(10, 2.8);
+  c.lineTo(15.8, 5);
+  c.lineTo(15.8, 9.6);
+  c.bezierCurveTo(15.8, 13.2, 13.4, 15.8, 10, 17.2);
+  c.bezierCurveTo(6.6, 15.8, 4.2, 13.2, 4.2, 9.6);
+  c.lineTo(4.2, 5);
+  c.closePath();
+  c.stroke();
+}
 
 export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number }) {
   const size = () => props.size ?? 16;

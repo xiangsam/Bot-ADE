@@ -62,6 +62,7 @@ import { HarnessHero } from "../ui/HarnessHero";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { archiveAsks, confirmArchive } from "./actions";
+import { modeIcon } from "../lib/modeicons";
 import { cliMissing, showInstall, Welcome } from "./Welcome";
 
 export function EmptyState() {
@@ -121,8 +122,8 @@ export function EmptyState() {
   const modeItems = (): any[] =>
       [
         { label: modes()?.label ?? "Mode", disabled: true },
-        { label: "Default", checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
-        ...(modes()?.options ?? []).map((o) => ({ label: o.label, checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
+        { label: "Default", icon: modeIcon(provider(), "default"), checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
+        ...(modes()?.options ?? []).map((o) => ({ label: o.label, icon: modeIcon(provider(), o.id), checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
       ];
   const missing = () => cliMissing(provider());
   const start = async () => {
@@ -285,6 +286,7 @@ export function EmptyState() {
             </If>
             <If when={provider() !== "shell" && modes()}>
               <PickDown
+                icon={modeIcon(provider(), mode() || "default")}
                 label={modes()?.options.find((o) => o.id === mode())?.label ?? `Default ${(modes()?.label ?? "mode").toLowerCase()}`}
                 a11y={`${modes()?.label ?? "Mode"}: ${modes()?.options.find((o) => o.id === mode())?.label ?? "Default"}. Change`}
                 items={modeItems}

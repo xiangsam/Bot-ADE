@@ -69,6 +69,7 @@ import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { limitReset } from "../lib/limits";
 import { bindCommand } from "../lib/commands";
 import { wakeText } from "../lib/snooze";
+import { modeIcon } from "../lib/modeicons";
 import { ASKS_PERMISSION, PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
 
@@ -765,7 +766,12 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           />
         </If>
         <If when={props.agent.provider !== "shell" && modesOn(props.agent.machine, props.agent.provider)}>
-          <PickDown label={modeText(props.agent)} a11y={`${modeText(props.agent)}. Change`} items={() => offlineInert(offline(), modeMenu(props.agent))} />
+          <PickDown
+            icon={modeIcon(props.agent.provider, props.agent.modeLabel)}
+            label={modeText(props.agent)}
+            a11y={`${modeText(props.agent)}. Change`}
+            items={() => offlineInert(offline(), modeMenu(props.agent))}
+          />
         </If>
         <View class="flex-1" />
         <If when={props.agent.usage}>
@@ -914,8 +920,8 @@ export function modeMenu(a: Agent): any[] {
   return [
     { label: set?.label ?? "Mode", disabled: true },
     ...(list.length
-      ? list.map((m) => ({ label: m, checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
-      : [{ label: current, checked: true, onSelect: () => {} }]),
+      ? list.map((m) => ({ label: m, icon: modeIcon(a.provider, m), checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
+      : [{ label: current, icon: modeIcon(a.provider, current), checked: true, onSelect: () => {} }]),
     { type: "separator" as const },
     // Codex's Plan mode sits beside its access level, toggled in place.
     ...(a.provider === "codex" && a.state !== "ended"
