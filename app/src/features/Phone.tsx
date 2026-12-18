@@ -2,12 +2,12 @@
 // the relay and its operator token (kept by the core, never shown again), the Pair iPhone sheet with
 // its QR code, and the phones paired. The core holds the keys and the route (remote/phone.ts).
 import { Clipboard, cleanup, effect, Image, signal, Text, View } from "nsh";
-import { AlertDialog, Dialog, Input } from "nsh/base";
+import { AlertDialog, Button as BaseButton, Dialog, Input } from "nsh/base";
 import type { PhoneDevice, PhonePairing, PhoneSettings } from "../lib/core";
 import { listTime } from "../lib/format";
 import { pairPhone, phonePaired, phoneSettings, refreshPhone, removePhone, setPhone, toast } from "../store";
 import { Button } from "../ui/Button";
-import { Group, Row } from "../ui/Form";
+import { EmptyRow, Group, PaneHeader, Row, Value } from "../ui/Form";
 import { Toggle } from "../ui/Toggle";
 import { CodeText } from "./Machines";
 
@@ -56,21 +56,25 @@ async function confirmRemove(d: PhoneDevice) {
   if (await removePhone(d.id)) toast(`Removed ${d.name}`);
 }
 
+const FIELD = "h-[24px] w-[220px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring";
+
 export function PhonePane() {
   void refreshPhone();
   const s = () => phoneSettings();
   const pairing = signal(false);
   const endpoint = signal<string | null>(null);
   const token = signal("");
-  const error = signal("");
+  /** What the core refused last, said under the row it came from. */
+  const error = signal<{ at: "access" | "relay" | "token"; text: string } | null>(null);
   const relayShown = () => endpoint() ?? s()?.relay?.endpoint ?? "";
-  const save = async (p: Parameters<typeof setPhone>[0]) => {
-    error.set("");
+  const errorAt = (at: "access" | "relay" | "token") => (error()?.at === at ? error()!.text : undefined);
+  const save = async (p: Parameters<typeof setPhone>[0], at: "access" | "relay" | "token") => {
+    error.set(null);
     try {
       await setPhone(p);
       return true;
     } catch (e) {
-      error.set((e as Error).message ?? String(e));
+      error.set({ at, text: (e as Error).message ?? String(e) });
       return false;
     }
   };
@@ -78,12 +82,12 @@ export function PhonePane() {
     const v = endpoint();
     if (v === null || v.trim() === (s()?.relay?.endpoint ?? "")) return;
     if (!v.trim()) return;
-    if (await save({ endpoint: v.trim() })) endpoint.set(null);
+    if (await save({ endpoint: v.trim() }, "relay")) endpoint.set(null);
   };
   const saveToken = async () => {
     const t = token().trim();
     if (!t) return;
-    if (await save({ token: t })) token.set("");
+    if (await save({ token: t }, "token")) token.set("");
   };
   const toggle = async (on: boolean) => {
     // What is typed but not yet kept goes with the switch.
@@ -91,51 +95,83 @@ export function PhonePane() {
     const v = endpoint();
     if (on && v !== null && v.trim()) p.endpoint = v.trim();
     if (on && token().trim()) p.token = token().trim();
-    if (await save(p)) {
+    if (await save(p, "access")) {
       endpoint.set(null);
       token.set("");
     }
   };
+  const suggested = () => (!s()?.relay ? s()?.suggestedRelay : undefined);
   const useSuggested = () => {
     const r = s()?.suggestedRelay;
-    if (r) void save({ endpoint: r.endpoint, useTls: r.useTls }).then((ok) => ok && endpoint.set(null));
+    if (r) void save({ endpoint: r.endpoint, useTls: r.useTls }, "relay").then((ok) => ok && endpoint.set(null));
   };
+  const devices = () => s()?.devices ?? [];
   return (
     <>
-      <View class="px-1">
-        <Text class="text-[12px] leading-[16px] text-muted-foreground">
-          Use Shepherd from your iPhone: see your agents and threads, answer them and start new ones, here and on your other machines. The phone reaches this Mac through your relay, encrypted end to end.
-        </Text>
-      </View>
-      <Group title="Phone access">
-        <Row label="Phone access" detail={s() ? phoneStateText(s()!) : undefined} warn={s()?.enabled && s()?.error ? s()!.error : undefined}>
-          <View class="flex-row items-center gap-2">
-            <View class={`h-[7px] w-[7px] rounded-full ${s() ? phoneDotClass(s()!) : "bg-faint"}`} />
-            <Toggle checked={!!s()?.enabled} onChange={(e) => void toggle(e.checked)} accessibilityLabel="Phone access" />
-          </View>
+      <PaneHeader title="Phone">
+        <Button label="Pair iPhone…" size="small" disabled={!s()?.enabled} tooltip={s()?.enabled ? undefined : "Turn on Phone access first"} onPress={() => pairing.set(true)} />
+      </PaneHeader>
+      <Group>
+        <Row
+          label="Phone access"
+          dot={s() ? phoneDotClass(s()!) : "bg-faint"}
+          detail={s() ? phoneStateText(s()!) : undefined}
+          warn={errorAt("access") ?? (s()?.enabled && s()?.error ? s()!.error : undefined)}
+          last
+        >
+          <Toggle checked={!!s()?.enabled} onChange={(e) => void toggle(e.checked)} accessibilityLabel="Phone access" />
         </Row>
-        <Row label="Relay" detail={!s()?.relay && s()?.suggestedRelay ? `Your machines use ${s()!.suggestedRelay!.endpoint}` : "host:port"}>
-          <View class="flex-row items-center gap-2">
-            <If when={!s()?.relay && s()?.suggestedRelay}>
-              <Button label="Use It" size="small" onPress={useSuggested} />
+      </Group>
+      <Group title="Paired phones">
+        <If when={devices().length > 0} else={<EmptyRow text="No paired phones" />}>
+          <Each of={devices()} key={(d) => d.id}>
+            {(d) => (
+              <View accessibilityLabel={`Phone ${d().name}, ${phoneSeenText(d())}`}>
+                <Row label={d().name} dot={d().online ? "bg-success" : "bg-faint"} detail={`${phoneSeenText(d())} · ${d().fingerprint}`} last={d().id === devices()[devices().length - 1]?.id}>
+                  <Button label="Remove…" size="small" variant="destructive" onPress={() => void confirmRemove(d())} />
+                </Row>
+              </View>
+            )}
+          </Each>
+        </If>
+      </Group>
+      <Group title="Relay">
+        <Row
+          label="Address"
+          warn={errorAt("relay")}
+          accessory={
+            <If when={suggested()}>
+              <BaseButton
+                onPress={useSuggested}
+                accessibilityLabel={`Use ${suggested()!.endpoint}`}
+                class="self-start rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Text class="text-[11px] text-primary">{`Use ${suggested()!.endpoint}`}</Text>
+              </BaseButton>
             </If>
-            <Input
-              value={relayShown()}
-              onChange={({ value }) => endpoint.set(value)}
-              onBlur={() => void saveRelay()}
-              onSubmit={() => void saveRelay()}
-              placeholder="relay.example.net:7440"
-              accessibilityLabel="Relay address"
-              autoCorrect={false}
-              autoCapitalize="none"
-              class="h-[24px] w-[220px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
-            />
-          </View>
+          }
+        >
+          <Input
+            value={relayShown()}
+            onChange={({ value }) => endpoint.set(value)}
+            onBlur={() => void saveRelay()}
+            onSubmit={() => void saveRelay()}
+            placeholder={suggested()?.endpoint ?? "relay.example.net:7440"}
+            accessibilityLabel="Relay address"
+            autoCorrect={false}
+            autoCapitalize="none"
+            class={FIELD}
+          />
         </Row>
-        <Row label="TLS" detail="Use wss:// once the relay has a certificate.">
-          <Toggle checked={!!s()?.relay?.useTls} disabled={!s()?.relay} onChange={(e) => void save({ useTls: e.checked })} accessibilityLabel="Relay TLS" />
+        <Row label="TLS" help="Use wss:// once the relay has a certificate.">
+          <Toggle checked={!!s()?.relay?.useTls} disabled={!s()?.relay} onChange={(e) => void save({ useTls: e.checked }, "relay")} accessibilityLabel="Relay TLS" />
         </Row>
-        <Row label="Operator token" detail={s()?.hasToken ? "Saved on this Mac. Enter a new one to replace it." : "The relay's operator token, entered once."} last>
+        <Row
+          label="Operator token"
+          help={s()?.hasToken ? "Saved on this Mac. Enter a new one to replace it." : "The relay's operator token, entered once."}
+          warn={errorAt("token")}
+          last={!s()?.fingerprint}
+        >
           <Input
             value={token()}
             masked
@@ -146,39 +182,15 @@ export function PhonePane() {
             accessibilityLabel="Operator token"
             autoCorrect={false}
             autoCapitalize="none"
-            class="h-[24px] w-[220px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
+            class={FIELD}
           />
         </Row>
+        <If when={s()?.fingerprint}>
+          <Row label="This Mac's key" help="Your phone shows this key when it pairs: check that they match." last>
+            <Value mono text={s()!.fingerprint!} />
+          </Row>
+        </If>
       </Group>
-      <If when={error()}>
-        <Text class="px-1 text-[12px] leading-[16px] text-destructive">{error()}</Text>
-      </If>
-      <View class="flex-row items-center gap-3">
-        <View class="flex-1 px-1">
-          <Text class="text-[12px] text-muted-foreground">{s()?.fingerprint ? `This Mac's key: ${s()!.fingerprint}` : ""}</Text>
-        </View>
-        <Button label="Pair iPhone…" size="small" disabled={!s()?.enabled} onPress={() => pairing.set(true)} />
-      </View>
-      <If
-        when={(s()?.devices.length ?? 0) > 0}
-        else={
-          <View class="px-1">
-            <Text class="text-[12px] text-faint">No phones yet. Turn on Phone access, then Pair iPhone… and scan the code with the iPhone's Camera.</Text>
-          </View>
-        }
-      >
-        <Group title="Paired phones">
-          <Each of={s()!.devices} key={(d) => d.id}>
-            {(d) => (
-              <View accessibilityLabel={`Phone ${d().name}, ${phoneSeenText(d())}`}>
-                <Row label={d().name} detail={`${phoneSeenText(d())} · ${d().fingerprint}`} last={d().id === s()!.devices[s()!.devices.length - 1].id}>
-                  <Button label="Remove…" size="small" variant="destructive" onPress={() => void confirmRemove(d())} />
-                </Row>
-              </View>
-            )}
-          </Each>
-        </Group>
-      </If>
       <PairPhoneSheet open={pairing()} onClose={() => pairing.set(false)} />
     </>
   );

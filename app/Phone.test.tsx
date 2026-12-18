@@ -10,8 +10,12 @@ test("off at first: the switch needs a relay and a token; a machine's relay is o
   expect(app.texts()).toContain("Phone");
   expect(app.texts()).toContain("Off");
   expect(app.enabled("Pair iPhone…")).toBe(false);
-  expect(app.texts()).toContain("Your machines use relay.example.net:7440");
-  expect(app.texts()).toContain("This Mac's key: sha256:5e1f00aa");
+  // No prose; the machines' relay is one click away, and this Mac's key is a quiet row of Relay.
+  expect(app.texts().some((t) => t.startsWith("Use Shepherd from your iPhone"))).toBe(false);
+  expect(app.texts()).toContain("Use relay.example.net:7440");
+  expect(app.texts()).toContain("This Mac's key");
+  expect(app.texts()).toContain("sha256:5e1f00aa");
+  expect(app.texts()).toContain("No paired phones");
   // Nothing set: the core says what's missing, and the switch stays off.
   await app.press("Phone access");
   await app.waitFor("text:Enter the relay's address and its operator token first.");
@@ -20,19 +24,20 @@ test("off at first: the switch needs a relay and a token; a machine's relay is o
   await app.type("Relay address", "nope");
   await app.submit("Relay address");
   await app.waitFor("text:The relay's address is host:port, as in relay.example.net:7440.");
-  // Use It takes the machines' relay; the token is typed once and never shown back.
-  await app.press("Use It");
+  // "Use relay…" takes the machines' relay, then goes; the token is typed once and never shown back.
+  await app.press("Use relay.example.net:7440");
   await app.waitUntil(() => app.value("Relay address") === "relay.example.net:7440");
+  expect(app.shows("Use relay.example.net:7440")).toBe(false);
   await app.type("Operator token", "op-secret-123");
   await app.submit("Operator token");
-  await app.waitFor("text:Saved on this Mac. Enter a new one to replace it.");
+  await app.waitFor("label:Saved on this Mac. Enter a new one to replace it.");
   expect(app.value("Operator token")).toBe("");
   expect(app.texts().some((t) => t.includes("op-secret-123") && !t.startsWith("params: "))).toBe(false);
   await app.press("Phone access");
   await app.waitFor("text:Ready for your phone");
   expect(app.enabled("Pair iPhone…")).toBe(true);
   expect(setParams(app).at(-1)).toEqual({ enabled: true });
-  expect(app.texts()).toContain("No phones yet. Turn on Phone access, then Pair iPhone… and scan the code with the iPhone's Camera.");
+  expect(app.texts()).toContain("No paired phones");
 });
 
 test("Pair iPhone: the code, the key and a countdown; Copy Link only on a click; a pairing closes it", async () => {
@@ -68,7 +73,7 @@ test("a paired phone shows when it was last seen; Remove… asks first, then it'
   expect(d?.message).toContain("can't reach this Mac any more");
   expect(called(app, "phone.remove")).toBe(true);
   await app.waitUntil(() => !app.shows("label:Phone Work iPhone, Last seen 2:02 PM"));
-  await app.waitFor("text:No phones yet. Turn on Phone access, then Pair iPhone… and scan the code with the iPhone's Camera.");
+  await app.waitFor("text:No paired phones");
 });
 
 test("phone words: states, dots and the countdown", async () => {

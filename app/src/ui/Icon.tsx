@@ -60,7 +60,8 @@ export type IconName =
   | "flow"
   | "history"
   | "moon"
-  | "phone";
+  | "phone"
+  | "info";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -416,6 +417,16 @@ const glyphs: Record<IconName, Draw> = {
     c.beginPath();
     c.arc(10, 10, 6, 0, Math.PI * 2);
     c.stroke();
+  },
+  // SF's info.circle: a ring with a dot and a stem.
+  info: (c) => {
+    c.beginPath();
+    c.arc(10, 10, 7, 0, Math.PI * 2);
+    c.stroke();
+    line(c, [10, 9, 10, 13.8]);
+    c.beginPath();
+    c.arc(10, 6.4, 0.95, 0, Math.PI * 2);
+    c.fill();
   },
   // A to-do in progress: a ring with its right half filled (◐ turned, as Reminders' partial state).
   "circle-half": (c) => {

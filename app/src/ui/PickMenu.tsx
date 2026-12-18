@@ -17,6 +17,8 @@ export interface PickItem {
   glyph?: ProviderId;
   checked?: boolean;
   disabled?: boolean;
+  /** Red, as a menu's Remove… is: last, after a separator. */
+  destructive?: boolean;
   onSelect?: () => void;
   submenu?: readonly (PickItem | null | undefined | false)[];
   /** Ignored here (the system menus' own). */
@@ -124,12 +126,12 @@ function Face(props: { item: PickItem; lead: boolean; more?: boolean }) {
             <ProviderGlyph provider={props.item.glyph!} size={13} active />
           </If>
           <If when={props.item.icon && !props.item.glyph}>
-            <Icon name={props.item.icon!} size={14} tint={tint("muted-foreground")} />
+            <Icon name={props.item.icon!} size={14} tint={tint(props.item.destructive ? "destructive" : "muted-foreground")} />
           </If>
         </View>
       </If>
       <View class="min-w-0 flex-1 gap-[1px]">
-        <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+        <Text class={`text-[13px] ${props.item.destructive ? "text-destructive" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
           {props.item.label ?? ""}
         </Text>
         <If when={props.item.detail}>

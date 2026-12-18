@@ -37,7 +37,7 @@ export function TerminalFontRows() {
   const size = () => terminalFontSize();
   return (
     <>
-      <Row label="Terminal font">
+      <Row label="Font">
         <If
           when={typing()}
           else={
@@ -65,7 +65,7 @@ export function TerminalFontRows() {
           />
         </If>
       </Row>
-      <Row label="Terminal font size">
+      <Row label="Size">
         <PickDown
           keep
           label={`${size()} pt`}

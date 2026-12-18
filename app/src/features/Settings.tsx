@@ -35,7 +35,7 @@ import { Toggle } from "../ui/Toggle";
 import { cleanUpNow } from "./actions";
 import { COMMANDS, conflictsOf, keyLabel, keyOf, keystrokeOf, takenBy, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
 import { tint } from "../ui/theme";
-import { Group, Row } from "../ui/Form";
+import { Group, PaneHeader, Row } from "../ui/Form";
 import { MachinesPane } from "./Machines";
 import { PhonePane } from "./Phone";
 import { TerminalFontRows } from "./TerminalFont";
@@ -73,8 +73,8 @@ export function SettingsView() {
           )}
         </Each>
       </View>
-      <Scroll class="flex-1" contentClass="gap-5 px-7 pt-[46px] pb-7">
-        <Text class="text-[17px] font-semibold text-foreground">{PANES.find((p) => p.id === pane())?.label ?? ""}</Text>
+      {/* Each pane opens with its own header (title, main action) in the title bar's row, then groups. */}
+      <Scroll class="flex-1" contentClass="gap-5 px-7 pt-[12px] pb-7">
         <If when={pane() === "general"}>
           <General />
         </If>
@@ -100,8 +100,10 @@ export function SettingsView() {
           <Advanced />
         </If>
       </Scroll>
-      {/* The hidden title bar's strip moves the window, over both columns. */}
-      <View class="absolute left-0 right-0 top-0 h-[40px]" desktop={{ windowDrag: true }} />
+      {/* The hidden title bar's strip moves the window over the source list; each pane's header
+          does over the form (its button stays pressable). */}
+      <View class="absolute left-0 top-0 h-[40px] w-[180px]" desktop={{ windowDrag: true }} />
+      <View class="absolute left-[180px] right-0 top-0 h-[12px]" desktop={{ windowDrag: true }} />
     </View>
   );
 }
@@ -124,8 +126,9 @@ function General() {
   const provider = () => settings().defaultProvider ?? "claude";
   return (
     <>
-      <Group footnote="New Agent starts with this one, then remembers the last one you used.">
-        <Row label="Default agent" last>
+      <PaneHeader title="General" />
+      <Group>
+        <Row label="Default agent" help="New Agent starts with this one, then remembers the last one you used.">
           <PullDown
             flush
             label={PROVIDER_LABEL[provider()]}
@@ -141,8 +144,6 @@ function General() {
             }
           />
         </Row>
-      </Group>
-      <Group footnote={`File links in replies and the command palette's files open here, at the line when there is one.`}>
         <Row label="Open files in" last>
           <PullDown
             flush
@@ -175,12 +176,11 @@ export function ShortcutsPane() {
   const groups = (["General", "Agent", "Chat"] as const).map((g) => ({ title: g, list: COMMANDS.filter((c) => c.group === g) }));
   return (
     <>
-      <View class="flex-row items-center gap-3">
-        <Text class="flex-1 px-1 text-[12px] text-muted-foreground">Click a shortcut, then press the new keys. Esc cancels; ⌫ clears it.</Text>
+      <PaneHeader title="Shortcuts">
         <If when={!!settings().keys}>
           <Button label="Restore Defaults" size="small" onPress={resetKeys} />
         </If>
-      </View>
+      </PaneHeader>
       <Each of={groups} key={(g) => g.title}>
         {(g) => (
           <Group title={g().title}>
@@ -233,6 +233,7 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
       captureKeys={props.recording ? "all" : "none"}
       accessibilityLabel={`${props.command.label}: ${props.recording ? "type the new shortcut" : keyLabel(props.command.id) || "none"}`}
       accessibilityHint="Press to change"
+      tooltip={props.recording ? undefined : "Click, then press the new keys. Esc cancels; ⌫ clears it."}
       onPress={() => {
         props.onRecord(!props.recording);
         ref?.focus?.();
@@ -294,12 +295,10 @@ function Worktrees() {
   cleanup(savePrefix);
   const c = () => settings().cleanup ?? {};
   return (
-    <>
     <Group title="Worktrees">
       <Row
-        last
         label="Branch prefix"
-        detail={`New branches are named like ${branchPrefix()}fix-login.${branchPrefix() && !/[\/-]$/.test(branchPrefix()) ? " End it with / to keep them in a folder." : ""}`}
+        help={`New branches are named like ${branchPrefix()}fix-login.${branchPrefix() && !/[\/-]$/.test(branchPrefix()) ? " End it with / to keep them in a folder." : ""}`}
         warn={typeof settings().branchPrefix === "string" && branchPrefix() !== settings().branchPrefix!.trim() ? "Only letters, digits and . _ - / work here, so ade/ is used." : undefined}
       >
         <Input
@@ -319,16 +318,17 @@ function Worktrees() {
           class="h-[24px] w-[108px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
         />
       </Row>
-    </Group>
-    <Group footnote="Only worktrees Shepherd made. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept.">
-      <Row label="Clean up after merged pull requests" detail="Once its agents are idle, archives them and removes the worktree.">
+      <Row
+        label="Clean up after merged pull requests"
+        help="Only worktrees Shepherd made, once their agents are idle. Never one an agent is working in, or one with uncommitted changes, unpushed commits or ignored files of its own (a local .env). Branches are kept."
+      >
         <Toggle
           checked={!!c().merged}
           onChange={(e) => setSetting("cleanup", { ...c(), merged: e.checked })}
           accessibilityLabel="Clean up worktrees whose pull request is merged"
         />
       </Row>
-      <Row label="Remove unused worktrees" detail="Worktrees with no open agent for this long.">
+      <Row label="Remove unused worktrees" help="Worktrees with no open agent for this long, by the same rules.">
         <PullDown
           flush
           label={unusedText(c().unusedDays ?? 0)}
@@ -343,19 +343,10 @@ function Worktrees() {
           }
         />
       </Row>
-      <Row
-        label="Check now"
-        detail={
-          c().unusedDays
-            ? "Checks for merged and unused worktrees now, and lists them before removing any."
-            : "Checks for merged worktrees, and ones unused for 7 days, now. Lists them before removing any."
-        }
-        last
-      >
+      <Row label="Check now" last>
         <Button label="Clean Up Now…" size="small" onPress={() => void cleanUpNow(c().unusedDays || 7)} />
       </Row>
     </Group>
-    </>
   );
 }
 
@@ -363,9 +354,7 @@ function Agents() {
   void refreshWelcome();
   return (
     <>
-      <Text class="px-1 text-[12px] text-muted-foreground">
-        What New Agent starts each CLI with. The models are the ones each CLI lists; Default is the one its own settings name.
-      </Text>
+      <PaneHeader title="Agents" />
       <Each of={AGENT_CLIS} key={(p) => p}>
         {(p) => {
           const launch = () => settings().launch?.[p()] ?? {};
@@ -381,19 +370,13 @@ function Agents() {
           const effortText = () => efforts().find((o) => o.id === launch().effort)?.label ?? "CLI default";
           const fast = () => fastOffered(p(), launch().model ?? "");
           return (
-            <View class="gap-1.5">
-              <View class="flex-row items-center gap-1.5 px-1">
-                <ProviderGlyph provider={p()} size={13} active />
-                <Text class="text-[12px] font-semibold text-muted-foreground">{PROVIDER_LABEL[p()]}</Text>
-                <Text class="text-[12px] text-faint">{installNote(p())}</Text>
-              </View>
-              <View class="overflow-hidden rounded-[10px] border border-line bg-card">
+            <Group title={PROVIDER_LABEL[p()]} icon={<ProviderGlyph provider={p()} size={12} active />} trailing={installNote(p())}>
                 <Row label="Model">
                   <ModelPicker flush provider={p()} value={launch().model} onCommit={(model) => set({ model })} />
                 </Row>
                 <Row label={modes()?.label ?? "Mode"} last={!efforts().length && !fast()}>
                   <PullDown
-            flush
+                    flush
                     label={modeLabel()}
                     a11y={`${PROVIDER_LABEL[p()]} default ${modes()?.label ?? "mode"}`}
                     onPress={(e) =>
@@ -428,17 +411,16 @@ function Agents() {
                   </Row>
                 </If>
                 <If when={fast()}>
-                  <Row label="Fast" detail="Codex's fast service tier, for the models that offer it" last>
+                  <Row label="Fast" help="Codex's fast service tier, for the models that offer it." last>
                     <Toggle checked={!!launch().fast} onChange={(e) => set({ fast: e.checked || undefined })} accessibilityLabel={`${PROVIDER_LABEL[p()]} fast mode`} />
                   </Row>
                 </If>
-              </View>
-            </View>
+            </Group>
           );
         }}
       </Each>
-      <Group footnote="Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open.">
-        <Row label="Snooze idle agents" last>
+      <Group title="Behavior">
+        <Row label="Snooze idle agents" help="Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open." last>
           <PullDown
             flush
             label={snoozeText(settings().snoozeIdleMinutes ?? 240)}
@@ -470,11 +452,9 @@ function Notifications() {
   const toggle = (k: "needs" | "done" | "error" | "badge" | "sound") => (e: { checked: boolean }) => setSetting("notify", { ...n(), [k]: e.checked });
   return (
     <>
-      <Group
-        title="Notify me when an agent"
-        footnote="Not while you're looking at that agent. macOS asks once for permission."
-      >
-        <Row label="Needs you" detail="A question, a permission or a plan to approve.">
+      <PaneHeader title="Notifications" />
+      <Group title="Notify me when an agent" help="Not while you're looking at that agent. macOS asks once for permission.">
+        <Row label="Needs you">
           <Toggle checked={notifyOn("needs")} onChange={toggle("needs")} accessibilityLabel="Notify when an agent needs you" />
         </Row>
         <Row label="Finishes">
@@ -485,7 +465,7 @@ function Notifications() {
         </Row>
       </Group>
       <Group>
-        <Row label="Play a sound" detail="Uses the sound macOS plays for notifications." disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}>
+        <Row label="Play a sound" disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}>
           <Toggle
             checked={notifyOn("sound")}
             disabled={!notifyOn("needs") && !notifyOn("done") && !notifyOn("error")}
@@ -493,7 +473,7 @@ function Notifications() {
             accessibilityLabel="Play a sound with notifications"
           />
         </Row>
-        <Row label="Badge on the Dock icon" detail="Agents that need you or have something to review." last>
+        <Row label="Badge on the Dock icon" help="Counts the agents that need you or have something to review." last>
           <Toggle checked={notifyOn("badge")} onChange={toggle("badge")} accessibilityLabel="Badge on the Dock icon" />
         </Row>
       </Group>
@@ -504,6 +484,8 @@ function Notifications() {
 function Appearance() {
   const size = () => settings().chatText ?? "default";
   return (
+    <>
+    <PaneHeader title="Appearance" />
     <Group>
       <Row label="Appearance">
         <Segmented<"system" | "light" | "dark">
@@ -517,7 +499,7 @@ function Appearance() {
           ]}
         />
       </Row>
-      <Row label="Chat text">
+      <Row label="Chat text" last>
         <Segmented<ChatTextSize>
           label="Chat text size"
           value={size()}
@@ -529,8 +511,11 @@ function Appearance() {
           ]}
         />
       </Row>
+    </Group>
+    <Group title="Terminal">
       <TerminalFontRows />
     </Group>
+    </>
   );
 }
 
@@ -561,28 +546,18 @@ function Advanced() {
   const c = () => coreInfo();
   return (
     <>
+      <PaneHeader title="Advanced" />
       <Group title="Shepherd">
         <Row label="Data folder" detail={info() ? shortPath(info()!.home) : "…"}>
           <Button label="Show in Finder" size="small" disabled={!info()} onPress={() => info() && revealInFinder(info()!.home)} />
         </Row>
-        <Row label="Logs" detail={logsPath() ? shortPath(logsPath()!) : "…"} last>
+        <Row label="Logs" detail={logsPath() ? shortPath(logsPath()!) : "…"}>
           <Button label="Show in Finder" size="small" disabled={!logsPath()} onPress={() => logsPath() && revealInFinder(logsPath()!)} />
         </Row>
-      </Group>
-      <Group title="herdr-core" footnote="Every agent is a real CLI in a herdr-core terminal; Shepherd is a view of it.">
-        <Row label="Status" last>
-          <View class="flex-row items-center gap-1.5">
-            <View class={`h-[7px] w-[7px] rounded-full ${c().connected ? "bg-success" : "bg-destructive"}`} />
-            <Text class="text-[12px] text-muted-foreground">
-              {c().connected ? `Connected${c().hc ? ` · ${c().hc}` : ""}` : (c().error ?? "Not connected")}
-            </Text>
-          </View>
-        </Row>
-      </Group>
-      <Group footnote="Images from transcripts; made again when needed. Those on screen are kept.">
         <Row
           label="Image cache"
           detail={info() ? `${info()!.imageCount} image${info()!.imageCount === 1 ? "" : "s"} · ${formatBytes(info()!.imageBytes)}` : "…"}
+          help="Images from transcripts, made again when needed. Those on screen are kept."
           last
         >
           <Button
@@ -599,6 +574,16 @@ function Advanced() {
               )
             }
           />
+        </Row>
+      </Group>
+      <Group title="herdr-core">
+        <Row label="Status" last>
+          <View class="flex-row items-center gap-1.5">
+            <View class={`h-[6px] w-[6px] rounded-full ${c().connected ? "bg-success" : "bg-destructive"}`} />
+            <Text class="text-[12px] text-muted-foreground">
+              {c().connected ? `Connected${c().hc ? ` · ${c().hc}` : ""}` : (c().error ?? "Not connected")}
+            </Text>
+          </View>
         </Row>
       </Group>
     </>

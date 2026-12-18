@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 const OPTS = { platform: "macos", width: 700, height: 640 } as const;
 const called = (app: { texts(): string[] }, m: string) => app.texts().some((t) => t.startsWith("calls: ") && t.split(" ").includes(m));
 
-test("the pane lists this Mac and buildbox, with its state, keys and relay", async () => {
+test("the pane lists this Mac and buildbox, with its state; keys and relay behind Details", async () => {
   const app = await open("test/MachinesHarness.tsx", OPTS);
   await app.waitFor("text:buildbox");
   const texts = app.texts();
@@ -12,13 +12,21 @@ test("the pane lists this Mac and buildbox, with its state, keys and relay", asy
   expect(texts).toContain("This Mac");
   expect(texts).toContain("Online · 42 ms");
   expect(texts).toContain("Linux x86_64 · core 0.16.81 · herdr-core 0.1.23");
-  expect(texts).toContain("sha256:9c1e5a7b");
-  expect(texts).toContain("sha256:41ab09ee");
-  expect(texts).toContain("relay.example.net:7440 · E2EE over ws");
-  // The M8 footnote: local agents can read the keys.
-  expect(texts.some((t) => t.includes("Agents running on this Mac can read that file"))).toBe(true);
+  // No prose: the pane is its header and groups.
+  expect(texts.some((t) => t.startsWith("Run agents on your other machines"))).toBe(false);
+  // The keys and the relay wait behind Details, collapsed.
+  expect(texts).not.toContain("sha256:9c1e5a7b");
+  await app.press("Details for buildbox");
+  const shown = app.texts();
+  expect(shown).toContain("sha256:9c1e5a7b");
+  expect(shown).toContain("sha256:41ab09ee");
+  expect(shown).toContain("relay.example.net:7440 · E2EE over ws");
+  // The M8 note, as the key's tooltip: local agents can read the keys.
+  expect(app.shows("label:/Agents running on this Mac can read that file/")).toBe(true);
   // Online already: nothing to reconnect.
+  await app.press("Actions for buildbox");
   expect(app.enabled("Reconnect")).toBe(false);
+  expect(app.enabled("Rename…")).toBe(true);
 });
 
 test("Add Machine: paste a link, see its fingerprint, Add pairs and the machine is listed online", async () => {
@@ -63,6 +71,7 @@ test("Remove asks first; an offline machine stays as Removing… with the tombst
   const app = await open("test/MachinesHarness.tsx", OPTS);
   await app.waitFor("text:buildbox");
   app.onDialog((d) => (d.title === "Remove buildbox?" ? "Remove" : null));
+  await app.press("Actions for buildbox");
   await app.press("Remove…");
   const d = app.dialogs().find((x) => x.title === "Remove buildbox?");
   expect(d?.message).toContain("Revokes this Mac's access to buildbox");
@@ -70,7 +79,7 @@ test("Remove asks first; an offline machine stays as Removing… with the tombst
   await app.waitFor("text:Removing…");
   expect(app.shows("label:Waiting for buildbox to drop this Mac (up to 30 seconds). To cut it off now, run ade-core serve devices rm d_7f3a01bc there.")).toBe(true);
   // Nothing more to do with it from here.
-  expect(app.shows("Remove…")).toBe(false);
+  expect(app.shows("label:Actions for buildbox")).toBe(false);
 });
 
 test("pairing error texts and machine states, as words", async () => {
@@ -110,24 +119,25 @@ test("a revoked or out-of-date machine says why once, in red, not again in grey"
   expect(app.texts().filter((t) => t === "Its core speaks protocol 1; this Mac's speaks 2.").length).toBe(1);
 });
 
-test("a long machine name gives way: Reconnect, Rename… and Remove… stay on the pane", async () => {
+test("a long machine name gives way: its actions button stays on the pane", async () => {
   const app = await open("test/MachinesHarness.tsx", { ...OPTS, width: 560 });
   await app.waitFor("text:buildbox");
   await app.press("Play long name");
   await app.waitFor("label:Machine gpu-workstation-in-the-basement-rack-02, Online");
-  for (const b of ["Reconnect", "Rename…", "Remove…"]) {
-    const l = app.layout(b)!;
-    expect(l.clipped).toBe(false);
-    expect(l.x + l.width).toBeLessThanOrEqual(560);
-  }
+  const l = app.layout("Actions for gpu-workstation-in-the-basement-rack-02")!;
+  expect(l.clipped).toBe(false);
+  expect(l.x + l.width).toBeLessThanOrEqual(560);
+  await app.press("Actions for gpu-workstation-in-the-basement-rack-02");
+  expect(app.shows("Rename…")).toBe(true);
+  expect(app.shows("Remove…")).toBe(true);
 });
 
-test("with nothing paired, no keys footnote; the Add Machine sheet doesn't promise 5 minutes", async () => {
+test("with nothing paired, one quiet line and no keys note; the Add Machine sheet doesn't promise 5 minutes", async () => {
   const app = await open("test/MachinesHarness.tsx", OPTS);
   await app.waitFor("text:buildbox");
   await app.press("Play alone");
-  await app.waitFor("label:No other machines yet. On a machine, run ade-core serve pair, then Add Machine… and paste its link.");
-  expect(app.texts().some((t) => t.includes("The keys for these machines"))).toBe(false);
+  await app.waitFor("text:No other machines");
+  expect(app.shows("label:/machines\\.json/")).toBe(false);
   await app.press("Add Machine…");
   expect(app.shows("label:On the machine, run ade-core serve pair and paste the link it prints. A link works once, for a few minutes.")).toBe(true);
 });
@@ -147,12 +157,14 @@ test("Reconnect says Trying… once pressed; a machine that revoked this Mac can
   await app.waitFor("text:buildbox");
   await app.press("Play offline");
   await app.waitFor("label:/^Machine buildbox, Offline/");
+  await app.press("Actions for buildbox");
   expect(app.enabled("Reconnect")).toBe(true);
   await app.press("Reconnect");
   await app.waitFor("text:Trying…");
   expect(called(app, "machines.reconnect")).toBe(true);
   await app.press("Play revoked");
   await app.waitFor("label:Machine buildbox, Access revoked");
+  await app.press("Actions for buildbox");
   expect(app.enabled("Reconnect")).toBe(false);
 });
 
@@ -182,7 +194,9 @@ test("Settings ▸ Agents: Snooze idle agents, after 4 hours unless changed; Off
   await app.press("Play agents pane");
   await app.waitFor("text:Snooze idle agents");
   expect(app.texts()).toContain("After 4 hours");
-  expect(app.texts().some((t) => t.startsWith("Its CLI is stopped to save memory."))).toBe(true);
+  // What snoozing does is the row's tooltip, not a footnote.
+  expect(app.texts().some((t) => t.startsWith("Its CLI is stopped to save memory."))).toBe(false);
+  expect(app.shows("label:/^Its CLI is stopped to save memory\\./")).toBe(true);
   await app.press("label:Snooze idle agents");
   expect(app.menu()!.map((e) => e.label)).toEqual(["Off", "After 1 hour", "After 4 hours", "After 1 day"]);
   await app.chooseMenuItem("After 1 hour");

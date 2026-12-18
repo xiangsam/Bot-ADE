@@ -8,7 +8,10 @@ import type { PendingRevoke } from "../store";
 import { listTime } from "../lib/format";
 import { coreInfo, dismissRevoke, localName, machines, pendingRevokes, pairMachine, parsePairLink, reconnectMachine, removeMachine, renameMachine, toast } from "../store";
 import { Button } from "../ui/Button";
-import { Group, Row } from "../ui/Form";
+import { DisclosureRow, EmptyRow, Group, PaneHeader, Row, Value } from "../ui/Form";
+import { Icon } from "../ui/Icon";
+import { PickDown, type PickItem } from "../ui/PickMenu";
+import { tint } from "../ui/theme";
 import { codeSpans } from "./Composer";
 
 /** Words with `commands` in them: the commands monospaced, as the user would type them. VoiceOver
@@ -140,17 +143,44 @@ async function askRename(m: Machine) {
 function StateLine(props: { state: MachineState; text: string }) {
   return (
     <View class="flex-row items-center gap-1.5">
-      <View class={`h-[7px] w-[7px] rounded-full ${machineDotClass(props.state)}`} />
+      <View class={`h-[6px] w-[6px] rounded-full ${machineDotClass(props.state)}`} />
       <Text class="text-[12px] text-muted-foreground">{props.text}</Text>
     </View>
   );
 }
 
-/** One paired machine: what it is, how it is reached, both keys, and what can be done with it. */
+/** The "⋯" at a row's trailing edge: a short menu of the row's actions. */
+function MoreMenu(props: { a11y: string; items: () => PickItem[] }) {
+  return (
+    <PickDown
+      label=""
+      a11y={props.a11y}
+      width={200}
+      placement="bottom"
+      align="end"
+      items={props.items}
+      trigger={
+        <View
+          focusable
+          role="button"
+          accessibilityLabel={props.a11y}
+          tooltip="Actions"
+          class="-mr-1.5 h-[24px] w-[28px] shrink-0 items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Icon name="more" size={16} tint={tint("muted-foreground")} />
+        </View>
+      }
+    />
+  );
+}
+
+/** One paired machine: its name, state and system, its actions behind "⋯", its keys and relay
+ * behind Details. */
 function MachineCard(props: { machine: () => Machine }) {
   const m = () => props.machine();
   const removing = () => m().state === "removing";
   const refused = () => m().state === "revoked" || m().state === "incompatible";
+  const details = signal(false);
   // Reconnect pressed: "Trying…" until the hub moves the machine on (or gives up), as a reconnect
   // that changes nothing at once said nothing at all.
   const trying = signal(false);
@@ -172,56 +202,61 @@ function MachineCard(props: { machine: () => Machine }) {
     // Refused: the toast says why, and there is nothing to wait for.
     if ((await reconnectMachine(m().slug)) === undefined) stopTrying();
   };
+  const actions = (): PickItem[] => [
+    // A machine that revoked this Mac takes a new pairing, not a reconnect.
+    {
+      label: trying() ? "Trying…" : "Reconnect",
+      icon: "refresh",
+      disabled: m().state === "online" || m().state === "revoked" || trying(),
+      onSelect: () => void reconnect(),
+    },
+    { label: "Rename…", icon: "pencil", onSelect: () => void askRename(m()) },
+    { type: "separator" },
+    { label: "Remove…", icon: "close", destructive: true, onSelect: () => void confirmRemove(m()) },
+  ];
   return (
-    <View class="gap-1.5" accessibilityLabel={`Machine ${m().name}, ${machineStateText(m())}`}>
-      <View class="flex-row items-center gap-2 px-1">
-        {/* A long name gives way, not the buttons. */}
-        <Text class="min-w-0 flex-1 text-[12px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {m().name}
-        </Text>
+    <Group a11y={`Machine ${m().name}, ${machineStateText(m())}`}>
+      {/* A refusal is said once, in red; any other error is a grey detail. */}
+      <Row
+        label={m().name}
+        dot={machineDotClass(m().state)}
+        detail={[statusText(m()), removing() || refused() ? "" : (m().error ?? ""), systemText(m())]}
+        warn={refused() ? refusedText(m()) : undefined}
+      >
+        <If when={trying()}>
+          <Text class="text-[12px] text-muted-foreground">Trying…</Text>
+        </If>
+        {/* A long name gives way, not the menu. */}
         <If when={!removing()}>
-          {/* A machine that revoked this Mac takes a new pairing, not a reconnect. */}
-          <Button
-            label={trying() ? "Trying…" : "Reconnect"}
-            size="small"
-            disabled={m().state === "online" || m().state === "revoked" || trying()}
-            onPress={() => void reconnect()}
-          />
-          <Button label="Rename…" size="small" onPress={() => void askRename(m())} />
-          <Button label="Remove…" size="small" variant="destructive" onPress={() => void confirmRemove(m())} />
+          <MoreMenu a11y={`Actions for ${m().name}`} items={actions} />
         </If>
-      </View>
-      <View class="overflow-hidden rounded-[10px] border border-line bg-card">
-        {/* A refusal is said once, in red; any other error is a grey detail. */}
-        <Row label="Status" detail={removing() || refused() ? undefined : m().error} warn={refused() ? refusedText(m()) : undefined}>
-          <StateLine state={m().state} text={statusText(m())} />
+      </Row>
+      {/* Removed while out of reach: what happens next, and how to cut it off at once. */}
+      <If when={removing()}>
+        <View class="border-b border-line px-3.5 py-2">
+          <CodeText class="text-[12px] leading-[17px] text-muted-foreground" text={tombstoneText(m())} />
+        </View>
+      </If>
+      <DisclosureRow label="Details" a11y={`Details for ${m().name}`} open={details()} onToggle={() => details.set(!details())} last={!details()} />
+      <If when={details()}>
+        <Row label="Machine's key">
+          <Value mono text={m().fingerprint ?? "…"} />
         </Row>
-        {/* Removed while out of reach: what happens next, and how to cut it off at once. */}
-        <If when={removing()}>
-          <View class="border-b border-line px-3.5 py-2">
-            <CodeText class="text-[12px] leading-[17px] text-muted-foreground" text={tombstoneText(m())} />
-          </View>
-        </If>
-        <If when={systemText(m())}>
-          <Row label="System" detail={systemText(m())}>
-            <View />
-          </Row>
-        </If>
-        <Row label="Machine's key" detail={m().fingerprint ?? "…"}>
-          <View />
-        </Row>
-        <Row label="This Mac's key" detail={m().deviceFingerprint ?? "…"} last={!m().relay}>
-          <View />
+        <Row label="This Mac's key" help={KEYS_NOTE} last={!m().relay}>
+          <Value mono text={m().deviceFingerprint ?? "…"} />
         </Row>
         <If when={m().relay}>
-          <Row label="Relay" detail={relayText(m())} last>
-            <View />
+          <Row label="Relay" last>
+            <Value text={relayText(m())} />
           </Row>
         </If>
-      </View>
-    </View>
+      </If>
+    </Group>
   );
 }
+
+/** Where the keys live: agents on this Mac can read them (said once, where the keys are shown). */
+export const KEYS_NOTE = "Kept in ~/.ade/remote/machines.json. Agents running on this Mac can read that file, as they can read your SSH keys.";
 
 /** A machine removed while this Mac couldn't reach it: its key for this Mac still works there
  * until the command runs on it. Kept until the user dismisses it. */
@@ -233,25 +268,17 @@ function RevokeCard(props: { revoke: () => PendingRevoke }) {
       () => toast("Couldn't copy the command.", "error"),
     );
   return (
-    <View class="gap-1.5" accessibilityLabel={`Not yet revoked on ${r().name}`}>
-      <View class="flex-row items-center gap-2 px-1">
-        <Text class="min-w-0 flex-1 text-[12px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {r().name}
-        </Text>
-        <Button label="Copy Command" size="small" onPress={() => void copy()} />
+    <Group a11y={`Not yet revoked on ${r().name}`}>
+      <Row label={r().name} dot="bg-destructive" detail="Not yet revoked" help="This Mac's key still works there until you run this command on it.">
         <Button label="Dismiss" size="small" onPress={() => void dismissRevoke(r().device)} />
+      </Row>
+      <View class="min-h-[40px] flex-row items-center gap-3 px-3.5 py-[7px]">
+        <Text class="min-w-0 flex-1 font-mono text-[12px] text-foreground" style={{ numberOfLines: 2 }}>
+          {r().command}
+        </Text>
+        <Button label="Copy" accessibilityLabel="Copy Command" icon="copy" size="small" onPress={() => void copy()} />
       </View>
-      <View class="overflow-hidden rounded-[10px] border border-line bg-card">
-        <Row label="Status" warn={`Not yet revoked on ${r().name}. This Mac's key still works there until you run this on it:`} last>
-          <View />
-        </Row>
-        <View class="border-t border-line px-3.5 py-2">
-          <Text class="font-mono text-[12px] text-foreground">
-            {r().command}
-          </Text>
-        </View>
-      </View>
-    </View>
+    </Group>
   );
 }
 
@@ -261,13 +288,10 @@ export function MachinesPane() {
   const remotes = () => machines().filter((m) => m.slug !== "local");
   return (
     <>
-      <View class="flex-row items-center gap-3">
-        <View class="flex-1 px-1">
-          <CodeText class="text-[12px] leading-[16px] text-muted-foreground" text="Run agents on your other machines. Each runs `ade-core serve` and reaches this Mac through your relay, encrypted end to end." />
-        </View>
+      <PaneHeader title="Machines">
         <Button label="Add Machine…" size="small" onPress={() => adding.set(true)} />
-      </View>
-      <Group title="This Mac">
+      </PaneHeader>
+      <Group>
         <Row label={local()?.name ?? localName()} detail={[coreInfo().version ? `core ${coreInfo().version}` : "", coreInfo().hc ? `herdr-core ${coreInfo().hc}` : ""].filter(Boolean).join(" · ") || undefined} last>
           <StateLine state="local" text="This Mac" />
         </Row>
@@ -275,18 +299,14 @@ export function MachinesPane() {
       <If
         when={remotes().length > 0}
         else={
-          <View class="px-1">
-            <CodeText class="text-[12px] text-faint" text="No other machines yet. On a machine, run `ade-core serve pair`, then Add Machine… and paste its link." />
-          </View>
+          <Group>
+            <EmptyRow text="No other machines" />
+          </Group>
         }
       >
         <Each of={remotes()} key={(m) => m.slug}>
           {(m) => <MachineCard machine={m} />}
         </Each>
-        {/* Only once there are keys to keep. */}
-        <Text class="px-1 text-[11px] leading-[15px] text-muted-foreground">
-          The keys for these machines are kept in ~/.ade/remote/machines.json. Agents running on this Mac can read that file, as they can read your SSH keys.
-        </Text>
       </If>
       <Each of={pendingRevokes()} key={(r) => r.device}>
         {(r) => <RevokeCard revoke={r} />}

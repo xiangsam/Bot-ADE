@@ -229,6 +229,12 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   keeps the images loaded chats show (they aren't written again until the core restarts).
 - The default agent applies when it changes, not whenever any setting does: the harness last
   picked is kept. The hidden title bar's 40 pt strip drags the window.
+- **One pane structure (v0.18):** each pane opens with a header (15 pt semibold title, its main
+  action at the trailing edge: Add Machine…, Pair iPhone…, Restore Defaults), then Groups only, 20 pt
+  apart, rows 40 pt. No intro paragraphs or footnotes: a row's detail line is live data (a path, a
+  version, a status), and a sentence that prevents a mistake is an info mark's tooltip (`Row help`).
+  A remote machine's actions sit behind its "⋯" menu (Remove… last, red); its keys and relay behind a
+  collapsed Details row. Empty lists are one quiet line ("No paired phones").
 - The app menu is ADE's own first menu (About, Settings…, Hide, Quit). A menu shortcut is written
   `mod+,`; nsh refuses `mod+comma`, and one bad shortcut takes the whole menu bar down with it.
 
@@ -386,7 +392,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 ## Undo archive and notification sound (v0.16.24)
 
 - **⌘Z brings back the agent just archived**, as T3 and Paseo undo an archive. It works for 30 seconds, alongside the toast's Undo. It works only during that window. With no text field focused, a binding takes ⌘Z. From an empty message field (where the focus usually is right after an archive), the Edit menu's Undo becomes "Undo Archive ⌘Z", so the menu bar says what the key will do. Any other field (find, rename, a dialog, a note) keeps its own undo. Each toast's Undo brings back its own agent, even when a later archive came after it. Archiving keeps the worktree and the conversation (removing a worktree is its own step), so Undo is a full restore: the CLI resumes the same session.
-- **Settings ▸ Notifications ▸ Play a sound**, on by default, completes the T3 "Off / On / On with sound" choice. Off posts notifications silently; on uses the sound macOS plays for them. It is dimmed while every kind of notification is off. The badge row says what it counts in its own detail.
+- **Settings ▸ Notifications ▸ Play a sound**, on by default, completes the T3 "Off / On / On with sound" choice. Off posts notifications silently; on uses the sound macOS plays for them. It is dimmed while every kind of notification is off. The badge row says what it counts in its tooltip.
 
 ## Rebindable shortcuts (v0.16.37)
 
