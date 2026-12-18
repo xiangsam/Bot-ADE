@@ -229,6 +229,10 @@ export const METHODS: Record<string, MethodSpec> = table({
   "routines.save": LOCAL,
   "routines.remove": LOCAL,
   "routines.run": LOCAL,
+  // Shepherd's nightly dream: the bot lives on this Mac.
+  "dream.get": LOCAL,
+  "dream.set": LOCAL,
+  "dream.run": LOCAL,
   "scripts.list": I({ reply: scriptsReply }),
   "scripts.run": I({ reply: (r, slug) => remoteAgent(urlOf(r), slug) }),
   "clis.installed": M(),

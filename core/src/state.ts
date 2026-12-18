@@ -1,6 +1,7 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import type { Routine } from "./routines.ts";
+import type { DreamSetting } from "./dream.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Worktree } from "./worktrees.ts";
@@ -90,6 +91,8 @@ export interface AdeState {
   /** The bot's routines (see routines.ts), and when they were last looked at. */
   routines?: Routine[];
   routinesCheckedAt?: number;
+  /** Shepherd's nightly dream (see dream.ts): on or off, its time, and how the last one went. */
+  dream?: Partial<DreamSetting>;
 }
 
 export function adeHome(): string {

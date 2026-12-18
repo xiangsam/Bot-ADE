@@ -57,7 +57,8 @@ export type IconName =
   | "eye"
   | "pause"
   | "flow"
-  | "history";
+  | "history"
+  | "moon";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -511,6 +512,14 @@ const glyphs: Record<IconName, Draw> = {
   pause: (c) => {
     line(c, [7.5, 5.5, 7.5, 14.5]);
     line(c, [12.5, 5.5, 12.5, 14.5]);
+  },
+  // Shepherd's nightly dream: a crescent (SF's moon), opening to the upper right.
+  moon: (c) => {
+    c.beginPath();
+    c.arc(10, 10.4, 6.4, 0.168, 4.544, false);
+    c.arc(13.6, 6.8, 5.4, -2.616, 1.045, true);
+    c.closePath();
+    c.stroke();
   },
 };
 

@@ -91,6 +91,10 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "routines.save": (p) => mgr.saveRoutine(p ?? {}),
     "routines.remove": (p) => mgr.removeRoutine(String(p.id)),
     "routines.run": (p) => mgr.runRoutine(String(p.id)),
+    // Shepherd's nightly dream: its switch and time, and Dream Now.
+    "dream.get": () => mgr.dream(),
+    "dream.set": (p) => mgr.setDream(p ?? {}),
+    "dream.run": () => mgr.runDream(Date.now(), { force: true }),
     "fs.chooseFolder": (p) => chooseFolder(p?.prompt),
     "fs.chooseFiles": (p) => chooseFiles(p?.prompt),
     // The start page's pasted files, kept until the agent they go to starts (agents.create images).

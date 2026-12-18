@@ -7,7 +7,7 @@ import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
-import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
+import { clockTime, fullTime, isDreamItem, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
 import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
@@ -170,6 +170,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
   // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
+    <If when={!isDreamItem(props.item())} else={<DreamNote ts={props.item().ts} />}>
     <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
     <View class={`${COLUMN} group items-end gap-1 py-2`}>
       <If when={props.item().from === "parent"}>
@@ -193,6 +194,19 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
       </If>
     </View>
     </If>
+    </If>
+  );
+}
+
+/** Shepherd's nightly dream: ADE sent it, so a small centred note, not the user's bubble. Its
+ * reply (ending "Dreamt: …") shows as any other. */
+function DreamNote(props: { ts?: string }) {
+  const text = () => (clockTime(props.ts) ? `Shepherd dreamt · ${clockTime(props.ts)}` : "Shepherd dreamt");
+  return (
+    <View class={`${COLUMN} flex-row items-center justify-center gap-1.5 py-2`} accessibilityLabel={text()} tooltip={fullTime(props.ts)}>
+      <Icon name="moon" size={11} tint={tint("faint")} />
+      <Text class="text-[11px] font-medium text-muted-foreground">{text()}</Text>
+    </View>
   );
 }
 
@@ -1743,7 +1757,7 @@ export function replyEnds(items: readonly ChatItem[], working: boolean): Map<num
     if (last < 0) return;
     const before = start > 0 ? items[start - 1] : undefined;
     // An [ADE] note is Shepherd speaking, not a prompt to send again.
-    const prompt = before?.kind === "user" && !isAdeNote(before.text) ? before : undefined;
+    const prompt = before?.kind === "user" && !isAdeNote(before.text) && !isDreamItem(before) ? before : undefined;
     const hit = replyCache.get(items[last]);
     if (hit && hit.reply.prompt === prompt && hit.reply.latest === latest && hit.span.length === last + 1 - start && hit.span.every((x, k) => x === items[start + k])) {
       out.set(last, hit.reply);

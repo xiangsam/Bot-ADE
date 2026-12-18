@@ -22,7 +22,8 @@ Promise.all([
   import("../src/features/TerminalPane"),
   import("../src/features/Composer"),
   import("../src/ui/Presence"),
-]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog }, pane, composer, presence]) => {
+  import("../src/features/BotHub"),
+]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog }, pane, composer, presence, { DreamSheet }]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
@@ -67,6 +68,7 @@ Promise.all([
           <Control label="Play thread blocked" run={play.threadBlocked} />
           <Control label="Play open app thread" run={() => void store.createThread("app")} />
           <Control label="Play select login" run={() => store.select("a1")} />
+          <Control label="Play dream" run={() => (play.dream(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">
           <Sidebar />
@@ -74,6 +76,7 @@ Promise.all([
           <If when={store.isNewWorkspaceOpen()}>
             <NewWorkspaceDialog />
           </If>
+          <DreamSheet />
         </View>
       </View>
     </Window>

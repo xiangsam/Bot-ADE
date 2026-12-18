@@ -12,7 +12,7 @@ import { recordingKey, shortcutOf } from "./src/lib/commands";
 import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
-import { RoutineSheet } from "./src/features/BotHub";
+import { DreamSheet, RoutineSheet } from "./src/features/BotHub";
 import { toggleUsage, UsageSheet } from "./src/features/Usage";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
@@ -286,6 +286,7 @@ function App() {
       <ShortcutsDialog />
       <InstallSheet />
       <RoutineSheet />
+      <DreamSheet />
       <UsageSheet />
       <Window
         id="settings"

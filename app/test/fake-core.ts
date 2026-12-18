@@ -97,7 +97,12 @@ const DIRS: Record<string, string[]> = {
 
 const fail = (kind: string, message = kind) => Object.assign(new Error(message), { kind });
 
-export const state = { machines: [LOCAL, BUILDBOX] as Machine[], agents: AGENTS.map((a) => ({ ...a })) };
+export const state = {
+  machines: [LOCAL, BUILDBOX] as Machine[],
+  agents: AGENTS.map((a) => ({ ...a })),
+  /** Shepherd's nightly dream, as dream.get gives it. */
+  dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
+};
 /** Every call the app made, newest last (harnesses show the names, tests read them). */
 export const calls = signal<Array<{ m: string; p: any }>>([]);
 export const callNames = () => calls().map((c) => c.m);
@@ -257,6 +262,16 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents = state.agents.filter((x) => x.id !== p.id);
       emit("agents", { agents: state.agents, full: true });
       return { archived: true };
+    // Shepherd's nightly dream.
+    case "dream.get":
+      return { ...state.dream };
+    case "dream.set":
+      if (p.time !== undefined && !/^\d{2}:\d{2}$/.test(String(p.time))) throw fail("bad_request", "Choose a time like 03:00.");
+      state.dream = { ...state.dream, ...p };
+      return { ...state.dream };
+    case "dream.run":
+      state.dream = { ...state.dream, running: true, last: { at: Date.now(), ok: true } };
+      return state.dream.last;
     case "prefs.get":
     case "providers.efforts":
       return {};
@@ -306,6 +321,22 @@ export const play = {
       agent({ id: "bot-notes", title: "Release notes", ...bot, thread: { kind: "custom" }, unread: true, activityMs: Date.now() - 120_000 }),
     ];
     emit("agents", { agents: state.agents, full: true });
+  },
+  /** Shepherd dreamt last night: the core's dream row (marked, its digest left out), its reply,
+   * and how it went. */
+  dream() {
+    const at = new Date();
+    at.setHours(at.getHours() - 6);
+    CHATS.bot = [
+      { id: "bot-u1", kind: "user", text: "What's left on app?", ts: new Date(at.getTime() - 3_600_000).toISOString() },
+      { id: "bot-r1", kind: "assistant", text: "Two pull requests wait for review.", ts: new Date(at.getTime() - 3_590_000).toISOString() },
+      { id: "bot-d1", kind: "user", text: "Nightly dream", dream: "2026-12-18", ts: at.toISOString() },
+      { id: "bot-r2", kind: "assistant", text: "Rewrote MEMORY.md and PROJECTS.md.\n\nDreamt: folded the login fix into one line; dropped the old parser plan.", ts: new Date(at.getTime() + 60_000).toISOString() },
+    ];
+    state.dream = { ...state.dream, last: { at: at.getTime(), ok: true, summary: "folded the login fix into one line; dropped the old parser plan." } };
+    state.agents = [...state.agents.filter((a) => a.role !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "general" } })];
+    emit("agents", { agents: state.agents, full: true });
+    emit("routines", {});
   },
   /** #app stops on a question: the sidebar's one Shepherd row says it needs you. */
   threadBlocked() {
