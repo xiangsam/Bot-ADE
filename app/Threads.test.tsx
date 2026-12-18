@@ -96,4 +96,9 @@ test("a thread's menu archives it (not the Inbox's); the Inbox shows if it was o
   // The Inbox has no menu: it can't be archived.
   await app.rightClick("label:Inbox, Inbox, Idle");
   expect(app.menu()).toBe(null);
+  // Nor from the sidebar's Shepherd row, which opens the Inbox.
+  await app.rightClick("label:/^Shepherd, /");
+  expect((app.menu() ?? []).map((e) => e.label)).toContain("Rename…");
+  expect((app.menu() ?? []).map((e) => e.label)).not.toContain("Archive");
+  expect((app.menu() ?? []).map((e) => e.label)).not.toContain("Archive…");
 });

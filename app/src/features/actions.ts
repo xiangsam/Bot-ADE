@@ -36,7 +36,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode } from "../store";
+  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode, threadKind } from "../store";
 import { startInWorktreeItems } from "./NewMenu";
 import { gitStep } from "./Git";
 
@@ -190,8 +190,13 @@ export function archiveAsks(a: Agent): boolean {
   return busy || process || !!lastInTree(a);
 }
 
+/** Shepherd's General thread, which is never archived. */
+const isInbox = (a: Agent) => a.role === "bot" && threadKind(a) === "general";
+
 export async function confirmArchive(id: string, title: string, live: boolean) {
   const a = agents().find((x) => x.id === id);
+  // Shepherd's Inbox stays: the other threads and routines report to it.
+  if (a && isInbox(a)) return;
   if (a && !archiveAsks(a)) return void archiveAgent(id);
   // The last agent in a worktree: say what the worktree holds, and offer to remove it too.
   const tree = lastInTree(a);
@@ -342,7 +347,7 @@ export function agentMenu(a: Agent, bar = false) {
         ? { label: `Stop ${a.providerLabel}`, symbol: "stop.circle", onSelect: () => stopAgent(a.id) }
         : { label: "Resume", symbol: "play.circle", onSelect: () => resumeAgent(a.id) },
     ],
-    [
+    isInbox(a) ? [] : [
       {
         label: archiveAsks(a) ? "Archive…" : "Archive",
         symbol: "archivebox",
