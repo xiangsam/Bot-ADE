@@ -1155,6 +1155,8 @@ function foldText(steps: readonly ChatItem[]): { summary: string; failed: number
   return out;
 }
 
+/** Each stretch's fold objects, by its first step: dropped with the item. */
+const foldsSeen = new WeakMap<ChatItem, { head?: Fold; rest?: Fold }>();
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
   // A dispatched worker's card, or a workflow's, stays in sight: it ends a stretch instead of folding into it.
@@ -1173,7 +1175,20 @@ export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Recor
       let open = !!opened[`fold:${headId}`];
       for (let k = i; k < j; k++) if (forced.has(k)) open = true;
       const { summary, failed } = foldText(steps);
-      for (let k = i; k < j; k++) out.set(k, { head: k === i, headId, open, summary, failed });
+      const keep = (head: boolean): Fold => {
+        // The same object as last time when nothing in it changed: its rows aren't touched.
+        let seen = foldsSeen.get(items[i]);
+        if (!seen) foldsSeen.set(items[i], (seen = {}));
+        const was = head ? seen.head : seen.rest;
+        if (was && was.open === open && was.summary === summary && was.failed === failed) return was;
+        const f = { head, headId, open, summary, failed };
+        if (head) seen.head = f;
+        else seen.rest = f;
+        return f;
+      };
+      const head = keep(true);
+      const rest = j - i > 1 ? keep(false) : head;
+      for (let k = i; k < j; k++) out.set(k, k === i ? head : rest);
     }
     i = j;
   }
@@ -1242,25 +1257,29 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
 export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply }) {
+  // Through computeds: the chat's folds and replies are worked out again on each streamed chunk,
+  // but a row whose own fold or reply is the same object isn't touched.
+  const fold = computed(() => props.fold);
+  const reply = computed(() => props.reply);
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
   // A folded stretch: its first row shows the summary, the others nothing until it opens. The
   // summary stays the same view as the fold opens and closes; only the rows under it come and go.
   // A quiet command (a setting the composer shows) isn't drawn at all.
   const quiet = () => kind() === "command" && quietCommand((props.item() as Extract<ChatItem, { kind: "command" }>).text);
-  const hidden = () => quiet() || (!!props.fold && !props.fold.open && !props.fold.head);
+  const hidden = () => quiet() || (!!fold() && !fold()!.open && !fold()!.head);
   return (
     <If when={!hidden()} else={<Seen id={id()} />}>
       <Enter id={id()}>
         <View>
-          <If when={props.fold?.head}>
-            <FoldRow fold={props.fold!} />
+          <If when={fold()?.head}>
+            <FoldRow fold={fold()!} />
           </If>
-          <If when={!props.fold || props.fold.open}>
+          <If when={!fold() || fold()!.open}>
             {kind() === "user" ? (
               <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
             ) : kind() === "assistant" ? (
-              <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={props.reply} />
+              <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={reply()} />
             ) : kind() === "thinking" ? (
               <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
             ) : kind() === "tool" ? (
@@ -1691,6 +1710,10 @@ export interface Reply {
 
 /** Each reply's last assistant message, by index: the one the reply's actions go under. A reply
  * still being written (the agent works after it) has none yet. */
+/** Each reply as last worked out, by its last message: kept (the same object) while its messages
+ * are the same objects, so a streamed chunk neither joins every reply's text again nor gives every
+ * reply's actions a new one to draw. */
+const replyCache = new WeakMap<ChatItem, { span: readonly ChatItem[]; reply: Reply }>();
 export function replyEnds(items: readonly ChatItem[], working: boolean): Map<number, Reply> {
   const out = new Map<number, Reply>();
   let start = 0;
@@ -1700,12 +1723,19 @@ export function replyEnds(items: readonly ChatItem[], working: boolean): Map<num
     const before = start > 0 ? items[start - 1] : undefined;
     // An [ADE] note is Shepherd speaking, not a prompt to send again.
     const prompt = before?.kind === "user" && !isAdeNote(before.text) ? before : undefined;
-    const text = items
-      .slice(start, last + 1)
+    const hit = replyCache.get(items[last]);
+    if (hit && hit.reply.prompt === prompt && hit.reply.latest === latest && hit.span.length === last + 1 - start && hit.span.every((x, k) => x === items[start + k])) {
+      out.set(last, hit.reply);
+      return;
+    }
+    const span = items.slice(start, last + 1);
+    const text = span
       .filter((it): it is Extract<ChatItem, { kind: "assistant" }> => it.kind === "assistant")
       .map((it) => it.text)
       .join("\n\n");
-    out.set(last, { text, prompt, ts: items[last].ts, latest });
+    const reply = { text, prompt, ts: items[last].ts, latest };
+    replyCache.set(items[last], { span, reply });
+    out.set(last, reply);
   };
   items.forEach((it, i) => {
     if (it.kind === "user") {

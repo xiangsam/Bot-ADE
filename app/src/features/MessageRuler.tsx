@@ -50,9 +50,13 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
   const onMove = (e: MouseEvent) => {
     const shown = window().length;
     if (!shown) return;
-    const p = Math.max(0, Math.min(shown - 1, (e.position.y - PAD - SLOT / 2) / SLOT));
+    // In quarter ticks: each tick's scale eases over 150 ms anyway, so finer steps would only
+    // restart its transitions on every pixel the pointer moves.
+    const p = Math.round(Math.max(0, Math.min(shown - 1, (e.position.y - PAD - SLOT / 2) / SLOT)) * 4) / 4;
+    if (p === pointer()) return;
     pointer.set(p);
-    focus.set(from() + Math.round(p));
+    const f = from() + Math.round(p);
+    if (f !== focus()) focus.set(f);
   };
   /** A row of the list under the pointer: the ticks swell there (moved along to show it). */
   const pick = (i: number) => {
@@ -88,14 +92,16 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
           <Each of={window()} key={(t) => t.m.id}>
             {(t) => {
               const k = () => t().i - from();
+              // A computed: ticks out of the swell's reach stay at 0 and aren't restyled as it moves.
+              const s = computed(() => swell(k()));
               // Drawn at full size (26 by 3) and scaled down: the scale eases as it changes.
-              const w = () => 10 + 16 * swell(k());
-              const fade = () => Math.max(swell(k()), t().i === n() - 1 ? 0.45 : 0);
+              const w = () => 10 + 16 * s();
+              const fade = () => Math.max(s(), t().i === n() - 1 ? 0.45 : 0);
               return (
                 <View role="button" accessibilityLabel={`Message ${t().m.n}: ${label(t().m)}`} onPress={() => go(t().m)} class="h-[10px] w-full justify-center">
                   <View
                     class="h-[3px] w-[26px] rounded-full bg-foreground transition-all duration-150 ease-out motion-reduce:transition-none"
-                    style={{ transform: `scale(${w() / 26}, ${(2 + swell(k())) / 3})`, transformOrigin: "left center", opacity: 0.22 + 0.78 * fade() }}
+                    style={{ transform: `scale(${w() / 26}, ${(2 + s()) / 3})`, transformOrigin: "left center", opacity: 0.22 + 0.78 * fade() }}
                   />
                 </View>
               );
@@ -106,22 +112,26 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
           <View class="w-[300px] rounded-[12px] border border-border bg-popover-glass p-1 shadow-xl" macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}>
             <Scroll ref={(r: ScrollRef) => void (scroll = r)} style={{ maxHeight: ROW * ROWS }} onScroll={(e) => void (top = e.offset.y)}>
               <Each of={props.marks} key={(m) => m.id}>
-                {(m, i) => (
+                {(m, i) => {
+                  // Only the rows that become or stop being the pointed-at one are restyled.
+                  const on = computed(() => i() === at());
+                  return (
                   <View
                     role="button"
                     focusable
                     accessibilityLabel={`Go to message ${m().n}: ${label(m())}`}
-                    accessibilityState={{ selected: i() === at() }}
+                    accessibilityState={{ selected: on() }}
                     onMouseEnter={() => pick(i())}
                     onPress={() => go(m())}
-                    class={`h-[28px] flex-row items-center gap-3 rounded-[7px] px-2.5 active:bg-pressed ${i() === at() ? "bg-hover" : ""}`}
+                    class={`h-[28px] flex-row items-center gap-3 rounded-[7px] px-2.5 active:bg-pressed ${on() ? "bg-hover" : ""}`}
                   >
-                    <Text class={`min-w-0 flex-1 text-[13px] ${i() === at() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+                    <Text class={`min-w-0 flex-1 text-[13px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
                       {label(m())}
                     </Text>
                     <Text class="text-[12px] tabular-nums text-faint">{String(m().n)}</Text>
                   </View>
-                )}
+                  );
+                }}
               </Each>
             </Scroll>
           </View>
