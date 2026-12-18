@@ -1,6 +1,6 @@
 // Agent state indicators: a breathing dot while working, a solid dot for the
 // rest, and an indeterminate spinner.
-import { Canvas, createMotion, effect, Text, View } from "nsh";
+import { Canvas, computed, createMotion, effect, Text, View } from "nsh";
 import type { AgentState } from "../lib/core";
 import { reduced } from "./motion";
 import { tint, type ColorRole } from "./theme";
@@ -46,9 +46,11 @@ export function stateLabel(state: AgentState, unread = false): string {
 export function StatusDot(props: { state: AgentState; unread?: boolean; size?: number }) {
   const m = createMotion();
   const size = () => props.size ?? 8;
+  // A computed: callers pass an agent's state, read on each of its updates; the breathing restarts
+  // (a blink) only when it starts or stops.
+  const live = computed(() => props.state === "working" || props.state === "starting");
   effect(() => {
-    const live = props.state === "working" || props.state === "starting";
-    if (live && !reduced()) {
+    if (live() && !reduced()) {
       m.play({ keyframes: { opacity: [1, 0.45, 1] }, duration: 1600, iterations: "infinite", easing: "easeInOut" });
     } else {
       m.reset();

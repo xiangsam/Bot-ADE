@@ -1367,7 +1367,7 @@ export function ChatView(props: { agentId: string }) {
   // The bot's face stays at the top: past its profile (or with the profile not loaded), a small
   // bar with it pins there, still acting out its state.
   const pastProfile = signal(false);
-  const pinnedBot = () => agent()?.role === "bot" && items().length > 0 && (pastProfile() || earlierCount(props.agentId) > 0);
+  const pinnedBot = computed(() => agent()?.role === "bot" && items().length > 0 && (pastProfile() || earlierCount(props.agentId) > 0));
   // The ruler: which of the user's messages is in view (the turn the top of the view is in).
   const width = signal(0);
   const firstSeen = signal(-1);

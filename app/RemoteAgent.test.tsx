@@ -417,6 +417,26 @@ test("Shepherd's face stays at the top of its chat: a small bar once its profile
   await app.waitFor("label:Shepherd, idle");
 });
 
+test("Shepherd's pinned face isn't faded in again at each step of its turn", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play bot");
+  await app.waitFor("text:Your personal bot, on Claude Code");
+  // The chat opens at its end, past the profile: the face is pinned.
+  await app.waitFor("label:Shepherd, idle");
+  await new Promise((r) => setTimeout(r, 300));
+  await app.press("Play count enters");
+  const before = app.texts().find((t) => t.startsWith("enters: "))!;
+  for (let i = 0; i < 3; i++) {
+    await app.press("Play bot step");
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  // The steps are in (folded into one line, the turn over).
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("Ran 3 commands")));
+  await app.press("Play count enters");
+  await app.waitFor(`text:${before}`);
+});
+
 test("Shepherd's turns one after another keep the composer's strip: it doesn't go and come back", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");

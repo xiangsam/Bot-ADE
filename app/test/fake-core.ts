@@ -271,6 +271,11 @@ export const play = {
     state.agents = [...state.agents.filter((a) => a.id !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot" })];
     emit("agents", { agents: state.agents, full: true });
   },
+  /** Shepherd's turn takes its next step: a command row. */
+  botStep() {
+    const n = (CHATS.bot ?? []).length;
+    emit("chat.items", { id: "bot", items: [{ id: `bot-step${n}-${Date.now()}`, kind: "tool", name: "Bash", title: "ade ls", detail: "ade ls", status: "done", ts: new Date().toISOString() }] });
+  },
   /** Shepherd reading notes one after another: each turn ends and the next starts 300 ms later. */
   botTurns() {
     const set = (st: "working" | "done") => {
