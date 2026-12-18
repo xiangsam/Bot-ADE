@@ -117,6 +117,7 @@ function dropChats(ids: string[]) {
     chats.update(drop);
     chatMore.update(drop);
     chatLaterSig.update(drop);
+    userMarks.update(drop);
   });
 }
 const loadingEarlier = new Set<string>();
@@ -212,6 +213,35 @@ export async function loadLater(id: string): Promise<boolean> {
     loadingLater.delete(id);
   }
 }
+// ---- the message ruler: every message of the user's, held or not --------------
+/** One of the user's messages in a chat: its first line and its number, for the ruler. */
+export type UserMark = { id: string; text: string; n: number; images?: number };
+const userMarks = signal<Record<string, UserMark[]>>({});
+export const userMarksOf = (id: string) => userMarks()[id] ?? [];
+const marksTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** The list again from the core, a moment after the chat changed (a burst asks once). */
+function refreshMarks(id: string, ms = 300) {
+  if (id.includes("/sub/")) return;
+  clearTimeout(marksTimers.get(id));
+  marksTimers.set(
+    id,
+    setTimeout(async () => {
+      marksTimers.delete(id);
+      const r = await core.call<{ users: UserMark[] }>("chat.users", { id }).catch(() => null);
+      if (!r) return;
+      const same = JSON.stringify(untracked(userMarks)[id] ?? []) === JSON.stringify(r.users);
+      if (!same) userMarks.update((m) => ({ ...m, [id]: r.users }));
+    }, ms),
+  );
+}
+/** A chat holding far more than it opened with (read back, then down to the end): its latest
+ * page again, so a long conversation doesn't keep every row it was scrolled through. */
+export function trimToLatest(id: string) {
+  if (laterCount(id) || chatOf(id).length <= TRIM_PAST) return;
+  void openChat(id);
+}
+const TRIM_PAST = 900;
+
 /** Back to the end of the chat (Jump to Latest, or a send) from a window around an old message. */
 export async function reopenLatest(id: string) {
   if (laterCount(id)) await openChat(id);
@@ -318,6 +348,7 @@ function openChat(id: string): Promise<void> {
         agentsById.update((m) => ({ ...m, [id]: withPicks(r.agent) }));
       });
       chatOpenFailed.delete(id);
+      refreshMarks(id, 0);
     } catch (e) {
       chatOpenFailed.add(id);
       toast(errorText(e, id), "error");
@@ -2160,6 +2191,8 @@ export function startStore() {
       // A sub-agent's transcript came after its sheet opened: the header learns it.
       const s = subSheet();
       if (d.sub && s?.stack.some((e) => e.key === d.id)) subSheet.set({ ...s, stack: s.stack.map((e) => (e.key === d.id ? { ...e, sub: d.sub! } : e)) });
+      // Rewound, or a new session: its messages are others now.
+      refreshMarks(d.id);
     }),
   );
   // A rewound message comes back to the composer, as Claude Code puts it back in its own input.
@@ -2255,6 +2288,7 @@ export function startStore() {
       return { ...c, [d.id]: list };
     });
     prunePending(d.id);
+    if (d.items.some((it) => it.kind === "user" && !userMarksOf(d.id).some((u) => u.id === it.id))) refreshMarks(d.id);
   });
   core.start();
   // A reload of the UI (hot update) keeps the core; ask for the list again.

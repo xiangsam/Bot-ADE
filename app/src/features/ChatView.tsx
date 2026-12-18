@@ -9,9 +9,10 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, pendingSendsOf, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
+import { agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
+import { MessageRuler } from "./MessageRuler";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
@@ -1324,7 +1325,22 @@ export function ChatView(props: { agentId: string }) {
     away.set(false);
     missed.set(false);
     seenCount = items().length;
+    // Read far back, now at the end: only the latest page kept (earlier pages come back on scroll).
+    setTimeout(() => trimToLatest(props.agentId), 700);
   };
+  // The ruler: which of the user's messages is in view (the turn the top of the view is in).
+  const width = signal(0);
+  const firstSeen = signal(-1);
+  const marks = () => userMarksOf(props.agentId);
+  const currentMark = computed(() => {
+    const l = listed();
+    const f = firstSeen();
+    if (f < 0 || !l.length || !away()) return -1;
+    let id: string | undefined;
+    for (let i = Math.min(f, l.length - 1); i >= 0 && !id; i--) if (l[i].kind === "user") id = l[i].id;
+    for (let i = f; i < l.length && !id; i++) if (l[i].kind === "user") id = l[i].id;
+    return id ? marks().findIndex((m) => m.id === id) : -1;
+  });
   keymap.bind({ "mod+down": toLatest }, { when: "notEditing" });
   // Your own messages, one at a time: ⌃⌘↑ the one before, ⌃⌘↓ the one after (from the end at first).
   let at = -1;
@@ -1418,7 +1434,7 @@ export function ChatView(props: { agentId: string }) {
     return foldsOf(items(), live, expanded(), new Set(rowFinds().keys()));
   });
   return (
-    <View class="flex-1">
+    <View class="flex-1" onLayout={(e) => width.set(e.bounds.size.width)}>
       <If when={isFindOpen()}>
         <FindBar count={matches().length} current={current()} agentId={props.agentId} />
       </If>
@@ -1430,6 +1446,10 @@ export function ChatView(props: { agentId: string }) {
         estimatedItemSize={56}
         initialScrollAtEnd
         scrollEventThrottle={50}
+        onViewableItemsChange={(v) => {
+          const first = v.viewableItems.reduce((a, t) => Math.min(a, t.index), Infinity);
+          firstSeen.set(Number.isFinite(first) ? first : -1);
+        }}
         onScroll={(e) => {
           setScrolled(props.agentId, e.offset.y > 4);
           const gap = e.contentSize.height - (e.offset.y + e.size.height);
@@ -1527,6 +1547,10 @@ export function ChatView(props: { agentId: string }) {
       >
         {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} />}
       </List>
+      {/* Beside the text column only: at a narrow chat it would sit over the messages. */}
+      <If when={marks().length >= 2 && width() >= 820}>
+        <MessageRuler marks={marks()} current={currentMark()} onGo={(m) => void goToItem(props.agentId, m.id)} />
+      </If>
       <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={away() || laterCount(props.agentId) > 0} rise={6}>
           <JumpToLatest onPress={toLatest} missed={missed()} />

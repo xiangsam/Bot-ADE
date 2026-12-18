@@ -201,6 +201,8 @@ export const METHODS: Record<string, MethodSpec> = table({
   }),
   "chat.page": I({ reply: withItems }),
   "chat.around": I({ reply: withItems }),
+  // Chat item ids, as `items` carry them: not namespaced.
+  "chat.users": I({ reply: (r) => r }),
   "chat.later": I({ reply: withItems }),
   "chat.close": I(),
   "chat.output": I({ params: { id: "A" } }),

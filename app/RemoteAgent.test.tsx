@@ -377,6 +377,26 @@ test("filtering the model list moves a group's title up where a model was, and t
   expect(app.texts()).toContain("Opus");
 });
 
+test("the message ruler: a tick for each of your messages, the list of them by number over it", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  // At the end of the chat: the latest is the one drawn longest (21 ticks of 40 shown).
+  await app.waitFor("label:Your messages: 40");
+  expect(app.shows("label:Message 40: Fix the login form")).toBe(true);
+  expect(app.shows("label:Message 19: Earlier message 19")).toBe(false);
+  await app.hover("label:Your messages: 40");
+  await app.waitFor("label:Go to message 1: Earlier message 1");
+  expect(app.texts()).toContain("40");
+  expect(app.texts()).toContain("Earlier message 39");
+});
+
+test("the message ruler stays out of a narrow chat", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", { ...OPTS, width: 900 });
+  await opened(app, "Fix the login form");
+  await app.waitUntil(() => callList(app).includes("chat.users"));
+  expect(app.shows("label:Your messages: 40")).toBe(false);
+});
+
 test("a new agent's first message shows at once, and the transcript's own row takes its place", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");

@@ -76,6 +76,7 @@ const REPLIES: Record<string, unknown> = {
   "chat.page": { items: ITEMS, more: 0 },
   "chat.around": { items: ITEMS, more: 0, later: 0 },
   "chat.later": { items: ITEMS, later: 0 },
+  "chat.users": { users: [{ id: "u1", text: "x", n: 1 }] },
   "chat.subagent": { key: "a1/sub/r1", items: ITEMS, more: 0, title: "t", sub: { ref: "r1", title: "t" } },
   "chat.subagent.page": { items: ITEMS, more: 0 },
   "scripts.list": [{ name: "dev", command: "x", service: true, source: "package.json", run: { id: "s1", state: "running", url: "http://localhost:3000" } }],
@@ -104,7 +105,7 @@ const EVENT_FIXTURES: Record<string, unknown> = {
 const ID_LIKE = /^(id|.*Id|stream|key|dispatcher)$/;
 /** Inside a chat row everything is the row's own (item ids, refs, a workflow's ids); a queued
  * message's key is a queue key; a to-do list's toolId is a row id. */
-const EXEMPT = [/\.items\[\d+\]/, /\.queued\[\d+\]\.key$/, /\.todos\.toolId$/, /\.sessionId$/];
+const EXEMPT = [/\.items\[\d+\]/, /\.users\[\d+\]/, /\.queued\[\d+\]\.key$/, /\.todos\.toolId$/, /\.sessionId$/];
 
 function walk(v: unknown, path: string, bad: string[]): void {
   if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${path}[${i}]`, bad));

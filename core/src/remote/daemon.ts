@@ -26,7 +26,7 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "agents.setPlan", "agents.rewind", "agents.interrupt", "agents.stop", "agents.resume", "agents.archive", "agents.rename", "agents.seen",
   "agents.unread", "agents.pin", "agents.resumeAt", "agents.snooze", "agents.queue", "agents.unqueue", "agents.sendQueued", "agents.put",
   "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read",
-  "chat.open", "chat.page", "chat.around", "chat.later", "chat.close", "chat.output", "chat.markdown", "chat.subagent", "chat.subagent.page",
+  "chat.open", "chat.page", "chat.around", "chat.users", "chat.later", "chat.close", "chat.output", "chat.markdown", "chat.subagent", "chat.subagent.page",
   "chat.subagent.close", "term.attach", "term.input", "term.resize", "term.focus", "term.detach", "projects.list", "projects.recent",
   "projects.promote", "scripts.list", "scripts.run", "clis.installed", "worktrees.list", "worktrees.branches", "worktrees.cleanup",
   "worktrees.pullRequest", "worktrees.diff", "worktrees.merge", "worktrees.setup", "worktrees.remove", "changes.diff", "turns.list",

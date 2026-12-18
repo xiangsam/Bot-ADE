@@ -2724,6 +2724,21 @@ export class AgentManager extends EventEmitter {
     return { items: s.list(from, to), more: from };
   }
 
+  /** Every message of the user's in the conversation, held by the app or not, oldest first: its
+   * id, its first line (shortened), and its number. For the chat's message ruler. */
+  chatUsers(id: string): { users: { id: string; text: string; n: number; images?: number }[] } {
+    const s = this.need(id);
+    this.unshelve(s);
+    const users: { id: string; text: string; n: number; images?: number }[] = [];
+    for (const key of s.order) {
+      const it = s.items.get(key);
+      if (it?.kind !== "user") continue;
+      const line = (it.text ?? "").split("\n").find((l) => l.trim())?.trim() ?? "";
+      users.push({ id: it.id, text: line.length > 120 ? `${line.slice(0, 120)}…` : line, n: users.length + 1, ...(it.images ? { images: it.images } : {}) });
+    }
+    return { users };
+  }
+
   /** A window around one message far back (a jump past what the app may hold): the app's chat is
    * replaced by it, and later items come a page at a time (`chatLater`) until it reaches the end. */
   chatAround(id: string, item: string): { items: ChatItem[]; more: number; later: number } {

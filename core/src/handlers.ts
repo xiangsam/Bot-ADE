@@ -92,6 +92,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "chat.open": (p) => mgr.openChat(p.id),
     "chat.page": (p) => mgr.chatPage(String(p.id), p.limit == null ? undefined : Number(p.limit), p.item == null ? undefined : String(p.item), p.before == null ? undefined : String(p.before), p.room == null ? undefined : Number(p.room)),
     "chat.around": (p) => mgr.chatAround(String(p.id), String(p.item)),
+    "chat.users": (p) => mgr.chatUsers(String(p.id)),
     "chat.later": (p) => mgr.chatLater(String(p.id), String(p.after)),
     "chat.close": (p) => mgr.closeChat(p.id),
     // Paged with {offset, limit}: a long output crosses the tunnel in pages the hub puts together.

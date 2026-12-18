@@ -136,6 +136,12 @@ async function handle(m: string, p: any): Promise<unknown> {
     }
     case "chat.open":
       return { items: CHATS[p.id] ?? [], more: 0, agent: state.agents.find((a) => a.id === p.id) };
+    // A long conversation for a1: 39 earlier messages the chat doesn't hold, then its own.
+    case "chat.users": {
+      const held = (CHATS[p.id] ?? []).filter((it) => it.kind === "user").map((it) => ({ id: it.id, text: it.kind === "user" ? it.text : "" }));
+      const earlier = p.id === "a1" ? Array.from({ length: 39 }, (_, i) => ({ id: `old${i + 1}`, text: `Earlier message ${i + 1}` })) : [];
+      return { users: [...earlier, ...held].map((u, i) => ({ ...u, n: i + 1 })) };
+    }
     case "term.attach":
       return { stream: p.id.includes(":") ? `${p.id.split(":")[0]}:${++streams}` : String(++streams) };
     case "agents.putChunk":
