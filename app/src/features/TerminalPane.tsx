@@ -3,7 +3,7 @@ import { cleanup, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
 import { ANSI, faintFilter } from "../lib/termfaint";
-import { agentById, coreStatus, isRemote, machineBySlug, machineName, machineStuckText, terminalFontSize } from "../store";
+import { agentById, coreStatus, errorText, hhmm, isRemote, machineBySlug, machineName, machineStuckText, reconnectMachine, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -73,7 +73,7 @@ export function TerminalPane(props: { agentId: string }) {
       if (size.cols !== asked.cols || size.rows !== asked.rows) core.notify("term.resize", { stream, cols: size.cols, rows: size.rows });
       term?.focus();
     } catch (e) {
-      error.set((e as Error).message);
+      error.set(errorText(e, props.agentId));
       status.set("error");
     } finally {
       attaching = false;
@@ -86,6 +86,22 @@ export function TerminalPane(props: { agentId: string }) {
   const machineDown = () => remote() && (agent()?.machineState === "offline" || machineBySlug(agent()?.machine)?.state !== "online");
   // A remote agent's herdr-core is its machine's: this Mac's being down says nothing about it.
   const reachable = () => coreStatus().running && (remote() ? !machineDown() && machineBySlug(agent()?.machine)?.hcConnected !== false : coreStatus().connected);
+  // The machine answers, but its herdr-core (which holds the terminals) doesn't run there.
+  const hcDown = () => remote() && !machineDown() && machineBySlug(agent()?.machine)?.hcConnected === false;
+  /** "Offline since 14:02", under Reconnecting… */
+  const sinceText = () => {
+    const m = machineBySlug(agent()?.machine);
+    const at = m?.state === "offline" ? m.lastSeenMs ?? m.since : undefined;
+    return at ? `Offline since ${hhmm(at)}` : "";
+  };
+  const trying = signal(false);
+  const reconnectNow = async () => {
+    const slug = agent()?.machine;
+    if (!slug || trying()) return;
+    trying.set(true);
+    await reconnectMachine(slug);
+    setTimeout(() => trying.set(false), 1500);
+  };
   // Reattach by itself when the agent moves to a new terminal (Resume) or the core comes back.
   let lastTerminal = agent()?.terminal;
   let wasUp: boolean | undefined;
@@ -169,9 +185,21 @@ export function TerminalPane(props: { agentId: string }) {
             <Spinner size={18} />
           </If>
           <Text class="text-[13px] text-muted-foreground">{machineStuckText(agent()?.machine) ?? `Reconnecting to ${machineName(agent()?.machine)}…`}</Text>
+          <If when={!machineStuckText(agent()?.machine)}>
+            <If when={sinceText()}>
+              <Text class="text-[12px] text-faint">{sinceText()}</Text>
+            </If>
+            <Button label={trying() ? "Trying…" : "Reconnect Now"} size="small" disabled={trying()} onPress={() => void reconnectNow()} />
+          </If>
         </View>
       </If>
-      <If when={!machineDown() && status() !== "live" && (status() !== "attaching" || slow())}>
+      {/* The machine is there but can't hold a terminal: say so, without a spinner. */}
+      <If when={hcDown()}>
+        <View class="absolute inset-0 items-center justify-center bg-terminal/80" accessible accessibilityLabel={`herdr-core isn't running on ${machineName(agent()?.machine)}`}>
+          <Text class="text-[13px] text-muted-foreground">{`herdr-core isn't running on ${machineName(agent()?.machine)}`}</Text>
+        </View>
+      </If>
+      <If when={!machineDown() && !hcDown() && status() !== "live" && (status() !== "attaching" || slow())}>
         <View class="absolute inset-0 items-center justify-center gap-3 bg-terminal/80">
           {status() === "attaching" ? (
             <Spinner size={18} />

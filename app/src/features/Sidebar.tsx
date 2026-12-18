@@ -44,6 +44,7 @@ import { steady, stopAgent,
   machineGroups,
   machineName,
   offlineText,
+  offlineCue,
   machineBySlug,
   type MachineGroup,
   type TimeKey,
@@ -96,6 +97,10 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
   const coding = () => !a().role && (a().provider === "claude" || a().provider === "codex");
   const asleep = () => a().state === "ended" && !a().role && a().provider !== "shell";
   const live = () => a().state !== "ended";
+  // Its machine away: nothing it says is current, so nothing turns or counts, and nothing that
+  // needs the machine is offered on hover.
+  const away = () => agentOffline(a());
+  const busy = () => a().state === "working" || a().state === "starting";
   return (
     <View class="flex-row items-center gap-1.5">
       <If when={coding()}>
@@ -104,7 +109,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       <If when={a().worktree && !a().role}>
         <Icon name="branch" size={11} tint={tint("faint")} />
       </If>
-      <If when={props.hovered && a().role !== "bot"}>
+      <If when={props.hovered && a().role !== "bot" && !away()}>
         <View class="flex-row items-center">
           <IconButton icon="archive" label="Archive" tone="muted" size="small" onPress={() => void confirmArchive(a().id, a().title, live())} />
           <If when={live()}>
@@ -112,13 +117,18 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
           </If>
         </View>
       </If>
-      <If when={!props.hovered || a().role === "bot"}>
+      <If when={!props.hovered || a().role === "bot" || away()}>
       <If when={asleep() && quiet() && !isSnoozed(a())}>
         <View tooltip="Asleep: the CLI isn't running. Open it or send a message to resume." accessible accessibilityLabel="Asleep">
           <Icon name="leaf" size={11} tint={tint("success")} />
         </View>
       </If>
-      <If when={(a().state === "working" || a().state === "starting") && a().role !== "service"}>
+      <If when={busy() && away()}>
+        <View tooltip={offlineCue(a())} accessible accessibilityLabel={offlineCue(a())}>
+          <Icon name="pause" size={11} tint={tint("faint")} />
+        </View>
+      </If>
+      <If when={busy() && !away() && a().role !== "service"}>
         <If when={a().workingSinceMs && !a().role}>
           <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
             {elapsed(clock() - a().workingSinceMs!)}
@@ -185,9 +195,9 @@ function AgentRow(props: { agent: () => Agent }) {
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       role="option"
-      accessibilityLabel={`${a().title}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${detail(a())}, ${stateLabel(a().state, a().unread)}`}
+      accessibilityLabel={`${a().title}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${detail(a())}, ${offline() && (a().state === "working" || a().state === "starting") ? "Was working" : stateLabel(a().state, a().unread)}`}
       accessibilityState={{ selected: selected() }}
-      tooltip={offline() ? offlineText(a()) : detail(a())}
+      tooltip={offline() ? offlineCue(a()) : detail(a())}
       focusable
       onPress={() => {
         // The selected row pressed again (Return on it, or a second click) goes on to the composer.

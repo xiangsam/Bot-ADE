@@ -141,3 +141,37 @@ test("a machine's core older than this Mac's says so; newer, equal or unknown do
   expect(coreBehind("0.1.0", undefined)).toBe(false);
   expect(coreBehind(undefined, "0.18.15")).toBe(false);
 });
+
+test("Reconnect says Trying… once pressed; a machine that revoked this Mac can't be reconnected", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Play offline");
+  await app.waitFor("label:/^Machine buildbox, Offline/");
+  expect(app.enabled("Reconnect")).toBe(true);
+  await app.press("Reconnect");
+  await app.waitFor("text:Trying…");
+  expect(called(app, "machines.reconnect")).toBe(true);
+  await app.press("Play revoked");
+  await app.waitFor("label:Machine buildbox, Access revoked");
+  expect(app.enabled("Reconnect")).toBe(false);
+});
+
+test("a machine's core newer than this Mac's says to update Shepherd here", async () => {
+  const { versionNote } = await import("./src/features/Machines");
+  expect(versionNote("0.19.0", "0.18.15")).toBe(" (newer than this Mac's · update Shepherd here)");
+  expect(versionNote("0.18.9", "0.18.15")).toBe(" (older than this Mac's)");
+  expect(versionNote("0.18.15", "0.18.15")).toBe("");
+  expect(versionNote("0.18.15", undefined)).toBe("");
+});
+
+test("a machine removed while out of reach stays listed with the command that revokes this Mac there", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Play pending revoke");
+  await app.waitFor("label:Not yet revoked on buildbox");
+  expect(app.texts()).toContain("ade-core serve devices rm d_41ab09ee");
+  expect(app.enabled("Copy Command")).toBe(true);
+  await app.press("Dismiss");
+  expect(called(app, "machines.dismissRevoke")).toBe(true);
+  await app.waitUntil(() => !app.texts().includes("ade-core serve devices rm d_41ab09ee"));
+});

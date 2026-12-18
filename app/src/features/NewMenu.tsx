@@ -1,13 +1,14 @@
 // Starting agents, as Alma does: the sidebar's compose button opens a short menu headed by the
 // workspace in view, with each installed CLI to start there at once, and New Workspace… for a
 // folder on any machine. ⌘N starts the last CLI used, in the workspace in view.
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
 import {
   chooseFolder,
+  clisOn,
   createAgent,
   installedClis,
   isLocalSlug,
@@ -21,6 +22,7 @@ import {
   localName,
   machineBySlug,
   machineName,
+  machineStuckText,
   projects,
   refreshProjects,
   remoteMachines,
@@ -115,9 +117,22 @@ export function newScratch() {
   void startIn(cliMissing(p) ? "shell" : p, { path: "", name: "Scratch", scratch: true });
 }
 
-/** Whether a CLI can start there: this Mac knows what it has installed; another machine says so
- * only when one is started (it then explains what is missing). */
-const installedOn = (id: ProviderId, machine?: string) => id === "shell" || !!machine || !cliMissing(id);
+/** Whether a CLI can start there: what the machine says it has installed (`clis.installed`). One
+ * that can't say (an older daemon, or not asked yet) is taken to have them all: a start then
+ * explains what is missing. */
+const installedOn = (id: ProviderId, machine?: string) => {
+  if (id === "shell") return true;
+  if (!machine) return !cliMissing(id);
+  const l = clisOn(machine);
+  const c = l?.find((x) => x.id === id);
+  return !c || !!c.path;
+};
+
+/** "Offline", "Access revoked", "Needs an update": why a machine's CLIs can't start now. */
+const awayWord = (machine: string) => {
+  const st = machineBySlug(machine)?.state;
+  return st === "revoked" ? "Access revoked" : st === "incompatible" ? "Needs an update" : st === "connecting" ? "Connecting…" : "Offline";
+};
 
 /** The compose button's menu. */
 export function newMenuItems(): PickItem[] {
@@ -127,7 +142,10 @@ export function newMenuItems(): PickItem[] {
   return [
     ...(place
       ? [
-          { label: place.machine ? `${place.name} · ${machineName(place.machine)}` : place.scratch ? "No Project" : place.name, disabled: true },
+          {
+            label: place.machine ? `${place.name} · ${machineName(place.machine)}${offline ? ` · ${awayWord(place.machine)}` : ""}` : place.scratch ? "No Project" : place.name,
+            disabled: true,
+          },
           ...PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({
             label: p.label,
             glyph: p.id,
@@ -150,12 +168,22 @@ export function startInWorktreeItems(w: { path: string; repoName: string; machin
 
 /** New Workspace: a folder on this Mac or on a paired machine, and the CLI to start there. */
 export function NewWorkspaceDialog() {
-  const machine = signal("local");
+  // On the machine of the agent in view, when it can start there now.
+  const inView = placeInView();
+  const startOn = inView?.machine && machineBySlug(inView.machine)?.state === "online" ? inView.machine : "local";
+  const machine = signal(startOn);
   const remote = () => !isLocalSlug(machine());
-  const folder = signal(projects()[0]?.path ?? "");
+  const folder = signal(isLocalSlug(startOn) ? projects()[0]?.path ?? "" : inView!.scratch ? "" : inView!.path);
+  if (!isLocalSlug(startOn)) loadMachineLists(startOn);
+  // The machine chosen went away while the dialog is open: said under it, and nothing starts.
+  const machineAway = () => remote() && machineBySlug(machine())?.state !== "online";
   const remoteDir = signal<{ ok: boolean; path: string }>({ ok: false, path: "" });
   const provider = signal<ProviderId>(lastProvider());
   const busy = signal(false);
+  if (!installedOn(provider(), isLocalSlug(startOn) ? undefined : startOn)) provider.set("shell");
+  // Closed (Cancel) while it starts: what it started then doesn't close a dialog opened since.
+  let gone = false;
+  cleanup(() => (gone = true));
   refreshProjects();
   const pickMachine = (slug: string) => {
     if (slug === machine()) return;
@@ -165,19 +193,21 @@ export function NewWorkspaceDialog() {
     loadMachineLists(slug);
     if (!installedOn(provider(), isLocalSlug(slug) ? undefined : slug)) provider.set("shell");
   };
-  const ready = () => !busy() && (remote() ? remoteDir().ok : !!folder());
+  const ready = () => !busy() && !machineAway() && (remote() ? remoteDir().ok : !!folder());
   const create = async () => {
     if (!ready()) return;
     busy.set(true);
     const path = remote() ? remoteDir().path : folder();
+    // Cancel may close the dialog meanwhile: the agent still starts (or its failure is toasted).
     const a = await startIn(provider(), { path, name: path.split("/").pop() ?? path, machine: remote() ? machine() : undefined });
+    if (gone) return;
     busy.set(false);
     if (a) setNewWorkspaceOpen(false);
   };
   return (
     <Dialog
       open={isNewWorkspaceOpen()}
-      onOpenChange={(e) => (e.open || !busy()) && setNewWorkspaceOpen(e.open)}
+      onOpenChange={(e) => setNewWorkspaceOpen(e.open)}
       accessibilityLabel="New workspace"
       animation="fade"
       backdropClass="bg-transparent"
@@ -191,7 +221,7 @@ export function NewWorkspaceDialog() {
           <Text class="text-[12px] font-medium text-muted-foreground">Machine</Text>
           <View class="flex-row">
             <PullDown
-              icon="globe"
+              icon={remote() ? "globe" : "laptop"}
               label={machineName(machine())}
               a11y={`Machine: ${machineName(machine())}. Change`}
               onPress={(e) =>
@@ -213,6 +243,9 @@ export function NewWorkspaceDialog() {
               }
             />
           </View>
+          <If when={machineAway()}>
+            <Text class="text-[11px] text-destructive">{machineStuckText(machine()) ?? `${machineName(machine())} is offline.`}</Text>
+          </If>
         </View>
       </If>
       <View class="gap-2">
@@ -256,7 +289,7 @@ export function NewWorkspaceDialog() {
         </View>
       </View>
       <View class="flex-row items-center justify-end gap-2">
-        <Button label="Cancel" disabled={busy()} onPress={() => setNewWorkspaceOpen(false)} />
+        <Button label="Cancel" onPress={() => setNewWorkspaceOpen(false)} />
         <Button label={busy() ? "Starting…" : "Create"} variant="prominent" disabled={!ready()} onPress={() => void create()} />
       </View>
     </Dialog>

@@ -396,7 +396,8 @@ function openChat(id: string): Promise<void> {
       refreshMarks(id, 0);
     } catch (e) {
       chatOpenFailed.add(id);
-      toast(errorText(e, id), "error");
+      // Its machine away: the chat says so in place (ChatView), not a toast at each click.
+      if ((e as { kind?: string })?.kind !== "machine_offline") toast(errorText(e, id), "error");
     } finally {
       chatOpening.delete(id);
     }
@@ -915,6 +916,20 @@ const machinesSig = signal<Machine[]>([]);
 export const machines = () => machinesSig();
 /** Tests: the machines the core would report. */
 export const setMachinesFixture = (l: Machine[]) => machinesSig.set(l);
+/** Machines removed while unreachable: their key for this Mac stays until the command runs there. */
+export interface PendingRevoke {
+  slug: string;
+  name: string;
+  device: string;
+  command: string;
+  atMs: number;
+}
+const pendingRevokesSig = signal<PendingRevoke[]>([]);
+export const pendingRevokes = () => pendingRevokesSig();
+export async function dismissRevoke(device: string) {
+  const l = await run("Couldn't dismiss it", () => core.call<PendingRevoke[]>("machines.dismissRevoke", { device }));
+  if (Array.isArray(l)) pendingRevokesSig.set(l);
+}
 export const isLocalSlug = (slug: string | undefined) => !slug || slug === "local";
 /** An agent (or worktree) on another machine. */
 export const isRemote = (x: { machine?: string } | undefined) => !!x && !isLocalSlug(x.machine);
@@ -937,7 +952,7 @@ export function capsOf(id: string): MachineCaps {
 /** A remote agent whose machine is out of reach: dimmed, and nothing can be sent to it. */
 export const agentOffline = (a: Agent | undefined) =>
   isRemote(a) && (a!.machineState === "offline" || machineBySlug(a!.machine)?.state !== "online");
-const hhmm = (ms: number) => {
+export const hhmm = (ms: number) => {
   const d = new Date(ms);
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
@@ -973,10 +988,21 @@ export function offlineText(a: Agent): string {
   const at = m?.lastSeenMs ?? m?.since;
   return at ? `${name} offline since ${hhmm(at)}` : `${name} offline`;
 }
-/** What the app says for an error the core gives for a remote agent (`kind`), else its message. */
-export function errorText(e: unknown, id?: string): string {
+/** An offline agent's static cue in place of a spinner: "Was working · buildbox offline since 14:02". */
+export const offlineCue = (a: Agent) => (a.state === "working" || a.state === "starting" ? `Was working · ${offlineText(a)}` : offlineText(a));
+/** A remote call that found its machine out of reach (or slow): it says nothing about the thing asked. */
+export const unreachableError = (e: unknown) => {
+  const kind = (e as { kind?: string })?.kind;
+  return kind === "machine_offline" || kind === "timeout";
+};
+/** What the app says for an error the core gives for a remote agent (`kind`), else its message.
+ * `machine`: the machine asked, when there is no agent (New Agent's folder picker). */
+export function errorText(e: unknown, id?: string, machine?: string): string {
   const err = e as { message?: string; kind?: string };
-  if (err.kind === "machine_offline") return `${machineName(id ? agentById(id)?.machine : undefined)} is offline`;
+  const name = () => machineName(id ? agentById(ownerOf(id))?.machine : machine);
+  if (err.kind === "machine_offline") return `${name()} is offline`;
+  if (err.kind === "timeout") return `${name()} didn't answer in time`;
+  if (err.kind === "unknown_method") return `Update Shepherd on ${name()}`;
   if (err.kind === "too_large") return "It's too large to send to another machine";
   if (err.kind === "remote_unsupported") return "That works only for agents on this Mac";
   return err.message ?? String(e);
@@ -1064,6 +1090,20 @@ export function loadMachineLists(machine: string) {
   core.call("providers.models", { machine }).then((models) => set({ models: models ?? {} }), () => {});
   core.call("providers.modes", { machine }).then((modes) => set({ modes: modes ?? {} }), () => {});
   core.call("providers.efforts", { machine }).then((efforts) => set({ efforts: efforts ?? {} }), () => {});
+}
+/** Each remote machine's installed CLIs (`clis.installed` there); undefined until asked, or when
+ * its daemon can't say (older ones): then every CLI is offered and a start explains what's missing. */
+const machineClisSig = signal<Record<string, CliInstall[] | null>>({});
+const clisAsked = new Set<string>();
+export function clisOn(machine: string): CliInstall[] | null | undefined {
+  if (!clisAsked.has(machine) && untracked(() => machineBySlug(machine))?.state === "online") {
+    clisAsked.add(machine);
+    core.call<CliInstall[] | null>("clis.installed", { machine }).then(
+      (l) => machineClisSig.update((m) => ({ ...m, [machine]: Array.isArray(l) ? l : null })),
+      () => clisAsked.delete(machine),
+    );
+  }
+  return machineClisSig()[machine];
 }
 /** The start modes a CLI offers on a machine. */
 export const modesOn = (machine: string | undefined, p: ProviderId) => (isLocalSlug(machine) ? providerModes()[p] : machineLists(machine)?.modes[p]);
@@ -2270,6 +2310,7 @@ async function refreshAll() {
     const hello = await core.call("hello");
     coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs, version: hello.version }));
     if (Array.isArray(hello.machines)) machinesSig.set(hello.machines);
+    if (Array.isArray(hello.pendingRevokes)) pendingRevokesSig.set(hello.pendingRevokes);
     const list: Agent[] = await core.call("agents.list");
     for (const k of Object.keys(coreAgents)) delete coreAgents[k];
     for (const a of list) coreAgents[a.id] = a;
@@ -2388,16 +2429,23 @@ export function startStore() {
     if (moved) refreshWorktreesSoon();
   }));
   core.on("worktrees", () => refreshWorktrees());
-  core.on("machines", (d: { machines: Machine[] }) => {
+  core.on("machines", (d: { machines: Machine[]; pendingRevokes?: PendingRevoke[] }) => {
+    if (Array.isArray(d?.pendingRevokes)) pendingRevokesSig.set(d.pendingRevokes);
     if (!Array.isArray(d?.machines)) return;
     // The selected agent's machine came online: its chat, which couldn't open while it was away, opens now.
     const sel = untracked(selectedId);
     const a = sel ? untracked(agentsById)[sel] : undefined;
     const was = isRemote(a) ? untracked(() => machineBySlug(a!.machine))?.state : undefined;
     machinesSig.set(d.machines);
+    // A machine back online: what it has installed is asked again.
+    for (const m of d.machines) if (m.state !== "online") clisAsked.delete(m.slug);
     if (!sel || !isRemote(a) || was === "online") return;
     if (d.machines.find((m) => m.slug === a!.machine)?.state !== "online") return;
     if (chatOpenFailed.has(sel) || !untracked(chats)[sel]?.length) openChat(sel);
+    // Its panes are as they were when it dropped: the branch, the changes and files read again.
+    void refreshGit(sel);
+    bumpTurns(sel);
+    refreshFiles(sel);
   });
   // And at most a minute late otherwise, matching the core's longest reuse of a status.
   setInterval(() => worktreeList().length && refreshWorktrees(), 60_000);
@@ -2713,10 +2761,13 @@ export const turnTick = (id: string) => turnTicks()[id] ?? 0;
 
 /** The agent's repo state, its turns, and its pull request (GitHub is asked at most once a minute). */
 export async function refreshGit(id: string, fresh = false) {
+  // Its machine away or slow: that says nothing about the repo, so the last state stays.
+  let away = false;
   const [st, turns] = await Promise.all([
-    core.call<RepoState | null>("git.state", { id }).catch(() => null),
-    core.call<Turn[]>("turns.list", { id }).catch(() => [] as Turn[]),
+    core.call<RepoState | null>("git.state", { id }).catch((e) => ((away ||= unreachableError(e)), null)),
+    core.call<Turn[]>("turns.list", { id }).catch((e) => ((away ||= unreachableError(e)), [] as Turn[])),
   ]);
+  if (away) return;
   // Written only when something changed: menus and views that read the whole record don't follow
   // every refresh.
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

@@ -5,7 +5,7 @@ import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, 
 import { Input, TextView } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { agentById, capsOf, draftOf, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, type FileText } from "../store";
+import { agentById, capsOf, draftOf, errorText, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, type FileText } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -136,7 +136,7 @@ export function FilesPanel(props: { id: string }) {
     } catch (e) {
       if (my !== seq) return;
       shown.set(null);
-      error.set((e as Error).message);
+      error.set(errorText(e, props.id));
     } finally {
       if (my === seq) loading.set(false);
     }
@@ -149,6 +149,8 @@ export function FilesPanel(props: { id: string }) {
     const p = chosen();
     turnNo();
     working();
+    // And when its machine comes back (the store bumps the tick).
+    turnTick(props.id);
     if (p) untracked(() => void load(p));
   });
   const refresh = () => {

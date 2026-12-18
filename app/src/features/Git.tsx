@@ -5,7 +5,7 @@ import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
-import { worktreeById } from "../store";
+import { agentOffline, agentById, machineName, worktreeById } from "../store";
 import { commitChanges, createPullRequest, gitStateOf, loadChanges, openWebUrl, pullRequestOf, pushBranch, showChanges, type PullRequest, type RepoState } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -93,7 +93,9 @@ export function PrPill(props: { id: string }) {
 export function GitBar(props: { agent: Agent }) {
   const st = () => gitStateOf(props.agent.id);
   const pr = () => pullRequestOf(props.agent.id);
-  const next = () => nextAction(st(), pr());
+  // Its machine away: the last state known stays, and nothing is offered that needs the machine.
+  const away = () => agentOffline(agentById(props.agent.id) ?? props.agent);
+  const next = () => (away() ? { kind: "none" as const, reason: `${machineName(props.agent.machine)} is offline` } : nextAction(st(), pr()));
   const commitOpen = signal(false);
   const prOpen = signal(false);
   const busy = signal(false);
@@ -106,6 +108,7 @@ export function GitBar(props: { agent: Agent }) {
     const q = gitAsk();
     if (!q || q.id !== props.agent.id) return;
     gitAsk.set(null);
+    if (away()) return;
     if (q.kind === "commit") commitOpen.set(true);
     else if (q.kind === "pr") prOpen.set(true);
     else if (!busy()) void doPush();

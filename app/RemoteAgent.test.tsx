@@ -227,7 +227,8 @@ test("a remote agent's image is shown only: no press, no Open in Preview (the co
   const menu = app.menu()!.map((e) => e.label);
   expect(menu).not.toContain("Open in Preview");
   expect(menu).not.toContain("Show in Finder");
-  expect(menu).toContain("Copy Path");
+  // The hub's copy on this Mac: the machine's own path never comes here.
+  expect(menu).toContain("Copy Path on This Mac");
   await app.closeMenu();
 });
 
@@ -574,4 +575,161 @@ test("a row shows its mode, a leaf while its CLI sleeps, and Archive and Stop on
   await app.hover("label:/^Fix the login form, /");
   await app.waitFor("label:Archive");
   expect(app.shows("label:Stop Claude Code")).toBe(false);
+});
+
+test("an agent at work when its machine drops stops turning: a static Was working, no clock or thinking line", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play remote working");
+  await opened(app, "Port the parser");
+  await app.waitFor("label:Unraveling…");
+  // The row's clock counts while it works.
+  const clockShown = () => app.texts().some((t) => /^1:\d\d$/.test(t));
+  expect(clockShown()).toBe(true);
+  await app.press("Play offline");
+  await app.waitFor("label:Port the parser, on buildbox, buildbox offline since 14:02, Claude Code · app, Was working");
+  // The composer's strip and the row: one static line each, nothing that counts or breathes.
+  await app.waitFor("text:Was working · buildbox offline since 14:02");
+  expect(clockShown()).toBe(false);
+  expect(app.shows("label:Unraveling…")).toBe(false);
+  expect(app.shows("label:Was working · buildbox offline since 14:02 >> nth=1")).toBe(true);
+  // The header says it beside the machine's name (the sidebar's machine header is the other); the
+  // composer names the machine and since when.
+  expect(app.texts().filter((t) => t === "Offline").length).toBe(2);
+  expect(app.shows("text:buildbox offline since 14:02")).toBe(true);
+  await app.press("Play revoked");
+  await app.waitFor("text:Access revoked >> nth=0");
+});
+
+test("an offline agent's menu says why and offers nothing that needs the machine; its row has no Archive or Stop", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play offline");
+  await app.waitFor("label:/^Port the parser, on buildbox, buildbox offline/");
+  await app.rightClick("text:Port the parser >> nth=0");
+  const menu = app.menu()!;
+  expect(menu[0]).toMatchObject({ label: "buildbox offline since 14:02", disabled: true });
+  for (const l of ["Rename…", "Pin", "Mark as Unread", "Stop Claude Code", "Archive"]) expect([l, menu.find((e) => e.label === l)?.disabled]).toEqual([l, true]);
+  await app.closeMenu();
+  await app.hover("text:Port the parser >> nth=0");
+  await new Promise((r) => setTimeout(r, 200));
+  expect(app.shows("label:Archive")).toBe(false);
+  // This Mac's agent still has them.
+  await app.hover("label:/^Fix the login form, /");
+  await app.waitFor("label:Archive");
+});
+
+test("clicking an offline agent shows the chat's place, no toast; back online, its chat, branch and files read again", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play offline");
+  await opened(app, "Port the parser");
+  await app.waitFor("text:buildbox is offline. The chat loads when it's back.");
+  // Clicked again: still no toast (the store's was "buildbox is offline").
+  await app.press("label:Port the parser, on buildbox, buildbox offline since 14:02, Claude Code · app, Idle");
+  await new Promise((r) => setTimeout(r, 200));
+  expect(app.texts()).not.toContain("buildbox is offline");
+  const before = callList(app).filter((m) => m === "git.state").length;
+  await app.press("Show Files");
+  await app.press("Play online");
+  await app.waitFor("text:Here is the trace");
+  await app.waitUntil(() => callList(app).filter((m) => m === "git.state").length > before);
+  expect(callList(app).lastIndexOf("files.list")).toBeGreaterThan(callList(app).lastIndexOf("chat.open") - 5);
+});
+
+test("the branch and its pull request stay while the machine is offline or slow; the git bar names the machine", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.waitFor("text:#12");
+  await app.press("Play git timeout");
+  await app.press("Play turns");
+  await new Promise((r) => setTimeout(r, 200));
+  expect(app.shows("text:#12")).toBe(true);
+  await app.press("Play offline");
+  await app.press("Play turns");
+  await app.press("Show Changes");
+  await app.waitFor("text:buildbox is offline");
+  expect(app.shows("text:Not in a git repository.")).toBe(false);
+  expect(app.shows("text:#12")).toBe(true);
+});
+
+test("a remote terminal: herdr-core down says so; offline says since when, with Reconnect Now", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Remote shell");
+  await app.press("Play hc down");
+  await app.waitFor("label:herdr-core isn't running on buildbox");
+  await app.press("Play offline");
+  await app.waitFor("label:Reconnecting to buildbox");
+  expect(app.shows("text:Offline since 14:02")).toBe(true);
+  await app.press("Reconnect Now");
+  await app.waitUntil(() => callList(app).includes("machines.reconnect"));
+});
+
+test("errors name the machine: a slow file read, a call an older machine doesn't know", async () => {
+  const s = await import("./src/store");
+  const caps = { reveal: false, openIn: false, pickers: false, clipboard: false };
+  s.setMachinesFixture([{ slug: "local", name: "Studio", state: "local", caps }, { slug: "buildbox", name: "buildbox", state: "online", caps }]);
+  const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0, activityMs: 0 } as const;
+  s.setAgentFixture({ ...base, id: "buildbox:b1", title: "Remote", machine: "buildbox" });
+  const err = (kind: string) => Object.assign(new Error("x"), { kind });
+  expect(s.errorText(err("timeout"), "buildbox:b1")).toBe("buildbox didn't answer in time");
+  expect(s.errorText(err("unknown_method"), "buildbox:b1/sub/x")).toBe("Update Shepherd on buildbox");
+  expect(s.errorText(err("machine_offline"), undefined, "buildbox")).toBe("buildbox is offline");
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.press("Play files timeout");
+  await app.press("Show Files");
+  await app.waitFor("label:README.md");
+  await app.press("label:README.md");
+  await app.waitFor("text:buildbox didn't answer in time");
+});
+
+test("New Agent on buildbox lists only what is installed there, and says when the machine is offline", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.press("label:New Agent");
+  await app.waitFor("text:New Workspace…");
+  await app.waitUntil(() => callList(app).includes("clis.installed"));
+  await app.waitUntil(() => app.shows("text:Pi") && !app.shows("text:Codex"));
+  await app.keyboard.press("escape");
+  await app.waitFor("text:New Workspace…", { state: "gone" });
+  await app.press("Play offline");
+  await app.press("label:New Agent");
+  await app.waitFor("text:app · buildbox · Offline");
+  await app.keyboard.press("escape");
+});
+
+test("a machine that can't say what it has installed offers every CLI", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.press("Play old daemon");
+  await opened(app, "Port the parser");
+  await app.press("label:New Agent");
+  await app.waitFor("text:New Workspace…");
+  await app.waitUntil(() => callList(app).includes("clis.installed"));
+  await new Promise((r) => setTimeout(r, 200));
+  expect(app.shows("text:Codex")).toBe(true);
+  await app.keyboard.press("escape");
+});
+
+test("an image the hub never fetches gives up after a while, naming the machine", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.press("Play short image wait");
+  await opened(app, "Port the parser");
+  await app.waitFor("label:Couldn't load from buildbox");
+  expect(app.shows("label:Image from another machine, loading")).toBe(false);
+});
+
+test("New Workspace starts on the machine in view; Cancel works while starting; a machine going offline is said", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.press("Play offline soon");
+  await app.press("Play new workspace");
+  await app.waitFor("label:Machine: buildbox. Change");
+  await app.waitUntil(() => app.value("label:Folder on buildbox") === "/home/ade/app");
+  await app.waitUntil(() => app.accessibility("Create")?.disabled === false);
+  expect(app.enabled("Cancel")).toBe(true);
+  await app.waitFor("text:buildbox is offline.");
+  expect(app.accessibility("Create")?.disabled).toBe(true);
+  await app.press("Cancel");
+  await app.waitFor("label:New workspace", { state: "gone" });
 });

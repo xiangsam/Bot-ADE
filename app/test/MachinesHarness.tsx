@@ -24,6 +24,9 @@ Promise.all([import("../src/store"), import("../src/features/Settings")]).then((
           <Control label="Play outdated" run={play.outdated} />
           <Control label="Play long name" run={play.longName} />
           <Control label="Play alone" run={play.alone} />
+          <Control label="Play offline" run={play.offline} />
+          <Control label="Play newer core" run={play.newerCore} />
+          <Control label="Play pending revoke" run={play.pendingRevoke} />
         </View>
         <SettingsView />
         <Text class="absolute bottom-0 left-0 text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>

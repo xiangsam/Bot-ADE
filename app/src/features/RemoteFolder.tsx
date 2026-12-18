@@ -3,7 +3,7 @@
 // its folders (fs.listDirs).
 import { effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { isDirOn, listDirsOn, machineName, projectsOn, recentOn } from "../store";
+import { errorText, isDirOn, listDirsOn, machineName, projectsOn, recentOn } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { tint } from "../ui/theme";
@@ -23,6 +23,8 @@ export function RemoteFolderPicker(props: {
   const places = signal<Array<{ path: string; name: string }>>([]);
   const browsing = signal(false);
   const problem = signal("");
+  // A path asked about whose answer hasn't come yet.
+  const checking = signal(false);
   // The machine's projects and recent folders, once per machine chosen.
   effect(() => {
     const m = props.machine;
@@ -46,15 +48,19 @@ export function RemoteFolderPicker(props: {
     const n = ++asked;
     problem.set("");
     untracked(() => props.onCheck(false, ""));
+    checking.set(!!path);
     if (!path) return;
     isDirOn(m, path).then(
       (r) => {
         if (n !== asked) return;
+        checking.set(false);
         problem.set(r.ok ? "" : `No folder ${path} on ${machineName(m)}.`);
         props.onCheck(r.ok, r.ok ? r.path : "");
       },
-      () => {
-        if (n === asked) problem.set(`Can't reach ${machineName(m)}.`);
+      (e) => {
+        if (n !== asked) return;
+        checking.set(false);
+        problem.set(`${errorText(e, undefined, m)}.`);
       },
     );
   });
@@ -75,9 +81,10 @@ export function RemoteFolderPicker(props: {
         </View>
         <Button label={browsing() ? "Done" : "Browse…"} onPress={() => browsing.set(!browsing())} />
       </View>
-      <If when={problem()}>
-        <Text class="text-[11px] text-destructive">{problem()}</Text>
-      </If>
+      {/* One line kept for what the check says, so the dialog doesn't jump as it answers. */}
+      <Text class={`min-h-[15px] text-[11px] ${problem() ? "text-destructive" : "text-faint"}`} style={{ numberOfLines: 1 }}>
+        {problem() || (checking() ? "Checking…" : "")}
+      </Text>
       <If when={browsing()}>
         <RemoteBrowser
           machine={props.machine}
@@ -88,7 +95,8 @@ export function RemoteFolderPicker(props: {
           }}
         />
       </If>
-      <View class="flex-row flex-wrap gap-1.5">
+      {/* Room for a row of chips before they arrive. */}
+      <View class="min-h-[24px] flex-row flex-wrap gap-1.5">
         <Each of={places()} key={(p) => p.path}>
           {(p) => (
             <BaseButton
@@ -124,7 +132,7 @@ export function RemoteBrowser(props: { machine: string; start: string; onPick: (
         if (n !== asked) return;
         // A typed path that isn't a folder there: start from home instead.
         if (!at() && path !== "~") return go("~");
-        error.set((e as Error).message);
+        error.set(errorText(e, undefined, m));
       },
     );
   };

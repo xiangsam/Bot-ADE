@@ -4,7 +4,7 @@
 import { mount, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { callNames, calls, installFakeCore, play } from "./fake-core";
+import { callNames, calls, emit, installFakeCore, play, state } from "./fake-core";
 
 installFakeCore();
 
@@ -23,7 +23,8 @@ Promise.all([
   import("../src/features/Composer"),
   import("../src/ui/Presence"),
   import("../src/features/BotHub"),
-]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog }, pane, composer, presence, { DreamSheet }]) => {
+  import("../src/features/ChatView"),
+]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog }, pane, composer, presence, { DreamSheet }, chatView]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
@@ -68,6 +69,15 @@ Promise.all([
           <Control label="Play thread blocked" run={play.threadBlocked} />
           <Control label="Play open app thread" run={() => void store.createThread("app")} />
           <Control label="Play select login" run={() => store.select("a1")} />
+          <Control label="Play hc down" run={play.hcDown} />
+          <Control label="Play offline soon" run={() => setTimeout(play.offline, 400)} />
+          <Control label="Play turns" run={() => emit("turns", { id: "buildbox:b1" })} />
+          <Control label="Play remote working" run={play.remoteWorking} />
+          <Control label="Play git timeout" run={() => (state.fail["git.state"] = "timeout")} />
+          <Control label="Play files timeout" run={() => (state.fail["files.read"] = "timeout")} />
+          <Control label="Play old daemon" run={() => (state.fail["clis.installed"] = "unknown_method")} />
+          <Control label="Play short image wait" run={() => (chatView.pendingImage.waitMs = 300)} />
+          <Control label="Play select parser" run={() => store.select("buildbox:b1")} />
           <Control label="Play dream" run={() => (play.dream(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">

@@ -37,7 +37,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode, threadKind } from "../store";
+  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText } from "../store";
 import { startInWorktreeItems } from "./NewMenu";
 import { gitStep } from "./Git";
 
@@ -371,5 +371,13 @@ export function agentMenu(a: Agent, bar = false) {
       },
     ],
   ];
-  return groups.filter((g) => g.length).flatMap((g, k) => (k ? [sep, ...g] : g));
+  const items = groups.filter((g) => g.length).flatMap((g, k) => (k ? [sep, ...g] : g));
+  // Its machine away: each of these is asked of that machine (agents.*, git.*, chat.markdown), so
+  // none can work. Said once at the top; only going to a message, which is this Mac's, stays.
+  if (!agentOffline(a)) return items;
+  return [
+    { label: offlineText(a), symbol: "wifi.slash", disabled: true },
+    sep,
+    ...items.map((it) => (it.type === "separator" || it.label === "Go to Message" ? it : { ...it, disabled: true })),
+  ];
 }

@@ -6,10 +6,10 @@ import { keyLabel } from "../lib/commands";
 import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
-import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
+import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
+import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -163,7 +163,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
     const a = props.agent ? agentById(props.agent) : undefined;
     const items: MenuItem[] = [{ label: "Copy Message", onSelect: () => copy(props.item().text, "Message") }];
     if (a?.provider === "claude" && a.state !== "ended")
-      items.push({ type: "separator" }, { label: "Go Back to Before This Message…", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id), onSelect: () => void rewindTo(a.id, props.item().id) });
+      items.push({ type: "separator" }, { label: "Go Back to Before This Message…", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id) || agentOffline(a), onSelect: () => void rewindTo(a.id, props.item().id) });
     Menu.popup(items, e.pagePosition);
   };
   const shots = () => props.item().imagePaths ?? [];
@@ -235,7 +235,7 @@ function Thumbnail(props: { path: string; more: number; agent?: string }) {
   const owner = () => (props.agent && capsOf(props.agent).reveal ? props.agent : undefined);
   const remote = () => !!props.agent && isRemote(agentById(ownerOf(props.agent)));
   return (
-    <If when={props.path} else={<PendingThumbnail more={props.more} />}>
+    <If when={props.path} else={<PendingThumbnail more={props.more} agent={props.agent} />}>
     <View
       role={remote() ? undefined : "button"}
       focusable={!remote()}
@@ -247,7 +247,8 @@ function Thumbnail(props: { path: string; more: number; agent?: string }) {
           [
             ...(remote() ? [] : [{ label: "Open in Preview", onSelect: () => openFile(props.path, owner()) }]),
             ...(owner() ? [{ label: "Show in Finder", onSelect: () => revealInFinder(props.path, owner()) }] : []),
-            { label: "Copy Path", onSelect: () => copy(props.path, "Path") },
+            // A remote image is the hub's copy here; the machine's own path never reaches this Mac.
+            { label: remote() ? "Copy Path on This Mac" : "Copy Path", onSelect: () => copy(props.path, "Path") },
           ],
           e.pagePosition,
         )
@@ -274,12 +275,37 @@ function Thumbnail(props: { path: string; more: number; agent?: string }) {
   );
 }
 
+/** An offline agent's empty chat: what keeps it away, and that it comes back by itself (unless
+ * the machine refused this Mac or needs an update). */
+const offlineChatText = (a: Agent | undefined) => {
+  const stuck = machineStuckText(a?.machine);
+  return stuck ? `${stuck}.` : `${machineName(a?.machine)} is offline. The chat loads when it's back.`;
+};
+
+/** How long an image from another machine may take before its tile gives up (tests shorten it). */
+export const pendingImage = { waitMs: 30_000 };
+
 /** An image still on its way from another machine: a quiet tile in its place, filled in when the
- * hub has fetched it (a later chat.items), or left as is when it couldn't. */
-function PendingThumbnail(props: { more: number }) {
+ * hub has fetched it (a later chat.items). The hub says nothing when it can't: the tile gives up
+ * after a while, or at once while the machine is out of reach. */
+function PendingThumbnail(props: { more: number; agent?: string }) {
+  const late = signal(false);
+  const timer = setTimeout(() => late.set(true), pendingImage.waitMs);
+  cleanup(() => clearTimeout(timer));
+  const owner = () => (props.agent ? agentById(ownerOf(props.agent)) : undefined);
+  const failed = () => late() || agentOffline(owner());
+  const where = () => machineName(owner()?.machine);
   return (
-    <View accessible accessibilityLabel="Image from another machine, loading" class="h-[120px] w-[120px] items-center justify-center overflow-hidden rounded-[18px] border border-line bg-well">
+    <View
+      accessible
+      accessibilityLabel={failed() ? `Couldn't load from ${where()}` : "Image from another machine, loading"}
+      tooltip={failed() && agentOffline(owner()) ? offlineText(owner()!) : undefined}
+      class="h-[120px] w-[120px] items-center justify-center gap-1.5 overflow-hidden rounded-[18px] border border-line bg-well px-2"
+    >
       <Icon name="image" size={22} tint={tint("faint")} />
+      <If when={failed()}>
+        <Text class="text-center text-[11px] leading-[14px] text-faint" style={{ numberOfLines: 2 }}>{`Couldn't load from ${where()}`}</Text>
+      </If>
       <If when={props.more}>
         <View class="absolute inset-0 items-center justify-center bg-black/45">
           <Text class="text-[17px] font-semibold text-white">{`+${props.more}`}</Text>
@@ -470,7 +496,8 @@ function LiveActivity(props: { agentId: string }) {
   let lastWords: string | undefined;
   const text = computed(() => {
     const x = a();
-    if (shownState(x) !== "working") return (lastWords = undefined);
+    // Its machine away: what it last said isn't going on now (the composer's strip says so).
+    if (shownState(x) !== "working" || agentOffline(x)) return (lastWords = undefined);
     if (x?.activity) lastWords = x.activity;
     return lastWords;
   });
@@ -1523,6 +1550,14 @@ export function ChatView(props: { agentId: string }) {
               <Spinner size={16} />
             </View>
           }>
+          {/* Its machine away and nothing of the chat held: said in place, not a toast at each click. */}
+          <If when={!agentOffline(agent())} else={
+            <View class="flex-1 items-center justify-center gap-2 pt-24" accessible accessibilityLabel={offlineChatText(agent())}>
+              <Icon name="globe" size={22} tint={tint("faint")} />
+              {/* Since when is the composer's to say, under it. */}
+              <Text class="mt-1 text-[13px] text-muted-foreground">{offlineChatText(agent())}</Text>
+            </View>
+          }>
           <If when={!firstPending() && !sending().length}>
           <If when={agent()?.role !== "bot"} else={<BotProfile agentId={props.agentId} empty />}>
           <View class="flex-1 items-center justify-center gap-2 pt-24">
@@ -1531,6 +1566,7 @@ export function ChatView(props: { agentId: string }) {
             <Text class="text-[13px] text-muted-foreground">{agent()?.project ? `in ${agent()!.project}` : ""}</Text>
             <Text class="mt-3 text-[12px] text-muted-foreground">Messages appear here as the session runs.</Text>
           </View>
+          </If>
           </If>
           </If>
           </If>
@@ -1839,7 +1875,7 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
 function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kind: "user" }> }) {
   const a = () => agentById(props.agent);
   const canEdit = () => a()?.provider === "claude" && a()?.state !== "ended";
-  const resting = () => a()?.state === "idle" || a()?.state === "done";
+  const resting = () => (a()?.state === "idle" || a()?.state === "done") && !agentOffline(a());
   return (
     <View class={`-mr-1.5 h-[24px] flex-row items-center gap-0.5 ${HOVER_ONLY}`}>
       <Text class="pr-1 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={fullTime(props.item().ts)}>

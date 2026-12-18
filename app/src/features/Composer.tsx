@@ -7,7 +7,8 @@ import { Menu, windowState } from "nsh/desktop";
 import type { Agent, ChatItem, PromptCard as Card } from "../lib/core";
 import { shownState,
   agentOffline,
-  machineStuckText,
+  offlineText,
+  offlineCue,
   capsOf,
   attachData,
   attachmentsOf,
@@ -148,7 +149,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       }
     });
   };
-  const inert = () => answered() || !!props.leaving;
+  // Its machine away: the keys couldn't reach the CLI.
+  const inert = () => answered() || !!props.leaving || agentOffline(props.agent);
   // A multi-select question: the numbers tick options, and the submit row sends them.
   const multi = () => !!card()?.submit;
   const isChecked = (o: Card["options"][number]) => (o.label in toggled() ? toggled()[o.label]! : !!o.checked);
@@ -715,7 +717,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={offline() ? (machineStuckText(props.agent.machine) ?? "Machine offline") : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
+          placeholder={offline() ? offlineText(props.agent) : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
@@ -781,7 +783,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           onPress={() => (showStop() ? interrupt(props.agent.id) : send())}
           disabled={!showStop() && !canSend()}
           accessibilityLabel={offline() ? "Send: machine offline" : showStop() ? (isStopping(props.agent.id) ? "Stopping" : "Stop") : hasContent() && uploading() ? "Uploading attachments…" : "Send"}
-          tooltip={offline() ? "Machine offline" : undefined}
+          tooltip={offline() ? offlineText(props.agent) : undefined}
           class={`h-[26px] w-[26px] items-center justify-center rounded-full ${showStop() || canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <View style={glyph.style}>
@@ -1058,9 +1060,9 @@ function LimitStrip(props: { agent: Agent }) {
       <If
         when={props.agent.resumeAtMs}
         // A minute after the reset: one sent while the limit still holds is used up.
-        else={<Button label={`Continue at ${time()}`} size="small" onPress={() => resumeAgentAt(props.agent.id, at()! + 60_000)} />}
+        else={<Button label={`Continue at ${time()}`} size="small" disabled={agentOffline(props.agent)} onPress={() => resumeAgentAt(props.agent.id, at()! + 60_000)} />}
       >
-        <Button label="Cancel" size="small" onPress={() => resumeAgentAt(props.agent.id, null)} />
+        <Button label="Cancel" size="small" disabled={agentOffline(props.agent)} onPress={() => resumeAgentAt(props.agent.id, null)} />
       </If>
     </View>
   );
@@ -1074,7 +1076,10 @@ export let runningStripsMade = 0;
 function RunningStrip(props: { agent: Agent }) {
   runningStripsMade++;
   const now = signal(Date.now());
+  // Its machine away: what it last said is all there is, so nothing turns or counts.
+  const away = () => agentOffline(props.agent);
   effect(() => {
+    if (away()) return;
     const timer = setInterval(() => now.set(Date.now()), 1000);
     return () => clearInterval(timer);
   });
@@ -1108,6 +1113,17 @@ function RunningStrip(props: { agent: Agent }) {
     return d && d !== title() ? d : "";
   };
   return (
+    <If
+      when={!away()}
+      else={
+        <View class="h-[32px] flex-row items-center gap-2 border-b border-line pl-3.5 pr-3" accessible accessibilityLabel={offlineCue(props.agent)}>
+          <Icon name="pause" size={12} tint={tint("faint")} />
+          <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {offlineCue(props.agent)}
+          </Text>
+        </View>
+      }
+    >
     <View
       class="h-[32px] flex-row items-center gap-2 border-b border-line pl-3.5 pr-3"
       accessibilityLiveRegion="polite"
@@ -1135,6 +1151,7 @@ function RunningStrip(props: { agent: Agent }) {
         </Text>
       </If>
     </View>
+    </If>
   );
 }
 
@@ -1167,7 +1184,14 @@ export function EndedBar(props: { agent: Agent }) {
           {props.agent.sessionId ? " Resume continues the same conversation." : ""}
         </Text>
       </View>
-      <Button label="Resume" icon="play" variant="prominent" onPress={() => resumeAgent(props.agent.id)} />
+      <Button
+        label="Resume"
+        icon="play"
+        variant="prominent"
+        disabled={agentOffline(props.agent)}
+        tooltip={agentOffline(props.agent) ? offlineText(props.agent) : undefined}
+        onPress={() => resumeAgent(props.agent.id)}
+      />
     </View>
   );
 }

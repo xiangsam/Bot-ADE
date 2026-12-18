@@ -1,11 +1,12 @@
 // Settings ▸ Machines: this Mac and the machines paired with it over the relay, and the sheet that
 // adds one from the pairing link `ade-core serve pair` prints there. The core's hub holds the links
 // and the keys; this pane only shows them and asks it to pair, reconnect, rename or remove.
-import { signal, Text, View } from "nsh";
+import { Clipboard, effect, signal, Text, View } from "nsh";
 import { AlertDialog, Dialog, Input } from "nsh/base";
 import type { Machine, MachineState, PairPreview } from "../lib/core";
+import type { PendingRevoke } from "../store";
 import { listTime } from "../lib/format";
-import { coreInfo, localName, machines, pairMachine, parsePairLink, reconnectMachine, removeMachine, renameMachine, toast } from "../store";
+import { coreInfo, dismissRevoke, localName, machines, pendingRevokes, pairMachine, parsePairLink, reconnectMachine, removeMachine, renameMachine, toast } from "../store";
 import { Button } from "../ui/Button";
 import { Group, Row } from "../ui/Form";
 import { codeSpans } from "./Composer";
@@ -98,9 +99,12 @@ export function coreBehind(theirs: string | undefined, ours: string | undefined)
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! < b[i]!;
   return false;
 }
+/** "(older than this Mac's)", or "(newer than this Mac's · update Shepherd here)": which one to update. */
+export const versionNote = (theirs: string | undefined, ours: string | undefined) =>
+  coreBehind(theirs, ours) ? " (older than this Mac's)" : coreBehind(ours, theirs) ? " (newer than this Mac's · update Shepherd here)" : "";
 /** "Linux x86_64 · core 0.16.81 (older than this Mac's) · herdr-core 0.1.23" (or "herdr-core not running"). */
 const systemText = (m: Machine) =>
-  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${coreBehind(m.core, coreInfo().version) ? " (older than this Mac's)" : ""}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? " (not connected)" : ""}` : m.hcConnected === false ? "herdr-core not running" : ""]
+  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${versionNote(m.core, coreInfo().version)}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? " (not connected)" : ""}` : m.hcConnected === false ? "herdr-core not running" : ""]
     .filter(Boolean)
     .join(" · ");
 const statusText = (m: Machine) =>
@@ -147,6 +151,27 @@ function MachineCard(props: { machine: () => Machine }) {
   const m = () => props.machine();
   const removing = () => m().state === "removing";
   const refused = () => m().state === "revoked" || m().state === "incompatible";
+  // Reconnect pressed: "Trying…" until the hub moves the machine on (or gives up), as a reconnect
+  // that changes nothing at once said nothing at all.
+  const trying = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pressedIn: MachineState | undefined;
+  effect(() => {
+    const st = m().state;
+    if (trying() && pressedIn !== undefined && st !== pressedIn) stopTrying();
+  });
+  const stopTrying = () => {
+    clearTimeout(timer);
+    trying.set(false);
+    pressedIn = undefined;
+  };
+  const reconnect = async () => {
+    pressedIn = m().state;
+    trying.set(true);
+    timer = setTimeout(stopTrying, 10_000);
+    // Refused: the toast says why, and there is nothing to wait for.
+    if ((await reconnectMachine(m().slug)) === undefined) stopTrying();
+  };
   return (
     <View class="gap-1.5" accessibilityLabel={`Machine ${m().name}, ${machineStateText(m())}`}>
       <View class="flex-row items-center gap-2 px-1">
@@ -155,7 +180,13 @@ function MachineCard(props: { machine: () => Machine }) {
           {m().name}
         </Text>
         <If when={!removing()}>
-          <Button label="Reconnect" size="small" disabled={m().state === "online"} onPress={() => void reconnectMachine(m().slug)} />
+          {/* A machine that revoked this Mac takes a new pairing, not a reconnect. */}
+          <Button
+            label={trying() ? "Trying…" : "Reconnect"}
+            size="small"
+            disabled={m().state === "online" || m().state === "revoked" || trying()}
+            onPress={() => void reconnect()}
+          />
           <Button label="Rename…" size="small" onPress={() => void askRename(m())} />
           <Button label="Remove…" size="small" variant="destructive" onPress={() => void confirmRemove(m())} />
         </If>
@@ -187,6 +218,38 @@ function MachineCard(props: { machine: () => Machine }) {
             <View />
           </Row>
         </If>
+      </View>
+    </View>
+  );
+}
+
+/** A machine removed while this Mac couldn't reach it: its key for this Mac still works there
+ * until the command runs on it. Kept until the user dismisses it. */
+function RevokeCard(props: { revoke: () => PendingRevoke }) {
+  const r = () => props.revoke();
+  const copy = () =>
+    Clipboard.writeText(r().command).then(
+      () => toast(`Copied. Run it on ${r().name}.`),
+      () => toast("Couldn't copy the command.", "error"),
+    );
+  return (
+    <View class="gap-1.5" accessibilityLabel={`Not yet revoked on ${r().name}`}>
+      <View class="flex-row items-center gap-2 px-1">
+        <Text class="min-w-0 flex-1 text-[12px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {r().name}
+        </Text>
+        <Button label="Copy Command" size="small" onPress={() => void copy()} />
+        <Button label="Dismiss" size="small" onPress={() => void dismissRevoke(r().device)} />
+      </View>
+      <View class="overflow-hidden rounded-[10px] border border-line bg-card">
+        <Row label="Status" warn={`Not yet revoked on ${r().name}. This Mac's key still works there until you run this on it:`} last>
+          <View />
+        </Row>
+        <View class="border-t border-line px-3.5 py-2">
+          <Text class="font-mono text-[12px] text-foreground">
+            {r().command}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -225,6 +288,9 @@ export function MachinesPane() {
           The keys for these machines are kept in ~/.ade/remote/machines.json. Agents running on this Mac can read that file, as they can read your SSH keys.
         </Text>
       </If>
+      <Each of={pendingRevokes()} key={(r) => r.device}>
+        {(r) => <RevokeCard revoke={r} />}
+      </Each>
       <AddMachineSheet open={adding()} onClose={() => adding.set(false)} />
     </>
   );

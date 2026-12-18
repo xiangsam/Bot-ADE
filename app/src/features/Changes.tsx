@@ -7,7 +7,7 @@ import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { AlertDialog, Input } from "nsh/base";
 import { commentRange, commentText, numberDiff, type DiffRow } from "../lib/diff";
-import { agentById, isRemote, machineName, capsOf, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
+import { agentById, agentOffline, errorText, isRemote, machineName, capsOf, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
 import { Button } from "../ui/Button";
 import { GitBar } from "./Git";
 import { IconButton } from "../ui/Button";
@@ -236,7 +236,7 @@ export function ChangesPanel(props: { id: string }) {
     } catch (e) {
       // Not behind the last list: an error shows in its place.
       if (current()) batch(() => {
-        error.set((e as Error).message);
+        error.set(errorText(e, id));
         files.set(null);
       });
     } finally {
@@ -367,7 +367,7 @@ export function ChangesPanel(props: { id: string }) {
                 agent={props.id}
                 selected={chosen() === f().path}
                 onPress={() => chosen.set(f().path)}
-                onDiscard={scope() === "uncommitted" ? () => confirmDiscard(props.id, f(), () => files.set((files() ?? []).filter((x) => x.path !== f().path))) : undefined}
+                onDiscard={scope() === "uncommitted" && !agentOffline(a()) ? () => confirmDiscard(props.id, f(), () => files.set((files() ?? []).filter((x) => x.path !== f().path))) : undefined}
                 onStep={(by) => step(f().path, by)}
                 setRef={(el) => rowRefs.set(f().path, el)}
               />

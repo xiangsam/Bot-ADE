@@ -3,8 +3,9 @@ import { Clipboard, computed, createMotion, effect, signal, Text, View } from "n
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
+import type { Agent } from "../lib/core";
 import { modelLabel } from "../ui/Meter";
-import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
@@ -24,6 +25,15 @@ import { Segmented } from "../ui/Segmented";
 import { RoutinesView, TodayView } from "./BotHub";
 import { ThreadPane } from "./Threads";
 import { Toasts } from "./Shell";
+
+/** A remote agent's machine out of reach, in a word or two for the header. */
+function machineCue(a: Agent | undefined): { text: string; stuck: boolean } | null {
+  if (!a || !agentOffline(a)) return null;
+  const state = machineBySlug(a.machine)?.state;
+  if (state === "revoked") return { text: "Access revoked", stuck: true };
+  if (state === "incompatible") return { text: "Needs an update", stuck: true };
+  return { text: state === "connecting" ? "Reconnecting…" : "Offline", stuck: false };
+}
 
 /** The header, as quiet as Alma's: a breadcrumb (project / title ⌄), the branch, and a few line
  * icons at the right. The title is a pull-down with the agent's actions. */
@@ -75,6 +85,16 @@ function Toolbar(props: { id: string }) {
             <Text class="min-w-[32px] max-w-[160px] shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={machineName(a()!.machine)}>
               {machineName(a()!.machine)}
             </Text>
+            {/* Out of reach: how, beside the name (red when it won't come back by itself). */}
+            <If when={machineCue(a())}>
+              <Text
+                class={`shrink-0 text-[12px] ${machineCue(a())!.stuck ? "text-destructive" : "text-faint"}`}
+                tooltip={offlineText(a()!)}
+                accessibilityLabel={offlineText(a()!)}
+              >
+                {machineCue(a())!.text}
+              </Text>
+            </If>
             <Text class="text-[13px] text-faint">·</Text>
           </If>
           <Text class="shrink-0 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>

@@ -99,6 +99,8 @@ const fail = (kind: string, message = kind) => Object.assign(new Error(message),
 
 export const state = {
   machines: [LOCAL, BUILDBOX] as Machine[],
+  /** Machines removed while out of reach (the hub's pending-revokes.json). */
+  revokes: [] as { slug: string; name: string; device: string; command: string; atMs: number }[],
   agents: AGENTS.map((a) => ({ ...a })),
   /** Settings ▸ Phone, as phone.get gives it: off, nothing paired. */
   phone: {
@@ -110,6 +112,8 @@ export const state = {
     suggestedRelay: { endpoint: "relay.example.net:7440", useTls: false },
     devices: [],
   } as PhoneSettings,
+  /** Calls made to fail with the core's error kind (`timeout`, `machine_offline`, …), by method. */
+  fail: {} as Record<string, string>,
   /** Shepherd's nightly dream, as dream.get gives it. */
   dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
 };
@@ -119,10 +123,24 @@ export const callNames = () => calls().map((c) => c.m);
 export const emit = (ev: string, d: unknown) => (core as any).emit(ev, d);
 let streams = 0;
 
+/** As the hub answers a call routed to buildbox (its agent's id, or `machine`) while it is away. */
+function away(p: any): boolean {
+  const slug = typeof p?.id === "string" && p.id.includes(":") ? p.id.split(":")[0] : p?.machine;
+  if (!slug || slug === "local") return false;
+  const m = state.machines.find((x) => x.slug === slug);
+  return !!m && m.state !== "online";
+}
+
 async function handle(m: string, p: any): Promise<unknown> {
+  if (state.fail[m]) throw fail(state.fail[m], `${m} failed`);
+  if (away(p) && !m.startsWith("machines.")) throw fail("machine_offline", "The machine is offline");
   switch (m) {
     case "hello":
-      return { connected: true, hc: "0.1.23", logs: "/work/.ade/logs/core.log", machines: state.machines };
+      return { connected: true, hc: "0.1.23", logs: "/work/.ade/logs/core.log", machines: state.machines, pendingRevokes: state.revokes };
+    case "machines.dismissRevoke":
+      state.revokes = state.revokes.filter((r) => r.device !== p.device);
+      emit("machines", { machines: state.machines, pendingRevokes: state.revokes });
+      return state.revokes;
     case "agents.list":
       return state.agents;
     case "machines.list":
@@ -311,6 +329,9 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "dream.run":
       state.dream = { ...state.dream, running: true, last: { at: Date.now(), ok: true } };
       return state.dream.last;
+    // buildbox has Claude Code and Pi; Codex isn't installed there. This Mac doesn't say (null).
+    case "clis.installed":
+      return p.machine === "buildbox" ? [{ id: "claude", path: "/usr/bin/claude" }, { id: "codex" }, { id: "pi", path: "/usr/bin/pi" }] : null;
     case "prefs.get":
     case "providers.efforts":
       return {};
@@ -340,6 +361,12 @@ function setBuildbox(m: Partial<Machine>) {
 
 /** The scripted changes a harness's buttons play. */
 export const play = {
+  /** buildbox removed while out of reach: forgotten here, its key for this Mac still there. */
+  pendingRevoke() {
+    state.revokes = [{ slug: "buildbox", name: "buildbox", device: "d_41ab09ee", command: "ade-core serve devices rm d_41ab09ee", atMs: now }];
+    state.machines = state.machines.filter((m) => m.slug !== "buildbox");
+    emit("machines", { machines: state.machines, pendingRevokes: state.revokes });
+  },
   /** Shepherd, the personal bot, with a conversation long enough to scroll its profile away. */
   bot() {
     CHATS.bot = Array.from({ length: 24 }, (_, i) =>
@@ -422,6 +449,19 @@ export const play = {
   /** buildbox's core speaks another protocol: the hub stops trying until one is updated. */
   outdated() {
     setBuildbox({ state: "incompatible", error: "Its core speaks protocol 1; this Mac's speaks 2." });
+  },
+  /** buildbox answers, but its herdr-core isn't running. */
+  hcDown() {
+    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, hcConnected: false } : x)));
+  },
+  /** buildbox's core is newer than this Mac's. */
+  newerCore() {
+    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, core: "99.0.0" } : x)));
+  },
+  /** "Port the parser" at work on buildbox. */
+  remoteWorking() {
+    state.agents = state.agents.map((x) => (x.id === "buildbox:b1" ? { ...x, state: "working" as const, workingSinceMs: Date.now() - 74_000, activity: "Unraveling…" } : x));
+    emit("agents", { agents: state.agents, full: true });
   },
   /** buildbox under its long hostname. */
   longName() {
