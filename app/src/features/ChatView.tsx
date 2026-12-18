@@ -21,10 +21,25 @@ import { markdownClasses } from "../ui/markdown";
 
 // Expanded tool / thinking rows, keyed by item id (cells are recycled).
 export const expanded = signal<Record<string, boolean>>({});
-const toggle = (id: string) => expanded.update((e) => ({ ...e, [id]: !e[id] }));
+/** A row opened or closed by the user, a moment ago: the chat doesn't chase its end meanwhile,
+ * so what grows (or shrinks) does so under the pointer instead of scrolling away from it. */
+const reshaping = signal(false);
+let reshapeTimer: ReturnType<typeof setTimeout> | undefined;
+const toggle = (id: string) => {
+  reshaping.set(true);
+  clearTimeout(reshapeTimer);
+  reshapeTimer = setTimeout(() => reshaping.set(false), 700);
+  expanded.update((e) => ({ ...e, [id]: !e[id] }));
+};
 
 // Rows that already played their entrance; the first snapshot never animates.
 const entered = new Set<string>();
+
+/** A row inside a closed fold: counted as shown, so opening the fold doesn't play its entrance. */
+function Seen(props: { id: string }) {
+  entered.add(props.id);
+  return <View />;
+}
 
 function Enter(props: { id: string; children: JSX.Element }) {
   const fresh = !entered.has(props.id);
@@ -1102,36 +1117,33 @@ type RowFind = { ranges: { start: number; end: number }[]; current: number | nul
 export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply }) {
   const kind = computed(() => props.item().kind);
   const id = computed(() => props.item().id);
-  // A folded stretch: its first row shows the summary, the others nothing until it opens.
+  // A folded stretch: its first row shows the summary, the others nothing until it opens. The
+  // summary stays the same view as the fold opens and closes; only the rows under it come and go.
+  const hidden = () => !!props.fold && !props.fold.open && !props.fold.head;
   return (
-    <If
-      when={!props.fold || props.fold.open}
-      else={
-        <If when={props.fold?.head} else={<View />}>
-          <FoldRow fold={props.fold!} />
-        </If>
-      }
-    >
-    <Enter id={id()}>
-      <View>
-      <If when={props.fold?.head}>
-        <FoldRow fold={props.fold!} />
-      </If>
-      {kind() === "user" ? (
-        <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
-      ) : kind() === "assistant" ? (
-        <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={props.reply} />
-      ) : kind() === "thinking" ? (
-        <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
-      ) : kind() === "tool" ? (
-        <ToolRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
-      ) : kind() === "command" ? (
-        <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} find={props.find} first={props.first} />
-      ) : (
-        <SystemRow item={props.item as () => Extract<ChatItem, { kind: "system" }>} />
-      )}
-      </View>
-    </Enter>
+    <If when={!hidden()} else={<Seen id={id()} />}>
+      <Enter id={id()}>
+        <View>
+          <If when={props.fold?.head}>
+            <FoldRow fold={props.fold!} />
+          </If>
+          <If when={!props.fold || props.fold.open}>
+            {kind() === "user" ? (
+              <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
+            ) : kind() === "assistant" ? (
+              <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={props.reply} />
+            ) : kind() === "thinking" ? (
+              <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
+            ) : kind() === "tool" ? (
+              <ToolRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
+            ) : kind() === "command" ? (
+              <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} find={props.find} first={props.first} />
+            ) : (
+              <SystemRow item={props.item as () => Extract<ChatItem, { kind: "system" }>} />
+            )}
+          </If>
+        </View>
+      </Enter>
     </If>
   );
 }
@@ -1274,7 +1286,8 @@ export function ChatView(props: { agentId: string }) {
           // Read back to the top of what is held: the page before it comes in above.
           if (gap > 120 && e.offset.y < 400 && earlierCount(props.agentId)) void loadEarlier(props.agentId);
         }}
-        maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120, animated: true }}
+        // At the end it follows what comes in; not while a row the user opened or closed settles.
+        maintainVisibleContentPosition={reshaping() ? {} : { autoscrollToBottomThreshold: 120, animated: true }}
         class="flex-1"
         contentClass="pt-4 pb-6"
         empty={
