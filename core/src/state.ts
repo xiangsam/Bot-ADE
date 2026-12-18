@@ -1,5 +1,5 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import type { Routine } from "./routines.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -96,9 +96,18 @@ export class StateStore {
   constructor(path = join(adeHome(), "state.json")) {
     this.path = path;
     this.state = { seenTurn: {}, projects: [], archived: [], prefs: {} };
-    try {
-      if (existsSync(path)) this.state = { ...this.state, ...JSON.parse(readFileSync(path, "utf8")) };
-    } catch {}
+    if (existsSync(path)) {
+      try {
+        this.state = { ...this.state, ...JSON.parse(readFileSync(path, "utf8")) };
+      } catch (e) {
+        // Unreadable: kept aside, not written over by the next save.
+        const aside = `${path}.corrupt-${Date.now()}`;
+        try {
+          renameSync(path, aside);
+        } catch {}
+        process.stderr.write(`state: ${path} could not be read (${(e as Error)?.message ?? e}); moved to ${aside}\n`);
+      }
+    }
   }
 
   save() {
@@ -110,8 +119,15 @@ export class StateStore {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     mkdirSync(dirname(this.path), { recursive: true });
-    const tmp = this.path + ".tmp";
-    writeFileSync(tmp, JSON.stringify(this.state, null, 2));
+    // Its own temp file, on disk before it replaces the old one: never a torn state.json.
+    const tmp = `${this.path}.${process.pid}.tmp`;
+    const fd = openSync(tmp, "w");
+    try {
+      writeSync(fd, JSON.stringify(this.state, null, 2));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, this.path);
   }
 

@@ -1,7 +1,7 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
 import { mentionSpans } from "../lib/mentions";
-import { Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, View, type JSX, type ListRef } from "nsh";
+import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, machineName, remoteLoopback } from "../store";
+import { agentById, agents, capsOf, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -19,7 +19,7 @@ import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
 
 // Expanded tool / thinking rows, keyed by item id (cells are recycled).
-const expanded = signal<Record<string, boolean>>({});
+export const expanded = signal<Record<string, boolean>>({});
 const toggle = (id: string) => expanded.update((e) => ({ ...e, [id]: !e[id] }));
 
 // Rows that already played their entrance; the first snapshot never animates.
@@ -302,7 +302,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   return (
     <View
       class={`${COLUMN} items-end gap-1 py-2`}
-      accessible
+      role="group"
       accessibilityLabel={`Queued: ${text() || `${n()} image${n() === 1 ? "" : "s"}`}`}
       onContextMenu={(e) => Menu.popup(queuedMenu(), e.pagePosition)}
     >
@@ -348,7 +348,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     if (/^(https?|mailto):/i.test(url)) void openUrl(url);
   };
   return (
-    <View class={`${COLUMN} py-2`}>
+    <View class={`${COLUMN} group py-2`}>
       <View class="min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])}>
         <TextView
           markdown={shown()}
@@ -855,10 +855,10 @@ function Divider(props: { text: string; color?: string }) {
 }
 
 function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>; find?: RowFind; first?: boolean }) {
-  const divider = commandDivider(props.item().text);
-  // A divider with nothing above it divides nothing.
-  if (divider) return props.first ? <View /> : <Divider text={divider} />;
+  const divider = () => commandDivider(props.item().text);
+  // A divider with nothing above it divides nothing (until earlier rows come in above it).
   return (
+    <If when={!divider()} else={<If when={!props.first} else={<View />}><Divider text={divider()!} /></If>}>
     <View class={`${COLUMN} items-end gap-1 py-1.5`}>
       <View class={`rounded-full border px-2.5 py-[3px] transition-colors duration-150 ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-border bg-find" : "border-border bg-well"}`}>
         <Text class="font-mono text-[12px] text-foreground">{props.item().text}</Text>
@@ -869,6 +869,7 @@ function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>;
         </Text>
       </If>
     </View>
+    </If>
   );
 }
 
@@ -1150,6 +1151,8 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
 export function ChatView(props: { agentId: string }) {
   const agent = () => agentById(props.agentId);
   const items = () => chatOf(props.agentId);
+  // Just the state: the agent changes on every update, its state seldom.
+  const agentState = computed(() => agent()?.state);
   // Mark the rows present when the view opens as entered: only new ones animate.
   for (const it of items()) entered.add(it.id);
   let list: ListRef | undefined;
@@ -1193,22 +1196,28 @@ export function ChatView(props: { agentId: string }) {
     },
     { when: "always" },
   );
+  // Each request is followed once: later updates to the chat don't pull the view back to it.
+  let jumped = 0;
+  let jumpTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(jumpTimer));
   effect(() => {
     const j = jumpRequest();
-    if (!j || j.agent !== props.agentId) return;
+    if (!j || j.agent !== props.agentId || j.n === jumped) return;
     const index = items().findIndex((it) => it.id === j.item);
-    if (index >= 0)
-      setTimeout(() => {
-        // A row folded into a stretch of steps (a to-do call) opens its fold to be seen.
-        const f = folds().get(index);
-        if (f && !f.open) toggle(`fold:${f.headId}`);
-        toIndex(index);
-      }, 50);
+    if (index < 0) return;
+    jumped = j.n;
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(() => {
+      // A row folded into a stretch of steps (a to-do call) opens its fold to be seen.
+      const f = untracked(folds).get(index);
+      if (f && !f.open) toggle(`fold:${f.headId}`);
+      toIndex(index);
+    }, 50);
   });
   // Find: matches follow the items and the query; the current one is scrolled to and tinted.
   const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));
   // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
-  const replies = computed(() => replyEnds(items(), agent()?.state === "working" || agent()?.state === "starting"));
+  const replies = computed(() => replyEnds(items(), agentState() === "working" || agentState() === "starting"));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();
@@ -1252,7 +1261,7 @@ export function ChatView(props: { agentId: string }) {
     return out;
   });
   const folds = computed(() => {
-    const st = agent()?.state;
+    const st = agentState();
     const live = st === "working" || st === "starting" || st === "blocked";
     return foldsOf(items(), live, expanded(), new Set(rowFinds().keys()));
   });
@@ -1354,13 +1363,12 @@ export function ChatView(props: { agentId: string }) {
  * chat down, with the field, "3 of 12", previous / next and Done. */
 function FindBar(props: { count: number; current: number; agentId: string }) {
   const earlier = () => earlierCount(props.agentId) > 0;
-  keymap.bind(
-    {
-      "shift+enter": () => findStep(-1),
-      escape: closeFind,
-    },
-    { when: "always" },
-  );
+  // Shift-Return steps back only in the find field; elsewhere (the composer) it stays a new line.
+  const focused = signal(false);
+  effect(() => {
+    if (focused()) return keymap.bind({ "shift+enter": () => findStep(-1), escape: closeFind }, { when: "always" });
+  });
+  keymap.bind({ escape: closeFind }, { when: "notEditing" });
   return (
     <View class="h-[40px] flex-row items-center gap-2 border-b border-line bg-background px-3" role="search" accessibilityLabel="Find in chat">
       <View class="h-[26px] max-w-[520px] flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-selection px-2 focus-within:outline-2 focus-within:outline-ring">
@@ -1374,6 +1382,8 @@ function FindBar(props: { count: number; current: number; agentId: string }) {
           placeholder="Find in chat"
           accessibilityLabel="Find in chat"
           selectTextOnFocus
+          onFocus={() => focused.set(true)}
+          onBlur={() => focused.set(false)}
           class="flex-1 text-[13px] text-foreground"
         />
         <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }} accessibilityLiveRegion="polite">
@@ -1447,7 +1457,9 @@ export function replyEnds(items: readonly ChatItem[], working: boolean): Map<num
   let last = -1;
   const close = (latest: boolean) => {
     if (last < 0) return;
-    const prompt = start > 0 && items[start - 1]?.kind === "user" ? (items[start - 1] as Extract<ChatItem, { kind: "user" }>) : undefined;
+    const before = start > 0 ? items[start - 1] : undefined;
+    // An [ADE] note is Shepherd speaking, not a prompt to send again.
+    const prompt = before?.kind === "user" && !isAdeNote(before.text) ? before : undefined;
     const text = items
       .slice(start, last + 1)
       .filter((it): it is Extract<ChatItem, { kind: "assistant" }> => it.kind === "assistant")
@@ -1475,7 +1487,10 @@ const HOVER_ONLY = "opacity-0 group-hover:opacity-100 group-focus-within:opacity
 function ReplyActions(props: { agent: string; reply: Reply }) {
   const a = () => agentById(props.agent);
   const resting = () => a()?.state === "idle" || a()?.state === "done";
-  const canRetry = () => props.reply.latest && !!props.reply.prompt?.text && resting() && !(isRemote(a()) && a()?.machineState === "offline");
+  // The prompt's images go again with it; a prompt whose images aren't all here as files can't be retried whole.
+  const shots = () => props.reply.prompt?.imagePaths ?? [];
+  const wholePrompt = () => (props.reply.prompt?.images ?? 0) <= shots().length && shots().every(Boolean) && !(shots().length && isRemote(a()));
+  const canRetry = () => props.reply.latest && !!props.reply.prompt?.text && wholePrompt() && resting() && !agentOffline(a());
   const took = () => workedFor(props.reply.prompt?.ts, props.reply.ts);
   const more = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
@@ -1495,7 +1510,7 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
     <View class={`-ml-1.5 mt-1 h-[26px] flex-row items-center gap-0.5 ${props.reply.latest ? "" : HOVER_ONLY}`}>
       <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.reply.text, "Reply")} />
       <If when={canRetry()}>
-        <IconButton icon="refresh" label="Retry" a11y="Retry: send the same message again" size="small" tone="muted" onPress={() => void sendMessage(props.agent, props.reply.prompt!.text)} />
+        <IconButton icon="refresh" label="Retry" a11y="Retry: send the same message again" size="small" tone="muted" onPress={() => void sendMessage(props.agent, props.reply.prompt!.text, shots())} />
       </If>
       <IconButton icon="more" label="More" size="small" tone="muted" onPress={more} />
       <Text class="pl-1.5 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={fullTime(props.reply.ts)}>

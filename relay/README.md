@@ -40,7 +40,7 @@ Refusals happen before the upgrade: 400 for a malformed request, 401 for bad cre
 
 A client can also get 503 (logged as `route-starting`) when the route's daemon has connected but hasn't yet sent its first `clients` frame, which happens for one round trip after every relay or daemon restart. The relay can't judge a token then, so the client should retry as it does on any 503.
 
-A client's 404 and 503 don't take an upgrade token. A 401 counts one auth failure toward the IP block; for a client that is only a missing token or one the daemon hasn't admitted.
+A client's 404 and 503 don't take an upgrade token. A 401 counts one auth failure toward that IP's block on that route (5 in 10 minutes), and toward a wider block across all routes (`authFailuresPerIp`, 30); for a client that is only a missing token or one the daemon hasn't admitted.
 
 ## Limits
 

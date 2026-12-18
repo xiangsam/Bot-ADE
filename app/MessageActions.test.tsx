@@ -24,12 +24,12 @@ test("a reply ends at its last message before the next prompt; one still being w
   expect(workedFor(items[0].ts, items[0].ts)).toBe(undefined);
 });
 
-test("under the latest reply: Copy copies the reply, Retry sends its prompt again", async () => {
+test("under the latest reply: Copy copies the reply; no Retry when its prompt's image can't go again", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitUntil(() => app.texts().includes("Port the parser"));
   await app.press("text:Port the parser >> nth=0");
   await app.press("label:Copy >> nth=1");
   await app.waitUntil(() => (app.clipboard() ?? "").startsWith("Looking at it."));
-  await app.press("label:Retry: send the same message again");
-  await app.waitUntil(() => callList(app).includes("agents.send"));
+  // Its prompt's image is on buildbox, not here: Retry can't send it again, so it isn't offered.
+  expect(app.shows("label:Retry: send the same message again")).toBe(false);
 });

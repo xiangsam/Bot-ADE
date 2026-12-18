@@ -37,19 +37,26 @@ export function RemoteFolderPicker(props: {
     });
     return () => (live = false);
   });
-  // Is it a folder there? Checked as it is typed; the latest answer wins.
+  // Is it a folder there? Checked as it is typed; the latest answer wins, and until it comes the
+  // old one no longer counts, so a start can't use the previous folder.
   let asked = 0;
   effect(() => {
     const path = props.value.trim();
     const m = props.machine;
     const n = ++asked;
     problem.set("");
-    if (!path) return untracked(() => props.onCheck(false, ""));
-    isDirOn(m, path).then((r) => {
-      if (n !== asked) return;
-      problem.set(r.ok ? "" : `No folder ${path} on ${machineName(m)}.`);
-      props.onCheck(r.ok, r.ok ? r.path : "");
-    });
+    untracked(() => props.onCheck(false, ""));
+    if (!path) return;
+    isDirOn(m, path).then(
+      (r) => {
+        if (n !== asked) return;
+        problem.set(r.ok ? "" : `No folder ${path} on ${machineName(m)}.`);
+        props.onCheck(r.ok, r.ok ? r.path : "");
+      },
+      () => {
+        if (n === asked) problem.set(`Can't reach ${machineName(m)}.`);
+      },
+    );
   });
   return (
     <View class="gap-2">
@@ -103,21 +110,40 @@ export function RemoteFolderPicker(props: {
 export function RemoteBrowser(props: { machine: string; start: string; onPick: (path: string) => void }) {
   const at = signal<{ path: string; dirs: string[]; truncated: boolean } | null>(null);
   const error = signal("");
+  // The machine's home folder: nothing above it can be listed, so ↑ stops there.
+  const home = signal("");
+  // The latest listing asked for wins.
+  let asked = 0;
   const go = (path: string) => {
+    const n = ++asked;
+    const m = props.machine;
     error.set("");
-    listDirsOn(props.machine, path).then(
-      (r) => at.set(r),
+    listDirsOn(m, path).then(
+      (r) => n === asked && at.set(r),
       (e) => {
+        if (n !== asked) return;
         // A typed path that isn't a folder there: start from home instead.
         if (!at() && path !== "~") return go("~");
         error.set((e as Error).message);
       },
     );
   };
-  go(props.start);
+  // Starts again when another machine is chosen.
+  effect(() => {
+    const m = props.machine;
+    untracked(() => {
+      at.set(null);
+      home.set("");
+      go(props.start);
+    });
+    isDirOn(m, "~").then(
+      (r) => r.ok && m === untracked(() => props.machine) && home.set(r.path),
+      () => {},
+    );
+  });
   const parent = () => {
     const p = at()?.path ?? "/";
-    return p === "/" ? null : p.replace(/\/[^/]+\/?$/, "") || "/";
+    return p === "/" || p === home() ? null : p.replace(/\/[^/]+\/?$/, "") || "/";
   };
   const join = (dir: string) => `${at()!.path === "/" ? "" : at()!.path}/${dir}`;
   return (

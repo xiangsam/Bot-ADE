@@ -273,6 +273,16 @@ const unusedText = (d: number) => (d ? `After ${d} days` : "Never");
 
 /** Automatic cleanup: both off until turned on. */
 function Worktrees() {
+  const prefix = signal<string | null>(null);
+  let prefixTimer: ReturnType<typeof setTimeout> | undefined;
+  const savePrefix = () => {
+    clearTimeout(prefixTimer);
+    const v = prefix();
+    if (v === null) return;
+    prefix.set(null);
+    if (v !== settings().branchPrefix) setSetting("branchPrefix", v);
+  };
+  cleanup(savePrefix);
   const c = () => settings().cleanup ?? {};
   return (
     <>
@@ -284,8 +294,15 @@ function Worktrees() {
         warn={typeof settings().branchPrefix === "string" && branchPrefix() !== settings().branchPrefix!.trim() ? "Only letters, digits and . _ - / work here, so ade/ is used." : undefined}
       >
         <Input
-          value={settings().branchPrefix ?? "ade/"}
-          onChange={({ value }) => setSetting("branchPrefix", value)}
+          value={prefix() ?? settings().branchPrefix ?? "ade/"}
+          onChange={({ value }) => {
+            // Kept a moment after typing stops (or on leaving the field), not on every key.
+            prefix.set(value);
+            clearTimeout(prefixTimer);
+            prefixTimer = setTimeout(savePrefix, 600);
+          }}
+          onBlur={savePrefix}
+          onSubmit={savePrefix}
           placeholder="None"
           accessibilityLabel="Branch prefix"
           autoCorrect={false}

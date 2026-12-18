@@ -73,6 +73,7 @@ export interface HubTiming {
   maxBackoffMs: number;
   resetAfterMs: number;
   fanoutMs: number; // each machine's share of a fan-out
+  quickMs: number; // the same for a list someone is waiting on (QUICK): a stalled machine's cache sooner
   callMs: number; // hello, revokeSelf
   imageMs: number; // one image fetch, all its pages
   staggerMs: number; // between machines dialed at once (start, wake, a relay restart)
@@ -89,6 +90,7 @@ const DEFAULT_TIMING: HubTiming = {
   maxBackoffMs: 30_000,
   resetAfterMs: 60_000,
   fanoutMs: 10_000,
+  quickMs: 3_000,
   callMs: 15_000,
   imageMs: 20_000,
   staggerMs: 250,
@@ -136,6 +138,8 @@ const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", 
 const REFUSED = new Set(["forbidden", "not_found", "too_large", "protocol", "unknown_method", "bad_request"]);
 /** F replies kept for when the machine is offline (query-less only: a search's cache is no answer). */
 const CACHED = new Set(["agents.list", "worktrees.list", "archive.list", "bot.overview"]);
+/** F lists someone is waiting on (Archived Sessions, search): a stalled machine is given less time. */
+const QUICK = new Set(["archive.list", "archived.search", "agents.search", "worktrees.list"]);
 /** Agent-shaped replies of local calls, which gain machine:"local". */
 const LOCAL_AGENT = new Set(["agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
 
@@ -443,7 +447,7 @@ export class Hub {
   async #fanoutOne(link: Link, m: string, p: any, spec: MethodSpec): Promise<any[]> {
     if (link.state === "online" && link.tunnel) {
       try {
-        const r = await link.tunnel.call(m, this.#strip(link, spec, p), { timeoutMs: this.#t.fanoutMs });
+        const r = await link.tunnel.call(m, this.#strip(link, spec, p), { timeoutMs: QUICK.has(m) ? this.#t.quickMs : this.#t.fanoutMs });
         const out = (spec.reply ? spec.reply(r, link.rec.slug, link.rec.name, this.#rewrite(link, "")) : r) as any[];
         if (!Array.isArray(out)) return [];
         if (m === "agents.list") link.agents = out;
@@ -821,22 +825,28 @@ export class Hub {
     this.#emitAgents();
     this.#o.emit("worktrees", {});
     this.#followWorkers(link, link.agents);
+    // Cut off or too slow: kept, to be reopened on the next connect; only a real refusal drops it.
+    const lost = (e: any) => link.tunnel !== t || t.closed || e?.kind === "timeout";
     for (const id of [...link.chats]) {
+      if (link.tunnel !== t) return;
       try {
         const r: any = await t.call("chat.open", { id: split(id)!.id });
         const o: any = METHODS["chat.open"].reply!(r, slug, link.rec.name, this.#rewrite(link, id));
         this.#o.emit("chat.reset", { id, items: o?.items ?? [], more: o?.more ?? 0 });
       } catch (e: any) {
+        if (lost(e)) return;
         link.chats.delete(id);
         this.#o.log(`${slug} chat.open: ${e?.message ?? e}`);
       }
     }
     for (const [key, s] of [...link.subs]) {
+      if (link.tunnel !== t) return;
       try {
         const r: any = await t.call("chat.subagent", { id: s.id, ref: s.ref });
         const o: any = METHODS["chat.subagent"].reply!(r, slug, link.rec.name, this.#rewrite(link, key));
         this.#o.emit("chat.reset", { id: key, items: o?.items ?? [], more: o?.more ?? 0, sub: o?.sub });
       } catch (e: any) {
+        if (lost(e)) return;
         link.subs.delete(key);
         this.#o.log(`${slug} chat.subagent: ${e?.message ?? e}`);
       }
@@ -856,6 +866,7 @@ export class Hub {
         this.#o.emit("term.reset", { stream: app });
         this.#release(link, map.daemon);
       } catch (e: any) {
+        if (lost(e)) return;
         this.#dropStream(link, app);
         this.#o.emit("term.closed", { stream: app, reason: e?.message ?? "ended" });
       } finally {

@@ -197,6 +197,13 @@ test("a handshake timeout closes with 4004 on both ends", async () => {
   assert.equal(await closed2, CLOSE.PROTOCOL);
 });
 
+test("the other side's handshake timeout reads as a timeout, not a changed key", async () => {
+  const [a, b] = memorySockets();
+  const hub = initiate(a, { route: ROUTE, local: generateKeypair(), remoteStatic: generateKeypair().pub, auth: { v: 1 }, timeoutMs: 1_000 });
+  b.close(CLOSE.PROTOCOL, "timeout");
+  await assert.rejects(hub, (e: ChannelError) => e.kind === "timeout" && e.code === CLOSE.PROTOCOL);
+});
+
 test("a slow authorize still hits the handshake timeout", async () => {
   const c = await connect({ timeoutMs: 40, authorize: () => new Promise(() => {}) });
   const h = watch(await c.hub);

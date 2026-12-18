@@ -53,6 +53,22 @@ test("IpGate: failures inside the window block for a window", () => {
   assert.equal(g.blocked("a"), false);
 });
 
+test("IpGate: a route's failures block that route; many routes' block the IP", () => {
+  let t = 0;
+  const l: Limits = { ...DEFAULT_LIMITS, authFailures: 2, authFailuresPerIp: 5, authFailureWindowMs: 1_000 };
+  const g = new IpGate(() => l, () => t);
+  g.failAuth("a", "revoked");
+  g.failAuth("a", "revoked");
+  assert.equal(g.blocked("a", "revoked"), true);
+  assert.equal(g.blocked("a", "healthy"), false);
+  for (const r of ["x", "y", "z"]) g.failAuth("a", r);
+  assert.equal(g.blocked("a", "healthy"), true);
+  t += 1_000;
+  assert.equal(g.blocked("a", "healthy"), false);
+  g.sweep();
+  assert.equal(g.size, 0, "nothing left to remember");
+});
+
 test("IpGate: socket counts and sweep forget idle IPs", () => {
   let t = 0;
   const l: Limits = { ...DEFAULT_LIMITS, ipSockets: 2, ipUpgradeBurst: 1, ipUpgradesPerMin: 60 };

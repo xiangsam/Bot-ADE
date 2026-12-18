@@ -2,16 +2,18 @@
 // usage view shows them. Cost only where the CLI records it (Pi); ADE keeps no price list.
 import { keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
+import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { tokens } from "../lib/format";
 import { agents, select } from "../store";
-import { bindCommand } from "../lib/commands";
 import { Button } from "../ui/Button";
 import { ProviderGlyph } from "../ui/Icon";
 import { modelLabel } from "../ui/Meter";
 
 const open = signal(false);
 export const openUsage = () => open.set(true);
+/** The menu item and its key (the menu accelerator is the only binding). */
+export const toggleUsage = () => open.set(!open());
 
 export interface UsageRow {
   agent: Agent;
@@ -56,7 +58,6 @@ function Stat(props: { label: string; value: string }) {
 }
 
 export function UsageSheet() {
-  bindCommand("usage", () => open.set(!open()));
   const sum = () => usageSummary(agents().filter((a) => a.role !== "bot" || !!a.usage));
   return (
     <Dialog
@@ -66,7 +67,8 @@ export function UsageSheet() {
       accessibilityLabel="Usage"
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[10%] w-[560px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      style={{ maxHeight: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 32) }}
+      class="mx-auto mt-[10%] w-[560px] max-w-full gap-3 overflow-hidden rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
     >
       <View class="gap-0.5">
         <Text role="header" class="text-[15px] font-semibold text-foreground">
@@ -95,12 +97,12 @@ export function UsageSheet() {
             <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Cost</Text>
           </If>
         </View>
-        <Scroll class="max-h-[300px]" contentClass="gap-[1px]" role="list" accessibilityLabel="Usage by agent">
+        <Scroll class="min-h-0 max-h-[300px] shrink" contentClass="gap-[1px]" role="list" accessibilityLabel="Usage by agent">
           <Each of={sum().rows} key={(r) => r.agent.id}>
             {(r) => (
               <View
                 role="button"
-                focusable={false}
+                focusable
                 onPress={() => {
                   open.set(false);
                   select(r().agent.id);

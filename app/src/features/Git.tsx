@@ -1,7 +1,7 @@
 // Git around an agent, at the foot of the Changes inspector: one action that follows the branch's
 // state (Commit… / Push / Create Pull Request / the pull request itself), the commit sheet with a
 // file checklist, the pull request sheet, and the pull request's pill in the header.
-import { effect, signal, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -166,17 +166,25 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
   const message = signal("");
   const busy = signal(false);
   let lastOpen = false;
+  let lastAgent: string | undefined;
+  let seq = 0;
   const sync = () => {
-    // Each opening: every file chosen, the message from the agent's title.
+    // Each opening: every file chosen, the message from the agent's title (another agent's draft
+    // isn't kept), and none of the last opening's files while its own load.
     if (props.open && !lastOpen) {
-      if (!message()) message.set(props.agent.title);
+      if (props.agent.id !== lastAgent || !message()) message.set(props.agent.title);
+      lastAgent = props.agent.id;
+      files.set([]);
+      picked.set(new Set());
+      const my = ++seq;
       loadChanges(props.agent.id, "uncommitted").then(
         (r) => {
+          if (my !== seq) return;
           const list = parseDiff(r.diff ?? "");
           files.set(list);
           picked.set(new Set(list.map((f) => f.path)));
         },
-        () => files.set([]),
+        () => my === seq && files.set([]),
       );
     }
     lastOpen = props.open;
@@ -201,7 +209,7 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
   return (
     <Dialog
       open={sync()}
-      onOpenChange={(e) => !e.open && props.onClose()}
+      onOpenChange={(e) => !e.open && !busy() && props.onClose()}
       accessibilityLabel="Commit"
       animation="fade"
       backdropClass="bg-transparent"
@@ -224,16 +232,18 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
             onToggle={() => picked.set(picked().size === files().length ? new Set() : new Set(files().map((f) => f.path)))}
           />
         </View>
-        <Each of={files()} key={(f) => f.path}>
-          {(f) => (
-            <CheckRow
-              on={picked().has(f().path)}
-              label={f().path.split("/").pop() ?? f().path}
-              detail={`${f().path.split("/").slice(0, -1).join("/")}${f().added || f().removed ? `  +${f().added} −${f().removed}` : ""}`}
-              onToggle={() => toggle(f().path)}
-            />
-          )}
-        </Each>
+        <Scroll class="max-h-[190px]">
+          <Each of={files()} key={(f) => f.path}>
+            {(f) => (
+              <CheckRow
+                on={picked().has(f().path)}
+                label={f().path.split("/").pop() ?? f().path}
+                detail={`${f().path.split("/").slice(0, -1).join("/")}${f().added || f().removed ? `  +${f().added} −${f().removed}` : ""}`}
+                onToggle={() => toggle(f().path)}
+              />
+            )}
+          </Each>
+        </Scroll>
       </View>
       <Text class="-mb-2 text-[11px] font-medium text-muted-foreground">Message</Text>
       <Input
@@ -246,7 +256,7 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
         class="min-h-[64px] max-h-[140px] rounded-[8px] border border-input bg-field px-3 py-2 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
       />
       <View class="flex-row items-center justify-end gap-2">
-        <Button label="Cancel" onPress={props.onClose} />
+        <Button label="Cancel" disabled={busy()} onPress={props.onClose} />
         <If when={props.canPush}>
           <Button label="Commit & Push" disabled={busy() || !picked().size || !message().trim()} onPress={() => go(true)} />
         </If>
@@ -263,8 +273,17 @@ function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
   const draft = signal(false);
   const busy = signal(false);
   let lastOpen = false;
+  let lastAgent: string | undefined;
   const sync = () => {
-    if (props.open && !lastOpen && !title()) title.set(props.agent.title);
+    // Another agent's draft isn't kept: its own title, and no description.
+    if (props.open && !lastOpen) {
+      if (props.agent.id !== lastAgent) {
+        title.set(props.agent.title);
+        body.set("");
+        draft.set(false);
+      } else if (!title()) title.set(props.agent.title);
+      lastAgent = props.agent.id;
+    }
     lastOpen = props.open;
     return props.open;
   };
@@ -283,7 +302,7 @@ function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
   return (
     <Dialog
       open={sync()}
-      onOpenChange={(e) => !e.open && props.onClose()}
+      onOpenChange={(e) => !e.open && !busy() && props.onClose()}
       accessibilityLabel="Create pull request"
       animation="fade"
       backdropClass="bg-transparent"
@@ -315,7 +334,7 @@ function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
       />
       <CheckRow on={draft()} label="Draft" detail="Not ready for review yet" onToggle={() => draft.set(!draft())} />
       <View class="flex-row items-center justify-end gap-2">
-        <Button label="Cancel" onPress={props.onClose} />
+        <Button label="Cancel" disabled={busy()} onPress={props.onClose} />
         <Button label={busy() ? "Opening…" : "Create"} variant="prominent" disabled={busy() || !title().trim()} onPress={go} />
       </View>
     </Dialog>

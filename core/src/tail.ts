@@ -7,6 +7,10 @@ import { closeSync, existsSync, fstatSync, openSync, readSync, watch, type FSWat
 const CHUNK = 8 * 1024 * 1024;
 /** A partial line longer than this is dropped. */
 const MAX_LINE = 64 * 1024 * 1024;
+/** While following, one turn reads in pieces this size for about this long; the rest comes in the
+ * next turns, so a long transcript's first read doesn't hold up the core. */
+const PIECE = 1024 * 1024;
+const TURN_MS = 20;
 
 export class JsonlTail {
   private offset = 0;
@@ -45,8 +49,10 @@ export class JsonlTail {
 
   start(intervalMs = 500) {
     this.intervalMs = intervalMs;
-    this.poll();
-    this.timer = setInterval(() => this.poll(), intervalMs);
+    // Followed from here on: read, as far as anything waiting on it goes.
+    this.polled = true;
+    this.follow();
+    this.timer = setInterval(() => this.follow(), intervalMs);
     this.tryWatch();
   }
 
@@ -75,7 +81,7 @@ export class JsonlTail {
   private tryWatch() {
     if (this.watcher || !existsSync(this.path)) return;
     try {
-      this.watcher = watch(this.path, () => this.poll());
+      this.watcher = watch(this.path, () => this.follow());
       this.watcher.on("error", () => {
         this.watcher?.close();
         this.watcher = undefined;
@@ -85,29 +91,52 @@ export class JsonlTail {
 
   /** Whether it has read at all yet (an ended session's is read later, or on opening). */
   get everRead(): boolean {
-    return this.offset > 0 || this.polled;
+    return this.polled;
   }
   private polled = false;
+  private more?: NodeJS.Immediate;
 
   /** Read whatever was appended since last time. A failure (a file gone mid-read, a projector's
    * throw) is left for the next poll: it never stops the timer or the caller's connect. */
   poll() {
     this.polled = true;
+    this.tryRead(false);
+  }
+
+  /** Some of what is unread (about one turn's worth): true once it has read to the end. */
+  readSome(): boolean {
+    const done = this.tryRead(true);
+    if (done) this.polled = true;
+    return done;
+  }
+
+  /** A turn's worth now, the rest in the turns after. */
+  private follow() {
+    if (this.more || this.readSome() || this.stopped) return;
+    this.more = setImmediate(() => {
+      this.more = undefined;
+      this.follow();
+    });
+  }
+
+  private tryRead(some: boolean): boolean {
     try {
-      this.read();
+      return this.read(some);
     } catch (e) {
       // Said once per tail: the lines of that read are skipped, as a projector's throw always did.
       if (!this.failed) this.onError?.(`transcript ${this.path}: ${(e as Error)?.message ?? e}`);
       this.failed = true;
+      return true;
     }
   }
 
-  private read() {
-    if (this.stopped) return;
+  /** True when nothing is left unread; `some`: stop after about a turn's worth. */
+  private read(some = false): boolean {
+    if (this.stopped) return true;
     if (!existsSync(this.path) && this.resolvePath) {
       // Finding it may scan a folder of projects: not on every poll while it stays missing.
       const now = Date.now();
-      if (now < this.nextLookMs) return;
+      if (now < this.nextLookMs) return true;
       this.missedTries++;
       this.nextLookMs = this.missedTries < 5 ? 0 : now + Math.min(60_000, 2_000 * 2 ** (this.missedTries - 5));
       const p = this.resolvePath();
@@ -118,7 +147,7 @@ export class JsonlTail {
         this.decoder = new StringDecoder("utf8");
       }
     }
-    if (!existsSync(this.path)) return;
+    if (!existsSync(this.path)) return true;
     this.missedTries = 0;
     this.nextLookMs = 0;
     if (this.timer) this.tryWatch();
@@ -126,7 +155,7 @@ export class JsonlTail {
     try {
       fd = openSync(this.path, "r");
     } catch {
-      return;
+      return true;
     }
     try {
       const size = fstatSync(fd).size;
@@ -136,9 +165,11 @@ export class JsonlTail {
         this.partial = "";
         this.decoder = new StringDecoder("utf8");
       }
-      if (size === this.offset) return;
-      const buf = Buffer.allocUnsafe(Math.min(CHUNK, size - this.offset));
+      if (size === this.offset) return true;
+      const buf = Buffer.allocUnsafe(Math.min(some ? PIECE : CHUNK, size - this.offset));
+      const until = Date.now() + TURN_MS;
       while (this.offset < size && !this.stopped) {
+        if (some && Date.now() > until) return false;
         const n = readSync(fd, buf, 0, Math.min(buf.length, size - this.offset), this.offset);
         if (n <= 0) break;
         this.offset += n;
@@ -162,6 +193,7 @@ export class JsonlTail {
         const lines = parts.filter((l) => l.trim().length > 0);
         if (lines.length) this.onLines(lines);
       }
+      return true;
     } finally {
       closeSync(fd);
     }
@@ -174,6 +206,7 @@ export class JsonlTail {
   stop() {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
+    if (this.more) clearImmediate(this.more);
     this.watcher?.close();
   }
 }

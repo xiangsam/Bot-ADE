@@ -11,6 +11,7 @@ import {
   cliSessions,
   importCliSession,
   isArchiveOpen,
+  machineName,
   restoreArchived,
   sessionsTabOf,
   setArchiveOpen,
@@ -43,8 +44,14 @@ function detailParts(e: Entry): { text: string; hit: boolean }[] {
 }
 
 function Row(props: { entry: Entry; chosen: boolean; onChoose: () => void; onOpen: () => void }) {
+  let ref: any;
+  // ↑ ↓ keep the chosen row in view.
+  effect(() => {
+    if (props.chosen) ref?.reveal({ vertical: "nearest", animated: false });
+  });
   return (
     <View
+      ref={(r: any) => (ref = r)}
       role="button"
       focusable
       accessibilityLabel={`${props.entry.title}, ${props.entry.detail}`}
@@ -100,6 +107,8 @@ export function ArchiveDialog() {
         .catch(() => {});
     }, 250);
   });
+  // Another machine's archived agent says which (the same folder can be on two).
+  const where = (a: { machine?: string }) => (a.machine ? machineName(a.machine) : "");
   const entries = (): Entry[] =>
     tab() === "cli"
       ? (cliSessions() ?? [])
@@ -113,14 +122,15 @@ export function ArchiveDialog() {
             open: () => importCliSession(s),
           }))
       : archived()
-          .filter((a) => match(`${a.title ?? ""} ${a.cwd} ${a.provider}`) || a.id in said())
+          .filter((a) => match(`${a.title ?? ""} ${a.cwd} ${a.provider} ${where(a)}`) || a.id in said())
           .map((a) => {
             const title = a.title || `${label(a.provider)} session`;
             const who = title === label(a.provider) ? "" : `${label(a.provider)} · `;
             // Found by what was said: the words that matched, in place of when and where.
-            const snippet = match(`${a.title ?? ""} ${a.cwd} ${a.provider}`) ? undefined : said()[a.id];
+            const snippet = match(`${a.title ?? ""} ${a.cwd} ${a.provider} ${where(a)}`) ? undefined : said()[a.id];
             const when = `archived ${relativeTime(a.archivedMs)}`;
-            const detail = snippet ? `${when} · “${snippet}”` : `${who}${when} · ${shortPath(a.cwd)}`;
+            const on = where(a) ? `${where(a)} · ` : "";
+            const detail = snippet ? `${on}${when} · “${snippet}”` : `${who}${when} · ${on}${shortPath(a.cwd)}`;
             const hit = snippet ? query().trim().replace(/^"(.+)"$/, "$1") : undefined;
             return { key: a.id, provider: a.provider, title, detail, hit, open: () => restoreArchived(a.id) };
           });

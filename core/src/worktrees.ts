@@ -324,6 +324,9 @@ export async function baseOf(w: Worktree): Promise<string> {
 /** Ignored folders that setup and builds make again: losing them loses nothing. */
 const REBUILT = new Set(["node_modules", "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", "target", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".turbo", ".cache", ".parcel-cache", "coverage", ".gradle", "DerivedData", "Pods", ".dart_tool"]);
 
+/** The largest ignored file compared with the repo's copy byte by byte. */
+const SAME_MAX = 8 * 1024 * 1024;
+
 /** Files git ignores in a worktree that would be lost with it: each ignored file that isn't the
  * same as the repo's own (a copied-in .env is), and each ignored folder that isn't one builds
  * make again (node_modules/, dist/ …; a secrets/ folder counts). */
@@ -342,10 +345,14 @@ export async function ignoredWork(w: Worktree): Promise<number> {
     // editor's swap file is: unsaved edits, an editor likely still open there.)
     if (rel.split("/").slice(0, -1).some((d) => REBUILT.has(d))) continue;
     if (/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/.test(rel)) continue;
+    // Compared by size first; a large one the same size is counted, not read.
     try {
-      const mine = readFileSync(join(w.path, rel));
-      const theirs = existsSync(join(w.repo, rel)) ? readFileSync(join(w.repo, rel)) : null;
-      if (!theirs || !mine.equals(theirs)) n++;
+      const theirs = join(w.repo, rel);
+      if (!existsSync(theirs)) n++;
+      else {
+        const size = statSync(join(w.path, rel)).size;
+        if (size !== statSync(theirs).size || size > SAME_MAX || !readFileSync(join(w.path, rel)).equals(readFileSync(theirs))) n++;
+      }
     } catch {
       n++;
     }

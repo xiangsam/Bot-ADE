@@ -46,6 +46,8 @@ export interface ArchivedAgent {
   title?: string;
   sessionId?: string;
   archivedMs: number;
+  /** Archived on another machine (the core adds it to their entries). */
+  machine?: string;
 }
 const archivedList = signal<ArchivedAgent[]>([]);
 /** The worktrees ADE made, with their status (changes, commits, merged). */
@@ -295,6 +297,8 @@ export function select(id: string | null) {
 
 /** Chats on their way from the core, for whatever waits on one (a jump to a message). */
 const chatOpening = new Map<string, Promise<void>>();
+/** Chats whose last open failed (their machine offline): opened again when it comes back. */
+const chatOpenFailed = new Set<string>();
 function openChat(id: string): Promise<void> {
   holdChat(id);
   const p = (async () => {
@@ -306,8 +310,10 @@ function openChat(id: string): Promise<void> {
         chatLaterSig.update((m) => ({ ...m, [id]: 0 }));
         agentsById.update((m) => ({ ...m, [id]: r.agent }));
       });
+      chatOpenFailed.delete(id);
     } catch (e) {
-      toast(String((e as Error).message), "error");
+      chatOpenFailed.add(id);
+      toast(errorText(e, id), "error");
     } finally {
       chatOpening.delete(id);
     }
@@ -394,17 +400,26 @@ export async function importCliSession(s: CliSession) {
 
 const projectFileLists = signal<Record<string, string[]>>({});
 const filesAsked: Record<string, number> = {};
+/** Why an agent's files couldn't be listed last time (cleared when they are). */
+const filesErrors = signal<Record<string, string>>({});
+export const filesError = (id: string): string | undefined => filesErrors()[id];
+function askFiles(id: string, fresh?: true) {
+  filesAsked[id] = Date.now();
+  core
+    .call<string[]>("files.list", fresh ? { id, fresh } : { id })
+    .then((files) =>
+      batch(() => {
+        // Kept as it is when nothing changed, so replies aren't linked and drawn again.
+        projectFileLists.update((m) => (m[id] && m[id].join("\0") === files.join("\0") ? m : { ...m, [id]: files }));
+        if (untracked(filesErrors)[id] !== undefined) filesErrors.update(({ [id]: _, ...m }) => m);
+      }),
+    )
+    .catch((e) => filesErrors.update((m) => ({ ...m, [id]: errorText(e, id) })));
+}
 /** An agent's project files, relative to its folder (loaded on first use, refreshed every 20 s). */
 export function filesOf(id: string): string[] | undefined {
   const list = projectFileLists()[id];
-  if (!filesAsked[id] || Date.now() - filesAsked[id] > 20_000) {
-    filesAsked[id] = Date.now();
-    core
-      .call<string[]>("files.list", { id })
-      // Kept as it is when nothing changed, so replies aren't linked and drawn again.
-      .then((files) => projectFileLists.update((m) => (m[id] && m[id].join("\0") === files.join("\0") ? m : { ...m, [id]: files })))
-      .catch(() => {});
-  }
+  if (!filesAsked[id] || Date.now() - filesAsked[id] > 20_000) askFiles(id);
   return list;
 }
 
@@ -810,9 +825,14 @@ export async function renameMachine(slug: string, name: string) {
 /** A remote machine's projects and recent folders, for New Agent there. */
 export const projectsOn = (machine: string) => core.call<Array<{ path: string; name: string }>>("projects.list", { machine }).catch(() => []);
 export const recentOn = (machine: string) => core.call<RecentFolder[]>("projects.recent", { machine }).catch(() => [] as RecentFolder[]);
-/** Is `path` a folder on that machine (`~` allowed)? Its resolved path when it is. */
+/** Is `path` a folder on that machine (`~` allowed)? Its resolved path when it is. An offline
+ * machine or no answer rejects: that says nothing about the folder. */
 export const isDirOn = (machine: string, path: string) =>
-  core.call<{ path: string; ok: boolean }>("fs.isDir", { machine, path }).catch(() => ({ path, ok: false }));
+  core.call<{ path: string; ok: boolean }>("fs.isDir", { machine, path }).catch((e) => {
+    const kind = (e as { kind?: string })?.kind;
+    if (kind === "machine_offline" || kind === "timeout") throw e;
+    return { path, ok: false };
+  });
 /** The folders in one folder of a remote machine (New Agent's Browse…). */
 export const listDirsOn = (machine: string, path: string) =>
   core.call<{ path: string; dirs: string[]; truncated: boolean }>("fs.listDirs", { machine, path });
@@ -854,7 +874,7 @@ const onMachine = (machine: string | undefined, path: string) => (isLocalSlug(ma
 
 /** "Turn Into Project": the scratch folder becomes a project where it is, with a git repository. */
 export async function promoteScratch(a: Agent) {
-  const r = await run("Couldn't turn it into a project", () => core.call<{ path: string; name: string; git: boolean }>("projects.promote", { path: a.cwd }));
+  const r = await run("Couldn't turn it into a project", () => core.call<{ path: string; name: string; git: boolean }>("projects.promote", { path: a.cwd, machine: isRemote(a) ? a.machine : undefined }));
   if (!r) return;
   refreshProjects();
   toast(r.git ? `“${r.name}” is now a project, with a new git repository` : `“${r.name}” is now a project`);
@@ -1367,9 +1387,10 @@ const commandCache = signal<Record<string, SlashCommand[]>>({});
 const commandFetches = new Set<string>();
 /** Forget a remembered command (tagged Recent) for `id`'s CLI, everywhere that CLI runs. */
 export async function forgetCommand(id: string, name: string) {
-  const provider = agentsById()[id]?.provider;
-  if (!provider) return;
-  await run("Couldn't forget the command", () => core.call("commands.forget", { provider, name }));
+  const a = agentsById()[id];
+  if (!a?.provider) return;
+  const provider = a.provider;
+  await run("Couldn't forget the command", () => core.call("commands.forget", { provider, name, machine: isRemote(a) ? a.machine : undefined }));
   commandCache.update((c) => Object.fromEntries(Object.entries(c).map(([k, list]) => [k, agentsById()[k]?.provider === provider ? list.filter((x) => !(x.kind === "recent" && x.name === name)) : list])));
 }
 export function slashCommandsOf(id: string): SlashCommand[] {
@@ -1617,6 +1638,33 @@ async function refreshAll() {
   } catch {}
 }
 
+/** A removed agent's entries in the per-agent caches: they'd stay for the life of the app. Its
+ * draft, attachments and view stay: an archive undone brings the same agent back. */
+function pruneAgent(id: string) {
+  const drop = <T>(m: Record<string, T>) => {
+    if (!(id in m)) return m;
+    const { [id]: _, ...rest } = m;
+    return rest;
+  };
+  batch(() => {
+    projectFileLists.update(drop);
+    filesErrors.update(drop);
+    gitStates.update(drop);
+    prs.update(drop);
+    turnLists.update(drop);
+    turnTicks.update(drop);
+    scriptsSig.update(drop);
+    commandCache.update(drop);
+    changeScope.update(drop);
+    agentSigs.get(id)?.set(undefined);
+  });
+  agentSigs.delete(id);
+  fileSets.delete(id);
+  delete filesAsked[id];
+  commandFetches.delete(id);
+  chatOpenFailed.delete(id);
+}
+
 export function startStore() {
     let coreStarts = 0;
   core.on("core", (d) => {
@@ -1670,7 +1718,17 @@ export function startStore() {
     if (moved) refreshWorktreesSoon();
   });
   core.on("worktrees", () => refreshWorktrees());
-  core.on("machines", (d: { machines: Machine[] }) => Array.isArray(d?.machines) && machinesSig.set(d.machines));
+  core.on("machines", (d: { machines: Machine[] }) => {
+    if (!Array.isArray(d?.machines)) return;
+    // The selected agent's machine came online: its chat, which couldn't open while it was away, opens now.
+    const sel = untracked(selectedId);
+    const a = sel ? untracked(agentsById)[sel] : undefined;
+    const was = isRemote(a) ? untracked(() => machineBySlug(a!.machine))?.state : undefined;
+    machinesSig.set(d.machines);
+    if (!sel || !isRemote(a) || was === "online") return;
+    if (d.machines.find((m) => m.slug === a!.machine)?.state !== "online") return;
+    if (chatOpenFailed.has(sel) || !untracked(chats)[sel]?.length) openChat(sel);
+  });
   // And at most a minute late otherwise, matching the core's longest reuse of a status.
   setInterval(() => worktreeList().length && refreshWorktrees(), 60_000);
   // What the core did by itself (a worktree cleaned up).
@@ -1692,6 +1750,7 @@ export function startStore() {
     if (subSheet()?.agent === d.id) closeSubSheet();
     chatsHeld = chatsHeld.filter((x) => x !== d.id);
     dropChats([d.id]);
+    pruneAgent(d.id);
   });
   core.on("chat.items", (d: { id: string; items: ChatItem[] }) => {
     // A sub-agent sheet closed meanwhile: its late rows have nowhere to go.
@@ -1912,14 +1971,13 @@ export interface FileText {
 export const readProjectFile = (id: string, path: string) => core.call<FileText>("files.read", { id, path });
 /** The project's files again now, not when the 20 s cache lapses. */
 export function refreshFiles(id: string) {
-  delete filesAsked[id];
-  filesOf(id);
+  askFiles(id, true);
 }
 /** A worktree agent's changes are its branch's by default; other agents', what isn't committed. */
-export const changeScopeOf = (id: string): ChangeScope => changeScope()[id] ?? (agentsById()[id]?.worktree ? "branch" : "uncommitted");
+export const changeScopeOf = (id: string): ChangeScope => changeScope()[id] ?? (agentById(id)?.worktree ? "branch" : "uncommitted");
 export const setChangeScope = (id: string, scope: ChangeScope) => changeScope.update((m) => ({ ...m, [id]: scope }));
 export const loadChanges = (id: string, scope: ChangeScope) =>
-  core.call<{ diff: string | null; base?: string; turn?: number; running?: boolean; noGit?: boolean }>("changes.diff", { id, scope });
+  core.call<{ diff: string | null; base?: string; turn?: number; running?: boolean; noGit?: boolean; top?: string }>("changes.diff", { id, scope });
 
 // ---- git around an agent: its turns, and commit / push / pull request ----------------------
 export interface RepoState {
@@ -1966,14 +2024,15 @@ export async function refreshGit(id: string, fresh = false) {
     core.call<RepoState | null>("git.state", { id }).catch(() => null),
     core.call<Turn[]>("turns.list", { id }).catch(() => [] as Turn[]),
   ]);
+  // Written only when something changed: menus and views that read the whole record don't follow
+  // every refresh.
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   batch(() => {
-    gitStates.update((m) => ({ ...m, [id]: st }));
+    if (!same(untracked(gitStates)[id], st)) gitStates.update((m) => ({ ...m, [id]: st }));
     turnLists.update((m) => ({ ...m, [id]: turns }));
   });
-  if (st?.upstream && st.gh) {
-    const pr = await core.call<PullRequest | null>("git.pr", { id, fresh }).catch(() => null);
-    prs.update((m) => ({ ...m, [id]: pr }));
-  } else prs.update((m) => ({ ...m, [id]: null }));
+  const pr = st?.upstream && st.gh ? await core.call<PullRequest | null>("git.pr", { id, fresh }).catch(() => null) : null;
+  if (!(id in untracked(prs)) || !same(untracked(prs)[id], pr)) prs.update((m) => ({ ...m, [id]: pr }));
 }
 
 export async function commitChanges(id: string, paths: string[], message: string, andPush: boolean) {

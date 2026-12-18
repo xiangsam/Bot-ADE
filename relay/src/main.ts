@@ -176,7 +176,7 @@ export async function startRelay(
     if (roleQ === "server" && connectionId !== null && !CONNECTION_ID.test(connectionId)) return deny(400, "bad-request");
     const role = roleQ === "client" ? "client" : connectionId ? "data" : "control";
     if (router.gate.socketsFull(ip)) return deny(429, "ip-sockets", role, serverId);
-    if (router.gate.blocked(ip)) return deny(429, "auth-blocked", role, serverId);
+    if (router.gate.blocked(ip, serverId)) return deny(429, "auth-blocked", role, serverId);
     if (router.overBudget()) return deny(503, "budget", role, serverId);
 
     if (role !== "client") {
@@ -184,7 +184,7 @@ export async function startRelay(
       if (!authed) {
         // Only authenticated daemons skip the upgrade bucket.
         if (!router.gate.takeUpgrade(ip)) return deny(429, "rate", role, serverId);
-        router.gate.failAuth(ip);
+        router.gate.failAuth(ip, serverId);
         return deny(401, "auth", role, serverId);
       }
       if (role === "control" && !router.canHoldRoute(serverId)) return deny(503, "route-cap", role, serverId);
@@ -202,7 +202,7 @@ export async function startRelay(
       const token = bearer(req);
       // Only a token missing from the admitted set counts toward the IP block.
       if (!token || !router.isAdmitted(serverId, tokenHash(token))) {
-        router.gate.failAuth(ip);
+        router.gate.failAuth(ip, serverId);
         return deny(401, "auth", role, serverId);
       }
     }

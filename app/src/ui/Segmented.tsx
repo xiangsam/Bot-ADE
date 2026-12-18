@@ -7,7 +7,8 @@ import { tint } from "./theme";
 
 export function Segmented<T extends string>(props: {
   options: readonly { value: T; label: string; icon?: IconName; shortcut?: string }[];
-  value: T;
+  /** None chosen when undefined: a press on any segment then reaches onChange. */
+  value?: T;
   onChange: (value: T) => void;
   label: string;
   class?: string;

@@ -12,6 +12,7 @@
     "ipUpgradesPerMin": 30,
     "ipUpgradeBurst": 10,
     "authFailures": 5,
+    "authFailuresPerIp": 30,
     "authFailureWindowMs": 600000,
     "maxMessageBytes": 1048576,
     "highWaterBytes": 4194304,

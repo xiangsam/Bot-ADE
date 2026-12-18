@@ -619,7 +619,11 @@ export class AgentManager extends EventEmitter {
     // later, one at a time, so a start-up with many long transcripts isn't held up reading them
     // (opening its chat reads it at once).
     if (s.term.state !== "live") this.readLater(s);
-    else s.tail.start(400);
+    else {
+      // An open chat is read whole at once (its window is reset next); others a turn at a time.
+      if (this.openChats.has(s.id)) s.tail.poll();
+      s.tail.start(400);
+    }
     if (s.provider === "claude") {
       s.subagents = new ClaudeSubagents(() => s.tail?.file ?? "");
       s.workflows = new ClaudeWorkflows();
@@ -679,10 +683,13 @@ export class AgentManager extends EventEmitter {
     const s = this.toRead.shift();
     if (!s) return;
     if (this.sessions.get(s.id) === s && s.tail && !s.tail.everRead) {
-      s.tail.poll();
-      this.resettle(s);
-      this.shelve(s);
-      this.markDirty(s.id);
+      // A long transcript a turn at a time, the core answering in between.
+      if (!s.tail.readSome()) this.toRead.unshift(s);
+      else {
+        this.resettle(s);
+        this.shelve(s);
+        this.markDirty(s.id);
+      }
     }
     if (this.toRead.length) this.readTimer = setTimeout(() => this.readNext(), 0);
   }
@@ -2706,15 +2713,28 @@ export class AgentManager extends EventEmitter {
     });
     const ts: TermStream = { stream, agentId: id, channel: res.channel, decoder: new TextDecoder("utf-8") };
     this.streams.set(stream, ts);
+    // The history replay can arrive at once, before the app has this stream's name: held until
+    // the reply is out.
+    let held: string[] | null = [];
+    let closed: { reason: any } | null = null;
     hc.registerStream(res.channel, {
       onData: (bytes) => {
         const text = ts.decoder.decode(bytes, { stream: true });
-        if (text) this.emit("term.data", { stream, data: text });
+        if (!text) return;
+        if (held) held.push(text);
+        else this.emit("term.data", { stream, data: text });
       },
       onClose: (reason) => {
         this.streams.delete(stream);
-        this.emit("term.closed", { stream, reason });
+        if (held) closed = { reason };
+        else this.emit("term.closed", { stream, reason });
       },
+    });
+    setImmediate(() => {
+      const data = held!.join("");
+      held = null;
+      if (data) this.emit("term.data", { stream, data });
+      if (closed) this.emit("term.closed", { stream, reason: closed.reason });
     });
     return { stream };
   }
@@ -3242,14 +3262,18 @@ export class AgentManager extends EventEmitter {
 
   /** What an agent changed: "uncommitted" (against HEAD) or, in a worktree, "branch" (against the
    * commit it started from). */
-  async changes(id: string, scope: "uncommitted" | "branch"): Promise<{ diff: string | null; base?: string }> {
+  /** `top`: the repo's top folder, which the diff's paths are relative to ("" outside git). */
+  async changes(id: string, scope: "uncommitted" | "branch"): Promise<{ diff: string | null; base?: string; top: string }> {
     const s = this.need(id);
     const w = this.worktreeOf(s);
     if (scope === "branch") {
       if (!w) throw new Error("This agent isn't in a worktree.");
-      return { diff: await worktreeDiff(w), base: w.baseBranch ?? w.base.slice(0, 7) };
+      const [diff, top] = await Promise.all([worktreeDiff(w), topOf(w.path)]);
+      return { diff, base: w.baseBranch ?? w.base.slice(0, 7), top: top ?? "" };
     }
-    return { diff: existsSync(s.term.cwd) ? await changesDiff(s.term.cwd) : null };
+    if (!existsSync(s.term.cwd)) return { diff: null, top: "" };
+    const [diff, top] = await Promise.all([changesDiff(s.term.cwd), topOf(s.term.cwd)]);
+    return { diff, top: top ?? "" };
   }
 
   /** The branches a new worktree can start from, for the repo `cwd` is in. */
@@ -3678,14 +3702,15 @@ export class AgentManager extends EventEmitter {
   }
 
   /** What a turn changed (the latest by default; a running one, up to now). */
-  async turnDiff(id: string, n?: number): Promise<{ diff: string | null; turn?: number; running?: boolean }> {
+  async turnDiff(id: string, n?: number): Promise<{ diff: string | null; turn?: number; running?: boolean; top: string }> {
     const s = this.need(id);
     const list = this.checkpointsOf(id);
     const cp = n ? list.find((c) => c.n === n) : list.at(-1);
-    if (!cp) return { diff: "" };
+    if (!cp) return { diff: "", top: "" };
     const to = cp.end ?? (await snapshot(s.term.cwd));
-    if (!to) return { diff: null };
-    return { diff: await snapshotDiff(s.term.cwd, cp.start, to), turn: cp.n, running: !cp.end };
+    if (!to) return { diff: null, top: "" };
+    const [diff, top] = await Promise.all([snapshotDiff(s.term.cwd, cp.start, to), topOf(s.term.cwd)]);
+    return { diff, turn: cp.n, running: !cp.end, top: top ?? "" };
   }
 
   /** Put the files the latest turn changed back as they were before it. Only when the turn is over

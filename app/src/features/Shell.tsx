@@ -1,6 +1,6 @@
 // Empty state, command palette and toasts.
 import { openUsage } from "./Usage";
-import { cleanup, createMotion, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -55,7 +55,7 @@ import {
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered } from "../store";
+  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -80,7 +80,9 @@ export function EmptyState() {
   const files = () => attachmentsOf(NEW_DRAFT);
   const uploading = () => files().some((f) => !f.path);
   const dragging = signal(false);
-  const ready = () => !!text().trim() || files().length > 0;
+  // A terminal takes no first message, so it can always open.
+  const typed = () => !!text().trim() || files().length > 0;
+  const ready = () => provider() === "shell" || typed();
   effect(() => {
     if (focusField()) field?.focus();
   });
@@ -151,7 +153,7 @@ export function EmptyState() {
       model: shell ? undefined : model().trim() || undefined,
       mode: shell ? undefined : mode() || undefined,
       effort: shell ? undefined : effort() || undefined,
-      fast: fast() || undefined,
+      fast: shell ? undefined : fast() || undefined,
       worktree: tree ? {} : undefined,
     });
     busy.set(false);
@@ -208,9 +210,15 @@ export function EmptyState() {
           <Text class="text-[13px] font-medium text-primary">Drop to attach</Text>
         </View>
       </If>
-      <View class="h-[52px]" desktop={{ windowDrag: true }} />
-      <View class="flex-1 items-center justify-center gap-6 px-8 pb-20" style={m.style}>
-        <HarnessHero provider={provider()} size={64} engaged={ready()} />
+      <View class={`h-[52px] flex-row items-center ${isSidebarShown() ? "" : "pl-[84px]"}`} desktop={{ windowDrag: true }}>
+        <If when={!isSidebarShown()}>
+          <IconButton icon="sidebar" label="Show Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
+        </If>
+      </View>
+      {/* Scrolls when the window is short, or the draft or Welcome's cards are tall. */}
+      <Scroll class="flex-1" contentClass="grow">
+      <View class="grow items-center justify-center gap-6 px-8 pb-20" style={m.style}>
+        <HarnessHero provider={provider()} size={64} engaged={typed()} />
         <View class="items-center gap-2">
           <Text class="text-[26px] font-semibold text-foreground">What should we work on?</Text>
           <Text class="max-w-[460px] text-center text-[14px] leading-[20px] text-muted-foreground">
@@ -248,7 +256,7 @@ export function EmptyState() {
                 });
               } else field?.insertText(e.text);
             }}
-            placeholder={missing() ? `${label()} isn't installed on this Mac` : `Message ${label()}`}
+            placeholder={missing() ? `${label()} isn't installed on this Mac` : provider() === "shell" ? "Return opens a terminal" : `Message ${label()}`}
             accessibilityLabel={`First message for ${label()}`}
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
           />
@@ -322,6 +330,7 @@ export function EmptyState() {
         </View>
         <Welcome folder={folder()} onPick={(path) => (chosen.set(path), focusField.set(focusField() + 1))} />
       </View>
+      </Scroll>
     </View>
   );
 }
@@ -348,17 +357,28 @@ export function CommandPalette() {
     setPaletteOpen(false);
     focusComposer();
   };
-  const hits = signal<MessageHit[]>([]);
+  // The message hits, with the query they answer (a newer query clears them until its own come).
+  const found = signal<{ q: string; hits: MessageHit[] }>({ q: "", hits: [] });
+  const hits = () => found().hits;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const onQuery = (q: string) => {
+    if (q !== query()) found.set({ q: "", hits: [] });
     query.set(q);
     clearTimeout(timer);
-    if (q.trim().length < 3 || q.startsWith(">")) return hits.set([]);
+    if (q.trim().length < 3 || q.startsWith(">")) return;
     timer = setTimeout(async () => {
       const r = await searchMessages(q);
-      if (query() === q) hits.set(r);
+      if (query() === q) found.set({ q, hits: r });
     }, 150);
   };
+  // Opened again, it starts empty.
+  effect(() => {
+    if (isPaletteOpen()) return;
+    clearTimeout(timer);
+    query.set("");
+    found.set({ q: "", hits: [] });
+    highlighted.set(null);
+  });
   const items = () => {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
@@ -396,7 +416,7 @@ export function CommandPalette() {
       return list.filter((x) => !rest || `${x.label} ${(x.keywords ?? []).join(" ")}`.toLowerCase().includes(rest));
     }
     for (const x of agents()) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel, x.worktree?.branch ?? ""] });
-    hits().forEach((h, i) => list.push({ id: `msg:${i}`, label: h.snippet, group: "Messages", keywords: [query(), h.title] }));
+    hits().forEach((h, i) => list.push({ id: `msg:${i}`, label: h.snippet, group: "Messages", keywords: [found().q, h.title] }));
     // The chosen agent's project files, once something is typed.
     if (a && a.provider !== "shell" && q.trim().length >= 2)
       for (const f of matchFiles(q.trim(), filesOf(a.id) ?? [], 6)) list.push({ id: `file:${f}`, label: f.slice(f.lastIndexOf("/") + 1), group: `Files in ${a.project}`, keywords: [f, q] });
@@ -431,7 +451,7 @@ export function CommandPalette() {
     else if (id.startsWith("file:") && a) openProjectFile(a.id, id.slice(5));
     else if (id.startsWith("msg:")) {
       const h = hits()[Number(id.slice(4))];
-      if (h) void openAtMatch(h.id, query(), h.item);
+      if (h) void openAtMatch(h.id, found().q, h.item);
     }
   };
   return (
@@ -485,6 +505,7 @@ const SETTINGS_PANES: { id: SettingsPane; label: string; keywords: string[] }[] 
   { id: "notifications", label: "Notifications", keywords: ["notify", "badge", "dock"] },
   { id: "appearance", label: "Appearance", keywords: ["text size", "font", "terminal"] },
   { id: "shortcuts", label: "Shortcuts", keywords: ["keys", "keyboard", "rebind"] },
+  { id: "machines", label: "Machines", keywords: ["remote", "pair", "linux", "relay"] },
   { id: "advanced", label: "Advanced", keywords: ["data", "logs", "cache", "herdr"] },
 ];
 

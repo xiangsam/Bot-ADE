@@ -28,15 +28,20 @@ import { RoutinesView, TodayView } from "./BotHub";
 function Toolbar(props: { id: string }) {
   const a = () => agentById(props.id);
   const chat = () => viewModeOf(props.id) === "chat";
+  // Only what these follow: the agent's other updates (many a second while it works) ask nothing.
+  const turn = computed(() => a()?.turn);
+  const exists = computed(() => !!a());
+  const role = computed(() => a()?.role);
+  const provider = computed(() => a()?.provider);
   // The branch's state and pull request: on opening, and again as each turn ends.
   effect(() => {
-    a()?.turn;
-    if (a()?.role !== "bot" && a()?.provider !== "shell") void refreshGit(props.id);
+    turn();
+    if (role() !== "bot" && provider() !== "shell") void refreshGit(props.id);
   });
   // The project's scripts: on opening and as each turn ends (a turn may add one).
   effect(() => {
-    a()?.turn;
-    if (a() && !a()!.role) void refreshScripts(props.id);
+    turn();
+    if (exists() && !role()) void refreshScripts(props.id);
   });
   const scripts = () => scriptsOf(props.id);
   const anyRunning = () => scripts().some((x) => x.run?.state === "running");
@@ -113,7 +118,8 @@ function Toolbar(props: { id: string }) {
       <If when={a()?.role === "bot"}>
         <Segmented<BotTab>
           label="Shepherd"
-          value={botTab() === "chat" && !chat() ? "chat" : botTab()}
+          // Its terminal (⌘2) is none of these: Chat then brings the chat back.
+          value={botTab() === "chat" && !chat() ? undefined : botTab()}
           onChange={(v) => {
             setBotTab(v);
             if (v === "chat") setViewMode(props.id, "chat");
@@ -214,6 +220,10 @@ function Body(props: { id: string }) {
   const m = createMotion();
   const isBot = computed(() => agentById(props.id)?.role === "bot");
   const view = computed(() => (isBot() && botTab() === "today" ? "today" : isBot() && botTab() === "routines" ? "routines" : viewModeOf(props.id)));
+  const chatMade = signal(false);
+  effect(() => {
+    if (view() === "chat") chatMade.set(true);
+  });
   let last: string | undefined;
   effect(() => {
     const mode = viewModeOf(props.id);
@@ -222,9 +232,24 @@ function Body(props: { id: string }) {
   });
   return (
     <View class="flex-1" style={m.style}>
+      {/* The chat stays made once shown, hidden while another view shows: back from the terminal
+          it is where it was (its scroll, a prompt card's state). */}
+      <View class={`flex-1 ${view() === "chat" ? "" : "hidden"}`} accessibilityElementsHidden={view() !== "chat"}>
+        <If when={chatMade()}>
+          <ChatBody id={props.id} />
+        </If>
+      </View>
       {/* Only a change of what shows makes it again: an agent's update must not (it remade the
           terminal, which reattached and repainted, as often as the agent changed). */}
-      {view() === "today" ? <TodayView /> : view() === "routines" ? <RoutinesView /> : view() === "terminal" ? <TerminalPane agentId={props.id} /> : <ChatBody id={props.id} />}
+      <If when={view() === "terminal"}>
+        <TerminalPane agentId={props.id} />
+      </If>
+      <If when={view() === "today"}>
+        <TodayView />
+      </If>
+      <If when={view() === "routines"}>
+        <RoutinesView />
+      </If>
     </View>
   );
 }
@@ -326,7 +351,7 @@ export function AgentView(props: { id: string }) {
       <Toolbar id={props.id} />
       <View class="min-h-0 flex-1 flex-row">
         <Body id={props.id} />
-        <If when={isChangesShown()}>
+        <If when={isChangesShown() && agentById(props.id)?.role !== "bot"}>
           <ChangesPanel id={props.id} />
         </If>
         <If when={isFilesShown() && agentById(props.id)?.role !== "bot"}>

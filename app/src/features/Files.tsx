@@ -5,7 +5,7 @@ import { Clipboard, computed, effect, Scroll, signal, Text, untracked, View } fr
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { agentById, capsOf, draftOf, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, type FileText } from "../store";
+import { agentById, capsOf, draftOf, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, type FileText } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -121,17 +121,44 @@ export function FilesPanel(props: { id: string }) {
       if (my === seq) loading.set(false);
     }
   };
-  // The chosen file, and again when a turn ends (the agent may have changed it).
+  // The chosen file, and again when a turn ends (the agent may have changed it). Only those: the
+  // agent's other updates (many a second while it works) don't read it again.
+  const turnNo = computed(() => a()?.turn);
+  const working = computed(() => a()?.state === "working");
   effect(() => {
     const p = chosen();
-    a()?.turn;
-    a()?.state === "working";
+    turnNo();
+    working();
     if (p) untracked(() => void load(p));
   });
   const refresh = () => {
     refreshFiles(props.id);
     const p = chosen();
     if (p) void load(p);
+  };
+
+  // The tree from the keyboard: ↑/↓ between rows, → opens a folder (or goes into it), ← closes it
+  // (or goes up to its folder).
+  const rowKey = (r: TreeRow) => `${r.dir ? "d" : "f"}:${r.path}`;
+  const rowRefs = new Map<string, any>();
+  const focusRow = (r: TreeRow | undefined) => r && rowRefs.get(rowKey(r))?.focus?.();
+  const onRowKey = (r: TreeRow, e: { key: string; modifiers: { shift: boolean; platform: boolean; alt: boolean; control: boolean } }) => {
+    const m = e.modifiers;
+    if (m.platform || m.alt || m.control) return;
+    const list = rows();
+    const i = list.findIndex((x) => rowKey(x) === rowKey(r));
+    if (e.key === "ArrowDown") focusRow(list[i + 1]);
+    else if (e.key === "ArrowUp") focusRow(list[i - 1]);
+    else if (e.key === "ArrowRight" && r.dir) {
+      if (!open().has(r.path)) toggleDir(r.path);
+      else if (list[i + 1]?.depth > r.depth) focusRow(list[i + 1]);
+    } else if (e.key === "ArrowLeft") {
+      if (r.dir && open().has(r.path)) toggleDir(r.path);
+      else if (r.depth > 0) {
+        const up = r.path.slice(0, r.path.lastIndexOf("/"));
+        focusRow(list.find((x) => x.dir && x.path === up));
+      }
+    }
   };
 
   const lines = () => (shown()?.text ?? "").replace(/\n$/, "").split("\n");
@@ -181,19 +208,23 @@ export function FilesPanel(props: { id: string }) {
       <If
         when={all()}
         else={
-          <View class="flex-1 items-center justify-center gap-2 pb-10">
-            <Spinner size={14} />
-            <Text class="text-[12px] text-muted-foreground">Loading files…</Text>
+          <View class="flex-1 items-center justify-center gap-2 px-6 pb-10">
+            <If when={!filesError(props.id)}>
+              <Spinner size={14} />
+            </If>
+            <Text class="text-center text-[12px] text-muted-foreground">{filesError(props.id) ?? "Loading files…"}</Text>
           </View>
         }
       >
         <Scroll class={`${chosen() ? "max-h-[42%]" : "flex-1"} shrink-0 border-b border-line`} contentClass="py-1.5" role="tree" accessibilityLabel="Project files">
           <If when={rows().length > 0} else={<Text class="px-4 py-3 text-[12px] text-muted-foreground">{query().trim() ? "No files match." : "No files."}</Text>}>
-            <Each of={rows()} key={(r) => `${r.dir ? "d" : "f"}:${r.path}`}>
+            <Each of={rows()} key={rowKey}>
               {(r) => (
                 <View
                   role="treeitem"
                   focusable
+                  ref={(el: any) => el && rowRefs.set(rowKey(r()), el)}
+                  onKeyDown={(e) => onRowKey(r(), e)}
                   accessibilityLabel={r().dir ? `${r().name}, folder` : query().trim() ? r().path : r().name}
                   accessibilityState={r().dir ? { expanded: open().has(r().path) } : { selected: chosen() === r().path }}
                   onPress={() => (r().dir ? toggleDir(r().path) : chosen.set(r().path))}
@@ -232,6 +263,7 @@ export function FilesPanel(props: { id: string }) {
               </If>
               <Button label="Add to Message" size="small" onPress={() => mention(chosen()!)} />
               <IconButton icon="more" label="More" size="small" tone="muted" onPress={(e?: { pagePosition?: { x: number; y: number } }) => fileMenu(chosen()!, e?.pagePosition)} />
+              <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={() => chosen.set(null)} />
             </View>
             <If
               when={shown()?.path === chosen() && shown()?.text !== undefined}

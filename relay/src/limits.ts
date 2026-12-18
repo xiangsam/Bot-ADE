@@ -9,6 +9,7 @@ export interface Limits {
   ipUpgradesPerMin: number;
   ipUpgradeBurst: number;
   authFailures: number;
+  authFailuresPerIp: number;
   authFailureWindowMs: number;
   maxMessageBytes: number;
   highWaterBytes: number;
@@ -26,7 +27,10 @@ export const DEFAULT_LIMITS: Limits = {
   ipSockets: 64,
   ipUpgradesPerMin: 30,
   ipUpgradeBurst: 10,
+  // Per route: one revoked machine doesn't shut an IP (a Mac, an office) out of the others.
   authFailures: 5,
+  // Across routes: one IP trying many.
+  authFailuresPerIp: 30,
   authFailureWindowMs: 600_000,
   maxMessageBytes: 1 << 20,
   highWaterBytes: 4 << 20,
@@ -41,8 +45,9 @@ export const DEFAULT_LIMITS: Limits = {
 interface IpState {
   tokens: number;
   refilled: number;
-  failures: number[]; // timestamps inside the window
+  failures: number[]; // timestamps inside the window, every route's
   blockedUntil: number;
+  routes: Map<string, { failures: number[]; blockedUntil: number }>;
   sockets: number;
 }
 
@@ -60,7 +65,7 @@ export class IpGate {
   #get(ip: string): IpState {
     let s = this.#ips.get(ip);
     if (!s) {
-      s = { tokens: this.#limits().ipUpgradeBurst, refilled: this.#now(), failures: [], blockedUntil: 0, sockets: 0 };
+      s = { tokens: this.#limits().ipUpgradeBurst, refilled: this.#now(), failures: [], blockedUntil: 0, routes: new Map(), sockets: 0 };
       this.#ips.set(ip, s);
     }
     return s;
@@ -82,20 +87,33 @@ export class IpGate {
     return true;
   }
 
-  blocked(ip: string): boolean {
-    return (this.#ips.get(ip)?.blockedUntil ?? 0) > this.#now();
+  /** Whether the IP is blocked, for every route or for this one. */
+  blocked(ip: string, route = ""): boolean {
+    const s = this.#ips.get(ip);
+    const t = this.#now();
+    return !!s && (s.blockedUntil > t || (s.routes.get(route)?.blockedUntil ?? 0) > t);
   }
 
-  /** Counts a failed credential; the Nth inside the window blocks the IP for a window. */
-  failAuth(ip: string): void {
+  /** Counts a failed credential: the authFailures-th inside the window blocks the IP for that
+   * route for a window, the authFailuresPerIp-th for every route. */
+  failAuth(ip: string, route = ""): void {
     const l = this.#limits();
     const t = this.#now();
     const s = this.#get(ip);
-    s.failures = s.failures.filter((f) => t - f < l.authFailureWindowMs);
+    const fresh = (f: number) => t - f < l.authFailureWindowMs;
+    s.failures = s.failures.filter(fresh);
     s.failures.push(t);
-    if (s.failures.length >= l.authFailures) {
+    if (s.failures.length >= Math.max(l.authFailures, l.authFailuresPerIp)) {
       s.blockedUntil = t + l.authFailureWindowMs;
       s.failures = [];
+    }
+    let r = s.routes.get(route);
+    if (!r) s.routes.set(route, (r = { failures: [], blockedUntil: 0 }));
+    r.failures = r.failures.filter(fresh);
+    r.failures.push(t);
+    if (r.failures.length >= l.authFailures) {
+      r.blockedUntil = t + l.authFailureWindowMs;
+      r.failures = [];
     }
   }
 
@@ -118,7 +136,8 @@ export class IpGate {
     const t = this.#now();
     for (const [ip, s] of this.#ips) {
       this.#refill(s);
-      const idle = s.sockets === 0 && s.blockedUntil <= t && s.tokens >= l.ipUpgradeBurst;
+      for (const [route, r] of s.routes) if (r.blockedUntil <= t && r.failures.every((f) => t - f >= l.authFailureWindowMs)) s.routes.delete(route);
+      const idle = s.sockets === 0 && s.blockedUntil <= t && s.routes.size === 0 && s.tokens >= l.ipUpgradeBurst;
       if (idle && s.failures.every((f) => t - f >= l.authFailureWindowMs)) this.#ips.delete(ip);
     }
   }

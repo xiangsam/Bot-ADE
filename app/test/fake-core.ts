@@ -197,8 +197,9 @@ export const play = {
     emit("agents", { agents: state.agents, full: true });
   },
   online() {
-    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, state: "online" as const } : x)));
+    // As the core does: its agents are current by the time anything is asked of it.
     state.agents = state.agents.map((a) => ({ ...a, machineState: undefined }));
+    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, state: "online" as const } : x)));
     emit("agents", { agents: state.agents, full: true });
   },
   /** buildbox refused this Mac (`devices rm`): the hub stops trying; its agents stay, cached. */

@@ -43,6 +43,7 @@ import {
   machineGroups,
   machineName,
   offlineText,
+  machineBySlug,
   type MachineGroup,
   type TimeKey,
 } from "../store";
@@ -257,13 +258,16 @@ function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
  * unless all is well. This Mac comes first, under its own name. */
 function MachineHeader(props: { group: MachineGroup }) {
   const g = () => props.group;
-  const quiet = () => g().state === "online" || g().state === "local";
+  // Online but its herdr-core is down: its terminals won't attach, so it says so.
+  const noHc = () => g().state === "online" && machineBySlug(g().slug)?.hcConnected === false;
+  const quiet = () => (g().state === "online" && !noHc()) || g().state === "local";
+  const stateText = () => (noHc() ? "herdr-core not running" : machineStateText(g()));
   return (
     <View
       class="mx-2 flex-row items-center gap-1.5 px-2 pb-0.5 pt-3.5"
       role="header"
       accessible
-      accessibilityLabel={`Machine ${g().name}, ${machineStateText(g())}`}
+      accessibilityLabel={`Machine ${g().name}, ${stateText()}`}
     >
       <View class={`h-[6px] w-[6px] rounded-full ${machineDotClass(g().state)}`} />
       <Text class="min-w-0 flex-1 text-[12px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
@@ -271,8 +275,8 @@ function MachineHeader(props: { group: MachineGroup }) {
       </Text>
       {/* Short beside the name ("Offline"), the time it was last seen in the tooltip: the name keeps the room. */}
       <If when={!quiet()}>
-        <Text class="shrink-0 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={machineStateText(g())}>
-          {g().state === "offline" ? "Offline" : machineStateText(g())}
+        <Text class="shrink-0 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={stateText()}>
+          {g().state === "offline" ? "Offline" : stateText()}
         </Text>
       </If>
     </View>
@@ -489,7 +493,7 @@ export function Sidebar() {
   effect(() => {
     if (!sidebarFocused()) return;
     return keymap.bind(
-      { up: () => selectAdjacent(-1), down: () => selectAdjacent(1), enter: focusComposer, tab: focusComposer },
+      { up: () => selectAdjacent(-1), down: () => selectAdjacent(1), enter: focusComposer },
       { when: "notEditing", repeat: true },
     );
   });
@@ -502,9 +506,11 @@ export function Sidebar() {
         <View class="flex-1" />
         <IconButton icon="compose" label="New Agent" shortcut={keyLabel("newAgent")} tone="muted" onPress={startNewAgent} />
       </View>
-      <Scroll class="flex-1" contentClass="pb-3" role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>
+      <Scroll class="flex-1" contentClass="pb-3">
         <BotRow />
         <Workspaces />
+        {/* The agent rows alone are the list: ↑ ↓ and Return work once one has the focus. */}
+        <View role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>
         <If
           when={!empty()}
           else={
@@ -537,6 +543,7 @@ export function Sidebar() {
             </Each>
           </If>
         </If>
+        </View>
         <WorktreesSection />
       </Scroll>
       <Footer />

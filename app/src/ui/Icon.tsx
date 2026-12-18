@@ -652,7 +652,9 @@ export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: bool
     const m = mood();
     if (reduced() || (m !== "work" && m !== "happy" && m !== "alert")) return phase.set(0);
     const id = setInterval(() => phase.set(phase() + (m === "alert" ? 0.35 : 0.55)), 60);
-    return () => clearInterval(id);
+    // Done or needing you, it bobs a few seconds and then sits still: an unread bot can wait hours.
+    const rest = m === "work" ? undefined : setTimeout(() => (clearInterval(id), phase.set(0)), 4000);
+    return () => (clearInterval(id), clearTimeout(rest));
   });
   return (
     <Canvas

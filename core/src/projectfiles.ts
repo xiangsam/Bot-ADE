@@ -44,10 +44,10 @@ function walk(root: string, max = 5_000, depth = 8): string[] {
 
 const cache = new Map<string, { at: number; files: string[] }>();
 
-/** The files of the folder `cwd` (cached for 20 s). */
-export async function projectFiles(cwd: string): Promise<string[]> {
+/** The files of the folder `cwd` (cached for 20 s; `fresh`: listed again). */
+export async function projectFiles(cwd: string, fresh = false): Promise<string[]> {
   const hit = cache.get(cwd);
-  if (hit && Date.now() - hit.at < 20_000) return hit.files;
+  if (hit && !fresh && Date.now() - hit.at < 20_000) return hit.files;
   const files = (await gitFiles(cwd)) ?? walk(cwd);
   cache.set(cwd, { at: Date.now(), files });
   return files;

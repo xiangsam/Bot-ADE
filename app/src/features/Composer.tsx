@@ -1,5 +1,5 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
-import { cleanup, createMotion, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
+import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
 import { keyLabel, shortcutOf } from "../lib/commands";
 import { modelItems, modelName, modelsOf } from "./ModelPicker";
 import { Button as BaseButton, Input } from "nsh/base";
@@ -13,7 +13,9 @@ import {
   attachmentsOf,
   chatOf,
   chooseFiles,
-  providerModes,
+  isRemote,
+  loadMachineLists,
+  modesOn,
   toast,
   forgetCommand,
   attachPaths,
@@ -485,31 +487,42 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const uploading = () => files().some((f) => !f.path);
   // Its machine is out of reach: nothing can be sent until it is back (the draft waits).
   const offline = () => agentOffline(props.agent);
-  const canSend = () => (draft().trim().length > 0 || files().length > 0) && !uploading() && !offline();
+  const hasContent = () => draft().trim().length > 0 || files().length > 0;
+  const canSend = () => hasContent() && !uploading() && !offline();
+  // Stop only while nothing waits to be sent: an upload in progress keeps it a (disabled) Send.
+  const showStop = () => busy() && !hasContent() && !offline();
   const send = async () => {
     if (!canSend()) return;
+    // The composer stays mounted across agents: a failed send goes back to the agent it was for.
+    const id = props.agent.id;
     const typed = draft().trim();
     const { text, images } = withAttachments(typed, files());
-    setDraft(props.agent.id, "");
+    setDraft(id, "");
     const sent = files();
-    clearAttachments(props.agent.id);
-    const r = await sendMessage(props.agent.id, text, images);
+    clearAttachments(id);
+    const r = await sendMessage(id, text, images);
     if (r === undefined) {
-      setDraft(props.agent.id, typed);
-      restoreAttachments(props.agent.id, sent);
+      const now = draftOf(id);
+      setDraft(id, now ? `${typed}\n${now}` : typed);
+      restoreAttachments(id, sent);
     }
   };
   // The send / stop glyph swaps by shrinking out and growing in.
   const glyph = createMotion();
   let lastStop: boolean | undefined;
   effect(() => {
-    const stop = busy() && !canSend();
+    const stop = showStop();
     if (lastStop !== undefined && lastStop !== stop && !reduced()) {
       glyph.play({ keyframes: { scale: [0.4, 1], opacity: [0, 1] }, duration: dur.fast, easing: settle });
     }
     lastStop = stop;
   });
   bindCommand("focusComposer", focusComposer);
+  const focused = signal(false);
+  // Gone while focused (archiving swaps the view) with no blur reported: the field isn't focused anymore.
+  cleanup(() => focused() && setMessageFocus(false));
+  // While an input method composes (pinyin, kana), ↑ ↓ choose its candidates: hands off.
+  const composing = signal(false);
   // Slash commands: suggestions while "/name" is typed; ↑↓ move, Tab or Return complete, Esc hides.
   const slashSel = signal(0);
   const slashHidden = signal<string | null>(null);
@@ -539,7 +552,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     setDraft(props.agent.id, `${draft().slice(0, m.start)}${mentionText(props.agent.provider, f)} `);
     input?.focus();
   };
+  // Only while this composer has the focus and no input method composes.
   effect(() => {
+    if (!focused() || composing()) return;
     const items = suggestions();
     const files = fileSuggestions();
     const n = items.length || files.length;
@@ -558,19 +573,17 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   // ↑ in an empty composer brings back the last prompt, and ↑ again the one before; ↓ comes forward,
   // past the newest to an empty draft. Bound only while the composer has the focus and the draft is
   // empty or still the recalled prompt, so ↑ and ↓ move the caret everywhere else.
-  const focused = signal(false);
-  // Gone while focused (archiving swaps the view) with no blur reported: the field isn't focused anymore.
-  cleanup(() => focused() && setMessageFocus(false));
-  // While an input method composes (pinyin, kana), ↑ ↓ choose its candidates: hands off.
-  const composing = signal(false);
   const caret = signal({ start: 0, end: 0 });
   const recall = signal<{ id: string; at: number } | null>(null);
-  const history = () => promptHistory(chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [i.text] : [])));
+  // The user's prompts as one string, so a streamed reply leaves the history as it was.
+  const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [i.text] : [])).join("\u0000"));
+  const history = computed(() => promptHistory(userTexts().split("\u0000")));
   effect(() => {
     if (!focused() || composing() || suggestions().length || fileSuggestions().length) return;
-    const hist = history();
     const d = draft();
     const r = recall();
+    if (d !== "" && !(r && r.id === props.agent.id)) return;
+    const hist = history();
     const at = r && r.id === props.agent.id && hist[hist.length - 1 - r.at] === d ? r.at : null;
     if (d !== "" && at === null) return;
     const go = (dir: "up" | "down") => {
@@ -595,6 +608,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     else void send();
   };
   // The goal's field, open from the target button or Edit; another agent's composer starts closed.
+  // Another machine's CLIs list their own models, efforts and modes.
+  effect(() => {
+    if (isRemote(props.agent) && !offline()) loadMachineLists(props.agent.machine!);
+  });
   const goalOpen = signal(false);
   let goalOf = props.agent.id;
   effect(() => {
@@ -639,10 +656,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           }}
         />
       </If>
-      <If when={suggestions().length > 0}>
+      <If when={focused() && suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
-      <If when={fileSuggestions().length > 0}>
+      <If when={focused() && fileSuggestions().length > 0}>
         <FileList items={fileSuggestions()} query={mentionAt(draft())?.query ?? ""} selected={slashSel()} onPick={completeFile} />
       </If>
       <AttachmentChips id={props.agent.id} />
@@ -704,8 +721,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             size="small"
             tone="muted"
             onPress={async () => {
+              const id = props.agent.id;
               const paths = await chooseFiles();
-              attachPaths(props.agent.id, paths.map((p) => "file://" + p.split("/").map(encodeURIComponent).join("/")));
+              attachPaths(id, paths.map((p) => "file://" + p.split("/").map(encodeURIComponent).join("/")));
               input?.focus();
             }}
           />
@@ -725,7 +743,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             }}
           />
         </If>
-        <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => modelMenu(props.agent)} searchLabel="Filter models" />
+        <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => offlineInert(offline(), modelMenu(props.agent))} searchLabel="Filter models" />
         <If when={hasEffort(props.agent)}>
           <PickDown
             keep
@@ -733,29 +751,29 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             label={props.agent.fast ? `${effortText(props.agent)} · Fast` : effortText(props.agent)}
             a11y={`Reasoning effort: ${effortText(props.agent)}${props.agent.fast ? ", fast mode" : ""}. Change`}
             tooltip="Reasoning effort"
-            items={() => effortMenu(props.agent)}
+            items={() => offlineInert(offline(), effortMenu(props.agent))}
           />
         </If>
-        <If when={props.agent.provider !== "shell" && providerModes()[props.agent.provider]}>
-          <PickDown label={modeText(props.agent)} a11y={`${modeText(props.agent)}. Change`} items={() => modeMenu(props.agent)} />
+        <If when={props.agent.provider !== "shell" && modesOn(props.agent.machine, props.agent.provider)}>
+          <PickDown label={modeText(props.agent)} a11y={`${modeText(props.agent)}. Change`} items={() => offlineInert(offline(), modeMenu(props.agent))} />
         </If>
         <View class="flex-1" />
         <If when={props.agent.usage}>
           <ContextMeter usage={props.agent.usage!} />
         </If>
         <BaseButton
-          onPress={() => (busy() && !canSend() ? interrupt(props.agent.id) : send())}
-          disabled={offline() || (!busy() && !canSend())}
-          accessibilityLabel={offline() ? "Send: machine offline" : busy() && !canSend() ? "Stop" : "Send"}
+          onPress={() => (showStop() ? interrupt(props.agent.id) : send())}
+          disabled={!showStop() && !canSend()}
+          accessibilityLabel={offline() ? "Send: machine offline" : showStop() ? "Stop" : hasContent() && uploading() ? "Uploading attachments…" : "Send"}
           tooltip={offline() ? "Machine offline" : undefined}
-          class={`h-[26px] w-[26px] items-center justify-center rounded-full ${busy() && !canSend() ? "bg-foreground" : canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
+          class={`h-[26px] w-[26px] items-center justify-center rounded-full ${showStop() || canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <View style={glyph.style}>
             <Icon
-              name={busy() && !canSend() ? "stop" : "send"}
-              size={busy() && !canSend() ? 11 : 13}
+              name={showStop() ? "stop" : "send"}
+              size={showStop() ? 11 : 13}
               weight={2.2}
-              tint={busy() || canSend() ? tint("background") : tint("faint")}
+              tint={showStop() || canSend() ? tint("background") : tint("faint")}
             />
           </View>
         </BaseButton>
@@ -765,13 +783,18 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   );
 }
 
+/** A footer menu while its machine is out of reach: shown, but nothing in it can be chosen. */
+function offlineInert(offline: boolean, items: any[]): any[] {
+  return offline ? items.map((it) => (it && it.type !== "separator" ? { ...it, disabled: true } : it)) : items;
+}
+
 /** The model in the footer: what the CLI last answered with, else what it was started with. */
 export function modelText(a: Pick<Agent, "model" | "usage">): string {
   return modelLabel(a.usage?.model) ?? modelLabel(a.model) ?? "Default model";
 }
 
 function modeText(a: Agent): string {
-  const set = providerModes()[a.provider];
+  const set = modesOn(a.machine, a.provider);
   const mode = a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
   // Codex's Plan mode sits beside its access level: shown, so a planning agent reads as one.
   return a.provider === "codex" && a.plan ? `${mode} · Plan` : mode;
@@ -797,13 +820,13 @@ export function modelMenu(a: Agent) {
   const current = (a.usage?.model ?? a.model ?? "").toLowerCase();
   if (a.provider === "claude") {
     // The models Claude Code lists (its aliases, your model picker); the one it runs checked.
-    const listed = modelsOf("claude");
+    const listed = modelsOf("claude", a.machine);
     const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? listed.find((m) => m.group === "Claude" && current.includes(m.id))?.id;
     const items = modelItems("claude", now, (m) => {
       if (!m) return;
       void sendMessage(a.id, `/model ${m}`);
-      if (a.state === "working" || a.state === "starting") modelAfter.set({ ...modelAfter(), [a.id]: modelName("claude", m) ?? m });
-    }, () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model"));
+      if (a.state === "working" || a.state === "starting") modelAfter.set({ ...modelAfter(), [a.id]: modelName("claude", m, a.machine) ?? m });
+    }, () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model"), a.machine);
     // Its first row is "Default": a running session has a model already, so that row goes.
     return items.slice(items[1]?.type === "separator" ? 2 : 1);
   }
@@ -822,7 +845,7 @@ const hasGoals = hasEffort;
 /** The effort in the footer: the level its screen or launch names, else "Effort". */
 function effortText(a: Agent): string {
   if (!a.effort) return "Default effort";
-  return effortsFor(a.provider).find((o) => o.id === a.effort)?.label ?? effortLabel(a.effort);
+  return effortsFor(a.provider, "", a.machine).find((o) => o.id === a.effort)?.label ?? effortLabel(a.effort);
 }
 
 /** Claude Code switches effort by /effort (and keeps it as its default: the menu says so); Codex
@@ -832,7 +855,7 @@ export function effortMenu(a: Agent): any[] {
   if (a.provider === "claude")
     return [
       { label: "Reasoning effort", disabled: true },
-      ...effortsFor("claude").map((o) => ({
+      ...effortsFor("claude", "", a.machine).map((o) => ({
         label: o.label,
         checked: o.id === a.effort,
         disabled: !!a.prompt,
@@ -856,7 +879,7 @@ export function effortMenu(a: Agent): any[] {
 
 /** The start modes, the current one checked; a running CLI changes them in its own terminal. */
 export function modeMenu(a: Agent): any[] {
-  const set = providerModes()[a.provider];
+  const set = modesOn(a.machine, a.provider);
   const hint =
     a.provider === "claude"
       ? ["Press ⇧⇥ in the terminal to cycle the permission mode.", undefined]

@@ -84,12 +84,16 @@ export function TerminalPane(props: { agentId: string }) {
    * (a term.reset, then the screen again), so the pane waits under an overlay instead. */
   const remote = () => isRemote(agent());
   const machineDown = () => remote() && (agent()?.machineState === "offline" || machineBySlug(agent()?.machine)?.state !== "online");
+  // A remote agent's herdr-core is its machine's: this Mac's being down says nothing about it.
+  const reachable = () => coreStatus().running && (remote() ? !machineDown() && machineBySlug(agent()?.machine)?.hcConnected !== false : coreStatus().connected);
   // Reattach by itself when the agent moves to a new terminal (Resume) or the core comes back.
   let lastTerminal = agent()?.terminal;
+  let wasUp: boolean | undefined;
   effect(() => {
     const t = agent()?.terminal;
-    // A remote agent's herdr-core is its machine's: this Mac's being down says nothing about it.
-    const up = coreStatus().running && (remote() ? !machineDown() && machineBySlug(agent()?.machine)?.hcConnected !== false : coreStatus().connected);
+    const up = reachable();
+    const back = up && wasUp === false;
+    wasUp = up;
     if (remote() && machineDown()) return;
     if (!up) {
       if (stream) {
@@ -97,6 +101,11 @@ export function TerminalPane(props: { agentId: string }) {
         status.set("closed");
       }
       return;
+    }
+    // Back after being out of reach: an attach that failed meanwhile is tried again.
+    if (back && status() === "error") {
+      error.set("");
+      status.set("attaching");
     }
     if (t !== lastTerminal) {
       lastTerminal = t;
@@ -144,7 +153,8 @@ export function TerminalPane(props: { agentId: string }) {
           onResize={({ cols, rows }) => {
             size = { cols, rows };
             if (stream) core.notify("term.resize", { stream, cols, rows });
-            else attach();
+            // Out of reach, it waits: the effect above attaches when it comes back.
+            else if (reachable()) attach();
           }}
         />
       </View>

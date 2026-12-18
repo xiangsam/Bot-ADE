@@ -284,6 +284,8 @@ const typed = (type: number, body: Uint8Array) => {
 
 function closedError(code: number, reason: string): ChannelError {
   if (code === CLOSE.UNAUTHORIZED) return new ChannelError("unauthorized", reason || "unauthorized", code);
+  // The other side's own handshake timer, not a key it couldn't read.
+  if (code === CLOSE.PROTOCOL && reason === "timeout") return new ChannelError("timeout", "handshake timed out", code);
   if (code === CLOSE.PROTOCOL) return new ChannelError("protocol", reason || "protocol", code);
   return new ChannelError("closed", `closed during handshake: ${code} ${reason}`.trim(), code);
 }

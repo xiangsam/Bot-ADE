@@ -49,3 +49,17 @@ test("the Files pane reads text, cut at its cap; binary files and others' files 
     rmSync(top, { recursive: true, force: true });
   }
 });
+
+test("a fresh file list skips the cache", async () => {
+  const { projectFiles } = await import("../src/projectfiles.ts");
+  const cwd = mkdtempSync(join(tmpdir(), "ade-pf-"));
+  writeFileSync(join(cwd, "a.txt"), "a");
+  try {
+    assert.deepEqual(await projectFiles(cwd), ["a.txt"]);
+    writeFileSync(join(cwd, "b.txt"), "b");
+    assert.deepEqual(await projectFiles(cwd), ["a.txt"]);
+    assert.deepEqual((await projectFiles(cwd, true)).sort(), ["a.txt", "b.txt"]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

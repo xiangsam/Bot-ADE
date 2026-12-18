@@ -1,7 +1,7 @@
 // The changes inspector (⌥⌘0): what an agent changed, as files and their diffs. In a worktree,
 // the whole branch against where it started; anywhere, what isn't committed yet. Plain git, run by
 // the core in the agent's folder: the CLI is never involved.
-import { Clipboard, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { batch, Clipboard, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -120,7 +120,16 @@ async function confirmUndo(id: string, n: number, files: number) {
   if (r.action === "undo") await undoTurn(id, n);
 }
 
-function FileRow(props: { file: () => FileChange; root: string; agent: string; selected: boolean; onPress: () => void; onDiscard?: () => void }) {
+function FileRow(props: {
+  file: () => FileChange;
+  root: string;
+  agent: string;
+  selected: boolean;
+  onPress: () => void;
+  onDiscard?: () => void;
+  onStep: (by: 1 | -1) => void;
+  setRef: (el: any) => void;
+}) {
   const name = () => props.file().path.split("/").pop() ?? props.file().path;
   const dir = () => props.file().path.split("/").slice(0, -1).join("/");
   const full = () => `${props.root}/${props.file().path}`;
@@ -130,6 +139,13 @@ function FileRow(props: { file: () => FileChange; root: string; agent: string; s
       focusable
       accessibilityState={{ selected: props.selected }}
       accessibilityLabel={`${props.file().path}, ${STATUS_WORD[props.file().status]}, ${props.file().added} added, ${props.file().removed} removed`}
+      ref={(el: any) => el && props.setRef(el)}
+      onKeyDown={(e) => {
+        const m = e.modifiers;
+        if (m.platform || m.alt || m.control || m.shift) return;
+        if (e.key === "ArrowDown") props.onStep(1);
+        else if (e.key === "ArrowUp") props.onStep(-1);
+      }}
       onPress={props.onPress}
       onContextMenu={(e) =>
         Menu.popup(
@@ -177,40 +193,92 @@ export function ChangesPanel(props: { id: string }) {
   const base = signal<string | undefined>(undefined);
   const turn = signal<{ n?: number; running?: boolean }>({});
   const chosen = signal<string | null>(null);
+  // The repo's top folder: the diff's paths are relative to it, not to the agent's folder.
+  const top = signal<string | undefined>(undefined);
   const scope = () => changeScopeOf(props.id);
-  let seq = 0;
+  // Only what the panel follows: the agent's other updates (many a second while it works) don't reload it.
+  const hasWorktree = computed(() => !!a()?.worktree);
+  const cwd = computed(() => a()?.cwd ?? "");
+  const turnNo = computed(() => a()?.turn);
+  const working = computed(() => a()?.state === "working");
 
+  // One request at a time: asked again while one runs, it runs once more when that one ends.
+  let running = false;
+  let again = false;
   const load = async () => {
-    const my = ++seq;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
     loading.set(true);
+    const id = props.id;
+    const asked = scope();
+    const current = () => id === props.id && asked === scope();
     try {
-      const r = await loadChanges(props.id, scope());
-      if (my !== seq) return;
+      const r = await loadChanges(id, asked);
+      if (!current()) return;
       const where = isRemote(a()) ? machineName(a()!.machine) : "this Mac";
       error.set(r.diff === null ? (r.noGit ? `Git isn't installed on ${where}.` : "Not in a git repository.") : null);
       base.set(r.base);
+      top.set((r as { top?: string }).top);
       turn.set({ n: r.turn, running: r.running });
       const list = parseDiff(r.diff ?? "");
       files.set(list);
       if (!list.some((f) => f.path === chosen())) chosen.set(list[0]?.path ?? null);
     } catch (e) {
-      if (my === seq) error.set((e as Error).message);
+      // Not behind the last list: an error shows in its place.
+      if (current()) batch(() => {
+        error.set((e as Error).message);
+        files.set(null);
+      });
     } finally {
-      if (my === seq) loading.set(false);
+      running = false;
+      if (again) {
+        again = false;
+        void load();
+      } else loading.set(false);
     }
   };
+  const refresh = () => {
+    void load();
+    void refreshGit(props.id, true);
+  };
 
+  // Another agent: nothing of the last one's shows while its own loads.
+  effect(() => {
+    props.id;
+    batch(() => {
+      files.set(null);
+      chosen.set(null);
+      error.set(null);
+      base.set(undefined);
+      top.set(undefined);
+      turn.set({});
+    });
+  });
   // Again when the scope changes, and when a turn ends (the agent may have edited or committed).
   effect(() => {
+    props.id;
     scope();
-    a()?.turn;
-    a()?.state === "working";
+    turnNo();
+    working();
     turnTick(props.id);
     load();
     void refreshGit(props.id);
   });
   const latest = () => turnsOf(props.id).at(-1);
   const canUndo = () => scope() === "turn" && !!turn().n && latest()?.n === turn().n && !latest()?.running && !latest()?.restored && (files()?.length ?? 0) > 0;
+
+  // ↑/↓ in the list choose the next file, as a Mac list does.
+  const rowRefs = new Map<string, any>();
+  const step = (path: string, by: 1 | -1) => {
+    const list = files() ?? [];
+    const next = list[list.findIndex((f) => f.path === path) + by];
+    if (!next) return;
+    chosen.set(next.path);
+    rowRefs.get(next.path)?.focus?.();
+  };
 
   const file = () => files()?.find((f) => f.path === chosen());
   const totals = () => (files() ?? []).reduce((t, f) => ({ added: t.added + f.added, removed: t.removed + f.removed }), { added: 0, removed: 0 });
@@ -237,14 +305,14 @@ export function ChangesPanel(props: { id: string }) {
               options={[
                 { value: "turn", label: "This Turn" },
                 { value: "uncommitted", label: "Uncommitted" },
-                ...(a()?.worktree ? [{ value: "branch" as const, label: "Branch" }] : []),
+                ...(hasWorktree() ? [{ value: "branch" as const, label: "Branch" }] : []),
               ]}
               class="self-start"
             />
           </View>
           {/* One ring at a time: the refresh glyph turns into the spinner while it loads. */}
           <If when={!loading()} else={<View class="h-[24px] w-[24px] items-center justify-center"><Spinner size={12} /></View>}>
-            <IconButton icon="refresh" label="Refresh" size="small" tone="muted" onPress={load} />
+            <IconButton icon="refresh" label="Refresh" size="small" tone="muted" onPress={refresh} />
           </If>
           <IconButton icon="close" label="Hide Changes" shortcut={keyLabel("changes")} size="small" tone="muted" onPress={() => toggleChanges(false)} />
         </View>
@@ -286,11 +354,13 @@ export function ChangesPanel(props: { id: string }) {
             {(f) => (
               <FileRow
                 file={f}
-                root={a()?.cwd ?? ""}
+                root={top() ?? cwd()}
                 agent={props.id}
                 selected={chosen() === f().path}
                 onPress={() => chosen.set(f().path)}
                 onDiscard={scope() === "uncommitted" ? () => confirmDiscard(props.id, f()) : undefined}
+                onStep={(by) => step(f().path, by)}
+                setRef={(el) => rowRefs.set(f().path, el)}
               />
             )}
           </Each>
@@ -331,7 +401,7 @@ function addComment(id: string, text: string) {
 /** The changes' diff, numbered, with comments: + on a line (⇧ to take in more) opens a note under
  * the lines chosen; Add to Message puts "path:12-15 — note" in the agent's message. */
 export function ReviewDiff(props: { diff: string; path: string; onComment: (text: string) => void }) {
-  const rows = () => numberDiff(props.diff);
+  const rows = computed(() => numberDiff(props.diff));
   // The rows a note is about (indices), and the note.
   const sel = signal<{ from: number; to: number } | null>(null);
   const anchor = signal(0);
@@ -380,7 +450,8 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   const keyFocus = signal(false);
   let scroller: any;
   const lineAt = (from: number, step: 1 | -1) => {
-    for (let i = from; i >= 0 && i < rows().length; i += step) if (rows()[i].kind !== "head") return i;
+    const list = rows();
+    for (let i = from; i >= 0 && i < list.length; i += step) if (list[i].kind !== "head") return i;
     return -1;
   };
   const moveTo = (i: number, extend: boolean) => {

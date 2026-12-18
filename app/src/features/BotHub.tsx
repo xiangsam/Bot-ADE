@@ -2,7 +2,7 @@
 // in four numbers and today's list by repo. Routines: prompts the bot gets on a schedule, as
 // Reminders lists them. The chat is the bot's ordinary chat.
 import { effect, keymap, Scroll, signal, Text, View } from "nsh";
-import { Dialog, Input } from "nsh/base";
+import { AlertDialog, Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { listTime } from "../lib/format";
@@ -39,9 +39,15 @@ const isStale = (a: Agent, now: number) => (a.state === "idle" || a.state === "d
 // ---- Today -------------------------------------------------------------------------------------
 
 export function TodayView() {
-  const now = Date.now();
-  const startOfDay = new Date(now).setHours(0, 0, 0, 0);
+  // The clock, each minute: Today and Stale move on while the tab stays open.
+  const clock = signal(Date.now());
+  effect(() => {
+    const id = setInterval(() => clock.set(Date.now()), 60_000);
+    return () => clearInterval(id);
+  });
+  const startOfDay = () => new Date(clock()).setHours(0, 0, 0, 0);
   const counts = () => {
+    const now = clock();
     const l = workers().filter((a) => a.state !== "ended");
     return {
       running: l.filter((a) => a.state === "working" || a.state === "starting").length,
@@ -63,7 +69,7 @@ export function TodayView() {
     return { mood: "sit", line: "All quiet. Ask Shepherd for anything." };
   };
   const groups = () => {
-    const today = workers().filter((a) => a.activityMs >= startOfDay);
+    const today = workers().filter((a) => a.activityMs >= startOfDay());
     const by = new Map<string, Agent[]>();
     for (const a of today) by.set(repoKey(a), [...(by.get(repoKey(a)) ?? []), a]);
     return [...by.entries()].map(([key, list]) => ({ key, name: list[0]!.worktree?.repoName ?? list[0]!.project, list }));
@@ -107,16 +113,16 @@ export function TodayView() {
                       role="button"
                       focusable
                       onPress={() => select(a().id)}
-                      accessibilityLabel={`${a().title}, ${statusOf(a(), now) || "idle"}, ${listTime(a().activityMs)}`}
+                      accessibilityLabel={`${a().title}, ${statusOf(a(), clock()) || "idle"}, ${listTime(a().activityMs)}`}
                       class="h-[30px] flex-row items-center gap-2.5 rounded-[6px] px-4 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <ProviderGlyph provider={a().provider} size={13} active={a().state !== "ended"} />
                       <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
                         {a().title}
                       </Text>
-                      <If when={statusOf(a(), now)}>
+                      <If when={statusOf(a(), clock())}>
                         <Text class={`text-[12px] ${a().state === "blocked" || a().state === "error" ? "text-warning-text" : "text-muted-foreground"}`}>
-                          {statusOf(a(), now)}
+                          {statusOf(a(), clock())}
                         </Text>
                       </If>
                       <Text class="w-[64px] text-right text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}>
@@ -131,7 +137,7 @@ export function TodayView() {
         </View>
       </If>
       <View class="flex-row">
-        <Button label="Ask Shepherd to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended"} />
+        <Button label="Ask Shepherd to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended" || botAgent()!.state === "error"} />
       </View>
     </Scroll>
   );
@@ -141,7 +147,7 @@ function Stat(props: { label: string; value: number; tone?: "warning" | "muted-s
   return (
     <View class={`flex-1 gap-0.5 px-4 py-3 ${props.last ? "" : "border-r border-line"}`} accessible accessibilityLabel={`${props.label}: ${props.value}`}>
       <Text
-        class={`text-[26px] font-semibold leading-[30px] ${!props.value ? "text-faint" : props.tone === "warning" ? "text-warning-text" : props.tone === "muted-strong" ? "text-destructive" : "text-foreground"}`}
+        class={`text-[26px] font-semibold leading-[30px] ${!props.value ? "text-faint" : props.tone === "warning" ? "text-warning-text" : props.tone === "muted-strong" ? "text-muted-foreground" : "text-foreground"}`}
         style={{ fontVariant: ["tabular-nums"] }}
       >
         {String(props.value)}
@@ -260,6 +266,20 @@ export function RoutinesView() {
   );
 }
 
+/** Delete a routine once the user says so. True when it went. */
+async function confirmRemoveRoutine(r: { id?: string; title?: string }) {
+  const ans = await AlertDialog.show({
+    title: `Delete the routine “${r.title}”?`,
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "delete", label: "Delete Routine", role: "destructive" },
+    ],
+  });
+  if (ans.action !== "delete") return false;
+  await removeRoutine(r.id!);
+  return true;
+}
+
 function RoutineRow(props: { r: Routine; first: boolean }) {
   const r = () => props.r;
   const menu = (at?: { x: number; y: number }) =>
@@ -267,7 +287,7 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
       { label: "Edit…", onSelect: () => editRoutine(r()) },
       { label: "Run Now", onSelect: () => void runRoutineNow(r()) },
       { type: "separator" as const },
-      { label: "Delete", onSelect: () => void removeRoutine(r().id) },
+      { label: "Delete…", onSelect: () => void confirmRemoveRoutine(r()) },
     ], at);
   return (
     <View
@@ -306,11 +326,16 @@ export function RoutineSheet() {
   const s = () => e()?.schedule ?? ({ kind: "daily", time: "09:00" } as Schedule);
   const timeOk = () => s().kind === "every" || !!parseTime((s() as { time: string }).time);
   const ready = () => !!e()?.title?.trim() && !!e()?.prompt?.trim() && timeOk();
+  // One save at a time: a second press (or ⌘↩) while it goes would add the routine twice.
+  const busy = signal(false);
   const save = async () => {
-    if (!ready()) return;
+    if (!ready() || busy()) return;
     const sc = s();
     const schedule = sc.kind === "every" ? sc : { ...sc, time: parseTime(sc.time)! };
-    if (await saveRoutine({ ...e()!, schedule })) close();
+    busy.set(true);
+    const ok = await saveRoutine({ ...e()!, schedule });
+    busy.set(false);
+    if (ok) close();
   };
   effect(() => {
     if (e()) return keymap.bind({ "mod+enter": () => void save() }, { when: "always" });
@@ -363,7 +388,7 @@ export function RoutineSheet() {
               else={
                 <Input
                   value={(s() as { time: string }).time ?? ""}
-                  onChange={({ value }) => set({ schedule: { ...(s() as any), time: value.trim() } })}
+                  onChange={({ value }) => set({ schedule: { ...(s() as any), time: value } })}
                   placeholder={timeText("09:00")}
                   accessibilityLabel="Time"
                   class={`h-[24px] w-[84px] rounded-[6px] border px-2 text-center text-[12px] text-foreground focus:outline-2 focus:outline-ring ${timeOk() ? "border-input" : "border-destructive"}`}
@@ -397,17 +422,16 @@ export function RoutineSheet() {
         <View class="flex-row items-center gap-2">
           <If when={e()!.id}>
             <Button
-              label="Delete"
+              label="Delete…"
               variant="destructive"
-              onPress={() => {
-                void removeRoutine(e()!.id!);
-                close();
+              onPress={async () => {
+                if (await confirmRemoveRoutine(e()!)) close();
               }}
             />
           </If>
           <View class="flex-1" />
           <Button label="Cancel" onPress={close} />
-          <Button label={e()!.id ? "Save" : "Add Routine"} variant="prominent" disabled={!ready()} onPress={() => void save()} />
+          <Button label={e()!.id ? "Save" : "Add Routine"} variant="prominent" disabled={!ready() || busy()} onPress={() => void save()} />
         </View>
       </If>
     </Dialog>

@@ -1,6 +1,6 @@
 // A sub-agent's own chat, in a sheet at the right of the window: the same rows as the agent's chat,
 // read-only (its parent talks to it, not the user), with breadcrumbs back from nested sub-agents.
-import { computed, Scroll, Text, View } from "nsh";
+import { computed, List, Text, View } from "nsh";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { ChatItem, SubHeader } from "../lib/core";
@@ -119,18 +119,26 @@ export function SubagentSheet() {
           </View>
         }
       >
-        <Scroll class="min-h-0 flex-1">
-          <View class="py-3">
-            <If when={earlierCount(key()) > 0}>
-              <View class={`${COLUMN} items-center pb-2`}>
-                <Button label={`Show Earlier (${earlierCount(key()).toLocaleString()} more)`} size="small" onPress={() => void loadEarlierSub(key())} />
-              </View>
-            </If>
-            <Each of={items()} key={(it) => it.id}>
-              {(it, i) => <Row agent={key()} item={it} provider={provider()} endTs={items()[i() + 1]?.ts} first={i() === 0} />}
-            </Each>
-          </View>
-        </Scroll>
+        <List
+          each={items()}
+          keyExtractor={(it) => it.id}
+          estimatedItemSize={56}
+          initialScrollAtEnd
+          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120 }}
+          class="min-h-0 flex-1"
+          contentClass="py-3"
+          header={
+            <View>
+              <If when={earlierCount(key()) > 0}>
+                <View class={`${COLUMN} items-center pb-2`}>
+                  <Button label={`Show Earlier (${earlierCount(key()).toLocaleString()} more)`} size="small" onPress={() => void loadEarlierSub(key())} />
+                </View>
+              </If>
+            </View>
+          }
+        >
+          {(it, i) => <Row agent={key()} item={it} provider={provider()} endTs={items()[i() + 1]?.ts} first={i() === 0} />}
+        </List>
       </If>
     </Dialog>
   );

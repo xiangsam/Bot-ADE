@@ -1,5 +1,5 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
-import { computed, createAnimatedValue, effect, mount, setColorScheme, signal, untracked, View } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, mount, setColorScheme, signal, untracked, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
 import { Application, currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
@@ -13,7 +13,7 @@ import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
 import { RoutineSheet } from "./src/features/BotHub";
-import { openUsage, UsageSheet } from "./src/features/Usage";
+import { toggleUsage, UsageSheet } from "./src/features/Usage";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
@@ -67,15 +67,20 @@ function applicationMenu() {
     const a = selected();
     return a ? JSON.stringify([a.id, a.title, a.state, a.pinned, a.snoozedUntil, a.unread, a.sessionId, a.provider, a.role, a.scratch, a.cwd, a.worktree?.id]) : "";
   });
+  // The agent's repo state and pull request by content: refreshGit writes the whole record for
+  // every agent, and the menu bar is rebuilt only when the selected one's changes.
+  const gitKey = computed(() => {
+    const a = selected();
+    return a ? JSON.stringify([gitStateOf(a.id) ?? null, pullRequestOf(a.id) ?? null]) : "";
+  });
+  // Undo Archive or plain Undo: not each keystroke in the draft.
+  const undoKey = computed(() => undoArchiveInField());
   effect(() => {
     shownKey();
     const a = untracked(selected);
     sentKey();
-    if (a) {
-      gitStateOf(a.id);
-      pullRequestOf(a.id);
-      if (a.worktree) worktreeList();
-    }
+    gitKey();
+    if (a?.worktree) worktreeList();
     const mode = a ? viewModeOf(a.id) : "chat";
     const noChat = !a || a.provider === "shell";
     Menu.setApplicationMenu([
@@ -103,14 +108,14 @@ function applicationMenu() {
           { type: "separator" },
           { label: "Open Session from a CLI…", onSelect: () => setArchiveOpen(true, "cli") },
           { label: "Archived Sessions…", shortcut: shortcutOf("archived"), onSelect: () => setArchiveOpen(true, "archived") },
-          { label: "Usage", shortcut: shortcutOf("usage"), onSelect: openUsage },
+          { label: "Usage", shortcut: shortcutOf("usage"), onSelect: toggleUsage },
         ],
       },
       {
         label: "Edit",
         submenu: [
           // Right after an archive, from an empty message field: ⌘Z brings the agent back, and says so.
-          undoArchiveInField() ? { label: "Undo Archive", shortcut: "mod+z", onSelect: () => void undoArchive() } : { role: "undo" },
+          undoKey() ? { label: "Undo Archive", shortcut: "mod+z", onSelect: () => void undoArchive() } : { role: "undo" },
           { role: "redo" },
           { type: "separator" },
           { role: "cut" },
@@ -216,6 +221,11 @@ function SidebarResizer() {
     const v = await drag.getValue();
     if (active) setSidebarWidth(start + v);
   };
+  // Hidden mid-drag (by key or menu): stop following.
+  cleanup(() => {
+    active = false;
+    clearInterval(timer);
+  });
   return (
     <View
       class="absolute bottom-0 top-0 z-10 w-[6px]"
@@ -251,10 +261,11 @@ function App() {
   const win = currentWindow();
   startAttention(win);
   // The window's title names the selected agent (the Window menu, Mission Control, VoiceOver).
-  effect(() => {
+  const title = computed(() => {
     const a = selected();
-    win.set({ title: a ? `${a.title} — ${a.providerLabel}` : "Shepherd" });
+    return a ? `${a.title} — ${a.providerLabel}` : "Shepherd";
   });
+  effect(() => win.set({ title: title() }));
   return (
     <View
       class="flex-1 flex-row"
