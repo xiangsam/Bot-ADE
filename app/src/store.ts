@@ -310,7 +310,7 @@ function openChat(id: string): Promise<void> {
         chats.update((c) => ({ ...c, [id]: r.items }));
         chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
         chatLaterSig.update((m) => ({ ...m, [id]: 0 }));
-        agentsById.update((m) => ({ ...m, [id]: r.agent }));
+        agentsById.update((m) => ({ ...m, [id]: withPicks(r.agent) }));
       });
       chatOpenFailed.delete(id);
     } catch (e) {

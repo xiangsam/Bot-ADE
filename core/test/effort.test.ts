@@ -184,3 +184,11 @@ test("effortOnScreen: the start banner's level counts only until the effort has 
   assert.equal(effortOnScreen("claude", screen, [], false), undefined);
   assert.equal(effortOnScreen("claude", screen + "\n  ● high · /effort", [], false), "high");
 });
+
+test("activityOnScreen: Pi's newest streamed line above its spinner, not the user's own message", () => {
+  const sent = "Think carefully step by step: how many ways can 12 be written?";
+  const pi = (above: string[]) => [" " + sent, ...above, " ⣻ Working... (Escape to interrupt)", " ❯", " ⬢ DeepSeek · ◒ high"].join("\n");
+  assert.equal(activityOnScreen("pi", pi([" We need the count."]), sent), "We need the count.");
+  assert.equal(activityOnScreen("pi", pi([]), sent), undefined);
+  assert.equal(activityOnScreen("pi", [" " + sent, " 927", " ❯"].join("\n"), sent), undefined);
+});

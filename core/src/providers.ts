@@ -171,10 +171,25 @@ export function effortOnScreen(provider: ProviderId, screen: string, known: stri
 
 /** What a working CLI's status line says it is doing now, the one line that changes as it goes:
  * Claude Code's spinner word ("✻ Unraveling…"; its thinking reaches the transcript only once a
- * block is done), Codex's current reasoning heading ("• Planning the fix (12s • esc to interrupt)").
+ * block is done), Codex's current reasoning heading ("• Planning the fix (12s • esc to interrupt)"),
+ * Pi's newest line of what it streams (its thinking, as it writes it).
  * Undefined when the screen shows none. */
-export function activityOnScreen(provider: ProviderId, screen: string): string | undefined {
+export function activityOnScreen(provider: ProviderId, screen: string, sent = ""): string | undefined {
   const lines = screen.split("\n").slice(-24).reverse();
+  if (provider === "pi") {
+    // Pi streams its thinking onto the screen: the newest line above its spinner ("⡿ Working...
+    // (Escape to interrupt)"), unless that line is the user's own message.
+    const at = lines.findIndex((l) => /^\s*[\u2800-\u28ff]\s+Working\.\.\./.test(l));
+    if (at < 0) return undefined;
+    const said = sent.replace(/\s+/g, " ").trim();
+    for (const l of lines.slice(at + 1, at + 4)) {
+      const t = l.trim();
+      if (!t) continue;
+      if (said && said.includes(t.replace(/\s+/g, " "))) return undefined;
+      return t.length > 160 ? `…${t.slice(-159)}` : t;
+    }
+    return undefined;
+  }
   if (provider === "claude") {
     for (const l of lines) {
       const m = l.match(/^\s*[·✢✳✶✻✽*]\s+([A-Z][^…\n()]{0,60}…)/);

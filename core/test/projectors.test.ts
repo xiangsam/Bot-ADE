@@ -296,3 +296,13 @@ test("claude: a /effort that took is the effort, from ADE or typed in the termin
   p.push(j({ type: "system", subtype: "local_command", uuid: "e4", content: "<local-command-stdout>Unknown effort level</local-command-stdout>" }));
   assert.equal(p.effortChoice, "high");
 });
+
+test("codex: its reasoning is a Thought row: the summary, else the raw text, nothing when encrypted", () => {
+  const x = new CodexProjector();
+  const r = (payload: unknown) => x.push(j({ timestamp: "2026-12-18T06:27:44.491Z", type: "response_item", payload }));
+  const a = r({ type: "reasoning", id: "rs1", summary: [{ type: "summary_text", text: "Tribonacci: a(12)=927." }], content: null });
+  assert.deepEqual(a.upserts.map((u: any) => [u.kind, u.text]), [["thinking", "Tribonacci: a(12)=927."]]);
+  const b = r({ type: "reasoning", id: "rs2", summary: [], content: [{ type: "reasoning_text", text: "Raw steps." }] });
+  assert.deepEqual(b.upserts.map((u: any) => [u.kind, u.text]), [["thinking", "Raw steps."]]);
+  assert.equal(r({ type: "reasoning", id: "rs3", summary: [], encrypted_content: "gAAAA" }).upserts.length, 0);
+});

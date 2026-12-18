@@ -384,6 +384,15 @@ export class CodexProjector {
         // Codex's note to the model of what the user did to the goal; its clear has no event.
         const text = (p.content ?? []).map((b: any) => b?.text ?? "").join("\n");
         if (/^<codex_internal_context source="user_goal">/.test(text) && /User cleared the goal\./.test(text)) this.goal = undefined;
+      } else if (p.type === "reasoning") {
+        // Its reasoning, written once the step is done: the summary, else the raw text a provider
+        // gives (an encrypted one has neither).
+        const parts = (Array.isArray(p.summary) && p.summary.length ? p.summary : Array.isArray(p.content) ? p.content : []) as any[];
+        const text = parts
+          .map((b) => (typeof b?.text === "string" ? b.text : ""))
+          .join("\n\n")
+          .trim();
+        if (text) upserts.push({ id: p.id ?? `r:${this.n}`, kind: "thinking", text: clip(text, 20_000), ts });
       } else if (p.type === "agent_message") {
         this.agentMessage(p, ts, upserts);
       } else if (p.type === "message" && p.role === "assistant") {

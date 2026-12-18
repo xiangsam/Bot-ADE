@@ -920,7 +920,9 @@ export class AgentManager extends EventEmitter {
       // Its effort, Plan mode and goal footer, while its chat is open: one read every few seconds.
       // While it works, each pass (1.5 s): its status line moves on.
       const working = this.viewState(s) === "working";
-      if ((s.provider === "claude" || s.provider === "codex") && this.openChats.has(s.id) && Date.now() - s.screenMs > (working ? 1000 : 4000)) this.lookAtScreen(s);
+      // Pi's screen is read only while it works (for its streamed thinking).
+      const reads = s.provider === "claude" || s.provider === "codex" || (s.provider === "pi" && working);
+      if (reads && this.openChats.has(s.id) && Date.now() - s.screenMs > (working ? 1000 : 4000)) this.lookAtScreen(s);
       else if (s.activityNow && (!this.openChats.has(s.id) || !working)) {
         s.activityNow = undefined;
         this.markDirty(s.id);
@@ -2021,6 +2023,14 @@ export class AgentManager extends EventEmitter {
   /** What a screen read shows of its effort, Plan mode and goal footer. */
   private noteScreen(s: Session, text: string) {
     s.screenMs = Date.now();
+    if (s.provider === "pi") {
+      const doing = this.viewState(s) === "working" ? activityOnScreen("pi", text, s.lastSent?.text) : undefined;
+      if (doing !== s.activityNow) {
+        s.activityNow = doing;
+        this.markDirty(s.id);
+      }
+      return;
+    }
     if (s.provider !== "claude" && s.provider !== "codex") return;
     this.noteRewind(s, text);
     const before = JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]);
@@ -2036,7 +2046,7 @@ export class AgentManager extends EventEmitter {
       }
     }
     // While it works: what its status line says it is doing, which the chat shows as it changes.
-    const doing = this.viewState(s) === "working" ? activityOnScreen(s.provider, text) : undefined;
+    const doing = this.viewState(s) === "working" ? activityOnScreen(s.provider, text, s.lastSent?.text) : undefined;
     const changed = doing !== s.activityNow;
     s.activityNow = doing;
     if (changed || JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen]) !== before) this.markDirty(s.id);
