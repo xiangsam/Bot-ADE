@@ -99,6 +99,8 @@ const fail = (kind: string, message = kind) => Object.assign(new Error(message),
 
 export const state = {
   machines: [LOCAL, BUILDBOX] as Machine[],
+  /** buildbox with no agent CLI installed. */
+  bareBuildbox: false,
   /** Machines removed while out of reach (the hub's pending-revokes.json). */
   revokes: [] as { slug: string; name: string; device: string; command: string; atMs: number }[],
   agents: AGENTS.map((a) => ({ ...a })),
@@ -331,6 +333,7 @@ async function handle(m: string, p: any): Promise<unknown> {
       return state.dream.last;
     // buildbox has Claude Code and Pi; Codex isn't installed there. This Mac doesn't say (null).
     case "clis.installed":
+      if (p.machine === "buildbox" && state.bareBuildbox) return [{ id: "claude" }, { id: "codex" }, { id: "pi" }];
       return p.machine === "buildbox" ? [{ id: "claude", path: "/usr/bin/claude" }, { id: "codex" }, { id: "pi", path: "/usr/bin/pi" }] : null;
     case "prefs.get":
     case "providers.efforts":

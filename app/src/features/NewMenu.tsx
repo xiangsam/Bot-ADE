@@ -1,7 +1,7 @@
 // Starting agents, as Alma does: the sidebar's compose button opens a short menu headed by the
 // workspace in view, with each installed CLI to start there at once, and New Workspace… for a
 // folder on any machine. ⌘N starts the last CLI used, in the workspace in view.
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -36,10 +36,9 @@ import {
   agents,
 } from "../store";
 import type { PickItem } from "../ui/PickMenu";
-import { PullDown } from "../ui/PullDown";
-import { Button } from "../ui/Button";
-import { Icon } from "../ui/Icon";
+import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { tint } from "../ui/theme";
+import { Button } from "../ui/Button";
 import { machineStateText } from "./Machines";
 import { RemoteFolderPicker } from "./RemoteFolder";
 import { cliMissing, showInstall } from "./Welcome";
@@ -166,6 +165,31 @@ export function startInWorktreeItems(w: { path: string; repoName: string; machin
   return PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({ label: p.label, onSelect: () => void startIn(p.id, place) }));
 }
 
+/** A pop-up button drawn as a field, so it lines up with the folder field between them. */
+function FieldSelect(props: { a11y: string; label: string; icon?: IconName; glyph?: ProviderId; detail?: string; onPress: (e?: any) => void }) {
+  return (
+    <BaseButton
+      onPress={props.onPress}
+      accessibilityLabel={props.a11y}
+      class="h-[34px] flex-row items-center gap-2 rounded-[8px] border border-input bg-field px-3 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      <If when={props.glyph}>
+        <ProviderGlyph provider={props.glyph!} size={14} active />
+      </If>
+      <If when={props.icon}>
+        <Icon name={props.icon!} size={15} tint={tint("muted-foreground")} />
+      </If>
+      <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+        {props.label}
+      </Text>
+      <If when={props.detail}>
+        <Text class="text-[12px] text-faint">{props.detail}</Text>
+      </If>
+      <Icon name="chevron-down" size={10} tint={tint("faint")} />
+    </BaseButton>
+  );
+}
+
 /** New Workspace: a folder on this Mac or on a paired machine, and the CLI to start there. */
 export function NewWorkspaceDialog() {
   // On the machine of the agent in view, when it can start there now.
@@ -180,7 +204,15 @@ export function NewWorkspaceDialog() {
   const remoteDir = signal<{ ok: boolean; path: string }>({ ok: false, path: "" });
   const provider = signal<ProviderId>(lastProvider());
   const busy = signal(false);
-  if (!installedOn(provider(), isLocalSlug(startOn) ? undefined : startOn)) provider.set("shell");
+  // The CLIs the chosen machine has (all of them until it says), and whether it has said.
+  const startable = () => PROVIDERS.filter((p) => installedOn(p.id, remote() ? machine() : undefined));
+  const asking = () => remote() && clisOn(machine()) === undefined && !machineAway();
+  const noAgents = () => !asking() && !startable().some((p) => p.id !== "shell");
+  // A CLI the machine doesn't have gives way to one it does: the last used, else the first agent.
+  effect(() => {
+    const l = startable();
+    if (!l.some((p) => p.id === provider())) provider.set(l.find((p) => p.id !== "shell")?.id ?? "shell");
+  });
   // Closed (Cancel) while it starts: what it started then doesn't close a dialog opened since.
   let gone = false;
   cleanup(() => (gone = true));
@@ -191,7 +223,8 @@ export function NewWorkspaceDialog() {
     remoteDir.set({ ok: false, path: "" });
     folder.set(isLocalSlug(slug) ? projects()[0]?.path ?? "" : "");
     loadMachineLists(slug);
-    if (!installedOn(provider(), isLocalSlug(slug) ? undefined : slug)) provider.set("shell");
+    // Back to the last CLI used; the effect above moves off it if this machine lacks it.
+    provider.set(lastProvider());
   };
   const ready = () => !busy() && !machineAway() && (remote() ? remoteDir().ok : !!folder());
   const create = async () => {
@@ -219,8 +252,8 @@ export function NewWorkspaceDialog() {
       <If when={remoteMachines().length > 0}>
         <View class="gap-2">
           <Text class="text-[12px] font-medium text-muted-foreground">Machine</Text>
-          <View class="flex-row">
-            <PullDown
+          <View>
+            <FieldSelect
               icon={remote() ? "globe" : "laptop"}
               label={machineName(machine())}
               a11y={`Machine: ${machineName(machine())}. Change`}
@@ -274,19 +307,23 @@ export function NewWorkspaceDialog() {
       </View>
       <View class="gap-2">
         <Text class="text-[12px] font-medium text-muted-foreground">Start</Text>
-        <View class="flex-row">
-          <PullDown
-            glyph={provider()}
-            label={PROVIDER_LABEL[provider()]}
-            a11y={`Start ${PROVIDER_LABEL[provider()]}. Change`}
-            onPress={(e) =>
-              Menu.popup(
-                PROVIDERS.filter((p) => installedOn(p.id, remote() ? machine() : undefined)).map((p) => ({ label: p.label, checked: p.id === provider(), onSelect: () => provider.set(p.id) })),
-                e?.pagePosition,
-              )
-            }
-          />
-        </View>
+        <FieldSelect
+          glyph={provider()}
+          label={PROVIDER_LABEL[provider()]}
+          detail={asking() ? "Checking…" : undefined}
+          a11y={`Start ${PROVIDER_LABEL[provider()]}. Change`}
+          onPress={(e) =>
+            Menu.popup(
+              startable().map((p) => ({ label: p.label, checked: p.id === provider(), onSelect: () => provider.set(p.id) })),
+              e?.pagePosition,
+            )
+          }
+        />
+        <If when={remote() && noAgents()}>
+          <Text class="text-[11px] leading-[15px] text-muted-foreground">
+            {`No Claude Code, Codex or Pi on ${machineName(machine())} yet: install one there, for the account its daemon runs as. A terminal starts meanwhile.`}
+          </Text>
+        </If>
       </View>
       <View class="flex-row items-center justify-end gap-2">
         <Button label="Cancel" onPress={() => setNewWorkspaceOpen(false)} />

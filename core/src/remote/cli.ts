@@ -25,14 +25,69 @@ export interface ServeIo {
   pollMs?: number;
 }
 
-const USAGE = `Usage: ade-core serve [command]
-  (none)                    run the daemon
-  init --relay HOST:PORT --relay-token-file PATH|- [--tls] [--public HOST:PORT] [--public-tls] [--name NAME] [--force]
-  pair [--ttl 5m] [--no-qr] [--wait]
-  devices [rm ID]
-  status
-  rotate-route | rekey
-  install-unit [--system --user NAME]`;
+const USAGE = `Usage: ade-core serve [command] [options]
+
+Runs this machine's daemon, which your Mac reaches through the relay, and sets it up.
+
+Commands:
+  (none)          run the daemon in the foreground (a service does this for you)
+  init            set up this machine: the relay it dials, its keys and its route
+  pair            print a pairing link for Shepherd ▸ Settings ▸ Machines ▸ Add Machine…
+  devices         list the paired Macs; \`devices rm ID\` revokes one
+  status          whether the daemon runs, is on the relay, and which core it runs
+  install-unit    run the daemon as a systemd service (user, or system with --system)
+  rotate-route    a new route on the relay; every Mac pairs again
+  rekey           a new key and route; every Mac pairs again
+  --version       the version of this core
+
+\`ade-core serve COMMAND --help\` describes one command.`;
+
+/** Each command's own help, for \`serve COMMAND --help\`. */
+const HELP: Record<string, string> = {
+  init: `Usage: ade-core serve init --relay HOST:PORT --relay-token-file PATH|- [options]
+
+Sets up this machine once: the relay it dials, its keys and its route, saved in ~/.ade/remote/daemon.json.
+
+  --relay HOST:PORT        the relay this daemon dials (no ws:// or https://)
+  --relay-token-file PATH  the relay's operator token, from install-relay.sh; - reads stdin
+  --tls                    dial the relay with wss://
+  --public HOST:PORT       where your Mac reaches the relay, when that differs from --relay
+  --public-tls             your Mac dials it with wss://
+  --name NAME              the name your Mac shows (default: the host name)
+  --force                  start over: new keys and route, and every Mac pairs again`,
+  pair: `Usage: ade-core serve pair [--ttl 5m] [--wait] [--no-qr]
+
+Prints a one-time pairing link. Paste it in Shepherd ▸ Settings ▸ Machines ▸ Add Machine…
+
+  --ttl DURATION   how long the link works: 30s, 5m or 1h; a bare number is minutes
+                   (default 5m, at least 10s, at most 60m)
+  --wait           wait until a Mac has used it, and say which
+  --no-qr          print the link only, without a QR code`,
+  devices: `Usage: ade-core serve devices [rm ID]
+
+Lists the Macs paired with this machine, with their ids and key fingerprints.
+  rm ID   revokes that Mac: it can no longer reach this machine`,
+  status: `Usage: ade-core serve status
+
+Says whether the daemon runs, whether it is on the relay (and why not), which core it runs,
+and how it is installed as a service.`,
+  "install-unit": `Usage: ade-core serve install-unit [--system --user NAME]
+
+Runs the daemon as a systemd service that starts with the machine.
+  (no options)   your own user service: systemctl --user status ade-core,
+                 journalctl --user -u ade-core -f
+  --system       as root: a system service that runs as --user NAME (systemctl status ade-core,
+                 journalctl -u ade-core -f), and /usr/local/bin/ade-core for root's shell
+  --user NAME    the account the daemon and its agents run as`,
+  "rotate-route": `Usage: ade-core serve rotate-route
+
+Gives this machine a new route on the relay and revokes every Mac: each pairs again.
+Takes effect when the daemon restarts.`,
+  rekey: `Usage: ade-core serve rekey
+
+Gives this machine a new key and route, and revokes every Mac: each pairs again. Use it if
+you think the key has leaked. Takes effect when the daemon restarts.`,
+};
 
 class Usage extends Error {}
 
@@ -63,6 +118,12 @@ const when = (ms: number) => {
 export async function runServe(args: string[], io: ServeIo): Promise<number> {
   const now = io.now ?? Date.now;
   const [cmd, ...rest] = args;
+  // \`serve COMMAND --help\` and \`serve help COMMAND\`: that command's help.
+  if (cmd && (rest.includes("--help") || rest.includes("-h") || cmd === "help")) {
+    const of = cmd === "help" ? rest[0] : cmd === "rm" ? "devices" : cmd;
+    io.out(of && HELP[of] ? HELP[of] : USAGE);
+    return 0;
+  }
   try {
     switch (cmd) {
       case undefined:

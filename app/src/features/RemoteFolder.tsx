@@ -10,6 +10,8 @@ import { tint } from "../ui/theme";
 
 /** The last part of a path, for a chip ("/home/ade/app" → "app"). */
 const baseName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
+/** A chip's words: the home folder is "~", as it is typed. */
+const placeLabel = (p: { path: string; name: string }) => (/^\/(home\/[^/]+|root|Users\/[^/]+)\/?$/.test(p.path) ? "~" : p.name || baseName(p.path));
 
 /** The folder field for a remote machine. `onCheck` hears whether the path is a folder there, and
  * its resolved form (`~` expanded); a start waits for that. */
@@ -78,13 +80,12 @@ export function RemoteFolderPicker(props: {
             autoCapitalize="none"
             class="h-[30px] flex-1 font-mono text-[12px] text-foreground"
           />
+          <If when={checking()}>
+            <Text class="text-[11px] text-faint">Checking…</Text>
+          </If>
         </View>
         <Button label={browsing() ? "Done" : "Browse…"} onPress={() => browsing.set(!browsing())} />
       </View>
-      {/* One line kept for what the check says, so the dialog doesn't jump as it answers. */}
-      <Text class={`min-h-[15px] text-[11px] ${problem() ? "text-destructive" : "text-faint"}`} style={{ numberOfLines: 1 }}>
-        {problem() || (checking() ? "Checking…" : "")}
-      </Text>
       <If when={browsing()}>
         <RemoteBrowser
           machine={props.machine}
@@ -95,9 +96,18 @@ export function RemoteFolderPicker(props: {
           }}
         />
       </If>
-      {/* Room for a row of chips before they arrive. */}
-      <View class="min-h-[24px] flex-row flex-wrap gap-1.5">
-        <Each of={places()} key={(p) => p.path}>
+      {/* One row under the field: what's wrong with the folder, else the machine's projects and
+          recent folders to pick from. Kept the same height, so the dialog doesn't jump. */}
+      <View class="min-h-[24px] flex-row flex-wrap items-center gap-1.5">
+        <If when={problem()}>
+          <Text class="text-[11px] text-destructive" style={{ numberOfLines: 1 }}>
+            {problem()}
+          </Text>
+        </If>
+        <If when={!problem() && places().length}>
+          <Text class="pr-0.5 text-[11px] text-faint">Recent</Text>
+        </If>
+        <Each of={problem() ? [] : places()} key={(p) => p.path}>
           {(p) => (
             <BaseButton
               onPress={() => props.onChange(p().path)}
@@ -105,7 +115,7 @@ export function RemoteFolderPicker(props: {
               tooltip={p().path}
               class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${props.value === p().path ? "bg-selection" : "hover:bg-hover"}`}
             >
-              <Text class={`text-[12px] ${props.value === p().path ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().name || baseName(p().path)}</Text>
+              <Text class={`text-[12px] ${props.value === p().path ? "font-medium text-foreground" : "text-muted-foreground"}`}>{placeLabel(p())}</Text>
             </BaseButton>
           )}
         </Each>

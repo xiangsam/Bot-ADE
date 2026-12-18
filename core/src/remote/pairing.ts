@@ -59,8 +59,9 @@ export function parseTtl(s: string | undefined): number {
   if (s === undefined) return DEFAULT_TTL_MS;
   const m = /^(\d+)(ms|s|m|h)?$/.exec(s.trim());
   if (!m) throw new Error(`--ttl takes a time like 5m (got “${s}”)`);
-  const ms = Number(m[1]) * { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[(m[2] ?? "ms") as "ms"];
-  if (ms <= 0) throw new Error("--ttl must be more than nothing");
+  // A bare number is minutes (\`--ttl 5\`), not milliseconds: a link that expired before it was printed helps no one.
+  const ms = Number(m[1]) * { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[(m[2] ?? "m") as "ms"];
+  if (ms < 10_000) throw new Error("--ttl is at least 10s");
   if (ms > MAX_TTL_MS) throw new Error("--ttl is at most 60m");
   return ms;
 }

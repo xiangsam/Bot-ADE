@@ -45,6 +45,10 @@ test("a pairing lasts 5 minutes by default and at most an hour", () => {
   assert.equal(parseTtl(undefined), DEFAULT_TTL_MS);
   assert.equal(DEFAULT_TTL_MS, 300_000);
   assert.equal(parseTtl("90s"), 90_000);
+  // A bare number is minutes; anything under 10 s is refused.
+  assert.equal(parseTtl("5"), 300_000);
+  assert.throws(() => parseTtl("5ms"));
+  assert.throws(() => parseTtl("0"));
   assert.equal(parseTtl("1h"), 3_600_000);
   assert.throws(() => parseTtl("61m"));
   assert.throws(() => parseTtl("soon"));
@@ -168,9 +172,9 @@ test("pair --wait gives up when the link expires", async () => {
   let t = 1_000_000;
   const io = { home: h, out: () => {}, err: () => {}, stdin: async () => "tok", isTTY: false, pollMs: 5, now: () => t };
   assert.equal(await runServe(["init", "--relay", "127.0.0.1:7440", "--relay-token-file", "-"], io), 0);
-  const p = runServe(["pair", "--wait", "--ttl", "1s"], io);
+  const p = runServe(["pair", "--wait", "--ttl", "10s"], io);
   await new Promise((r) => setTimeout(r, 30));
-  t += 1_001;
+  t += 10_001;
   assert.equal(await p, 1);
 });
 
