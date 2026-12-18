@@ -290,6 +290,16 @@ export class Hub {
     return [{ slug: "local", name: this.#macName, state: "local", caps: ALL_CAPS }, ...[...this.#links.values()].map((l) => this.#view(l))];
   }
 
+  /** An agent as last heard: this Mac's (a bare or "local:" id) or a paired machine's. */
+  agent(id: string): any | undefined {
+    const s = split(id);
+    if (!s || s.slug === "local") {
+      const bare = s ? s.id : id;
+      return this.#o.mgr.list().find((a) => a.id === bare);
+    }
+    return this.#links.get(s.slug)?.agents?.find((a) => a?.id === id);
+  }
+
   async stop(): Promise<void> {
     this.#stopped = true;
     clearInterval(this.#ticker);

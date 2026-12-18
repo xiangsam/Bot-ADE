@@ -52,7 +52,7 @@ It installs Node 24, herdr-core and the core in `~/.local`, and starts the daemo
 
 **3. Pair your Mac:** on the machine, run `ade-core serve pair --wait`, and paste the link it prints in **Settings ▸ Machines ▸ Add Machine…**
 
-To update either one, run its script again: settings, keys and pairings are kept. To install from a checkout instead of a release, `scripts/pack-core.sh --relay` builds both tarballs in `dist/`, and each script takes `--from <tarball>`. The relay also builds as a container (`docker build -t ade-relay relay`). More: [docs/remote.md](docs/remote.md) (machines, pairing, security) and [docs/relay.md](docs/relay.md) (the relay, TLS, proxies, limits).
+To update either one, run its script again: settings, keys and pairings are kept. To install from a checkout instead of a release, `scripts/pack-core.sh --relay` builds both tarballs in `dist/`, and each script takes `--from <tarball>`. The relay also builds as a container (`docker build -t ade-relay relay`). More: [docs/remote.md](docs/remote.md) (machines, pairing, security) and [docs/relay.md](docs/relay.md) (the relay, TLS, proxies, limits). To use Shepherd from an iPhone through the same relay, see [docs/phone.md](docs/phone.md).
 
 ## Following sessions
 
