@@ -743,3 +743,12 @@ test("Shepherd acts out the bot's state", async () => {
   expect(shepherdSvg("sleep")).toContain("M424 150");
   expect(shepherdSvg("sit")).not.toContain("M424 150");
 });
+
+test("the sidebar's gear at its bottom left opens Settings", async () => {
+  const app = await open("./test/AppHarness.tsx", { width: 1100, height: 760 });
+  await app.waitFor("label:Settings");
+  expect(app.shows("label:Archived Sessions")).toBe(true);
+  await app.press("label:Settings");
+  await app.waitFor("text:Appearance");
+  expect(app.texts()).toContain("Notifications");
+});

@@ -25,6 +25,7 @@ import { steady,
   selectedAgentId,
   selectedWorkspace,
   setArchiveOpen,
+  openSettings,
   setListActive,
   isCmdHeld,
   agentNumberOf,
@@ -471,7 +472,8 @@ function Footer() {
   const s = () => coreStatus();
   const ok = () => s().running && s().connected;
   return (
-    <View class="h-[36px] flex-row items-center gap-2 pl-4 pr-2">
+    <View class="h-[36px] flex-row items-center gap-2 pl-2 pr-2">
+      <IconButton icon="gear" label="Settings" shortcut={keyLabel("settings")} tone="muted" size="small" onPress={() => openSettings()} />
       {/* Only trouble is worth a word here; a healthy connection says nothing. */}
       <If when={!ok()}>
         <View class="h-[6px] w-[6px] rounded-full bg-warning" />
