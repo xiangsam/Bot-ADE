@@ -1,13 +1,14 @@
 // The sidebar, in the manner of Alma and Mail: a quiet grey column of one-line rows. Workspace
 // chips narrow it to one repo; sections say what needs you, what works, then when the rest last moved.
-import { createMotion, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { computed, createMotion, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
 import { wakeText } from "../lib/snooze";
 import { keyLabel } from "../lib/commands";
-import { agentMenu, worktreeMenu } from "./actions";
-import { steady,
+import { agentMenu, confirmArchive, worktreeMenu } from "./actions";
+import { modeIcon } from "../lib/modeicons";
+import { steady, stopAgent,
   clock,
   botRowAgent,
   coreStatus,
@@ -73,15 +74,49 @@ let primed = false;
 const sidebarFocused = isListActive;
 export const deactivateSidebar = () => setListActive(false);
 
-/** The right end of a row: what it needs (a dot), that it works (a ring), else when it last moved. */
-function Trailing(props: { agent: Agent }) {
+/** A coding agent's permission mode as a glyph, as Alma's rows show it: the "asks nothing" modes
+ * (Bypass permissions, Full access) in the warning color, the selected row's in the accent. */
+function ModeMark(props: { agent: Agent; selected: boolean }) {
+  const icon = computed(() => modeIcon(props.agent.provider, props.agent.modeLabel));
+  const risky = () => icon() === "warning";
+  return (
+    <View tooltip={props.agent.modeLabel ?? "Default permissions"} accessible accessibilityLabel={`Mode: ${props.agent.modeLabel ?? "Default permissions"}`}>
+      <Icon name={icon()} size={12} tint={tint(risky() ? "warning" : props.selected ? "primary" : "faint")} />
+    </View>
+  );
+}
+
+/** The right end of a row: what it needs (a dot), that it works (a ring), else when it last moved;
+ * before it, its mode, its worktree, and a leaf while its CLI sleeps. Hovered, Archive and Stop
+ * take the time's place. */
+function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) {
   // As shown: a turn that just ended keeps its spinner a moment (see `shownState`).
   const a = () => steady(props.agent)!;
   const quiet = () => !a().unread && (a().state === "idle" || a().state === "done" || a().state === "ended");
+  const coding = () => !a().role && (a().provider === "claude" || a().provider === "codex");
+  const asleep = () => a().state === "ended" && !a().role && a().provider !== "shell";
+  const live = () => a().state !== "ended";
   return (
     <View class="flex-row items-center gap-1.5">
+      <If when={coding()}>
+        <ModeMark agent={a()} selected={props.selected} />
+      </If>
       <If when={a().worktree && !a().role}>
         <Icon name="branch" size={11} tint={tint("faint")} />
+      </If>
+      <If when={props.hovered && a().role !== "bot"}>
+        <View class="flex-row items-center">
+          <IconButton icon="archive" label="Archive" tone="muted" size="small" onPress={() => void confirmArchive(a().id, a().title, live())} />
+          <If when={live()}>
+            <IconButton icon="stop" label={`Stop ${a().providerLabel}`} tone="muted" size="small" onPress={() => stopAgent(a().id)} />
+          </If>
+        </View>
+      </If>
+      <If when={!props.hovered || a().role === "bot"}>
+      <If when={asleep() && quiet() && !isSnoozed(a())}>
+        <View tooltip="Asleep: the CLI isn't running. Open it or send a message to resume." accessible accessibilityLabel="Asleep">
+          <Icon name="leaf" size={11} tint={tint("success")} />
+        </View>
       </If>
       <If when={(a().state === "working" || a().state === "starting") && a().role !== "service"}>
         <If when={a().workingSinceMs && !a().role}>
@@ -122,6 +157,7 @@ function Trailing(props: { agent: Agent }) {
           </View>
         </If>
       </If>
+      </If>
     </View>
   );
 }
@@ -142,9 +178,12 @@ function AgentRow(props: { agent: () => Agent }) {
   const offline = () => agentOffline(a());
   // A flat list (a search) with other machines paired: a remote row names its machine.
   const badge = () => isRemote(a()) && !machineGroups();
+  const hovered = signal(false);
   return (
     <View
       ref={(r: ViewRef) => (ref = r)}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
       role="option"
       accessibilityLabel={`${a().title}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${detail(a())}, ${stateLabel(a().state, a().unread)}`}
       accessibilityState={{ selected: selected() }}
@@ -177,7 +216,7 @@ function AgentRow(props: { agent: () => Agent }) {
         </Text>
       </If>
       {/* ⌘ held: its number (⌘1–⌘9) in place of its time or state. */}
-      <If when={isCmdHeld() && agentNumberOf(a().id)} else={<Trailing agent={a()} />}>
+      <If when={isCmdHeld() && agentNumberOf(a().id)} else={<Trailing agent={a()} selected={selected()} hovered={hovered()} />}>
         <Text class="rounded-[4px] bg-hover px-1 text-[11px] font-medium text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
           {`⌘${agentNumberOf(a().id)}`}
         </Text>

@@ -229,6 +229,11 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents = state.agents.filter((x) => x.id !== p.id);
       emit("agents", { agents: state.agents, full: true });
       return { archived: true };
+    // Stopped: its CLI sleeps (the sidebar's leaf), and resumes on the next send.
+    case "agents.stop":
+      state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "ended" } : x));
+      emit("agents", { agents: state.agents, full: true });
+      return { stopped: true };
     case "agents.setMode":
       emit("agents", { agents: state.agents, full: true });
       await new Promise((r) => setTimeout(r, 600));

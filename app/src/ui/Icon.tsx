@@ -56,6 +56,7 @@ export type IconName =
   | "shield-check"
   | "eye"
   | "pause"
+  | "leaf"
   | "flow"
   | "history"
   | "moon"
@@ -518,6 +519,16 @@ const glyphs: Record<IconName, Draw> = {
   pause: (c) => {
     line(c, [7.5, 5.5, 7.5, 14.5]);
     line(c, [12.5, 5.5, 12.5, 14.5]);
+  },
+  // An agent whose CLI sleeps (resumes where it left off): a leaf, its stem at the lower left.
+  leaf: (c) => {
+    c.beginPath();
+    c.moveTo(4.6, 15.4);
+    c.bezierCurveTo(4.2, 8.6, 8.6, 4.4, 15.8, 4.2);
+    c.bezierCurveTo(15.8, 11.4, 11.6, 15.8, 4.6, 15.4);
+    c.closePath();
+    c.stroke();
+    line(c, [3.4, 16.6, 11.4, 8.6]);
   },
   // Shepherd's nightly dream: a crescent (SF's moon), opening to the upper right.
   moon: (c) => {

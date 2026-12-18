@@ -554,3 +554,24 @@ test("Pin moves the agent under Pinned at once, before the core has answered", a
   await new Promise((r) => setTimeout(r, 500));
   expect(app.shows("text:Pinned")).toBe(true);
 });
+
+test("a row shows its mode, a leaf while its CLI sleeps, and Archive and Stop on hover", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", { platform: "macos", width: 1100, height: 760 });
+  await app.waitFor("text:Port the parser");
+  // Claude Code's mode as a glyph, by default the plain shield.
+  await app.waitFor("label:Mode: Default permissions");
+  await app.press("Play plan mode");
+  await app.waitFor("label:Mode: Plan mode");
+  // Hovered: Archive and Stop take the time's place.
+  await app.hover("label:/^Fix the login form, /");
+  await app.waitFor("label:Archive");
+  expect(app.shows("label:Stop Claude Code")).toBe(true);
+  await app.press("label:Stop Claude Code");
+  expect(callList(app)).toContain("agents.stop");
+  // Asleep: a leaf, and no Stop to offer.
+  await app.hover("text:Port the parser");
+  await app.waitFor("label:Asleep");
+  await app.hover("label:/^Fix the login form, /");
+  await app.waitFor("label:Archive");
+  expect(app.shows("label:Stop Claude Code")).toBe(false);
+});
