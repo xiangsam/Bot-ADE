@@ -388,6 +388,10 @@ test("the message ruler: a tick for each of your messages, the list of them by n
   await app.waitFor("label:Go to message 1: Earlier message 1");
   expect(app.texts()).toContain("40");
   expect(app.texts()).toContain("Earlier message 39");
+  // Over a tick: that message is the one the list marks (and the ticks swell there).
+  await app.hover("label:Message 25: Earlier message 25");
+  await app.waitUntil(() => app.accessibility("label:Go to message 25: Earlier message 25")?.selected === true);
+  expect(app.accessibility("label:Go to message 40: Fix the login form")?.selected).toBe(false);
 });
 
 test("the message ruler stays out of a narrow chat", async () => {
