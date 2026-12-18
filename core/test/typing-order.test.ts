@@ -8,16 +8,19 @@ process.env.ADE_HOME = mkdtempSync(join(tmpdir(), "ade-typing-"));
 const { AgentManager } = await import("../src/agents.ts");
 
 /** A Claude Code session whose /effort reply comes a moment after it is typed. */
-function fake(replyMs: number) {
+function fake(replyMs: number, shown = "") {
   const typed: string[] = [];
-  let reply = "";
+  let reply = shown;
   const s: any = { id: "a", provider: "claude", term: { state: "live", address: "t1", labels: {} }, items: new Map(), prompt: null };
   const hc = {
     async call(m: string, p: any) {
       if (m === "terminal.send") {
         typed.push(p.text);
         const e = /^\/effort (\w+)/.exec(p.text)?.[1];
-        if (e) setTimeout(() => (reply = `Set effort level to ${e}`), replyMs);
+        if (e) {
+          reply += `\n❯ ${p.text}`;
+          setTimeout(() => (reply += `\n  ⎿  Set effort level to ${e}`), replyMs);
+        }
         return { started: true };
       }
       if (m === "terminal.read") return { text: reply };
@@ -46,4 +49,9 @@ test("messages go in the order sent, one after another", async () => {
   const f = fake(0);
   await Promise.all([f.mgr.send("a", "one"), f.mgr.send("a", "two"), f.mgr.send("a", "three")]);
   assert.deepEqual(f.typed, ["one", "two", "three"]);
+});
+
+test("Max, then High: the last change's reply still on screen doesn't send it back to Max", async () => {
+  const f = fake(300, "❯ /effort max\n  ⎿  Set effort level to max (this session only)\n\n⏺ ok");
+  assert.deepEqual(await f.mgr.setEffort("a", "high"), { effort: "high" });
 });

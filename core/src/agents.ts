@@ -10,7 +10,7 @@ import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, d
 import { releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { codexEfforts, knownModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
@@ -1968,7 +1968,7 @@ export class AgentManager extends EventEmitter {
       const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
       // Its reply says it; the indicator may still show the old level for a moment (and the start
       // banner names the old one), so only the reply or the new level counts.
-      const said = screen.match(/Set effort level to (low|medium|high|xhigh|max)\b/)?.[1];
+      const said = effortReplyOnScreen(screen, effort);
       if (said || effortOnScreen("claude", screen, [], false) === effort) {
         seen = said ?? effort;
         break;

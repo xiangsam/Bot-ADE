@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activityOnScreen, codexGoalOnScreen, codexPlanOnScreen, effortOnScreen, launchArgs, modeOnScreen, MODES, EFFORTS } from "../src/providers.ts";
+import { activityOnScreen, codexGoalOnScreen, codexPlanOnScreen, effortOnScreen, effortReplyOnScreen, launchArgs, modeOnScreen, MODES, EFFORTS } from "../src/providers.ts";
 import { codexEfforts, codexModels } from "../src/models.ts";
 import { ClaudeProjector } from "../src/claude.ts";
 import { CodexProjector } from "../src/codex.ts";
@@ -191,4 +191,17 @@ test("activityOnScreen: Pi's newest streamed line above its spinner, not the use
   assert.equal(activityOnScreen("pi", pi([" We need the count."]), sent), "We need the count.");
   assert.equal(activityOnScreen("pi", pi([]), sent), undefined);
   assert.equal(activityOnScreen("pi", [" " + sent, " 927", " ❯"].join("\n"), sent), undefined);
+});
+
+test("effortReplyOnScreen: only the reply to the /effort just typed, not an earlier one still on screen", () => {
+  const earlier = ["❯ /effort max", "  ⎿  Set effort level to max (this session only): Maximum capability", "", "⏺ ok"];
+  // Typed, not answered yet: the old max reply above doesn't count.
+  assert.equal(effortReplyOnScreen([...earlier, "❯ /effort high"].join("\n"), "high"), undefined);
+  assert.equal(effortReplyOnScreen([...earlier, "❯ /effort high", "  ⎿  Set effort level to high"].join("\n"), "high"), "high");
+  // An older /effort high, then a max after it, then this one: this one's reply.
+  const older = ["❯ /effort high", "  ⎿  Set effort level to high", ...earlier];
+  assert.equal(effortReplyOnScreen([...older, "❯ /effort high", "  ⎿  Set effort level to high"].join("\n"), "high"), "high");
+  assert.equal(effortReplyOnScreen([...older].join("\n"), "high"), "high");
+  // Its own line scrolled away: the newest reply.
+  assert.equal(effortReplyOnScreen("  ⎿  Set effort level to max\n  ⎿  Set effort level to high", "high"), "high");
 });

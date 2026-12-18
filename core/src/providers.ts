@@ -147,6 +147,19 @@ export function modeOnScreen(provider: ProviderId, screen: string): string | und
  * so a provider's name in the same place is never taken for one. */
 const CODEX_EFFORT_WORDS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 
+/** Claude Code's reply to the /effort just typed: only what comes after that command's own line,
+ * since an earlier change's reply may still be on screen above it (else the newest reply there). */
+export function effortReplyOnScreen(screen: string, effort: string): string | undefined {
+  const lines = screen.split("\n");
+  let from = -1;
+  for (let i = lines.length - 1; i >= 0 && from < 0; i--) if (new RegExp(`/effort ${effort}\\b`).test(lines[i])) from = i;
+  let to = lines.length;
+  if (from >= 0) for (let i = from + 1; i < lines.length && to === lines.length; i++) if (/\/effort (low|medium|high|xhigh|max|auto)\b/.test(lines[i])) to = i;
+  const tail = from >= 0 ? lines.slice(from, to).join("\n") : screen;
+  const all = [...tail.matchAll(/Set effort level to (low|medium|high|xhigh|max)\b/g)];
+  return all.length ? all[all.length - 1][1] : undefined;
+}
+
 /** The effort a running CLI shows: Claude Code's indicator above its box ("● high · /effort",
  * there for about 20 s after a start or a change), else its start banner ("… with high effort");
  * Codex's status line, the word before " · <cwd>". Undefined when the screen doesn't say. */
