@@ -1232,9 +1232,12 @@ export const queuedOf = (id: string) => agentsById()[id]?.queued ?? [];
 
 /** `after`: the chat's last item when it was sent ("" for an empty chat; undefined when the chat
  * showed a window around an old message, where its row is found by its text instead). */
-export type PendingSend = { key: string; text: string; images: number; after?: string; ms: number };
+/** A message shown as on its way; `failed`: it never reached the CLI (why), kept with Retry. */
+export type PendingSend = { key: string; text: string; images: number; paths: string[]; after?: string; ms: number; failed?: string };
 const pendingSends = signal<Record<string, PendingSend[]>>({});
 export const pendingSendsOf = (id: string) => pendingSends()[id] ?? [];
+/** Those still on their way (not the ones that failed). */
+export const inFlightSendsOf = (id: string) => pendingSendsOf(id).filter((p) => !p.failed);
 /** Sends still on their way to the core, per agent: another message waits behind them. */
 const sendsInFlight = signal<Record<string, number>>({});
 export const isSending = (id: string) => (sendsInFlight()[id] ?? 0) > 0;
@@ -1294,14 +1297,41 @@ function prunePending(id: string) {
   if (done.size) dropPending(id, done);
 }
 /** A message shown in the chat as on its way (sent, or handed on from the queue). */
-function addPending(id: string, text: string, images: number) {
+function addPending(id: string, text: string, paths: string[]) {
   const key = `send:${++pendingKeys}`;
   const items = untracked(chats)[id] ?? [];
   const after = laterCount(id) > 0 ? undefined : items.length ? items[items.length - 1].id : "";
-  pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text, images, after, ms: Date.now() }] }));
-  // Gone by itself if the transcript never shows it.
-  setTimeout(() => dropPending(id, key), 60_000);
+  pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text, images: paths.length, paths, after, ms: Date.now() }] }));
+  // Never gone unseen: if the transcript doesn't show it in a minute, it stays, marked as not sent.
+  setTimeout(() => failPending(id, key, "It didn't show up in the conversation."), 60_000);
   return key;
+}
+/** A message that didn't get through: kept where it was, with Retry, Edit and Remove. */
+function failPending(id: string, key: string, why: string) {
+  pendingSends.update((m) => (m[id]?.some((p) => p.key === key && !p.failed) ? { ...m, [id]: m[id].map((p) => (p.key === key ? { ...p, failed: why } : p)) } : m));
+}
+/** Sent once the CLI had it, yet no turn came of it: looked at again a little later. */
+function checkDelivered(id: string, key: string, hold: string) {
+  setTimeout(() => {
+    if (!untracked(pendingSends)[id]?.some((p) => p.key === key && !p.failed)) return;
+    const a = untracked(agentsById)[id];
+    if (a && a.state !== "working" && !a.prompt) {
+      dropPick(id, hold);
+      failPending(id, key, `${a.providerLabel ?? "The agent"} didn't take it.`);
+    } else checkDelivered(id, key, hold);
+  }, 12_000);
+}
+/** Retry, Edit or Remove a message that didn't get through. */
+export function retryUnsent(id: string, key: string, how: "retry" | "edit" | "remove") {
+  const p = pendingSendsOf(id).find((x) => x.key === key);
+  if (!p) return;
+  dropPending(id, key);
+  if (how === "retry") void sendMessage(id, p.text, p.paths);
+  else if (how === "edit") {
+    const before = draftOf(id).trim();
+    setDraft(id, before ? `${before}\n${p.text}` : p.text);
+    focusComposer();
+  }
 }
 
 export async function sendMessage(id: string, text: string, images: string[] = []) {
@@ -1318,22 +1348,23 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   let key: string | undefined;
   const hold = holdName("state");
   if (!command && !(a?.provider === "claude" && text.startsWith("!")) && (text.trim() || images.length)) {
-    key = addPending(id, text, images.length);
+    key = addPending(id, text, images);
     const turn = a?.turn;
     holdPick(id, hold, { state: "working" }, (x) => (x.state !== "idle" && x.state !== "done" ? true : x.turn !== turn), 15_000);
   }
   bumpSending(id, 1);
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
-  const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…", "hint"), 1500);
+  const slow = setTimeout(() => toast("Still sending: anything typed in the terminal holds it until it's sent or cleared.", "hint"), 4000);
   try {
     // Sent from a window around an old message: back to the end, where the reply will come.
     void reopenLatest(id);
     const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images }), id);
     if (r === undefined) {
-      if (key) dropPending(id, key);
+      // Kept, marked as not sent (the error is in the toast): a message is never just gone.
+      if (key) failPending(id, key, "Couldn't send it.");
       dropPick(id, hold);
       stopAfterSend.delete(id);
-    }
+    } else if (key) checkDelivered(id, key, hold);
     return r;
   } finally {
     clearTimeout(slow);
@@ -1399,7 +1430,7 @@ export const removeQueued = (id: string, key: string) => takeQueued(id, key, "Co
 export async function sendQueuedNow(id: string, key: string) {
   const m = (agentsById()[id]?.queued ?? []).find((q) => q.key === key);
   const r = await takeQueued(id, key, "Couldn't send", () => core.call("agents.sendQueued", { id, key }));
-  if (r !== undefined && m) addPending(id, m.text, m.images.length);
+  if (r !== undefined && m) addPending(id, m.text, m.images);
   return r;
 }
 /** Queued messages the core sent on by itself (the turn ended): shown as on their way. */
@@ -1408,7 +1439,7 @@ function notePassedOn(id: string, before: readonly QueuedMessage[] | undefined, 
   for (const q of before) {
     if ((after ?? []).some((x) => x.key === q.key)) continue;
     if (takenQueued.delete(q.key)) continue;
-    addPending(id, q.text, q.images.length);
+    addPending(id, q.text, q.images);
   }
 }
 

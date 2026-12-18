@@ -403,6 +403,19 @@ test("an effort picked in the composer shows at once and stays while Claude Code
   expect(app.shows("label:Reasoning effort: High. Change")).toBe(true);
 });
 
+test("a message that never reaches the CLI stays, marked Not sent, and Edit puts it back in the message field", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.type("Message", "Is it max now? [lost]");
+  await app.press("label:Send");
+  await app.waitFor("text:Not sent");
+  expect(app.texts()).toContain("Is it max now? [lost]");
+  expect(app.shows("text:Working…")).toBe(false);
+  await app.press("label:Edit");
+  await app.waitUntil(() => !app.shows("text:Not sent"));
+  expect(app.texts().filter((t) => t === "Is it max now? [lost]").length).toBe(0);
+});
+
 test("a message shows in the chat at once, the agent works at once, and one sent right after waits its turn", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Fix the login form");

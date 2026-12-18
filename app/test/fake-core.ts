@@ -168,6 +168,8 @@ async function handle(m: string, p: any): Promise<unknown> {
     // As the core does: a snapshot of the files, the CLI, then its transcript has the message.
     case "agents.send": {
       await new Promise((r) => setTimeout(r, 500));
+      // A message the CLI never gets.
+      if (String(p.text).includes("[lost]")) throw new Error("The terminal went away.");
       if (!String(p.text).startsWith("/")) {
         state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1 } : x));
         emit("agents", { agents: state.agents, full: true });

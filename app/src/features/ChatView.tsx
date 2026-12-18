@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, capsOf, chatOf, pendingSendsOf, matchSends, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
+import { agentById, agents, capsOf, chatOf, pendingSendsOf, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -301,6 +301,21 @@ function QueuedAction(props: { label: string; hidden?: boolean; tooltip?: string
         <Text class="text-[11px] text-muted-foreground group-hover:text-foreground">{props.label}</Text>
       </View>
     </If>
+  );
+}
+
+/** Under a message that never reached the CLI: why, and what to do with it. */
+function UnsentNote(props: { agentId: string; item: PendingSend }) {
+  return (
+    <View class={`${COLUMN} -mt-1 flex-row flex-wrap items-center justify-end gap-1 pb-2 pr-1`} role="group" accessibilityLabel={`Not sent: ${props.item.failed}`}>
+      <Icon name="warning" size={11} tint={tint("destructive")} />
+      <Text class="text-[11px] text-destructive" tooltip={props.item.failed}>
+        Not sent
+      </Text>
+      <QueuedAction label="Retry" onPress={() => retryUnsent(props.agentId, props.item.key, "retry")} />
+      <QueuedAction label="Edit" hidden={props.item.images > 0} onPress={() => retryUnsent(props.agentId, props.item.key, "edit")} />
+      <QueuedAction label="Remove" onPress={() => retryUnsent(props.agentId, props.item.key, "remove")} />
+    </View>
   );
 }
 
@@ -1497,6 +1512,9 @@ export function ChatView(props: { agentId: string }) {
               {(p) => (
                 <Enter id={p().key}>
                   <UserRow item={() => ({ id: p().key, kind: "user", text: p().text, images: p().images || undefined })} />
+                  <If when={p().failed}>
+                    <UnsentNote agentId={props.agentId} item={p()} />
+                  </If>
                 </Enter>
               )}
             </Each>

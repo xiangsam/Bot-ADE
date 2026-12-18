@@ -41,7 +41,7 @@ import {
   setEffort,
   pickModel,
   isStopping,
-  pendingSendsOf,
+  inFlightSendsOf,
   setGoal,
   setPlan,
   effortLabel,
@@ -1081,7 +1081,7 @@ function RunningStrip(props: { agent: Agent }) {
   const step = () => scan().step;
   const since = () => {
     // A message still on its way starts this turn's clock (the transcript's row comes after).
-    const sent = pendingSendsOf(props.agent.id)[0]?.ms;
+    const sent = inFlightSendsOf(props.agent.id)[0]?.ms;
     const t = sent ?? (scan().began ? Date.parse(scan().began!) : NaN);
     return Number.isNaN(t) ? undefined : now() - t;
   };

@@ -300,6 +300,8 @@ export class Session {
   forkPreview = false;
   /** Claude Code's /rewind, opened by ADE at this message: its text goes back to the composer once
    * the user restores the conversation (Claude puts it in its own input, which ADE clears). */
+  /** The last thing being typed into it (see `inOrder`). */
+  typing?: Promise<void>;
   /** A rewind call of ours under way (its /rewind still being typed and chosen). */
   rewindCall?: boolean;
   rewinding?: {
@@ -1665,8 +1667,33 @@ export class AgentManager extends EventEmitter {
   }
 
   async send(id: string, text: string, images: string[] = []) {
-    const hc = this.needHc();
     const s = this.need(id);
+    return this.inOrder(s, () => this.sendNow(s, text, images));
+  }
+
+  /** One thing typed into a session at a time, each waiting for the one before it to be done
+   * (a command like /effort until its reply is seen): a message typed while the CLI still
+   * handles a command can be lost. */
+  private async inOrder<T>(s: Session, fn: () => Promise<T>): Promise<T> {
+    const before = s.typing ?? Promise.resolve();
+    let done!: () => void;
+    const mine = new Promise<void>((r) => (done = r));
+    const chain = before.then(() => mine);
+    s.typing = chain;
+    // Never held forever by one that hangs.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([before, new Promise((r) => (timer = setTimeout(r, 15_000)))]);
+    clearTimeout(timer);
+    try {
+      return await fn();
+    } finally {
+      done();
+      if (s.typing === chain) s.typing = undefined;
+    }
+  }
+
+  private async sendNow(s: Session, text: string, images: string[] = []) {
+    const hc = this.needHc();
     this.noteCommand(s.provider, text);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
     if (s.restoreClear) await s.restoreClear;
@@ -1914,6 +1941,13 @@ export class AgentManager extends EventEmitter {
     if (s.provider !== "claude") throw new Error(`${PROVIDERS[s.provider].label} has no effort to set.`);
     if (!EFFORTS.claude.some((e) => e.id === effort)) throw new Error(`“${effort}” isn't one of Claude Code's efforts.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    // A message sent meanwhile waits until the CLI has said it (see inOrder).
+    return this.inOrder(s, () => this.changeEffort(s, effort));
+  }
+
+  private async changeEffort(s: Session, effort: string): Promise<{ effort?: string }> {
+    const hc = this.needHc();
+    const id = s.id;
     // Shown at once: the reply confirms it (or says otherwise) a moment later.
     const was = { now: s.effortNow, set: s.effortSet };
     s.effortNow = effort;
@@ -1921,7 +1955,7 @@ export class AgentManager extends EventEmitter {
     s.screenMs = Date.now();
     this.markDirty(id);
     try {
-      await this.send(id, `/effort ${effort}`);
+      await this.sendNow(s, `/effort ${effort}`);
     } catch (e) {
       s.effortNow = was.now;
       s.effortSet = was.set;
