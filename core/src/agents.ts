@@ -1614,9 +1614,20 @@ export class AgentManager extends EventEmitter {
     if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer Claude Code's question first.");
     if (this.isBusy(s)) throw new Error("Wait until Claude Code finishes this turn.");
     // Claude's list shows each message's first line (cut with "…" when long), newest at the bottom.
-    const key = (x: string) => (x.split("\n").find((l) => l.trim()) ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    // Claude's list keeps the markers its input showed ("[Image #1]", "[Pasted text #1 +40 lines]")
+    // that the chat leaves out, and a pasted text's place-holder stands where the chat has the
+    // text: both sides are compared without them.
+    const bare = (x: string) => x.replace(/\[(image|pasted text) #\d+[^\]]*\]/gi, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    const key = (x: string) => bare(x.split("\n").find((l) => bare(l)) ?? "");
     const target = key(it.text);
-    const fits = (entry: string) => entry === target || (entry.endsWith("…") && target.startsWith(entry.slice(0, -1).trimEnd()));
+    const fits = (raw: string) => {
+      const entry = bare(raw);
+      if (!entry || !target) return false;
+      if (entry === target) return true;
+      const cut = entry.endsWith("…") ? entry.slice(0, -1).trimEnd() : entry;
+      // Cut short by Claude ("…"), or by a place-holder where the text went on.
+      return cut.length >= 8 && target.startsWith(cut);
+    };
     // Claude's list has the user's messages in order, as the chat does: the chosen one is as many
     // steps up from "(current)" as it is from the end, checked by its text. If the two disagree,
     // the text decides, skipping the newer messages with the same first line.
@@ -1642,6 +1653,9 @@ export class AgentManager extends EventEmitter {
     // From "(current)" up, one message at a time, to the chosen one; the top is where Up changes nothing.
     let seen = 0;
     let fallback = -1;
+    // The entry where the chat's order puts it, whatever its text: the last resort (Claude's card
+    // then names the message, and Never mind backs out).
+    let byPlace = -1;
     const choose = async (down: number) => {
       if (down > 0) {
         await hc.call("terminal.keys", { terminal: s.term.address, keys: Array(down).fill("down") });
@@ -1681,6 +1695,7 @@ export class AgentManager extends EventEmitter {
       const at = cursor(screen);
       const here = at && at !== "(current)" && fits(at);
       if (here && fallback < 0 && seen++ === skip) fallback = i;
+      if (i === steps && at && at !== "(current)") byPlace = i;
       // By position; or, when that entry isn't it, back down to the one the text found.
       if (i === steps && here) return choose(0);
       if (i > steps && fallback >= 0) return choose(i - fallback);
@@ -1696,6 +1711,7 @@ export class AgentManager extends EventEmitter {
       }
     }
     if (fallback >= 0) return choose(i - fallback);
+    if (byPlace >= 0) return choose(i - byPlace);
     await hc.call("terminal.keys", { terminal: s.term.address, keys: ["esc"] });
     throw new Error("That message isn't in Claude Code's rewind list.");
   }
