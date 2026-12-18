@@ -60,6 +60,31 @@ const CHATS: Record<string, ChatItem[]> = {
   ],
 };
 
+/** buildbox's README: the Files pane shows a Markdown file as it reads. */
+export const README = [
+  "# Parser",
+  "",
+  "Reads the **source** and hands [the lexer](src/parse.ts) its text.",
+  "",
+  "> [!NOTE]",
+  "> Runs on buildbox only.",
+  "",
+  "| Step | Time |",
+  "| --- | ---: |",
+  "| lex | 12 ms |",
+  "| parse | 30 ms |",
+  "",
+  "- [x] tokens",
+  "- [ ] errors",
+  "",
+  "---",
+  "",
+  "```ts",
+  "parse(\"1 + 2\");",
+  "```",
+  "",
+].join("\n");
+
 /** Each machine's folders (New Agent's Browse… and its path field). */
 const DIRS: Record<string, string[]> = {
   "/home/ade": ["app", "notes", "tools"],
@@ -148,6 +173,7 @@ async function handle(m: string, p: any): Promise<unknown> {
       return ["README.md", "src/parse.ts", "src/lex/token.ts", "assets/logo.png"];
     case "files.read":
       if (p.path === "assets/logo.png") return { path: p.path, size: 2048, binary: true };
+      if (p.path === "README.md") return { path: p.path, size: README.length, text: README };
       if (p.path === "src/parse.ts") return { path: p.path, size: 58, text: "export function parse(src: string) {\n  return lex(src);\n}\n" };
       throw Object.assign(new Error("That isn't one of this project's files."), { kind: "not_found" });
     case "changes.diff":

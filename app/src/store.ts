@@ -1351,6 +1351,21 @@ export function setSidebarWidth(w: number, save = false) {
   if (save) core.call("prefs.set", { sidebarWidth: sidebarW() }).catch(() => {});
 }
 
+// ---- side pane widths (Changes, Files) -------------------------------------
+export type SidePane = "changes" | "files";
+export const PANE_MIN = 300;
+export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400 };
+/** The chat keeps at least this much beside a pane, however wide it is dragged. */
+export const CHAT_MIN = 380;
+const paneW = signal<Record<SidePane, number>>({ ...PANE_DEFAULT });
+const clampPane = (w: number) => Math.round(Math.min(1400, Math.max(PANE_MIN, w)));
+export const paneWidth = (pane: SidePane) => paneW()[pane];
+/** While dragging: the width follows the pointer. `save` writes it to the core's prefs. */
+export function setPaneWidth(pane: SidePane, w: number, save = false) {
+  paneW.update((m) => ({ ...m, [pane]: clampPane(w) }));
+  if (save) core.call("prefs.set", { paneWidths: paneW() }).catch(() => {});
+}
+
 // ---- find in chat ---------------------------------------------------------
 // ⌘F: a find bar over the chat. `findStep` moves the current match (+1 next, -1 previous); the
 // chat view owns the matches, as they follow its items.
@@ -1627,6 +1642,8 @@ async function refreshAll() {
     loadModels(true);
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
+      for (const k of ["changes", "files"] as const)
+        if (typeof p?.paneWidths?.[k] === "number") paneW.update((m) => ({ ...m, [k]: clampPane(p.paneWidths[k]) }));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
       if (p?.lastWhere === "local" || p?.lastWhere === "worktree") lastWhereSig.set(p.lastWhere);
       settingsSig.set(Object.fromEntries(SETTING_KEYS.filter((k) => p?.[k] != null).map((k) => [k, p[k]])) as Settings);

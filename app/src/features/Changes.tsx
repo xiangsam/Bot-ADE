@@ -15,6 +15,7 @@ import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/Segmented";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 
 export interface FileChange {
   path: string;
@@ -292,9 +293,11 @@ export function ChangesPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Changes"
-      class="h-full w-[360px] border-l border-sidebar-border bg-sidebar"
+      class="h-full border-l border-sidebar-border bg-sidebar"
+      style={{ width: shownPaneWidth("changes") }}
       macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
     >
+      <PaneResizer pane="changes" label="Changes width" />
       <View class="gap-2 border-b border-line px-3 pb-2.5 pt-2.5">
         <View class="flex-row items-center gap-2">
           <View class="flex-1">

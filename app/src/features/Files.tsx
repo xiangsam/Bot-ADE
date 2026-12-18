@@ -1,8 +1,8 @@
 // The Files pane: the agent's project as a tree (git's files, untracked ones too, ignored ones
 // not), and one file at a time, read-only. The core reads them where the agent runs, so an agent on
 // another machine shows that machine's files.
-import { Clipboard, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
-import { Input } from "nsh/base";
+import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { Input, TextView } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { agentById, capsOf, draftOf, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, type FileText } from "../store";
@@ -10,6 +10,26 @@ import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
+import { markdownClasses } from "../ui/markdown";
+import { Segmented } from "../ui/Segmented";
+
+/** A Markdown file: shown as it reads, its source a switch away. */
+export const isMarkdownPath = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
+
+/** Where a link in a Markdown file points in the project, from that file's folder ("" if outside it). */
+export function linkedPath(from: string, href: string): string {
+  const target = href.split("#")[0]!.split("?")[0]!;
+  if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) return "";
+  const parts = target.startsWith("/") ? [] : from.split("/").slice(0, -1);
+  for (const seg of target.replace(/^\/+/, "").split("/")) {
+    if (seg === "..") {
+      if (!parts.length) return "";
+      parts.pop();
+    } else if (seg && seg !== ".") parts.push(decodeURIComponent(seg));
+  }
+  return parts.join("/");
+}
 
 /** The most lines the viewer draws; the rest is a click away in the editor (or the terminal). */
 export const VIEW_LINES = 5_000;
@@ -161,6 +181,14 @@ export function FilesPanel(props: { id: string }) {
     }
   };
 
+  // A Markdown file reads rendered; its source is a switch away (kept while other files open).
+  const source = signal(false);
+  const rendered = () => isMarkdownPath(chosen() ?? "") && !source();
+  const onMarkdownLink = ({ url }: { url: string }) => {
+    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
+    const to = linkedPath(chosen() ?? "", url);
+    if (to && (all() ?? []).includes(to)) chosen.set(to);
+  };
   const lines = () => (shown()?.text ?? "").replace(/\n$/, "").split("\n");
   const cut = () => lines().length > VIEW_LINES;
   const body = () => (cut() ? lines().slice(0, VIEW_LINES) : lines());
@@ -188,9 +216,11 @@ export function FilesPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Files"
-      class="h-full w-[400px] border-l border-sidebar-border bg-sidebar"
+      class="h-full border-l border-sidebar-border bg-sidebar"
+      style={{ width: shownPaneWidth("files") }}
       macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
     >
+      <PaneResizer pane="files" label="Files width" />
       <View class="flex-row items-center gap-2 border-b border-line px-3 pb-2.5 pt-2.5">
         <View class="h-[26px] min-w-0 flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-field px-2">
           <Icon name="search" size={12} tint={tint("muted-foreground")} />
@@ -261,6 +291,17 @@ export function FilesPanel(props: { id: string }) {
               <If when={loading()}>
                 <Spinner size={11} />
               </If>
+              <If when={isMarkdownPath(chosen() ?? "")}>
+                <Segmented
+                  label="Show"
+                  value={source() ? "source" : "preview"}
+                  onChange={(v) => source.set(v === "source")}
+                  options={[
+                    { value: "preview", label: "Preview" },
+                    { value: "source", label: "Source" },
+                  ]}
+                />
+              </If>
               <Button label="Add to Message" size="small" onPress={() => mention(chosen()!)} />
               <IconButton icon="more" label="More" size="small" tone="muted" onPress={(e?: { pagePosition?: { x: number; y: number } }) => fileMenu(chosen()!, e?.pagePosition)} />
               <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={() => chosen.set(null)} />
@@ -273,21 +314,31 @@ export function FilesPanel(props: { id: string }) {
                 </Text>
               }
             >
-              <Scroll class="min-h-0 flex-1" contentClass="pb-3">
-                <View class="flex-row">
-                  <Text class="w-[44px] shrink-0 select-none pr-2 text-right font-mono text-[11px] leading-[17px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-                    {numbers()}
-                  </Text>
-                  <Scroll horizontal class="min-w-0 flex-1" contentClass="pr-3">
-                    <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground">{body().join("\n")}</Text>
-                  </Scroll>
-                </View>
-                <If when={cut() || shown()?.truncated}>
-                  <Text class="px-3 pt-2 text-[11px] text-muted-foreground">
-                    {cut() ? `Showing the first ${VIEW_LINES.toLocaleString()} lines.` : `Showing the first ${sizeText(shown()!.text!.length)}.`}
-                  </Text>
-                </If>
-              </Scroll>
+              <If when={rendered()}>
+                <Scroll class="min-h-0 flex-1" contentClass="px-4 pb-4 pt-2">
+                  <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} classes={markdownClasses("text-[13px] leading-[20px]", { compact: true })} />
+                  <If when={shown()?.truncated}>
+                    <Text class="pt-3 text-[11px] text-muted-foreground">{`Showing the first ${sizeText(shown()!.text!.length)}.`}</Text>
+                  </If>
+                </Scroll>
+              </If>
+              <If when={!rendered()}>
+                <Scroll class="min-h-0 flex-1" contentClass="pb-3">
+                  <View class="flex-row">
+                    <Text class="w-[44px] shrink-0 select-none pr-2 text-right font-mono text-[11px] leading-[17px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+                      {numbers()}
+                    </Text>
+                    <Scroll horizontal class="min-w-0 flex-1" contentClass="pr-3">
+                      <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground">{body().join("\n")}</Text>
+                    </Scroll>
+                  </View>
+                  <If when={cut() || shown()?.truncated}>
+                    <Text class="px-3 pt-2 text-[11px] text-muted-foreground">
+                      {cut() ? `Showing the first ${VIEW_LINES.toLocaleString()} lines.` : `Showing the first ${sizeText(shown()!.text!.length)}.`}
+                    </Text>
+                  </If>
+                </Scroll>
+              </If>
             </If>
           </View>
         </If>

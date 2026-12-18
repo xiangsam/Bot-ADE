@@ -227,18 +227,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           <TextView
             markdown={plan() ?? ""}
             selectable
-            classes={{
-              root: "gap-2",
-              paragraph: "text-[13px] leading-[19px] text-foreground",
-              heading1: "text-[14px] font-semibold text-foreground",
-              heading2: "text-[13px] font-semibold text-foreground",
-              heading3: "text-[13px] font-semibold text-foreground",
-              listItem: "text-[13px] leading-[19px] text-foreground",
-              listMarker: "text-muted-foreground",
-              code: "font-mono text-[12px] bg-code rounded-[4px] px-1 text-foreground",
-              codeBlock: "rounded-[8px] bg-code border border-line",
-              codeBlockCode: "font-mono text-[12px] leading-[16px] px-3 py-2 text-foreground",
-            }}
+            classes={markdownClasses("text-[13px] leading-[19px]", { compact: true })}
           />
         </Scroll>
       </If>
@@ -992,6 +981,7 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
 
 export { elapsed } from "../lib/format";
 import { elapsed } from "../lib/format";
+import { markdownClasses } from "../ui/markdown";
 
 /** As in Alma, above the composer while a turn runs: the step that runs now, for how long, and Stop. */
 /** When the usage limit the agent's latest reply reports resets: only from what it said since your last message. */

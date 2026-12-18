@@ -320,6 +320,16 @@ test("a remote agent's Files pane shows that machine's files; its Changes pane, 
   await app.press("label:parse.ts");
   await app.waitUntil(() => app.texts().some((t) => t.includes("return lex(src);")));
   expect(callList(app)).toContain("files.read");
+  // A Markdown file reads rendered; Source shows its text; a link to a project file opens it.
+  await app.press("Close File");
+  await app.press("label:README.md");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Runs on buildbox only.")));
+  expect(app.texts().some((t) => t.startsWith("# Parser"))).toBe(false);
+  await app.press("Source");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("# Parser")));
+  await app.press("Preview");
+  await app.press("text:the lexer");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("return lex(src);")));
   // A binary file says so instead of showing bytes.
   await app.type("Filter files", "logo");
   await app.press("label:assets/logo.png");

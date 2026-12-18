@@ -17,6 +17,7 @@ import { dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
 import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
+import { markdownClasses } from "../ui/markdown";
 
 // Expanded tool / thinking rows, keyed by item id (cells are recycled).
 export const expanded = signal<Record<string, boolean>>({});
@@ -358,23 +359,10 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
           searchMatches={props.find?.ranges ?? []}
           currentSearchMatch={props.find?.current ?? null}
           classes={{
+            ...markdownClasses(chatTextClass()),
             // The same look as matches in the user's bubbles: the current one solid yellow.
             searchMatch: "bg-[#ffd60a]/35",
             currentSearchMatch: "bg-[#ffd60a] text-black",
-            root: "gap-2.5",
-            paragraph: `${chatTextClass()} text-foreground`,
-            heading1: "text-[17px] font-semibold text-foreground mt-1",
-            heading2: "text-[16px] font-semibold text-foreground mt-1",
-            heading3: "text-[14px] font-semibold text-foreground",
-            listItem: `${chatTextClass()} text-foreground`,
-            listMarker: "text-muted-foreground",
-            // No colour of its own: code in a file link takes the link's.
-            code: "font-mono text-[12px] bg-code rounded-[4px] px-1",
-            codeBlock: "rounded-[10px] bg-code border border-line",
-            codeBlockHeader: "px-3 pt-2 text-[11px] text-muted-foreground",
-            codeBlockCode: "font-mono text-[12px] leading-[18px] px-3 py-2.5 text-foreground",
-            blockquote: "border-l-2 border-border pl-3",
-            link: "text-primary no-underline hover:underline",
           }}
         />
       </View>
