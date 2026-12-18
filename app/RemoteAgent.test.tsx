@@ -360,3 +360,17 @@ test("a long model list: one list under a filter field, your models first, no su
   expect(app.texts()).toContain("qwen-4-coder");
   expect(app.texts()).not.toContain("Opus");
 });
+
+test("a new agent's first message shows at once, and the transcript's own row takes its place", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play new agent");
+  await app.type("First message", "Add a dark mode toggle");
+  await app.press("Start");
+  // The sidebar row and the header name it; the bubble is the third, before the CLI has it.
+  await app.waitUntil(() => app.texts().filter((t) => t === "Add a dark mode toggle").length === 3);
+  await app.waitFor("text:Starting Claude Code…");
+  await app.press("Play first sent");
+  await app.waitFor("text:Working…");
+  expect(app.texts().filter((t) => t === "Add a dark mode toggle").length).toBe(3);
+});

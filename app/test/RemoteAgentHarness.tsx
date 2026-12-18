@@ -32,6 +32,8 @@ Promise.all([
           <Text class="text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
           <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
           <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>
+          <Control label="Play first sent" run={play.firstSent} />
+          <Control label="Play working" run={play.working} />
           <Control label="Play offline" run={play.offline} />
           <Control label="Play online" run={play.online} />
           <Control label="Play fill image" run={play.fillImage} />

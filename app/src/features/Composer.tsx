@@ -4,7 +4,7 @@ import { keyLabel, shortcutOf } from "../lib/commands";
 import { modelItems, modelName, modelsOf } from "./ModelPicker";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
-import type { Agent, PromptCard as Card } from "../lib/core";
+import type { Agent, ChatItem, PromptCard as Card } from "../lib/core";
 import {
   agentOffline,
   machineStuckText,
@@ -1027,60 +1027,109 @@ function LimitStrip(props: { agent: Agent }) {
   );
 }
 
+/** On the composer's top edge while the agent works: what it is doing now (the running step's
+ * title and its command, or what the CLI says), how long this turn has run, and a thin line sweeping
+ * along the bottom edge. Stopping is the send button's (a stop square while it works). */
 function RunningStrip(props: { agent: Agent }) {
   const now = signal(Date.now());
   effect(() => {
     const timer = setInterval(() => now.set(Date.now()), 1000);
     return () => clearInterval(timer);
   });
-  const step = () => {
+  // The running step, and when this turn began (the latest message of the user's).
+  const scan = computed(() => {
     const items = chatOf(props.agent.id);
-    for (let i = items.length - 1; i >= 0 && i >= items.length - 30; i--) {
+    let step: Extract<ChatItem, { kind: "tool" }> | undefined;
+    let began: string | undefined;
+    for (let i = items.length - 1; i >= 0 && i >= items.length - 200; i--) {
       const it = items[i];
-      if (it.kind === "tool" && it.status === "running") return it;
-      if (it.kind === "user") break;
+      if (!step && it.kind === "tool" && it.status === "running") step = it;
+      if (it.kind === "user") {
+        began = it.ts;
+        break;
+      }
     }
-    return undefined;
-  };
+    return { step, began: began ?? step?.ts };
+  });
+  const step = () => scan().step;
   const since = () => {
-    const ts = step()?.ts;
-    const t = ts ? Date.parse(ts) : NaN;
+    const t = scan().began ? Date.parse(scan().began!) : NaN;
     return Number.isNaN(t) ? undefined : now() - t;
+  };
+  const doing = () =>
+    props.agent.state === "starting" ? `Starting ${props.agent.providerLabel}…` : props.agent.statusMsg && props.agent.statusMsg !== "Working" ? props.agent.statusMsg : "Working…";
+  const title = () => firstLineOf(step()?.title || step()?.name || "");
+  const detail = () => {
+    const d = firstLineOf(step()?.detail ?? "");
+    return d && d !== title() ? d : "";
   };
   return (
     <View
-      class="h-[30px] flex-row items-center gap-2 border-b border-line bg-well pl-3.5 pr-1"
+      class="relative h-[32px] flex-row items-center gap-2 border-b border-line pl-3.5 pr-3"
       accessibilityLiveRegion="polite"
-      accessibilityLabel={step() ? `Running ${step()!.title}` : props.agent.statusMsg || "Working"}
+      accessibilityLabel={step() ? `Running ${title()}` : doing()}
     >
-      <Spinner size={11} role="faint" />
+      <Spinner size={12} role="primary" />
       <If
         when={step()}
-        else={
-          <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-            {props.agent.state === "starting" ? "Starting…" : props.agent.statusMsg || "Working…"}
-          </Text>
-        }
+        else={<Breathing class="min-w-0 flex-1 text-[12px] text-muted-foreground">{doing()}</Breathing>}
       >
-        <Text class="text-[12px] font-medium text-foreground">{step()?.name ?? ""}</Text>
-        <Text class="min-w-0 flex-1 font-mono text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {firstLineOf(step()?.detail || step()?.title || "")}
-        </Text>
+        <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+          <Text class="shrink-0 text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+            {title()}
+          </Text>
+          <If when={detail()}>
+            <Text class="min-w-0 flex-1 font-mono text-[11px] text-faint" style={{ numberOfLines: 1 }}>
+              {detail()}
+            </Text>
+          </If>
+        </View>
       </If>
       <If when={since() !== undefined}>
-        <Text class="text-[12px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} accessibilityLabel={`Running for ${elapsed(since()!)}`}>
           {elapsed(since()!)}
         </Text>
       </If>
-      <BaseButton
-        onPress={() => interrupt(props.agent.id)}
-        accessibilityLabel={keyLabel("interrupt") ? `Stop (${keyLabel("interrupt")})` : "Stop"}
-        tooltip={keyLabel("interrupt") ? `Stop · ${keyLabel("interrupt")}` : "Stop"}
-        class="h-[24px] flex-row items-center gap-1 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <Icon name="stop" size={9} tint={tint("muted-foreground")} />
-        <Text class="text-[12px] text-muted-foreground">Stop</Text>
-      </BaseButton>
+      <SweepLine />
+    </View>
+  );
+}
+
+/** A label that breathes while nothing more specific is known ("Working…", "Starting…"). */
+function Breathing(props: { class: string; children: string }) {
+  const m = createMotion();
+  effect(() => {
+    if (reduced()) m.reset();
+    else m.play({ keyframes: { opacity: [1, 0.5, 1] }, duration: 1800, iterations: "infinite", easing: "easeInOut" });
+  });
+  return (
+    <View class="min-w-0 flex-1" style={m.style}>
+      <Text class={props.class} style={{ numberOfLines: 1 }}>
+        {props.children}
+      </Text>
+    </View>
+  );
+}
+
+/** An indeterminate progress line: a short soft segment crossing the strip's bottom edge. */
+function SweepLine() {
+  const width = signal(0);
+  const m = createMotion({ initial: { translateX: -120 } });
+  effect(() => {
+    const w = width();
+    if (!w || reduced()) return m.reset();
+    m.play({ keyframes: { translateX: [-120, w] }, duration: Math.max(1200, w * 2.4), iterations: "infinite", easing: "easeInOut" });
+  });
+  return (
+    <View
+      class="absolute bottom-[-1px] left-0 right-0 h-[1.5px] overflow-hidden"
+      style={{ pointerEvents: "none" }}
+      accessibilityElementsHidden
+      onLayout={(e) => width.set(Math.round(e.bounds.size.width))}
+    >
+      <If when={!reduced()}>
+        <View class="h-full w-[120px] rounded-full bg-primary/70" style={m.style} />
+      </If>
     </View>
   );
 }

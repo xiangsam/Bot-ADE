@@ -66,6 +66,8 @@ export interface Agent {
   items: number;
   /** Its first message waits for the worktree's setup. */
   firstWaiting?: boolean;
+  /** The first message while it waits for the CLI: the chat shows it at once. */
+  firstText?: string;
   /** Some message of the user's has gone to the CLI. */
   sentAny?: boolean;
   /** The model and mode it was started with. */
@@ -314,6 +316,8 @@ export const core = new CoreClient();
 export interface Usage {
   context: number;
   window?: number;
+  /** The window is a guess (Claude Code never says it). */
+  windowAssumed?: boolean;
   cost?: number;
   model?: string;
   input?: number;

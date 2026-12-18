@@ -118,6 +118,8 @@ export interface Usage {
   context: number;
   /** The model's context window, when the transcript says it. */
   window?: number;
+  /** The window is a guess (Claude Code never says it): the meter says so. */
+  windowAssumed?: boolean;
   /** What the session has cost so far, in dollars, when the transcript says it. */
   cost?: number;
   /** The model the latest reply came from, as the transcript names it. */

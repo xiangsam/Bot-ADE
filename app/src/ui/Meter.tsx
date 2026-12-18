@@ -69,7 +69,9 @@ export function ContextMeter(props: { usage: Usage }) {
             {share() !== undefined ? `${pct(share()!)} used` : `${tokens(props.usage.context)} tokens`}
           </Text>
           <Text class="text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-            {props.usage.window ? `${tokens(props.usage.context)} / ${tokens(props.usage.window)} tokens` : "Window size not reported"}
+            {props.usage.window
+              ? `${tokens(props.usage.context)} / ${tokens(props.usage.window)} tokens${props.usage.windowAssumed ? " (window assumed)" : ""}`
+              : "Window size not reported"}
           </Text>
         </View>
         <If when={usageRows(props.usage).length > 0}>

@@ -160,7 +160,8 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "providers.modes":
       return { claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "acceptEdits", label: "Accept edits" }] } };
     case "agents.create": {
-      const a = agent({ id: p.machine ? `${p.machine}:n${state.agents.length}` : `n${state.agents.length}`, title: p.prompt || "New agent", cwd: p.cwd, machine: p.machine ?? "local" });
+      // With a first message: starting, the message waiting for the CLI (see play.firstSent).
+      const a = agent({ id: p.machine ? `${p.machine}:n${state.agents.length}` : `n${state.agents.length}`, title: p.prompt || "New agent", cwd: p.cwd, machine: p.machine ?? "local", items: 0, ...(p.prompt ? { state: "starting" as const, firstText: p.prompt, firstWaiting: true } : {}) });
       state.agents.push(a);
       return a;
     }
@@ -247,6 +248,20 @@ export const play = {
   /** Nothing paired but this Mac. */
   alone() {
     setMachines([LOCAL]);
+  },
+  /** The newest agent's CLI took its first message: it is in the transcript, and the agent works. */
+  firstSent() {
+    const a = state.agents[state.agents.length - 1];
+    const text = a.firstText ?? "";
+    state.agents = state.agents.map((x) => (x.id === a.id ? { ...x, firstText: undefined, firstWaiting: undefined, sentAny: true, state: "working" as const } : x));
+    emit("agents", { agents: state.agents, full: true });
+    emit("chat.items", { id: a.id, items: [{ id: "first-u", kind: "user", text, ts: new Date().toISOString() }] });
+  },
+  /** "Fix the login form" at work: a command running for a while. */
+  working() {
+    state.agents = state.agents.map((x) => (x.id === "a1" ? { ...x, state: "working" as const } : x));
+    emit("agents", { agents: state.agents, full: true });
+    emit("chat.items", { id: "a1", items: [{ id: "t1", kind: "tool", name: "Bash", title: "Run the tests", detail: "npm test -- --watch=false", status: "running", ts: new Date(Date.now() - 74_000).toISOString() }] });
   },
   /** The hub fetched the image: the item comes again with the cache path. */
   fillImage() {

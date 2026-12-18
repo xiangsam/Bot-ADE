@@ -183,6 +183,8 @@ export interface AgentView {
   lastText?: string;
   items: number;
   firstWaiting?: boolean;
+  /** The first message while it waits for the CLI: the chat shows it at once. */
+  firstText?: string;
   sentAny?: boolean;
   /** The model and mode it was started with (labels), for the header. */
   model?: string;
@@ -1270,6 +1272,8 @@ export class AgentManager extends EventEmitter {
       items: s.items.size || s.shelved?.count || 0,
       // Its first message waits (for a worktree's setup), or some message has gone to the CLI.
       firstWaiting: s.pendingPrompt ? true : undefined,
+      // Its text, so the chat shows the message at once, before the CLI has it.
+      firstText: s.pendingPrompt && !s.sentAny ? s.pendingPrompt.slice(0, 4000) : undefined,
       sentAny: s.sentAny || !!s.firstUser() || !!s.shelved?.firstUser ? true : undefined,
     };
   }
@@ -1894,13 +1898,20 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The goal as the transcript has it; Codex's footer (with the text ADE sent) until then. */
-  /** What the composer's meter shows: the transcript's numbers, the tool calls so far, and Claude
-   * Code's 1M window when it was started with one (its transcript never names the window). */
+  /** What the composer's meter shows: the transcript's numbers, the tool calls so far, and for
+   * Claude Code a window it never names: 1M when started with one or once the context is past
+   * 200k, 200k otherwise (marked as assumed). */
   private usageOf(s: Session): Usage | undefined {
     const u = (s.projector?.usage ?? s.shelved?.usage) as Usage | undefined;
     if (!u) return undefined;
-    const window = u.window ?? (s.provider === "claude" && /\[1m\]$/i.test(s.term.labels?.[L.model] ?? "") ? 1_000_000 : undefined);
-    return { ...u, ...(window ? { window } : {}), ...(s.toolCount ? { tools: s.toolCount } : {}) };
+    let window = u.window;
+    let windowAssumed: true | undefined;
+    if (!window && s.provider === "claude") {
+      const big = /\[1m\]$/i.test(s.term.labels?.[L.model] ?? "");
+      window = big || u.context > 200_000 ? 1_000_000 : 200_000;
+      if (!big) windowAssumed = true;
+    }
+    return { ...u, ...(window ? { window } : {}), ...(windowAssumed ? { windowAssumed } : {}), ...(s.toolCount ? { tools: s.toolCount } : {}) };
   }
 
   private goalOf(s: Session): Goal | undefined {

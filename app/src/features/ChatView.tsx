@@ -1170,6 +1170,31 @@ export function ChatView(props: { agentId: string }) {
   // Mark the rows present when the view opens as entered: only new ones animate.
   for (const it of items()) entered.add(it.id);
   let list: ListRef | undefined;
+  // The first message, shown as soon as the agent is made: the CLI takes a moment or two to start
+  // and only then writes it to its transcript. Held a little after the core sends it, until the
+  // transcript's own row comes (which then takes its place without playing its entrance again).
+  const firstHeld = signal<string | undefined>(undefined);
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(firstTimer));
+  effect(() => {
+    const t = agent()?.firstText;
+    clearTimeout(firstTimer);
+    if (t) firstHeld.set(t);
+    else if (untracked(firstHeld)) firstTimer = setTimeout(() => firstHeld.set(undefined), 15_000);
+  });
+  const firstPending = computed(() => {
+    const h = firstHeld();
+    return h && !items().some((it) => it.kind === "user") ? h : undefined;
+  });
+  /** The items for the list; the transcript's first message, while one is held, enters quietly. */
+  const listed = () => {
+    const l = items();
+    if (untracked(firstHeld)) {
+      const u = l.find((it) => it.kind === "user");
+      if (u) entered.add(u.id);
+    }
+    return l;
+  };
   // Scrolled up past the autoscroll threshold: new rows stop following, so offer the way back.
   const away = signal(false);
   const missed = signal(false);
@@ -1287,7 +1312,7 @@ export function ChatView(props: { agentId: string }) {
       <List
         ref={(r: ListRef) => (list = r)}
         testID="chat-list"
-        each={items()}
+        each={listed()}
         keyExtractor={(it) => it.id}
         estimatedItemSize={56}
         initialScrollAtEnd
@@ -1305,6 +1330,7 @@ export function ChatView(props: { agentId: string }) {
         class="flex-1"
         contentClass="pt-4 pb-6"
         empty={
+          <If when={!firstPending()}>
           <If when={agent()?.role !== "bot"} else={<BotProfile agentId={props.agentId} empty />}>
           <View class="flex-1 items-center justify-center gap-2 pt-24">
             <ProviderGlyph provider={agent()?.provider ?? "shell"} size={30} active />
@@ -1312,6 +1338,7 @@ export function ChatView(props: { agentId: string }) {
             <Text class="text-[13px] text-muted-foreground">{agent()?.project ? `in ${agent()!.project}` : ""}</Text>
             <Text class="mt-3 text-[12px] text-muted-foreground">Messages appear here as the session runs.</Text>
           </View>
+          </If>
           </If>
         }
         header={
@@ -1344,6 +1371,11 @@ export function ChatView(props: { agentId: string }) {
         }
         footer={
           <View>
+            <If when={firstPending()}>
+              <Enter id={`first:${props.agentId}`}>
+                <UserRow item={() => ({ id: `first:${props.agentId}`, kind: "user", text: firstPending()! })} />
+              </Enter>
+            </If>
             <If when={laterCount(props.agentId) > 0}>
               <View class="items-center pt-2">
                 <View
