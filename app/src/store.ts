@@ -137,12 +137,24 @@ export const laterCount = (id: string) => chatLaterSig()[id] ?? 0;
 /** The chats held: the selected one and the few seen before it, most recent last. */
 let chatsHeld: string[] = [];
 const CHATS_HELD = 6;
+/** Held chats of remote agents the core still has open: their chat.items and chat.reset keep them
+ * current, so going back to one shows it without fetching its window again over the link. They are
+ * closed when they fall out of the held few. (A chat on this Mac is closed when it isn't selected,
+ * as the core reads open chats' screens: opening it again is a local call.) */
+const keptOpen = new Set<string>();
 function holdChat(id: string) {
   chatsHeld = [...chatsHeld.filter((x) => x !== id), id];
   const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD));
   if (!gone.length) return;
   chatsHeld = chatsHeld.slice(gone.length);
+  for (const g of gone) {
+    if (keptOpen.delete(g) && g !== untracked(selectedId)) core.call("chat.close", { id: g }).catch(() => {});
+  }
   dropChats(gone);
+}
+/** Whether a chat is let go of when another is selected: not a remote one still held. */
+function closesOnLeave(id: string): boolean {
+  return !(keptOpen.has(id) && chatsHeld.includes(id) && isRemote(untracked(agentsById)[id]));
 }
 function dropChats(ids: string[]) {
   const drop = <T,>(m: Record<string, T>) => {
@@ -352,7 +364,10 @@ export function select(id: string | null) {
   const prev = selectedId();
   if (prev === id) return;
   keptUnread = null;
-  if (prev) core.call("chat.close", { id: prev }).catch(() => {});
+  if (prev && closesOnLeave(prev)) {
+    keptOpen.delete(prev);
+    core.call("chat.close", { id: prev }).catch(() => {});
+  }
   closeSubSheet();
   selectedId.set(id);
   if (id) {
@@ -362,8 +377,10 @@ export function select(id: string | null) {
     if (a && ws && a.role !== "bot" && repoKey(a) !== ws) setWorkspace(null);
     if (a?.role === "bot") lastThreadSig.set(id);
     // Work done outside ADE (a commit from the user's terminal) shows once its agent is looked at.
-    if (a?.worktree) refreshWorktreesSoon();
-    openChat(id);
+    if (a?.worktree) refreshWorktreesSoon(a.machine);
+    // A remote chat still open and held is current already: no window fetched again.
+    if (keptOpen.has(id) && untracked(chats)[id] && !laterCount(id) && !chatOpenFailed.has(id) && !chatOpening.has(id)) holdChat(id);
+    else openChat(id);
     core.call("agents.seen", { id }).catch(() => {});
   }
 }
@@ -393,6 +410,8 @@ function openChat(id: string): Promise<void> {
         agentsById.update((m) => ({ ...m, [id]: withPicks(r.agent) }));
       });
       chatOpenFailed.delete(id);
+      // (Left meanwhile: its chat.close went after this open, and the chat is closed.)
+      if (isRemote(untracked(agentsById)[id]) && untracked(selectedId) === id) keptOpen.add(id);
       refreshMarks(id, 0);
     } catch (e) {
       chatOpenFailed.add(id);
@@ -492,27 +511,44 @@ export async function importCliSession(s: CliSession) {
 
 const projectFileLists = signal<Record<string, string[]>>({});
 const filesAsked: Record<string, number> = {};
+/** The core's hash of each list held: it answers {same:true} when the list hasn't changed. */
+const filesHashes: Record<string, string> = {};
+/** How long a list stands before it is asked for again: another machine's crosses the link (20k
+ * paths are a few hundred KB), so it stands until a turn ends there (which may have changed it). */
+const FILES_LOCAL_MS = 20_000;
+const FILES_REMOTE_MS = 10 * 60_000;
 /** Why an agent's files couldn't be listed last time (cleared when they are). */
 const filesErrors = signal<Record<string, string>>({});
 export const filesError = (id: string): string | undefined => filesErrors()[id];
 function askFiles(id: string, fresh?: true) {
   filesAsked[id] = Date.now();
+  const hash = untracked(projectFileLists)[id] ? filesHashes[id] : undefined;
   core
-    .call<string[]>("files.list", fresh ? { id, fresh } : { id })
-    .then((files) =>
+    .call<string[] | { files?: string[]; same?: true; hash?: string }>("files.list", { id, ...(fresh ? { fresh } : {}), hash: hash ?? "" })
+    .then((r) => {
+      // An older core (or machine) sends the list alone.
+      const files = Array.isArray(r) ? r : r?.same ? untracked(projectFileLists)[id] : r?.files;
+      if (!Array.isArray(r) && typeof r?.hash === "string") filesHashes[id] = r.hash;
+      if (!Array.isArray(files)) return;
       batch(() => {
         // Kept as it is when nothing changed, so replies aren't linked and drawn again.
         projectFileLists.update((m) => (m[id] && m[id].join("\0") === files.join("\0") ? m : { ...m, [id]: files }));
         if (untracked(filesErrors)[id] !== undefined) filesErrors.update(({ [id]: _, ...m }) => m);
-      }),
-    )
+      });
+    })
     .catch((e) => filesErrors.update((m) => ({ ...m, [id]: errorText(e, id) })));
 }
-/** An agent's project files, relative to its folder (loaded on first use, refreshed every 20 s). */
+/** An agent's project files, relative to its folder (loaded on first use, refreshed every 20 s,
+ * or, on another machine, after its turns end). */
 export function filesOf(id: string): string[] | undefined {
   const list = projectFileLists()[id];
-  if (!filesAsked[id] || Date.now() - filesAsked[id] > 20_000) askFiles(id);
+  const stands = isRemote(untracked(agentsById)[id]) ? FILES_REMOTE_MS : FILES_LOCAL_MS;
+  if (!filesAsked[id] || Date.now() - filesAsked[id] > stands) askFiles(id);
   return list;
+}
+/** A turn ended on another machine: its files are asked for again when next looked at. */
+function filesMayHaveChanged(id: string) {
+  if (filesAsked[id]) filesAsked[id] = 0;
 }
 
 const fileSets = new Map<string, { list: string[]; set: Set<string> }>();
@@ -2373,6 +2409,8 @@ export function startStore() {
   core.on("connection", (d) => {
     const was = coreState().connected;
     coreState.update((s) => ({ ...s, connected: !!d.connected, hc: d.version ?? s.hc, error: d.connected ? undefined : d.error }));
+    // A core that went away has no chat open any more: each is opened again when selected.
+    if (!d.connected) keptOpen.clear();
     if (d.connected && !was) {
       const sel = selectedId();
       if (sel) openChat(sel);
@@ -2403,9 +2441,10 @@ export function startStore() {
     // An agent in a worktree whose state changed (a turn began or ended) may have changed its files
     // or commits; a streamed reply alone did not.
     const before = agentsById();
-    const moved = d.agents.some((a) => a.worktree && before[a.id]?.state !== a.state);
+    const moved = d.agents.filter((a) => a.worktree && before[a.id]?.state !== a.state);
     if (d.full) for (const k of Object.keys(coreAgents)) if (!d.agents.some((a) => a.id === k)) delete coreAgents[k];
     for (const a of d.agents) {
+      if (isRemote(a) && isBusy(coreAgents[a.id]?.state) && !isBusy(a.state)) filesMayHaveChanged(a.id);
       noteBusy(a.id, coreAgents[a.id]?.state, a.state);
       notePassedOn(a.id, coreAgents[a.id]?.queued, a.queued);
       coreAgents[a.id] = a;
@@ -2426,9 +2465,10 @@ export function startStore() {
     const sel = selectedId();
     if (sel && sel !== keptUnread && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
     for (const a of d.agents) if (a.role === "script") noteRunEnded(a);
-    if (moved) refreshWorktreesSoon();
+    for (const a of moved) refreshWorktreesSoon(a.machine);
   }));
-  core.on("worktrees", () => refreshWorktrees());
+  // This Mac's (no machine named) or one machine's: only that one is asked again.
+  core.on("worktrees", (d: { machine?: string } | undefined) => void refreshWorktrees(d?.machine ?? "local"));
   core.on("machines", (d: { machines: Machine[]; pendingRevokes?: PendingRevoke[] }) => {
     if (Array.isArray(d?.pendingRevokes)) pendingRevokesSig.set(d.pendingRevokes);
     if (!Array.isArray(d?.machines)) return;
@@ -2436,6 +2476,9 @@ export function startStore() {
     const sel = untracked(selectedId);
     const a = sel ? untracked(agentsById)[sel] : undefined;
     const was = isRemote(a) ? untracked(() => machineBySlug(a!.machine))?.state : undefined;
+    // A machine removed: its worktrees go with it (nothing else asks for its list again).
+    const kept = new Set(d.machines.filter((m) => m.state !== "removing").map((m) => m.slug));
+    if (untracked(worktreesSig).some((w) => isRemote(w) && !kept.has(w.machine!))) worktreesSig.update((l) => l.filter((w) => !isRemote(w) || kept.has(w.machine!)));
     machinesSig.set(d.machines);
     // A machine back online: what it has installed is asked again.
     for (const m of d.machines) if (m.state !== "online") clisAsked.delete(m.slug);
@@ -2448,7 +2491,8 @@ export function startStore() {
     refreshFiles(sel);
   });
   // And at most a minute late otherwise, matching the core's longest reuse of a status.
-  setInterval(() => worktreeList().length && refreshWorktrees(), 60_000);
+  // (This Mac's only: another machine says when its worktrees change, and its turns' ends ask too.)
+  setInterval(() => worktreeList().length && refreshWorktrees("local"), 60_000);
   // What the core did by itself (a worktree cleaned up).
   // A remote machine's notice comes named ("buildbox: …").
   core.on("notice", (d: { text: string; machine?: string; tone?: string }) => (d.tone === "error" ? toast(d.text, "error") : toast(d.text)));
@@ -2472,6 +2516,7 @@ export function startStore() {
     });
     if (subSheet()?.agent === d.id) closeSubSheet();
     chatsHeld = chatsHeld.filter((x) => x !== d.id);
+    keptOpen.delete(d.id);
     dropChats([d.id]);
     pruneAgent(d.id);
   });
@@ -2560,11 +2605,16 @@ async function upload(id: string, key: number, name: string, file: File) {
   else setAttachments(id, (l) => l.filter((a) => a.key !== key));
 }
 
-/** What one `agents.putChunk` carries (raw bytes), and the most one upload may be (the daemon's caps). */
-export const CHUNK_BYTES = 1024 * 1024;
+/** What one `agents.putChunk` carries (raw bytes; the daemon takes up to 1 MiB), and the most one
+ * upload may be (the daemon's cap). Small parts, a few in flight: a keystroke's echo never waits
+ * behind a whole megabyte, and the link stays busy. */
+export const CHUNK_BYTES = 256 * 1024;
 export const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
-/** A file for a remote agent, in 1 MiB chunks: the daemon keeps it beside its other files and
- * answers with its path there, which the message then carries. A file over 1 MiB shows progress. */
+const CHUNKS_IN_FLIGHT = 3;
+/** A file for a remote agent, in 256 KiB chunks: the daemon keeps it beside its other files and
+ * answers with its path there, which the message then carries. A file over one chunk shows progress.
+ * The daemon takes the parts in order: the first opens the upload, then the rest go a few at a
+ * time (sent in order, they arrive in order), and the last waits for all before it. */
 async function uploadChunks(id: string, key: number, name: string, bytes: Uint8Array) {
   const gone = () => !attachmentsOf(id).some((a) => a.key === key);
   if (bytes.length > UPLOAD_MAX_BYTES) {
@@ -2577,15 +2627,27 @@ async function uploadChunks(id: string, key: number, name: string, bytes: Uint8A
   const set = (patch: Partial<Attachment>) => setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, ...patch } : a)));
   if (big) set({ progress: 0 });
   try {
-    let r: { ok?: true; path?: string } = {};
-    for (let seq = 0; seq < total; seq++) {
+    let done = 0;
+    const put = async (seq: number) => {
+      const data = toBase64(bytes.subarray(seq * CHUNK_BYTES, (seq + 1) * CHUNK_BYTES));
+      const r = await core.call<{ ok?: true; path?: string }>("agents.putChunk", { id, upload, seq, name, data, final: seq === total - 1 });
+      done++;
+      if (big) set({ progress: done / total });
+      return r;
+    };
+    const inFlight: Promise<unknown>[] = [];
+    for (let seq = 0; seq < total - 1; seq++) {
       // Removed from the composer meanwhile: the rest isn't sent (the daemon drops the part).
       if (gone()) return;
-      const data = toBase64(bytes.subarray(seq * CHUNK_BYTES, (seq + 1) * CHUNK_BYTES));
-      r = await core.call("agents.putChunk", { id, upload, seq, name, data, final: seq === total - 1 });
-      if (big) set({ progress: (seq + 1) / total });
+      const sent = put(seq);
+      sent.catch(() => {}); // awaited in turn below; a part that fails meanwhile isn't "unhandled"
+      inFlight.push(sent);
+      if (seq === 0 || inFlight.length >= CHUNKS_IN_FLIGHT) await inFlight.shift();
     }
-    if (!r.path) throw new Error("no path came back");
+    await Promise.all(inFlight);
+    if (gone()) return;
+    const r = await put(total - 1);
+    if (!r?.path) throw new Error("no path came back");
     set({ path: r.path, progress: undefined });
   } catch (e) {
     toast(`Couldn't attach ${name}: ${errorText(e, id)}`, "error");
@@ -2624,16 +2686,26 @@ export function withAttachments(text: string, list: Attachment[]): { text: strin
 // ---- worktrees ---------------------------------------------------------------
 export const worktreeById = (id: string | undefined) => (id ? worktreesSig().find((w) => w.id === id) : undefined);
 let worktreesTimer: ReturnType<typeof setTimeout> | undefined;
-export async function refreshWorktrees() {
+const worktreesDue = new Set<string>();
+const slugOfTree = (w: { machine?: string }) => (isLocalSlug(w.machine) ? "local" : w.machine!);
+/** Every machine's worktrees, or (`machine`: "local" or a slug) just that one's: another machine's
+ * list crosses the link, so only the machine that changed is asked. */
+export async function refreshWorktrees(machine?: string) {
   try {
-    worktreesSig.set((await core.call<Worktree[]>("worktrees.list")).filter((w) => !removingWorktrees.has(w.id)));
+    if (!machine) return worktreesSig.set((await core.call<Worktree[]>("worktrees.list")).filter((w) => !removingWorktrees.has(w.id)));
+    const list = (await core.call<Worktree[]>("worktrees.list", { machine })).filter((w) => slugOfTree(w) === machine && !removingWorktrees.has(w.id));
+    worktreesSig.update((l) => [...l.filter((w) => slugOfTree(w) !== machine), ...list]);
   } catch {}
 }
-function refreshWorktreesSoon() {
+function refreshWorktreesSoon(machine?: string) {
+  worktreesDue.add(machine ? (isLocalSlug(machine) ? "local" : machine) : "");
   if (worktreesTimer) return;
   worktreesTimer = setTimeout(() => {
     worktreesTimer = undefined;
-    refreshWorktrees();
+    const due = [...worktreesDue];
+    worktreesDue.clear();
+    if (due.includes("")) return void refreshWorktrees();
+    for (const m of due) void refreshWorktrees(m);
   }, 1500);
 }
 /** Where a new worktree can branch from, for the repo `cwd` is in (null: not a git repository). */

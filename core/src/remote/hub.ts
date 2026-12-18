@@ -145,9 +145,13 @@ const PUT_MAX_B64 = 4 << 20;
 const CHUNK_MAX_B64 = 4 * Math.ceil((1 << 20) / 3);
 const OUTPUT_PAGE = 1_000_000;
 const OUTPUT_PAGES_MAX = 64;
-const IMAGE_PAGE = 4 << 20;
+/** Small pages: a keystroke's echo never waits behind megabytes of an image. */
+const IMAGE_PAGE = 256 << 10;
 const IMAGE_MAX = 10 << 20;
 const IMAGES_IN_FLIGHT = 2;
+const IMAGE_PAGES_IN_FLIGHT = 4;
+/** What a reconnect reopens at once (terminals, chats, sub-agents). */
+const REBUILD_IN_FLIGHT = 4;
 const CACHE_MAX = 200 << 20;
 const UNMAPPED_MAX = 1 << 20;
 /** The only extensions a cached image gets: types that are shown, never run (C1). */
@@ -535,6 +539,14 @@ export class Hub {
   }
 
   async #fanout(m: string, p: any, via: "app" | "cli", spec: MethodSpec): Promise<unknown> {
+    // One machine's worktrees (its `worktrees` event said they changed): only it is asked.
+    if (m === "worktrees.list" && str(p.machine)) {
+      const one = p.machine;
+      delete p.machine;
+      if (one === "local") return this.#local(m, p, via);
+      const link = this.#links.get(one);
+      return link && link.state !== "removing" ? this.#fanoutOne(link, m, p, spec) : [];
+    }
     const local = await this.#local(m, { ...p }, via);
     const links = [...this.#links.values()].filter((l) => l.state !== "removing");
     const parts = await Promise.all(links.map((l) => this.#fanoutOne(l, m, p, spec)));
@@ -814,24 +826,38 @@ export class Hub {
     const t = link.tunnel;
     if (!t || link.state !== "online") throw this.#offline(link);
     const deadline = this.#now() + this.#t.imageMs;
-    const parts: Buffer[] = [];
-    let got = 0;
-    for (;;) {
+    const page = async (offset: number, limit: number) => {
       const left = deadline - this.#now();
       if (left <= 0) throw err("The image took too long.", "timeout");
-      const r: any = await t.call("images.get", { path: remote, offset: got, limit: IMAGE_PAGE }, { timeoutMs: left });
+      const r: any = await t.call("images.get", { path: remote, offset, limit }, { timeoutMs: left });
       const total = Number(r?.total);
       if (!Number.isFinite(total) || total < 0 || total > IMAGE_MAX) throw err("That image is too large.", "too_large");
-      const b = Buffer.from(String(r?.data ?? ""), "base64");
-      if (got + b.length > total) throw err("The image came back longer than it said.", "protocol");
-      parts.push(b);
-      got += b.length;
-      if (got >= total) break;
-      if (!b.length) throw err("The image came back short.", "protocol");
-    }
+      return { total, b: Buffer.from(String(r?.data ?? ""), "base64") };
+    };
+    // The first page says how long it is; the rest are asked for a few at a time, each page
+    // asked for as one comes back.
+    const first = await page(0, IMAGE_PAGE);
+    const total = first.total;
+    if (first.b.length > total) throw err("The image came back longer than it said.", "protocol");
+    if (first.b.length < total && !first.b.length) throw err("The image came back short.", "protocol");
+    const parts = new Map<number, Buffer>([[0, first.b]]);
+    // A machine that pages smaller than asked: the rest from where its first page ended.
+    const step = first.b.length < total ? first.b.length : IMAGE_PAGE;
+    const offsets: number[] = [];
+    for (let o = first.b.length; o < total; o += step) offsets.push(o);
+    const lane = async () => {
+      for (let o = offsets.shift(); o !== undefined; o = offsets.shift()) {
+        const want = Math.min(step, total - o);
+        const p = await page(o, want);
+        if (p.total !== total) throw err("The image changed while it was read.", "protocol");
+        if (p.b.length !== want) throw err(p.b.length > want ? "The image came back longer than it said." : "The image came back short.", "protocol");
+        parts.set(o, p.b);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(IMAGE_PAGES_IN_FLIGHT, offsets.length) }, lane));
     mkdirSync(join(this.#cacheRoot, link.rec.slug), { recursive: true, mode: 0o700 });
     const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, Buffer.concat(parts), { mode: 0o600 });
+    writeFileSync(tmp, Buffer.concat([...parts.keys()].sort((x, y) => x - y).map((o) => parts.get(o)!)), { mode: 0o600 });
     renameSync(tmp, file);
     this.#pruneCache();
   }
@@ -970,43 +996,21 @@ export class Hub {
     link.agents = METHODS["agents.list"].reply!(agents, slug, link.rec.name) as any[];
     if (trees) link.cache.set("worktrees.list", METHODS["worktrees.list"].reply!(trees, slug, link.rec.name) as any[]);
     this.#emitAgents();
-    this.#o.emit("worktrees", {});
+    this.#o.emit("worktrees", { machine: slug });
     this.#followWorkers(link, link.agents);
     // Cut off or too slow: kept, to be reopened on the next connect; only a real refusal drops it.
-    const lost = (e: any) => link.tunnel !== t || t.closed || e?.kind === "timeout";
-    for (const id of [...link.chats]) {
-      if (link.tunnel !== t) return;
-      try {
-        const r: any = await t.call("chat.open", { id: split(id)!.id });
-        const o: any = METHODS["chat.open"].reply!(r, slug, link.rec.name, this.#rewrite(link, id));
-        this.#o.emit("chat.reset", { id, items: o?.items ?? [], more: o?.more ?? 0 });
-      } catch (e: any) {
-        if (lost(e)) return;
-        link.chats.delete(id);
-        this.#o.log(`${slug} chat.open: ${e?.message ?? e}`);
-      }
-    }
-    for (const [key, s] of [...link.subs]) {
-      if (link.tunnel !== t) return;
-      try {
-        const r: any = await t.call("chat.subagent", { id: s.id, ref: s.ref });
-        const o: any = METHODS["chat.subagent"].reply!(r, slug, link.rec.name, this.#rewrite(link, key));
-        this.#o.emit("chat.reset", { id: key, items: o?.items ?? [], more: o?.more ?? 0, sub: o?.sub });
-      } catch (e: any) {
-        if (lost(e)) return;
-        link.subs.delete(key);
-        this.#o.log(`${slug} chat.subagent: ${e?.message ?? e}`);
-      }
-    }
+    // Once one is cut off, nothing more is asked of this tunnel.
+    let cut = false;
+    const lost = (e: any) => (cut ||= link.tunnel !== t || t.closed || e?.kind === "timeout");
+    const gone = () => cut || link.tunnel !== t;
     // The same app stream, a new daemon stream: the app clears its pane, then gets the replay.
-    for (const [app, map] of [...link.streams]) {
-      if (link.tunnel !== t) return;
+    const terminal = async (app: string, map: StreamMap) => {
       link.attaching++;
       try {
         const r: any = await t.call("term.attach", { id: map.agent, cols: map.cols, rows: map.rows });
         if (!link.streams.has(app)) {
           t.notify("term.detach", { stream: r?.stream });
-          continue;
+          return;
         }
         map.daemon = String(r?.stream);
         this.#hold(link, map.daemon, app);
@@ -1022,7 +1026,41 @@ export class Hub {
           link.unmappedBytes = 0;
         }
       }
-    }
+    };
+    const chat = async (id: string) => {
+      try {
+        const r: any = await t.call("chat.open", { id: split(id)!.id });
+        const o: any = METHODS["chat.open"].reply!(r, slug, link.rec.name, this.#rewrite(link, id));
+        this.#o.emit("chat.reset", { id, items: o?.items ?? [], more: o?.more ?? 0 });
+      } catch (e: any) {
+        if (lost(e)) return;
+        link.chats.delete(id);
+        this.#o.log(`${slug} chat.open: ${e?.message ?? e}`);
+      }
+    };
+    const sub = async (key: string, s: { id: string; ref: string }) => {
+      try {
+        const r: any = await t.call("chat.subagent", { id: s.id, ref: s.ref });
+        const o: any = METHODS["chat.subagent"].reply!(r, slug, link.rec.name, this.#rewrite(link, key));
+        this.#o.emit("chat.reset", { id: key, items: o?.items ?? [], more: o?.more ?? 0, sub: o?.sub });
+      } catch (e: any) {
+        if (lost(e)) return;
+        link.subs.delete(key);
+        this.#o.log(`${slug} chat.subagent: ${e?.message ?? e}`);
+      }
+    };
+    // Terminals first (someone may be typing), then the chats, a few at a time: a reconnect costs
+    // a round trip or two, not one per thing held open.
+    const work: (() => Promise<void>)[] = [
+      ...[...link.streams].map(([app, map]) => () => terminal(app, map)),
+      ...[...link.chats].map((id) => () => chat(id)),
+      ...[...link.subs].map(([key, s]) => () => sub(key, s)),
+    ];
+    let next = 0;
+    const runner = async () => {
+      while (next < work.length && !gone()) await work[next++]();
+    };
+    await Promise.all(Array.from({ length: Math.min(REBUILD_IN_FLIGHT, work.length) }, runner));
   }
 
   #closed(link: Link, t: Tunnel, code: number, reason: string): void {

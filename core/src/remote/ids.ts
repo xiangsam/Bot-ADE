@@ -329,8 +329,8 @@ export const EVENTS: Record<string, EventFn | null> = table<EventFn | null>({
     const o = obj(d);
     return o ? { ...o, agents: list(remoteAgent)(o.agents, slug) } : undefined;
   },
-  // The app fetches the list again (worktrees.list fans out).
-  worktrees: () => ({}),
+  // The app fetches that machine's list again (worktrees.list with its `machine`).
+  worktrees: (_d, slug) => ({ machine: slug }),
   turns: idEvent,
   "agent.removed": idEvent,
   "composer.fill": idEvent,

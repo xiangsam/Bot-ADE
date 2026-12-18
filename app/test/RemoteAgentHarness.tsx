@@ -37,6 +37,8 @@ Promise.all([
           {/* The readouts first: the controls after them may run past the window's edge. */}
           <Text class="text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
           <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
+          <Text class="text-[1px] opacity-0">{`chats: ${JSON.stringify(calls().filter((c) => c.m === "chat.open" || c.m === "chat.close").map((c) => `${c.m === "chat.open" ? "open" : "close"} ${c.p.id}`))}`}</Text>
+          <Text class="text-[1px] opacity-0">{`trees: ${JSON.stringify(calls().filter((c) => c.m === "worktrees.list").map((c) => c.p?.machine ?? "all"))}`}</Text>
           <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>
           <Text class="text-[9px] text-faint">{`strips: ${strips()}`}</Text>
           <Text class="text-[9px] text-faint">{`enters: ${enters()}`}</Text>
@@ -78,6 +80,9 @@ Promise.all([
           <Control label="Play old daemon" run={() => (state.fail["clis.installed"] = "unknown_method")} />
           <Control label="Play short image wait" run={() => (chatView.pendingImage.waitMs = 300)} />
           <Control label="Play select parser" run={() => store.select("buildbox:b1")} />
+          <Control label="Play parser row" run={() => emit("chat.items", { id: "buildbox:b1", items: [{ id: "r2", kind: "assistant", text: "Found the bug in the lexer." }] })} />
+          <Control label="Play buildbox worktrees" run={() => emit("worktrees", { machine: "buildbox" })} />
+          <Control label="Play local worktrees" run={() => emit("worktrees", {})} />
           <Control label="Play dream" run={() => (play.dream(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">

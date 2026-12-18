@@ -9,7 +9,7 @@ import { dispatchOptions } from "./bot.ts";
 import { installedClis } from "./installed.ts";
 import { conversationMarkdown } from "./markdown.ts";
 import { listModels } from "./models.ts";
-import { projectFiles, readProjectFile } from "./projectfiles.ts";
+import { listFiles, readProjectFile } from "./projectfiles.ts";
 import { hasGit } from "./worktrees.ts";
 import { EFFORTS, MODES } from "./providers.ts";
 import { searchArchived } from "./sessions.ts";
@@ -77,7 +77,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.archive": (p) => mgr.archive(p.id),
     "agents.rename": (p) => mgr.rename(p.id, p.title),
     "agents.seen": (p) => mgr.markSeen(p.id),
-    "files.list": (p) => projectFiles(mgr.cwdOf(String(p.id)), p?.fresh === true),
+    "files.list": (p) => listFiles(mgr.cwdOf(String(p.id)), p ?? {}),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
     "agents.queue": (p, c) => (user(c), mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" })),

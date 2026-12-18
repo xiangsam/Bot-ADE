@@ -296,6 +296,74 @@ test("reconnect: chats reopen as chat.reset, terminals come back on the same app
   }
 });
 
+test("reconnect: terminals reopen first, then chats and sub-agents, four at a time", async () => {
+  let n = 0;
+  let inFlight = 0;
+  let most = 0;
+  const started: string[] = [];
+  const slow = (what: string, r: () => unknown) => async () => {
+    started.push(what);
+    most = Math.max(most, ++inFlight);
+    await tick(40);
+    inFlight--;
+    return r();
+  };
+  const box = new FakeMachine({
+    "chat.open": (p: any) => slow(`chat ${p.id}`, () => ({ items: [], more: 0, agent: agent(p.id) }))(),
+    "chat.subagent": (p: any) => slow(`sub ${p.ref}`, () => ({ key: `${p.id}/sub/${p.ref}`, items: [], more: 0, title: "sub", sub: { ref: p.ref, title: "sub" } }))(),
+    "term.attach": (p: any) => slow(`term ${p.id}`, () => ({ stream: `d${++n}` }))(),
+  });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    for (const id of ["c1", "c2", "c3", "c4", "c5"]) await k.hub.request("chat.open", { id: `buildbox:${id}` }, "app");
+    await k.hub.request("chat.subagent", { id: "buildbox:c1", ref: "r1" }, "app");
+    for (const id of ["t1", "t2"]) await k.hub.request("term.attach", { id: `buildbox:${id}`, cols: 80, rows: 24 }, "app");
+    started.length = 0;
+    most = 0;
+    // Redialed at once: wait on the machines event rather than polling for the short offline spell.
+    const seen = k.of("machines").length;
+    box.tunnel!.close(1012, "");
+    await until(() => k.of("machines").slice(seen).some((d) => d.machines.find((m: any) => m.slug === "buildbox")?.state !== "online"));
+    const at = Date.now();
+    await online(k);
+    await until(() => k.of("chat.reset").length === 6 && k.of("term.reset").length === 2);
+    assert.deepEqual(started.slice(0, 2), ["term t1", "term t2"], "terminals first");
+    assert.deepEqual(started.slice(2).sort(), ["chat c1", "chat c2", "chat c3", "chat c4", "chat c5", "sub r1"]);
+    assert.equal(most, 4, "four at a time");
+    // Eight things at 40 ms each: two rounds, not eight.
+    assert.ok(Date.now() - at < 8 * 40, `${Date.now() - at} ms`);
+  } finally {
+    await k.done();
+  }
+});
+
+test("a machine's worktrees event names it, and worktrees.list with a machine asks only that one", async () => {
+  let localAsked = 0;
+  const box = new FakeMachine({ "worktrees.list": () => [{ id: "w9", agentId: "b1" }] });
+  const other = new FakeMachine();
+  const k = makeHub({
+    recs: [record("buildbox"), record("lab")],
+    machines: { buildbox: box, lab: other },
+    local: { "agents.list": () => [], "worktrees.list": () => (localAsked++, [{ id: "w1" }]) },
+  });
+  try {
+    await online(k);
+    await online(k, "lab");
+    box.emit("worktrees", {});
+    await until(() => k.of("worktrees").some((d) => d.machine === "buildbox"));
+    const before = { box: box.names().filter((m) => m === "worktrees.list").length, lab: other.names().filter((m) => m === "worktrees.list").length, local: localAsked };
+    assert.deepEqual(await k.hub.request("worktrees.list", { machine: "buildbox" }, "app"), [{ id: "buildbox:w9", agentId: "buildbox:b1", machine: "buildbox" }]);
+    assert.equal(box.names().filter((m) => m === "worktrees.list").length, before.box + 1);
+    assert.equal(other.names().filter((m) => m === "worktrees.list").length, before.lab, "the other machine isn't asked");
+    assert.equal(localAsked, before.local, "nor this Mac");
+    assert.deepEqual(await k.hub.request("worktrees.list", { machine: "local" }, "app"), [{ id: "w1", machine: "local" }]);
+    assert.equal(other.names().filter((m) => m === "worktrees.list").length, before.lab);
+  } finally {
+    await k.done();
+  }
+});
+
 test("a jump in the clock means the Mac slept: every link closes with 4000 and dials again at once", async () => {
   let now = 1_000_000;
   const box = new FakeMachine();

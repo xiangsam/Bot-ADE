@@ -63,3 +63,23 @@ test("a fresh file list skips the cache", async () => {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("files.list with the hash of the list the caller has: {same:true} while it's unchanged", async () => {
+  const { listFiles } = await import("../src/projectfiles.ts");
+  const cwd = mkdtempSync(join(tmpdir(), "ade-pf-"));
+  writeFileSync(join(cwd, "a.txt"), "a");
+  try {
+    // An older app sends no hash: the plain list, as before.
+    assert.deepEqual(await listFiles(cwd), ["a.txt"]);
+    const first = (await listFiles(cwd, { hash: "" })) as { files: string[]; hash: string };
+    assert.deepEqual(first.files, ["a.txt"]);
+    assert.equal(typeof first.hash, "string");
+    assert.deepEqual(await listFiles(cwd, { hash: first.hash }), { same: true, hash: first.hash });
+    writeFileSync(join(cwd, "b.txt"), "b");
+    const next = (await listFiles(cwd, { hash: first.hash, fresh: true })) as { files: string[]; hash: string };
+    assert.deepEqual(next.files.sort(), ["a.txt", "b.txt"]);
+    assert.notEqual(next.hash, first.hash);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

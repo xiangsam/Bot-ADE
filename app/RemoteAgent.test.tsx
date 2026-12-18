@@ -733,3 +733,38 @@ test("New Workspace starts on the machine in view; Cancel works while starting; 
   await app.press("Cancel");
   await app.waitFor("label:New workspace", { state: "gone" });
 });
+
+const chatCalls = (app: App): string[] => JSON.parse((app.texts().find((t) => t.startsWith("chats: ")) ?? "chats: []").slice(7));
+const treeCalls = (app: App): string[] => JSON.parse((app.texts().find((t) => t.startsWith("trees: ")) ?? "trees: []").slice(7));
+
+test("going back to a remote chat still held shows it at once: no chat.open again, kept current by its events", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play select parser");
+  await app.waitUntil(() => chatCalls(app).includes("open buildbox:b1") && app.texts().includes("Here is the trace"));
+  await app.press("Play select login");
+  await app.waitUntil(() => chatCalls(app).includes("open a1"));
+  // Left, but held: the remote chat isn't closed, and its new rows still come.
+  expect(chatCalls(app)).not.toContain("close buildbox:b1");
+  await app.press("Play parser row");
+  await app.press("Play select parser");
+  await app.waitUntil(() => app.texts().includes("Found the bug in the lexer."));
+  expect(chatCalls(app).filter((c) => c === "open buildbox:b1").length).toBe(1);
+  // This Mac's chat is let go when left, and opened again when come back to.
+  await app.press("Play select login");
+  await app.waitUntil(() => chatCalls(app).filter((c) => c === "open a1").length === 2);
+  expect(chatCalls(app)).toContain("close a1");
+});
+
+test("a machine's worktrees event asks that machine only; this Mac's asks this Mac", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.waitUntil(() => treeCalls(app).length > 0);
+  const before = treeCalls(app).length;
+  await app.press("Play buildbox worktrees");
+  await app.waitUntil(() => treeCalls(app).length === before + 1);
+  expect(treeCalls(app).at(-1)).toBe("buildbox");
+  await app.press("Play local worktrees");
+  await app.waitUntil(() => treeCalls(app).length === before + 2);
+  expect(treeCalls(app).at(-1)).toBe("local");
+});

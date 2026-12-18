@@ -2,6 +2,7 @@
 // ignore, or (outside git) a capped walk that skips the usual heavy folders. Paths are relative to
 // the folder asked about, "/"-separated.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
 
@@ -51,6 +52,24 @@ export async function projectFiles(cwd: string, fresh = false): Promise<string[]
   const files = (await gitFiles(cwd)) ?? walk(cwd);
   cache.set(cwd, { at: Date.now(), files });
   return files;
+}
+
+const hashes = new WeakMap<string[], string>();
+/** A short digest of a list of files: an app that has it already is told `{same: true}` rather
+ * than sent twenty thousand paths again (another machine's list crosses a slow link). */
+export function filesHash(files: string[]): string {
+  let h = hashes.get(files);
+  if (!h) hashes.set(files, (h = createHash("sha256").update(files.join("\0")).digest("base64url").slice(0, 22)));
+  return h;
+}
+
+/** files.list: the list, or, for a caller that sends the hash of the list it has, `{files, hash}`,
+ * or `{same: true, hash}` when it hasn't changed. */
+export async function listFiles(cwd: string, p: { fresh?: unknown; hash?: unknown } = {}): Promise<string[] | { files?: string[]; same?: true; hash: string }> {
+  const files = await projectFiles(cwd, p.fresh === true);
+  if (typeof p.hash !== "string") return files;
+  const hash = filesHash(files);
+  return p.hash === hash ? { same: true, hash } : { files, hash };
 }
 
 /** The real path of `rel` when it is a regular file inside `cwd` (following links on both sides), else

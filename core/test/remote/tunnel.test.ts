@@ -274,3 +274,83 @@ test("the hub end acknowledges on its own: output well past the window gets thro
   await until(() => n === 32 * 64 * 1024);
   hub.close();
 });
+
+test("a keystroke echo is not held behind a big reply: the reply goes as pieces, behind it", async () => {
+  const { hub, daemon } = pair();
+  await hub.call("tunnel.ping", { t: 1 }); // the hub says it takes pieces on the first frame back; the daemon answers
+  await tick(10);
+  const big = "é😀x".repeat(700_000); // ~2.8 Mi characters, surrogate pairs on piece edges
+  daemon.onRequest(async (m) => {
+    if (m !== "files.list") return null;
+    // The reply is queued; then a key comes in and its echo goes out.
+    queueMicrotask(() => {
+      daemon.prioritize("s");
+      daemon.emit("term.data", { stream: "s", data: "k" });
+    });
+    return { files: big };
+  });
+  const order: string[] = [];
+  hub.onEvent((ev) => order.push(ev));
+  const r = await hub.call<{ files: string }>("files.list").then((x) => (order.push("reply"), x));
+  assert.equal(r.files, big, "the reply arrives whole and intact");
+  assert.deepEqual(order, ["term.data", "reply"], "the echo came before the reply was done");
+  hub.close();
+});
+
+test("events emitted after a big reply come after it", async () => {
+  const { hub, daemon } = pair();
+  await hub.call("tunnel.ping", { t: 1 }); // the hub says it takes pieces on the first frame back; the daemon answers
+  await tick(10);
+  daemon.onRequest(async (m) => {
+    if (m !== "chat.open") return null;
+    setImmediate(() => daemon.emit("chat.items", { n: 1 })); // once the reply is queued
+    return { rows: "r".repeat(3 << 20) };
+  });
+  const order: string[] = [];
+  hub.onEvent((ev) => order.push(ev));
+  await hub.call("chat.open").then(() => order.push("reply"));
+  await until(() => order.length === 2);
+  assert.deepEqual(order, ["reply", "chat.items"]);
+  hub.close();
+});
+
+test("a peer that never said it takes pieces gets a big reply whole", async () => {
+  const { daemon, got, end } = bareHub();
+  daemon.onRequest(async () => "z".repeat(200_000));
+  end.sendFrame(JSON.stringify({ m: "tunnel.ack", p: { n: 0 } })); // an older hub: acks, no split
+  end.sendFrame(JSON.stringify({ id: 1, m: "q", p: {} }));
+  await until(() => got.some((m) => m.id === 1));
+  assert.equal(got.find((m) => m.id === 1).r.length, 200_000);
+  daemon.close();
+});
+
+test("pieces keep to the window: it grows while acks come back quickly, and shrinks once they queue", async () => {
+  let t = 1_000;
+  const [a, b] = memoryFrames();
+  const daemon = new Tunnel(b, { role: "daemon", bulkWindow: 256 * 1024, now: () => t });
+  const P = 64 * 1024;
+  let pieceChars = 0;
+  const said: any[] = [];
+  a.onFrame((f) => {
+    if (f.charCodeAt(0) <= 2) pieceChars += f.length - 1;
+    else said.push(JSON.parse(f));
+  });
+  const ackEach = async (from: number, to: number) => {
+    for (let n = from + P; n <= to; n += P) a.sendFrame(JSON.stringify({ m: "tunnel.ack", p: { n: 0, b: n } }));
+    await tick(40);
+  };
+  daemon.onRequest(async () => "p".repeat(2 << 20));
+  a.sendFrame(JSON.stringify({ m: "tunnel.ack", p: { n: 0, split: 1 } }));
+  await until(() => said.some((m) => m.m === "tunnel.ack" && m.p.split === 1)); // the daemon answers in kind
+  a.sendFrame(JSON.stringify({ id: 1, m: "q", p: {} }));
+  await tick(60);
+  assert.equal(pieceChars, 4 * P, "held to the first window without acks");
+  // Acks as quick as can be: a piece more for each.
+  await ackEach(0, 4 * P);
+  assert.equal(pieceChars, 12 * P, "the window grew to 8 pieces");
+  // Acks 100 ms slower than the quickest: pieces are queuing, the window shrinks (to 0.85 of it).
+  t += 100;
+  await ackEach(4 * P, 12 * P);
+  assert.equal(pieceChars - 12 * P, 7 * P, "6.8 pieces' window: 7 in flight");
+  daemon.close();
+});

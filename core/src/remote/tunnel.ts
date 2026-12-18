@@ -3,6 +3,14 @@
 // with a sender that never lets terminal output hold up a reply (FINAL §5).
 //   p0: replies, requests, notifies, pings. Always first, never waits.
 //   p1: events other than terminal ones. Waits while the socket holds hardHighWater.
+//       A request or reply over BULK_MIN characters joins p1 too (in order with the events, so an
+//       event never overtakes the reply it follows), when the peer has said it takes pieces: it
+//       goes as pieces of PIECE characters, taking turns with terminal output. The peer
+//       acknowledges each piece; the window of unacknowledged pieces grows while acknowledgements
+//       come back as fast as the quickest did and shrinks once they come back QUEUE_MS later
+//       (pieces queuing somewhere on the way), so the link stays busy without a backlog that a
+//       keystroke's echo would wait behind. A peer that never said it takes pieces (an older
+//       one, a phone) gets the message whole in p0, as before.
 //   p2: term.* per stream, round-robin. Waits while the socket holds softHighWater, or while
 //       flowWindow bytes of it are unacknowledged end to end: the hub sends `tunnel.ack` with the
 //       term.* characters it has received, so a slow link backs up into the stream queues here
@@ -24,6 +32,7 @@ export interface TunnelOptions {
   hardHighWater?: number; // 8 MiB: p1 waits
   eventQueueLimit?: number; // 16 MiB of p1, else close 1013
   flowWindow?: number; // 512 Ki characters of term.* unacknowledged by the hub
+  bulkWindow?: number; // 512 Ki characters of pieces unacknowledged at first (then it adapts)
   now?: () => number;
 }
 
@@ -77,6 +86,20 @@ const HOT_MS = 1_000;
 /** A stream's resets are at least this far apart, doubling while it keeps overflowing, up to the max. */
 const RESET_MIN_MS = 1_000;
 const RESET_MAX_MS = 4_000;
+/** A request or reply longer than this goes as pieces (to a peer that takes them). */
+export const BULK_MIN = 64 * 1024;
+/** The characters in one piece. */
+const PIECE = 64 * 1024;
+/** The window of pieces stays within these. */
+const BULK_MIN_WINDOW = 128 * 1024;
+const BULK_MAX_WINDOW = 4 << 20;
+/** Acknowledgements this much slower than the quickest mean pieces are queuing: the window shrinks. */
+const QUEUE_MS = 40;
+/** A piece frame: one of these, then the piece's characters. JSON always starts with "{". */
+const PIECE_MORE = "\u0001";
+const PIECE_LAST = "\u0002";
+/** A message put together from pieces may be no longer than a frame may be. */
+const MAX_JOINED = 8 << 20;
 
 type StreamEntry = { ev: "term.data"; data: string } | { ev: string; d: unknown };
 interface StreamQueue { entries: StreamEntry[]; bytes: number; overflowed: boolean }
@@ -88,7 +111,7 @@ export class Tunnel {
   #ch: FrameChannel;
   #o: Required<Omit<TunnelOptions, "now">> & { now: () => number };
   #p0: string[] = [];
-  #p1: { text: string; bytes: number }[] = [];
+  #p1: { text: string; bytes: number; bulk?: boolean; off?: number }[] = [];
   #p1Bytes = 0;
   #streams = new Map<string, StreamQueue>();
   #rr: string[] = []; // streams with something queued, in turn order
@@ -116,6 +139,20 @@ export class Tunnel {
   #txAcked = 0;
   #rxTerm = 0;
   #rxAcked = 0;
+  // Pieces: whether this end said it takes them and the peer did; characters sent and
+  // acknowledged, received; the message being put together.
+  #saidSplit = false;
+  #peerSplits = false;
+  #txBulk = 0;
+  #txBulkAcked = 0;
+  #rxBulk = 0;
+  #joining: string[] = [];
+  #joined = 0;
+  #bulkWindow: number;
+  #sentPieces: { end: number; at: number; full: boolean }[] = []; // unacknowledged: where each ends, when it went
+  #minRtt = Infinity;
+  #shrunkAt = -Infinity;
+  #turn = false; // bulk and terminal output take turns
 
   constructor(ch: FrameChannel, o: TunnelOptions) {
     this.#ch = ch;
@@ -128,8 +165,10 @@ export class Tunnel {
       hardHighWater: o.hardHighWater ?? 8 << 20,
       eventQueueLimit: o.eventQueueLimit ?? 16 << 20,
       flowWindow: o.flowWindow ?? 512 << 10,
+      bulkWindow: o.bulkWindow ?? 512 << 10,
       now: o.now ?? Date.now,
     };
+    this.#bulkWindow = this.#o.bulkWindow;
     this.#lastRx = this.#o.now();
     // After the caller has registered its handlers: the channel holds frames until then (the
     // hub's tunnel.hello may already be waiting).
@@ -166,7 +205,7 @@ export class Tunnel {
         }, o.timeoutMs);
       }
       this.#pending.set(id, entry);
-      this.#queue0({ id, m, p: p ?? {} });
+      this.#queueBig(JSON.stringify({ id, m, p: p ?? {} }));
     });
   }
 
@@ -239,6 +278,24 @@ export class Tunnel {
   #receive(text: string): void {
     if (this.#ended) return;
     this.#lastRx = this.#o.now();
+    const c = text.charAt(0);
+    if (c === PIECE_MORE || c === PIECE_LAST) {
+      const piece = text.slice(1);
+      this.#joined += piece.length;
+      if (this.#joined > MAX_JOINED) return this.close(4004, "protocol");
+      this.#joining.push(piece);
+      this.#rxBulk += piece.length;
+      this.#queue0({ m: "tunnel.ack", p: { n: this.#rxAcked, b: this.#rxBulk } });
+      if (c === PIECE_MORE) return;
+      const whole = this.#joining.join("");
+      this.#joining = [];
+      this.#joined = 0;
+      return this.#message(whole);
+    }
+    this.#message(text);
+  }
+
+  #message(text: string): void {
     let msg: any;
     try {
       msg = JSON.parse(text);
@@ -249,8 +306,10 @@ export class Tunnel {
     if (this.#o.role === "hub" && !this.#announced) {
       // Says this end acknowledges terminal output: the daemon keeps to the window from now on.
       // On the first frame (the hello's reply), not before: the channel is known to be open.
+      // And that it takes pieces: a daemon that does too says so in its answer.
       this.#announced = true;
-      this.#queue0({ m: "tunnel.ack", p: { n: this.#rxAcked } });
+      this.#saidSplit = true;
+      this.#queue0({ m: "tunnel.ack", p: { n: this.#rxAcked, split: 1 } });
     }
     if (typeof msg.ev === "string") {
       if (TERM_EVENTS.has(msg.ev)) this.#received(text.length);
@@ -259,7 +318,16 @@ export class Tunnel {
       const n = Number(msg.p?.n);
       this.#windowed = true;
       if (Number.isFinite(n) && n > this.#txAcked) this.#txAcked = Math.min(n, this.#txTerm);
-      if (this.#rr.length) this.#schedule(true);
+      const b = Number(msg.p?.b);
+      if (Number.isFinite(b) && b > this.#txBulkAcked) this.#bulkAcked(Math.min(b, this.#txBulk));
+      if (msg.p?.split === 1) {
+        this.#peerSplits = true;
+        if (!this.#saidSplit) {
+          this.#saidSplit = true;
+          this.#queue0({ m: "tunnel.ack", p: { n: this.#rxAcked, split: 1 } });
+        }
+      }
+      if (this.#rr.length || this.#p1.length) this.#schedule(true);
     } else if (typeof msg.m === "string" && msg.id !== undefined) {
       this.#request(msg.id, msg.m, msg.p ?? {});
     } else if (typeof msg.m === "string") {
@@ -305,9 +373,63 @@ export class Tunnel {
     const text = JSON.stringify(msg);
     // A reply too big for one frame becomes an error the caller can act on (they page).
     if (text.length > 8 << 20 || utf8Bytes(text) > 8 << 20) {
-      this.#p0.push(JSON.stringify({ id, e: { message: "That reply is over 8 MiB.", kind: "too_large" } }));
-    } else this.#p0.push(text);
+      this.#queue0({ id, e: { message: "That reply is over 8 MiB.", kind: "too_large" } });
+    } else this.#queueBig(text);
+  }
+
+  /** A request or reply: a big one as pieces behind small frames, to a peer that takes them. */
+  #queueBig(text: string): void {
+    if (text.length <= BULK_MIN || !this.#peerSplits || utf8Bytes(text) > 8 << 20) {
+      this.#p0.push(text);
+      return this.#schedule(true);
+    }
+    this.#p1.push({ text, bytes: 0, bulk: true, off: 0 });
     this.#schedule(true);
+  }
+
+  /** Characters of pieces the peer may yet be sent. */
+  #bulkRoom(): number {
+    return this.#bulkWindow - (this.#txBulk - this.#txBulkAcked);
+  }
+
+  /** Pieces acknowledged up to `b`: how long the last of them took says whether they queue. */
+  #bulkAcked(b: number): void {
+    this.#txBulkAcked = b;
+    let last: { end: number; at: number; full: boolean } | undefined;
+    while (this.#sentPieces.length && this.#sentPieces[0].end <= b) last = this.#sentPieces.shift();
+    // A short piece (a message's last) crosses quicker: its time is no measure.
+    if (!last?.full) return;
+    const now = this.#o.now();
+    const rtt = now - last.at;
+    this.#minRtt = Math.min(this.#minRtt, rtt);
+    if (rtt - this.#minRtt > QUEUE_MS) {
+      // At most once a round trip: the acknowledgements still on their way say the same.
+      if (now - this.#shrunkAt > this.#minRtt) {
+        this.#shrunkAt = now;
+        this.#bulkWindow = Math.max(BULK_MIN_WINDOW, Math.floor(this.#bulkWindow * 0.85));
+      }
+    } else if (rtt - this.#minRtt < QUEUE_MS / 2) this.#bulkWindow = Math.min(BULK_MAX_WINDOW, this.#bulkWindow + PIECE);
+  }
+
+  /** The next piece of the bulk message at the head of p1. */
+  #sendPiece(): void {
+    // Nothing on its way: what was learned under load no longer holds; start again from the first window.
+    if (!this.#sentPieces.length && this.#txBulk === this.#txBulkAcked) this.#bulkWindow = Math.max(this.#bulkWindow, this.#o.bulkWindow);
+    const e = this.#p1[0];
+    const off = e.off ?? 0;
+    let cut = Math.min(e.text.length, off + PIECE);
+    // Never between the halves of a surrogate pair.
+    if (cut < e.text.length) {
+      const c = e.text.charCodeAt(cut - 1);
+      if (c >= 0xd800 && c <= 0xdbff) cut--;
+    }
+    const last = cut >= e.text.length;
+    const piece = e.text.slice(off, cut);
+    e.off = cut;
+    if (last) this.#p1.shift();
+    this.#txBulk += piece.length;
+    this.#sentPieces.push({ end: this.#txBulk, at: this.#o.now(), full: piece.length >= PIECE - 1 });
+    this.#send((last ? PIECE_LAST : PIECE_MORE) + piece);
   }
 
   // ---- sending ------------------------------------------------------------
@@ -422,13 +544,17 @@ export class Tunnel {
         continue;
       }
       const buffered = this.#ch.bufferedAmount;
-      if (this.#p1.length && buffered < this.#o.hardHighWater) {
-        const e = this.#p1.shift()!;
-        this.#p1Bytes -= e.bytes;
-        this.#send(e.text);
+      const head = this.#p1[0];
+      if (head && !head.bulk) {
+        if (buffered >= this.#o.hardHighWater) break; // events wait; so does output behind them
+        this.#p1.shift();
+        this.#p1Bytes -= head.bytes;
+        this.#send(head.text);
         continue;
       }
-      if (this.#p1.length) break; // events wait; so does output behind them
+      // A bulk message (or nothing) heads p1: its pieces and terminal output take turns.
+      const piece = head !== undefined && buffered < this.#o.softHighWater && this.#bulkRoom() > 0;
+      let stream = false;
       if (this.#rr.length) {
         const unacked = this.#windowed ? this.#txTerm - this.#txAcked : 0;
         const hot = this.#hotStream();
@@ -436,14 +562,21 @@ export class Tunnel {
           this.#sendStream(hot);
           continue;
         }
-        if (buffered < this.#o.softHighWater && unacked < this.#o.flowWindow) {
-          this.#sendStream();
-          continue;
-        }
+        stream = buffered < this.#o.softHighWater && unacked < this.#o.flowWindow;
+      }
+      if (piece && (!stream || this.#turn)) {
+        this.#turn = false;
+        this.#sendPiece();
+        continue;
+      }
+      if (stream) {
+        this.#turn = true;
+        this.#sendStream();
+        continue;
       }
       break;
     }
-    // Blocked on the socket: look again shortly.
+    // Blocked on the socket or a window: look again shortly.
     if (this.#p1.length || this.#rr.length) {
       if (!this.#flushTimer && !this.#flushSoon) {
         this.#flushTimer = setTimeout(() => {
@@ -539,6 +672,7 @@ export class Tunnel {
     this.#hot.clear();
     this.#p0 = [];
     this.#p1 = [];
+    this.#joining = [];
     this.#streams.clear();
     this.#rr = [];
     const pending = [...this.#pending.values()];
