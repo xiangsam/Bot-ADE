@@ -471,7 +471,7 @@ export class Session {
       if (it.kind === "tool") this.toolCount++;
     }
     if (it.kind === "tool" && (it.sub || it.bg || it.name === "Agent" || it.name === "Task" || it.name === "spawn_agent")) this.tasks.add(it.id);
-    else if (JSON.stringify(prev) === JSON.stringify(it)) return false;
+    if (JSON.stringify(prev) === JSON.stringify(it)) return false;
     this.items.set(it.id, it);
     if (it.kind === "assistant") this.lastText = it.text;
     return true;
@@ -1286,9 +1286,13 @@ export class AgentManager extends EventEmitter {
     if (this.setupRunning(this.worktreeOf(s)?.id)) return;
     s.pendingPrompt = undefined;
     const withImages = s.pendingImages;
+    const hc = this.hc;
     try {
-      if (withImages) await this.pasteAndSubmit(s, [...withImages.images.map(pathArg), withImages.text].filter((x) => x.trim()));
-      else await this.hc.call("terminal.send", { terminal: s.term.address, text });
+      // In order: a message sent meanwhile (no longer queued behind it) waits for it to be typed.
+      await this.inOrder(s, async () => {
+        if (withImages) await this.pasteAndSubmit(s, [...withImages.images.map(pathArg), withImages.text].filter((x) => x.trim()));
+        else await hc.call("terminal.send", { terminal: s.term.address, text });
+      });
       s.pendingImages = undefined;
       s.sentAny = true;
       s.tail?.lookSoon();
@@ -1685,6 +1689,7 @@ export class AgentManager extends EventEmitter {
     if (s.term.state === "live") return this.view(s);
     // The resumed CLI's background sub-agents are settled again when it ends.
     s.subagentsSettled = false;
+    s.shellsSettled = false;
     const def = PROVIDERS[s.provider];
     const before = s.sessionId;
     if (s.sessionId && !this.canResume(s.provider, s.term.cwd, s.sessionId)) {
@@ -2182,7 +2187,17 @@ export class AgentManager extends EventEmitter {
         ...(it.sub?.ref ? { sub: it.sub.ref } : {}),
       });
     }
-    return out.length ? out.slice(-TASKS_SHOWN) : undefined;
+    if (!out.length) return undefined;
+    // The running ones always show; the settled ones fill what room is left.
+    const running = out.filter((t) => t.status === "running").slice(-TASKS_SHOWN);
+    let room = TASKS_SHOWN - running.length;
+    const kept = new Set(running);
+    for (let i = out.length - 1; i >= 0 && room > 0; i--)
+      if (!kept.has(out[i]!)) {
+        kept.add(out[i]!);
+        room--;
+      }
+    return out.filter((t) => kept.has(t));
   }
 
   /** The CLI ended: its background shells ended with it. */
@@ -2816,7 +2831,8 @@ export class AgentManager extends EventEmitter {
       const state = this.viewState(s);
       try {
         if (state === "working" || state === "blocked" || state === "starting") this.queueMessage(id, r.text);
-        else if (state !== "ended") await this.send(id, r.text);
+        // Ended: a snoozed or resumable one is woken by it, as a message the user sent would.
+        else if (state !== "ended" || this.wakes(s)) await this.send(id, r.text);
       } catch {}
       this.markDirty(id);
     }

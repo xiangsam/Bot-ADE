@@ -547,9 +547,9 @@ export class Hub {
       const link = this.#links.get(one);
       return link && link.state !== "removing" ? this.#fanoutOne(link, m, p, spec) : [];
     }
-    const local = await this.#local(m, { ...p }, via);
+    // The local answer and the machines' together: the slower of them, not the sum.
     const links = [...this.#links.values()].filter((l) => l.state !== "removing");
-    const parts = await Promise.all(links.map((l) => this.#fanoutOne(l, m, p, spec)));
+    const [local, ...parts] = await Promise.all([this.#local(m, { ...p }, via), ...links.map((l) => this.#fanoutOne(l, m, p, spec))]);
     return [...(Array.isArray(local) ? local : []), ...parts.flat()];
   }
 
@@ -656,7 +656,8 @@ export class Hub {
     const app = link.byDaemon.get(daemon);
     if (!app) {
       // An attach in flight: its history may come before its answer.
-      if (link.attaching && ev === "term.data" && link.unmappedBytes < UNMAPPED_MAX) {
+      // Its end or reset too, uncapped, so a terminal that exits mid-attach still says so.
+      if (link.attaching && (ev !== "term.data" || link.unmappedBytes < UNMAPPED_MAX)) {
         const list = link.unmapped.get(daemon) ?? [];
         list.push([ev, d]);
         link.unmapped.set(daemon, list);
@@ -1031,6 +1032,11 @@ export class Hub {
     const chat = async (id: string) => {
       try {
         const r: any = await t.call("chat.open", { id: split(id)!.id });
+        // Closed while it reopened: the close may have reached the daemon first, so close it again.
+        if (!link.chats.has(id)) {
+          if (link.tunnel === t) await t.call("chat.close", { id: split(id)!.id }).catch(() => {});
+          return;
+        }
         const o: any = METHODS["chat.open"].reply!(r, slug, link.rec.name, this.#rewrite(link, id));
         this.#o.emit("chat.reset", { id, items: o?.items ?? [], more: o?.more ?? 0 });
       } catch (e: any) {
@@ -1042,6 +1048,10 @@ export class Hub {
     const sub = async (key: string, s: { id: string; ref: string }) => {
       try {
         const r: any = await t.call("chat.subagent", { id: s.id, ref: s.ref });
+        if (!link.subs.has(key)) {
+          if (link.tunnel === t && str(r?.key)) await t.call("chat.subagent.close", { key: r.key }).catch(() => {});
+          return;
+        }
         const o: any = METHODS["chat.subagent"].reply!(r, slug, link.rec.name, this.#rewrite(link, key));
         this.#o.emit("chat.reset", { id: key, items: o?.items ?? [], more: o?.more ?? 0, sub: o?.sub });
       } catch (e: any) {

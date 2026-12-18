@@ -191,7 +191,7 @@ const ZH: Record<string, string> = {
   "App switcher": "应用切换器",
   "Window switching": "窗口切换",
   "Full Screen": "全屏幕",
-  "Start (New Agent)": "开始（新建智能体）",
+  "Send or Save": "发送或保存",
   "Start (empty window)": "开始（空白窗口）",
   "Previous message": "上一条消息",
   "Next message": "下一条消息",

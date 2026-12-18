@@ -26,6 +26,9 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
   const pinned = signal<number | null>(null);
   let closing: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(closing));
+  /** The pointer is on the list's rows: the row it is on is in view already, and scrolling to it
+   * would move another row under the pointer. */
+  let onList = false;
   const n = () => props.marks.length;
   const inView = () => (props.current >= 0 ? props.current : n() - 1);
   const at = () => focus() ?? inView();
@@ -33,11 +36,13 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
   const from = () => pinned() ?? fromFor(inView());
   const window = computed(() => props.marks.slice(from(), from() + TICKS).map((m, k) => ({ m, i: from() + k })));
   const enter = () => {
+    onList = false;
     clearTimeout(closing);
     if (pinned() === null) pinned.set(from());
     open.set(true);
   };
   const reset = () => {
+    onList = false;
     open.set(false);
     focus.set(null);
     pointer.set(null);
@@ -54,12 +59,14 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
     // restart its transitions on every pixel the pointer moves.
     const p = Math.round(Math.max(0, Math.min(shown - 1, (e.position.y - PAD - SLOT / 2) / SLOT)) * 4) / 4;
     if (p === pointer()) return;
+    onList = false;
     pointer.set(p);
     const f = from() + Math.round(p);
     if (f !== focus()) focus.set(f);
   };
   /** A row of the list under the pointer: the ticks swell there (moved along to show it). */
   const pick = (i: number) => {
+    onList = true;
     focus.set(i);
     pointer.set(null);
     const f = from();
@@ -75,6 +82,7 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
   effect(() => {
     if (!open()) return;
     const i = at();
+    if (onList) return;
     if (i * ROW < top || (i + 1) * ROW > top + ROWS * ROW) top = Math.max(0, (i - Math.floor(ROWS / 2)) * ROW);
     const y = top;
     queueMicrotask(() => scroll?.scrollTo({ y, animated: false }));

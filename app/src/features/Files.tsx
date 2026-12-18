@@ -26,7 +26,14 @@ export function linkedPath(from: string, href: string): string {
     if (seg === "..") {
       if (!parts.length) return "";
       parts.pop();
-    } else if (seg && seg !== ".") parts.push(decodeURIComponent(seg));
+    } else if (seg && seg !== ".") {
+      // A literal "%" ("100%-done.md") isn't an escape: kept as written.
+      let name = seg;
+      try {
+        name = decodeURIComponent(seg);
+      } catch {}
+      parts.push(name);
+    }
   }
   return parts.join("/");
 }
@@ -270,7 +277,7 @@ export function FilesPanel(props: { id: string }) {
                     </If>
                   </View>
                   <Icon name={r().dir ? "folder" : "doc"} size={13} tint={tint("muted-foreground")} />
-                  <Text class="shrink-0 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+                  <Text class={`min-w-0 shrink text-[12px] text-foreground ${query().trim() ? "" : "flex-1"}`} style={{ numberOfLines: 1 }}>
                     {r().name}
                   </Text>
                   {/* Filtered, a file's folder says where it is. */}

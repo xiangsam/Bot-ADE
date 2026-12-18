@@ -15,7 +15,7 @@ set -eu
 RELEASES="${ADE_RELEASES:-https://github.com/xiangsam/Bot-ADE/releases/latest/download}"
 NODE_VERSION="${NODE_VERSION:-v24.21.0}"
 PORT=7440 FROM=""
-usage() { sed -n '7p' "$0" | sed 's/^# //' >&2; exit 2; }
+usage() { sed -n '8p' "$0" | sed 's/^# //' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) [ $# -ge 2 ] || usage; PORT="$2"; shift 2 ;;
@@ -107,13 +107,23 @@ else
   echo "made a new operator token: /etc/ade-relay/operator-token"
 fi
 PORT="$("$node" -p 'JSON.parse(require("fs").readFileSync("/etc/ade-relay/config.json","utf8")).listen.port')"
+TLS="$("$node" -p 'JSON.parse(require("fs").readFileSync("/etc/ade-relay/config.json","utf8")).tls ? "s" : ""')"
 
 echo "== The service"
+# The unit is replaced on every update; TLS's LoadCredential= lives in a drop-in, which is kept.
+# Lines uncommented in the unit itself, before there was a drop-in, move there first.
+drop=/etc/systemd/system/ade-relay.service.d
+if [ ! -f "$drop/tls.conf" ] && grep -qs '^LoadCredential=' /etc/systemd/system/ade-relay.service; then
+  mkdir -p "$drop"
+  { echo "[Service]"; grep '^LoadCredential=' /etc/systemd/system/ade-relay.service; } > "$drop/tls.conf"
+  echo "moved the unit's LoadCredential= lines to $drop/tls.conf"
+fi
 sed 's#^ExecStart=/usr/bin/node #ExecStart=/opt/ade-node/current/bin/node #' /opt/ade-relay/ade-relay.system.service > /etc/systemd/system/ade-relay.service
 step systemctl daemon-reload
 step systemctl enable ade-relay
 step systemctl restart ade-relay
-i=0; until curl -fsS "127.0.0.1:$PORT/health" >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 30 ] || { journalctl -u ade-relay -n 30 --no-pager; exit 1; }; sleep 0.5; done
+# Its own certificate names the public host, not 127.0.0.1: -k, only to see that it answers.
+i=0; until curl -kfsS "http$TLS://127.0.0.1:$PORT/health" >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 30 ] || { journalctl -u ade-relay -n 30 --no-pager; exit 1; }; sleep 0.5; done
 echo "the relay answers on port $PORT"
 
 # The firewall is yours: this only looks, and says what would open the port. It changes no rules.
@@ -135,7 +145,7 @@ fi
 echo
 echo "Done. The relay is the system service ade-relay; it starts with the machine and logs to the journal:"
 echo "  systemctl status ade-relay       journalctl -u ade-relay -f       systemctl restart ade-relay"
-echo "Check from your Mac:  curl http://<this server>:$PORT/health"
+echo "Check from your Mac:  curl http$TLS://<this server>:$PORT/health"
 echo "Your cloud provider's firewall may need port $PORT/tcp opened too."
 if [ -f /etc/ade-relay/operator-token ]; then
   echo "Each machine's daemon needs the operator token: copy /etc/ade-relay/operator-token to it"

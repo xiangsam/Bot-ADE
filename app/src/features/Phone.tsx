@@ -206,14 +206,19 @@ export function PairPhoneSheet(props: { open: boolean; onClose: () => void }) {
   const done = signal<string | null>(null);
   let since = 0;
   let closing: ReturnType<typeof setTimeout> | undefined;
+  // The latest code asked for wins: an earlier one answering late is already superseded.
+  let asked = 0;
   const fetchLink = async () => {
+    const n = ++asked;
     error.set("");
     pairing.set(null);
     try {
-      pairing.set(await pairPhone());
+      const p = await pairPhone();
+      if (n !== asked) return;
+      pairing.set(p);
       nowMs.set(Date.now());
     } catch (e) {
-      error.set((e as Error).message ?? String(e));
+      if (n === asked) error.set((e as Error).message ?? String(e));
     }
   };
   const close = () => {
@@ -260,7 +265,7 @@ export function PairPhoneSheet(props: { open: boolean; onClose: () => void }) {
         when={done()}
         else={
           <View class="h-[248px] w-[248px] items-center justify-center rounded-[10px] border border-line bg-white p-1">
-            <If when={pairing() && !expired()} else={<Text class="text-[12px] text-muted-foreground">{expired() ? tr("This code has expired.") : error() ? "" : tr("Making a code…")}</Text>}>
+            <If when={pairing() && !expired()} else={<Text class="text-[12px] text-[#6e6e73]">{expired() ? tr("This code has expired.") : error() ? "" : tr("Making a code…")}</Text>}>
               <Image src={pairing()!.png} accessibilityLabel={tr("Pairing QR code")} class="h-[236px] w-[236px]" />
             </If>
           </View>

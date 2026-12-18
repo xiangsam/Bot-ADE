@@ -6,6 +6,7 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { errorText, isDirOn, listDirsOn, machineName, projectsOn, recentOn } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 
 /** The last part of a path, for a chip ("/home/ade/app" → "app"). */
@@ -41,8 +42,8 @@ export function RemoteFolderPicker(props: {
     });
     return () => (live = false);
   });
-  // Is it a folder there? Checked as it is typed; the latest answer wins, and until it comes the
-  // old one no longer counts, so a start can't use the previous folder.
+  // Is it a folder there? Checked once typing pauses; the latest answer wins, and until it comes
+  // the old one no longer counts, so a start can't use the previous folder.
   let asked = 0;
   effect(() => {
     const path = props.value.trim();
@@ -52,19 +53,24 @@ export function RemoteFolderPicker(props: {
     untracked(() => props.onCheck(false, ""));
     checking.set(!!path);
     if (!path) return;
-    isDirOn(m, path).then(
-      (r) => {
-        if (n !== asked) return;
-        checking.set(false);
-        problem.set(r.ok ? "" : `No folder ${path} on ${machineName(m)}.`);
-        props.onCheck(r.ok, r.ok ? r.path : "");
-      },
-      (e) => {
-        if (n !== asked) return;
-        checking.set(false);
-        problem.set(`${errorText(e, undefined, m)}.`);
-      },
+    const t = setTimeout(
+      () =>
+        isDirOn(m, path).then(
+          (r) => {
+            if (n !== asked) return;
+            checking.set(false);
+            problem.set(r.ok ? "" : `No folder ${path} on ${machineName(m)}.`);
+            props.onCheck(r.ok, r.ok ? r.path : "");
+          },
+          (e) => {
+            if (n !== asked) return;
+            checking.set(false);
+            problem.set(`${errorText(e, undefined, m)}.`);
+          },
+        ),
+      250,
     );
+    return () => clearTimeout(t);
   });
   return (
     <View class="gap-2">
@@ -128,16 +134,24 @@ export function RemoteFolderPicker(props: {
 export function RemoteBrowser(props: { machine: string; start: string; onPick: (path: string) => void }) {
   const at = signal<{ path: string; dirs: string[]; truncated: boolean } | null>(null);
   const error = signal("");
+  // A listing on its way: the folder shown is no longer the one to use.
+  const loading = signal(false);
   // The latest listing asked for wins.
   let asked = 0;
   const go = (path: string) => {
     const n = ++asked;
     const m = props.machine;
     error.set("");
+    loading.set(true);
     listDirsOn(m, path).then(
-      (r) => n === asked && at.set(r),
+      (r) => {
+        if (n !== asked) return;
+        loading.set(false);
+        at.set(r);
+      },
       (e) => {
         if (n !== asked) return;
+        loading.set(false);
         // A typed path that isn't a folder there: start from home instead.
         if (!at() && path !== "~") return go("~");
         error.set(errorText(e, undefined, m));
@@ -172,16 +186,22 @@ export function RemoteBrowser(props: { machine: string; start: string; onPick: (
         <Text class="min-w-0 flex-1 font-mono text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
           {at()?.path ?? "…"}
         </Text>
-        <Button label="Use This Folder" size="small" variant="prominent" disabled={!at()} onPress={() => at() && props.onPick(at()!.path)} />
+        <Button label="Use This Folder" size="small" variant="prominent" disabled={!at() || loading()} onPress={() => at() && !loading() && props.onPick(at()!.path)} />
       </View>
       <Scroll class="max-h-[168px]">
+        <If when={loading()}>
+          <View class="h-[26px] flex-row items-center gap-2 px-3">
+            <Spinner size={11} />
+            <Text class="text-[12px] text-faint">Loading…</Text>
+          </View>
+        </If>
         <If when={error()}>
           <Text class="px-3 py-2 text-[12px] text-destructive">{error()}</Text>
         </If>
-        <If when={at() && !at()!.dirs.length && !error()}>
+        <If when={at() && !loading() && !at()!.dirs.length && !error()}>
           <Text class="px-3 py-2 text-[12px] text-faint">No folders in here.</Text>
         </If>
-        <Each of={at()?.dirs ?? []} key={(d) => d}>
+        <Each of={loading() ? [] : (at()?.dirs ?? [])} key={(d) => d}>
           {(d) => (
             <BaseButton
               onPress={() => go(join(d()))}

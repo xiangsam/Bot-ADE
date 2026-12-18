@@ -34,7 +34,19 @@ const agentsById = Object.assign(() => agentsMap(), {
 /** The same agent object while nothing in it changed (the core sends every agent it touched). */
 const sameAgent = (prev: Agent | undefined, next: Agent): Agent => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
 const selectedId = signal<string | null>(null);
-const chats = signal<Record<string, ChatItem[]>>({});
+// One signal per chat a view reads (`chatOf`), as with agents: a chunk streamed into one chat wakes
+// what reads that chat, not every chat's readers. `chats()` is the whole map, read without following.
+let chatMap: Record<string, ChatItem[]> = {};
+const chatSigs = new Map<string, ReturnType<typeof signal<ChatItem[] | undefined>>>();
+const chats = Object.assign(() => chatMap, {
+  update(f: (m: Record<string, ChatItem[]>) => Record<string, ChatItem[]>) {
+    batch(() => {
+      const was = chatMap;
+      chatMap = f(was);
+      if (chatMap !== was) for (const [id, s] of chatSigs) if (chatMap[id] !== was[id]) s.set(chatMap[id]);
+    });
+  },
+});
 const viewModes = signal<Record<string, ViewMode>>({});
 const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string; logs?: string; version?: string }>({ running: false, connected: false });
 const newWorkspaceOpen = signal(false);
@@ -91,7 +103,14 @@ export const agentById = (id: string): Agent | undefined => {
 };
 export const selected = () => (selectedId() ? agentById(selectedId()!) : undefined);
 export const selectedAgentId = () => selectedId();
-export const chatOf = (id: string) => chats()[id] ?? [];
+/** Each held list's row ids to their places, for the chunks streamed into it (chat.items). */
+const chatIndexes = new WeakMap<ChatItem[], Map<string, number>>();
+const NO_ITEMS: ChatItem[] = [];
+export const chatOf = (id: string): ChatItem[] => {
+  let s = chatSigs.get(id);
+  if (!s) chatSigs.set(id, (s = signal<ChatItem[] | undefined>(chatMap[id])));
+  return s() ?? NO_ITEMS;
+};
 
 // ---- a turn's end, held a moment in what shows ----------------------------------------------------
 // Shepherd (and any agent handed one message after another) ends a turn and starts the next within
@@ -157,7 +176,13 @@ function holdChat(id: string) {
 function closesOnLeave(id: string): boolean {
   return !(keptOpen.has(id) && chatsHeld.includes(id) && isRemote(untracked(agentsById)[id]));
 }
+/** Each chat's window, numbered: a page asked for under one window isn't put into the next (a
+ * chat.reset, a jump to an old message or back to the latest while it was on its way). */
+const chatEpochs = new Map<string, number>();
+const chatEpoch = (id: string) => chatEpochs.get(id) ?? 0;
+const newWindow = (id: string) => chatEpochs.set(id, chatEpoch(id) + 1);
 function dropChats(ids: string[]) {
+  for (const id of ids) newWindow(id);
   const drop = <T,>(m: Record<string, T>) => {
     const next = { ...m };
     for (const id of ids) delete next[id];
@@ -176,8 +201,10 @@ export async function loadEarlier(id: string, item?: string): Promise<boolean> {
   if (!earlierCount(id) || loadingEarlier.has(id) || chatFull(id)) return false;
   loadingEarlier.add(id);
   try {
+    const epoch = chatEpoch(id);
     const before = chatOf(id)[0]?.id;
     const r = feedless(await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before }));
+    if (chatEpoch(id) !== epoch) return false;
     const was = earlierCount(id);
     batch(() => {
       chats.update((c) => {
@@ -200,13 +227,18 @@ export const CHAT_HELD_MAX = 20_000;
 export const chatFull = (id: string) => chatOf(id).length >= CHAT_HELD_MAX;
 /** Back to `item` (a search hit, a message in Go to Message), in one page; or say why not. */
 async function loadUntil(id: string, item: string) {
-  if (chatOf(id).some((it) => it.id === item) || !earlierCount(id)) return;
-  if (chatFull(id)) return void openAround(id, item);
+  if (chatOf(id).some((it) => it.id === item)) return;
+  // A window around an old message: the item may be after it, where paging back never gets.
+  if (laterCount(id) > 0) return void (await openAround(id, item));
+  if (!earlierCount(id)) return;
+  if (chatFull(id)) return void (await openAround(id, item));
   try {
+    const epoch = chatEpoch(id);
     const before = chatOf(id)[0]?.id;
     // No more than the chat may still take: a message further back is refused, not loaded.
     const room = CHAT_HELD_MAX - chatOf(id).length;
     const r = feedless(await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before, room }));
+    if (chatEpoch(id) !== epoch) return;
     batch(() => {
       chats.update((c) => {
         const held = c[id] ?? [];
@@ -222,8 +254,12 @@ async function loadUntil(id: string, item: string) {
 }
 /** Far back: the chat shows a window around the message instead, and pages forward from there. */
 async function openAround(id: string, item: string) {
+  newWindow(id);
+  const epoch = chatEpoch(id);
   try {
     const r = feedless(await core.call<{ items: ChatItem[]; more: number; later: number }>("chat.around", { id, item }));
+    if (chatEpoch(id) !== epoch) return;
+    newWindow(id);
     batch(() => {
       chats.update((c) => ({ ...c, [id]: r.items }));
       chatMore.update((m) => ({ ...m, [id]: r.more }));
@@ -240,7 +276,9 @@ export async function loadLater(id: string): Promise<boolean> {
   if (!laterCount(id) || loadingLater.has(id) || !held.length) return false;
   loadingLater.add(id);
   try {
+    const epoch = chatEpoch(id);
     const r = feedless(await core.call<{ items: ChatItem[]; later: number }>("chat.later", { id, after: held[held.length - 1].id }));
+    if (chatEpoch(id) !== epoch) return false;
     // Holding too much: the oldest go (they page back in), as the newest come.
     const max = CHAT_HELD_MAX;
     batch(() => {
@@ -402,6 +440,7 @@ function openChat(id: string): Promise<void> {
   const p = (async () => {
     try {
       const r = feedless(await core.call<{ items: ChatItem[]; more?: number; agent: Agent }>("chat.open", { id }));
+      newWindow(id);
       batch(() => {
         chats.update((c) => ({ ...c, [id]: r.items }));
         chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
@@ -579,6 +618,8 @@ export const jumpRequest = () => jumps();
 /** Scroll an agent's chat to one of its items. */
 export async function goToItem(agent: string, item: string) {
   if (selectedId() !== agent) select(agent);
+  // Seen in the chat: from the terminal, the chat comes back first.
+  if (viewModeOf(agent) !== "chat") setViewMode(agent, "chat");
   await chatOpening.get(agent);
   await loadUntil(agent, item);
   jumps.set({ agent, item, n: ++jumpN });
@@ -1531,6 +1572,9 @@ export function matchSends(pending: readonly PendingSend[], items: readonly Chat
       for (let i = items.length - 1; i >= 0 && i >= items.length - 12 && !hit; i--) {
         const it = items[i];
         if (it.kind !== "user" || rows.has(it.id)) continue;
+        // Older than the send: an earlier message of the same words ("continue"), not this one.
+        const ms = it.ts ? Date.parse(it.ts) : NaN;
+        if (ms < p.ms - 5000) continue;
         if (k ? sentKey(it.text).startsWith(k) : (it.images ?? 0) > 0) hit = it;
       }
     }
@@ -1575,7 +1619,8 @@ function failPending(id: string, key: string, why: string) {
 function checkDelivered(id: string, key: string, hold: string) {
   setTimeout(() => {
     if (!untracked(pendingSends)[id]?.some((p) => p.key === key && !p.failed)) return;
-    const a = untracked(agentsById)[id];
+    // The core's own state: the send's own "working" hold must not count as the CLI taking it.
+    const a = coreAgents[id];
     // Still starting, or woken from a snooze with the message waiting for its CLI: not yet.
     if (a && a.state !== "working" && a.state !== "starting" && !a.firstWaiting && !a.prompt) {
       dropPick(id, hold);
@@ -1832,17 +1877,17 @@ export async function pickModel(id: string, model: string, label: string) {
 export async function setEffort(id: string, effort: string) {
   const hold = holdName("effort");
   holdPick(id, hold, { effort }, (a) => a.effort === effort);
-  toast(`Now ${effortLabel(effort)}`);
   const r = await run("Couldn't change the effort", () => core.call<{ effort?: string } | null>("agents.setEffort", { id, effort }));
   if (r === undefined) {
     dropPick(id, hold);
     return;
   }
+  // Said once the CLI has it, never before an error.
   if (r?.effort && r.effort !== effort) {
     dropPick(id, hold);
     patchAgent(id, { effort: r.effort });
     toast(`Now ${effortLabel(r.effort)}`);
-  }
+  } else toast(`Now ${effortLabel(effort)}`);
 }
 /** /goal: set one (the agent starts on it), clear it, or (Codex) pause and resume it. */
 /** Goal changes on their way, per agent: a second press waits for nothing and does nothing. */
@@ -2434,6 +2479,7 @@ export function startStore() {
   });
   core.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number; sub?: SubHeader }) =>
     batch(() => {
+      newWindow(d.id);
       chats.update((c) => ({ ...c, [d.id]: feedless(d).items }));
       chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
       chatLaterSig.update((m) => ({ ...m, [d.id]: 0 }));
@@ -2540,8 +2586,11 @@ export function startStore() {
     // A sub-agent sheet closed meanwhile: its late rows have nowhere to go.
     if (d.id.includes("/sub/") && !untracked(() => chats()[d.id])) return;
     chats.update((c) => {
-      const list = c[d.id] ? [...c[d.id]] : [];
-      const index = new Map(list.map((it, i) => [it.id, i]));
+      const held = c[d.id] ?? [];
+      const list = [...held];
+      // Where each row is: kept with the list and carried on to the next one (a chunk only replaces
+      // or adds rows at the end), not made again over every row at each chunk.
+      const index = chatIndexes.get(held) ?? new Map(held.map((it, i) => [it.id, i]));
       // In a window around an old message nothing new comes (the core holds it back): an unknown
       // row is one trimmed from the top, not one to add at the bottom.
       const detached = laterCount(d.id) > 0;
@@ -2553,6 +2602,13 @@ export function startStore() {
           list.push(it);
         } else list[i] = it;
       }
+      // Holding too much: the oldest go (they page back in), as in loadLater.
+      const cut = list.length - CHAT_HELD_MAX;
+      if (cut > 0) {
+        chatMore.update((m) => ({ ...m, [d.id]: (m[d.id] ?? 0) + cut }));
+        return { ...c, [d.id]: list.slice(cut) };
+      }
+      chatIndexes.set(list, index);
       return { ...c, [d.id]: list };
     });
     prunePending(d.id);

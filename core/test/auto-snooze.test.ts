@@ -159,3 +159,56 @@ test("archiving drops the asleep mark", async () => {
   await r.mgr.archive("a");
   assert.equal(r.mgr.state.state.asleep, undefined);
 });
+
+test("a continue that comes due for a snoozed agent wakes it with the message", async () => {
+  const r = rig();
+  const s = r.add("a");
+  await r.mgr.tickSnooze(now);
+  r.mgr.state.state.resumeAt = { a: { at: now - 1000, text: "continue" } };
+  await r.mgr.tickResumes(now);
+  assert.equal(s.term.state, "live");
+  assert.equal(s.pendingPrompt, "continue");
+  assert.equal(r.mgr.state.state.resumeAt, undefined);
+});
+
+test("a woken agent's background shells end with its CLI again", async () => {
+  const r = rig();
+  const s = r.add("a");
+  await r.mgr.tickSnooze(now);
+  s.shellsSettled = true;
+  await r.mgr.resume("a");
+  assert.equal(s.shellsSettled, false);
+});
+
+test("the first message is typed before one sent while it still goes in", async () => {
+  const r = rig();
+  const s = r.add("a");
+  const typed: string[] = [];
+  const call = r.mgr.hc.call;
+  r.mgr.hc.call = async (m: string, p: any) => {
+    if (m === "terminal.send") {
+      if (p.text === "first") await new Promise((ok) => setTimeout(ok, 100));
+      typed.push(p.text);
+      return { started: true };
+    }
+    return call(m, p);
+  };
+  s.pendingPrompt = "first";
+  const flushing = r.mgr.flushPending(s);
+  await r.mgr.send("a", "second");
+  await flushing;
+  assert.deepEqual(typed.filter((t) => t === "first" || t === "second"), ["first", "second"]);
+});
+
+test("a task row upserted unchanged is no change; running tasks show past the latest twelve", async () => {
+  const r = rig();
+  const s = r.add("a");
+  const row = (i: number, status: string) => ({ id: `t${i}`, kind: "tool", name: "Agent", title: `Agent · job ${i}`, status, sub: {} });
+  assert.equal(s.upsert(row(0, "running")), true);
+  assert.equal(s.upsert(row(0, "running")), false);
+  for (let i = 1; i <= 13; i++) s.upsert(row(i, "done"));
+  const tasks = r.mgr.view(s).tasks;
+  assert.equal(tasks.length, 12);
+  assert.equal(tasks[0].id, "t0");
+  assert.equal(tasks.at(-1).id, "t13");
+});

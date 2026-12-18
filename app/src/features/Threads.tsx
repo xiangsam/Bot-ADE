@@ -93,8 +93,15 @@ function ThreadRow(props: { agent: () => Agent }) {
   );
 }
 
-/** Whether any thread but the one in view needs the user, or has a reply they haven't read. */
-const othersCall = () => botThreads().some((t) => t.id !== selectedAgentId() && (t.unread || t.state === "blocked"));
+/** The most pressing cue among the threads but the one in view, as the sidebar draws them: one
+ * stopped with an error, one waiting on the user, one with a reply they haven't read. */
+const othersCue = () => {
+  const o = botThreads().filter((t) => t.id !== selectedAgentId());
+  if (o.some((t) => t.state === "error")) return { dot: "bg-destructive", label: "A thread stopped with an error" };
+  if (o.some((t) => t.state === "blocked")) return { dot: "bg-warning", label: "A thread needs you" };
+  if (o.some((t) => t.unread)) return { dot: "bg-success", label: "A thread has a new reply" };
+  return null;
+};
 
 export function ThreadPane(props: { room: () => number }) {
   const open = () => unfolded() ?? props.room() >= THREADS_ROOMY;
@@ -119,8 +126,8 @@ export function ThreadPane(props: { room: () => number }) {
             {open() || !current() ? "Threads" : threadTitle(current()!)}
           </Text>
           {/* Folded, one cue: another thread needs you or has a reply. */}
-          <If when={!open() && othersCall()}>
-            <View class="h-[7px] w-[7px] rounded-full bg-success" />
+          <If when={!open() && othersCue()}>
+            <View class={`h-[7px] w-[7px] rounded-full ${othersCue()!.dot}`} accessible accessibilityLabel={othersCue()!.label} />
           </If>
         </View>
         <IconButton icon="plus" label="New Thread…" size="small" tone="muted" onPress={() => void askNewThread()} />

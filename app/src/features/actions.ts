@@ -10,6 +10,7 @@ import {
   setViewMode,
   agents,
   archiveAgent,
+  archiveThread,
   chatOf,
   interrupt,
   forkAgent,
@@ -206,13 +207,15 @@ export function archiveAsks(a: Agent): boolean {
 }
 
 /** Shepherd's General thread, which is never archived. */
-const isInbox = (a: Agent) => a.role === "bot" && threadKind(a) === "general";
+export const isInbox = (a: Agent) => a.role === "bot" && threadKind(a) === "general";
 
 export async function confirmArchive(id: string, title: string, live: boolean) {
   const a = agents().find((x) => x.id === id);
   // Shepherd's Inbox stays: the other threads and routines report to it.
   if (a && isInbox(a)) return;
-  if (a && !archiveAsks(a)) return void archiveAgent(id);
+  // A Shepherd thread goes as the Threads pane archives it: the Inbox shows, not the next agent.
+  const archive = () => (a?.role === "bot" ? archiveThread(id) : archiveAgent(id));
+  if (a && !archiveAsks(a)) return void archive();
   // The last agent in a worktree: say what the worktree holds, and offer to remove it too.
   const tree = lastInTree(a);
   if (tree) {
@@ -243,7 +246,7 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
       { id: "archive", label: "Archive", role: "destructive" },
     ],
   });
-  if (r.action === "archive") archiveAgent(id);
+  if (r.action === "archive") archive();
 }
 
 /** "Open In" for a folder: the installed editors, then the terminals. The first editor gets

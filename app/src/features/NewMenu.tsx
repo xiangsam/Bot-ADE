@@ -31,6 +31,7 @@ import {
   selectedWorkspace,
   setNewWorkspaceOpen,
   startNewAgent,
+  toast,
   worktreeKey,
   worktreeList,
   agents,
@@ -103,10 +104,12 @@ export async function startIn(provider: ProviderId, place: Place) {
   );
 }
 
-/** ⌘N: the last CLI, in the workspace in view; with none yet (a first run), the start screen. */
+/** ⌘N: the last CLI, in the workspace in view; with none yet (a first run), the start screen. A
+ * workspace on another machine asks that machine for the CLI, and says so when it is away. */
 export function startHere() {
   const place = placeInView();
-  if (!place || cliMissing(lastProvider())) return startNewAgent();
+  if (place?.machine && machineBySlug(place.machine)?.state !== "online") return void toast(`${machineName(place.machine)}: ${awayWord(place.machine)}`);
+  if (!place || !installedOn(lastProvider(), place.machine)) return startNewAgent();
   void startIn(lastProvider(), place);
 }
 
@@ -153,7 +156,11 @@ export function newMenuItems(): PickItem[] {
           })),
         ]
       : []),
-    ...(missing.length ? [{ label: "Install More Agents…", icon: "arrow-down" as const, onSelect: () => showInstall(missing[0].id) }] : []),
+    // One missing CLI opens its instructions; more, one item each (the sheet shows one CLI).
+    ...(missing.length === 1 ? [{ label: "Install More Agents…", icon: "arrow-down" as const, onSelect: () => showInstall(missing[0].id) }] : []),
+    ...(missing.length > 1
+      ? [{ label: "Install More Agents", icon: "arrow-down" as const, submenu: missing.map((c) => ({ label: `${PROVIDER_LABEL[c.id]}…`, glyph: c.id, onSelect: () => showInstall(c.id) })) }]
+      : []),
     { type: "separator" as const },
     { label: "New Workspace…", icon: "plus" as const, onSelect: () => setNewWorkspaceOpen(true) },
   ];
@@ -162,7 +169,8 @@ export function newMenuItems(): PickItem[] {
 /** A worktree's row: each CLI, started in that worktree. */
 export function startInWorktreeItems(w: { path: string; repoName: string; machine?: string }): PickItem[] {
   const place: Place = { path: w.path, name: w.repoName, machine: isLocalSlug(w.machine) ? undefined : w.machine };
-  return PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({ label: p.label, onSelect: () => void startIn(p.id, place) }));
+  const offline = !!place.machine && machineBySlug(place.machine)?.state !== "online";
+  return PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({ label: p.label, disabled: offline, onSelect: () => void startIn(p.id, place) }));
 }
 
 /** A pop-up button drawn as a field, so it lines up with the folder field between them. */

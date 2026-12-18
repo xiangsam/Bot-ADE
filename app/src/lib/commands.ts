@@ -83,7 +83,7 @@ const TAKEN: Record<string, string> = {
   "mod+q": "Quit", "mod+h": "Hide", "alt+mod+h": "Hide Others", "mod+m": "Minimize", "mod+w": "Close Window",
   "mod+tab": "App switcher", "mod+space": "Spotlight", "mod+`": "Window switching", "ctrl+mod+f": "Full Screen",
   "mod+c": "Copy", "mod+v": "Paste", "mod+x": "Cut", "mod+a": "Select All", "mod+z": "Undo", "shift+mod+z": "Redo",
-  "mod+enter": "Start (New Agent)", "alt+enter": "Start (empty window)",
+  "mod+enter": "Send or Save", "alt+enter": "Start (empty window)",
   "ctrl+mod+up": "Previous message", "ctrl+mod+down": "Next message", "mod+down": "Jump to latest", "mod+up": "Jump to top",
 };
 /** What already has `key` outside the registry ("Copy"), or null. */

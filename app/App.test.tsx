@@ -18,6 +18,29 @@ test("find in chat: every occurrence in messages (as shown), once per tool row",
   expect(findMatches(items as any, "  ")).toEqual([]);
 });
 
+test("a sent message with no place in the window matches only a row that came after it", async () => {
+  const { matchSends } = await import("./src/store");
+  const ms = Date.parse("2026-01-01T12:00:00Z");
+  const pending = [{ key: "k", text: "continue", images: 0, paths: [], ms }];
+  const old = { id: "u1", kind: "user", text: "continue", ts: "2026-01-01T11:00:00Z" };
+  // An earlier "continue" is not this one: still on its way.
+  expect(matchSends(pending, [old] as any).done.size).toBe(0);
+  // Its own row, a moment later (or one with no time).
+  expect([...matchSends(pending, [old, { id: "u2", kind: "user", text: "continue", ts: "2026-01-01T12:00:01Z" }] as any).rows]).toEqual(["u2"]);
+  expect([...matchSends(pending, [old, { id: "u3", kind: "user", text: "continue" }] as any).rows]).toEqual(["u3"]);
+});
+
+test("a sub-agent's status: its row, else the agent's own list of what it runs, else what it opened with", async () => {
+  const { subStatus } = await import("./src/features/Subagent");
+  const entry = { key: "c1/sub/claude:a1", ref: "claude:a1", title: "Review", sub: { status: "running" } } as any;
+  // Its row paged out of the chat: the agent's tasks say it finished.
+  expect(subStatus(entry, [], [{ id: "t", kind: "agent", title: "Review", status: "done", sub: "claude:a1" }])).toBe("done");
+  expect(subStatus(entry, [], [{ id: "t", kind: "agent", title: "Review", status: "error", sub: "claude:a1" }])).toBe("stopped");
+  expect(subStatus(entry, [])).toBe("running");
+  // Its row in view says so first.
+  expect(subStatus(entry, [{ id: "r", kind: "tool", name: "Agent", title: "Review", status: "error", sub: { ref: "claude:a1" } }] as any, [])).toBe("stopped");
+});
+
 test("slash suggestions: prefix matches first, then substrings; none once an argument starts", async () => {
   const { matchSlash } = await import("./src/features/Composer");
   const cmds = ["compact", "clear", "config", "context", "copy", "add-dir", "skill:compact-notes"].map((name) => ({ name, description: "", kind: "builtin" as const }));
@@ -418,10 +441,25 @@ test("the git action follows the branch: commit, push, pull request, or why not"
   expect(nextAction(st({ detached: true, branch: null }), null).reason).toMatch(/Detached/);
   expect(nextAction(st({ remote: undefined, upstream: undefined, ahead: 1 }), null).reason).toBe("No remote to push to.");
   expect(nextAction(st({ behind: 2 }), null).reason).toMatch(/pull first/);
+  // Diverged: a plain push would be refused.
+  expect(nextAction(st({ ahead: 1, behind: 2 }), null)).toEqual({ kind: "none", reason: "2 behind origin/ade/x: pull first." });
+  expect(nextAction(st({ ahead: 1, behind: 2 }), pr).kind).toBe("none");
   expect(nextAction(st({ gh: false }), null).kind).toBe("none");
   expect(nextAction(st({ branch: "main", upstream: "origin/main", defaultBranch: "main" }), null).kind).toBe("none");
   expect(prText(pr)).toBe("#12 Open · Checks passing");
   expect(prText({ ...pr, state: "MERGED", checks: "none" })).toBe("#12 Merged");
+});
+
+test("review diff: another file in the same panel draws its lines and headers anew", async () => {
+  const app = await open("test/ReviewHarness.tsx", { platform: "macos", width: 380, height: 560 });
+  await app.waitFor("label:Comment on line 42");
+  await app.press("Play other file");
+  // Row 7 was the first file's second header: now it is line 7, with its +.
+  await app.waitFor("label:Comment on line 7");
+  expect(app.shows("label:Comment on line 10")).toBe(true);
+  await app.press("Play other file");
+  await app.waitFor("label:Comment on line 42");
+  expect(app.texts()).toContain("function parse(line: string) {");
 });
 
 test("durations read as clocks", async () => {
@@ -503,6 +541,14 @@ test("review comments: diff lines numbered from their hunks, and the text a comm
   expect(commentRange([rows[0]])).toBe(null);
 });
 
+test("Markdown links: paths from the file's folder; a literal % stays as written", async () => {
+  const { linkedPath } = await import("./src/features/Files");
+  expect(linkedPath("docs/a.md", "b%20c.md#top")).toBe("docs/b c.md");
+  expect(linkedPath("docs/a.md", "../notes/100%-done.md")).toBe("notes/100%-done.md");
+  expect(linkedPath("docs/a.md", "../../x.md")).toBe("");
+  expect(linkedPath("docs/a.md", "https://example.com")).toBe("");
+});
+
 test("routines: typed times become HH:MM; the line reads one time style", async () => {
   const { parseTime, routineLine, timeText } = await import("./src/features/BotHub");
   expect(parseTime("9:00 AM")).toBe("09:00");
@@ -513,6 +559,12 @@ test("routines: typed times become HH:MM; the line reads one time style", async 
   expect(parseTime("9")).toBe(null);
   expect(parseTime("25:00")).toBe(null);
   expect(parseTime("13 pm")).toBe(null);
+  // A 12-hour Mac in Chinese, Japanese or Korean fills the field in this way.
+  expect(parseTime("上午9:00")).toBe("09:00");
+  expect(parseTime("下午9:30")).toBe("21:30");
+  expect(parseTime("午後12:00")).toBe("12:00");
+  expect(parseTime("오전 12:15")).toBe("00:15");
+  expect(parseTime("下午13:00")).toBe(null);
   const now = new Date(2026, 11, 17, 10, 0).getTime();
   const r = { id: "r", title: "t", prompt: "p", enabled: true, createdAt: now, schedule: { kind: "weekdays", time: "09:00" }, next: new Date(2026, 11, 18, 9, 0).getTime() } as any;
   expect(routineLine(r, now)).toBe(`Weekdays at ${timeText("09:00")} · Next: Tomorrow ${timeText("09:00")}`);
@@ -660,7 +712,7 @@ test("shortcuts: one spelling, what a key press records, conflicts and defaults"
   const { takenBy } = await import("./src/lib/commands");
   expect(takenBy("mod+q")).toBe("Quit");
   expect(takenBy("cmd+c")).toBe("Copy");
-  expect(takenBy("mod+enter")).toBe("Start (New Agent)");
+  expect(takenBy("mod+enter")).toBe("Send or Save");
   expect(takenBy("mod+y")).toBe(null);
   expect(keystrokeOf({ key: "k", code: "KeyK", modifiers: mods({ shift: true }) })).toBe(null);
   expect(keystrokeOf({ key: "Shift", code: "ShiftLeft", modifiers: mods({ shift: true }) })).toBe(null);

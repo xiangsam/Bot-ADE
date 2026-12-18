@@ -277,7 +277,7 @@ export class Daemon {
           this.#streamAgent.set(stream, String(p.id));
           s.streams.add(stream);
           // Output that came before the attach answered (its history) goes first, in order.
-          for (const e of this.#unowned.get(stream) ?? []) s.tunnel.emit(e.ev, e.d);
+          for (const e of this.#unowned.get(stream) ?? []) this.#event(e.ev, e.d);
           this.#unowned.delete(stream);
           return r;
         } finally {
@@ -413,8 +413,8 @@ export class Daemon {
       const stream = String(d?.stream);
       const o = this.#owner.get(stream);
       if (!o) {
-        // An attach in flight: its history comes before its answer.
-        if (this.#attaching && ev === "term.data" && this.#unownedBytes < UNOWNED_MAX) {
+        // An attach in flight: its history comes before its answer, and so may its end (uncapped).
+        if (this.#attaching && (ev !== "term.data" || this.#unownedBytes < UNOWNED_MAX)) {
           const list = this.#unowned.get(stream) ?? [];
           list.push({ ev, d });
           this.#unowned.set(stream, list);

@@ -106,6 +106,30 @@ test("a thread's menu archives it (not the Inbox's); the Inbox shows if it was o
   expect((app.menu() ?? []).map((e) => e.label)).not.toContain("Archive…");
 });
 
+test("archiving a thread from the sidebar's Shepherd row archives it as a thread: the Inbox shows", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("label:Release notes, Thread, New reply");
+  await app.waitFor("text:Drafted the release notes.");
+  app.onDialog((d) => (d.title?.startsWith("Archive") ? "Archive" : null));
+  await app.rightClick("label:/^Shepherd, /");
+  await app.chooseMenuItem("Archive…");
+  await app.waitUntil(() => callList(app).includes("threads.archive"));
+  expect(callList(app)).not.toContain("agents.archive");
+  // Still in Shepherd, on the Inbox, not on the next agent down the sidebar.
+  await app.waitFor("text:Shipping it from #app.");
+});
+
+test("folded, the pane's cue says what another thread wants: amber when one needs you", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play threads");
+  await app.waitFor("label:Show Threads");
+  await app.waitFor("label:A thread has a new reply");
+  await app.press("Play thread blocked");
+  await app.waitFor("label:A thread needs you");
+});
+
 test("the pane sits at the top right: folded where the messages need the room, open where it fits", async () => {
   const narrow = await open("test/RemoteAgentHarness.tsx", OPTS);
   await narrow.waitFor("text:Port the parser");

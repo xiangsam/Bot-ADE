@@ -10,6 +10,7 @@ import { commitChanges, createPullRequest, gitStateOf, loadChanges, openWebUrl, 
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Checkbox } from "../ui/Checkbox";
+import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { parseDiff, type FileChange } from "./Changes";
 
@@ -19,6 +20,8 @@ export function nextAction(st: RepoState | null | undefined, pr: PullRequest | n
   if (st.dirty > 0) return { kind: "commit" };
   if (st.detached) return { kind: "none", reason: "Detached HEAD: check out a branch to push." };
   if (!st.hasCommits) return { kind: "none", reason: "Nothing committed yet." };
+  // Ahead and behind: a plain push would be refused as non-fast-forward.
+  if (st.remote && st.ahead > 0 && st.behind > 0) return { kind: "none", reason: `${st.behind} behind ${st.upstream}: pull first.` };
   if (pr && pr.state === "OPEN") return st.ahead > 0 && st.remote ? { kind: "push" } : { kind: "open-pr" };
   if (!st.remote) return { kind: "none", reason: st.ahead ? "No remote to push to." : "Everything is committed." };
   if (st.ahead > 0) return { kind: "push" };
@@ -168,6 +171,8 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
   const picked = signal<Set<string>>(new Set());
   const message = signal("");
   const busy = signal(false);
+  // The files still on their way: no count or checklist yet.
+  const loading = signal(false);
   let lastOpen = false;
   let lastAgent: string | undefined;
   let seq = 0;
@@ -179,15 +184,21 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
       lastAgent = props.agent.id;
       files.set([]);
       picked.set(new Set());
+      loading.set(true);
       const my = ++seq;
       loadChanges(props.agent.id, "uncommitted").then(
         (r) => {
           if (my !== seq) return;
+          loading.set(false);
           const list = parseDiff(r.diff ?? "");
           files.set(list);
           picked.set(new Set(list.map((f) => f.path)));
         },
-        () => my === seq && files.set([]),
+        () => {
+          if (my !== seq) return;
+          loading.set(false);
+          files.set([]);
+        },
       );
     }
     lastOpen = props.open;
@@ -223,9 +234,16 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
         <Text role="header" class="text-[15px] font-semibold text-foreground">
           Commit
         </Text>
-        <Text class="text-[12px] text-muted-foreground">{`${picked().size} of ${files().length} files · in ${props.agent.worktree?.branch ?? props.agent.project}`}</Text>
+        <Text class="text-[12px] text-muted-foreground">
+          {`${loading() ? "Loading changes…" : `${picked().size} of ${files().length} files`} · in ${props.agent.worktree?.branch ?? props.agent.project}`}
+        </Text>
       </View>
-      <View class="max-h-[220px] rounded-[8px] border border-line py-1">
+      <If when={loading()}>
+        <View class="h-[64px] items-center justify-center rounded-[8px] border border-line">
+          <Spinner size={14} />
+        </View>
+      </If>
+      <View class={`max-h-[220px] rounded-[8px] border border-line py-1 ${loading() ? "hidden" : ""}`}>
         <View class="border-b border-line pb-0.5 mb-0.5">
           <CheckRow
             on={picked().size === files().length && files().length > 0}

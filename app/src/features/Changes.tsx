@@ -1,7 +1,7 @@
 // The changes inspector (⌥⌘0): what an agent changed, as files and their diffs. In a worktree,
 // the whole branch against where it started; anywhere, what isn't committed yet. Plain git, run by
 // the core in the agent's folder: the CLI is never involved.
-import { batch, Clipboard, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -209,19 +209,17 @@ export function ChangesPanel(props: { id: string }) {
   const turnNo = computed(() => a()?.turn);
   const working = computed(() => a()?.state === "working");
 
-  // One request at a time: asked again while one runs, it runs once more when that one ends.
-  let running = false;
-  let again = false;
+  // Each request starts at once (a slow one of another machine's holds up none after it); only the
+  // latest one asked shows, and nothing once the panel is gone.
+  let seq = 0;
+  let disposed = false;
+  cleanup(() => (disposed = true));
   const load = async () => {
-    if (running) {
-      again = true;
-      return;
-    }
-    running = true;
+    const mine = ++seq;
     loading.set(true);
     const id = props.id;
     const asked = scope();
-    const current = () => id === props.id && asked === scope();
+    const current = () => !disposed && mine === seq && id === props.id && asked === scope();
     try {
       const r = await loadChanges(id, asked);
       if (!current()) return;
@@ -240,11 +238,7 @@ export function ChangesPanel(props: { id: string }) {
         files.set(null);
       });
     } finally {
-      running = false;
-      if (again) {
-        again = false;
-        void load();
-      } else loading.set(false);
+      if (!disposed && mine === seq) loading.set(false);
     }
   };
   const refresh = () => {
@@ -426,6 +420,9 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
       if (shown) {
         sel.set(null);
         marked.set(null);
+        // The cursor's line may be past this diff's end: start again from the top.
+        cursor.set(-1);
+        scroller?.scrollTo?.({ y: 0, animated: false });
       }
       shown = now;
     }
@@ -479,9 +476,11 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   const onKey = (e: { key: string; modifiers: { shift: boolean; platform: boolean; alt: boolean; control: boolean } }) => {
     const m = e.modifiers;
     if (m.platform || m.alt || m.control) return;
-    const at = cursor() < 0 ? lineAt(0, 1) : cursor();
-    if (e.key === "ArrowDown") moveTo(cursor() < 0 ? at : lineAt(at + 1, 1), m.shift);
-    else if (e.key === "ArrowUp") moveTo(cursor() < 0 ? at : lineAt(at - 1, -1), m.shift);
+    // No cursor yet, or one past a shorter diff's end: the first line.
+    const none = cursor() < 0 || cursor() >= rows().length;
+    const at = none ? lineAt(0, 1) : cursor();
+    if (e.key === "ArrowDown") moveTo(none ? at : lineAt(at + 1, 1), m.shift);
+    else if (e.key === "ArrowUp") moveTo(none ? at : lineAt(at - 1, -1), m.shift);
     else if (e.key === "Escape" && marked()) marked.set(null);
     else if ((e.key === "Enter" || e.key === " ") && at >= 0) {
       cursor.set(at);
@@ -580,39 +579,41 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
 function DiffLine(props: { row: DiffRow; chosen: boolean; cursor?: boolean; first: boolean; onPick: (extend: boolean) => void }) {
   const r = () => props.row;
   const no = () => r().newNo ?? r().oldNo;
-  // The first hunk's header repeats the file; later ones mark a gap.
-  if (r().kind === "head")
-    return (
-      <View class={`flex-row px-2.5 ${props.first ? "h-0 overflow-hidden" : "pt-1"}`}>
-        <Text class="select-text font-mono text-[12px] leading-[17px] text-muted-foreground">{r().text.replace(/^@@[^@]*@@ ?/, "") || "⋯"}</Text>
-      </View>
-    );
-  return (
-    <View
-      class={`group flex-row items-start ${r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : props.chosen ? "bg-selection" : ""}`}
-    >
-      {/* Chosen lines keep their tint, marked by a bar at the gutter's edge. */}
-      <View class={`self-stretch ${props.cursor ? "w-[3px] bg-primary" : props.chosen ? "w-[2px] bg-primary" : "w-[2px]"}`} />
-      {/* The pointer's way in: the keyboard's is the diff itself (one Tab stop, ↑/↓). */}
-      <View
-        role="button"
-        focusable={false}
-        onPress={(e) => props.onPick(!!e?.modifiers?.shift)}
-        accessibilityLabel={`Comment on line ${no() ?? ""}`}
-        class={`h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 ${props.cursor ? "bg-primary/30" : ""}`}
-      >
-        <Text class={`font-mono text-[10px] leading-[17px] text-faint group-hover:hidden ${props.chosen ? "hidden" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
-          {no() != null ? String(no()) : ""}
-        </Text>
-        <View class={`h-[14px] w-[14px] items-center justify-center rounded-[4px] bg-primary ${props.chosen ? "flex" : "hidden group-hover:flex"}`}>
-          <Icon name="plus" size={10} weight={2.2} tint={tint("primary-foreground")} />
-        </View>
-      </View>
-      {/* The sign in its own column: a wrapped line continues under the code, not the sign. */}
-      <Text class={`w-[12px] shrink-0 font-mono text-[12px] leading-[17px] ${r().kind === "add" ? "text-success" : "text-destructive"}`}>
-        {r().kind === "add" || r().kind === "del" ? r().text[0] : ""}
-      </Text>
-      <Text class="min-w-0 flex-1 select-text pr-2.5 font-mono text-[12px] leading-[17px] text-foreground">{r().text.slice(1)}</Text>
+  // The first hunk's header repeats the file; later ones mark a gap. Rows are kept by index, so
+  // another file can turn a header into a line here: the kind is read live, not once.
+  const head = (
+    <View class={`flex-row px-2.5 ${props.first ? "h-0 overflow-hidden" : "pt-1"}`}>
+      <Text class="select-text font-mono text-[12px] leading-[17px] text-muted-foreground">{r().text.replace(/^@@[^@]*@@ ?/, "") || "⋯"}</Text>
     </View>
+  );
+  return (
+    <If when={r().kind !== "head"} else={head}>
+      <View
+        class={`group flex-row items-start ${r().kind === "add" ? "bg-diff-add" : r().kind === "del" ? "bg-diff-del" : props.chosen ? "bg-selection" : ""}`}
+      >
+        {/* Chosen lines keep their tint, marked by a bar at the gutter's edge. */}
+        <View class={`self-stretch ${props.cursor ? "w-[3px] bg-primary" : props.chosen ? "w-[2px] bg-primary" : "w-[2px]"}`} />
+        {/* The pointer's way in: the keyboard's is the diff itself (one Tab stop, ↑/↓). */}
+        <View
+          role="button"
+          focusable={false}
+          onPress={(e) => props.onPick(!!e?.modifiers?.shift)}
+          accessibilityLabel={`Comment on line ${no() ?? ""}`}
+          class={`h-[17px] w-[32px] flex-row items-center justify-end gap-0.5 rounded-[3px] pr-1.5 ${props.cursor ? "bg-primary/30" : ""}`}
+        >
+          <Text class={`font-mono text-[10px] leading-[17px] text-faint group-hover:hidden ${props.chosen ? "hidden" : ""}`} style={{ fontVariant: ["tabular-nums"] }}>
+            {no() != null ? String(no()) : ""}
+          </Text>
+          <View class={`h-[14px] w-[14px] items-center justify-center rounded-[4px] bg-primary ${props.chosen ? "flex" : "hidden group-hover:flex"}`}>
+            <Icon name="plus" size={10} weight={2.2} tint={tint("primary-foreground")} />
+          </View>
+        </View>
+        {/* The sign in its own column: a wrapped line continues under the code, not the sign. */}
+        <Text class={`w-[12px] shrink-0 font-mono text-[12px] leading-[17px] ${r().kind === "add" ? "text-success" : "text-destructive"}`}>
+          {r().kind === "add" || r().kind === "del" ? r().text[0] : ""}
+        </Text>
+        <Text class="min-w-0 flex-1 select-text pr-2.5 font-mono text-[12px] leading-[17px] text-foreground">{r().text.slice(1)}</Text>
+      </View>
+    </If>
   );
 }

@@ -1,6 +1,6 @@
 // Sessions to pick up: the CLIs' own (started in a terminal, or before ADE) and the archived ones.
 // A Mac list: choose a row, then Open (or double-click it, or press Return).
-import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { core, PROVIDER_LABEL } from "../lib/core";
@@ -107,6 +107,15 @@ export function ArchiveDialog() {
         .catch(() => {});
     }, 250);
   });
+  // Opened again, it starts empty (Open Session from a CLI… then shows every session).
+  effect(() => {
+    if (isArchiveOpen()) return;
+    clearTimeout(saidTimer);
+    query.set("");
+    chosen.set(null);
+    said.set({});
+  });
+  cleanup(() => clearTimeout(saidTimer));
   // Another machine's archived agent says which (the same folder can be on two).
   const where = (a: { machine?: string }) => (a.machine ? machineName(a.machine) : "");
   const entries = (): Entry[] =>

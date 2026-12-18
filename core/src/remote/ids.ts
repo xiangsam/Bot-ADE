@@ -269,6 +269,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   // The start page's attachments, before there is an agent; it starts agents on this Mac only.
   "files.stage": LOCAL,
   "fs.apps": LOCAL,
+  "fs.fonts": LOCAL,
   "fs.reveal": { route: "X", params: { id: "A", worktree: "W" } },
   "fs.openIn": { route: "X", params: { id: "A", worktree: "W" } },
   "fs.openAt": { route: "X", params: A },

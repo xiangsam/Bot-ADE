@@ -4,7 +4,9 @@
 # /etc/ade-relay/config.json (it holds only hashes, so 0644 is fine).
 # TLS keys go in through LoadCredential=, since the dynamic user can't read
 # root-only files: set "tls" to /run/credentials/ade-relay.service/cert.pem
-# and .../key.pem.
+# and .../key.pem, and put the two lines below, uncommented, under [Service]
+# in /etc/systemd/system/ade-relay.service.d/tls.conf (install-relay.sh
+# replaces this file on every update and keeps the drop-in).
 [Unit]
 Description=Shepherd relay
 After=network-online.target

@@ -64,6 +64,8 @@ class StubMgr extends EventEmitter {
     const stream = `st${++this.#stream}`;
     // hc hands the history over before attach answers.
     this.emit("term.data", { stream, data: `history of ${id}` });
+    // A short script can end before the attach answers.
+    if (id === "short") this.emit("term.closed", { stream, reason: "exited" });
     return { stream };
   }
   termInput(stream: string, data: string) {
@@ -164,6 +166,16 @@ test("streams belong to the session that attached them", async () => {
   // The session ends: its stream is detached.
   A.hub.close();
   await until(() => mgr.calls.some(([m, s]) => m === "detach" && s === stream));
+});
+
+test("a terminal that ends while it attaches still says so, after its history", async () => {
+  const { connect } = setup();
+  const A = connect("d_aaaaaaaa");
+  const { stream } = await A.hub.call<{ stream: string }>("term.attach", { id: "short" });
+  await until(() => A.events.some(([ev]) => ev === "term.closed"));
+  assert.deepEqual(A.events.filter(([ev]) => ev.startsWith("term.")).map(([ev, d]) => [ev, d.stream]), [["term.data", stream], ["term.closed", stream]]);
+  // It's gone: no input reaches it.
+  await assert.rejects(A.hub.call("term.input", { stream, data: "x" }), (e: any) => e.kind === "not_found");
 });
 
 test("a device's new session ends its old one at once", async () => {

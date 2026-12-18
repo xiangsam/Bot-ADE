@@ -123,7 +123,9 @@ test("a wrong operator token: 401, the link says refused and waits", async () =>
 test("it sends the operator token and the route secret as headers, and refuses a relay that isn't ours", async () => {
   const seen: Record<string, string | undefined>[] = [];
   let features: string[] = ["server-auth", "operator-token", "client-admission"];
+  let proxy502 = false;
   const srv = createServer((req, res) => {
+    if (proxy502) return void res.writeHead(502, { "content-type": "text/html" }).end("<html>Bad Gateway</html>");
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, features }));
   });
   srv.on("upgrade", (req, sock) => {
@@ -149,6 +151,14 @@ test("it sends the operator token and the route secret as headers, and refuses a
   assert.equal(L2.l.error, "not a Shepherd relay");
   assert.equal(seen.length, 0);
   await L2.l.stop();
+  // A proxy's 502 page while the relay restarts is "unreachable": it backs off, never refuses.
+  proxy502 = true;
+  const L3 = link(port, rt);
+  L3.l.start();
+  await until(() => L3.logs.filter((s) => s.includes("unreachable")).length >= 2);
+  assert.ok(!L3.states.includes("refused"));
+  assert.equal(L3.l.error, "relay unreachable");
+  await L3.l.stop();
   srv.close();
 });
 

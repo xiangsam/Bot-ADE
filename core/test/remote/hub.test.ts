@@ -296,6 +296,46 @@ test("reconnect: chats reopen as chat.reset, terminals come back on the same app
   }
 });
 
+test("reconnect: a chat closed while it reopens is closed on the machine; a terminal that ends mid-attach says so", async () => {
+  let n = 0;
+  let gate: (() => void) | null = null;
+  const box = new FakeMachine({
+    "chat.open": async () => {
+      if (n > 0) await new Promise<void>((r) => (gate = r));
+      return { items: [], more: 0, agent: agent("a1") };
+    },
+    "chat.close": () => null,
+    "term.attach": () => {
+      const stream = `d${++n}`;
+      // The reattached one ends before its attach answers.
+      if (n === 2) box.emit("term.closed", { stream, reason: "exited" });
+      return { stream };
+    },
+  });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    await k.hub.request("chat.open", { id: "buildbox:a1" }, "app");
+    const { stream } = (await k.hub.request("term.attach", { id: "buildbox:t1", cols: 80, rows: 24 }, "app")) as any;
+    const seen = k.of("machines").length;
+    box.tunnel!.close(1012, "");
+    await until(() => k.of("machines").slice(seen).some((d) => d.machines.find((m: any) => m.slug === "buildbox")?.state !== "online"));
+    await online(k);
+    await until(() => k.of("term.closed").length === 1);
+    assert.deepEqual(k.of("term.closed")[0], { stream, reason: "exited" });
+    await until(() => gate !== null);
+    // The app lets go while the machine is still reopening it; the close may reach it first.
+    await k.hub.request("chat.close", { id: "buildbox:a1" }, "app");
+    const closes = box.calls.filter((c) => c.m === "chat.close").length;
+    gate!();
+    await until(() => box.calls.filter((c) => c.m === "chat.close").length === closes + 1);
+    assert.equal(box.last("chat.close").id, "a1");
+    assert.equal(k.of("chat.reset").length, 0);
+  } finally {
+    await k.done();
+  }
+});
+
 test("reconnect: terminals reopen first, then chats and sub-agents, four at a time", async () => {
   let n = 0;
   let inFlight = 0;

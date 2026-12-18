@@ -3,8 +3,8 @@
 import { computed, List, Text, View } from "nsh";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { windowState } from "nsh/desktop";
-import type { ChatItem, SubHeader } from "../lib/core";
-import { chatOf, closeSubSheet, earlierCount, loadEarlierSub, subSheetBack, subSheetState, type SubSheetEntry } from "../store";
+import type { AgentTask, ChatItem, SubHeader } from "../lib/core";
+import { agentById, chatOf, closeSubSheet, earlierCount, loadEarlierSub, subSheetBack, subSheetState, type SubSheetEntry } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -12,9 +12,10 @@ import { tint } from "../ui/theme";
 import { modelLabel } from "../ui/Meter";
 import { COLUMN, Row, shortDuration, tokenCount } from "./ChatView";
 
-/** How the sub-agent is doing: its row in the chat it was opened from says so live; a nested one
- * not in view keeps what the core said when it opened. */
-export function subStatus(entry: SubSheetEntry, from: readonly ChatItem[]): SubHeader["status"] {
+/** How the sub-agent is doing: its row in the chat it was opened from says so live; else the
+ * agent's own list of what it runs (its row paged out of the chat); a nested one in neither keeps
+ * what the core said when it opened. */
+export function subStatus(entry: SubSheetEntry, from: readonly ChatItem[], tasks: readonly AgentTask[] = []): SubHeader["status"] {
   const id = entry.ref.replace(/^claude:/, "");
   for (const it of from) {
     if (it.kind !== "tool") continue;
@@ -22,6 +23,8 @@ export function subStatus(entry: SubSheetEntry, from: readonly ChatItem[]): SubH
     const a = it.workflow?.agents.find((x) => x.id === id);
     if (a) return a.state === "running" ? "running" : a.state === "done" ? "done" : "stopped";
   }
+  const t = tasks.find((x) => x.sub === entry.ref);
+  if (t) return t.status === "running" ? "running" : t.status === "done" ? "done" : "stopped";
   return entry.sub.status;
 }
 
@@ -69,7 +72,8 @@ export function SubagentSheet() {
   const key = computed(() => top()?.key ?? "");
   // The chat it was opened from: the agent's, or the sub-agent below it.
   const from = () => (stack().length > 1 ? stack()[stack().length - 2].key : state()?.agent ?? "");
-  const status = computed(() => (top() ? subStatus(top()!, chatOf(from())) : undefined));
+  const tasks = computed(() => agentById(state()?.agent ?? "")?.tasks);
+  const status = computed(() => (top() ? subStatus(top()!, chatOf(from()), tasks()) : undefined));
   const items = () => chatOf(key());
   const provider = () => (top()?.ref.startsWith("codex:") ? "codex" : "claude");
   return (
@@ -119,6 +123,9 @@ export function SubagentSheet() {
           </View>
         }
       >
+        {/* Made again for each sub-agent: each opens at its own end, not where the last was scrolled. */}
+        <Each of={[key()]} key={(k) => k}>
+        {() => (
         <List
           each={items()}
           keyExtractor={(it) => it.id}
@@ -139,6 +146,8 @@ export function SubagentSheet() {
         >
           {(it, i) => <Row agent={key()} item={it} provider={provider()} endTs={items()[i() + 1]?.ts} first={i() === 0} />}
         </List>
+        )}
+        </Each>
       </If>
     </Dialog>
   );

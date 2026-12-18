@@ -227,8 +227,10 @@ function Thumbnails(props: { paths: string[]; agent?: string }) {
   );
 }
 
+/** Images that couldn't be read, by path: a row reused for another message keeps none of them. */
+const brokenImages = signal<Record<string, true>>({});
 function Thumbnail(props: { path: string; more: number; agent?: string }) {
-  const failed = signal(false);
+  const failed = () => !!brokenImages()[props.path];
   const name = () => props.path.split("/").pop() ?? "image";
   // A local image is checked against the agent's own images. A remote agent's is the hub's copy,
   // named by what that machine sent: shown here only, never handed to `open` (the core refuses).
@@ -263,7 +265,7 @@ function Thumbnail(props: { path: string; more: number; agent?: string }) {
           </View>
         }
       >
-        <Image src={fileUrl(props.path)} class="h-full w-full" style={{ objectFit: "cover" }} onError={() => failed.set(true)} />
+        <Image src={fileUrl(props.path)} class="h-full w-full" style={{ objectFit: "cover" }} onError={() => brokenImages.set({ ...untracked(brokenImages), [props.path]: true })} />
       </If>
       <If when={props.more}>
         <View class="absolute inset-0 items-center justify-center bg-black/45">
@@ -411,8 +413,11 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   // Paths of the project's files become links that open in the editor (at the line, if given).
   // In a sub-agent's sheet the files are its agent's: its chat key starts with that agent's id.
   const owner = () => ownerOf(props.agent);
-  const cwd = () => agentById(owner())?.cwd ?? "";
-  const shown = () => (props.find?.ranges.length ? props.item().text : linkFiles(props.item().text, cwd(), fileSetOf(owner())));
+  // Computed: the working agent changes every 60 ms, its folder and files hardly ever, and linking
+  // reads the whole reply each time.
+  const cwd = computed(() => agentById(owner())?.cwd ?? "");
+  const files = computed(() => fileSetOf(owner()));
+  const shown = computed(() => (props.find?.ranges.length ? props.item().text : linkFiles(props.item().text, cwd(), files())));
   const onLink = ({ url }: { url: string }) => {
     const f = parseFileLink(url);
     if (f) return openProjectFile(owner(), f.path, f.line);
@@ -803,18 +808,27 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
 }
 
 /** A tool row's output: its start, or all of it once loaded (Show All asks the core). */
+/** Tool outputs whose whole text is on its way (Show All), by agent and row. */
+const outputsLoading = signal<Record<string, true>>({});
 function ToolOutput(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }> }) {
   const full = () => (props.item().resultChars ? fullOutputOf(props.agent, props.item().id) : undefined);
-  const loading = signal(false);
+  // Kept by row, not in the cell: a list cell reused for another row doesn't carry it over.
+  const key = () => `${props.agent}:${props.item().id}`;
+  const loading = () => !!outputsLoading()[key()];
   const output = () => {
     const f = full();
     if (!f) return props.item().result;
     return f.length > SHOWN_CHARS ? `${f.slice(0, SHOWN_CHARS)}…` : f;
   };
   const showAll = async () => {
-    loading.set(true);
-    await loadFullOutput(props.agent, props.item().id);
-    loading.set(false);
+    const k = key();
+    outputsLoading.set({ ...untracked(outputsLoading), [k]: true });
+    try {
+      await loadFullOutput(props.agent, props.item().id);
+    } finally {
+      const { [k]: _, ...rest } = untracked(outputsLoading);
+      outputsLoading.set(rest);
+    }
   };
   return (
     <View class="gap-2">
@@ -1395,7 +1409,11 @@ export function ChatView(props: { agentId: string }) {
     if (away() && n > seenCount) missed.set(true);
     if (!away()) seenCount = n;
   });
+  let trimTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(trimTimer));
   const toLatest = async () => {
+    clearTimeout(trimTimer);
+    atId = undefined;
     // In a window opened around an old message: the latest first, then to its end.
     if (laterCount(props.agentId)) await reopenLatest(props.agentId);
     list?.scrollToEnd({ animated: !reduced() });
@@ -1403,7 +1421,11 @@ export function ChatView(props: { agentId: string }) {
     missed.set(false);
     seenCount = items().length;
     // Read far back, now at the end: only the latest page kept (earlier pages come back on scroll).
-    setTimeout(() => trimToLatest(props.agentId), 700);
+    // Not if the user scrolled back up meanwhile: the rows they read would go from under them.
+    clearTimeout(trimTimer);
+    trimTimer = setTimeout(() => {
+      if (!untracked(away)) trimToLatest(props.agentId);
+    }, 700);
   };
   // The bot's face stays at the top: past its profile (or with the profile not loaded), a small
   // bar with it pins there, still acting out its state.
@@ -1416,7 +1438,8 @@ export function ChatView(props: { agentId: string }) {
   const currentMark = computed(() => {
     const l = listed();
     const f = firstSeen();
-    if (f < 0 || !l.length || !away()) return -1;
+    // (In a window around an old message the latest isn't held: what shows is always back.)
+    if (f < 0 || !l.length || !(away() || laterCount(props.agentId) > 0)) return -1;
     let id: string | undefined;
     for (let i = Math.min(f, l.length - 1); i >= 0 && !id; i--) if (l[i].kind === "user") id = l[i].id;
     for (let i = f; i < l.length && !id; i++) if (l[i].kind === "user") id = l[i].id;
@@ -1424,20 +1447,32 @@ export function ChatView(props: { agentId: string }) {
   });
   keymap.bind({ "mod+down": toLatest }, { when: "notEditing" });
   // Your own messages, one at a time: ⌃⌘↑ the one before, ⌃⌘↓ the one after (from the end at first).
-  let at = -1;
+  // The message last stepped to, by id (pages coming in above move every index); once scrolled
+  // away from it, from what the view shows instead.
+  let atId: string | undefined;
   const userIndices = () => items().flatMap((it, i) => (it.kind === "user" ? [i] : []));
+  let stepping = 0;
+  const stepFrom = () => {
+    const i = atId ? items().findIndex((it) => it.id === atId) : -1;
+    if (i >= 0) return i;
+    return untracked(away) ? untracked(firstSeen) : -1;
+  };
   const toIndex = (index: number) => {
-    at = index;
+    atId = items()[index]?.id;
+    // Its own scroll, which doesn't count as the user's.
+    stepping = Date.now() + 800;
     list?.scrollToIndex({ index, animated: !reduced(), viewPosition: 0.1 });
   };
   keymap.bind(
     {
       "ctrl+mod+up": () => {
+        const at = stepFrom();
         const us = userIndices();
         const prev = [...us].reverse().find((i) => at < 0 || i < at);
         if (prev !== undefined) toIndex(prev);
       },
       "ctrl+mod+down": () => {
+        const at = stepFrom();
         const next = userIndices().find((i) => at >= 0 && i > at);
         if (next !== undefined) toIndex(next);
         else toLatest();
@@ -1473,6 +1508,9 @@ export function ChatView(props: { agentId: string }) {
     if (!m.length) return current.set(-1);
     const i = ((k % m.length) + m.length) % m.length;
     current.set(i);
+    // A hit in a step's output, not its title: the step opens, so what matched is seen.
+    const it = items()[m[i].index];
+    if (it?.kind === "tool" && m[i].start === undefined && !untracked(expanded)[it.id] && !it.title.toLowerCase().includes(findText().trim().toLowerCase())) toggle(it.id);
     list?.scrollToIndex({ index: m[i].index, animated: !reduced(), viewPosition: 0.3 });
   };
   // A new query starts from the latest match, as chats are read from the end.
@@ -1536,6 +1574,10 @@ export function ChatView(props: { agentId: string }) {
           if (pastProfile() !== e.offset.y > 150) pastProfile.set(e.offset.y > 150);
           const gap = e.contentSize.height - (e.offset.y + e.size.height);
           if (away() !== gap > 120) away.set(gap > 120);
+          // Back up before Jump to Latest's trim: the rows being read stay.
+          if (gap > 120) clearTimeout(trimTimer);
+          // Scrolled by the user: ⌃⌘↑ ↓ step from what shows now.
+          if (Date.now() > stepping) atId = undefined;
           if (gap <= 120) missed.set(false);
           // Read back to the top of what is held: the page before it comes in above.
           if (gap > 120 && e.offset.y < 400 && earlierCount(props.agentId)) void loadEarlier(props.agentId);

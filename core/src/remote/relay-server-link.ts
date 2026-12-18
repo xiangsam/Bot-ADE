@@ -344,7 +344,9 @@ function parse(data: unknown): ControlMessage | null {
   return null;
 }
 
-/** GET /health: the relay's features, or why it couldn't be asked. */
+/** GET /health: the relay's features, or why it couldn't be asked. A non-2xx
+ *  or a body that isn't JSON (a proxy's 502 page while the relay restarts) is
+ *  "unreachable", not "not ours": only real JSON without our features refuses. */
 export function health(endpoint: string, useTls: boolean, timeoutMs = 5_000): Promise<{ features: string[] }> {
   return new Promise((resolve, reject) => {
     const get = useTls ? httpsGet : httpGet;
@@ -355,11 +357,13 @@ export function health(endpoint: string, useTls: boolean, timeoutMs = 5_000): Pr
         if (body.length < 4096) body += c;
       });
       res.on("end", () => {
+        const status = res.statusCode ?? 0;
+        if (status < 200 || status >= 300) return reject(new Error(`HTTP ${status}`));
         try {
           const j = JSON.parse(body);
           resolve({ features: Array.isArray(j?.features) ? j.features.filter((f: unknown) => typeof f === "string") : [] });
         } catch {
-          resolve({ features: [] });
+          reject(new Error("not JSON"));
         }
       });
     });

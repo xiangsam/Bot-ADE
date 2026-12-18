@@ -64,7 +64,7 @@ What it does see:
 
 To turn TLS on:
 
-1. Set `"tls": {"cert": "…/fullchain.pem", "key": "…/privkey.pem"}` in the config. For the system unit, pass the files in with `LoadCredential=` (see the comments in the unit file).
+1. Set `"tls": {"cert": "…/fullchain.pem", "key": "…/privkey.pem"}` in the config. For the system unit, pass the files in with `LoadCredential=` in a drop-in, `/etc/systemd/system/ade-relay.service.d/tls.conf`, which updates keep (see the comments in the unit file).
 2. Run `ade-core serve init --force --tls --public-tls …` on each machine.
 3. Pair again.
 

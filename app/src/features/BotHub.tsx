@@ -32,6 +32,7 @@ import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import type { Mood } from "../ui/shepherd";
 import { PullDown } from "../ui/PullDown";
+import { keyLabel } from "../lib/commands";
 import { stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { Toggle } from "../ui/Toggle";
@@ -77,7 +78,7 @@ export function TodayView() {
     const c = counts();
     const n = (k: number) => `${k} agent${k === 1 ? "" : "s"}`;
     if (!botAgent() || botAgent()!.state === "ended") return { mood: "sleep", line: "Shepherd is asleep. Start it from the sidebar to hand it work." };
-    if (botAgent()!.state === "error") return { mood: "sad", line: "Shepherd stopped with an error. Its terminal (⌘2) says why." };
+    if (botAgent()!.state === "error") return { mood: "sad", line: `Shepherd stopped with an error. Its terminal (${keyLabel("terminal") || "View ▸ Terminal"}) says why.` };
     if (c.needs) return { mood: "alert", line: `${n(c.needs)} need${c.needs === 1 ? "s" : ""} you.` };
     if (c.running) return { mood: "work", line: `Herding ${n(c.running)} at work.` };
     if (c.idle) return { mood: "happy", line: `${n(c.idle)} finished. Nothing needs you.` };
@@ -200,13 +201,17 @@ export function timeText(hhmm: string): string {
   return clock(new Date(2000, 0, 1, h, m).getTime());
 }
 
-/** What was typed in the time field ("9:00 AM", "9am", "21:30", "9.15 pm") as "HH:MM", or null. */
+/** What was typed in the time field ("9:00 AM", "9am", "21:30", "9.15 pm", or a 12-hour Mac's
+ * "上午9:00" / "오후 9:00" as timeText fills it in) as "HH:MM", or null. */
 export function parseTime(text: string): string | null {
-  const m = text.trim().toLowerCase().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/);
+  let t = text.trim().toLowerCase();
+  const eastern = t.match(/上午|下午|午前|午後|오전|오후/)?.[0];
+  if (eastern) t = t.replace(eastern, "").trim();
+  const m = t.match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/);
   if (!m) return null;
   let h = Number(m[1]);
   const min = Number(m[2] ?? 0);
-  const ap = m[3]?.[0];
+  const ap = m[3]?.[0] ?? (eastern ? (/下午|午後|오후/.test(eastern) ? "p" : "a") : undefined);
   if (min > 59) return null;
   if (ap) {
     if (h < 1 || h > 12) return null;
@@ -446,6 +451,8 @@ export function DreamSheet() {
           <Input
             value={dreamTime()}
             onChange={({ value }) => dreamTime.set(value)}
+            onSubmit={() => void save()}
+            submitBehavior="submit"
             autoFocus
             placeholder={timeText("03:00")}
             accessibilityLabel="Time"
@@ -491,8 +498,9 @@ export function RoutineSheet() {
   return (
     <Dialog
       open={!!e()}
-      onOpenChange={(ev) => !ev.open && close()}
-      closeOnEscape
+      // Kept open while it saves: a close then would leave the answer to close the next one.
+      onOpenChange={(ev) => !ev.open && !busy() && close()}
+      closeOnEscape={!busy()}
       accessibilityLabel={e()?.id ? "Edit Routine" : "New Routine"}
       animation="fade"
       backdropClass="bg-transparent"
@@ -571,13 +579,14 @@ export function RoutineSheet() {
             <Button
               label="Delete…"
               variant="destructive"
+              disabled={busy()}
               onPress={async () => {
                 if (await confirmRemoveRoutine(e()!)) close();
               }}
             />
           </If>
           <View class="flex-1" />
-          <Button label="Cancel" onPress={close} />
+          <Button label="Cancel" disabled={busy()} onPress={close} />
           <Button label={e()!.id ? "Save" : "Add Routine"} variant="prominent" disabled={!ready() || busy()} onPress={() => void save()} />
         </View>
       </If>

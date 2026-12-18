@@ -345,3 +345,12 @@ test("codex: an exec_command left running is a background shell until write_stdi
   const e = p.push(out("w1", "Chunk ID: 2\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\n"));
   assert.equal((e.upserts.find((u: any) => u.id === "e1") as any).status, "done");
 });
+
+test("pi: an aborted turn settles its running tools", () => {
+  const p = new PiProjector();
+  p.push(j({ type: "message", id: "1", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "sleep 9" } }] } }));
+  const a = p.push(j({ type: "message", id: "2", message: { role: "assistant", stopReason: "aborted", content: [] } }));
+  const tool = a.upserts.find((u) => u.kind === "tool") as any;
+  assert.deepEqual([tool.id, tool.status, tool.result], ["t1", "error", "Interrupted"]);
+  assert.equal(p.turnState, "done");
+});

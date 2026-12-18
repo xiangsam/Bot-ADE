@@ -45,4 +45,10 @@ test("the effort menus: titled, Fast Mode only for an Opus model; Codex's in its
     "codex effort: Reasoning effort (off) | ✓Persistent (off) | ✓Fast mode (off) | — | Change in Terminal…",
   );
   expect(line(app.texts(), "codex mode:")).toBe("codex mode: Access (off) | ✓Default access | — | ✓Plan Mode | — | Change in Terminal…");
+  // Snoozed: nothing reaches its CLI until a message wakes it.
+  expect(line(app.texts(), "snoozed effort:")).toBe(
+    "snoozed effort: Reasoning effort (off) | Low (off) | Medium (off) | ✓High (off) | Extra High (off) | Max (off)",
+  );
+  // A model just picked counts before its first reply names it.
+  expect(line(app.texts(), "opus pick effort:")).toContain("Fast Mode…");
 });

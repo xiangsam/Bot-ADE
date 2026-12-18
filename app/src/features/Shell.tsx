@@ -54,13 +54,13 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked } from "../store";
+  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
 import { dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
-import { archiveAsks, confirmArchive } from "./actions";
+import { archiveAsks, confirmArchive, isInbox } from "./actions";
 import { modeIcon } from "../lib/modeicons";
 import { cliMissing, showInstall, Welcome } from "./Welcome";
 
@@ -310,7 +310,7 @@ export function EmptyState() {
             </If>
             <BaseButton
               onPress={start}
-              disabled={busy() || !ready() || missing()}
+              disabled={busy() || !ready()}
               accessibilityLabel={missing() ? `${label()} isn't installed` : `Start ${label()}`}
               tooltip={missing() ? `${label()} isn't installed` : undefined}
               class={`h-[26px] w-[26px] items-center justify-center rounded-full ${ready() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
@@ -385,21 +385,23 @@ export function CommandPalette() {
     ];
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: shortcutOf("switchView") });
-      if (a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: shortcutOf("interrupt") });
-      if (cyclesMode(a) && !a.prompt)
+      // Its machine away: the rest are asked of that machine, so only this Mac's stay.
+      const away = agentOffline(a);
+      if (!away && a.state === "working") list.push({ id: "interrupt", label: "Interrupt", group: "Actions", shortcut: shortcutOf("interrupt") });
+      if (!away && cyclesMode(a) && !a.prompt)
         list.push({ id: "cycleMode", label: a.provider === "pi" ? "Next Thinking Level" : "Next Permission Mode", group: "Actions", shortcut: shortcutOf("cycleMode"), keywords: ["mode", "plan", "accept edits", "permissions", "thinking", "shift tab"] });
-      if (a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
-      if (!a.scratch) list.push({ id: "changes", label: "Show Changes", group: "Actions", shortcut: shortcutOf("changes"), keywords: ["diff", "git"] });
-      const step = gitStep(a);
+      if (!away && a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
+      if (!away && !a.scratch && a.role !== "bot") list.push({ id: "changes", label: "Show Changes", group: "Actions", shortcut: shortcutOf("changes"), keywords: ["diff", "git"] });
+      const step = away ? undefined : gitStep(a);
       if (step) list.push({ id: "git", label: step.label, group: "Actions", keywords: ["git", "commit", "push", "pull request"] });
       if (a.provider !== "shell") list.push({ id: "find", label: "Find in Conversation…", group: "Actions", shortcut: shortcutOf("find"), keywords: ["search"] });
-      if (!a.role) {
+      if (!away && !a.role) {
         list.push({ id: "pin", label: a.pinned ? `Unpin “${a.title}”` : `Pin “${a.title}”`, group: "Actions", shortcut: shortcutOf("pin") });
         const resting = !(a.state === "working" || a.state === "starting" || a.state === "blocked" || a.state === "error");
         if (isSnoozed(a)) list.push({ id: "unsnooze", label: `Bring Back “${a.title}”`, group: "Actions" });
         else if (resting) snoozeChoices().forEach((c, i) => list.push({ id: `snooze:${i}`, label: `Remind Me Later: ${choiceText(c)}`, group: "Actions", keywords: ["later", "remind", "hide"] }));
       }
-      list.push({ id: "archive", label: `Archive “${a.title}”${archiveAsks(a) ? "…" : ""}`, group: "Actions" });
+      if (!away && !isInbox(a)) list.push({ id: "archive", label: `Archive “${a.title}”${archiveAsks(a) ? "…" : ""}`, group: "Actions" });
     }
     // ">": actions only, as Xcode's Open Quickly reads a prefix (filtered here, not by the list).
     const q = query();

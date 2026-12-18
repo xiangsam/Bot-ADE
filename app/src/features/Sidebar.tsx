@@ -141,7 +141,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
         <Spinner size={11} role="faint" />
       </If>
       {/* A server that runs is fine, not busy: a steady dot, never a ring. */}
-      <If when={a().role === "service" && a().state !== "ended" && a().state !== "error"}>
+      <If when={a().role === "service" && a().state !== "ended" && a().state !== "error" && a().state !== "blocked"}>
         <View class="h-[6px] w-[6px] rounded-full bg-success" />
       </If>
       <If when={a().state === "blocked"}>
@@ -150,7 +150,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       <If when={a().state === "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-destructive" />
       </If>
-      <If when={a().unread && a().state !== "working" && a().state !== "blocked" && a().state !== "error"}>
+      <If when={a().unread && !busy() && a().state !== "blocked" && a().state !== "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
       <If when={quiet() && a().role !== "service"}>
@@ -451,8 +451,10 @@ function Workspaces() {
   };
   const more = () => workspaces().filter((w) => !shown().some((s) => s.key === w.key));
   // The chip that gives way when the row is short: the last repo shown, unless it is the chosen
-  // one (a chosen name always shows whole); then the other.
-  const squeezed = () => {
+  // one (a chosen name always shows whole); then the other. With More too, both give way, so
+  // More stays in the track at the sidebar's narrowest.
+  const squeezed = (key: string) => more().length > 0 || key === squeezedKey();
+  const squeezedKey = () => {
     const list = shown();
     if (list.length < 2) return undefined;
     const last = list[list.length - 1];
@@ -466,7 +468,7 @@ function Workspaces() {
         <View class="mx-2 flex-row items-center gap-0.5 overflow-hidden rounded-[8px] bg-selection/60 p-[2px]" role="radiogroup" accessibilityLabel="Workspaces">
           <Chip k={null} name="All" />
           <Each of={shown()} key={(w) => w.key}>
-            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={squeezed() === w().key} machine={w().machine} />}
+            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={squeezed(w().key)} machine={w().machine} />}
           </Each>
           <If when={more().length > 0}>
             <View
@@ -540,7 +542,8 @@ function Footer() {
 }
 
 export function Sidebar() {
-  const empty = () => TIME_ORDER.every((k) => timeSections()[k].length === 0);
+  // A machine that revoked this Mac or needs an update keeps its header with no agents listed.
+  const empty = () => TIME_ORDER.every((k) => timeSections()[k].length === 0) && !machineGroups()?.length;
   effect(() => {
     if (primed) return;
     if (TIME_ORDER.some((k) => timeSections()[k].length)) primed = true;
@@ -586,7 +589,10 @@ export function Sidebar() {
         />
       </View>
       <Scroll class="flex-1" contentClass="pb-3">
-        <BotRow />
+        {/* Shepherd's row is an option too (first in ↑ ↓ order), in its own list above the chips. */}
+        <View role="listbox" accessibilityLabel="Shepherd" onFocusIn={() => setListActive(true)}>
+          <BotRow />
+        </View>
         <Workspaces />
         {/* The agent rows alone are the list: ↑ ↓ and Return work once one has the focus. */}
         <View role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>

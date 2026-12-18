@@ -157,7 +157,14 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const toggle = (o: Card["options"][number]) => {
     if (inert()) return;
     toggled.set({ ...toggled(), [o.label]: !isChecked(o) });
-    void pressKeys(props.agent.id, o.keys, o.label);
+    void pressKeys(props.agent.id, o.keys, o.label).then((r) => {
+      // The keys never reached the CLI: the tick goes back to what its screen shows.
+      if (r === undefined) {
+        const t = { ...toggled() };
+        delete t[o.label];
+        toggled.set(t);
+      }
+    });
   };
   // A row that takes a typed answer opens its field; the keys go with the text, on Return.
   const choose = (o: Card["options"][number]) => {
@@ -372,7 +379,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
               });
             }}
             disabled={inert()}
-            accessibilityLabel="Cancel the prompt (Escape)"
+            accessibilityLabel="Cancel the prompt"
             class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           >
             <Text class="text-[11px] text-muted-foreground">Cancel</Text>
@@ -752,6 +759,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             size="small"
             tone={props.agent.goal?.status === "active" ? "accent" : "muted"}
             selected={goalOpen()}
+            disabled={offline()}
             onPress={() => {
               // An achieved goal makes way for the next one.
               if (props.agent.goal?.status === "achieved") hideAchieved(props.agent);
@@ -759,7 +767,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             }}
           />
         </If>
-        <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => offlineInert(offline(), modelMenu(props.agent))} searchLabel="Filter models" />
+        <If when={props.agent.provider !== "shell"}>
+          <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => offlineInert(offline(), modelMenu(props.agent))} searchLabel="Filter models" />
+        </If>
         <If when={hasEffort(props.agent)}>
           <PickDown
             keep
@@ -869,6 +879,9 @@ export function modelMenu(a: Agent) {
   ];
 }
 
+/** Snoozed by Shepherd: its terminal is gone until a message wakes it. */
+const snoozed = (a: Agent) => !!a.asleep && a.state === "ended";
+
 /** Claude Code and Codex take an effort level (Pi's thinking is its mode). */
 const hasEffort = (a: Agent) => a.provider === "claude" || a.provider === "codex";
 const hasGoals = hasEffort;
@@ -889,12 +902,13 @@ export function effortMenu(a: Agent): any[] {
       ...effortsFor("claude", "", a.machine).map((o) => ({
         label: o.label,
         checked: o.id === a.effort,
-        disabled: !!a.prompt,
+        // Snoozed: its CLI is stopped, and nothing reaches it until a message wakes it.
+        disabled: !!a.prompt || snoozed(a),
         onSelect: () => o.id !== a.effort && void setEffort(a.id, o.id),
       })),
       // Claude Code's /fast is for Opus models only.
-      ...(/opus/i.test(a.usage?.model ?? a.model ?? "")
-        ? [sep, { label: "Fast Mode…", icon: "bolt", onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") }]
+      ...(/opus/i.test(a.modelChoice?.id ?? a.usage?.model ?? a.model ?? "")
+        ? [sep, { label: "Fast Mode…", icon: "bolt", disabled: snoozed(a), onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") }]
         : []),
     ];
   if (a.provider === "codex")
@@ -903,7 +917,7 @@ export function effortMenu(a: Agent): any[] {
       { label: a.effort ? effortText(a) : "Model default", checked: true, disabled: true },
       ...(a.fast ? [{ label: "Fast mode", icon: "bolt", checked: true, disabled: true }] : []),
       sep,
-      { label: "Change in Terminal…", icon: "terminal", onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
+      { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
     ];
   return [];
 }
@@ -925,14 +939,14 @@ export function modeMenu(a: Agent): any[] {
   return [
     { label: set?.label ?? "Mode", disabled: true },
     ...(list.length
-      ? list.map((m) => ({ label: m, icon: modeIcon(a.provider, m), checked: m === current, disabled: !!a.prompt, onSelect: () => m !== current && void setMode(a.id, m) }))
+      ? list.map((m) => ({ label: m, icon: modeIcon(a.provider, m), checked: m === current, disabled: !!a.prompt || snoozed(a), onSelect: () => m !== current && void setMode(a.id, m) }))
       : [{ label: current, icon: modeIcon(a.provider, current), checked: true, onSelect: () => {} }]),
     { type: "separator" as const },
     // Codex's Plan mode sits beside its access level, toggled in place.
     ...(a.provider === "codex" && a.state !== "ended"
       ? [{ label: "Plan Mode", checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
       : []),
-    { label: "Change in Terminal…", icon: "terminal", onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
+    { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
 }
 
@@ -965,7 +979,7 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
     return keymap.bind({ escape: props.onClose }, { when: "always" });
   });
   // The core takes up to 4,000 characters.
-  const ready = () => !!goalLine(text()) && goalLine(text()).length <= 4000 && !props.agent.prompt;
+  const ready = () => !!goalLine(text()) && goalLine(text()).length <= 4000 && !asking();
   // Closes at once (the goal shows set); on an error it opens again with the text to try again.
   const submit = async () => {
     if (!ready()) return;
@@ -976,8 +990,8 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
     props.onEdit();
     setTimeout(() => text.set(typed), 0);
   };
-  // A question waits in the CLI: /goal would be typed into it.
-  const asking = () => !!props.agent.prompt;
+  // A question waits in the CLI: /goal would be typed into it. Or its machine is away.
+  const asking = () => !!props.agent.prompt || agentOffline(props.agent);
   return (
     <View class="min-h-[34px] flex-row items-center gap-2 border-b border-line bg-well py-1 pl-3.5 pr-1.5" role="group" accessibilityLabel="The agent's goal" accessibilityLiveRegion="polite">
       <Icon
@@ -1003,7 +1017,7 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
               <If when={props.agent.provider === "codex" && goal()?.status === "paused"}>
                 <Button label="Resume" size="small" disabled={asking()} onPress={() => void setGoal(props.agent.id, "resume")} />
               </If>
-              <Button label="Edit" size="small" onPress={props.onEdit} />
+              <Button label="Edit" size="small" disabled={asking()} onPress={props.onEdit} />
               <Button label="Clear" size="small" disabled={asking()} onPress={() => void setGoal(props.agent.id, "clear")} />
             </If>
           </>
@@ -1019,7 +1033,7 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
           accessibilityLabel="Goal"
           class="min-w-0 flex-1 text-[12px] leading-[18px] text-foreground"
         />
-        <Button label="Set Goal" size="small" variant="prominent" disabled={!ready()} tooltip={asking() ? "Answer the question first" : "The agent keeps going until it is done"} onPress={submit} />
+        <Button label="Set Goal" size="small" variant="prominent" disabled={!ready()} tooltip={props.agent.prompt ? "Answer the question first" : "The agent keeps going until it is done"} onPress={submit} />
         <IconButton icon="close" label="Close (Escape)" tone="muted" size="small" onPress={props.onClose} />
       </If>
     </View>
@@ -1111,13 +1125,15 @@ function RunningStrip(props: { agent: Agent }) {
         break;
       }
     }
-    return { step, began: began ?? step?.ts };
+    return { step, began };
   });
   const step = () => scan().step;
   const since = () => {
     // A message still on its way starts this turn's clock (the transcript's row comes after).
     const sent = inFlightSendsOf(props.agent.id)[0]?.ms;
-    const t = sent ?? (scan().began ? Date.parse(scan().began!) : NaN);
+    // Past the rows scanned (a long turn of its own): when the core saw it start working.
+    const began = scan().began;
+    const t = sent ?? (began ? Date.parse(began) : props.agent.workingSinceMs ?? (scan().step?.ts ? Date.parse(scan().step!.ts!) : NaN));
     return Number.isNaN(t) ? undefined : now() - t;
   };
   const doing = () =>

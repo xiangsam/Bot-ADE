@@ -25,7 +25,7 @@ set -eu
 RELEASES="${ADE_RELEASES:-https://github.com/xiangsam/Bot-ADE/releases/latest/download}"
 NODE_VERSION="${NODE_VERSION:-v24.21.0}"
 FROM="" RELAY="" TOKEN_FILE="" PUBLIC="" NAME="" AS_USER=""
-usage() { sed -n '7,8p' "$0" | sed 's/^# //' >&2; exit 2; }
+usage() { sed -n '11,12p' "$0" | sed 's/^# //' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) [ $# -ge 2 ] || usage; FROM="$2"; shift 2 ;;
@@ -84,7 +84,8 @@ if [ "$(id -u)" = 0 ] && [ -n "$AS_USER" ] && [ "$AS_USER" != root ]; then
   [ -z "$RELAY" ] || set -- "$@" --relay "$RELAY" --token-file -
   [ -z "$PUBLIC" ] || set -- "$@" --public "$PUBLIC"
   [ -z "$NAME" ] || set -- "$@" --name "$NAME"
-  printf '%s\n' "$TOKEN" | runuser -l "$U" -c "export ADE_SYSTEM_UNIT=1 XDG_RUNTIME_DIR=/run/user/$uid ADE_RELEASES='$RELEASES' NODE_VERSION='$NODE_VERSION'; sh $d/install-linux.sh $*"
+  # Its arguments as words, never through a shell string; run from its home, which it can read.
+  (cd "$home" && printf '%s\n' "$TOKEN" | runuser -u "$U" -- env ADE_SYSTEM_UNIT=1 XDG_RUNTIME_DIR="/run/user/$uid" ADE_RELEASES="$RELEASES" NODE_VERSION="$NODE_VERSION" HOME="$home" sh "$d/install-linux.sh" "$@")
   if [ -f "$home/.ade/remote/daemon.json" ]; then
     echo "== The daemon, as a system service"
     ADE_NODE="$home/.local/opt/node/bin/node" "$home/.local/bin/ade-core" serve install-unit --system --user "$U"
@@ -97,7 +98,7 @@ if [ "$(id -u)" = 0 ] && [ -n "$AS_USER" ] && [ "$AS_USER" != root ]; then
   else
     echo
     echo "Installed for $U. Next, point it at your relay and start it (as root):"
-    echo "  sh install-linux.sh --relay relay.example.net:7440 --token-file /etc/ade-relay/operator-token"
+    echo "  sh install-linux.sh --user $U --relay relay.example.net:7440 --token-file /etc/ade-relay/operator-token"
   fi
   exit 0
 fi
@@ -112,10 +113,14 @@ if node_ok "$L/opt/node/bin/node"; then
   echo "using the Node in ~/.local/opt/node"
 elif [ -n "$sysnode" ] && node_ok "$sysnode"; then
   echo "using $sysnode"
-  ln -sfn "$(dirname "$(dirname "$(readlink -f "$sysnode")")")" "$L/opt/node"
+  # Only its node binary: linking its prefix (/usr) would put /usr/bin ahead in the unit's PATH.
+  rm -rf "$L/opt/node"
+  mkdir -p "$L/opt/node/bin"
+  ln -sfn "$(readlink -f "$sysnode")" "$L/opt/node/bin/node"
 elif node_ok /opt/ade-node/current/bin/node; then
   # The relay's own Node, on its server (install-relay.sh): no second copy.
   echo "using the relay's Node in /opt/ade-node"
+  rm -rf "$L/opt/node"
   ln -sfn /opt/ade-node/current "$L/opt/node"
 else
   if [ ! -x "$L/opt/node-$NODE_VERSION/bin/node" ]; then
@@ -129,6 +134,7 @@ else
     step tar -xJf "$TMP/$f" -C "$L/opt/node-$NODE_VERSION.new" --strip-components=1
     mv "$L/opt/node-$NODE_VERSION.new" "$L/opt/node-$NODE_VERSION"
   fi
+  rm -rf "$L/opt/node"
   ln -sfn "node-$NODE_VERSION" "$L/opt/node"
 fi
 node="$L/opt/node/bin/node"

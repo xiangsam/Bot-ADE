@@ -39,8 +39,6 @@ const allGroups = (): { title: string; rows: [string, string][] }[] => [
       ["Your previous / next message", "⌃⌘↑ / ⌃⌘↓"],
       ["Mention a file", "@"],
       ["Recall an earlier message", "↑ in an empty field"],
-      ["Start several agents on one message", "⇧-click or ⇧Space on harnesses"],
-      ["Start, and keep New Agent open for the next", "⌥⌘↩"],
       ["Go to the message field", k("focusComposer")],
       ["Pin or unpin", k("pin")],
       ["Interrupt", k("interrupt")],
@@ -63,7 +61,6 @@ const allGroups = (): { title: string; rows: [string, string][] }[] => [
       ["Find in chat", k("find")],
       ["Next / previous match", `${k("findNext")}  ${k("findPrev")}`],
       ["Answer a question (with the message field empty, or no field focused)", "1 – 9"],
-      ["Start, in New Agent", "⌘↩"],
     ],
   },
 ];

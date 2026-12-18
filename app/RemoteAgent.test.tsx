@@ -108,7 +108,8 @@ test("New Workspace on buildbox: its projects, a path checked there, and a brows
   expect(app.value("label:Folder on buildbox")).toBe("/home/ade/notes");
   await app.waitUntil(() => !app.texts().some((t) => t.startsWith("No folder")));
   for (const m of ["fs.listDirs", "fs.isDir", "projects.list", "projects.recent"]) expect(callList(app)).toContain(m);
-  // Create starts the CLI chosen there, on buildbox.
+  // Create starts the CLI chosen there, on buildbox, once the folder is checked (typing pauses).
+  await app.waitUntil(() => app.enabled("Create"));
   await app.press("Create");
   await app.waitUntil(() => lastCreate(app) !== null);
   expect(lastCreate(app)).toMatchObject({ machine: "buildbox", cwd: "/home/ade/notes", provider: "claude" });
@@ -617,6 +618,22 @@ test("an offline agent's menu says why and offers nothing that needs the machine
   // This Mac's agent still has them.
   await app.hover("label:/^Fix the login form, /");
   await app.waitFor("label:Archive");
+});
+
+test("⌘N in an offline machine's workspace says the machine is away and starts nothing", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play offline");
+  await app.press("Play select parser");
+  await app.waitFor("label:/^Port the parser, on buildbox, buildbox offline/");
+  await app.press("Play start here");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("toasts: ") && t.includes("buildbox: Offline")));
+  expect(callList(app)).not.toContain("agents.create");
+  // Back online, it starts there.
+  await app.press("Play online");
+  await app.press("Play start here");
+  await app.waitUntil(() => lastCreate(app) !== null);
+  expect(lastCreate(app).machine).toBe("buildbox");
 });
 
 test("clicking an offline agent shows the chat's place, no toast; back online, its chat, branch and files read again", async () => {

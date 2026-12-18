@@ -47,7 +47,7 @@ import {
   closeSettings,
   openSettings,
   settings,
-  settingsWindow, undoArchive, undoArchiveInField, chatOf, gitStateOf, pullRequestOf, worktreeList } from "./src/store";
+  settingsWindow, undoArchive, undoArchiveInField, chatOf, gitStateOf, pullRequestOf, worktreeList, agentOffline, isSnoozed } from "./src/store";
 
 startStore();
 
@@ -62,9 +62,10 @@ function applicationMenu() {
   // The sidebar's first nine, as the menu names them (titles only: not every agent update).
   const numbered = computed(() => sidebarOrder().slice(0, 9).map((a) => a.title), { equals: (x, y) => x.join("\n") === y.join("\n") });
   // What the menus show of the agent: not its activity time, which moves with each streamed line.
+  // Its machine going away, a question open and a snooze running out change them too.
   const shownKey = computed(() => {
     const a = selected();
-    return a ? JSON.stringify([a.id, a.title, a.state, a.pinned, a.snoozedUntil, a.unread, a.sessionId, a.provider, a.role, a.scratch, a.cwd, a.worktree?.id]) : "";
+    return a ? JSON.stringify([a.id, a.title, a.state, a.pinned, a.snoozedUntil, a.unread, a.sessionId, a.provider, a.role, a.scratch, a.cwd, a.worktree?.id, agentOffline(a), !!a.prompt, isSnoozed(a)]) : "";
   });
   // The agent's repo state and pull request by content: refreshGit writes the whole record for
   // every agent, and the menu bar is rebuilt only when the selected one's changes.
@@ -141,7 +142,7 @@ function applicationMenu() {
           },
           { type: "separator" },
           { label: isSidebarShown() ? "Hide Sidebar" : "Show Sidebar", shortcut: shortcutOf("sidebar"), onSelect: toggleSidebar },
-          { label: isChangesShown() ? "Hide Changes" : "Show Changes", shortcut: shortcutOf("changes"), disabled: !a, onSelect: () => toggleChanges() },
+          { label: isChangesShown() ? "Hide Changes" : "Show Changes", shortcut: shortcutOf("changes"), disabled: !a || a.role === "bot" || !!a.scratch, onSelect: () => toggleChanges() },
           { type: "separator" },
           { role: "toggleFullScreen" },
         ],

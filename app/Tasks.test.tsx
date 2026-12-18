@@ -17,6 +17,16 @@ test("the toolbar Background menu lists sub-agents and shells; a sub-agent opens
   expect(app.count("Background, Finished, some stopped")).toBe(0);
 });
 
+test("a shell picked from the menu in Terminal view brings the chat back, where its row is", async () => {
+  const app = await open("test/TasksHarness.tsx", { platform: "macos", width: 720, height: 520 });
+  await app.press("Step terminal");
+  expect(app.texts()).toContain("view: terminal");
+  await app.press("Background, 1 sub-agent · 1 shell running");
+  await app.press("Run the dev server");
+  await app.wait(200);
+  expect(app.texts()).toContain("view: chat");
+});
+
 test("screenshots: the menu open, light and dark", async () => {
   for (const scheme of ["light", "dark"] as const) {
     const app = await open("test/TasksHarness.tsx", { platform: "macos", width: 720, height: 520, colorScheme: scheme });

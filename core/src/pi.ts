@@ -103,7 +103,17 @@ export class PiProjector {
       if (m.stopReason === "error" || m.errorMessage) {
         upserts.push({ id: `${o.id}:err`, kind: "system", text: clip(String(m.errorMessage ?? "Error"), 400), tone: "error", ts });
       }
-      if (m.stopReason === "aborted") upserts.push({ id: `${o.id}:abort`, kind: "system", text: "Interrupted", tone: "warn", ts });
+      if (m.stopReason === "aborted") {
+        upserts.push({ id: `${o.id}:abort`, kind: "system", text: "Interrupted", tone: "warn", ts });
+        // Running tools of an interrupted turn never get results.
+        for (const t of this.tools.values())
+          if (t.status === "running") {
+            if (t.todos) this.todos.stale(t.id);
+            t.status = "error";
+            t.result = "Interrupted";
+            upserts.push({ ...t });
+          }
+      }
       this.turnState = m.stopReason === "toolUse" ? "working" : "done";
     } else if (m.role === "toolResult") {
       const t = this.tools.get(m.toolCallId);
