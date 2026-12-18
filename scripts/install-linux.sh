@@ -113,6 +113,10 @@ if node_ok "$L/opt/node/bin/node"; then
 elif [ -n "$sysnode" ] && node_ok "$sysnode"; then
   echo "using $sysnode"
   ln -sfn "$(dirname "$(dirname "$(readlink -f "$sysnode")")")" "$L/opt/node"
+elif node_ok /opt/ade-node/current/bin/node; then
+  # The relay's own Node, on its server (install-relay.sh): no second copy.
+  echo "using the relay's Node in /opt/ade-node"
+  ln -sfn /opt/ade-node/current "$L/opt/node"
 else
   if [ ! -x "$L/opt/node-$NODE_VERSION/bin/node" ]; then
     need_mb "$L/opt" 260
