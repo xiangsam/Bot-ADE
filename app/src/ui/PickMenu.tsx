@@ -83,11 +83,21 @@ const ITEM =
   "group min-h-[30px] flex-row items-center gap-2.5 rounded-[7px] px-2 py-1 hover:bg-hover focus:bg-hover active:bg-pressed disabled:opacity-45 outline-none";
 
 function Rows(props: { items: readonly (PickItem | null | undefined | false)[]; width: number }) {
-  const rows = () => pickRows(props.items);
+  // Each row keyed by what it is, not where: a list rebuilt while open (an update, a search) can
+  // put a title where a choice was, and a row kept by place would still read it as a choice.
+  const rows = () => {
+    const seen = new Map<string, number>();
+    return pickRows(props.items).map((r) => {
+      const what = r.kind === "item" ? `item:${r.item.label ?? ""}` : r.kind === "sep" ? "sep" : `${r.kind}:${r.text}`;
+      const n = seen.get(what) ?? 0;
+      seen.set(what, n + 1);
+      return { ...r, key: `${what}#${n}` };
+    });
+  };
   // A column for the leading marks only when some row has one: plain lists stay flush.
   const lead = () => rows().some((r) => r.kind === "item" && (r.item.icon || r.item.glyph));
   return (
-    <Each of={rows()} key="index">
+    <Each of={rows()} key={(r) => r.key}>
       {(r) =>
         r().kind === "sep" ? (
           <MenuSeparator class="mx-2 my-1 h-px bg-line" />
@@ -138,7 +148,7 @@ function Face(props: { item: PickItem; lead: boolean; more?: boolean }) {
 function Choice(props: { item: PickItem; lead: boolean; width: number }) {
   return (
     <If
-      when={props.item.submenu}
+      when={props.item?.submenu}
       else={
         <MenuItem
           class={ITEM}

@@ -23,8 +23,8 @@ export function markdownClasses(text: string, opts: { compact?: boolean } = {}):
     taskMarker: "text-muted-foreground",
     taskMarkerChecked: "text-primary",
     // No colour of its own: code in a file link takes the link's.
-    code: "font-mono text-[0.86em] bg-code rounded-[4px] px-1",
-    keyboard: "font-mono text-[0.86em] bg-well border border-line rounded-[4px] px-1",
+    code: "font-mono bg-code rounded-[4px] px-1",
+    keyboard: "font-mono bg-well border border-line rounded-[4px] px-1",
     codeBlock: `${small ? "rounded-[8px]" : "rounded-[10px]"} bg-code border border-line`,
     codeBlockHeader: "px-3 pt-2 text-[11px] text-muted-foreground",
     codeBlockCode: `font-mono text-[12px] ${small ? "leading-[16px] px-3 py-2" : "leading-[18px] px-3 py-2.5"} text-foreground`,

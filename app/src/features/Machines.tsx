@@ -16,7 +16,7 @@ export function CodeText(props: { text: string; class: string }) {
   return (
     <Text class={props.class} accessible accessibilityLabel={props.text.replace(/`/g, "")}>
       <Each of={codeSpans(props.text)} key="index">
-        {(span) => (span().code ? <Text class="font-mono">{span().text}</Text> : <Text>{span().text}</Text>)}
+        {(span) => <Text class={span().code ? "font-mono" : ""}>{span().text}</Text>}
       </Each>
     </Text>
   );

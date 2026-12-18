@@ -361,6 +361,22 @@ test("a long model list: one list under a filter field, your models first, no su
   expect(app.texts()).not.toContain("Opus");
 });
 
+test("filtering the model list moves a group's title up where a model was, and the menu keeps working", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.press("label:Model: Default model. Change");
+  await app.waitFor("label:Filter models");
+  // "o": a few of your models, then the Claude group's title where a model of yours was.
+  await app.type("label:Filter models", "o");
+  await app.waitUntil(() => !app.texts().includes("deepseek-flash"));
+  expect(app.texts()).toContain("Claude");
+  expect(app.texts()).toContain("Opus");
+  expect(app.texts()).toContain("grok-5");
+  await app.type("label:Filter models", "p");
+  await app.waitUntil(() => !app.texts().includes("grok-5"));
+  expect(app.texts()).toContain("Opus");
+});
+
 test("a new agent's first message shows at once, and the transcript's own row takes its place", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");

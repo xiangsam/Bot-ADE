@@ -326,7 +326,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                   <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>
                     {/* The CLI's own key hint ("(y)", "(esc)") repeats the number and Cancel. */}
                     <Each of={codeSpans(option().label.replace(/\s*\((?:y|n|esc|enter)\)$/i, ""))} key="index">
-                      {(span) => (span().code ? <Text class="font-mono text-[12px]">{span().text}</Text> : <Text>{span().text}</Text>)}
+                      {(span) => <Text class={span().code ? "font-mono text-[12px]" : ""}>{span().text}</Text>}
                     </Each>
                   </Text>
                   <If when={option().detail}>
