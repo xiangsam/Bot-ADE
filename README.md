@@ -2,7 +2,7 @@
 
 <img src="app/icon.svg" width="128" alt="Shepherd's icon: a border collie in a blue bandana">
 
-An agentic development environment (ADE) for macOS. Its personal bot, a border collie, herds the other agents. Claude Code, Codex and Pi run as **real CLIs** inside [herdr-core](https://github.com/herdrdev/herdr-core) PTYs. The app shows each one either as a native chat or as the live terminal, and you can switch at any moment, even mid-turn. There is no ACP or headless protocol: the chat is a projection of the CLI's own session transcript, and its status comes from OSC 7501 (or is synthesized for Codex).
+An agentic development environment (ADE) for macOS, which can also run agents on your Linux machines. Its personal bot, a border collie, herds the other agents. Claude Code, Codex and Pi run as **real CLIs** inside [herdr-core](https://github.com/herdrdev/herdr-core) PTYs. The app shows each one either as a native chat or as the live terminal, and you can switch at any moment, even mid-turn. There is no ACP or headless protocol: the chat is a projection of the CLI's own session transcript, and its status comes from OSC 7501 (or is synthesized for Codex).
 
 ```
 NSH app (app/)  ──line JSON/stdio──  ade-core (core/, Node 24)  ──framed hc connect──  herdr-core
@@ -26,6 +26,33 @@ build the DMG and attach it to that tag's release (`.github/workflows/release.ym
 
 
 Requires `hc` (herdr-core), Node 24, and whichever of `claude`, `codex`, `pi` you use.
+
+## Other machines
+
+Shepherd can run agents on your Linux machines too, in the same sidebar, with full control. Both sides dial out to a small relay you run yourself, so neither has to reach the other, and the traffic is end-to-end encrypted. Every download below is checked against its checksum.
+
+**1. The relay**, on a server that your Mac and your machines can reach (as root):
+
+```sh
+curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install-relay.sh
+sudo sh install-relay.sh            # Node 24, the relay as a systemd service on port 7440
+```
+
+Open port 7440/tcp in your cloud provider's firewall. The script opens it in `ufw`, and tells you when an `iptables` firewall blocks it. The operator token every machine needs is saved in `/etc/ade-relay/operator-token`.
+
+**2. Each Linux machine**, as the user the agents should run as (not root). Copy the operator token there first, as a 0600 file:
+
+```sh
+curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install-linux.sh
+sh install-linux.sh --relay relay.example.net:7440 --token-file ~/relay-token
+sudo loginctl enable-linger $USER   # once, so the daemon keeps running after you log out
+```
+
+It installs Node 24, herdr-core and the core in `~/.local`, and starts the daemon (`ade-core serve`) as a systemd user service. On the relay's own server, use `--relay 127.0.0.1:7440 --public relay.example.net:7440`. Then install the agent CLIs you want there and log in to each one.
+
+**3. Pair your Mac:** on the machine, run `ade-core serve pair --wait`, and paste the link it prints in **Settings ▸ Machines ▸ Add Machine…**
+
+To update either one, run its script again: settings, keys and pairings are kept. To install from a checkout instead of a release, `scripts/pack-core.sh --relay` builds both tarballs in `dist/`, and each script takes `--from <tarball>`. The relay also builds as a container (`docker build -t ade-relay relay`). More: [docs/remote.md](docs/remote.md) (machines, pairing, security) and [docs/relay.md](docs/relay.md) (the relay, TLS, proxies, limits).
 
 ## Following sessions
 

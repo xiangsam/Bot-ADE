@@ -10,10 +10,20 @@ There are three parts, and every connection dials out to the relay:
 
 ## Set up a machine
 
-On the machine, as the user the agents should run as (a dedicated user such as `ade` is a good idea):
+The quick way, as the user the agents should run as (a dedicated user such as `ade` is a good idea; not root), with the relay's operator token in a 0600 file:
+
+```sh
+curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install-linux.sh
+sh install-linux.sh --relay relay.example.net:7440 --token-file ~/relay-token
+sudo loginctl enable-linger $USER
+```
+
+`install-linux.sh` does steps 1, 2, 4 and 5 below, and checks every download against its checksum. Run it again to update; settings, keys and pairings are kept. It takes `--public` and `--name` as `serve init` does, and `--from <tarball>` to install a core built with `scripts/pack-core.sh`.
+
+By hand:
 
 1. Install Node 24 or later and herdr-core (`hc`) in `~/.local`.
-2. Unpack the core into `~/.local/share/ade-core`. `scripts/pack-core.sh` on the Mac builds the tarball.
+2. Unpack the core into `~/.local/share/ade-core`. `scripts/pack-core.sh` builds the tarball, and each release has it as `ade-core.tar.gz`.
 3. **Install the agent CLIs you want (Claude Code, Codex, Pi) and log in to each one on that machine yourself.** Shepherd uses whatever is installed and logged in there. Terminal agents need nothing extra.
 4. Point the daemon at your relay. The relay's operator token goes in a file or on stdin, never on the command line:
 
@@ -26,7 +36,7 @@ On the machine, as the user the agents should run as (a dedicated user such as `
    - `--name` sets the name your Mac shows. It defaults to the host name.
 5. Start the daemon as a service: `ade-core serve install-unit`. If it reports that lingering is off, run `loginctl enable-linger $USER` once, so the service keeps running after you log out. Do this before you pair: a pairing link works only while the daemon is running and connected to the relay.
 
-The staged deploy script in `scripts/` does all of this on a fresh host, and prints every step first. Run it with `--dry-run` to see what it would do.
+The staged deploy script in `scripts/` sets up a relay and a machine together on a fresh host over ssh, and prints every step first. Run it with `--dry-run` to see what it would do.
 
 ## Pair your Mac
 

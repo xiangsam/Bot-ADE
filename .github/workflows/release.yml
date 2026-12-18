@@ -43,6 +43,17 @@ jobs:
       - name: Build the DMG
         run: scripts/build-dmg.sh dist
 
+      # For Linux machines and the relay (README ▸ Other machines): fixed names, so
+      # releases/latest/download/<name> is always the newest, and their checksums.
+      - name: Pack the Linux core and the relay
+        run: |
+          scripts/pack-core.sh --out dist/build --relay
+          mkdir -p dist/linux
+          cp dist/build/ade-core-*.tar.gz dist/linux/ade-core.tar.gz
+          cp dist/build/ade-relay-*.tar.gz dist/linux/ade-relay.tar.gz
+          cp scripts/install-linux.sh scripts/install-relay.sh dist/linux/
+          cd dist/linux && shasum -a 256 ade-core.tar.gz ade-relay.tar.gz install-linux.sh install-relay.sh > SHA256SUMS
+
       - uses: actions/upload-artifact@v5
         with:
           name: Shepherd-dmg
@@ -56,7 +67,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.dmg --clobber
+            gh release upload "$TAG" dist/*.dmg dist/linux/* --clobber
           else
-            gh release create "$TAG" dist/*.dmg --title "Shepherd ${TAG#v}" --generate-notes
+            gh release create "$TAG" dist/*.dmg dist/linux/* --title "Shepherd ${TAG#v}" --generate-notes
           fi

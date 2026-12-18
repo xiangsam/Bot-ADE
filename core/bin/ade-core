@@ -4,7 +4,13 @@
 # in $ADE_NODE, the login shell, Homebrew, ~/.local/opt/node (where the Linux deploy puts it) and
 # nvm's newest version.
 # `ade-core serve …` runs the headless daemon for another machine (src/serve.ts) instead.
-here="$(cd "$(dirname "$0")/.." && pwd)"
+# Through any links to this file (~/.local/bin/ade-core on Linux) to the core it ships with.
+self="$0"
+while [ -L "$self" ]; do
+  l="$(readlink "$self")"
+  case "$l" in /*) self="$l" ;; *) self="$(dirname "$self")/$l" ;; esac
+done
+here="$(cd "$(dirname "$self")/.." && pwd)"
 entry="$here/src/main.ts"
 if [ "${1:-}" = serve ]; then
   shift

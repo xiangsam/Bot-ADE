@@ -6,6 +6,26 @@ One relay can serve many machines and many Macs. It needs Node 24 and one open T
 
 ## Install
 
+The quick way, as root on the server:
+
+```sh
+curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install-relay.sh
+sudo sh install-relay.sh              # --port N for another port, --from <tarball> for your own build
+```
+
+It installs Node 24 in `/opt/ade-node` and the relay in `/opt/ade-relay`, and checks both against their checksums. It writes `/etc/ade-relay/config.json` and a new operator token in `/etc/ade-relay/operator-token` (root only, never printed). Then it starts the sandboxed service and checks `/health`. It opens the port in `ufw` when that is active, and tells you when an `iptables` firewall would block it. Run it again to update; the config and the token are kept.
+
+With Docker instead, from a checkout:
+
+```sh
+docker build -t ade-relay relay
+docker run --rm ade-relay node --no-warnings src/main.ts token     # {"token":"…","hash":"…"}
+# config.json: config.example.json with the hash in operatorTokenHashes
+docker run -d --name ade-relay -p 7440:7440 -v "$PWD/config.json:/config/config.json:ro" ade-relay
+```
+
+By hand:
+
 ```sh
 scripts/pack-core.sh --relay          # dist/ade-relay-<version>.tar.gz (production deps only)
 ```
