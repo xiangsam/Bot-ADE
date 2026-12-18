@@ -49,6 +49,7 @@ Promise.all([
           <Control label="Play outdated" run={play.outdated} />
           <Control label="Play long name" run={play.longName} />
           <Control label="Play pair lab" run={play.pairLab} />
+          <Control label="Play bot" run={() => (play.bot(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">
           <Sidebar />

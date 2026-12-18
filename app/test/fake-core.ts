@@ -263,6 +263,14 @@ function setBuildbox(m: Partial<Machine>) {
 
 /** The scripted changes a harness's buttons play. */
 export const play = {
+  /** Shepherd, the personal bot, with a conversation long enough to scroll its profile away. */
+  bot() {
+    CHATS.bot = Array.from({ length: 24 }, (_, i) =>
+      i % 2 ? { id: `bot-r${i}`, kind: "assistant" as const, text: `Reply ${i}: all agents are idle.\n\nNothing needs you right now.` } : { id: `bot-u${i}`, kind: "user" as const, text: `Question ${i}` },
+    );
+    state.agents = [...state.agents.filter((a) => a.id !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot" })];
+    emit("agents", { agents: state.agents, full: true });
+  },
   /** buildbox drops off: its agents stay, dimmed, as the hub's cached copies. */
   offline() {
     setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, state: "offline" as const, lastSeenMs: new Date().setHours(14, 2, 0, 0) } : x)));

@@ -1328,6 +1328,10 @@ export function ChatView(props: { agentId: string }) {
     // Read far back, now at the end: only the latest page kept (earlier pages come back on scroll).
     setTimeout(() => trimToLatest(props.agentId), 700);
   };
+  // The bot's face stays at the top: past its profile (or with the profile not loaded), a small
+  // bar with it pins there, still acting out its state.
+  const pastProfile = signal(false);
+  const pinnedBot = () => agent()?.role === "bot" && items().length > 0 && (pastProfile() || earlierCount(props.agentId) > 0);
   // The ruler: which of the user's messages is in view (the turn the top of the view is in).
   const width = signal(0);
   const firstSeen = signal(-1);
@@ -1452,6 +1456,7 @@ export function ChatView(props: { agentId: string }) {
         }}
         onScroll={(e) => {
           setScrolled(props.agentId, e.offset.y > 4);
+          if (pastProfile() !== e.offset.y > 150) pastProfile.set(e.offset.y > 150);
           const gap = e.contentSize.height - (e.offset.y + e.size.height);
           if (away() !== gap > 120) away.set(gap > 120);
           if (gap <= 120) missed.set(false);
@@ -1547,6 +1552,11 @@ export function ChatView(props: { agentId: string }) {
       >
         {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} />}
       </List>
+      <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
+        <Presence when={pinnedBot()} rise={-6}>
+          <BotBar agentId={props.agentId} />
+        </Presence>
+      </View>
       {/* Beside the text column only: at a narrow chat it would sit over the messages. */}
       <If when={marks().length >= 2 && width() >= 820}>
         <MessageRuler marks={marks()} current={currentMark()} onGo={(m) => void goToItem(props.agentId, m.id)} />
@@ -1621,6 +1631,30 @@ function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
       <If when={props.missed}>
         <View class="absolute right-[-1px] top-[-1px] h-[8px] w-[8px] rounded-full border border-background bg-primary" />
       </If>
+    </View>
+  );
+}
+
+/** Shepherd's face kept at the top of its chat once its profile has scrolled away: small, still
+ * acting out its state, with its name and what it is doing. */
+function BotBar(props: { agentId: string }) {
+  const agent = () => agentById(props.agentId);
+  const doing = () => {
+    const st = agent()?.state;
+    return st === "working" || st === "starting" ? "Working…" : st === "blocked" ? "Needs you" : `On ${agent()?.providerLabel ?? "its CLI"}`;
+  };
+  return (
+    <View
+      role="header"
+      accessibilityLabel={`Shepherd, ${doing()}`}
+      class="mt-2 flex-row items-center gap-2.5 rounded-full border border-border bg-popover-glass py-1 pl-1.5 pr-4 shadow-md"
+      macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
+    >
+      <ShepherdAvatar size={40} mood={moodOf(agent())} />
+      <View class="gap-[1px]">
+        <Text class="text-[13px] font-semibold text-foreground">Shepherd</Text>
+        <Text class="text-[11px] text-muted-foreground">{doing()}</Text>
+      </View>
     </View>
   );
 }
