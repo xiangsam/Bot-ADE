@@ -1,10 +1,10 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
-import { computed, createMotion, effect, openUrl, signal, Text, View } from "nsh";
+import { Clipboard, computed, createMotion, effect, signal, Text, View } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { agentById, agents, attachPaths, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
@@ -56,6 +56,14 @@ function Toolbar(props: { id: string }) {
           <ShepherdAvatar size={22} mood={moodOf(a())} />
         </If>
         <If when={a()?.role !== "bot"}>
+          {/* Where it runs, always said for another machine's agent. */}
+          {/* A long machine name gives way first, then the title. */}
+          <If when={isRemote(a())}>
+            <Text class="min-w-[32px] max-w-[160px] shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={machineName(a()!.machine)}>
+              {machineName(a()!.machine)}
+            </Text>
+            <Text class="text-[13px] text-faint">·</Text>
+          </If>
           <Text class="shrink-0 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
             {project()}
           </Text>
@@ -172,7 +180,12 @@ function scriptsMenu(id: string, list: ProjectScript[]) {
             label: `${x.name}${status(x)}`,
             symbol: x.service ? "server.rack" : "play",
             submenu: [
-              x.run.state === "running" && x.run.url ? { label: "Open in Browser", onSelect: () => void openUrl(x.run!.url!) } : null,
+              // A server on another machine listening on its own localhost: this Mac's would be another one.
+              x.run.state === "running" && x.run.url && x.run.remoteLocal
+                ? { label: "Copy URL", onSelect: () => void Clipboard.writeText(x.run!.url!).then(() => toast(`Copied ${x.run!.url} (it is on that machine)`), () => {}) }
+                : x.run.state === "running" && x.run.url
+                  ? { label: "Open in Browser", onSelect: () => openWebUrl(x.run!.url!) }
+                  : null,
               { label: "Show Output", onSelect: () => select(x.run!.id) },
               x.run.state === "running"
                 ? { label: "Stop", onSelect: () => void stopScriptRun(id, x.run!.id) }

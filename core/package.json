@@ -6,7 +6,19 @@
   "description": "ADE core bridge: herdr-core terminals, transcript projection, app protocol",
   "scripts": {
     "start": "node src/main.ts",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts test/remote/*.test.ts"
   },
-  "engines": { "node": ">=24" }
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "qrcode": "1.5.4",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.1"
+  }
 }

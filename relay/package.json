@@ -1,0 +1,19 @@
+{
+  "name": "ade-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shepherd relay: an authenticated byte pipe between a Mac's core and its remote machines",
+  "license": "Apache-2.0",
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.1"
+  }
+}

@@ -1,0 +1,34 @@
+# Shepherd relay as a system unit with a throwaway user (DynamicUser=yes).
+# Install to /etc/systemd/system/ade-relay.service. Expects Node 24 at
+# /usr/bin/node, the package in /opt/ade-relay and the config at
+# /etc/ade-relay/config.json (it holds only hashes, so 0644 is fine).
+# TLS keys go in through LoadCredential=, since the dynamic user can't read
+# root-only files: set "tls" to /run/credentials/ade-relay.service/cert.pem
+# and .../key.pem.
+[Unit]
+Description=Shepherd relay
+After=network-online.target
+Wants=network-online.target
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/node --no-warnings /opt/ade-relay/src/main.ts --config /etc/ade-relay/config.json
+ExecReload=/bin/kill -HUP $MAINPID
+#LoadCredential=cert.pem:/etc/ade-relay/fullchain.pem
+#LoadCredential=key.pem:/etc/ade-relay/privkey.pem
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+MemoryMax=512M
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target

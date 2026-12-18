@@ -1,5 +1,6 @@
 // Codex rollout (~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl) → chat items.
 import { execFile } from "node:child_process";
+import { lsofPath } from "./remote/platform.ts";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -108,7 +109,9 @@ function changesDiff(changes: ReturnType<typeof fileChanges>): string | undefine
 
 export function codexOpenRollout(pid: number): Promise<string | undefined | null> {
   return new Promise((resolve) => {
-    execFile("/usr/sbin/lsof", ["-p", String(pid), "-Fn"], { timeout: 3000 }, (err, out) => {
+    const lsof = lsofPath();
+    if (!lsof) return resolve(null);
+    execFile(lsof, ["-p", String(pid), "-Fn"], { timeout: 3000 }, (err, out) => {
       // lsof exits 1 when it lists nothing for a live pid; a missing binary or a timeout is a failure.
       if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return resolve(null);
       if (err && (err as any).killed) return resolve(null);

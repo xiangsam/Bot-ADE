@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { messageTime } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentById, agents, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf } from "../store";
+import { agentById, agents, capsOf, chatOf, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, machineName, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -158,7 +158,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
         <Text class="text-[11px] text-faint">From the parent agent</Text>
       </If>
       <If when={shots().length}>
-        <Thumbnails paths={shots()} />
+        <Thumbnails paths={shots()} agent={props.agent} />
       </If>
       <If when={props.item().text || unseen()}>
         <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={messageTime(props.item().ts)} onContextMenu={menu}>
@@ -180,33 +180,38 @@ const fileUrl = (path: string) => "file://" + path.split("/").map(encodeURICompo
 
 /** A message's images as Messages shows them: rounded tiles above the bubble, the fourth saying
  * how many more there are. A press opens the image in Preview. */
-function Thumbnails(props: { paths: string[] }) {
+function Thumbnails(props: { paths: string[]; agent?: string }) {
   const shown = () => props.paths.slice(0, THUMBS);
   const more = () => props.paths.length - THUMBS;
   return (
     <View class={`flex-row flex-wrap justify-end gap-1 ${shown().length > 1 ? "w-[244px]" : ""}`}>
       <Each of={shown()} key="index">
-        {(path, i) => <Thumbnail path={path()} more={i() === THUMBS - 1 && more() > 0 ? more() : 0} />}
+        {(path, i) => <Thumbnail path={path()} agent={props.agent} more={i() === THUMBS - 1 && more() > 0 ? more() : 0} />}
       </Each>
     </View>
   );
 }
 
-function Thumbnail(props: { path: string; more: number }) {
+function Thumbnail(props: { path: string; more: number; agent?: string }) {
   const failed = signal(false);
   const name = () => props.path.split("/").pop() ?? "image";
+  // A local image is checked against the agent's own images. A remote agent's is the hub's copy,
+  // named by what that machine sent: shown here only, never handed to `open` (the core refuses).
+  const owner = () => (props.agent && capsOf(props.agent).reveal ? props.agent : undefined);
+  const remote = () => !!props.agent && isRemote(agentById(ownerOf(props.agent)));
   return (
+    <If when={props.path} else={<PendingThumbnail more={props.more} />}>
     <View
-      role="button"
-      focusable
+      role={remote() ? undefined : "button"}
+      focusable={!remote()}
       accessibilityLabel={props.more ? `${name()} and ${props.more} more images` : name()}
       tooltip={name()}
-      onPress={() => openFile(props.path)}
+      onPress={remote() ? undefined : () => openFile(props.path, owner())}
       onContextMenu={(e: { pagePosition: { x: number; y: number } }) =>
         Menu.popup(
           [
-            { label: "Open in Preview", onSelect: () => openFile(props.path) },
-            { label: "Show in Finder", onSelect: () => revealInFinder(props.path) },
+            ...(remote() ? [] : [{ label: "Open in Preview", onSelect: () => openFile(props.path, owner()) }]),
+            ...(owner() ? [{ label: "Show in Finder", onSelect: () => revealInFinder(props.path, owner()) }] : []),
             { label: "Copy Path", onSelect: () => copy(props.path, "Path") },
           ],
           e.pagePosition,
@@ -224,6 +229,22 @@ function Thumbnail(props: { path: string; more: number }) {
       >
         <Image src={fileUrl(props.path)} class="h-full w-full" style={{ objectFit: "cover" }} onError={() => failed.set(true)} />
       </If>
+      <If when={props.more}>
+        <View class="absolute inset-0 items-center justify-center bg-black/45">
+          <Text class="text-[17px] font-semibold text-white">{`+${props.more}`}</Text>
+        </View>
+      </If>
+    </View>
+    </If>
+  );
+}
+
+/** An image still on its way from another machine: a quiet tile in its place, filled in when the
+ * hub has fetched it (a later chat.items), or left as is when it couldn't. */
+function PendingThumbnail(props: { more: number }) {
+  return (
+    <View accessible accessibilityLabel="Image from another machine, loading" class="h-[120px] w-[120px] items-center justify-center overflow-hidden rounded-[18px] border border-line bg-well">
+      <Icon name="image" size={22} tint={tint("faint")} />
       <If when={props.more}>
         <View class="absolute inset-0 items-center justify-center bg-black/45">
           <Text class="text-[17px] font-semibold text-white">{`+${props.more}`}</Text>
@@ -317,6 +338,10 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   const onLink = ({ url }: { url: string }) => {
     const f = parseFileLink(url);
     if (f) return openProjectFile(owner(), f.path, f.line);
+    // The machine's own localhost isn't this Mac's: copied, as the scripts menu does.
+    if (/^https?:/i.test(url) && remoteLoopback(url, owner())) {
+      return void Clipboard.writeText(url).then(() => toast(`Copied ${url} (it is on ${machineName(agentById(owner())?.machine)})`), () => {});
+    }
     if (/^(https?|mailto):/i.test(url)) void openUrl(url);
   };
   return (

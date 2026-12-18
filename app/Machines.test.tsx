@@ -1,0 +1,133 @@
+import { expect, open, test } from "nsh/test";
+
+const OPTS = { platform: "macos", width: 700, height: 640 } as const;
+const called = (app: { texts(): string[] }, m: string) => app.texts().some((t) => t.startsWith("calls: ") && t.split(" ").includes(m));
+
+test("the pane lists this Mac and buildbox, with its state, keys and relay", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  const texts = app.texts();
+  expect(texts).toContain("Machines");
+  expect(texts).toContain("Studio");
+  expect(texts).toContain("This Mac");
+  expect(texts).toContain("Online · 42 ms");
+  expect(texts).toContain("Linux x86_64 · core 0.16.81 · herdr-core 0.1.23");
+  expect(texts).toContain("sha256:9c1e5a7b");
+  expect(texts).toContain("sha256:41ab09ee");
+  expect(texts).toContain("relay.example.net:7440 · E2EE over ws");
+  // The M8 footnote: local agents can read the keys.
+  expect(texts.some((t) => t.includes("Agents running on this Mac can read that file"))).toBe(true);
+  // Online already: nothing to reconnect.
+  expect(app.enabled("Reconnect")).toBe(false);
+});
+
+test("Add Machine: paste a link, see its fingerprint, Add pairs and the machine is listed online", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Add Machine…");
+  expect(app.texts()).toContain("Add Machine");
+  // Nothing to add until a link parses.
+  expect(app.enabled("Add")).toBe(false);
+  await app.type("Pairing link", "ade://pair#lab");
+  await app.waitFor("text:sha256:77d0c3aa");
+  expect(app.texts()).toContain("relay.example.net:7440 · E2EE over ws");
+  expect(app.texts()).toContain("lab");
+  await app.press("Add");
+  expect(called(app, "machines.pair")).toBe(true);
+  // The sheet closes and the new machine is a card of its own, online.
+  await app.waitFor("label:Machine lab, Online");
+  expect(app.texts()).not.toContain("Add Machine");
+});
+
+test("each error kind shows its own words in the sheet", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Add Machine…");
+  await app.type("Pairing link", "https://example.com");
+  await app.waitFor("label:That isn't a pairing link. Paste the whole ade://pair#… line that ade-core serve pair prints on the machine.");
+  await app.clear("Pairing link");
+  await app.type("Pairing link", "ade://pair#old");
+  await app.waitFor("label:This link has expired. Run ade-core serve pair on the machine for a new one.");
+  expect(app.enabled("Add")).toBe(false);
+  // A link that parses but was already used: the error comes from pairing.
+  await app.clear("Pairing link");
+  await app.type("Pairing link", "ade://pair#used");
+  await app.waitFor("text:sha256:77d0c3aa");
+  await app.press("Add");
+  await app.waitFor("label:This link was already used. On the machine, run ade-core serve devices to see who paired.");
+  // The sheet stays, for another link.
+  expect(app.texts()).toContain("Add Machine");
+});
+
+test("Remove asks first; an offline machine stays as Removing… with the tombstone words", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  app.onDialog((d) => (d.title === "Remove buildbox?" ? "Remove" : null));
+  await app.press("Remove…");
+  const d = app.dialogs().find((x) => x.title === "Remove buildbox?");
+  expect(d?.message).toContain("Revokes this Mac's access to buildbox");
+  expect(called(app, "machines.remove")).toBe(true);
+  await app.waitFor("text:Removing…");
+  expect(app.shows("label:Waiting for buildbox to drop this Mac (up to 30 seconds). To cut it off now, run ade-core serve devices rm d_7f3a01bc there.")).toBe(true);
+  // Nothing more to do with it from here.
+  expect(app.shows("Remove…")).toBe(false);
+});
+
+test("pairing error texts and machine states, as words", async () => {
+  const { pairErrorText, machineStateText, machineDotClass, tombstoneText } = await import("./src/features/Machines");
+  const preview = { name: "lab", relay: { endpoint: "relay.example.net:7440", useTls: false }, fingerprint: "sha256:1", expMs: 0 };
+  // A systemd install is started as one, not with a foreground `ade-core serve` beside it.
+  expect(pairErrorText({ kind: "route_offline" })).toContain("`ade-core serve install-unit` (or `systemctl --user start ade-core`");
+  expect(pairErrorText({ kind: "route_starting" })).toBe("The machine is just reconnecting to the relay. Try again in a few seconds.");
+  // The core's own words for a link the machine hasn't let in yet.
+  expect(pairErrorText({ kind: "link_pending", message: "The machine hasn't let this link in yet." })).toBe("The machine hasn't let this link in yet.");
+  expect(pairErrorText({ kind: "relay_unreachable" }, preview)).toContain("at relay.example.net:7440");
+  expect(pairErrorText({ kind: "identity_changed" })).toContain("Machine identity changed");
+  expect(pairErrorText({ kind: "incompatible" }, preview)).toContain("Update Shepherd on lab");
+  expect(pairErrorText({ kind: "unauthorized" })).toContain("refused this Mac");
+  expect(pairErrorText({ message: "boom" })).toBe("boom");
+  expect(machineStateText({ state: "connecting", name: "x" })).toBe("Connecting…");
+  expect(machineStateText({ state: "offline", name: "x" })).toBe("Offline");
+  expect(machineStateText({ state: "revoked", name: "x" })).toBe("Access revoked");
+  expect(machineDotClass("online")).toBe("bg-success");
+  expect(machineDotClass("connecting")).toBe("bg-warning");
+  expect(machineDotClass("offline")).toBe("bg-faint");
+  expect(machineDotClass("removing")).toBe("bg-faint");
+  expect(tombstoneText({ slug: "x", name: "x", state: "removing", caps: { reveal: false, openIn: false, pickers: false, clipboard: false } })).toContain("devices rm d_…");
+});
+
+test("a revoked or out-of-date machine says why once, in red, not again in grey", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Play revoked");
+  await app.waitFor("label:Machine buildbox, Access revoked");
+  // Once, in red, with what brings it back (pairing again keeps it as buildbox).
+  const why = "buildbox revoked this Mac's access. To use it again, pair it with a new link from the machine.";
+  expect(app.texts().filter((t) => t.includes("revoked this Mac's access")).length).toBe(1);
+  expect(app.texts()).toContain(why);
+  await app.press("Play outdated");
+  await app.waitFor("label:Machine buildbox, Needs an update");
+  expect(app.texts().filter((t) => t === "Its core speaks protocol 1; this Mac's speaks 2.").length).toBe(1);
+});
+
+test("a long machine name gives way: Reconnect, Rename… and Remove… stay on the pane", async () => {
+  const app = await open("test/MachinesHarness.tsx", { ...OPTS, width: 560 });
+  await app.waitFor("text:buildbox");
+  await app.press("Play long name");
+  await app.waitFor("label:Machine gpu-workstation-in-the-basement-rack-02, Online");
+  for (const b of ["Reconnect", "Rename…", "Remove…"]) {
+    const l = app.layout(b)!;
+    expect(l.clipped).toBe(false);
+    expect(l.x + l.width).toBeLessThanOrEqual(560);
+  }
+});
+
+test("with nothing paired, no keys footnote; the Add Machine sheet doesn't promise 5 minutes", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Play alone");
+  await app.waitFor("label:No other machines yet. On a machine, run ade-core serve pair, then Add Machine… and paste its link.");
+  expect(app.texts().some((t) => t.includes("The keys for these machines"))).toBe(false);
+  await app.press("Add Machine…");
+  expect(app.shows("label:On the machine, run ade-core serve pair and paste the link it prints. A link works once, for a few minutes.")).toBe(true);
+});

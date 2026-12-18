@@ -7,7 +7,7 @@ import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { AlertDialog, Input } from "nsh/base";
 import { commentRange, commentText, numberDiff, type DiffRow } from "../lib/diff";
-import { agentById, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
+import { agentById, capsOf, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
 import { Button } from "../ui/Button";
 import { GitBar } from "./Git";
 import { IconButton } from "../ui/Button";
@@ -120,7 +120,7 @@ async function confirmUndo(id: string, n: number, files: number) {
   if (r.action === "undo") await undoTurn(id, n);
 }
 
-function FileRow(props: { file: () => FileChange; root: string; selected: boolean; onPress: () => void; onDiscard?: () => void }) {
+function FileRow(props: { file: () => FileChange; root: string; agent: string; selected: boolean; onPress: () => void; onDiscard?: () => void }) {
   const name = () => props.file().path.split("/").pop() ?? props.file().path;
   const dir = () => props.file().path.split("/").slice(0, -1).join("/");
   const full = () => `${props.root}/${props.file().path}`;
@@ -134,8 +134,11 @@ function FileRow(props: { file: () => FileChange; root: string; selected: boolea
       onContextMenu={(e) =>
         Menu.popup(
           [
-            { label: "Open", disabled: props.file().status === "deleted", onSelect: () => openFile(full()) },
-            { label: "Reveal in Finder", disabled: props.file().status === "deleted", onSelect: () => revealInFinder(full()) },
+            // A remote agent's files are on its machine: only their path can be copied here.
+            ...(capsOf(props.agent).openIn ? [{ label: "Open", disabled: props.file().status === "deleted", onSelect: () => openFile(full(), props.agent) }] : []),
+            ...(capsOf(props.agent).reveal
+              ? [{ label: "Reveal in Finder", disabled: props.file().status === "deleted", onSelect: () => revealInFinder(full(), props.agent) }]
+              : []),
             { label: "Copy Path", onSelect: () => Clipboard.writeText(props.file().path).then(() => toast("Copied the path"), () => {}) },
             ...(props.onDiscard ? [{ type: "separator" as const }, { label: "Discard Changes…", onSelect: props.onDiscard }] : []),
           ],
@@ -283,6 +286,7 @@ export function ChangesPanel(props: { id: string }) {
               <FileRow
                 file={f}
                 root={a()?.cwd ?? ""}
+                agent={props.id}
                 selected={chosen() === f().path}
                 onPress={() => chosen.set(f().path)}
                 onDiscard={scope() === "uncommitted" ? () => confirmDiscard(props.id, f()) : undefined}

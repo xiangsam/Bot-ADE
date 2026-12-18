@@ -5,23 +5,25 @@ import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
-import { providerModels, type ModelChoice } from "../store";
+import { machineLists, providerModels, type ModelList, type ModelChoice } from "../store";
 import { modelLabel } from "../ui/Meter";
 import { PullDown } from "../ui/PullDown";
 
-export const modelsOf = (p: ProviderId): ModelChoice[] => providerModels()[p]?.models ?? [];
+/** A CLI's models: this Mac's, or (`machine`) what that machine's CLI lists. */
+const listOf = (p: ProviderId, machine?: string): ModelList | undefined => (machine && machine !== "local" ? machineLists(machine)?.models[p] : providerModels()[p]);
+export const modelsOf = (p: ProviderId, machine?: string): ModelChoice[] => listOf(p, machine)?.models ?? [];
 
 /** How a model reads: its name in the CLI's list, else a short form of its id. */
-export function modelName(p: ProviderId, id: string | undefined): string | undefined {
+export function modelName(p: ProviderId, id: string | undefined, machine?: string): string | undefined {
   if (!id) return undefined;
-  return modelsOf(p).find((m) => m.id === id)?.label ?? modelLabel(id) ?? id;
+  return modelsOf(p, machine).find((m) => m.id === id)?.label ?? modelLabel(id) ?? id;
 }
 
 /** Menu items: the CLI's default, its models (under their group's name, or in a submenu per
  * group when the list is long), and Other… when `other` is given. */
-export function modelItems(p: ProviderId, value: string | undefined, pick: (v: string | undefined) => void, other?: () => void): any[] {
-  const list = modelsOf(p);
-  const def = providerModels()[p]?.default;
+export function modelItems(p: ProviderId, value: string | undefined, pick: (v: string | undefined) => void, other?: () => void, machine?: string): any[] {
+  const list = modelsOf(p, machine);
+  const def = listOf(p, machine)?.default;
   const sep = { type: "separator" as const };
   const item = (m: ModelChoice) => ({ label: m.label, checked: value === m.id, onSelect: () => pick(m.id) });
   const groups = [...new Set(list.map((m) => m.group ?? ""))];
@@ -39,23 +41,23 @@ export function modelItems(p: ProviderId, value: string | undefined, pick: (v: s
     });
   const custom = !!value && !list.some((m) => m.id === value);
   return [
-    { label: def ? `Default (${modelName(p, def)})` : "CLI default", checked: !value, onSelect: () => pick(undefined) },
-    ...(custom ? [{ label: modelName(p, value) ?? value!, checked: true, onSelect: () => pick(value) }] : []),
+    { label: def ? `Default (${modelName(p, def, machine)})` : "CLI default", checked: !value, onSelect: () => pick(undefined) },
+    ...(custom ? [{ label: modelName(p, value, machine) ?? value!, checked: true, onSelect: () => pick(value) }] : []),
     ...(body.length ? [sep, ...body] : []),
     ...(other ? [sep, { label: "Other…", onSelect: other }] : []),
   ];
 }
 
 /** The pull-down's label: the chosen model, else the default the CLI's config names. */
-export function modelPickLabel(p: ProviderId, value: string | undefined): string {
-  if (value) return modelName(p, value) ?? value;
-  const def = providerModels()[p]?.default;
-  return def ? `${modelName(p, def)}` : "Default model";
+export function modelPickLabel(p: ProviderId, value: string | undefined, machine?: string): string {
+  if (value) return modelName(p, value, machine) ?? value;
+  const def = listOf(p, machine)?.default;
+  return def ? `${modelName(p, def, machine)}` : "Default model";
 }
 
 /** The pop-up, with a field beside it for a name the list doesn't have. A typed name is kept on
  * Return or leaving the field, not per keystroke. */
-export function ModelPicker(props: { provider: ProviderId; value?: string; onCommit: (v: string | undefined) => void; flush?: boolean; fieldClass?: string }) {
+export function ModelPicker(props: { provider: ProviderId; value?: string; onCommit: (v: string | undefined) => void; flush?: boolean; fieldClass?: string; machine?: string }) {
   const draft = signal(props.value ?? "");
   const other = signal(false);
   effect(() => draft.set(props.value ?? ""));
@@ -66,7 +68,7 @@ export function ModelPicker(props: { provider: ProviderId; value?: string; onCom
     if (v !== props.value) props.onCommit(v);
   };
   // Nothing listed (the CLI isn't installed, or didn't answer): only the field.
-  const field = () => other() || modelsOf(props.provider).length === 0;
+  const field = () => other() || modelsOf(props.provider, props.machine).length === 0;
   return (
     <View class="flex-row items-center gap-1.5">
       <If when={field()}>
@@ -83,14 +85,14 @@ export function ModelPicker(props: { provider: ProviderId; value?: string; onCom
           class={props.fieldClass ?? "h-[26px] w-[180px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"}
         />
       </If>
-      <If when={modelsOf(props.provider).length > 0}>
+      <If when={modelsOf(props.provider, props.machine).length > 0}>
         <PullDown
           flush={props.flush}
-          label={modelPickLabel(props.provider, props.value)}
-          a11y={`${PROVIDER_LABEL[props.provider]} model: ${modelPickLabel(props.provider, props.value)}. Change`}
+          label={modelPickLabel(props.provider, props.value, props.machine)}
+          a11y={`${PROVIDER_LABEL[props.provider]} model: ${modelPickLabel(props.provider, props.value, props.machine)}. Change`}
           onPress={(e) =>
             Menu.popup(
-              modelItems(props.provider, props.value, (v) => (other.set(false), props.onCommit(v)), () => other.set(true)),
+              modelItems(props.provider, props.value, (v) => (other.set(false), props.onCommit(v)), () => other.set(true), props.machine),
               e?.pagePosition,
             )
           }

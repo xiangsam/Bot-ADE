@@ -1,0 +1,33 @@
+// Settings ▸ Machines on the fake core (test/fake-core.ts): this Mac and buildbox, pairing links
+// that work, have expired or were used. No core runs. The strip at the top ("Play …") plays what
+// the hub would send: buildbox revoking this Mac, needing an update, a long name, nothing paired.
+import { mount, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { Window } from "nsh/desktop";
+import { callNames, installFakeCore, play } from "./fake-core";
+
+const Control = (props: { label: string; run: () => void }) => (
+  <BaseButton onPress={props.run} accessibilityLabel={props.label} class="h-[14px] px-1">
+    <Text class="text-[9px] text-faint">{props.label}</Text>
+  </BaseButton>
+);
+
+installFakeCore();
+Promise.all([import("../src/store"), import("../src/features/Settings")]).then(([store, { SettingsView }]) => {
+  store.startStore();
+  store.openSettings("machines");
+  mount(() => (
+    <Window id="main" defaultSize={{ width: 700, height: 640 }}>
+      <View class="flex-1">
+        <View class="h-[16px] flex-row items-center gap-1">
+          <Control label="Play revoked" run={play.revoked} />
+          <Control label="Play outdated" run={play.outdated} />
+          <Control label="Play long name" run={play.longName} />
+          <Control label="Play alone" run={play.alone} />
+        </View>
+        <SettingsView />
+        <Text class="absolute bottom-0 left-0 text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
+      </View>
+    </Window>
+  ));
+});

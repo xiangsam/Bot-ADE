@@ -6,6 +6,9 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, PromptCard as Card } from "../lib/core";
 import {
+  agentOffline,
+  machineStuckText,
+  capsOf,
   attachData,
   attachmentsOf,
   chatOf,
@@ -480,7 +483,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   });
   const files = () => attachmentsOf(props.agent.id);
   const uploading = () => files().some((f) => !f.path);
-  const canSend = () => (draft().trim().length > 0 || files().length > 0) && !uploading();
+  // Its machine is out of reach: nothing can be sent until it is back (the draft waits).
+  const offline = () => agentOffline(props.agent);
+  const canSend = () => (draft().trim().length > 0 || files().length > 0) && !uploading() && !offline();
   const send = async () => {
     if (!canSend()) return;
     const typed = draft().trim();
@@ -649,6 +654,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
                 <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
                   {f().label ?? f().name}
                 </Text>
+                {/* A large file on its way to another machine. */}
+                <If when={f().progress != null}>
+                  <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${Math.round(f().progress! * 100)}%`}</Text>
+                </If>
                 <BaseButton
                   onPress={() => removeAttachment(props.agent.id, f().key)}
                   accessibilityLabel={`Remove ${f().label ?? f().name}`}
@@ -702,7 +711,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={busy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
+          placeholder={offline() ? (machineStuckText(props.agent.machine) ?? "Machine offline") : busy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
@@ -711,17 +720,20 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       </If>
       {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
       <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5">
-        <IconButton
-          icon="paperclip"
-          label="Attach Files"
-          size="small"
-          tone="muted"
-          onPress={async () => {
-            const paths = await chooseFiles();
-            attachPaths(props.agent.id, paths.map((p) => "file://" + p.split("/").map(encodeURIComponent).join("/")));
-            input?.focus();
-          }}
-        />
+        {/* The Open panel picks this Mac's files: a remote agent takes them dropped or pasted. */}
+        <If when={capsOf(props.agent.id).pickers}>
+          <IconButton
+            icon="paperclip"
+            label="Attach Files"
+            size="small"
+            tone="muted"
+            onPress={async () => {
+              const paths = await chooseFiles();
+              attachPaths(props.agent.id, paths.map((p) => "file://" + p.split("/").map(encodeURIComponent).join("/")));
+              input?.focus();
+            }}
+          />
+        </If>
         <If when={hasGoals(props.agent)}>
           <IconButton
             icon="target"
@@ -756,8 +768,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         </If>
         <BaseButton
           onPress={() => (busy() && !canSend() ? interrupt(props.agent.id) : send())}
-          disabled={!busy() && !canSend()}
-          accessibilityLabel={busy() && !canSend() ? "Stop" : "Send"}
+          disabled={offline() || (!busy() && !canSend())}
+          accessibilityLabel={offline() ? "Send: machine offline" : busy() && !canSend() ? "Stop" : "Send"}
+          tooltip={offline() ? "Machine offline" : undefined}
           class={`h-[26px] w-[26px] items-center justify-center rounded-full ${busy() && !canSend() ? "bg-foreground" : canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <View style={glyph.style}>

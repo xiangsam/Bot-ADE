@@ -3,7 +3,7 @@
 import { effect, Notifications } from "nsh";
 import type { WindowRef } from "nsh/desktop";
 import type { Agent, AgentState } from "../lib/core";
-import { agents, notifyOn, sectionOf, select, selectedAgentId } from "../store";
+import { agents, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId } from "../store";
 
 export interface AttentionNote {
   id: string;
@@ -34,13 +34,15 @@ export function attentionNotes(
     const was = prev.get(a.id);
     if (!was || was === a.state || looking(a.id)) continue;
     const id = `agent:${a.id}`;
+    // Another machine's agent says where it runs: "buildbox · Fix tests needs you".
+    const title = isRemote(a) ? `${machineName(a.machine)} · ${a.title}` : a.title;
     if (a.state === "blocked") {
       const q = a.prompt?.question.split("\n")[0] || a.statusMsg;
-      out.push({ id, title: `${a.title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
+      out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
     } else if (a.state === "error") {
-      out.push({ id, title: `${a.title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
+      out.push({ id, title: `${title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
     } else if (a.state === "done" && (was === "working" || was === "blocked")) {
-      out.push({ id, title: `${a.title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
+      out.push({ id, title: `${title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
     }
   }
   return out;

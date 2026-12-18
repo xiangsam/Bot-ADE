@@ -89,9 +89,56 @@ export interface Agent {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot started it. */
   dispatched?: boolean;
+  /** The machine it runs on: "local" (or absent, from an older core) is this Mac; else a machine's
+   * slug, and its id is namespaced ("buildbox:1a2b…"). */
+  machine?: string;
+  /** Its machine is out of reach: this is the hub's last copy of it. */
+  machineState?: "offline";
+}
+
+/** Where a machine stands, as the hub reports it; "local" is this Mac. */
+export type MachineState = "local" | "connecting" | "online" | "offline" | "revoked" | "incompatible" | "removing";
+/** What a machine's agents can do on this Mac: all false for a remote one (its files aren't here). */
+export interface MachineCaps {
+  reveal: boolean;
+  openIn: boolean;
+  pickers: boolean;
+  clipboard: boolean;
+}
+/** This Mac, or another machine paired over the relay (`machines.list`, the `machines` event). */
+export interface Machine {
+  slug: string;
+  name: string;
+  state: MachineState;
+  error?: string;
+  /** When it entered this state (ms). */
+  since?: number;
+  lastSeenMs?: number;
+  rttMs?: number;
+  os?: string;
+  arch?: string;
+  core?: string;
+  hc?: string;
+  hcConnected?: boolean;
+  /** The machine's key, and this Mac's key for it ("sha256:…"). */
+  fingerprint?: string;
+  deviceFingerprint?: string;
+  /** This Mac's device id on the machine ("d_7f3a…"), which `ade-core serve devices rm` takes. */
+  device?: string;
+  relay?: { endpoint: string; useTls: boolean };
+  caps: MachineCaps;
+}
+/** What a pairing link says, before it is used (`machines.parse`). */
+export interface PairPreview {
+  name: string;
+  relay: { endpoint: string; useTls: boolean };
+  fingerprint: string;
+  expMs: number;
 }
 
 export interface Worktree {
+  /** "local" or absent: on this Mac; else the machine's slug (and the id is namespaced). */
+  machine?: string;
   id: string;
   repo: string;
   repoName: string;
@@ -148,6 +195,7 @@ export interface SubHeader extends SubRef {
 }
 
 export type ChatItem =
+  // A remote agent's image path is "" until the hub has fetched it; a later chat.items fills it in.
   | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent" }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }

@@ -1,6 +1,7 @@
 // `ade`: ADE from a shell, for the personal bot (and the user). It talks to the running ADE core
 // over $ADE_HOME/core.sock and prints JSON.
-//   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects
+//   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects | machines
+// Ids of agents on another machine start with it ("buildbox:1a2b3c4d").
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
@@ -9,13 +10,14 @@ import { socketPath } from "./bot.ts";
 
 const USAGE = `usage:
   ade overview
-  ade dispatch --repo <path> [--worktree] [--branch <name>] [--provider claude|codex|pi] [--model <m>] [--title <t>] "<task>"
+  ade dispatch --repo <path> [--worktree] [--branch <name>] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
   ade inspect <id> [--items 20]
   ade message <id> "<text>"
   ade answer <id> <option number>
   ade archive <id>
   ade worktrees
-  ade projects`;
+  ade projects [--machine <slug>]
+  ade machines`;
 
 /** Flags (--name value, or --name alone for true) and the words left over. */
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
@@ -45,12 +47,16 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
   switch (cmd) {
     case "overview":
       return { m: "bot.overview", p: {} };
-    case "dispatch":
+    case "dispatch": {
+      const machine = typeof flags.machine === "string" && flags.machine !== "local" ? flags.machine : undefined;
+      const repo = String(need(flags.repo, "--repo"));
+      // On another machine the path is that machine's: absolute or ~/, expanded there.
+      if (machine && !repo.startsWith("/") && !/^~(\/|$)/.test(repo)) throw new Error(`dispatch: with --machine, --repo must be absolute or start with ~/ (got “${repo}”).`);
       return {
         m: "cli.dispatch",
         p: {
           // Relative to where \`ade\` runs (the bot's folder), not to the core.
-          repo: resolvePath(process.cwd(), String(need(flags.repo, "--repo")).replace(/^~(?=\/|$)/, env.HOME ?? homedir())),
+          repo: machine ? repo : resolvePath(process.cwd(), repo.replace(/^~(?=\/|$)/, env.HOME ?? homedir())),
           task: need(rest.join(" ").trim(), "the task"),
           worktree: !!flags.worktree,
           branch: typeof flags.branch === "string" ? flags.branch : undefined,
@@ -59,8 +65,10 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
           title: typeof flags.title === "string" ? flags.title : undefined,
           // herdr-core tells a program which terminal it runs in: the bot, when the bot calls.
           caller: env.HC_TERMINAL_ID,
+          ...(machine ? { machine } : {}),
         },
       };
+    }
     case "inspect":
       return { m: "agents.inspect", p: { id: need(rest[0], "the id"), items: Number(flags.items) || 20 } };
     case "message":
@@ -72,7 +80,9 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
     case "worktrees":
       return { m: "worktrees.list", p: {} };
     case "projects":
-      return { m: "projects.list", p: {} };
+      return { m: "projects.list", p: typeof flags.machine === "string" ? { machine: flags.machine } : {} };
+    case "machines":
+      return { m: "machines.list", p: {} };
     default:
       throw new Error(USAGE);
   }

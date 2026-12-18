@@ -1,0 +1,234 @@
+// A scripted core for the app's tests: this Mac ("Studio") and one paired machine ("buildbox")
+// with namespaced agents, playing the hub's methods and events in process (no core runs). A
+// harness installs it before it imports the app, then drives it with its own buttons ("Play …").
+import { signal } from "nsh";
+import { core, type Agent, type ChatItem, type Machine } from "../src/lib/core";
+
+const NO_CAPS = { reveal: false, openIn: false, pickers: false, clipboard: false };
+const ALL_CAPS = { reveal: true, openIn: true, pickers: true, clipboard: true };
+const now = Date.now();
+
+export const LOCAL: Machine = { slug: "local", name: "Studio", state: "local", caps: ALL_CAPS };
+export const BUILDBOX: Machine = {
+  slug: "buildbox",
+  name: "buildbox",
+  state: "online",
+  since: now - 60_000,
+  lastSeenMs: now,
+  rttMs: 42,
+  os: "Linux",
+  arch: "x86_64",
+  core: "0.16.81",
+  hc: "0.1.23",
+  hcConnected: true,
+  fingerprint: "sha256:9c1e5a7b",
+  deviceFingerprint: "sha256:41ab09ee",
+  device: "d_7f3a01bc",
+  relay: { endpoint: "relay.example.net:7440", useTls: false },
+  caps: NO_CAPS,
+};
+
+const agent = (a: Partial<Agent> & Pick<Agent, "id" | "title">): Agent => ({
+  terminal: "t1",
+  provider: "claude",
+  providerLabel: "Claude Code",
+  cwd: "/home/ade/app",
+  project: "app",
+  state: "idle",
+  turn: 1,
+  unread: false,
+  createdMs: now - 3_600_000,
+  activityMs: now - 60_000,
+  items: 2,
+  machine: "local",
+  ...a,
+});
+
+/** The same folder on both machines: two workspaces, two groups. */
+export const AGENTS: Agent[] = [
+  agent({ id: "a1", title: "Fix the login form" }),
+  agent({ id: "buildbox:b1", title: "Port the parser", machine: "buildbox", terminal: "buildbox/t3", activityMs: now - 30_000 }),
+  agent({ id: "buildbox:s1", title: "Remote shell", machine: "buildbox", provider: "shell", providerLabel: "Terminal", terminal: "buildbox/t4", activityMs: now - 90_000 }),
+];
+
+const CHATS: Record<string, ChatItem[]> = {
+  a1: [{ id: "u1", kind: "user", text: "Fix the login form" }],
+  // The hub hasn't fetched this image from buildbox yet: "" until a later chat.items fills it in.
+  "buildbox:b1": [
+    { id: "u1", kind: "user", text: "Here is the trace", images: 1, imagePaths: [""] },
+    { id: "r1", kind: "assistant", text: "Looking at it. The dev server is at [http://localhost:5173](http://localhost:5173); the docs at [example.com](https://example.com/docs)." },
+  ],
+};
+
+/** Each machine's folders (New Agent's Browse… and its path field). */
+const DIRS: Record<string, string[]> = {
+  "/home/ade": ["app", "notes", "tools"],
+  "/home/ade/app": ["src", "test"],
+  "/home/ade/app/src": [],
+  "/home/ade/app/test": [],
+  "/home/ade/notes": [],
+  "/home/ade/tools": [],
+};
+
+const fail = (kind: string, message = kind) => Object.assign(new Error(message), { kind });
+
+export const state = { machines: [LOCAL, BUILDBOX] as Machine[], agents: AGENTS.map((a) => ({ ...a })) };
+/** Every call the app made, newest last (harnesses show the names, tests read them). */
+export const calls = signal<Array<{ m: string; p: any }>>([]);
+export const callNames = () => calls().map((c) => c.m);
+export const emit = (ev: string, d: unknown) => (core as any).emit(ev, d);
+let streams = 0;
+
+async function handle(m: string, p: any): Promise<unknown> {
+  switch (m) {
+    case "hello":
+      return { connected: true, hc: "0.1.23", logs: "/work/.ade/logs/core.log", machines: state.machines };
+    case "agents.list":
+      return state.agents;
+    case "machines.list":
+      return state.machines;
+    case "machines.parse":
+      if (p.link === "ade://pair#lab" || p.link === "ade://pair#used")
+        return { name: "lab", relay: { endpoint: "relay.example.net:7440", useTls: false }, fingerprint: "sha256:77d0c3aa", expMs: now + 300_000 };
+      if (p.link === "ade://pair#old") throw fail("link_expired", "The link has expired");
+      throw fail("link_invalid", "Not a pairing link");
+    case "machines.pair": {
+      if (p.link === "ade://pair#used") throw fail("link_used", "The link was already used");
+      const lab: Machine = { ...BUILDBOX, slug: "lab", name: "lab", fingerprint: "sha256:77d0c3aa", deviceFingerprint: "sha256:0b0e1f22", device: "d_0b0e1f22" };
+      setMachines([...state.machines, lab]);
+      return lab;
+    }
+    case "machines.remove": {
+      // As if the machine were out of reach: a tombstone, until it is.
+      setMachines(state.machines.map((x) => (x.slug === p.slug ? { ...x, state: "removing" as const } : x)));
+      return { removed: true, pending: true };
+    }
+    case "machines.reconnect":
+      return null;
+    case "machines.rename": {
+      setMachines(state.machines.map((x) => (x.slug === p.slug ? { ...x, name: p.name } : x)));
+      return state.machines.find((x) => x.slug === p.slug);
+    }
+    case "chat.open":
+      return { items: CHATS[p.id] ?? [], more: 0, agent: state.agents.find((a) => a.id === p.id) };
+    case "term.attach":
+      return { stream: p.id.includes(":") ? `${p.id.split(":")[0]}:${++streams}` : String(++streams) };
+    case "agents.putChunk":
+      return p.final ? { path: `/home/ade/.ade/files/${p.id.split(":")[1]}/${p.name}` } : { ok: true };
+    case "chat.markdown":
+      return { markdown: "## You\n\nHere is the trace", chars: 26 };
+    case "projects.list":
+      return [{ path: "/home/ade/app", name: "app" }];
+    case "projects.recent":
+      return p.machine === "buildbox" ? [{ path: "/home/ade/tools", name: "tools", provider: "codex", lastUsed: now }] : [];
+    case "fs.isDir": {
+      const path = String(p.path ?? "").replace(/^~(?=\/|$)/, "/home/ade").replace(/\/$/, "");
+      return { path, ok: path in DIRS };
+    }
+    case "fs.listDirs": {
+      const path = String(p.path ?? "~").replace(/^~(?=\/|$)/, "/home/ade").replace(/\/$/, "") || "/home/ade";
+      if (!(path in DIRS)) throw fail("not_found", "No such folder");
+      return { path, dirs: DIRS[path], truncated: false };
+    }
+    case "fs.apps":
+      return { editors: ["Zed"], terminals: ["Terminal"] };
+    case "providers.modes":
+      return { claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "acceptEdits", label: "Accept edits" }] } };
+    case "agents.create": {
+      const a = agent({ id: p.machine ? `${p.machine}:n${state.agents.length}` : `n${state.agents.length}`, title: p.prompt || "New agent", cwd: p.cwd, machine: p.machine ?? "local" });
+      state.agents.push(a);
+      return a;
+    }
+    case "git.state":
+      return { branch: "ade/fix", detached: false, upstream: "origin/ade/fix", ahead: 0, behind: 0, remote: "origin", dirty: 0, hasCommits: true, gh: true };
+    case "git.pr":
+      return { number: 12, url: "https://github.com/example/app/pull/12", title: "Port the parser", state: "OPEN", draft: false, checks: "pass" };
+    case "turns.list":
+    case "worktrees.list":
+    case "archive.list":
+    case "sessions.list":
+    case "files.list":
+    case "agents.commands":
+      return [];
+    case "prefs.get":
+    case "providers.models":
+    case "providers.efforts":
+      return {};
+    default:
+      return null;
+  }
+}
+
+function setMachines(list: Machine[]) {
+  state.machines = list;
+  emit("machines", { machines: list });
+}
+
+function setBuildbox(m: Partial<Machine>) {
+  setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, ...m } : x)));
+  state.agents = state.agents.map((a) => (a.machine === "buildbox" ? { ...a, machineState: "offline" as const } : a));
+  emit("agents", { agents: state.agents, full: true });
+}
+
+/** The scripted changes a harness's buttons play. */
+export const play = {
+  /** buildbox drops off: its agents stay, dimmed, as the hub's cached copies. */
+  offline() {
+    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, state: "offline" as const, lastSeenMs: new Date().setHours(14, 2, 0, 0) } : x)));
+    state.agents = state.agents.map((a) => (a.machine === "buildbox" ? { ...a, machineState: "offline" as const } : a));
+    emit("agents", { agents: state.agents, full: true });
+  },
+  online() {
+    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, state: "online" as const } : x)));
+    state.agents = state.agents.map((a) => ({ ...a, machineState: undefined }));
+    emit("agents", { agents: state.agents, full: true });
+  },
+  /** buildbox refused this Mac (`devices rm`): the hub stops trying; its agents stay, cached. */
+  revoked() {
+    setBuildbox({ state: "revoked", error: "buildbox revoked this Mac's access." });
+  },
+  /** buildbox's core speaks another protocol: the hub stops trying until one is updated. */
+  outdated() {
+    setBuildbox({ state: "incompatible", error: "Its core speaks protocol 1; this Mac's speaks 2." });
+  },
+  /** buildbox under its long hostname. */
+  longName() {
+    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, name: "gpu-workstation-in-the-basement-rack-02" } : x)));
+  },
+  /** A second machine paired, with no agents. */
+  pairLab() {
+    setMachines([...state.machines, { ...BUILDBOX, slug: "lab", name: "lab", state: "offline", lastSeenMs: new Date().setHours(14, 2, 0, 0) }]);
+  },
+  /** Nothing paired but this Mac. */
+  alone() {
+    setMachines([LOCAL]);
+  },
+  /** The hub fetched the image: the item comes again with the cache path. */
+  fillImage() {
+    emit("chat.items", { id: "buildbox:b1", items: [{ ...CHATS["buildbox:b1"][0], imagePaths: ["/work/.ade/remote/cache/buildbox/3f9a.png"] }] });
+  },
+  /** Output on every stream handed out so far, then (resetTerminal) a reset and a fresh screen. */
+  termData(text: string) {
+    for (let n = 1; n <= streams; n++) emit("term.data", { stream: `buildbox:${n}`, data: text });
+  },
+  resetTerminal() {
+    for (let n = 1; n <= streams; n++) {
+      emit("term.reset", { stream: `buildbox:${n}` });
+      emit("term.data", { stream: `buildbox:${n}`, data: "$ fresh screen\r\n" });
+    }
+  },
+};
+
+/** Replaces the core client's process with this world. */
+export function installFakeCore() {
+  core.start = () => {
+    core.running = true;
+    emit("core", { running: true });
+    emit("connection", { connected: true, version: "0.1.23" });
+  };
+  core.call = (async (m: string, p: Record<string, unknown> = {}) => {
+    calls.update((l) => [...l, { m, p }]);
+    return handle(m, p);
+  }) as typeof core.call;
+  core.notify = (m: string, p: Record<string, unknown> = {}) => calls.update((l) => [...l, { m, p }]);
+}

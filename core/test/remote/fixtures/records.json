@@ -1,0 +1,63 @@
+{
+  "note": "Self-generated record vectors: data[i] = (i*131+7) & 0xff, key = sha256(\"ade records key\").",
+  "key": "7d064792eed32ef5c907cb46748ae96f85c5651b1317efdc640677603779092c",
+  "vectors": [
+    {
+      "len": 0,
+      "nonce": "7",
+      "messages": [
+        {
+          "bytes": 25,
+          "sha256": "12bc1520386c876d09adc19577d608c691a9e66e2aedc07d5e01f3d6c52f465d",
+          "head": "100016d97d1fdea98e2d8f02a60bb4b4db7d6df4c554531157",
+          "hex": "100016d97d1fdea98e2d8f02a60bb4b4db7d6df4c554531157"
+        }
+      ]
+    },
+    {
+      "len": 1,
+      "nonce": "4294967294",
+      "messages": [
+        {
+          "bytes": 26,
+          "sha256": "3546f4b96971d5ec17f6aeac504bafb00f7f5a43d1c4770e118646a1cf239d74",
+          "head": "1000177881cee08913ac97015c7a806ac35908d516104df0ac08",
+          "hex": "1000177881cee08913ac97015c7a806ac35908d516104df0ac08"
+        }
+      ]
+    },
+    {
+      "len": 65513,
+      "nonce": "7",
+      "messages": [
+        {
+          "bytes": 65538,
+          "sha256": "96a1d35127d22d4a6f857db4fa592629bffd1ad4075af734d66bf689d52e522b",
+          "head": "10ffffd97d1fde566790990c94663119e40442daf90628ce880186d55506c005427d34825703b12bf1df1f74261b25d1f74069353a06cc13e1b69a4ba5805fcf"
+        }
+      ]
+    },
+    {
+      "len": 65514,
+      "nonce": "7",
+      "messages": [
+        {
+          "bytes": 65563,
+          "sha256": "629546838dceced8c27690d14deb3b09064b04440b28c38187255072a3fca06b",
+          "head": "10ffffd97f1fde566490990c94663119e40442daf90628ce880186d55506c005427d34825703b12bf1df1f74261b25d1f74069353a06cc13e1b69a4ba5805fcf"
+        }
+      ]
+    },
+    {
+      "len": 200000,
+      "nonce": "7",
+      "messages": [
+        {
+          "bytes": 200097,
+          "sha256": "5582e9d1d38656775b1d2688a51d8ba8da3602d3b56dcc14b079c6af4dea6ed6",
+          "head": "10ffffd97f1fdda4ce90990c94663119e40442daf90628ce880186d55506c005427d34825703b12bf1df1f74261b25d1f74069353a06cc13e1b69a4ba5805fcf"
+        }
+      ]
+    }
+  ]
+}

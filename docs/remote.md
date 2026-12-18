@@ -1,0 +1,93 @@
+# Agents on your other machines
+
+Shepherd can run agents on another computer, such as a Linux server or a build box, and show them in the same sidebar as this Mac's agents. They appear under the machine's name. You can start them, type into their terminals, chat with them, attach files and use git there, just as you do locally. The bot can dispatch work to them too.
+
+There are three parts, and every connection dials out to the relay:
+
+- **The relay** is a small server that both sides can reach. It passes encrypted bytes and can't read them. You run your own; see [relay.md](relay.md).
+- **The daemon** is `ade-core serve`, running on the other machine as a systemd user service. It runs agents there, in that machine's own herdr-core.
+- **Shepherd on your Mac** connects to each paired machine through the relay.
+
+## Set up a machine
+
+On the machine, as the user the agents should run as (a dedicated user such as `ade` is a good idea):
+
+1. Install Node 24 or later and herdr-core (`hc`) in `~/.local`.
+2. Unpack the core into `~/.local/share/ade-core`. `scripts/pack-core.sh` on the Mac builds the tarball.
+3. **Install the agent CLIs you want (Claude Code, Codex, Pi) and log in to each one on that machine yourself.** Shepherd uses whatever is installed and logged in there. Terminal agents need nothing extra.
+4. Point the daemon at your relay. The relay's operator token goes in a file or on stdin, never on the command line:
+
+   ```sh
+   ade-core serve init --relay relay.example.net:7440 --relay-token-file ~/.config/ade-relay/token
+   ```
+
+   - When the daemon reaches the relay at a different address from your Mac (for example, when both run on the same host), add `--relay 127.0.0.1:7440 --public relay.example.net:7440`.
+   - `--tls` and `--public-tls` turn on wss:// once the relay has a certificate.
+   - `--name` sets the name your Mac shows. It defaults to the host name.
+5. Start the daemon as a service: `ade-core serve install-unit`. If it reports that lingering is off, run `loginctl enable-linger $USER` once, so the service keeps running after you log out. Do this before you pair: a pairing link works only while the daemon is running and connected to the relay.
+
+The staged deploy script in `scripts/` does all of this on a fresh host, and prints every step first. Run it with `--dry-run` to see what it would do.
+
+## Pair your Mac
+
+1. On the machine, with the daemon running (step 5 above), run `ade-core serve pair --wait`. It prints a link that looks like `ade://pair#…`, along with the time it expires (5 minutes by default; set it with `--ttl`, up to 60 minutes) and the machine's fingerprint. If the daemon isn't running or isn't connected to the relay, `pair` warns you, because the link won't work until it is.
+2. On the Mac, open **Settings ▸ Machines ▸ Add Machine…** and paste the link. The preview shows the machine's name, relay, fingerprint and expiry. Check that the fingerprint matches the one the machine printed, then click **Add**.
+3. On the machine, `--wait` prints `Paired: "<your Mac>" sha256:…`. That fingerprint is the one Settings shows as "This Mac's key".
+
+A link works once. Anyone who has the link before it is used can pair with it, so treat it like a password until it expires, and use `--wait` so that you see who paired.
+
+## Using a remote machine
+
+- **New Agent** has a machine picker. On a remote machine, you choose the folder from that machine's projects and recent folders, a path field, or **Browse…**. The providers, models, modes and efforts all come from that machine.
+- **Files you attach** are uploaded to the machine, up to 25 MiB each, and the agent gets the path there.
+- **Things that only make sense on the Mac are hidden for remote agents:** Reveal in Finder, Open In, and the file picker. Drag and paste still work. Copy Conversation copies Markdown fetched from the machine.
+- **Links:** a link from a remote agent opens only when it is `http` or `https`. An address on the machine itself, such as `http://localhost:5173`, is copied instead of opened (a script's menu shows **Copy URL**), because opening it would reach your Mac's own port.
+- **If the machine goes offline,** its agents stay in the sidebar, dimmed, with "offline since …", and Send is disabled. Shepherd reconnects by itself, with backoff, and at once after your Mac wakes from sleep. Open chats and terminals pick up where they were, and a terminal redraws its screen.
+- **The bot** sees every machine: `ade machines` lists them, and `ade dispatch --machine buildbox --repo ~/src/app "…"` starts a worker there. Remote ids start with the machine, as in `buildbox:1a2b3c4d`. The bot has the same limits everywhere: it can't pick a mode, effort or fast tier, start a terminal, or type into one.
+
+## Revoke access
+
+- **From the Mac:** in **Settings ▸ Machines**, click **Remove…**. If the machine is online, it drops this Mac's key at once. If it is offline, the row shows "Removing…" for up to 30 seconds while the Mac tries to reach it. If it can't, the Mac forgets the machine anyway and shows the `ade-core serve devices rm <id>` command to run on the machine, which cuts this Mac off there. You can run the command the row shows at any time.
+- **From the machine:**
+  - `ade-core serve devices` lists the paired Macs with their fingerprints and when each was last seen.
+  - `ade-core serve devices rm d_…` revokes one. Its session closes within a few seconds, and the relay stops admitting it.
+- **`ade-core serve rotate-route`** gives the machine a new route on the relay, and revokes every Mac.
+- **`ade-core serve rekey`** gives the machine a new key and route, and revokes every Mac. Use it if you think the machine's key has leaked.
+
+Both `rotate-route` and `rekey` take effect when the daemon restarts (`systemctl --user restart ade-core`). After either one, each Mac must pair again: on the Mac, remove the machine, then add it with a new `ade-core serve pair` link.
+
+## Security
+
+Traffic between your Mac and the machine is encrypted end to end with Noise (`Noise_XK_25519_ChaChaPoly_SHA256`), and both ends are authenticated by key. Your Mac pins the machine's key when you pair, and a changed key is refused ("machine identity changed"), never offered as a prompt to accept. There is no unencrypted mode.
+
+**By default the relay is plain `ws://`, and TLS is optional.** Without TLS, anyone on the network path, as well as the relay's operator, can see:
+
+- IP addresses, timing and sizes;
+- the route id;
+- the bearer values: the machine's route secret, the operator token, and the admission tokens.
+
+With those bearer values, an observer can only deny service: they can replace the daemon's connection to the relay or use up its slots. They still can't read or change what your agents do, and they can't pair a new Mac, because pairing needs a secret that travels inside the encrypted channel. Put the relay behind TLS when you have a domain for it ([relay.md](relay.md)).
+
+| Who | Can | Can't |
+|---|---|---|
+| The relay's operator, or someone on the path | see IPs, timing and sizes; capture the bearer values and use them to deny service | read or forge traffic; pair a device; pose as the machine |
+| Someone with an unused pairing link | pair before it expires (5 minutes by default, up to 60 with `--ttl`) | use it after it has been used |
+| Someone with a copy of `~/.ade/remote/machines.json` | act as this Mac until you revoke it on the machine | anything after `serve devices rm`, `rotate-route` or `rekey` |
+| A compromised or prompt-injected remote machine | lie in anything it sends | make your Mac open a file, an app or a non-web link; reach your Mac's own agents; reach another machine |
+| The bot | drive coding agents on every machine | pick a mode, effort or fast tier; start a terminal or type into one; create agents directly |
+
+**Your Mac keeps each machine's key in `~/.ade/remote/machines.json`.** The file is readable only by your user, but that includes every program you run as yourself, local agents among them. Anyone who copies it can act as this Mac on that machine until you revoke the key there. That is no more exposure than your SSH keys already have.
+
+## When something goes wrong
+
+| Problem | What to do |
+|---|---|
+| This link has expired / isn't a pairing link | Run `ade-core serve pair` again and paste the new link. |
+| This link was already used | Someone paired with it. On the machine, `ade-core serve devices` shows who. |
+| The machine hasn't let this link in yet | The daemon picks up a new link within a few seconds. Wait, then click **Add** again. If it keeps failing, check that the daemon is running (`ade-core serve status`); if it is, the link was already used. |
+| The machine's daemon isn't connected to the relay | On the machine, check `ade-core serve status` and `journalctl --user -u ade-core`. |
+| …hasn't been on the relay for N min | Either the daemon is stopped, or the machine's keys changed (`serve rekey` or `rotate-route`). If `ade-core serve status` shows it connected, remove the machine here and pair again with a new link. |
+| Can't reach the relay | Check the address, the port and the firewall. `curl http://relay:7440/health` should answer. |
+| Revoked | The machine dropped this Mac's key. Remove the machine in **Settings ▸ Machines**, then pair again with a new link. |
+| Machine identity changed | The machine has a new key (`serve rekey`, or a reinstall). If you didn't expect that, find out why before you pair again. |
+| Update Shepherd on … | The two cores speak different protocol versions. Update the older one. |

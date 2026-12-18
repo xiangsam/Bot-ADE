@@ -1,0 +1,412 @@
+// The hub against fake machines (stub methods behind a real Tunnel over memoryFrames): routing by
+// the method table, merged agents, offline caches, reconnects, images, URLs, notices, sleep, and
+// removal while offline.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { b64url, fingerprint, fromB64url, generateKeypair } from "../../src/remote/channel.ts";
+import { METHODS } from "../../src/remote/ids.ts";
+import { encodeLink } from "../../src/remote/pairing.ts";
+import { readJson } from "../../src/remote/store.ts";
+import { FakeMachine, makeHub, record, state, tick, until } from "./hubkit.ts";
+
+const agent = (id: string, o: any = {}) => ({ id, title: id, terminal: "t1", provider: "claude", state: "idle", turn: 1, cwd: "/home/ade/app", project: "app", ...o });
+
+async function online(k: ReturnType<typeof makeHub>, slug = "buildbox") {
+  await until(() => state(k, slug) === "online", 3_000, `${slug} online`);
+  await tick(10);
+}
+
+test("agents: this Mac's first, then each machine's, namespaced and tagged, in one full list", async () => {
+  const box = new FakeMachine({ "agents.list": () => [agent("a1", { worktree: { id: "w1", branch: "b", repo: "/r", repoName: "r", path: "/p" } })] });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    const full = k.of("agents").filter((d) => d.full).at(-1);
+    assert.deepEqual(full.agents.map((a: any) => [a.id, a.machine]), [["l1", "local"], ["buildbox:a1", "buildbox"]]);
+    const a = full.agents[1];
+    assert.equal(a.terminal, "buildbox/t1");
+    assert.equal(a.worktree.id, "buildbox:w1");
+    // A local full event is merged the same way; a remote partial passes rewritten.
+    k.hub.localEvent("agents", { agents: [{ id: "l1" }, { id: "l2" }], full: true });
+    assert.deepEqual(k.of("agents").at(-1).agents.map((x: any) => x.id), ["l1", "l2", "buildbox:a1"]);
+    box.emit("agents", { agents: [agent("a2")] });
+    await until(() => k.of("agents").at(-1).agents[0]?.id === "buildbox:a2");
+    assert.equal(k.of("agents").at(-1).full, undefined);
+    // agents.list fans out the same way, and asks the machine afresh.
+    const list: any = await k.hub.request("agents.list", {}, "app");
+    assert.deepEqual(list.map((x: any) => x.id), ["l1", "buildbox:a1"]);
+  } finally {
+    await k.done();
+  }
+});
+
+test("offline: the machine's agents stay, marked; F methods answer from the cache; calls get machine_offline", async () => {
+  const box = new FakeMachine({ "agents.list": () => [agent("a1")], "bot.overview": () => [{ id: "a1", title: "x" }] });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box }, local: { "agents.list": () => [{ id: "l1" }], "bot.overview": () => [] } });
+  try {
+    await online(k);
+    await k.hub.request("bot.overview", {}, "cli");
+    box.refuse = "route_offline";
+    box.tunnel!.close(1012, "");
+    await until(() => state(k, "buildbox") === "offline");
+    const full = k.of("agents").filter((d) => d.full).at(-1);
+    assert.equal(full.agents[1].id, "buildbox:a1");
+    assert.equal(full.agents[1].machineState, "offline");
+    const list: any = await k.hub.request("agents.list", {}, "app");
+    assert.equal(list[1].machineState, "offline");
+    const ov: any = await k.hub.request("bot.overview", {}, "cli");
+    assert.deepEqual(ov, [{ id: "buildbox:a1", title: "x", machine: "buildbox", machineOffline: true }]);
+    await assert.rejects(k.hub.request("agents.send", { id: "buildbox:a1", text: "hi" }, "app"), (e: any) => e.kind === "machine_offline" && /buildbox is offline/.test(e.message));
+  } finally {
+    await k.done();
+  }
+});
+
+test("routing: every I and M row reaches the machine with its ids stripped; L and X refuse remote ids; the rest is denied", async () => {
+  const box = new FakeMachine();
+  // Any method answers null, except the few whose answer the hub reads.
+  const fallback = new Proxy(box.methods, { get: (t, m: string) => t[m] ?? (() => null) });
+  box.methods = fallback;
+  box.methods["term.attach"] = () => ({ stream: "d9" });
+  box.methods["chat.output"] = () => ({ text: "x", kept: true, total: 1 });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    let { stream } = (await k.hub.request("term.attach", { id: "buildbox:a1", cols: 80, rows: 24 }, "app")) as any;
+    assert.equal(stream, "buildbox:1");
+    for (const [m, spec] of Object.entries(METHODS)) {
+      if (spec.route !== "I" && spec.route !== "M") continue;
+      if (m === "term.attach") continue;
+      const p: any = { text: "hello", task: "do it", provider: "claude", data: "", name: "f" };
+      for (const [k2, kind] of Object.entries(spec.params ?? {})) p[k2] = kind === "S" ? stream : `buildbox:${kind}1`;
+      if (spec.route === "M") p.machine = "buildbox";
+      box.calls = [];
+      await k.hub.request(m, p, "app");
+      if (m === "term.detach") {
+        assert.deepEqual(box.last(m), { stream: "d9" }, m);
+        stream = ((await k.hub.request("term.attach", { id: "buildbox:a1", cols: 80, rows: 24 }, "app")) as any).stream;
+        assert.equal(stream, "buildbox:2");
+        continue;
+      }
+      const got = box.last(m);
+      assert.ok(got, `${m} reached the machine`);
+      assert.equal(got.machine, undefined, `${m} drops machine`);
+      for (const [k2, kind] of Object.entries(spec.params ?? {})) assert.equal(got[k2], kind === "S" ? "d9" : `${kind}1`, `${m}.${k2}`);
+    }
+    for (const [m, spec] of Object.entries(METHODS)) {
+      if (spec.route === "L" || spec.route === "X") {
+        const p = spec.params ? Object.fromEntries(Object.keys(spec.params).map((x) => [x, "buildbox:z"])) : { machine: "buildbox" };
+        await assert.rejects(k.hub.request(m, p, "app"), (e: any) => e.kind === "remote_unsupported", m);
+      }
+    }
+    for (const m of ["nope", "tunnel.hello", "tunnel.revokeSelf", "images.get"]) await assert.rejects(k.hub.request(m, {}, "app"), (e: any) => e.kind === "unknown_method", m);
+    await assert.rejects(k.hub.request("agents.send", { id: "elsewhere:a1" }, "app"), (e: any) => e.kind === "unknown_machine");
+    await assert.rejects(k.hub.request("fs.reveal", { id: "buildbox:a1", worktree: "w1" }, "app"), (e: any) => e.kind === "bad_request");
+    // A queue key passes as it is; a sub-agent key is a namespaced id.
+    await k.hub.request("agents.unqueue", { id: "buildbox:a1", key: "q:1" }, "app");
+    assert.deepEqual(box.last("agents.unqueue"), { id: "a1", key: "q:1" });
+    await k.hub.request("chat.subagent.page", { key: "buildbox:a1/sub/r1" }, "app");
+    assert.equal(box.last("chat.subagent.page").key, "a1/sub/r1");
+  } finally {
+    await k.done();
+  }
+});
+
+test("local calls stay local and gain machine:\"local\" only on agents and worktrees", async () => {
+  const k = makeHub({
+    local: {
+      "agents.list": () => [{ id: "l1" }],
+      "agents.create": (p: any) => ({ id: "l9", cwd: p.cwd, machine: p.machine }),
+      "worktrees.list": () => [{ id: "w1", agentId: "l1" }],
+      "bot.overview": () => [{ id: "l1" }],
+      hello: () => ({ version: "0.1.0" }),
+    },
+  });
+  try {
+    assert.deepEqual(await k.hub.request("agents.create", { cwd: "/x", machine: "local" }, "app"), { id: "l9", cwd: "/x", machine: "local" });
+    assert.deepEqual(await k.hub.request("worktrees.list", {}, "app"), [{ id: "w1", agentId: "l1", machine: "local" }]);
+    assert.deepEqual(await k.hub.request("bot.overview", {}, "cli"), [{ id: "l1" }]);
+    const hello: any = await k.hub.request("hello", {}, "app");
+    assert.deepEqual(hello.machines, [{ slug: "local", name: "Studio", state: "local", caps: { reveal: true, openIn: true, pickers: true, clipboard: true } }]);
+  } finally {
+    await k.done();
+  }
+});
+
+test("agents.put over 4 MiB is too_large; a long chat.output is fetched in pages and put together", async () => {
+  const long = "x".repeat(2_500_000);
+  const box = new FakeMachine({
+    "agents.put": () => ({ path: "/p" }),
+    "chat.output": (p: any) => ({ text: long.slice(p.offset, p.offset + p.limit), kept: true, total: long.length }),
+  });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    await assert.rejects(k.hub.request("agents.put", { id: "buildbox:a1", name: "f", data: "A".repeat((4 << 20) + 1) }, "app"), (e: any) => e.kind === "too_large");
+    assert.equal(box.last("agents.put"), undefined);
+    await assert.rejects(k.hub.request("agents.putChunk", { id: "buildbox:a1", upload: "0011223344556677", seq: 0, name: "f", data: "A".repeat(1_400_000) }, "app"), (e: any) => e.kind === "too_large");
+    const r: any = await k.hub.request("chat.output", { id: "buildbox:a1", item: "i1" }, "app");
+    assert.equal(r.text.length, long.length);
+    assert.equal(r.text, long);
+    assert.deepEqual(box.calls.filter((c) => c.m === "chat.output").map((c) => c.p.offset), [0, 1_000_000, 2_000_000]);
+  } finally {
+    await k.done();
+  }
+});
+
+test("images: \"\" at first, then a chat.items with the cached copy; a failed fetch stays \"\"", async () => {
+  const png = Buffer.from("not really a png, but bytes");
+  const box = new FakeMachine({
+    "tunnel.revokeSelf": () => ({ revoked: true }),
+    "chat.open": () => ({
+      items: [
+        { id: "u1", kind: "user", text: "look", imagePaths: ["/home/ade/.ade/images/shot.PNG"] },
+        { id: "u2", kind: "user", text: "and", imagePaths: ["/home/ade/.ade/images/gone.png"] },
+      ],
+      more: 0,
+      agent: agent("a1"),
+    }),
+    "images.get": (p: any) => {
+      if (p.path.endsWith("gone.png")) throw Object.assign(new Error("no"), { kind: "not_found" });
+      return { data: png.toString("base64"), total: png.length, ext: "png" };
+    },
+  });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    const r: any = await k.hub.request("chat.open", { id: "buildbox:a1" }, "app");
+    assert.deepEqual(r.items.map((i: any) => i.imagePaths), [[""], [""]]);
+    assert.equal(r.agent.id, "buildbox:a1");
+    await until(() => k.of("chat.items").length > 0);
+    await tick(30);
+    const fills = k.of("chat.items");
+    assert.equal(fills.length, 1, "only the one that arrived");
+    assert.equal(fills[0].id, "buildbox:a1");
+    const path = fills[0].items[0].imagePaths[0];
+    assert.match(path, /\/remote\/cache\/buildbox\/[0-9a-f]{64}\.png$/);
+    assert.ok(path.startsWith(k.home));
+    assert.deepEqual(readFileSync(path), png);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    // Next time it's there at once; the failed one is still "", never the remote path.
+    box.emit("chat.items", { id: "a1", items: [{ id: "u1", kind: "user", text: "look", imagePaths: ["/home/ade/.ade/images/shot.PNG"] }, { id: "u2", kind: "user", text: "and", imagePaths: ["/home/ade/.ade/images/gone.png"] }] });
+    await until(() => k.of("chat.items").length > 1);
+    assert.deepEqual(k.of("chat.items").at(-1).items.map((i: any) => i.imagePaths[0]), [path, ""]);
+    // A remove takes the cache with it.
+    await k.hub.request("machines.remove", { slug: "buildbox" }, "app");
+    assert.equal(existsSync(path), false);
+  } finally {
+    await k.done();
+  }
+});
+
+test("URLs from a machine: only http(s); its localhost is marked remoteLocal", async () => {
+  let url = "javascript:alert(1)";
+  const box = new FakeMachine({
+    "git.pr": () => ({ number: 1, url }),
+    "scripts.list": () => [{ name: "dev", run: { id: "s1", state: "running", url: "http://localhost:3000/" } }, { name: "x", run: { id: "s2", state: "running", url: "file:///etc/passwd" } }],
+  });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    assert.equal(((await k.hub.request("git.pr", { id: "buildbox:a1" }, "app")) as any).url, undefined);
+    url = "https://example.com/pr/1 ";
+    assert.equal(((await k.hub.request("git.pr", { id: "buildbox:a1" }, "app")) as any).url, undefined);
+    url = "https://example.com/pr/1";
+    assert.equal(((await k.hub.request("git.pr", { id: "buildbox:a1" }, "app")) as any).url, url);
+    const s: any = await k.hub.request("scripts.list", { id: "buildbox:a1" }, "app");
+    assert.deepEqual(s[0].run, { id: "buildbox:s1", state: "running", url: "http://localhost:3000/", remoteLocal: true });
+    assert.equal(s[1].run.url, undefined);
+  } finally {
+    await k.done();
+  }
+});
+
+test("events: notices are tagged with the machine; unknown and local-only events are dropped", async () => {
+  const box = new FakeMachine();
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    box.emit("notice", { text: "Removed 2 worktrees." });
+    box.emit("routines", {});
+    box.emit("secret.thing", { id: "x" });
+    box.emit("connection", { connected: false });
+    box.emit("turns", { id: "a1" });
+    await until(() => k.of("turns").length === 1);
+    assert.deepEqual(k.of("notice"), [{ text: "buildbox: Removed 2 worktrees.", machine: "buildbox" }]);
+    assert.equal(k.of("routines").length, 0);
+    assert.equal(k.of("secret.thing").length, 0);
+    assert.equal(k.of("connection").length, 0);
+    assert.deepEqual(k.of("turns"), [{ id: "buildbox:a1" }]);
+    assert.equal(k.hub.machines()[1].hcConnected, false);
+    assert.ok(k.logs.some((l) => /dropped event secret\.thing/.test(l)));
+  } finally {
+    await k.done();
+  }
+});
+
+test("reconnect: chats reopen as chat.reset, terminals come back on the same app stream after term.reset", async () => {
+  let n = 0;
+  const box = new FakeMachine({
+    "chat.open": () => ({ items: [{ id: `i${n}`, kind: "assistant", text: "hi" }], more: 0, agent: agent("a1") }),
+    "chat.subagent": (p: any) => ({ key: `${p.id}/sub/${p.ref}`, items: [], more: 0, title: "sub", sub: { ref: p.ref, title: "sub" } }),
+    "term.attach": () => ({ stream: `d${++n}` }),
+  });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  try {
+    await online(k);
+    await k.hub.request("chat.open", { id: "buildbox:a1" }, "app");
+    const sub: any = await k.hub.request("chat.subagent", { id: "buildbox:a1", ref: "r1" }, "app");
+    assert.equal(sub.key, "buildbox:a1/sub/r1");
+    const { stream } = (await k.hub.request("term.attach", { id: "buildbox:a1", cols: 100, rows: 30 }, "app")) as any;
+    k.hub.notify("term.resize", { stream, cols: 120, rows: 40 });
+    box.emit("term.data", { stream: "d1", data: "before" });
+    await until(() => k.of("term.data").length === 1);
+    assert.deepEqual(k.of("term.data")[0], { stream, data: "before" });
+    k.hub.notify("term.input", { stream, data: "ls\r" });
+    await until(() => box.calls.some((c) => c.m === "term.input" && c.notify));
+    assert.deepEqual(box.last("term.input"), { stream: "d1", data: "ls\r" });
+
+    box.tunnel!.close(1012, "");
+    await until(() => state(k, "buildbox") !== "online");
+    await online(k);
+    await until(() => k.of("term.reset").length === 1);
+    assert.deepEqual(k.of("term.reset"), [{ stream }]);
+    const re = box.last("term.attach");
+    assert.deepEqual(re, { id: "a1", cols: 120, rows: 40 });
+    const resets = k.of("chat.reset");
+    assert.deepEqual(resets.map((r) => r.id), ["buildbox:a1", "buildbox:a1/sub/r1"]);
+    // The new daemon stream reaches the app as the same stream.
+    box.emit("term.data", { stream: "d2", data: "after" });
+    await until(() => k.of("term.data").length === 2);
+    assert.deepEqual(k.of("term.data")[1], { stream, data: "after" });
+    // The old one is gone, and a closed chat isn't reopened next time.
+    box.emit("term.data", { stream: "d1", data: "stale" });
+    await k.hub.request("chat.close", { id: "buildbox:a1" }, "app");
+    await tick(20);
+    assert.equal(k.of("term.data").length, 2);
+  } finally {
+    await k.done();
+  }
+});
+
+test("a jump in the clock means the Mac slept: every link closes with 4000 and dials again at once", async () => {
+  let now = 1_000_000;
+  const box = new FakeMachine();
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box }, now: () => now, timing: { tickMs: 20, baseBackoffMs: 60_000, maxBackoffMs: 60_000 } });
+  try {
+    await online(k);
+    const first = box.tunnel!;
+    let code = 0;
+    first.onClose((c) => (code = c));
+    now += 3_600_000;
+    await until(() => code !== 0);
+    assert.equal(code, 4000);
+    await until(() => box.tunnel !== first && state(k, "buildbox") === "online", 2_000, "back online without backoff");
+    assert.equal(box.targets.length, 2);
+  } finally {
+    await k.done();
+  }
+});
+
+test("revocation: 4003 or 4009 → revoked, no retry until Reconnect; an old daemon → incompatible", async () => {
+  const box = new FakeMachine();
+  const old = new FakeMachine({ "tunnel.hello": () => ({ proto: 0, minProto: 0, core: "0.0.1" }) });
+  const k = makeHub({ recs: [record("buildbox"), record("oldbox")], machines: { buildbox: box, oldbox: old } });
+  try {
+    await online(k);
+    await until(() => state(k, "oldbox") === "incompatible");
+    assert.match(k.hub.machines()[2].error ?? "", /Update Shepherd on oldbox/);
+    box.tunnel!.close(4009, "revoked");
+    await until(() => state(k, "buildbox") === "revoked");
+    await tick(100);
+    assert.equal(box.targets.length, 1, "no retry");
+    await k.hub.request("machines.reconnect", { slug: "buildbox" }, "app");
+    await online(k);
+    assert.equal(box.targets.length, 2);
+    box.refuse = "unauthorized";
+    box.tunnel!.close(1012, "");
+    await until(() => state(k, "buildbox") === "revoked");
+  } finally {
+    await k.done();
+  }
+});
+
+test("remove: online it revokes at once; offline it leaves a tombstone that revokes on the next connect", async () => {
+  const box = new FakeMachine({ "tunnel.revokeSelf": () => ({ revoked: true }), "agents.list": () => [agent("a1")] });
+  const k = makeHub({ recs: [record("buildbox", { botWorkers: [] })], machines: { buildbox: box } });
+  try {
+    await online(k);
+    box.refuse = "route_offline";
+    box.tunnel!.close(1012, "");
+    await until(() => state(k, "buildbox") === "offline");
+    const r = await k.hub.request("machines.remove", { slug: "buildbox" }, "app");
+    assert.deepEqual(r, { removed: true, pending: true });
+    assert.equal(state(k, "buildbox"), "removing");
+    // Its agents leave the list at once, and the key stays on disk.
+    assert.deepEqual(k.of("agents").at(-1).agents.map((a: any) => a.id), ["l1"]);
+    const recs = readJson<any[]>(join(k.home, "remote", "machines.json"), []);
+    assert.equal(recs[0].removing, true);
+    assert.ok(recs[0].device.sec);
+    box.calls = [];
+    box.refuse = null;
+    await until(() => !k.hub.machines().some((m) => m.slug === "buildbox"), 3_000, "the entry goes");
+    assert.deepEqual(box.names(), ["tunnel.revokeSelf"]);
+    assert.deepEqual(readJson<any[]>(join(k.home, "remote", "machines.json"), [null]), []);
+  } finally {
+    await k.done();
+  }
+});
+
+test("pairing: parse shows a preview; pair connects with ct, enrolls with pt, saves the machine with its relay token", async () => {
+  const dk = generateKeypair();
+  const sid = "R".repeat(43);
+  const box = new FakeMachine();
+  box.methods["tunnel.hello"] = () => ({ proto: 1, minProto: 1, core: "0.1.0", os: "linux", arch: "x64", host: "h", home: "/home/ade", hcConnected: true, caps: {}, device: "d_12345678", relayToken: "RT" });
+  const k = makeHub({ bySid: { [sid]: box } });
+  const link = encodeLink({ v: 1, name: "Build Box", sid, dk: b64url(dk.pub), relay: { endpoint: "relay.example.net:7440", useTls: false }, pt: "PT", ct: "CT", exp: Date.now() + 60_000 });
+  try {
+    const prev: any = await k.hub.request("machines.parse", { link }, "app");
+    assert.deepEqual(prev, { name: "Build Box", relay: { endpoint: "relay.example.net:7440", useTls: false }, fingerprint: fingerprint(dk.pub), expMs: prev.expMs });
+    await assert.rejects(k.hub.request("machines.parse", { link: "ade://pair#nope" }, "app"), (e: any) => e.kind === "link_invalid");
+    const m: any = await k.hub.request("machines.pair", { link }, "app");
+    assert.equal(m.slug, "build-box");
+    assert.equal(m.state, "online");
+    assert.equal(m.device, "d_12345678");
+    assert.equal(box.targets[0].admission, "CT");
+    assert.deepEqual(box.targets[0].auth, { v: 1, pair: "PT", name: "Studio" });
+    const path = join(k.home, "remote", "machines.json");
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.equal(statSync(join(k.home, "remote")).mode & 0o777, 0o700);
+    const rec = readJson<any[]>(path, [])[0];
+    assert.equal(rec.relayToken, "RT");
+    assert.equal(m.deviceFingerprint, fingerprint(fromB64url(rec.device.pub)));
+    // The machine turning a link away says it was spent; the relay not admitting it yet is
+    // tried again, then said as that (not "used").
+    box.refuse = "unauthorized";
+    await assert.rejects(k.hub.request("machines.pair", { link }, "app"), (e: any) => e.kind === "link_used" && /serve devices/.test(e.message));
+    const before = box.targets.length;
+    box.refuseStatus = 401;
+    await assert.rejects(k.hub.request("machines.pair", { link }, "app"), (e: any) => e.kind === "link_pending" && /hasn't let this link in yet/.test(e.message));
+    assert.equal(box.targets.length - before, 3, "two more tries");
+    box.refuse = null;
+    box.refuseStatus = undefined;
+    const renamed: any = await k.hub.request("machines.rename", { slug: "build-box", name: "Spare\u0007" }, "app");
+    assert.equal(renamed.name, "Spare");
+    // The same machine paired again is the same entry: its slug and name stay, its keys are new.
+    box.methods["tunnel.hello"] = () => ({ proto: 1, minProto: 1, core: "0.1.0", os: "linux", arch: "x64", host: "h", home: "/home/ade", hcConnected: true, caps: {}, device: "d_99999999", relayToken: "RT2" });
+    const m2: any = await k.hub.request("machines.pair", { link }, "app");
+    assert.equal(m2.slug, "build-box");
+    assert.equal(m2.name, "Spare");
+    assert.equal(m2.device, "d_99999999");
+    assert.deepEqual(k.hub.machines().map((x) => x.slug), ["local", "build-box"]);
+    const recs = readJson<any[]>(path, []);
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].relayToken, "RT2");
+    // The old device was online: it was told to drop itself there.
+    await until(() => box.names().includes("tunnel.revokeSelf"), 3_000, "old device revoked");
+  } finally {
+    await k.done();
+  }
+});

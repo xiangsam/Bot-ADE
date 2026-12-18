@@ -6,7 +6,7 @@ import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { worktreeById } from "../store";
-import { commitChanges, createPullRequest, gitStateOf, loadChanges, openFile, pullRequestOf, pushBranch, showChanges, type PullRequest, type RepoState } from "../store";
+import { commitChanges, createPullRequest, gitStateOf, loadChanges, openWebUrl, pullRequestOf, pushBranch, showChanges, type PullRequest, type RepoState } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Checkbox } from "../ui/Checkbox";
@@ -77,7 +77,7 @@ export function PrPill(props: { id: string }) {
   return (
     <If when={pr()}>
       <BaseButton
-        onPress={() => openFile(pr()!.url)}
+        onPress={() => openWebUrl(pr()!.url)}
         accessibilityLabel={`Pull request ${prText(pr()!)}: ${pr()!.title}. Open on GitHub`}
         tooltip={`${prText(pr()!)}\n${pr()!.title}`}
         class="h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
@@ -130,7 +130,7 @@ export function GitBar(props: { agent: Agent }) {
         <Button label="Create Pull Request…" size="small" onPress={() => prOpen.set(true)} />
       </If>
       <If when={next().kind === "open-pr"}>
-        <Button label={`Open #${pr()?.number ?? ""}`} size="small" onPress={() => pr() && openFile(pr()!.url)} />
+        <Button label={`Open #${pr()?.number ?? ""}`} size="small" onPress={() => pr() && openWebUrl(pr()!.url)} />
       </If>
       <CommitSheet open={commitOpen()} onClose={() => commitOpen.set(false)} agent={props.agent} canPush={!!st()?.remote && !st()?.detached} />
       <PrSheet open={prOpen()} onClose={() => prOpen.set(false)} agent={props.agent} />
@@ -277,7 +277,7 @@ function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
       title.set("");
       body.set("");
       props.onClose();
-      openFile(r.url);
+      openWebUrl(r.url);
     }
   };
   return (

@@ -1,0 +1,25 @@
+{
+  "listen": { "host": "0.0.0.0", "port": 7440 },
+  "tls": null,
+  "metrics": { "listen": "127.0.0.1:7441" },
+  "operatorTokenHashes": [],
+  "trustProxy": false,
+  "log": { "level": "info", "ip": "prefix" },
+  "limits": {
+    "routes": 256,
+    "clientsPerRoute": 8,
+    "ipSockets": 64,
+    "ipUpgradesPerMin": 30,
+    "ipUpgradeBurst": 10,
+    "authFailures": 5,
+    "authFailureWindowMs": 600000,
+    "maxMessageBytes": 1048576,
+    "highWaterBytes": 4194304,
+    "stallMs": 30000,
+    "pendingFrames": 16,
+    "pendingBytes": 262144,
+    "processBufferBytes": 268435456,
+    "nudgeMs": 10000,
+    "dataSocketTimeoutMs": 15000
+  }
+}

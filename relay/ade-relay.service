@@ -1,0 +1,15 @@
+# Shepherd relay as a systemd user unit (systemctl --user), run by a dedicated
+# non-root user. Install to ~/.config/systemd/user/ade-relay.service.
+# A system-wide variant with DynamicUser=yes is ade-relay.system.service.
+[Unit]
+Description=Shepherd relay
+After=network-online.target
+[Service]
+ExecStart=%h/.local/opt/node/bin/node --no-warnings %h/.local/share/ade-relay/src/main.ts --config %h/.config/ade-relay/config.json
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+MemoryMax=512M
+[Install]
+WantedBy=default.target

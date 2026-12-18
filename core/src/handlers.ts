@@ -1,0 +1,248 @@
+// The portable method table: every method that works on any OS, served by the Mac's core and by
+// a Linux daemon (`ade-core serve`) alike. main.ts adds the Mac-only ones (pickers, Finder, Open In,
+// prefs, routines, the clipboard). Requests come as {m, p}; a handler's throw becomes {e:{message,kind}}.
+import { existsSync, readdirSync, realpathSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { homedir } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
+import { AgentManager, checkBotText } from "./agents.ts";
+import { dispatchOptions } from "./bot.ts";
+import { installedClis } from "./installed.ts";
+import { conversationMarkdown } from "./markdown.ts";
+import { listModels } from "./models.ts";
+import { projectFiles } from "./projectfiles.ts";
+import { EFFORTS, MODES } from "./providers.ts";
+import { searchArchived } from "./sessions.ts";
+import { slashCommands } from "./slash.ts";
+import { adeHome } from "./state.ts";
+import { Uploads } from "./uploads.ts";
+
+export type Via = "app" | "cli" | "remote";
+export interface CallCtx { via: Via; device?: string }
+export type Handler = (p: any, c: CallCtx) => unknown | Promise<unknown>;
+
+/** Methods after which a worktree's cached status is stale. */
+export const CHANGES_GIT = new Set(["git.commit", "git.push", "git.discard", "turns.restore", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "agents.create", "archive.restore", "agents.archive"]);
+
+/** A page of chat.output is at most this many characters, so a frame stays under 8 MiB. */
+export const OUTPUT_PAGE_MAX = 1_000_000;
+/** A page of images.get is at most this many raw bytes. */
+export const IMAGE_PAGE_MAX = 4 << 20;
+/** fs.listDirs lists at most this many folders. */
+export const LIST_DIRS_MAX = 500;
+
+const err = (message: string, kind: string) => Object.assign(new Error(message), { kind });
+
+export function expandHome(p: string): string {
+  return p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p;
+}
+
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+
+/** Whether `path` is `root` or inside it (both already real paths). */
+export const within = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+
+const strings = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string") : []);
+
+/** Every method that works on any OS: main.ts's table minus the Mac-only ones, plus fs.listDirs,
+ * images.get, chat.markdown, agents.putChunk, and paged chat.output. */
+export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: CallCtx): string | undefined }): Record<string, Handler> {
+  const uploads = new Uploads();
+  return {
+    "agents.list": () => mgr.list(),
+    "agents.create": (p) => mgr.create(p),
+    "agents.send": (p) => mgr.send(p.id, p.text, strings(p.images)),
+    "agents.keys": (p) => mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined),
+    "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
+    "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
+    // Effort (Claude Code's /effort), /goal, and Codex's Plan mode: typed into the CLI as a message is.
+    "agents.setEffort": (p) => mgr.setEffort(String(p.id), String(p.effort ?? "")),
+    "agents.goal": (p) => mgr.goal(String(p.id), String(p.action ?? ""), p.text),
+    "agents.setPlan": (p) => mgr.setPlan(String(p.id), !!p.on),
+    "agents.rewind": (p) => mgr.rewind(String(p.id), String(p.item)),
+    "agents.interrupt": (p) => mgr.interrupt(p.id),
+    "agents.stop": (p) => mgr.stop(p.id),
+    "agents.resume": (p) => mgr.resume(p.id),
+    "agents.archive": (p) => mgr.archive(p.id),
+    "agents.rename": (p) => mgr.rename(p.id, p.title),
+    "agents.seen": (p) => mgr.markSeen(p.id),
+    "files.list": (p) => projectFiles(mgr.cwdOf(String(p.id))),
+    "agents.search": (p) => mgr.search(String(p.q ?? "")),
+    "agents.queue": (p) => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images)),
+    "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
+    "agents.sendQueued": (p) => mgr.sendQueuedNow(String(p.id), String(p.key)),
+    "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
+    "agents.resumeAt": (p) => mgr.resumeAt(String(p.id), p.at == null ? null : Number(p.at), p.text == null ? undefined : String(p.text)),
+    "agents.snooze": (p) => mgr.snooze(String(p.id), p.until == null ? null : Number(p.until)),
+    "agents.unread": (p) => mgr.markUnread(String(p.id)),
+    "agents.put": (p) => mgr.putFile(p.id, p.name, p.data),
+    // A file a chunk at a time: how attachments reach an agent on another machine.
+    "agents.putChunk": (p) => {
+      mgr.cwdOf(String(p.id)); // not_found for an unknown agent
+      return uploads.put(String(p.id), p);
+    },
+    "agents.screen": (p) => mgr.readScreen(p.id),
+    "chat.open": (p) => mgr.openChat(p.id),
+    "chat.page": (p) => mgr.chatPage(String(p.id), p.limit == null ? undefined : Number(p.limit), p.item == null ? undefined : String(p.item), p.before == null ? undefined : String(p.before), p.room == null ? undefined : Number(p.room)),
+    "chat.around": (p) => mgr.chatAround(String(p.id), String(p.item)),
+    "chat.later": (p) => mgr.chatLater(String(p.id), String(p.after)),
+    "chat.close": (p) => mgr.closeChat(p.id),
+    // Paged with {offset, limit}: a long output crosses the tunnel in pages the hub puts together.
+    "chat.output": (p, c) => {
+      const { text, kept } = mgr.toolOutput(p.id, p.item);
+      const paged = p.offset != null || p.limit != null || c.via === "remote";
+      if (!paged) return { text, kept, total: text.length };
+      const offset = Math.max(0, Math.floor(Number(p.offset) || 0));
+      const want = p.limit == null ? OUTPUT_PAGE_MAX : Math.floor(Number(p.limit) || 0);
+      const limit = Math.max(1, Math.min(OUTPUT_PAGE_MAX, want));
+      return { text: text.slice(offset, offset + limit), kept, total: text.length };
+    },
+    // The conversation as Markdown, for a copy made on the Mac (its clipboard, not this machine's).
+    "chat.markdown": (p) => {
+      const id = String(p.id);
+      const items = mgr.chatAll(id);
+      const v = mgr.list().find((a) => a.id === id)!;
+      const markdown = conversationMarkdown(v.title, v.providerLabel, items);
+      return { markdown, chars: markdown.length };
+    },
+    "chat.subagent": (p) => mgr.openSubagent(String(p.id), String(p.ref), p.limit == null ? undefined : Number(p.limit)),
+    "chat.subagent.page": (p) => mgr.subagentPage(String(p.key), p.before == null ? undefined : String(p.before), p.limit == null ? undefined : Number(p.limit)),
+    "chat.subagent.close": (p) => mgr.closeSubagent(String(p.key)),
+    "term.attach": (p) => mgr.attach(p.id, p.cols, p.rows),
+    "term.input": (p) => mgr.termInput(p.stream, p.data),
+    "term.resize": (p) => mgr.termResize(p.stream, p.cols, p.rows),
+    "term.focus": (p) => mgr.termFocus(p.stream, p.focused),
+    "term.detach": (p) => mgr.detach(p.stream),
+    "projects.list": () => mgr.projects(),
+    "projects.recent": () => mgr.recentFolders(),
+    "projects.promote": (p) => mgr.promoteScratch(String(p?.path ?? "")),
+    "scripts.list": (p) => mgr.scripts(String(p.id)),
+    "scripts.run": (p) => mgr.runScript(String(p.id), String(p.name ?? "")),
+    "clis.installed": (p) => installedClis(!!p?.fresh),
+    // Worktrees: each agent can work on its own checkout and branch (see worktrees.ts).
+    "worktrees.list": () => mgr.worktrees(),
+    "worktrees.branches": (p) => mgr.branches(String(p.cwd ?? "")),
+    // Cleanup now, as the ten-minute tick does; `now` (a test's clock) only moves it forward.
+    "worktrees.cleanup": (p) =>
+      mgr.tickCleanup(typeof p?.now === "number" && p.now > Date.now() ? p.now : Date.now(), {
+        dryRun: p?.dryRun === true,
+        rules: p?.rules && typeof p.rules === "object" ? { merged: p.rules.merged === true, unusedDays: Number(p.rules.unusedDays) > 0 ? Number(p.rules.unusedDays) : undefined } : undefined,
+      }),
+    "worktrees.pullRequest": (p) => mgr.pullRequestBranch(String(p?.cwd ?? ""), String(p?.pr ?? "")),
+    "worktrees.diff": (p) => mgr.worktreeDiff(String(p.id)),
+    "changes.diff": (p) => (p.scope === "turn" ? mgr.turnDiff(String(p.id), p.turn ? Number(p.turn) : undefined) : mgr.changes(String(p.id), p.scope === "branch" ? "branch" : "uncommitted")),
+    // Git around an agent (git.ts): its turns as checkpoints, and commit / push / pull request.
+    "turns.list": (p) => mgr.turns(String(p.id)),
+    "turns.restore": (p) => mgr.restoreTurn(String(p.id), Number(p.n)),
+    "git.state": (p) => mgr.repoState(String(p.id)),
+    "git.commit": (p) => mgr.commit(String(p.id), Array.isArray(p.paths) ? p.paths.map(String) : [], String(p.message ?? "")),
+    "git.push": (p) => mgr.push(String(p.id)),
+    "git.pr": (p) => mgr.pullRequest(String(p.id), !!p.fresh),
+    "git.createPr": (p) => mgr.createPullRequest(String(p.id), { title: String(p.title ?? ""), body: String(p.body ?? ""), draft: !!p.draft }),
+    "git.discard": (p) => mgr.discard(String(p.id), String(p.path ?? "")),
+    "worktrees.merge": (p) => mgr.mergeWorktree(String(p.id)),
+    "worktrees.setup": (p) => mgr.rerunSetup(String(p.id)),
+    "worktrees.remove": (p) => mgr.removeWorktree(String(p.id), !!p.force),
+    "archive.list": () => mgr.archived(),
+    "archive.restore": (p) => mgr.restoreArchived(p.id),
+    "sessions.list": () => mgr.cliSessions(),
+    "archived.search": (p) => searchArchived(mgr.state.state.archived, String(p.q ?? "")),
+    "sessions.import": (p) => mgr.importSession({ provider: String(p.provider), sessionId: String(p.sessionId), cwd: String(p.cwd) }),
+    "agents.fork": (p) => mgr.fork(String(p.id)),
+    "fs.isDir": (p) => {
+      const path = expandHome(String(p.path ?? ""));
+      return { path, ok: !!path && existsSync(path) && statSync(path).isDirectory() };
+    },
+    // New Agent's folder browser for another machine: folders under the home folder only.
+    "fs.listDirs": (p) => listDirs(String(p?.path ?? "~"), !!p?.all),
+    // An image or attachment a chat row names, a page at a time; only what ADE itself wrote.
+    "images.get": (p) => imagePage(String(p?.path ?? ""), p?.offset, p?.limit),
+    // What "/" offers in an agent's composer: the CLI's built-ins, skills and custom commands.
+    "agents.commands": (p) => {
+      const a = mgr.list().find((x) => x.id === p.id);
+      return a ? slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider)) : [];
+    },
+    // The personal bot, and what its `ade` command calls (see bot.ts and cli.ts).
+    "bot.overview": () => mgr.overview(),
+    "agents.inspect": (p) => mgr.inspect(String(p.id), Number(p.items) || 20),
+    "agents.answer": (p) => mgr.answer(String(p.id), Number(p.option)),
+    "cli.dispatch": async (p, c) => {
+      // The bot runs `ade` without asking, so `ade` must not be a way to a shell: workers are
+      // coding agents with their own permission prompts, never a plain terminal.
+      const provider = String(p.provider ?? "claude");
+      if (!["claude", "codex", "pi"].includes(provider)) throw new Error(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`);
+      checkBotText(String(p.task ?? ""));
+      const cwd = expandHome(String(p.repo ?? ""));
+      if (!cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
+      const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c)));
+      return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state };
+    },
+    "cli.message": (p) => {
+      const id = mgr.resolve(p.id);
+      const text = String(p.text ?? "");
+      mgr.checkBotMessage(id, text);
+      return mgr.send(id, text).then(() => ({ sent: true }));
+    },
+    "cli.archive": (p) => mgr.archive(mgr.resolve(p.id)).then(() => ({ archived: true })),
+    "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
+    "providers.models": (p) => listModels(!!p?.fresh),
+    "providers.efforts": () => EFFORTS,
+    "providers.modes": () =>
+      Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
+  };
+}
+
+/** The folders in `path` (`~` allowed), which must be the home folder or inside it. */
+export function listDirs(path: string, all = false): { path: string; dirs: string[]; truncated: boolean } {
+  const home = real(homedir());
+  const at = real(resolve(expandHome(path || "~")));
+  if (!home || !at || !within(at, home)) throw err("Only folders in the home folder can be listed.", "forbidden");
+  if (!statSync(at).isDirectory()) throw err("That isn't a folder.", "not_found");
+  const dirs: string[] = [];
+  let truncated = false;
+  const names = readdirSync(at, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const d of names) {
+    if (!all && d.name.startsWith(".")) continue;
+    let dir = d.isDirectory();
+    // A link to a folder counts, but only one that stays in the home folder.
+    if (d.isSymbolicLink()) {
+      const t = real(join(at, d.name));
+      dir = !!t && within(t, home) && statSync(t).isDirectory();
+    }
+    if (!dir) continue;
+    if (dirs.length >= LIST_DIRS_MAX) {
+      truncated = true;
+      break;
+    }
+    dirs.push(d.name);
+  }
+  return { path: at, dirs, truncated };
+}
+
+/** A page of a file under $ADE_HOME/images or $ADE_HOME/files, as base64. */
+export function imagePage(path: string, offset?: unknown, limit?: unknown): { data: string; total: number; ext: string } {
+  const at = path.startsWith("/") ? real(path) : null;
+  const home = real(adeHome());
+  const roots = home ? [join(home, "images"), join(home, "files")].map(real).filter((r): r is string => !!r) : [];
+  if (!at || !roots.some((r) => within(at, r) && at !== r)) throw err("Only images Shepherd keeps can be fetched.", "forbidden");
+  const st = statSync(at);
+  if (!st.isFile()) throw err("That isn't a file.", "not_found");
+  const from = Math.max(0, Math.floor(Number(offset) || 0));
+  const want = limit == null ? IMAGE_PAGE_MAX : Math.floor(Number(limit) || 0);
+  const n = Math.max(0, Math.min(IMAGE_PAGE_MAX, want, st.size - from));
+  const buf = Buffer.alloc(n);
+  if (n) {
+    const fd = openSync(at, "r");
+    try {
+      readSync(fd, buf, 0, n, from);
+    } finally {
+      closeSync(fd);
+    }
+  }
+  return { data: buf.toString("base64"), total: st.size, ext: extname(at).slice(1).toLowerCase() };
+}

@@ -15,7 +15,12 @@ node "$REPO/scripts/make-icon.ts" >/dev/null
 (cd "$REPO/app" && nsh package --target macos --app-version "$VERSION" --build "$BUILD" -o "$STAGE/pkg")
 APP="$STAGE/pkg/Shepherd.app"
 mkdir -p "$APP/Contents/Resources/core"
-cp -R "$REPO/core/src" "$REPO/core/ext" "$REPO/core/bin" "$REPO/core/package.json" "$APP/Contents/Resources/core/"
+cp -R "$REPO/core/src" "$REPO/core/ext" "$REPO/core/bin" "$REPO/core/package.json" "$REPO/core/LICENSES" "$REPO/core/NOTICE" "$APP/Contents/Resources/core/"
+# The core's production dependencies, from the lockfile, with no install scripts (pure JS).
+mkdir -p "$STAGE/deps"
+cp "$REPO/core/package.json" "$REPO/core/package-lock.json" "$STAGE/deps/"
+(cd "$STAGE/deps" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
+cp -R "$STAGE/deps/node_modules" "$APP/Contents/Resources/core/"
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 

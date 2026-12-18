@@ -1,9 +1,10 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
-import { batch, computed, effect, LayoutAnimation, signal, untracked } from "nsh";
+import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
+import { readFile } from "fs/promises";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime } from "./lib/format";
-import { core, type Agent, type ChatItem, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
+import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -66,6 +67,8 @@ export interface Attachment {
   image: boolean;
   /** What the chip says, when not the file's name ("Pasted text · 412 lines"). */
   label?: string;
+  /** How much of a large file has gone to a remote agent's machine (0–1), while it uploads. */
+  progress?: number;
 }
 const attachments = signal<Record<string, Attachment[]>>({});
 let attachKey = 1;
@@ -420,6 +423,8 @@ export function fileSetOf(id: string): Set<string> {
  * when given. Anything else is refused here and again by the core: links come from replies. */
 export function openProjectFile(id: string, rel: string, line?: number) {
   if (!agentsById()[id] || !fileSetOf(id).has(rel)) return toast("That isn't one of this project's files.", "error");
+  // Its files are on that machine, where no editor of this Mac's can open them.
+  if (isRemote(agentsById()[id])) return toast(`${rel} is on ${machineName(agentsById()[id].machine)}.`);
   void run("Couldn't open the file", () => core.call("fs.openAt", { id, path: rel, line }));
 }
 
@@ -577,7 +582,8 @@ export interface ProjectScript {
   command: string;
   service: boolean;
   source: string;
-  run?: { id: string; state: "running" | "ended"; exitCode?: number; url?: string; port?: number };
+  /** `remoteLocal`: the URL is a remote machine's localhost, which this Mac can't open. */
+  run?: { id: string; state: "running" | "ended"; exitCode?: number; url?: string; port?: number; remoteLocal?: boolean };
 }
 const scriptsSig = signal<Record<string, ProjectScript[]>>({});
 /** Runs started here: when a one-shot one ends, it says how (a server's end needs no word). */
@@ -702,14 +708,149 @@ export function refreshWelcome(fresh = false): Promise<unknown> {
   return p;
 }
 
+// ---- machines: this Mac and the others paired over the relay -------------------------
+// The core is the hub: it holds each machine's link and merges its agents into ours, their ids
+// namespaced ("buildbox:1a2b…"). The app only learns which machine each one is on.
+const machinesSig = signal<Machine[]>([]);
+export const machines = () => machinesSig();
+/** Tests: the machines the core would report. */
+export const setMachinesFixture = (l: Machine[]) => machinesSig.set(l);
+export const isLocalSlug = (slug: string | undefined) => !slug || slug === "local";
+/** An agent (or worktree) on another machine. */
+export const isRemote = (x: { machine?: string } | undefined) => !!x && !isLocalSlug(x.machine);
+export const remoteMachines = computed(() => machines().filter((m) => !isLocalSlug(m.slug)));
+export const machineBySlug = (slug: string | undefined) => machines().find((m) => m.slug === (isLocalSlug(slug) ? "local" : slug));
+/** This Mac's name, as the hub reports it. */
+export const localName = () => machineBySlug("local")?.name ?? "This Mac";
+export const machineName = (slug: string | undefined) => (isLocalSlug(slug) ? localName() : machineBySlug(slug)?.name ?? slug!);
+/** The machine an agent runs on. */
+export const machineOf = (id: string): Machine | undefined => machineBySlug(agentById(id)?.machine);
+const LOCAL_CAPS: MachineCaps = { reveal: true, openIn: true, pickers: true, clipboard: true };
+const NO_CAPS: MachineCaps = { reveal: false, openIn: false, pickers: false, clipboard: false };
+/** What an agent's machine lets this Mac do with its files: everything here, nothing for a remote one
+ * (the core refuses those calls too; this only hides them). */
+export function capsOf(id: string): MachineCaps {
+  const a = agentById(id);
+  if (!isRemote(a)) return LOCAL_CAPS;
+  return machineBySlug(a!.machine)?.caps ?? NO_CAPS;
+}
+/** A remote agent whose machine is out of reach: dimmed, and nothing can be sent to it. */
+export const agentOffline = (a: Agent | undefined) =>
+  isRemote(a) && (a!.machineState === "offline" || machineBySlug(a!.machine)?.state !== "online");
+const hhmm = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+/** A machine the hub has stopped trying: it refused this Mac, or its core can't talk to this
+ * one's. Nothing will reconnect it by itself, so nothing should say so. undefined: it may come back. */
+export function machineStuckText(slug: string | undefined): string | undefined {
+  const m = machineBySlug(slug);
+  if (m?.state === "revoked") return `${m.name} revoked this Mac`;
+  if (m?.state === "incompatible") return `${m.name} needs an update`;
+  return undefined;
+}
+/** A link a remote agent wrote that names its own machine (localhost, 127/8, ::1, 0.0.0.0): opened
+ * here it would reach this Mac's port instead. The core's rule (remote/ids.ts loopback). */
+export function remoteLoopback(url: string, agentId: string): boolean {
+  if (!isRemote(agentById(ownerOf(agentId)))) return false;
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const h = host.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  return h === "localhost" || h.endsWith(".localhost") || /^127(\.\d{1,3}){3}$/.test(h) || h === "0.0.0.0" || h === "::1" || h === "::" || /^::ffff:(127\.|7f)/.test(h);
+}
+/** "buildbox offline since 14:02" (or "buildbox connecting…", "buildbox revoked this Mac"): an
+ * offline agent's tooltip. */
+export function offlineText(a: Agent): string {
+  const m = machineBySlug(a.machine);
+  const name = m?.name ?? a.machine ?? "";
+  const stuck = machineStuckText(a.machine);
+  if (stuck) return stuck;
+  if (m?.state === "connecting") return `${name} connecting…`;
+  const at = m?.lastSeenMs ?? m?.since;
+  return at ? `${name} offline since ${hhmm(at)}` : `${name} offline`;
+}
+/** What the app says for an error the core gives for a remote agent (`kind`), else its message. */
+export function errorText(e: unknown, id?: string): string {
+  const err = e as { message?: string; kind?: string };
+  if (err.kind === "machine_offline") return `${machineName(id ? agentById(id)?.machine : undefined)} is offline`;
+  if (err.kind === "too_large") return "It's too large to send to another machine";
+  if (err.kind === "remote_unsupported") return "That works only for agents on this Mac";
+  return err.message ?? String(e);
+}
+export async function refreshMachines() {
+  try {
+    machinesSig.set((await core.call<Machine[]>("machines.list")) ?? []);
+  } catch {}
+}
+/** A pairing link's preview; rejects with the core's `kind` (link_invalid, link_expired). */
+export const parsePairLink = (link: string) => core.call<PairPreview>("machines.parse", { link });
+/** Pair with the machine a link names; rejects with the core's `kind` (§4.3 of the relay spec). */
+export async function pairMachine(link: string): Promise<Machine> {
+  const m = await core.call<Machine>("machines.pair", { link });
+  machinesSig.update((l) => [...l.filter((x) => x.slug !== m.slug), m]);
+  return m;
+}
+/** Remove a machine: it drops this Mac's key now, or (offline) once it is reachable again. */
+export async function removeMachine(slug: string): Promise<{ removed: boolean; pending: boolean } | undefined> {
+  const r = await run("Couldn't remove the machine", () => core.call<{ removed: boolean; pending: boolean }>("machines.remove", { slug }));
+  if (r && !r.pending) machinesSig.update((l) => l.filter((m) => m.slug !== slug));
+  else if (r) machinesSig.update((l) => l.map((m) => (m.slug === slug ? { ...m, state: "removing" } : m)));
+  return r;
+}
+export const reconnectMachine = (slug: string) => run("Couldn't reconnect", () => core.call("machines.reconnect", { slug }));
+export async function renameMachine(slug: string, name: string) {
+  const m = await run("Couldn't rename the machine", () => core.call<Machine>("machines.rename", { slug, name }));
+  if (m) machinesSig.update((l) => l.map((x) => (x.slug === slug ? m : x)));
+}
+
+/** A remote machine's projects and recent folders, for New Agent there. */
+export const projectsOn = (machine: string) => core.call<Array<{ path: string; name: string }>>("projects.list", { machine }).catch(() => []);
+export const recentOn = (machine: string) => core.call<RecentFolder[]>("projects.recent", { machine }).catch(() => [] as RecentFolder[]);
+/** Is `path` a folder on that machine (`~` allowed)? Its resolved path when it is. */
+export const isDirOn = (machine: string, path: string) =>
+  core.call<{ path: string; ok: boolean }>("fs.isDir", { machine, path }).catch(() => ({ path, ok: false }));
+/** The folders in one folder of a remote machine (New Agent's Browse…). */
+export const listDirsOn = (machine: string, path: string) =>
+  core.call<{ path: string; dirs: string[]; truncated: boolean }>("fs.listDirs", { machine, path });
+
+/** Each remote machine's CLIs: its models, start modes and effort levels (they may differ from
+ * this Mac's). Local ones stay in providerModels, providerModes and providerEfforts. */
+export interface ProviderLists {
+  models: Partial<Record<ProviderId, ModelList>>;
+  modes: Partial<Record<ProviderId, ModeSet>>;
+  efforts: Partial<Record<ProviderId, EffortChoice[]>>;
+}
+const machineListsSig = signal<Record<string, ProviderLists>>({});
+export const machineLists = (machine: string | undefined): ProviderLists | undefined => (isLocalSlug(machine) ? undefined : machineListsSig()[machine!]);
+export function loadMachineLists(machine: string) {
+  if (isLocalSlug(machine)) return;
+  const set = (patch: Partial<ProviderLists>) =>
+    machineListsSig.update((m) => ({ ...m, [machine]: { ...(m[machine] ?? { models: {}, modes: {}, efforts: {} }), ...patch } }));
+  core.call("providers.models", { machine }).then((models) => set({ models: models ?? {} }), () => {});
+  core.call("providers.modes", { machine }).then((modes) => set({ modes: modes ?? {} }), () => {});
+  core.call("providers.efforts", { machine }).then((efforts) => set({ efforts: efforts ?? {} }), () => {});
+}
+/** The start modes a CLI offers on a machine. */
+export const modesOn = (machine: string | undefined, p: ProviderId) => (isLocalSlug(machine) ? providerModes()[p] : machineLists(machine)?.modes[p]);
+
 // ---- the sidebar: workspaces (repos) to narrow it to, and sections by time -------------
 /** The repo an agent belongs to: its worktree's repo, else its folder. */
 /** A pull request of the repo `cwd` is in, fetched as a local branch (for New Agent's worktree). */
-export const pullRequestBranch = (cwd: string, pr: string) =>
-  run("Couldn't check out the pull request", () => core.call<{ branch: string; number: number; title?: string; existing: boolean; note?: string }>("worktrees.pullRequest", { cwd, pr }));
+export const pullRequestBranch = (cwd: string, pr: string, machine?: string) =>
+  run("Couldn't check out the pull request", () =>
+    core.call<{ branch: string; number: number; title?: string; existing: boolean; note?: string }>("worktrees.pullRequest", isLocalSlug(machine) ? { cwd, pr } : { cwd, pr, machine }),
+  );
 
-/** Scratch agents are one workspace ("Scratch"), however many folders they have. */
-export const repoKey = (a: Agent) => a.worktree?.repo ?? (a.scratch ? "scratch:" : a.cwd);
+/** Scratch agents are one workspace ("Scratch"), however many folders they have. On another
+ * machine the key starts with its slug: the same path on two machines is two workspaces. */
+export const repoKey = (a: Agent) => onMachine(a.machine, a.worktree?.repo ?? (a.scratch ? "scratch:" : a.cwd));
+/** A worktree's workspace, as `repoKey` names its agents'. */
+export const worktreeKey = (w: Worktree) => onMachine(w.machine, w.repo);
+const onMachine = (machine: string | undefined, path: string) => (isLocalSlug(machine) ? path : `${machine}:${path}`);
 
 /** "Turn Into Project": the scratch folder becomes a project where it is, with a git repository. */
 export async function promoteScratch(a: Agent) {
@@ -723,7 +864,7 @@ const workspaceSel = signal<string | null>(null);
 export const selectedWorkspace = computed(() => {
   const ws = workspaceSel();
   // Kept while an agent or one of ADE's worktrees is in it: a kept worktree stays reachable.
-  return ws && (agents().some((a) => a.role !== "bot" && repoKey(a) === ws) || worktreeList().some((w) => w.repo === ws)) ? ws : null;
+  return ws && (agents().some((a) => a.role !== "bot" && repoKey(a) === ws) || worktreeList().some((w) => worktreeKey(w) === ws)) ? ws : null;
 });
 // The day the sections measure from: checked every minute, so "Today" rolls over at midnight.
 const dayStart = () => {
@@ -751,17 +892,20 @@ export function setWorkspace(key: string | null) {
 let workspaceKeys = "";
 let workspaceOrder: string[] = [];
 export const workspaces = computed(() => {
-  const m = new Map<string, { key: string; name: string; activityMs: number; attention: number }>();
+  const m = new Map<string, { key: string; name: string; activityMs: number; attention: number; machine?: string }>();
   for (const a of agents()) {
     if (a.role === "bot") continue;
     const key = repoKey(a);
-    const w = m.get(key) ?? { key, name: a.worktree?.repoName ?? a.project, activityMs: 0, attention: 0 };
+    const w = m.get(key) ?? { key, name: a.worktree?.repoName ?? a.project, activityMs: 0, attention: 0, machine: isRemote(a) ? a.machine : undefined };
     w.activityMs = Math.max(w.activityMs, a.activityMs);
     if (sectionOf(a) === "needs") w.attention++;
     m.set(key, w);
   }
   // A repo with only a kept worktree left: its chip stays, as selectedWorkspace keeps it chosen.
-  for (const t of worktreeList()) if (!m.has(t.repo)) m.set(t.repo, { key: t.repo, name: t.repoName, activityMs: t.createdMs, attention: 0 });
+  for (const t of worktreeList()) {
+    const key = worktreeKey(t);
+    if (!m.has(key)) m.set(key, { key, name: t.repoName, activityMs: t.createdMs, attention: 0, machine: isRemote(t) ? t.machine : undefined });
+  }
   // Most recent first, but only re-sorted when a repo comes or goes: chips don't shuffle
   // under the pointer while agents work.
   const keys = [...m.keys()].sort().join("\n");
@@ -792,15 +936,52 @@ export const TIME_TITLES: Record<TimeKey, string> = {
 };
 export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday", "week", "older", "snoozed"];
 
-/** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
-export const timeSections = computed(() => {
+/** The agents the sidebar lists: the chosen workspace's, matching the search. */
+const listedAgents = computed(() => {
   const q = filter().trim().toLowerCase();
   const ws = selectedWorkspace();
+  return agents().filter((a) => a.role !== "bot" && matches(a, q) && (!ws || repoKey(a) === ws));
+});
+
+/** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
+export const timeSections = computed(() => bySection(listedAgents()));
+
+/** One machine's agents in the sidebar, under its header. */
+export interface MachineGroup {
+  slug: string;
+  name: string;
+  state: Machine["state"];
+  lastSeenMs?: number;
+  sections: Record<TimeKey, Agent[]>;
+}
+/** With another machine paired, the sidebar lists each machine's agents under its own header,
+ * this Mac first; a search lists them flat (each remote row with a badge). null: one flat list.
+ * A machine with nothing listed has no header, except, under All, one that needs you (it revoked
+ * this Mac, or needs an update). */
+export const machineGroups = computed<MachineGroup[] | null>(() => {
+  if (!remoteMachines().length || filter().trim()) return null;
+  const by = new Map<string, Agent[]>();
+  for (const a of listedAgents()) {
+    const slug = isRemote(a) ? a.machine! : "local";
+    by.set(slug, [...(by.get(slug) ?? []), a]);
+  }
+  const known = machines().map((m) => m.slug);
+  // Agents of a machine the list doesn't have (yet): their own group, after the others.
+  const slugs = ["local", ...known.filter((s) => s !== "local"), ...[...by.keys()].filter((s) => s !== "local" && !known.includes(s))];
+  const all = !selectedWorkspace();
+  return slugs
+    .map((slug) => {
+      const m = machineBySlug(slug);
+      return { slug, name: machineName(slug), state: m?.state ?? (slug === "local" ? "local" : "offline"), lastSeenMs: m?.lastSeenMs, sections: bySection(by.get(slug) ?? []) };
+    })
+    .filter((g) => by.has(g.slug) || (all && (g.state === "revoked" || g.state === "incompatible")));
+});
+
+function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   const t0 = today();
   const day = 86_400_000;
   const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [], snoozed: [] };
-  for (const a of agents()) {
-    if (a.role === "bot" || !matches(a, q) || (ws && repoKey(a) !== ws)) continue;
+  for (const a of list) {
     const s = sectionOf(a);
     // A worktree's setup and servers are terminals, not agents at work: they sort by time,
     // except a setup that failed, which needs you.
@@ -821,12 +1002,12 @@ export const timeSections = computed(() => {
   out.working.sort((a, b) => steady(b) - steady(a));
   out.pinned.sort((a, b) => steady(b) - steady(a));
   return out;
-});
+}
 
 /** The worktrees of the chosen workspace (all of them under All), to see and tidy those no agent uses. */
 export const workspaceWorktrees = computed(() => {
   const ws = selectedWorkspace();
-  return worktreeList().filter((w) => !ws || w.repo === ws);
+  return worktreeList().filter((w) => !ws || worktreeKey(w) === ws);
 });
 
 /** The agents in the order the sidebar shows them. */
@@ -836,12 +1017,16 @@ export const snoozedOpen = () => snoozedOpenSig();
 export const setSnoozedOpen = (open: boolean) => snoozedOpenSig.set(open);
 
 export function sidebarOrder(): Agent[] {
-  const s = timeSections();
   const bot = botAgent();
   // ↑ ↓ skip a folded Snoozed section, unless the agent selected is in it.
   const sel = selectedId();
-  const showSnoozed = snoozedOpen() || s.snoozed.some((a) => a.id === sel);
-  return [...(bot ? [bot] : []), ...TIME_ORDER.flatMap((k) => (k === "snoozed" && !showSnoozed ? [] : s[k]))];
+  const listed = (s: Record<TimeKey, Agent[]>) => {
+    const showSnoozed = snoozedOpen() || s.snoozed.some((a) => a.id === sel);
+    return TIME_ORDER.flatMap((k) => (k === "snoozed" && !showSnoozed ? [] : s[k]));
+  };
+  // Machine by machine when the sidebar groups them, so ⌘1–9 follow what it shows.
+  const groups = machineGroups();
+  return [...(bot ? [bot] : []), ...(groups ? groups.flatMap((g) => listed(g.sections)) : listed(timeSections()))];
 }
 
 // ---- the personal bot -----------------------------------------------------
@@ -893,11 +1078,12 @@ export function selectAdjacent(delta: 1 | -1) {
 
 // ---- commands ------------------------------------------------------------
 
-async function run<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
+/** `id`: the agent it was for, so an offline machine is named in the toast. */
+async function run<T>(what: string, fn: () => Promise<T>, id?: string): Promise<T | undefined> {
   try {
     return await fn();
   } catch (e) {
-    toast(`${what}: ${(e as Error).message}`, "error");
+    toast(`${what}: ${errorText(e, id)}`, "error");
     return undefined;
   }
 }
@@ -914,8 +1100,10 @@ export async function createAgent(p: {
   worktree?: { branch?: string; base?: string };
   /** No project: the core makes a scratch folder (`cwd` is ignored). */
   scratch?: boolean;
+  /** Another machine's slug: it starts there (`cwd` is a path on that machine). */
+  machine?: string;
 }, o: { select?: boolean; failure?: string } = {}) {
-  const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", p));
+  const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", isLocalSlug(p.machine) ? { ...p, machine: undefined } : p));
   if (!a) return undefined;
   agentsById.update((m) => ({ ...m, [a.id]: a }));
   if (o.select !== false) select(a.id);
@@ -935,14 +1123,14 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   const a = agentsById()[id];
   if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0) && !text.startsWith("/")) {
     void reopenLatest(id);
-    return run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }));
+    return run("Couldn't queue the message", () => core.call("agents.queue", { id, text, images }), id);
   }
   // herdr-core holds a message while a draft typed in the terminal is unfinished; say so.
   const slow = setTimeout(() => toast("Waiting for the draft in the terminal to be sent or cleared…"), 1500);
   try {
     // Sent from a window around an old message: back to the end, where the reply will come.
     void reopenLatest(id);
-    return await run("Couldn't send", () => core.call("agents.send", { id, text, images }));
+    return await run("Couldn't send", () => core.call("agents.send", { id, text, images }), id);
   } finally {
     clearTimeout(slow);
   }
@@ -1109,12 +1297,16 @@ export async function loadEarlierSub(key: string): Promise<void> {
 }
 
 export const putFile = (id: string, name: string, data: string) =>
-  run("Couldn't attach the file", () => core.call<{ path: string }>("agents.put", { id, name, data }));
-export const interrupt = (id: string) => run("Couldn't interrupt", () => core.call("agents.interrupt", { id }));
-export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("agents.stop", { id }));
-export const resumeAgent = (id: string) => run("Couldn't resume", () => core.call("agents.resume", { id }));
-export const renameAgent = (id: string, title: string) => run("Couldn't rename", () => core.call("agents.rename", { id, title }));
-export const revealInFinder = (path: string) => run("Couldn't open Finder", () => core.call("fs.reveal", { path }));
+  run("Couldn't attach the file", () => core.call<{ path: string }>("agents.put", { id, name, data }), id);
+export const interrupt = (id: string) => run("Couldn't interrupt", () => core.call("agents.interrupt", { id }), id);
+export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("agents.stop", { id }), id);
+export const resumeAgent = (id: string) => run("Couldn't resume", () => core.call("agents.resume", { id }), id);
+export const renameAgent = (id: string, title: string) => run("Couldn't rename", () => core.call("agents.rename", { id, title }), id);
+/** Show a file in Finder. The core checks the path: inside the agent `id`'s folder or worktree (or
+ * one of its images), else inside Shepherd's data folder (its logs, the image cache). */
+export const revealInFinder = (path: string, id?: string) => run("Couldn't open Finder", () => core.call("fs.reveal", id ? { id, path } : { path }));
+/** Show one of Shepherd's worktrees in Finder; the core finds its folder. */
+export const revealWorktree = (worktree: string) => run("Couldn't open Finder", () => core.call("fs.reveal", { worktree }));
 // ---- sidebar width ------------------------------------------------------------
 export const SIDEBAR_MIN = 220;
 export const SIDEBAR_MAX = 360;
@@ -1224,21 +1416,23 @@ export const providerEfforts = signal<Partial<Record<ProviderId, EffortChoice[]>
 export const effortLabel = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** The model a launch runs: the one chosen, else the CLI's default. */
-const launchModelChoice = (p: ProviderId, model: string) => {
-  const list = providerModels()[p];
+const launchModelChoice = (p: ProviderId, model: string, machine?: string) => {
+  const list = isLocalSlug(machine) ? providerModels()[p] : machineLists(machine)?.models[p];
   const id = model.trim() || list?.default;
   return id ? list?.models.find((m) => m.id === id) : undefined;
 };
 /** The levels a new agent can start with: Codex's are the chosen model's (it accepts any word, so
  * only what the model lists); none for Pi (its thinking is its mode) or a terminal. */
-export function effortsFor(p: ProviderId, model = ""): EffortChoice[] {
-  if (p === "claude") return providerEfforts().claude ?? CLAUDE_EFFORTS.map((id) => ({ id, label: effortLabel(id) }));
+export function effortsFor(p: ProviderId, model = "", machine?: string): EffortChoice[] {
+  // Another machine: what its CLIs report (they may be other versions than this Mac's).
+  const efforts = isLocalSlug(machine) ? providerEfforts() : machineLists(machine)?.efforts ?? {};
+  if (p === "claude") return efforts.claude ?? CLAUDE_EFFORTS.map((id) => ({ id, label: effortLabel(id) }));
   if (p !== "codex") return [];
-  const levels = launchModelChoice(p, model)?.efforts;
-  return levels?.length ? levels.map((id) => ({ id, label: effortLabel(id) })) : providerEfforts().codex ?? [];
+  const levels = launchModelChoice(p, model, machine)?.efforts;
+  return levels?.length ? levels.map((id) => ({ id, label: effortLabel(id) })) : efforts.codex ?? [];
 }
 /** Codex's fast tier, only for a model that advertises it (Codex ignores it for the others). */
-export const fastOffered = (p: ProviderId, model = "") => p === "codex" && !!launchModelChoice(p, model)?.fast;
+export const fastOffered = (p: ProviderId, model = "", machine?: string) => p === "codex" && !!launchModelChoice(p, model, machine)?.fast;
 
 /** The model and mode a new agent of each CLI starts with: what was last picked while the app
  * runs (New Agent, the empty window), else Settings ▸ Agents' defaults. */
@@ -1247,12 +1441,12 @@ const launchMemo = signal<Partial<Record<ProviderId, Launch>>>({});
 export const launchModelOf = (p: ProviderId) => launchMemo()[p]?.model ?? settings().launch?.[p]?.model ?? "";
 export const launchModeOf = (p: ProviderId) => launchMemo()[p]?.mode ?? settings().launch?.[p]?.mode ?? "";
 /** The effort a launch passes: the one picked, if the model still takes it; "" is the CLI's default. */
-export const launchEffortOf = (p: ProviderId, model = launchModelOf(p)) => {
+export const launchEffortOf = (p: ProviderId, model = launchModelOf(p), machine?: string) => {
   const e = launchMemo()[p]?.effort ?? settings().launch?.[p]?.effort ?? "";
-  return effortsFor(p, model).some((o) => o.id === e) ? e : "";
+  return effortsFor(p, model, machine).some((o) => o.id === e) ? e : "";
 };
-export const launchFastOf = (p: ProviderId, model = launchModelOf(p)) =>
-  fastOffered(p, model) && !!(launchMemo()[p]?.fast ?? settings().launch?.[p]?.fast);
+export const launchFastOf = (p: ProviderId, model = launchModelOf(p), machine?: string) =>
+  fastOffered(p, model, machine) && !!(launchMemo()[p]?.fast ?? settings().launch?.[p]?.fast);
 export const setLaunchFor = (p: ProviderId, patch: Launch) =>
   launchMemo.set({ ...launchMemo(), [p]: { ...launchMemo()[p], ...patch } });
 
@@ -1311,15 +1505,35 @@ export function chatTextClass() {
 export const terminalFontSize = () => settings().terminalFont ?? 12;
 
 const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
-export type SettingsPane = "general" | "agents" | "notifications" | "appearance" | "shortcuts" | "advanced";
+export type SettingsPane = "general" | "agents" | "machines" | "notifications" | "appearance" | "shortcuts" | "advanced";
 export const settingsWindow = () => settingsOpen();
 export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
 export const closeSettings = () => settingsOpen.update((s) => ({ ...s, open: false }));
 export const setSettingsPane = (pane: SettingsPane) => settingsOpen.update((s) => ({ ...s, pane }));
 export const coreInfo = () => coreState();
-export const openIn = (path: string, app: string) => run(`Couldn't open ${app}`, () => core.call("fs.openIn", { path, app }));
-/** Open a file in its default app (an image in Preview). */
-export const openFile = (path: string) => run("Couldn't open the file", () => core.call("fs.openIn", { path }));
+/** Open an agent's folder (or a file in it) in an app; the core checks the path as `revealInFinder`. */
+export const openIn = (path: string, app: string, id?: string) => run(`Couldn't open ${app}`, () => core.call("fs.openIn", id ? { id, path, app } : { path, app }));
+export const openWorktreeIn = (worktree: string, app: string) => run(`Couldn't open ${app}`, () => core.call("fs.openIn", { worktree, app }));
+/** Open a local file in its default app (an image in Preview), checked as `revealInFinder`. */
+export const openFile = (path: string, id?: string) => run("Couldn't open the file", () => core.call("fs.openIn", id ? { id, path } : { path }));
+/** A web link (a pull request, a server's page): only http(s), and through the system, never as a file. */
+export function openWebUrl(url: string | undefined) {
+  if (!url || !/^https?:\/\/\S+$/i.test(url)) return toast("That isn't a web link.", "error");
+  void openUrl(url);
+}
+/** The conversation as Markdown on the clipboard. The core pipes a local one to pbcopy; a remote
+ * agent's comes back as text (`chat.markdown`) and the app copies it. */
+export async function copyConversation(id: string) {
+  try {
+    if (isRemote(agentById(id))) {
+      const r = await core.call<{ markdown: string; chars: number }>("chat.markdown", { id });
+      await Clipboard.writeText(r.markdown);
+    } else await core.call("chat.copy", { id });
+    toast("Conversation copied as Markdown");
+  } catch (e) {
+    toast(`Couldn't copy the conversation: ${errorText(e, id)}`, "error");
+  }
+}
 /** Files to attach, from the Open panel. */
 export async function chooseFiles(): Promise<string[]> {
   const r = await run("Couldn't open the file picker", () => core.call<{ paths: string[] }>("fs.chooseFiles", {}));
@@ -1380,6 +1594,7 @@ async function refreshAll() {
   try {
     const hello = await core.call("hello");
     coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs }));
+    if (Array.isArray(hello.machines)) machinesSig.set(hello.machines);
     const list: Agent[] = await core.call("agents.list");
     agentsById.set(Object.fromEntries(list.map((a) => [a.id, a])));
     refreshProjects();
@@ -1453,10 +1668,12 @@ export function startStore() {
     if (moved) refreshWorktreesSoon();
   });
   core.on("worktrees", () => refreshWorktrees());
+  core.on("machines", (d: { machines: Machine[] }) => Array.isArray(d?.machines) && machinesSig.set(d.machines));
   // And at most a minute late otherwise, matching the core's longest reuse of a status.
   setInterval(() => worktreeList().length && refreshWorktrees(), 60_000);
   // What the core did by itself (a worktree cleaned up).
-  core.on("notice", (d: { text: string }) => toast(d.text));
+  // A remote machine's notice comes named ("buildbox: …").
+  core.on("notice", (d: { text: string; machine?: string }) => toast(d.text));
   core.on("routines", () => void refreshRoutines());
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);
@@ -1507,12 +1724,28 @@ function setAttachments(id: string, f: (list: Attachment[]) => Attachment[]) {
   attachments.update((m) => ({ ...m, [id]: f(m[id] ?? []) }));
 }
 
-/** Files dropped or pasted from Finder: they are already on disk. */
+/** Files dropped or pasted from Finder: they are already on disk. Another machine can't read this
+ * Mac's disk, so for a remote agent their bytes are read here and uploaded there. */
 export function attachPaths(id: string, uris: string[]) {
   const paths = uris
     .filter((u) => u.startsWith("file:"))
     .map((u) => decodeURIComponent(u.replace(/^file:\/\/(localhost)?/, "")).replace(/\/$/, ""));
   if (!paths.length) return;
+  if (isRemote(agentsById()[id])) {
+    for (const path of paths) {
+      const key = attachKey++;
+      const name = path.split("/").pop() || path;
+      setAttachments(id, (l) => [...l, { key, name, image: IMAGE.test(name) }]);
+      readFile(path).then(
+        (bytes) => uploadChunks(id, key, name, bytes),
+        () => {
+          toast(`Couldn't read ${name}`, "error");
+          removeAttachment(id, key);
+        },
+      );
+    }
+    return;
+  }
   setAttachments(id, (l) => [...l, ...paths.map((path) => ({ key: attachKey++, name: path.split("/").pop() || path, path, image: IMAGE.test(path) }))]);
 }
 
@@ -1526,10 +1759,45 @@ export function attachData(id: string, file: File, label?: string): number {
 }
 
 async function upload(id: string, key: number, name: string, file: File) {
-  const data = toBase64(new Uint8Array(await file.arrayBuffer()));
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (isRemote(agentsById()[id])) return uploadChunks(id, key, name, bytes);
+  const data = toBase64(bytes);
   const r = await putFile(id, name, data);
   if (r?.path) setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, path: r.path } : a)));
   else setAttachments(id, (l) => l.filter((a) => a.key !== key));
+}
+
+/** What one `agents.putChunk` carries (raw bytes), and the most one upload may be (the daemon's caps). */
+export const CHUNK_BYTES = 1024 * 1024;
+export const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+/** A file for a remote agent, in 1 MiB chunks: the daemon keeps it beside its other files and
+ * answers with its path there, which the message then carries. A file over 1 MiB shows progress. */
+async function uploadChunks(id: string, key: number, name: string, bytes: Uint8Array) {
+  const gone = () => !attachmentsOf(id).some((a) => a.key === key);
+  if (bytes.length > UPLOAD_MAX_BYTES) {
+    toast(`${name} is too large to send to another machine (25 MB at most)`, "error");
+    return removeAttachment(id, key);
+  }
+  const upload = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  const total = Math.max(1, Math.ceil(bytes.length / CHUNK_BYTES));
+  const big = bytes.length > CHUNK_BYTES;
+  const set = (patch: Partial<Attachment>) => setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, ...patch } : a)));
+  if (big) set({ progress: 0 });
+  try {
+    let r: { ok?: true; path?: string } = {};
+    for (let seq = 0; seq < total; seq++) {
+      // Removed from the composer meanwhile: the rest isn't sent (the daemon drops the part).
+      if (gone()) return;
+      const data = toBase64(bytes.subarray(seq * CHUNK_BYTES, (seq + 1) * CHUNK_BYTES));
+      r = await core.call("agents.putChunk", { id, upload, seq, name, data, final: seq === total - 1 });
+      if (big) set({ progress: (seq + 1) / total });
+    }
+    if (!r.path) throw new Error("no path came back");
+    set({ path: r.path, progress: undefined });
+  } catch (e) {
+    toast(`Couldn't attach ${name}: ${errorText(e, id)}`, "error");
+    removeAttachment(id, key);
+  }
 }
 
 export const removeAttachment = (id: string, key: number) => setAttachments(id, (l) => l.filter((a) => a.key !== key));
@@ -1576,8 +1844,8 @@ function refreshWorktreesSoon() {
   }, 1500);
 }
 /** Where a new worktree can branch from, for the repo `cwd` is in (null: not a git repository). */
-export const branchesOf = (cwd: string) =>
-  core.call<{ repo: string; current: string; branches: string[] } | null>("worktrees.branches", { cwd }).catch(() => null);
+export const branchesOf = (cwd: string, machine?: string) =>
+  core.call<{ repo: string; current: string; branches: string[] } | null>("worktrees.branches", isLocalSlug(machine) ? { cwd } : { cwd, machine }).catch(() => null);
 /** Remove a worktree with its agents. Without `force`, uncommitted changes refuse it ("dirty"). */
 export async function removeWorktree(id: string, force: boolean): Promise<boolean> {
   try {

@@ -1,0 +1,1298 @@
+// The Mac core as hub (FINAL §7): this Mac's agents plus every paired machine's, behind the one
+// stdio protocol the app already speaks. The app never opens a socket; it only sees a `machine`
+// on agents and worktrees, namespaced ids ("buildbox:1a2b…"), and the machines.* methods.
+//
+//   request → METHODS row (deny by default) → target (an id's slug, else `machine`, else local)
+//           → local handler | the machine's tunnel (ids stripped, reply rebuilt) | fan-out | hub
+//
+// A machine is not trusted: what it sends is data (C1). Its image paths become files in our own
+// cache (an image's extension, from a fixed list), its URLs keep only http(s), and nothing it
+// names reaches Finder or Open In.
+//
+// Only the machine says this Mac is cut off: a revocation close of a tunnel (4003, 4009, 1008
+// "Revoked") or its refusal in the handshake. The relay's 401 alone is not that (it answers 401
+// while a route is still starting): only 401s that keep coming over minutes make a machine revoked.
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { extname, join } from "node:path";
+import type { AgentManager } from "../agents.ts";
+import type { CallCtx, Handler } from "../handlers.ts";
+import { b64url, fingerprint, fromB64url, generateKeypair } from "./channel.ts";
+import { CORE_VERSION } from "./daemon.ts";
+import { EVENTS, METHODS, ns, remoteItem, split, SLUG_RE, type MethodSpec, type Rewrite } from "./ids.ts";
+import { cleanName, decodeLink } from "./pairing.ts";
+import { connectMachine, type ConnectOptions, type MachineTarget } from "./relay-client-link.ts";
+import { backoffMs } from "./relay-server-link.ts";
+import { readJson, remoteDir, writeJson0600 } from "./store.ts";
+import { checkHello, MIN_PROTO, PROTO, RemoteError, type HelloReply, type Tunnel, type TunnelOptions } from "./tunnel.ts";
+
+export type MachineState = "local" | "connecting" | "online" | "offline" | "revoked" | "incompatible" | "removing";
+export interface MachineCaps { reveal: boolean; openIn: boolean; pickers: boolean; clipboard: boolean }
+/** As the app's lib/core.ts declares it. */
+export interface Machine {
+  slug: string;
+  name: string;
+  state: MachineState;
+  error?: string;
+  since?: number;
+  lastSeenMs?: number;
+  rttMs?: number;
+  os?: string;
+  arch?: string;
+  core?: string;
+  hc?: string;
+  hcConnected?: boolean;
+  fingerprint?: string;
+  deviceFingerprint?: string;
+  device?: string;
+  relay?: { endpoint: string; useTls: boolean };
+  caps: MachineCaps;
+}
+
+/** One entry of ~/.ade/remote/machines.json (0600), written only by the hub. */
+export interface MachineRecord {
+  slug: string;
+  name: string;
+  sid: string;
+  dk: string;
+  relay: { endpoint: string; useTls: boolean };
+  device: { id: string; pub: string; sec: string };
+  relayToken: string;
+  addedMs: number;
+  lastSeenMs?: number;
+  removing?: boolean;
+  /** The machine cut this Mac off: not dialed again until Reconnect, or a new pairing. */
+  revoked?: boolean;
+  botWorkers?: string[];
+}
+
+export interface HubTiming {
+  tickMs: number; // the clock-jump check (and rtt updates)
+  baseBackoffMs: number;
+  maxBackoffMs: number;
+  resetAfterMs: number;
+  fanoutMs: number; // each machine's share of a fan-out
+  callMs: number; // hello, revokeSelf
+  imageMs: number; // one image fetch, all its pages
+  staggerMs: number; // between machines dialed at once (start, wake, a relay restart)
+  unauthMs: number[]; // the waits after the relay's 1st, 2nd… 401 in a row
+  revokeAfterMs: number; // 401s for this long (and more of them than unauthMs) mean revoked
+  routeGoneMs: number; // the route missing this long: say its keys may have changed
+  removeMs: number; // a Remove that can't reach the machine: forgotten here after this
+  pairRetryMs: number[]; // a pairing link the relay doesn't admit yet: tried again after these
+  random: () => number;
+}
+const DEFAULT_TIMING: HubTiming = {
+  tickMs: 5_000,
+  baseBackoffMs: 1_000,
+  maxBackoffMs: 30_000,
+  resetAfterMs: 60_000,
+  fanoutMs: 10_000,
+  callMs: 15_000,
+  imageMs: 20_000,
+  staggerMs: 250,
+  unauthMs: [10_000, 120_000],
+  revokeAfterMs: 120_000,
+  routeGoneMs: 300_000,
+  removeMs: 30_000,
+  // One more try: each 401 counts against this Mac's auth-failure budget at the relay (5 in 10 min).
+  pairRetryMs: [4_000],
+  random: Math.random,
+};
+
+type HubMgr = Pick<AgentManager, "list" | "followRemote">;
+
+export interface HubOptions {
+  mgr: HubMgr;
+  local: Record<string, Handler>;
+  home: string;
+  emit: (ev: string, d: unknown) => void;
+  log: (s: string) => void;
+  now?: () => number;
+  connect?: (m: MachineTarget, o?: ConnectOptions) => Promise<Tunnel>;
+  timing?: Partial<HubTiming>;
+  tunnel?: Partial<TunnelOptions>;
+  /** This Mac's name, as machines see it (tests). */
+  macName?: string;
+}
+
+const NO_CAPS: MachineCaps = { reveal: false, openIn: false, pickers: false, clipboard: false };
+const ALL_CAPS: MachineCaps = { reveal: true, openIn: true, pickers: true, clipboard: true };
+const BOT_WORKERS_MAX = 500;
+const PUT_MAX_B64 = 4 << 20;
+/** One agents.putChunk carries at most 1 MiB raw: its base64, rounded up. */
+const CHUNK_MAX_B64 = 4 * Math.ceil((1 << 20) / 3);
+const OUTPUT_PAGE = 1_000_000;
+const OUTPUT_PAGES_MAX = 64;
+const IMAGE_PAGE = 4 << 20;
+const IMAGE_MAX = 10 << 20;
+const IMAGES_IN_FLIGHT = 2;
+const CACHE_MAX = 200 << 20;
+const UNMAPPED_MAX = 1 << 20;
+/** The only extensions a cached image gets: types that are shown, never run (C1). */
+const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff"]);
+/** A fetch the machine refused is not asked for again; one cut off (offline, too slow) is. */
+const REFUSED = new Set(["forbidden", "not_found", "too_large", "protocol", "unknown_method", "bad_request"]);
+/** F replies kept for when the machine is offline (query-less only: a search's cache is no answer). */
+const CACHED = new Set(["agents.list", "worktrees.list", "archive.list", "bot.overview"]);
+/** Agent-shaped replies of local calls, which gain machine:"local". */
+const LOCAL_AGENT = new Set(["agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
+
+const err = (message: string, kind: string) => new RemoteError(kind, message);
+const str = (x: unknown): x is string => typeof x === "string";
+const obj = (x: unknown): any => (x && typeof x === "object" && !Array.isArray(x) ? x : null);
+
+interface StreamMap { daemon: string | null; agent: string; cols: number; rows: number }
+
+class Link {
+  rec: MachineRecord;
+  state: MachineState;
+  error?: string;
+  since: number;
+  rttMs?: number;
+  info?: HelloReply;
+  hcConnected?: boolean;
+  tunnel: Tunnel | null = null;
+  connecting = false;
+  gen = 0;
+  attempt = 0;
+  connectedAt = 0;
+  retry: NodeJS.Timeout | null = null;
+  /** The relay's 401s in a row: how many, and since when. */
+  unauthN = 0;
+  unauthSince = 0;
+  /** Since when the relay hasn't known the machine's route (0: it has). */
+  routeGoneSince = 0;
+  /** A Remove's deadline: then the machine is forgotten here, told or not. */
+  giveUp: NodeJS.Timeout | null = null;
+  /** This machine's agents as last heard (namespaced); null before the first list. */
+  agents: any[] | null = null;
+  cache = new Map<string, any[]>();
+  /** What the app holds open: chats (namespaced id) and sub-agent chats (namespaced key). */
+  chats = new Set<string>();
+  subs = new Map<string, { id: string; ref: string }>();
+  /** App stream → the daemon's, and back. */
+  streams = new Map<string, StreamMap>();
+  byDaemon = new Map<string, string>();
+  /** Daemon streams whose output waits until the app has the attach's answer. */
+  holding = new Map<string, any[]>();
+  attaching = 0;
+  unmapped = new Map<string, any[]>();
+  unmappedBytes = 0;
+  fetching = 0;
+  dropped = new Set<string>();
+  constructor(rec: MachineRecord, now: number) {
+    this.rec = rec;
+    this.state = rec.removing ? "removing" : rec.revoked ? "revoked" : "connecting";
+    this.since = now;
+  }
+}
+
+export class Hub {
+  #o: HubOptions;
+  #t: HubTiming;
+  #now: () => number;
+  #connect: (m: MachineTarget, o?: ConnectOptions) => Promise<Tunnel>;
+  #links = new Map<string, Link>();
+  #path: string;
+  #cacheRoot: string;
+  #macName: string;
+  #streamN = 0;
+  #stopped = false;
+  #ticker: NodeJS.Timeout;
+  #lastTick: number;
+  #machinesSent = 0;
+  #machinesSoon: NodeJS.Timeout | null = null;
+  /** Image fetches: cache file → who waits for it (chat id + item, the latest copy). */
+  #fetches = new Map<string, { link: Link; remote: string; waiters: Map<string, { chat: string; item: any }> }>();
+  #fetchQueue: string[] = [];
+  #failed = new Set<string>();
+  /** Slugs taken by pairings still in flight. */
+  #reserved = new Set<string>();
+  /** When the next of several dials at once may go (they're spread out, M7). */
+  #nextSlot = 0;
+
+  constructor(o: HubOptions) {
+    this.#o = o;
+    this.#t = { ...DEFAULT_TIMING, ...o.timing };
+    this.#now = o.now ?? Date.now;
+    this.#connect = o.connect ?? connectMachine;
+    const dir = remoteDir(o.home);
+    this.#path = join(dir, "machines.json");
+    this.#cacheRoot = join(dir, "cache");
+    this.#macName = cleanName(o.macName ?? hostname().replace(/\.local$/, "")) || "Mac";
+    const recs = readJson<unknown>(this.#path, []);
+    for (const r of Array.isArray(recs) ? recs : []) {
+      if (validRecord(r) && !this.#links.has(r.slug)) this.#links.set(r.slug, new Link(r, this.#now()));
+    }
+    for (const l of this.#links.values()) {
+      if (l.rec.revoked) l.error = `${l.rec.name} revoked this Mac's access.`;
+      if (l.rec.removing) this.#deadline(l);
+    }
+    this.#lastTick = this.#now();
+    this.#ticker = setInterval(() => this.#tick(), this.#t.tickMs);
+    this.#ticker.unref?.();
+    // After the caller has wired its events.
+    setImmediate(() => {
+      for (const l of this.#links.values()) if (l.state !== "revoked") this.#soon(l);
+    });
+  }
+
+  // ---- the app's and the bot's requests ------------------------------------------
+
+  /** One request from the app (via "app") or the ade socket (via "cli", already allowlisted). */
+  async request(m: string, p: any, via: "app" | "cli"): Promise<unknown> {
+    const spec = Object.hasOwn(METHODS, m) ? METHODS[m] : undefined;
+    p = obj(p) ? { ...p } : {};
+    // The bot's limits are the method set: checked again here, before any routing.
+    if (!spec || spec.route === "control" || (via === "cli" && !spec.cli)) throw err(`unknown method ${m}`, "unknown_method");
+    if (spec.route === "H") return this.#hubMethod(m, p);
+    if (spec.route === "F") return this.#fanout(m, p, via, spec);
+    if (spec.prefix && str(p.id) && !split(p.id)) this.#resolvePrefix(p);
+    const link = this.#target(spec, p);
+    if (!link) return this.#local(m, p, via);
+    if (spec.route === "L" || spec.route === "X") throw err("That works only for agents on this Mac.", "remote_unsupported");
+    return this.#forward(link, m, p, spec, via);
+  }
+
+  /** A request without an id (the terminal's input, resize and detach): nothing is answered. */
+  notify(m: string, p: any): void {
+    const s = str(p?.stream) ? split(p.stream) : null;
+    const link = s ? this.#links.get(s.slug) : undefined;
+    const map = link?.streams.get(p.stream);
+    if (link && map && (m === "term.input" || m === "term.resize" || m === "term.focus" || m === "term.detach")) {
+      if (m === "term.resize") {
+        map.cols = Number(p.cols) || map.cols;
+        map.rows = Number(p.rows) || map.rows;
+      }
+      if (m === "term.detach") this.#dropStream(link, p.stream);
+      if (map.daemon && link.tunnel && link.state === "online") link.tunnel.notify(m, { ...p, stream: map.daemon });
+      return;
+    }
+    this.request(m, p, "app").catch((e) => this.#o.log(`notify ${m}: ${e?.message ?? e}`));
+  }
+
+  /** Local AgentManager events, before they reach the app. */
+  localEvent(ev: string, d: any): void {
+    if (ev === "agents" && obj(d)) {
+      if (d.full) return this.#emitAgents(tagLocal(d.agents));
+      return this.#o.emit("agents", { ...d, agents: tagLocal(d.agents) });
+    }
+    this.#o.emit(ev, d);
+  }
+
+  machines(): Machine[] {
+    return [{ slug: "local", name: this.#macName, state: "local", caps: ALL_CAPS }, ...[...this.#links.values()].map((l) => this.#view(l))];
+  }
+
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    clearInterval(this.#ticker);
+    if (this.#machinesSoon) clearTimeout(this.#machinesSoon);
+    for (const l of this.#links.values()) {
+      if (l.retry) clearTimeout(l.retry);
+      if (l.giveUp) clearTimeout(l.giveUp);
+      l.gen++;
+      if (l.tunnel) {
+        l.rec.lastSeenMs = this.#now();
+        l.tunnel.close(1001, "Going away");
+        l.tunnel = null;
+      }
+    }
+    this.#save();
+  }
+
+  // ---- routing --------------------------------------------------------------------
+
+  /** The machine a call goes to, or null for this Mac. All its ids must agree. */
+  #target(spec: MethodSpec, p: any): Link | null {
+    let slug: string | undefined;
+    for (const k of Object.keys(spec.params ?? {})) {
+      const v = p[k];
+      if (!str(v)) continue;
+      const s = split(v)?.slug ?? "local";
+      if (slug !== undefined && slug !== s) throw err("Those ids are on different machines.", "bad_request");
+      slug = s;
+    }
+    if (slug === undefined && p.machine != null && p.machine !== "") slug = String(p.machine);
+    if (slug === undefined || slug === "local") {
+      // "local:" is this Mac too: the handlers take bare ids.
+      for (const k of Object.keys(spec.params ?? {})) if (str(p[k]) && split(p[k])?.slug === "local") p[k] = split(p[k])!.id;
+      return null;
+    }
+    const link = this.#links.get(slug);
+    if (!link) throw err(`There's no machine “${slug}”.`, "unknown_machine");
+    return link;
+  }
+
+  async #local(m: string, p: any, via: "app" | "cli"): Promise<unknown> {
+    delete p.machine;
+    const h = this.#o.local[m];
+    if (!h) throw err(`unknown method ${m}`, "unknown_method");
+    const ctx: CallCtx = { via };
+    const r: any = await h(p, ctx);
+    if (m === "hello" && obj(r)) return { ...r, machines: this.machines() };
+    if (m === "agents.list") return tagLocal(r);
+    if (m === "worktrees.list") return Array.isArray(r) ? r.map((w) => (obj(w) ? { ...w, machine: "local" } : w)) : r;
+    if (LOCAL_AGENT.has(m) && obj(r) && str(r.id)) return { ...r, machine: "local" };
+    if (m === "chat.open" && obj(r) && obj(r.agent)) return { ...r, agent: { ...r.agent, machine: "local" } };
+    return r;
+  }
+
+  /** The bot's shortened ids: a local match first, else a unique one among the machines' agents. */
+  #resolvePrefix(p: any): void {
+    const q = String(p.id).trim();
+    const hit = (id: string) => id === q || (q.length >= 4 && id.startsWith(q));
+    const local = this.#o.mgr.list().filter((a) => hit(a.id));
+    if (local.length) return; // the local handler resolves it (or says it's ambiguous)
+    const remote: string[] = [];
+    for (const l of this.#links.values()) for (const a of l.agents ?? []) if (str(a?.id) && hit(split(a.id)!.id)) remote.push(a.id);
+    if (remote.length === 1) p.id = remote[0];
+    else if (remote.length > 1) throw err(`“${q}” matches ${remote.length} agents; give more of the id.`, "not_found");
+  }
+
+  /** The params as the daemon takes them: ids stripped, streams mapped, hub-only params dropped. */
+  #strip(link: Link, spec: MethodSpec, p: any): any {
+    let q: any = { ...p };
+    delete q.machine;
+    for (const [k, kind] of Object.entries(spec.params ?? {})) {
+      const v = q[k];
+      if (!str(v)) continue;
+      if (kind === "S") {
+        const d = link.streams.get(v)?.daemon;
+        if (!d) throw err("No such terminal stream.", "not_found");
+        q[k] = d;
+      } else q[k] = split(v)?.id ?? v;
+    }
+    if (spec.keep) q = Object.fromEntries(spec.keep.filter((k) => q[k] !== undefined).map((k) => [k, q[k]]));
+    return q;
+  }
+
+  #offline(link: Link): RemoteError {
+    return err(`${link.rec.name} is offline.`, "machine_offline");
+  }
+
+  async #forward(link: Link, m: string, p: any, spec: MethodSpec, via: "app" | "cli"): Promise<unknown> {
+    const slug = link.rec.slug;
+    // Letting go works whatever the machine's state: nothing is reopened or reattached later.
+    if (m === "chat.close" || m === "chat.subagent.close" || m === "term.detach") {
+      const key = String(m === "chat.subagent.close" ? p.key : m === "term.detach" ? p.stream : p.id);
+      const daemon = m === "term.detach" ? link.streams.get(key)?.daemon : undefined;
+      if (m === "chat.close") link.chats.delete(key);
+      else if (m === "chat.subagent.close") link.subs.delete(key);
+      else this.#dropStream(link, key);
+      if (link.state !== "online" || !link.tunnel) return null;
+      const q = m === "term.detach" ? (daemon ? { stream: daemon } : null) : this.#strip(link, spec, p);
+      if (q) await link.tunnel.call(m, q).catch(() => {});
+      return null;
+    }
+    if (m === "term.resize") {
+      const map = link.streams.get(String(p.stream));
+      if (map) {
+        map.cols = Number(p.cols) || map.cols;
+        map.rows = Number(p.rows) || map.rows;
+      }
+    }
+    if (link.state !== "online" || !link.tunnel) throw this.#offline(link);
+    const t = link.tunnel;
+    if (m === "agents.put" && String(p.data ?? "").length > PUT_MAX_B64) throw err("That file is over 4 MiB; attach it again to upload it in parts.", "too_large");
+    if (m === "agents.putChunk" && String(p.data ?? "").length > CHUNK_MAX_B64) throw err("A part of an upload is at most 1 MiB.", "too_large");
+    if (m === "cli.dispatch") {
+      const provider = String(p.provider ?? "claude");
+      if (!["claude", "codex", "pi"].includes(provider)) throw err(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`, "refused");
+      botText(p.task);
+    }
+    if (m === "cli.message") botText(p.text);
+    const q = this.#strip(link, spec, p);
+    if (m === "term.attach") return this.#attach(link, String(p.id), q);
+    if (m === "chat.output" && q.offset == null && q.limit == null) return this.#output(t, q);
+    const r = await t.call(m, q);
+    const chat = m === "chat.subagent" ? ns(slug, `${q.id}/sub/${q.ref}`) : m === "chat.subagent.page" ? String(p.key) : str(p.id) ? p.id : "";
+    const out: any = spec.reply ? spec.reply(r, slug, link.rec.name, this.#rewrite(link, chat)) : r;
+    if (m === "chat.open") link.chats.add(String(p.id));
+    if (m === "chat.subagent" && obj(out) && str(out.key)) link.subs.set(out.key, { id: q.id, ref: String(q.ref) });
+    if (m === "cli.dispatch" && obj(out) && str(out.id)) this.#recordWorker(link, out.id);
+    if (via === "cli") this.#o.log(`bot ${m} → ${slug}`);
+    return out;
+  }
+
+  /** A long tool output, a page at a time, put together as the app has always had it. */
+  async #output(t: Tunnel, q: any): Promise<unknown> {
+    let text = "";
+    let kept = true;
+    let total = 0;
+    for (let page = 0; page < OUTPUT_PAGES_MAX; page++) {
+      const r: any = await t.call("chat.output", { ...q, offset: text.length, limit: OUTPUT_PAGE });
+      const part = str(r?.text) ? r.text : "";
+      text += part;
+      kept = r?.kept !== false;
+      total = Number(r?.total) || 0;
+      if (!part || text.length >= total) break;
+    }
+    return { text, kept, total };
+  }
+
+  async #fanout(m: string, p: any, via: "app" | "cli", spec: MethodSpec): Promise<unknown> {
+    const local = await this.#local(m, { ...p }, via);
+    const links = [...this.#links.values()].filter((l) => l.state !== "removing");
+    const parts = await Promise.all(links.map((l) => this.#fanoutOne(l, m, p, spec)));
+    return [...(Array.isArray(local) ? local : []), ...parts.flat()];
+  }
+
+  async #fanoutOne(link: Link, m: string, p: any, spec: MethodSpec): Promise<any[]> {
+    if (link.state === "online" && link.tunnel) {
+      try {
+        const r = await link.tunnel.call(m, this.#strip(link, spec, p), { timeoutMs: this.#t.fanoutMs });
+        const out = (spec.reply ? spec.reply(r, link.rec.slug, link.rec.name, this.#rewrite(link, "")) : r) as any[];
+        if (!Array.isArray(out)) return [];
+        if (m === "agents.list") link.agents = out;
+        else if (CACHED.has(m)) link.cache.set(m, out);
+        return out;
+      } catch (e: any) {
+        this.#o.log(`${link.rec.slug} ${m}: ${e?.message ?? e}`);
+      }
+    }
+    if (m === "agents.list") return this.#slice(link);
+    const cached = CACHED.has(m) ? link.cache.get(m) : undefined;
+    return cached ? cached.map((x) => ({ ...x, machineOffline: true })) : [];
+  }
+
+  // ---- terminals ------------------------------------------------------------------
+
+  async #attach(link: Link, appAgent: string, q: any): Promise<{ stream: string }> {
+    const cols = Number(q.cols) || 80;
+    const rows = Number(q.rows) || 24;
+    link.attaching++;
+    try {
+      const r: any = await link.tunnel!.call("term.attach", q);
+      if (!str(r?.stream)) throw err("The machine didn't attach the terminal.", "error");
+      const app = ns(link.rec.slug, String(++this.#streamN));
+      link.streams.set(app, { daemon: r.stream, agent: split(appAgent)?.id ?? appAgent, cols, rows });
+      this.#hold(link, r.stream, app);
+      // The app has the stream once this answer is out: its history follows it.
+      setImmediate(() => this.#release(link, r.stream));
+      return { stream: app };
+    } finally {
+      if (--link.attaching === 0) {
+        link.unmapped.clear();
+        link.unmappedBytes = 0;
+      }
+    }
+  }
+
+  /** Maps a daemon stream to the app's, holding its output (and what came before) until released. */
+  #hold(link: Link, daemon: string, app: string): void {
+    link.byDaemon.set(daemon, app);
+    link.holding.set(daemon, link.unmapped.get(daemon) ?? []);
+    link.unmapped.delete(daemon);
+  }
+
+  #release(link: Link, daemon: string): void {
+    const held = link.holding.get(daemon);
+    link.holding.delete(daemon);
+    for (const [ev, d] of held ?? []) this.#streamEvent(link, ev, d);
+  }
+
+  #dropStream(link: Link, app: string): void {
+    const map = link.streams.get(app);
+    link.streams.delete(app);
+    if (map?.daemon) {
+      link.byDaemon.delete(map.daemon);
+      link.holding.delete(map.daemon);
+    }
+  }
+
+  #streamEvent(link: Link, ev: string, d: any): void {
+    const daemon = str(d?.stream) ? d.stream : "";
+    const app = link.byDaemon.get(daemon);
+    if (!app) {
+      // An attach in flight: its history may come before its answer.
+      if (link.attaching && ev === "term.data" && link.unmappedBytes < UNMAPPED_MAX) {
+        const list = link.unmapped.get(daemon) ?? [];
+        list.push([ev, d]);
+        link.unmapped.set(daemon, list);
+        link.unmappedBytes += String(d?.data ?? "").length;
+      }
+      return;
+    }
+    const held = link.holding.get(daemon);
+    if (held) return void held.push([ev, d]);
+    const out = Object.hasOwn(EVENTS, ev) ? EVENTS[ev]?.(d, link.rec.slug, link.rec.name, { stream: () => app }) : undefined;
+    if (!out) return;
+    if (ev === "term.closed") this.#dropStream(link, app);
+    this.#o.emit(ev, out);
+  }
+
+  // ---- events from a machine --------------------------------------------------------
+
+  #remoteEvent(link: Link, ev: string, d: any): void {
+    link.rec.lastSeenMs = this.#now();
+    if (ev === "term.data" || ev === "term.closed" || ev === "term.reset") return this.#streamEvent(link, ev, d);
+    if (ev === "connection") {
+      link.hcConnected = !!d?.connected;
+      return this.#machinesChanged();
+    }
+    const fn = Object.hasOwn(EVENTS, ev) ? EVENTS[ev] : undefined;
+    if (fn === undefined) {
+      if (!link.dropped.has(ev)) this.#o.log(`${link.rec.slug}: dropped event ${ev}`);
+      link.dropped.add(ev);
+      return;
+    }
+    if (fn === null) return;
+    const out = fn(d, link.rec.slug, link.rec.name, this.#rewrite(link, str(d?.id) ? ns(link.rec.slug, d.id) : ""));
+    if (out === undefined) return;
+    if (ev === "agents") {
+      const fresh: any[] = out.agents;
+      if (out.full) {
+        link.agents = fresh;
+        this.#emitAgents();
+      } else {
+        const byId = new Map((link.agents ?? []).map((a) => [a.id, a]));
+        for (const a of fresh) byId.set(a.id, a);
+        link.agents = [...byId.values()];
+        this.#o.emit("agents", { agents: fresh });
+      }
+      this.#followWorkers(link, fresh);
+      return;
+    }
+    if (ev === "agent.removed" && link.agents) link.agents = link.agents.filter((a) => a.id !== out.id);
+    this.#o.emit(ev, out);
+  }
+
+  /** Wake notes for the bot's workers on this machine (the bot runs here, on the Mac). */
+  #followWorkers(link: Link, agents: any[]): void {
+    const mine = new Set(link.rec.botWorkers ?? []);
+    if (!mine.size || link.state !== "online") return;
+    for (const a of agents) {
+      if (!mine.has(a.id)) continue;
+      try {
+        this.#o.mgr.followRemote(a, link.rec.name);
+      } catch (e: any) {
+        this.#o.log(`bot note: ${e?.message ?? e}`);
+      }
+    }
+  }
+
+  #recordWorker(link: Link, id: string): void {
+    const list = (link.rec.botWorkers ?? []).filter((x) => x !== id);
+    list.push(id);
+    link.rec.botWorkers = list.slice(-BOT_WORKERS_MAX);
+    this.#save();
+  }
+
+  /** One `agents {full}` for the app: this Mac's, then each machine's in machines.json order. */
+  #emitAgents(local?: any[]): void {
+    let mine = local;
+    if (!mine) {
+      try {
+        mine = tagLocal((this.#o.local["agents.list"]?.({}, { via: "app" }) as any[]) ?? []);
+      } catch {
+        mine = [];
+      }
+    }
+    const remote = [...this.#links.values()].flatMap((l) => this.#slice(l));
+    this.#o.emit("agents", { agents: [...mine, ...remote], full: true });
+  }
+
+  /** A machine's agents as the app sees them: marked when it is out of reach, gone once removed. */
+  #slice(link: Link): any[] {
+    if (link.state === "removing" || !link.agents) return [];
+    if (link.state === "online") return link.agents;
+    return link.agents.map((a) => ({ ...a, machineState: "offline" }));
+  }
+
+  // ---- images (C1, M6) --------------------------------------------------------------
+
+  #rewrite(link: Link, chat: string): Rewrite {
+    return { image: (remote, item) => this.#image(link, chat, item, remote) };
+  }
+
+  /** Where a machine's image is kept here; null for a path that isn't an image's (never fetched). */
+  #cacheFile(slug: string, remote: string): string | null {
+    const ext = extname(remote).slice(1).toLowerCase();
+    if (!IMAGE_EXT.has(ext)) return null;
+    return join(this.#cacheRoot, slug, `${createHash("sha256").update(remote).digest("hex")}.${ext}`);
+  }
+
+  /** The cached copy now, else "" and a fetch whose chat.items fills it in. */
+  #image(link: Link, chat: string, item: any, remote: string): string {
+    const file = this.#cacheFile(link.rec.slug, remote);
+    if (!file) return "";
+    if (existsSync(file)) {
+      try {
+        const t = new Date(this.#now());
+        utimesSync(file, t, t); // the LRU's "used"
+      } catch {}
+      return file;
+    }
+    if (!remote.startsWith("/") || this.#failed.has(file) || !chat || !obj(item) || !str(item.id)) return "";
+    let f = this.#fetches.get(file);
+    if (!f) {
+      f = { link, remote, waiters: new Map() };
+      this.#fetches.set(file, f);
+      this.#fetchQueue.push(file);
+    }
+    f.waiters.set(`${chat}\n${item.id}`, { chat, item });
+    queueMicrotask(() => this.#pump());
+    return "";
+  }
+
+  #pump(): void {
+    for (let i = 0; i < this.#fetchQueue.length; ) {
+      const file = this.#fetchQueue[i];
+      const f = this.#fetches.get(file);
+      if (!f) {
+        this.#fetchQueue.splice(i, 1);
+        continue;
+      }
+      if (f.link.fetching >= IMAGES_IN_FLIGHT) {
+        i++;
+        continue;
+      }
+      this.#fetchQueue.splice(i, 1);
+      f.link.fetching++;
+      this.#fetch(f.link, f.remote, file).then(
+        () => {
+          f.link.fetching--;
+          this.#fetches.delete(file);
+          for (const w of f.waiters.values()) {
+            if (!f.link.chats.has(w.chat) && !f.link.subs.has(w.chat)) continue;
+            const it = remoteItem(w.item, this.#rewrite(f.link, w.chat));
+            this.#o.emit("chat.items", { id: w.chat, items: [it] });
+          }
+          this.#pump();
+        },
+        (e) => {
+          f.link.fetching--;
+          this.#fetches.delete(file);
+          if (REFUSED.has(e?.kind)) this.#failed.add(file);
+          this.#o.log(`${f.link.rec.slug} image: ${e?.message ?? e}`);
+          this.#pump();
+        },
+      );
+    }
+  }
+
+  async #fetch(link: Link, remote: string, file: string): Promise<void> {
+    const t = link.tunnel;
+    if (!t || link.state !== "online") throw this.#offline(link);
+    const deadline = this.#now() + this.#t.imageMs;
+    const parts: Buffer[] = [];
+    let got = 0;
+    for (;;) {
+      const left = deadline - this.#now();
+      if (left <= 0) throw err("The image took too long.", "timeout");
+      const r: any = await t.call("images.get", { path: remote, offset: got, limit: IMAGE_PAGE }, { timeoutMs: left });
+      const total = Number(r?.total);
+      if (!Number.isFinite(total) || total < 0 || total > IMAGE_MAX) throw err("That image is too large.", "too_large");
+      const b = Buffer.from(String(r?.data ?? ""), "base64");
+      if (got + b.length > total) throw err("The image came back longer than it said.", "protocol");
+      parts.push(b);
+      got += b.length;
+      if (got >= total) break;
+      if (!b.length) throw err("The image came back short.", "protocol");
+    }
+    mkdirSync(join(this.#cacheRoot, link.rec.slug), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, Buffer.concat(parts), { mode: 0o600 });
+    renameSync(tmp, file);
+    this.#pruneCache();
+  }
+
+  /** The image cache stays under CACHE_MAX: the least recently used go first. */
+  #pruneCache(): void {
+    const files: { path: string; size: number; at: number }[] = [];
+    let total = 0;
+    try {
+      for (const slug of readdirSync(this.#cacheRoot)) {
+        const dir = join(this.#cacheRoot, slug);
+        for (const n of readdirSync(dir)) {
+          const st = statSync(join(dir, n));
+          if (!st.isFile()) continue;
+          files.push({ path: join(dir, n), size: st.size, at: st.mtimeMs });
+          total += st.size;
+        }
+      }
+    } catch {}
+    if (total <= CACHE_MAX) return;
+    for (const f of files.sort((a, b) => a.at - b.at)) {
+      if (total <= CACHE_MAX) break;
+      rmSync(f.path, { force: true });
+      total -= f.size;
+    }
+  }
+
+  // ---- links -------------------------------------------------------------------------
+
+  #target_(rec: MachineRecord, auth: MachineTarget["auth"], admission = rec.relayToken): MachineTarget {
+    return { relay: rec.relay, sid: rec.sid, dk: rec.dk, device: { pub: rec.device.pub, sec: rec.device.sec }, admission, auth };
+  }
+
+  async #dial(link: Link): Promise<void> {
+    if (this.#stopped || link.connecting || link.tunnel || !this.#links.has(link.rec.slug)) return;
+    if (link.retry) clearTimeout(link.retry);
+    link.retry = null;
+    link.connecting = true;
+    const gen = ++link.gen;
+    if (!link.rec.removing && link.state !== "connecting") this.#setState(link, "connecting");
+    let t: Tunnel;
+    try {
+      t = await this.#connect(this.#target_(link.rec, { v: 1 }), { tunnel: this.#o.tunnel, timeoutMs: this.#t.callMs });
+    } catch (e: any) {
+      // Overtaken (removed, forgotten, stopped): a newer attempt owns the link now.
+      if (gen !== link.gen || this.#stopped) return;
+      link.connecting = false;
+      return this.#failed_(link, e);
+    }
+    if (gen !== link.gen || this.#stopped) return t.close(1000, "");
+    this.#adopt(link, t);
+    // A removed machine is told only that: this Mac is gone.
+    if (link.rec.removing) {
+      link.connecting = false;
+      try {
+        await t.call("tunnel.revokeSelf", {}, { timeoutMs: this.#t.callMs });
+        this.#o.log(`${link.rec.slug}: revoked this Mac's key`);
+        this.#forget(link);
+      } catch (e: any) {
+        this.#o.log(`${link.rec.slug} revokeSelf: ${e?.message ?? e}`);
+        t.close(1000, "");
+      }
+      return;
+    }
+    let hello: HelloReply;
+    try {
+      hello = checkHello(await t.call<HelloReply>("tunnel.hello", { proto: PROTO, minProto: MIN_PROTO, core: CORE_VERSION }, { timeoutMs: this.#t.callMs }), link.rec.name);
+    } catch (e: any) {
+      link.connecting = false;
+      if (e?.kind === "incompatible") {
+        link.error = e.message;
+        this.#setState(link, "incompatible");
+        t.close(4008, "incompatible");
+      } else if (!t.closed) t.close(1000, "");
+      return;
+    }
+    // A pairing that replaced this machine's record in the meantime owns the link now.
+    if (gen !== link.gen) return;
+    link.connecting = false;
+    await this.#online(link, hello);
+  }
+
+  #adopt(link: Link, t: Tunnel): void {
+    const gen = link.gen;
+    link.tunnel = t;
+    t.onEvent((ev, d) => {
+      if (link.gen === gen && link.tunnel === t) this.#remoteEvent(link, ev, d);
+    });
+    t.onClose((code, reason) => this.#closed(link, t, code, reason));
+  }
+
+  async #online(link: Link, hello: HelloReply): Promise<void> {
+    link.info = hello;
+    link.hcConnected = hello.hcConnected;
+    link.connectedAt = this.#now();
+    link.rec.lastSeenMs = this.#now();
+    link.error = undefined;
+    link.rttMs = undefined;
+    link.unauthN = 0;
+    link.unauthSince = 0;
+    link.routeGoneSince = 0;
+    if (link.rec.revoked) {
+      delete link.rec.revoked;
+      this.#save();
+    }
+    // Images cut off by the last disconnect are asked for again when the chats reopen.
+    const mine = join(this.#cacheRoot, link.rec.slug) + "/";
+    for (const f of this.#failed) if (f.startsWith(mine)) this.#failed.delete(f);
+    this.#setState(link, "online");
+    this.#o.log(`${link.rec.slug}: online`);
+    await this.#rebuild(link).catch((e) => this.#o.log(`${link.rec.slug} rebuild: ${e?.message ?? e}`));
+  }
+
+  /** After a (re)connect: lists again, then what the app held open, reopened (§5.5). */
+  async #rebuild(link: Link): Promise<void> {
+    const t = link.tunnel;
+    if (!t) return;
+    const slug = link.rec.slug;
+    const [agents, trees] = await Promise.all([t.call("agents.list"), t.call("worktrees.list").catch(() => null)]);
+    if (link.tunnel !== t) return;
+    link.agents = METHODS["agents.list"].reply!(agents, slug, link.rec.name) as any[];
+    if (trees) link.cache.set("worktrees.list", METHODS["worktrees.list"].reply!(trees, slug, link.rec.name) as any[]);
+    this.#emitAgents();
+    this.#o.emit("worktrees", {});
+    this.#followWorkers(link, link.agents);
+    for (const id of [...link.chats]) {
+      try {
+        const r: any = await t.call("chat.open", { id: split(id)!.id });
+        const o: any = METHODS["chat.open"].reply!(r, slug, link.rec.name, this.#rewrite(link, id));
+        this.#o.emit("chat.reset", { id, items: o?.items ?? [], more: o?.more ?? 0 });
+      } catch (e: any) {
+        link.chats.delete(id);
+        this.#o.log(`${slug} chat.open: ${e?.message ?? e}`);
+      }
+    }
+    for (const [key, s] of [...link.subs]) {
+      try {
+        const r: any = await t.call("chat.subagent", { id: s.id, ref: s.ref });
+        const o: any = METHODS["chat.subagent"].reply!(r, slug, link.rec.name, this.#rewrite(link, key));
+        this.#o.emit("chat.reset", { id: key, items: o?.items ?? [], more: o?.more ?? 0, sub: o?.sub });
+      } catch (e: any) {
+        link.subs.delete(key);
+        this.#o.log(`${slug} chat.subagent: ${e?.message ?? e}`);
+      }
+    }
+    // The same app stream, a new daemon stream: the app clears its pane, then gets the replay.
+    for (const [app, map] of [...link.streams]) {
+      if (link.tunnel !== t) return;
+      link.attaching++;
+      try {
+        const r: any = await t.call("term.attach", { id: map.agent, cols: map.cols, rows: map.rows });
+        if (!link.streams.has(app)) {
+          t.notify("term.detach", { stream: r?.stream });
+          continue;
+        }
+        map.daemon = String(r?.stream);
+        this.#hold(link, map.daemon, app);
+        this.#o.emit("term.reset", { stream: app });
+        this.#release(link, map.daemon);
+      } catch (e: any) {
+        this.#dropStream(link, app);
+        this.#o.emit("term.closed", { stream: app, reason: e?.message ?? "ended" });
+      } finally {
+        if (--link.attaching === 0) {
+          link.unmapped.clear();
+          link.unmappedBytes = 0;
+        }
+      }
+    }
+  }
+
+  #closed(link: Link, t: Tunnel, code: number, reason: string): void {
+    if (link.tunnel !== t) return;
+    link.tunnel = null;
+    link.connecting = false;
+    link.byDaemon.clear();
+    link.holding.clear();
+    link.unmapped.clear();
+    link.unmappedBytes = 0;
+    for (const m of link.streams.values()) m.daemon = null;
+    if (this.#stopped || !this.#links.has(link.rec.slug)) return;
+    const now = this.#now();
+    link.rec.lastSeenMs = now;
+    this.#save();
+    if (link.connectedAt && now - link.connectedAt >= this.#t.resetAfterMs) link.attempt = 0;
+    link.connectedAt = 0;
+    this.#o.log(`${link.rec.slug}: closed ${code}`);
+    // The machine let this Mac go (devices rm, or a rekey): nothing to retry until asked.
+    if (code === 4003 || code === 4009 || (code === 1008 && reason === "Revoked")) {
+      if (link.rec.removing) return this.#forget(link);
+      this.#revoked(link);
+      return this.#emitAgents();
+    }
+    if (link.state === "incompatible" || code === 4008) {
+      this.#setState(link, "incompatible");
+      return this.#emitAgents();
+    }
+    if (!link.rec.removing) this.#setState(link, "offline");
+    this.#emitAgents();
+    if (code === 4000) {
+      link.attempt = 0;
+      return this.#soon(link);
+    }
+    this.#schedule(link);
+  }
+
+  /** The machine cut this Mac off: kept (its agents shown as offline) until Reconnect or Remove. */
+  #revoked(link: Link): void {
+    link.error = `${link.rec.name} revoked this Mac's access.`;
+    if (!link.rec.revoked) {
+      link.rec.revoked = true;
+      this.#save();
+    }
+    this.#setState(link, "revoked");
+  }
+
+  #failed_(link: Link, e: any): void {
+    const kind = String(e?.kind ?? "relay_unreachable");
+    const now = this.#now();
+    link.error = String(e?.message ?? e);
+    this.#o.log(`${link.rec.slug}: ${kind}${e?.status ? ` ${e.status}` : ""}`);
+    if (kind === "unauthorized" && e?.status !== 401) {
+      // The machine itself refused this Mac in the handshake.
+      if (link.rec.removing) return this.#forget(link);
+      return this.#revoked(link);
+    }
+    if (kind === "unauthorized") {
+      // The relay's 401: a revocation only when it keeps coming, or after the machine said so.
+      if (link.rec.removing) return this.#giveUp(link);
+      if (!link.unauthN++) link.unauthSince = now;
+      if (link.rec.revoked || (link.unauthN > this.#t.unauthMs.length && now - link.unauthSince >= this.#t.revokeAfterMs)) return this.#revoked(link);
+      link.error = `${link.error} Trying again; if it keeps refusing, ${link.rec.name} has revoked this Mac.`;
+      this.#setState(link, "offline");
+      const wait = this.#t.unauthMs[Math.min(link.unauthN, this.#t.unauthMs.length) - 1] ?? this.#t.maxBackoffMs;
+      return this.#schedule(link, Math.round(wait * (0.8 + 0.4 * this.#t.random())));
+    }
+    // Reconnect on a machine that cut this Mac off, and it didn't work: it still has.
+    if (link.rec.revoked && !link.rec.removing) return this.#revoked(link);
+    if (kind === "route_offline") {
+      // `serve rekey` and `rotate-route` move the machine to a new route: this one never comes back.
+      if (!link.routeGoneSince) link.routeGoneSince = now;
+      if (now - link.routeGoneSince >= this.#t.routeGoneMs && link.rec.lastSeenMs) {
+        const min = Math.round((now - link.routeGoneSince) / 60_000);
+        link.error = `${link.rec.name}'s daemon hasn't been on the relay for ${min} min. If its keys changed there (\`ade-core serve rekey\` or \`rotate-route\`), remove it here and pair it again.`;
+      }
+    } else link.routeGoneSince = 0;
+    if (!link.rec.removing) this.#setState(link, "offline");
+    else this.#machinesChanged();
+    this.#schedule(link);
+  }
+
+  #schedule(link: Link, ms?: number): void {
+    if (this.#stopped || link.retry) return;
+    link.retry = setTimeout(() => {
+      link.retry = null;
+      void this.#dial(link);
+    }, ms ?? backoffMs(++link.attempt, this.#t));
+    link.retry.unref?.();
+  }
+
+  /** A dial now, or a moment later when others go at once (start, wake): spread, with jitter. */
+  #soon(link: Link): void {
+    if (this.#stopped) return;
+    const now = this.#now();
+    const slot = Math.max(now, this.#nextSlot);
+    this.#nextSlot = slot + this.#t.staggerMs;
+    const wait = slot - now + Math.round(this.#t.staggerMs * this.#t.random());
+    if (link.retry) clearTimeout(link.retry);
+    link.retry = null;
+    if (wait <= 0) return void this.#dial(link);
+    this.#schedule(link, wait);
+  }
+
+  /** A Remove waits for the machine at most removeMs; then this Mac forgets it anyway. */
+  #deadline(link: Link): void {
+    if (link.giveUp) clearTimeout(link.giveUp);
+    link.giveUp = setTimeout(() => {
+      link.giveUp = null;
+      if (link.rec.removing) this.#giveUp(link);
+    }, this.#t.removeMs);
+    link.giveUp.unref?.();
+  }
+
+  /** Forgotten without the machine hearing it: what to run there to cut this Mac off. */
+  #giveUp(link: Link): void {
+    if (this.#links.get(link.rec.slug) !== link) return;
+    this.#forget(link);
+    this.#o.emit("notice", {
+      text: `Removed ${link.rec.name} from this Mac, but couldn't reach it to drop this Mac's key. On ${link.rec.name}, run \`ade-core serve devices rm ${link.rec.device.id}\`.`,
+    });
+  }
+
+  #setState(link: Link, s: MachineState): void {
+    if (link.state !== s) {
+      link.state = s;
+      link.since = this.#now();
+    }
+    this.#machinesChanged(true);
+  }
+
+  /** The `machines` event: at once for a state change, at most once a second otherwise. */
+  #machinesChanged(now = false): void {
+    if (this.#stopped) return;
+    const send = () => {
+      this.#machinesSoon = null;
+      this.#machinesSent = this.#now();
+      this.#o.emit("machines", { machines: this.machines() });
+    };
+    if (now) {
+      if (this.#machinesSoon) clearTimeout(this.#machinesSoon);
+      return send();
+    }
+    if (this.#machinesSoon) return;
+    const wait = Math.max(0, 1_000 - (this.#now() - this.#machinesSent));
+    if (!wait) return send();
+    this.#machinesSoon = setTimeout(send, wait);
+    this.#machinesSoon.unref?.();
+  }
+
+  /** Every tickMs: a jump in the clock means the Mac slept, and every link is dead (M7). */
+  #tick(): void {
+    const n = this.#now();
+    const jumped = n - this.#lastTick > this.#t.tickMs * 3;
+    this.#lastTick = n;
+    for (const l of this.#links.values()) {
+      if (jumped && l.tunnel) {
+        this.#o.log(`${l.rec.slug}: woke from sleep, reconnecting`);
+        l.tunnel.close(4000, "wake");
+        continue;
+      }
+      if (jumped && l.retry && l.state !== "revoked" && l.state !== "incompatible") {
+        l.attempt = 0;
+        this.#soon(l);
+        continue;
+      }
+      if (l.state === "online" && l.tunnel) {
+        l.rec.lastSeenMs = n;
+        if (l.tunnel.rttMs !== undefined && l.tunnel.rttMs !== l.rttMs) {
+          l.rttMs = l.tunnel.rttMs;
+          this.#machinesChanged();
+        }
+      }
+    }
+  }
+
+  // ---- machines.* -------------------------------------------------------------------
+
+  async #hubMethod(m: string, p: any): Promise<unknown> {
+    switch (m) {
+      case "machines.list":
+        return this.machines();
+      case "machines.parse": {
+        const l = decodeLink(String(p.link ?? ""), this.#now());
+        return { name: l.name, relay: l.relay, fingerprint: fingerprint(fromB64url(l.dk)), expMs: l.exp };
+      }
+      case "machines.pair":
+        return this.#pair(String(p.link ?? ""));
+      case "machines.remove":
+        return this.#remove(this.#need(p.slug));
+      case "machines.reconnect": {
+        const link = this.#need(p.slug);
+        link.attempt = 0;
+        if (link.retry) clearTimeout(link.retry);
+        link.retry = null;
+        if (!link.tunnel) void this.#dial(link);
+        return null;
+      }
+      case "machines.rename": {
+        const link = this.#need(p.slug);
+        const name = cleanName(String(p.name ?? ""));
+        if (!name) throw err("Give the machine a name.", "bad_request");
+        link.rec.name = name;
+        this.#save();
+        this.#machinesChanged(true);
+        return this.#view(link);
+      }
+    }
+    throw err(`unknown method ${m}`, "unknown_method");
+  }
+
+  #need(slug: unknown): Link {
+    const link = this.#links.get(String(slug ?? ""));
+    if (!link) throw err(`There's no machine “${slug}”.`, "unknown_machine");
+    return link;
+  }
+
+  async #pair(text: string): Promise<Machine> {
+    const l = decodeLink(text, this.#now());
+    // Taken now, before any wait: a second pairing in flight gets its own.
+    const slug = this.#slugFor(l.name);
+    this.#reserved.add(slug);
+    try {
+      return await this.#pairAs(l, slug);
+    } finally {
+      this.#reserved.delete(slug);
+    }
+  }
+
+  async #pairAs(l: ReturnType<typeof decodeLink>, slug: string): Promise<Machine> {
+    const kp = generateKeypair();
+    const device = { pub: b64url(kp.pub), sec: b64url(kp.sec) };
+    const target: MachineTarget = { relay: l.relay, sid: l.sid, dk: l.dk, device, admission: l.ct, auth: { v: 1, pair: l.pt, name: this.#macName } };
+    const used = () => err("This link was already used. On the machine, run `ade-core serve devices` to see who paired.", "link_used");
+    let t: Tunnel;
+    for (let i = 0; ; i++) {
+      try {
+        t = await this.#connect(target, { tunnel: this.#o.tunnel, timeoutMs: this.#t.callMs });
+        break;
+      } catch (e: any) {
+        // The relay doesn't admit the link (yet): the machine may not have picked it up.
+        const early = (e?.kind === "unauthorized" && e?.status === 401) || e?.kind === "route_starting";
+        if (early && i < this.#t.pairRetryMs.length) {
+          await new Promise((r) => setTimeout(r, this.#t.pairRetryMs[i]));
+          continue;
+        }
+        if (e?.kind === "unauthorized" && e?.status === 401) {
+          throw err("The machine hasn't let this link in yet. Wait a few seconds and try again; if it still fails, the link was already used (on the machine, `ade-core serve devices` shows who paired).", "link_pending");
+        }
+        // The machine itself turned the unexpired link away: it was spent.
+        if (e?.kind === "unauthorized") throw used();
+        throw e;
+      }
+    }
+    let closedWith = 0;
+    t.onClose((code) => {
+      closedWith = code;
+    });
+    let hello: HelloReply;
+    try {
+      hello = checkHello(await t.call<HelloReply>("tunnel.hello", { proto: PROTO, minProto: MIN_PROTO, core: CORE_VERSION }, { timeoutMs: this.#t.callMs }), l.name);
+    } catch (e: any) {
+      await new Promise((r) => setImmediate(r));
+      if (e?.kind === "incompatible") t.close(4008, "incompatible");
+      else t.close(1000, "");
+      if (closedWith === 4003) throw used();
+      throw e?.kind === "machine_offline" ? err("The machine closed the connection while pairing.", "relay_unreachable") : e;
+    }
+    if (!str(hello.relayToken) || !str(hello.device)) {
+      t.close(1000, "");
+      throw err("The machine didn't enroll this Mac.", "unauthorized");
+    }
+    const now = this.#now();
+    const fresh = { sid: l.sid, dk: l.dk, relay: l.relay, device: { id: hello.device, ...device }, relayToken: hello.relayToken, lastSeenMs: now };
+    // A machine paired before (its key is the same): its record, slug, name and open chats stay,
+    // with this Mac's new device key and token; the old device is dropped there if it can be.
+    let link = [...this.#links.values()].find((x) => x.rec.dk === l.dk);
+    if (link) {
+      const old = link.tunnel;
+      const oldDevice = link.rec.device.id;
+      if (link.retry) clearTimeout(link.retry);
+      if (link.giveUp) clearTimeout(link.giveUp);
+      link.retry = link.giveUp = null;
+      link.gen++;
+      link.tunnel = null;
+      link.connecting = false;
+      link.attempt = 0;
+      const { removing: _r, revoked: _v, ...keep } = link.rec;
+      link.rec = { ...keep, ...fresh };
+      if (old) {
+        void old
+          .call("tunnel.revokeSelf", {}, { timeoutMs: this.#t.callMs })
+          .catch((e: any) => this.#o.log(`${link!.rec.slug}: old device ${oldDevice}: ${e?.message ?? e}`))
+          .finally(() => old.close(1000, ""));
+      }
+      this.#o.log(`${link.rec.slug}: paired again`);
+    } else {
+      link = new Link({ slug, name: l.name, ...fresh, addedMs: now }, now);
+      this.#links.set(slug, link);
+      this.#o.log(`${slug}: paired`);
+    }
+    this.#save();
+    link.gen++;
+    this.#adopt(link, t);
+    await this.#online(link, hello);
+    return this.#view(link);
+  }
+
+  /** From the name a machine gave: lowercase, dashes, unique, never "local". */
+  #slugFor(name: string): string {
+    let base = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28).replace(/-+$/, "");
+    if (!SLUG_RE.test(base)) base = "machine";
+    for (let n = 1; ; n++) {
+      const s = n === 1 ? base : `${base}-${n}`;
+      if (s !== "local" && !this.#links.has(s) && !this.#reserved.has(s)) return s;
+    }
+  }
+
+  async #remove(link: Link): Promise<{ removed: true; pending: boolean }> {
+    if (link.state === "online" && link.tunnel) {
+      try {
+        await link.tunnel.call("tunnel.revokeSelf", {}, { timeoutMs: this.#t.callMs });
+        this.#forget(link);
+        return { removed: true, pending: false };
+      } catch (e: any) {
+        this.#o.log(`${link.rec.slug} revokeSelf: ${e?.message ?? e}`);
+      }
+    }
+    // Already cut off there: nothing left to tell it.
+    if (link.state === "revoked") {
+      this.#forget(link);
+      return { removed: true, pending: false };
+    }
+    // A tombstone: the key stays until the machine hears that this Mac is gone (I5).
+    link.rec.removing = true;
+    this.#save();
+    link.gen++;
+    const t = link.tunnel;
+    link.tunnel = null;
+    t?.close(1000, "");
+    link.connecting = false;
+    this.#setState(link, "removing");
+    this.#emitAgents();
+    for (const app of [...link.streams.keys()]) {
+      this.#dropStream(link, app);
+      this.#o.emit("term.closed", { stream: app, reason: "removed" });
+    }
+    link.chats.clear();
+    link.subs.clear();
+    link.attempt = 0;
+    this.#deadline(link);
+    void this.#dial(link);
+    return { removed: true, pending: true };
+  }
+
+  /** The machine is gone from this Mac: its entry, key and image cache. */
+  #forget(link: Link): void {
+    const slug = link.rec.slug;
+    if (this.#links.get(slug) !== link) return;
+    this.#links.delete(slug);
+    if (link.retry) clearTimeout(link.retry);
+    if (link.giveUp) clearTimeout(link.giveUp);
+    link.retry = link.giveUp = null;
+    link.gen++;
+    const t = link.tunnel;
+    link.tunnel = null;
+    t?.close(1000, "");
+    for (const app of link.streams.keys()) this.#o.emit("term.closed", { stream: app, reason: "removed" });
+    link.streams.clear();
+    for (const [file, f] of this.#fetches) if (f.link === link) this.#fetches.delete(file);
+    this.#save();
+    rmSync(join(this.#cacheRoot, slug), { recursive: true, force: true });
+    this.#o.log(`${slug}: removed`);
+    this.#emitAgents();
+    this.#machinesChanged(true);
+  }
+
+  #save(): void {
+    try {
+      writeJson0600(this.#path, [...this.#links.values()].map((l) => l.rec));
+    } catch (e: any) {
+      this.#o.log(`machines.json: ${e?.message ?? e}`);
+    }
+  }
+
+  #view(l: Link): Machine {
+    const fp = (k: string) => {
+      try {
+        return fingerprint(fromB64url(k));
+      } catch {
+        return undefined;
+      }
+    };
+    return {
+      slug: l.rec.slug,
+      name: l.rec.name,
+      state: l.state,
+      ...(l.error && l.state !== "online" ? { error: l.error } : {}),
+      since: l.since,
+      lastSeenMs: l.rec.lastSeenMs,
+      rttMs: l.state === "online" ? l.rttMs : undefined,
+      os: l.info?.os,
+      arch: l.info?.arch,
+      core: l.info?.core,
+      hc: l.info?.hc,
+      hcConnected: l.hcConnected,
+      fingerprint: fp(l.rec.dk),
+      deviceFingerprint: fp(l.rec.device.pub),
+      device: l.rec.device.id,
+      relay: l.rec.relay,
+      caps: NO_CAPS,
+    };
+  }
+}
+
+/** This Mac's agents, tagged. */
+function tagLocal(list: unknown): any[] {
+  return Array.isArray(list) ? list.map((a) => (obj(a) ? { ...a, machine: "local" } : a)) : [];
+}
+
+/** The bot's text, checked here too before it leaves the Mac (the machine checks it again). */
+function botText(text: unknown): void {
+  if (/^\s*!/.test(String(text ?? ""))) throw err("Text that starts with “!” runs a shell command; the bot can't send that.", "refused");
+}
+
+function validRecord(r: any): r is MachineRecord {
+  return (
+    !!r && SLUG_RE.test(r.slug ?? "") && r.slug !== "local" && str(r.name) && str(r.sid) && str(r.dk) && obj(r.relay) && str(r.relay.endpoint) &&
+    obj(r.device) && str(r.device.id) && str(r.device.pub) && str(r.device.sec) && str(r.relayToken)
+  );
+}

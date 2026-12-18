@@ -1,19 +1,42 @@
 #!/bin/sh
 # Starts the core that ships beside this file (inside ADE.app, or in the repo) with Node 24 or
 # later. An app opened from the Dock doesn't get the login shell's PATH, so Node is looked for
-# in $ADE_NODE, the login shell, Homebrew, and nvm's newest version.
+# in $ADE_NODE, the login shell, Homebrew, ~/.local/opt/node (where the Linux deploy puts it) and
+# nvm's newest version.
+# `ade-core serve …` runs the headless daemon for another machine (src/serve.ts) instead.
 here="$(cd "$(dirname "$0")/.." && pwd)"
+entry="$here/src/main.ts"
+if [ "${1:-}" = serve ]; then
+  shift
+  entry="$here/src/serve.ts"
+fi
+# A systemd unit may have no $SHELL: the account's shell, else sh (zsh on a Mac, as before).
+sh_="${SHELL:-}"
+if [ -z "$sh_" ]; then
+  if [ "$(uname -s)" = Darwin ]; then sh_=/bin/zsh; else sh_="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"; fi
+fi
+{ [ -n "$sh_" ] && [ -x "$sh_" ]; } || sh_=/bin/sh
 ok() { [ -x "$1" ] && [ "$("$1" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 24 ]; }
-for n in "${ADE_NODE:-}" "$(command -v node 2>/dev/null)" \
-  "$("${SHELL:-/bin/zsh}" -ilc 'command -v node' 2>/dev/null | tail -1)" \
-  /opt/homebrew/bin/node /usr/local/bin/node \
-  $(ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -rV); do
-  if [ -n "$n" ] && ok "$n"; then
-    # The CLIs (claude, codex, pi, hc) are found on the login shell's PATH too.
-    PATH="$("${SHELL:-/bin/zsh}" -ilc 'printf %s "$PATH"' 2>/dev/null | tail -1):$PATH"
-    export PATH
-    exec "$n" --no-warnings "$here/src/main.ts" "$@"
-  fi
-done
-echo "Shepherd needs Node 24 or later: install it (brew install node) or set ADE_NODE" >&2
-exit 1
+node_=""
+# Told where Node is: no login shell is started to look for it.
+if [ -n "${ADE_NODE:-}" ] && ok "$ADE_NODE"; then
+  node_="$ADE_NODE"
+else
+  for n in "$(command -v node 2>/dev/null)" \
+    "$("$sh_" -ilc 'command -v node' 2>/dev/null | tail -1)" \
+    /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.local/opt/node/bin/node" \
+    $(ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -rV); do
+    if [ -n "$n" ] && ok "$n"; then node_="$n"; break; fi
+  done
+fi
+if [ -z "$node_" ]; then
+  echo "Shepherd needs Node 24 or later: install it (brew install node) or set ADE_NODE" >&2
+  exit 1
+fi
+# The CLIs (claude, codex, pi, hc) are found on the login shell's PATH too. A daemon told where
+# Node is gets its PATH from its unit instead.
+if [ -z "${ADE_NODE:-}" ] || [ "$entry" = "$here/src/main.ts" ]; then
+  PATH="$("$sh_" -ilc 'printf %s "$PATH"' 2>/dev/null | tail -1):$PATH"
+  export PATH
+fi
+exec "$node_" --no-warnings "$entry" "$@"

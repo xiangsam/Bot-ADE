@@ -1,0 +1,170 @@
+// The bot across machines, through the ade socket's path (hub.request(…, "cli")): the overview
+// fans out, dispatch goes to a machine without a mode or a caller, prefixes resolve, what the bot
+// may never do is refused before any routing, and a remote worker's turn ending wakes the bot.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { testRoot } from "./tmp.ts";
+
+const scratch = mkdtempSync(join(testRoot(), "bot-"));
+process.env.ADE_HOME = join(scratch, "ade");
+process.env.ADE_BOT_DIR = join(scratch, "bot");
+after(() => rmSync(scratch, { recursive: true, force: true }));
+// The managers' state is flushed late, after `after`: remove what that writes, too.
+process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+
+const { AgentManager } = await import("../../src/agents.ts");
+const { readJson } = await import("../../src/remote/store.ts");
+const { FakeMachine, makeHub, record, state, tick, until } = await import("./hubkit.ts");
+
+const worker = (o: any = {}) => ({ id: "1a2b3c4d-9999", title: "Fix tests", terminal: "t3", provider: "claude", providerLabel: "Claude Code", state: "working", turn: 1, cwd: "/home/ade/app", project: "app", lastText: "All green.", ...o });
+
+function setup() {
+  const mgr = new AgentManager();
+  const notes: [string, string][] = [];
+  // The bot is live and listening; its messages are recorded instead of typed.
+  Object.assign(mgr as any, {
+    bot: () => ({ id: "bot-1", term: { state: "live" } }),
+    viewState: () => "idle",
+    send: async (id: string, text: string) => {
+      notes.push([id, text]);
+    },
+  });
+  const box = new FakeMachine({
+    "agents.list": () => [worker()],
+    "bot.overview": () => [{ id: "1a2b3c4d-9999", title: "Fix tests", state: "working" }],
+    "cli.dispatch": (p: any) => ({ id: "5e6f7a8b-0000", title: p.task, folder: p.repo }),
+    "cli.message": () => ({ sent: true }),
+    "agents.inspect": (p: any) => ({ id: p.id, title: "Fix tests" }),
+  });
+  const k = makeHub({
+    recs: [record("buildbox", { name: "Build Box" })],
+    machines: { buildbox: box },
+    mgr,
+    local: {
+      "agents.list": () => [],
+      "bot.overview": () => [{ id: "local-1", title: "here" }],
+      "cli.message": () => ({ sent: "local" }),
+      "cli.archive": (p: any) => {
+        throw Object.assign(new Error(`No agent ${p.id}.`), { kind: "not_found" });
+      },
+    },
+  });
+  return { mgr, notes, box, k };
+}
+
+test("overview fans out; dispatch goes to the machine with only what the bot may say, and is remembered", async () => {
+  const { box, k } = setup();
+  try {
+    await until(() => state(k, "buildbox") === "online");
+    const ov: any = await k.hub.request("bot.overview", {}, "cli");
+    assert.deepEqual(ov.map((x: any) => [x.id, x.machine]), [["local-1", undefined], ["buildbox:1a2b3c4d-9999", "buildbox"]]);
+    const r: any = await k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "fix it", provider: "codex", mode: "bypass", effort: "high", fast: true, caller: "t5", worktree: true }, "cli");
+    assert.equal(r.id, "buildbox:5e6f7a8b-0000");
+    assert.deepEqual(box.last("cli.dispatch"), { repo: "~/app", task: "fix it", worktree: true, provider: "codex" });
+    const recs = readJson<any[]>(join(k.home, "remote", "machines.json"), []);
+    assert.deepEqual(recs[0].botWorkers, ["buildbox:5e6f7a8b-0000"]);
+    box.calls = [];
+    await assert.rejects(k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "x", provider: "shell" }, "cli"), /not “shell”/);
+    await assert.rejects(k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "!rm -rf ~", provider: "claude" }, "cli"), (e: any) => e.kind === "refused");
+    assert.deepEqual(box.names(), []);
+  } finally {
+    await k.done();
+  }
+});
+
+test("ids: slug:prefix forwards the prefix; a bare prefix finds a unique remote agent; local wins", async () => {
+  const { mgr, box, k } = setup();
+  try {
+    await until(() => state(k, "buildbox") === "online");
+    await tick(10);
+    await k.hub.request("cli.message", { id: "buildbox:1a2b", text: "hi" }, "cli");
+    assert.deepEqual(box.last("cli.message"), { id: "1a2b", text: "hi" });
+    const r: any = await k.hub.request("agents.inspect", { id: "1a2b3c", items: 5 }, "cli");
+    assert.equal(box.last("agents.inspect").id, "1a2b3c4d-9999");
+    assert.equal(r.id, "buildbox:1a2b3c4d-9999");
+    await assert.rejects(k.hub.request("cli.message", { id: "1a2b", text: "!ls" }, "cli"), (e: any) => e.kind === "refused");
+    // Nothing anywhere: this Mac's own answer.
+    await assert.rejects(k.hub.request("cli.archive", { id: "zzzz" }, "cli"), (e: any) => e.kind === "not_found" && e.message === "No agent zzzz.");
+    assert.equal(box.last("cli.archive"), undefined);
+    // A local agent with that prefix: this Mac's.
+    (mgr as any).list = () => [{ id: "1a2b0000-local" }];
+    assert.deepEqual(await k.hub.request("cli.message", { id: "1a2b", text: "hi" }, "cli"), { sent: "local" });
+  } finally {
+    await k.done();
+  }
+});
+
+test("what the bot may never do is refused before routing, remote ids or not", async () => {
+  const { box, k } = setup();
+  try {
+    await until(() => state(k, "buildbox") === "online");
+    box.calls = [];
+    for (const [m, p] of [
+      ["agents.create", { machine: "buildbox", provider: "shell", cwd: "~" }],
+      ["term.input", { stream: "buildbox:1", data: "rm -rf ~\r" }],
+      ["agents.setMode", { id: "buildbox:1a2b3c4d-9999", mode: "bypass" }],
+      ["agents.send", { id: "buildbox:1a2b3c4d-9999", text: "x" }],
+      ["agents.keys", { id: "buildbox:1a2b3c4d-9999", keys: ["enter"] }],
+      ["machines.pair", { link: "ade://pair#x" }],
+    ] as const) {
+      await assert.rejects(k.hub.request(m, p, "cli"), (e: any) => e.kind === "unknown_method", m);
+    }
+    assert.deepEqual(box.names(), []);
+    assert.equal(((await k.hub.request("machines.list", {}, "cli")) as any[]).length, 2);
+  } finally {
+    await k.done();
+  }
+});
+
+test("a remote worker's turn ending wakes the bot once, naming the machine", async () => {
+  const { box, k, notes } = setup();
+  try {
+    await until(() => state(k, "buildbox") === "online");
+    await k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "fix it" }, "cli");
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "working", turn: 1 })] });
+    await tick(20);
+    assert.deepEqual(notes, [], "the first look only records");
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "idle", turn: 1 })] });
+    await until(() => notes.length === 1);
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "idle", turn: 1 })] });
+    // Not a worker of the bot's: never a note.
+    box.emit("agents", { agents: [worker({ state: "idle", turn: 2 })] });
+    await tick(30);
+    assert.equal(notes.length, 1);
+    const [to, text] = notes[0];
+    assert.equal(to, "bot-1");
+    assert.match(text, /^\[ADE\] Worker “Fix tests” \(buildbox:5e6f7a8b, Build Box · app\) finished its turn\. Its last reply: All green\. \(ade inspect buildbox:5e6f7a8b\)$/);
+  } finally {
+    await k.done();
+  }
+});
+
+test("ade: --machine dispatches there with the path as that machine's; machines and projects --machine", async () => {
+  const { toRequest } = await import("../../src/cli.ts");
+  const d = toRequest(["dispatch", "--machine", "buildbox", "--repo", "~/app", "fix", "it"], { HOME: "/Users/me", HC_TERMINAL_ID: "t7" });
+  assert.deepEqual([d.p.machine, d.p.repo, d.p.task], ["buildbox", "~/app", "fix it"]);
+  assert.equal(toRequest(["dispatch", "--machine", "buildbox", "--repo", "/srv/app", "x"], {}).p.repo, "/srv/app");
+  assert.throws(() => toRequest(["dispatch", "--machine", "buildbox", "--repo", "app", "x"], {}), /absolute or start with ~\//);
+  // Without it (or with "local"), as before: relative to where `ade` runs.
+  assert.equal(toRequest(["dispatch", "--repo", "~/r", "t"], { HOME: "/Users/me" }).p.machine, undefined);
+  assert.equal(toRequest(["dispatch", "--machine", "local", "--repo", "~/r", "t"], { HOME: "/Users/me" }).p.repo, "/Users/me/r");
+  assert.deepEqual(toRequest(["machines"]), { m: "machines.list", p: {} });
+  assert.deepEqual(toRequest(["projects", "--machine", "buildbox"]), { m: "projects.list", p: { machine: "buildbox" } });
+  assert.deepEqual(toRequest(["inspect", "buildbox:1a2b3c4d"]), { m: "agents.inspect", p: { id: "buildbox:1a2b3c4d", items: 20 } });
+});
+
+test("workerEvent: the rules both the local and the remote path follow; remote ids shorten after the machine", async () => {
+  const { shortId, workerEvent } = await import("../../src/bot.ts");
+  assert.equal(workerEvent(undefined, "working", 1), "record");
+  assert.equal(workerEvent({ state: "working", turn: 1 }, "working", 1), undefined);
+  assert.equal(workerEvent({ state: "working", turn: 1 }, "idle", 1), "finished");
+  assert.equal(workerEvent({ state: "idle", turn: 1 }, "idle", 2), "finished");
+  assert.equal(workerEvent({ state: "idle", turn: 1 }, "blocked", 1), "blocked");
+  assert.equal(workerEvent({ state: "idle", turn: 1 }, "error", 1), "failed");
+  assert.equal(workerEvent({ state: "idle", turn: 1 }, "ended", 1), "ended");
+  assert.equal(workerEvent({ state: "idle", turn: 1 }, "working", 2), "record");
+  assert.equal(shortId("0123456789abcdef"), "01234567");
+  assert.equal(shortId("buildbox:0123456789abcdef"), "buildbox:01234567");
+});

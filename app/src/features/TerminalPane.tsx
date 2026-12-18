@@ -3,13 +3,15 @@ import { cleanup, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
 import { ANSI, faintFilter } from "../lib/termfaint";
-import { agentById, coreStatus, terminalFontSize } from "../store";
+import { agentById, coreStatus, isRemote, machineBySlug, machineName, machineStuckText, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 
 /** How many terminal panes were made (tests: an agent's update must not make its pane again). */
 export let terminalPanesMade = 0;
+/** How many times a pane was cleared by `term.reset` (tests). */
+export let terminalResets = 0;
 
 const HIDE_CURSOR = "\x1b[?25l";
 
@@ -35,6 +37,16 @@ export function TerminalPane(props: { agentId: string }) {
     const data = faint(d.data);
     if (term) term.write(data);
     else queued.push(data);
+  });
+  // The hub reattached a remote stream after a reconnect, or the daemon dropped output it couldn't
+  // keep up with: the screen starts over, and what follows (a replay, a snapshot) redraws it.
+  const offReset = core.on("term.reset", (d: { stream: string }) => {
+    if (d.stream !== stream) return;
+    terminalResets++;
+    queued.length = 0;
+    faint = faintFilter(tint("terminal-foreground"), tint("terminal"));
+    term?.reset();
+    term?.write(HIDE_CURSOR);
   });
   const offClosed = core.on("term.closed", (d: { stream: string; reason: any }) => {
     if (d.stream !== stream) return;
@@ -68,11 +80,17 @@ export function TerminalPane(props: { agentId: string }) {
     }
   };
 
+  /** A remote agent's machine is out of reach. Its stream stays: the hub reattaches it on reconnect
+   * (a term.reset, then the screen again), so the pane waits under an overlay instead. */
+  const remote = () => isRemote(agent());
+  const machineDown = () => remote() && (agent()?.machineState === "offline" || machineBySlug(agent()?.machine)?.state !== "online");
   // Reattach by itself when the agent moves to a new terminal (Resume) or the core comes back.
   let lastTerminal = agent()?.terminal;
   effect(() => {
     const t = agent()?.terminal;
-    const up = coreStatus().running && coreStatus().connected;
+    // A remote agent's herdr-core is its machine's: this Mac's being down says nothing about it.
+    const up = coreStatus().running && (remote() ? !machineDown() && machineBySlug(agent()?.machine)?.hcConnected !== false : coreStatus().connected);
+    if (remote() && machineDown()) return;
     if (!up) {
       if (stream) {
         stream = null;
@@ -97,6 +115,7 @@ export function TerminalPane(props: { agentId: string }) {
     disposed = true;
     clearTimeout(slowTimer);
     offData();
+    offReset();
     offClosed();
     if (stream) core.notify("term.detach", { stream });
   });
@@ -129,7 +148,20 @@ export function TerminalPane(props: { agentId: string }) {
           }}
         />
       </View>
-      <If when={status() !== "live" && (status() !== "attaching" || slow())}>
+      {/* Revoked or out of date, the hub has stopped trying: say so, without a spinner. */}
+      <If when={machineDown()}>
+        <View
+          class="absolute inset-0 items-center justify-center gap-3 bg-terminal/80"
+          accessible
+          accessibilityLabel={machineStuckText(agent()?.machine) ?? `Reconnecting to ${machineName(agent()?.machine)}`}
+        >
+          <If when={!machineStuckText(agent()?.machine)}>
+            <Spinner size={18} />
+          </If>
+          <Text class="text-[13px] text-muted-foreground">{machineStuckText(agent()?.machine) ?? `Reconnecting to ${machineName(agent()?.machine)}…`}</Text>
+        </View>
+      </If>
+      <If when={!machineDown() && status() !== "live" && (status() !== "attaching" || slow())}>
         <View class="absolute inset-0 items-center justify-center gap-3 bg-terminal/80">
           {status() === "attaching" ? (
             <Spinner size={18} />

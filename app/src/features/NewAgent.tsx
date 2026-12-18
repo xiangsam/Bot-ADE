@@ -5,7 +5,9 @@ import { Menu, windowState } from "nsh/desktop";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
-import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, providerModes, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList, lastWhere, setLastWhere, launchModelOf, launchModeOf, setLaunchFor, loadModels, launchEffortOf, launchFastOf, effortsFor, fastOffered } from "../store";
+import { branchesOf, branchPrefix, chooseFolder, createAgent, pullRequestBranch, toast, isNewAgentOpen, projects, select, selected, setArchiveOpen, setNewAgentOpen, settings, worktreeList, lastWhere, setLastWhere, launchModelOf, launchModeOf, setLaunchFor, loadModels, launchEffortOf, launchFastOf, effortsFor, fastOffered, isLocalSlug, isRemote, localName, loadMachineLists, machineBySlug, machineName, modesOn, remoteMachines } from "../store";
+import { RemoteFolderPicker } from "./RemoteFolder";
+import { machineStateText } from "./Machines";
 import { ModelPicker } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
 import { PullDown } from "../ui/PullDown";
@@ -105,8 +107,13 @@ export function NewAgentDialog() {
   const base = signal("");
   const branch = signal("");
   const repoInfo = signal<{ repo: string; current: string; branches: string[] } | null>(null);
-  /** The folder is one of ADE's worktrees: a new agent joins it. */
-  const inWorktree = () => worktreeList().find((w) => w.path === folder());
+  /** Where it runs: this Mac ("local") or a paired machine's slug. */
+  const machine = signal("local");
+  const remote = () => !isLocalSlug(machine());
+  /** On a remote machine: whether the folder typed is one there (checked by the machine). */
+  const remoteDir = signal<{ ok: boolean; path: string }>({ ok: false, path: "" });
+  /** The folder is one of ADE's worktrees (on the same machine): a new agent joins it. */
+  const inWorktree = () => worktreeList().find((w) => w.path === folder() && (isLocalSlug(w.machine) ? !remote() : w.machine === machine()));
 
   // Each time it opens: the current agent's project (its repo, for a worktree agent), else the most recent one.
   // Only the opening is tracked: Start remembers the harness and place (lastProvider, lastWhere),
@@ -128,6 +135,16 @@ export function NewAgentDialog() {
       presetFolder.set(null);
       // The bot's own folder is no project: start from the latest one instead.
       const sel = selected()?.role === "bot" ? undefined : selected();
+      // The selected agent's machine, while it is online; else this Mac.
+      const there = isRemote(sel) && machineBySlug(sel!.machine)?.state === "online" ? sel!.machine! : "local";
+      machine.set(preset ? "local" : there);
+      if (there !== "local" && !preset) {
+        loadMachineLists(there);
+        presetScratch.set(false);
+        scratch.set(false);
+        folder.set(sel!.worktree ? sel!.worktree.repo : sel!.cwd);
+        return;
+      }
       // A scratch agent's folder is no project either: New Agent stays on No Project for it.
       scratch.set(presetScratch() || (!preset && !!sel?.scratch));
       presetScratch.set(false);
@@ -141,9 +158,11 @@ export function NewAgentDialog() {
   effect(() => {
     const f = folder();
     repoReload();
-    if (!isNewAgentOpen() || !f) return repoInfo.set(null);
+    const m = machine();
+    // A remote folder is asked about once the machine says it is one.
+    if (!isNewAgentOpen() || !f || (remote() && !remoteDir().ok)) return repoInfo.set(null);
     let live = true;
-    branchesOf(f).then((r) => {
+    branchesOf(remote() ? remoteDir().path : f, m).then((r) => {
       if (!live) return;
       repoInfo.set(r);
       // A reload keeps the base chosen, while it is still a branch.
@@ -171,6 +190,8 @@ export function NewAgentDialog() {
   const folderError = () =>
     !tried()
       ? null
+      : remote() && !remoteDir().ok
+        ? `Choose a folder on ${machineName(machine())}.`
       : !folder() && !scratch()
         ? "Choose a project folder."
         : several() && (scratch() || !repoInfo() || inWorktree())
@@ -186,11 +207,12 @@ export function NewAgentDialog() {
   const model = () => modelOf(provider());
   const mode = () => modeOf(provider());
   const setLaunch = (patch: { model?: string; mode?: string; effort?: string; fast?: boolean }) => setLaunchFor(provider(), patch);
-  const modes = () => providerModes()[provider()];
+  // The chosen machine's CLIs: their start modes, efforts and models may differ from this Mac's.
+  const modes = () => modesOn(machine(), provider());
   // The effort levels (and Codex's fast tier) the chosen model takes.
-  const efforts = () => effortsFor(provider(), model());
-  const effort = () => launchEffortOf(provider(), model());
-  const fast = () => launchFastOf(provider(), model());
+  const efforts = () => effortsFor(provider(), model(), machine());
+  const effort = () => launchEffortOf(provider(), model(), machine());
+  const fast = () => launchFastOf(provider(), model(), machine());
   const effortText = () => efforts().find((o) => o.id === effort())?.label ?? "Default";
   const modeText = () => modes()?.options.find((o) => o.id === mode())?.label ?? "Default";
   const popUp = (e: any, options: { id: string; label: string }[], value: string, pick: (v: string) => void) =>
@@ -219,6 +241,9 @@ export function NewAgentDialog() {
   const start = async (behind = false) => {
     tried.set(true);
     if ((!folder() && !scratch()) || busy() || folderError() || (several() && !prompt().trim())) return;
+    // On another machine: the folder as the machine resolved it (`~` expanded there).
+    const cwd = remote() ? remoteDir().path : folder();
+    const on = remote() ? machine() : undefined;
     // "#" and no number yet: the line under the field asks for one.
     if (prMode() && !pr()) return;
     busy.set(true);
@@ -227,12 +252,13 @@ export function NewAgentDialog() {
       // Everything read once: the dialog can't change what the later agents get while the first start.
       const run = chosen().map((p, i) => ({
         provider: p,
-        cwd: folder(),
+        cwd,
+        machine: on,
         prompt: prompt(),
         model: modelOf(p).trim() || undefined,
         mode: modeOf(p) || undefined,
-        effort: launchEffortOf(p) || undefined,
-        fast: launchFastOf(p) || undefined,
+        effort: launchEffortOf(p, undefined, on) || undefined,
+        fast: launchFastOf(p, undefined, on) || undefined,
         worktree: { branch: branchNames()[i], base: base() || undefined },
       }));
       // One after another: each worktree's folder and branch are free when the next one is made.
@@ -254,11 +280,12 @@ export function NewAgentDialog() {
     const shell = provider() === "shell";
     if (repoInfo() && !inWorktree()) setLastWhere(where());
     // A pull request: fetched as a local branch first, then a worktree on it like any branch.
-    const prBranch = pr() ? await pullRequestBranch(folder(), branch().trim()) : undefined;
+    const prBranch = pr() ? await pullRequestBranch(cwd, branch().trim(), on) : undefined;
     if (pr() && !prBranch) return busy.set(false);
     const a = await createAgent({
       provider: provider(),
-      cwd: scratch() ? "" : folder(),
+      machine: on,
+      cwd: scratch() ? "" : cwd,
       scratch: scratch() || undefined,
       prompt: shell ? undefined : prompt(),
       model: shell ? undefined : model().trim() || undefined,
@@ -278,6 +305,16 @@ export function NewAgentDialog() {
   keymap.bind("mod+enter", () => void start(), { when: "always" });
   // ⌥⌘Return: start it and keep the dialog for the next task.
   keymap.bind("alt+mod+enter", () => void start(true), { when: "always" });
+
+  /** Another machine (or back to this Mac): its folders and its CLIs' lists. */
+  const pickMachine = (slug: string) => {
+    if (slug === machine()) return;
+    machine.set(slug);
+    remoteDir.set({ ok: false, path: "" });
+    scratch.set(false);
+    folder.set(isLocalSlug(slug) ? projects()[0]?.path ?? "" : "");
+    loadMachineLists(slug);
+  };
 
   const pick = async () => {
     const r = await chooseFolder();
@@ -353,6 +390,55 @@ export function NewAgentDialog() {
         </Text>
       </View>
 
+      <If when={remoteMachines().length > 0}>
+        <View class="gap-2">
+          <Text class="text-[12px] font-medium text-muted-foreground">Machine</Text>
+          <View class="flex-row">
+            <PullDown
+              icon="globe"
+              label={machineName(machine())}
+              a11y={`Machine: ${machineName(machine())}. Change`}
+              onPress={(e) =>
+                Menu.popup(
+                  [
+                    { label: localName(), checked: !remote(), onSelect: () => pickMachine("local") },
+                    { type: "separator" as const },
+                    // Online first; one out of reach can't start anything, so it is shown but off.
+                    ...[...remoteMachines()]
+                      .sort((x, y) => Number(y.state === "online") - Number(x.state === "online"))
+                      .map((m) => ({
+                        label: m.state === "online" ? m.name : `${m.name} (${machineStateText(m)})`,
+                        checked: machine() === m.slug,
+                        disabled: m.state !== "online",
+                        onSelect: () => pickMachine(m.slug),
+                      })),
+                  ],
+                  e?.pagePosition,
+                )
+              }
+            />
+          </View>
+        </View>
+      </If>
+
+      <If when={remote()}>
+        <View class="gap-2">
+          <Text class="text-[12px] font-medium text-muted-foreground">{`Project on ${machineName(machine())}`}</Text>
+          <RemoteFolderPicker
+            machine={machine()}
+            value={folder()}
+            onChange={(v) => folder.set(v)}
+            onCheck={(ok, path) => remoteDir.set({ ok, path })}
+            invalid={!!folderError()}
+          />
+          {/* A path typed there that isn't a folder: the picker already says so under the field. */}
+          <If when={folderError() && !(folder().trim() && !remoteDir().ok)}>
+            <Text class="text-[11px] text-destructive">{folderError()}</Text>
+          </If>
+        </View>
+      </If>
+
+      <If when={!remote()}>
       <View class="gap-2">
         <Text class="text-[12px] font-medium text-muted-foreground">Project</Text>
         <BaseButton
@@ -408,6 +494,7 @@ export function NewAgentDialog() {
           </BaseButton>
         </View>
       </View>
+      </If>
 
       <If when={repoInfo() && !inWorktree()}>
         <View class="gap-2">
@@ -473,7 +560,7 @@ export function NewAgentDialog() {
           <View class="flex-1 gap-2">
             <Text class="text-[12px] font-medium text-muted-foreground">Model</Text>
             <View class="flex-row">
-              <ModelPicker provider={provider()} value={model() || undefined} onCommit={(v) => setLaunch({ model: v ?? "" })} />
+              <ModelPicker provider={provider()} machine={machine()} value={model() || undefined} onCommit={(v) => setLaunch({ model: v ?? "" })} />
             </View>
           </View>
           <If when={efforts().length > 0}>
@@ -487,7 +574,7 @@ export function NewAgentDialog() {
         </View>
         {/* The mode on its own row, so its segments have the sheet's width; a long set (Pi's
             thinking levels) is a pop-up instead, so it never overflows. */}
-        <If when={modes() || fastOffered(provider(), model())}>
+        <If when={modes() || fastOffered(provider(), model(), machine())}>
           <View class="gap-3">
             {/* Fast on a row of its own: beside Codex's five access segments it would overlap them. */}
             <If when={modes()}>
@@ -511,7 +598,7 @@ export function NewAgentDialog() {
                 </If>
               </View>
             </If>
-            <If when={fastOffered(provider(), model())}>
+            <If when={fastOffered(provider(), model(), machine())}>
               <View class="h-[28px] flex-row items-center gap-2">
                 <Icon name="bolt" size={13} tint={tint("muted-foreground")} />
                 <Text class="text-[12px] text-foreground">Fast</Text>

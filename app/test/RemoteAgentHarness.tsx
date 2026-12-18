@@ -1,0 +1,57 @@
+// The sidebar, an agent's view and New Agent on the fake core (test/fake-core.ts): this Mac and
+// buildbox, the same folder on both. The strip at the top ("Play …") plays what the hub would send: buildbox
+// dropping off and coming back, a terminal reset, an image fetched late. No core runs.
+import { mount, signal, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { Window } from "nsh/desktop";
+import { callNames, calls, installFakeCore, play } from "./fake-core";
+
+installFakeCore();
+
+const Control = (props: { label: string; run: () => void }) => (
+  <BaseButton onPress={props.run} accessibilityLabel={props.label} class="h-[14px] px-1">
+    <Text class="text-[9px] text-faint">{props.label}</Text>
+  </BaseButton>
+);
+
+Promise.all([
+  import("../src/store"),
+  import("../src/features/Sidebar"),
+  import("../src/features/AgentView"),
+  import("../src/features/NewAgent"),
+  import("../src/features/TerminalPane"),
+]).then(([store, { Sidebar }, { AgentView }, { NewAgentDialog }, pane]) => {
+  store.startStore();
+  // TerminalPane counts its resets in a plain variable: shown here on demand.
+  const resets = signal(0);
+  mount(() => (
+    <Window id="main" defaultSize={{ width: 1100, height: 760 }}>
+      <View class="flex-1">
+        <View class="h-[16px] flex-row items-center gap-1">
+          {/* The readouts first: the controls after them may run past the window's edge. */}
+          <Text class="text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
+          <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
+          <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>
+          <Control label="Play offline" run={play.offline} />
+          <Control label="Play online" run={play.online} />
+          <Control label="Play fill image" run={play.fillImage} />
+          <Control label="Play term data" run={() => play.termData("old line\r\n")} />
+          <Control label="Play term reset" run={play.resetTerminal} />
+          <Control label="Play count resets" run={() => resets.set(pane.terminalResets)} />
+          <Control label="Play new agent" run={() => store.setNewAgentOpen(true)} />
+          <Control label="Play revoked" run={play.revoked} />
+          <Control label="Play outdated" run={play.outdated} />
+          <Control label="Play long name" run={play.longName} />
+          <Control label="Play pair lab" run={play.pairLab} />
+        </View>
+        <View class="flex-1 flex-row">
+          <Sidebar />
+          <View class="flex-1 bg-background">{store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <View />}</View>
+          <If when={store.isNewAgentOpen()}>
+            <NewAgentDialog />
+          </If>
+        </View>
+      </View>
+    </Window>
+  ));
+});

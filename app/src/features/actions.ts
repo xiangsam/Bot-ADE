@@ -21,6 +21,11 @@ import {
   pinAgent,
   mergeWorktree,
   openIn,
+  openWorktreeIn,
+  revealWorktree,
+  capsOf,
+  copyConversation,
+  isRemote,
   refreshWorktrees,
   removeWorktree,
   renameAgent,
@@ -128,8 +133,10 @@ export function worktreeMenu(w: Worktree) {
       onSelect: () => confirmMerge(w.id),
     },
     { label: "Copy Branch Name", onSelect: () => Clipboard.writeText(w.branch).then(() => toast(`Copied ${w.branch}`), () => {}) },
-    { label: "Reveal in Finder", onSelect: () => revealInFinder(w.path) },
-    openInMenu(w.path),
+    // On another machine its folder isn't here: nothing to show in Finder or open.
+    ...(isRemote(w)
+      ? []
+      : [{ label: "Reveal in Finder", onSelect: () => revealWorktree(w.id) }, openInMenu(w.path, false, (app) => openWorktreeIn(w.id, app))]),
     { type: "separator" as const },
     { label: "Remove Worktree…", destructive: true, onSelect: () => confirmRemoveWorktree(w.id) },
   ];
@@ -215,13 +222,13 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
 
 /** "Open In" for a folder: the installed editors, then the terminals. The first editor gets
  * ⇧⌘O in the application menu. */
-export function openInMenu(path: string | undefined, withShortcut = false) {
+export function openInMenu(path: string | undefined, withShortcut = false, open: (app: string) => void = (app) => path && openIn(path, app)) {
   const { editors, terminals } = installedApps();
   const item = (app: string, i: number) => ({
     label: app,
     shortcut: withShortcut && i === 0 ? shortcutOf("openEditor") : undefined,
     disabled: !path,
-    onSelect: () => path && openIn(path, app),
+    onSelect: () => path && open(app),
   });
   return {
     label: "Open In",
@@ -232,18 +239,6 @@ export function openInMenu(path: string | undefined, withShortcut = false) {
       ...terminals.map((t) => item(t, 1)),
     ],
   };
-}
-
-/** A conversation as Markdown: each message under who said it; the steps between replies as a
- * short list of what was done. */
-async function copyConversation(a: Agent) {
-  try {
-    // Built and copied by the core: a long chat never comes into the app whole.
-    await core.call("chat.copy", { id: a.id });
-    toast("Conversation copied as Markdown");
-  } catch {
-    toast("Couldn't copy the conversation", "error");
-  }
 }
 
 /** "Go to Message": your messages' first lines, newest last (at most 25, the latest). */
@@ -313,11 +308,12 @@ export function agentMenu(a: Agent, bar = false) {
       ...(a.provider === "shell" ? [] : [goToMenu(a)]),
       ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
       ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
-      ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => copyConversation(a) }]),
+      ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => void copyConversation(a.id) }]),
     ],
     [
-      { label: "Reveal in Finder", shortcut: bar ? shortcutOf("reveal") : undefined, onSelect: () => revealInFinder(a.cwd) },
-      openInMenu(a.cwd, bar),
+      // Its folder is on another machine: Finder and this Mac's apps can't open it.
+      ...(capsOf(a.id).reveal ? [{ label: "Reveal in Finder", shortcut: bar ? shortcutOf("reveal") : undefined, onSelect: () => revealInFinder(a.cwd, a.id) }] : []),
+      ...(capsOf(a.id).openIn ? [openInMenu(a.cwd, bar, (app) => openIn(a.cwd, app, a.id))] : []),
       ...(a.scratch ? [{ label: "Turn Into Project", onSelect: () => void promoteScratch(a) }] : []),
     ],
     [

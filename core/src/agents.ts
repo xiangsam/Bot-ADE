@@ -24,7 +24,7 @@ import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropA
 import { listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
-import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, type WorkerEvent } from "./bot.ts";
+import { botAllow, botDir, prepareBotFolder, snippet, wakeNote, workerEvent, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -3178,57 +3178,63 @@ export class AgentManager extends EventEmitter {
     for (const s of this.sessions.values()) {
       const by = s.term.labels?.[L.dispatcher];
       if (!by) continue;
-      const state = this.viewState(s);
-      const turn = s.term.turn ?? 0;
-      const seen = (this.state.state.botSeen ??= {});
-      const was = seen[s.id];
-      const record = () => {
-        if (seen[s.id]?.state === state && seen[s.id]?.turn === turn) return;
-        seen[s.id] = { state, turn };
-        this.state.save();
-      };
-      // The first look only records where the worker is.
-      if (!was) {
-        record();
-        continue;
-      }
-      // What the bot heard moves on only while it can hear (live, and not stuck on a question of
-      // its own) and once a note went through: a change it missed waits for it.
       const listening = !!bot && bot.id === by && bot.term.state === "live" && this.viewState(bot) !== "blocked";
-      if (!listening || this.noting.has(s.id) || (this.noteRetry.get(s.id)?.at ?? 0) > Date.now()) continue;
-      let event: WorkerEvent | undefined;
-      if (state === "blocked" && was.state !== "blocked") event = "blocked";
-      else if (state === "error" && was.state !== "error") event = "failed";
-      else if (state === "ended" && was.state !== "ended") event = "ended";
-      else if ((state === "idle" || state === "done") && (was.state === "working" || turn > was.turn)) event = "finished";
-      if (!event) {
-        record();
-        continue;
-      }
-      const v = this.view(s);
-      const note = wakeNote({
-        event,
-        id: s.id,
-        title: v.title,
-        where: v.worktree ? `${v.worktree.repoName} · ${v.worktree.branch}` : v.project,
-        question: s.prompt?.question.split("\n")[0],
-        reply: event === "blocked" ? undefined : s.lastText,
+      this.followOne(s.id, this.viewState(s), s.term.turn ?? 0, bot, listening, (event) => {
+        const v = this.view(s);
+        return {
+          title: v.title,
+          where: v.worktree ? `${v.worktree.repoName} · ${v.worktree.branch}` : v.project,
+          question: s.prompt?.question.split("\n")[0],
+          reply: event === "blocked" ? undefined : s.lastText,
+        };
       });
-      this.noting.add(s.id);
-      this.send(bot!.id, note)
-        .then(
-          () => {
-            record();
-            this.noteRetry.delete(s.id);
-          },
-          (e) => {
-            const wait = Math.min(60_000, (this.noteRetry.get(s.id)?.wait ?? 2_500) * 2);
-            this.noteRetry.set(s.id, { at: Date.now() + wait, wait });
-            this.emit("log", `bot note: ${e.message} (retrying in ${Math.round(wait / 1000)}s)`);
-          },
-        )
-        .finally(() => this.noting.delete(s.id));
     }
+  }
+
+  /** A worker the bot dispatched on another machine (the hub calls this on each of its changes):
+   * the same rules and note as a local worker's, with the machine in "where". */
+  followRemote(view: AgentView & { machine: string; machineState?: string }, machineName: string) {
+    if (view.machineState) return; // the hub's last copy, not news
+    const bot = this.bot();
+    const listening = !!bot && bot.term.state === "live" && this.viewState(bot) !== "blocked";
+    this.followOne(view.id, view.state, view.turn ?? 0, bot, listening, (event) => ({
+      title: view.title,
+      where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,
+      question: view.prompt?.question.split("\n")[0],
+      reply: event === "blocked" ? undefined : view.lastText,
+    }));
+  }
+
+  private followOne(id: string, state: string, turn: number, bot: Session | undefined, listening: boolean, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string }) {
+    const seen = (this.state.state.botSeen ??= {});
+    const was = seen[id];
+    const record = () => {
+      if (seen[id]?.state === state && seen[id]?.turn === turn) return;
+      seen[id] = { state, turn };
+      this.state.save();
+    };
+    // The first look only records where the worker is.
+    if (!was) return record();
+    // What the bot heard moves on only while it can hear (live, and not stuck on a question of
+    // its own) and once a note went through: a change it missed waits for it.
+    if (!listening || this.noting.has(id) || (this.noteRetry.get(id)?.at ?? 0) > Date.now()) return;
+    const event = workerEvent(was, state, turn);
+    if (event === undefined || event === "record") return record();
+    const note = wakeNote({ event, id, ...describe(event) });
+    this.noting.add(id);
+    this.send(bot!.id, note)
+      .then(
+        () => {
+          record();
+          this.noteRetry.delete(id);
+        },
+        (e) => {
+          const wait = Math.min(60_000, (this.noteRetry.get(id)?.wait ?? 2_500) * 2);
+          this.noteRetry.set(id, { at: Date.now() + wait, wait });
+          this.emit("log", `bot note: ${e.message} (retrying in ${Math.round(wait / 1000)}s)`);
+        },
+      )
+      .finally(() => this.noting.delete(id));
   }
 
   // ---- turns: checkpoints of the working tree, and git around the agent -----------------

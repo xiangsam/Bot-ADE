@@ -1,0 +1,302 @@
+import { expect, open, test, type App } from "nsh/test";
+
+const OPTS = { platform: "macos", width: 1100, height: 760 } as const;
+const callList = (app: App) => (app.texts().find((t) => t.startsWith("calls: ")) ?? "").split(" ").slice(1);
+const lastCreate = (app: App) => JSON.parse((app.texts().find((t) => t.startsWith("create: ")) ?? "create: null").slice(8));
+const opened = async (app: App, title: string) => {
+  await app.waitUntil(() => app.texts().includes(title));
+  // The sidebar's row (the header names it too).
+  await app.press(`text:${title} >> nth=0`);
+};
+
+test("the sidebar groups agents by machine: this Mac first, then buildbox, each with its dot", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  expect(app.shows("label:Machine Studio, This Mac")).toBe(true);
+  expect(app.shows("label:Machine buildbox, Online")).toBe(true);
+  // The same folder on two machines is two workspaces.
+  expect(app.shows("label:Workspace app")).toBe(true);
+  expect(app.shows("label:Workspace app on buildbox")).toBe(true);
+  // In the grouped list no row needs a badge; a search lists them flat, a remote row naming its machine.
+  const texts = app.texts();
+  expect(texts.indexOf("Studio")).toBeLessThan(texts.indexOf("Fix the login form"));
+  expect(texts.indexOf("buildbox")).toBeLessThan(texts.indexOf("Port the parser"));
+  expect(texts.indexOf("Fix the login form")).toBeLessThan(texts.indexOf("buildbox"));
+});
+
+test("an offline machine's agents are dimmed, say since when, and can't be sent to", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play offline");
+  await app.waitFor("label:Port the parser, on buildbox, buildbox offline since 14:02, Claude Code · app, Idle");
+  // The machine's header says where it stands.
+  // Short beside the name; since when in its label and tooltip.
+  expect(app.texts()).toContain("Offline");
+  const { listTime } = await import("./src/lib/format");
+  expect(app.shows(`label:Machine buildbox, Offline · last seen ${listTime(new Date().setHours(14, 2, 0, 0))}`)).toBe(true);
+  expect(app.viewStyle("text:Port the parser >> nth=0")!.effectiveOpacity).toBe(0.5);
+  // This Mac's agent isn't dimmed.
+  expect(app.viewStyle("text:Fix the login form >> nth=0")!.effectiveOpacity).toBe(1);
+  await opened(app, "Port the parser");
+  expect(app.enabled("label:Send: machine offline")).toBe(false);
+  await app.press("Play online");
+  expect(app.shows("label:Send: machine offline")).toBe(false);
+});
+
+test("Reveal, Open In and the attach picker are hidden for a remote agent, and shown for a local one", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  expect(app.shows("label:Attach Files")).toBe(false);
+  await app.rightClick("text:Port the parser >> nth=0");
+  const remote = app.menu()!.map((e) => e.label);
+  expect(remote).toContain("Copy Conversation as Markdown");
+  expect(remote).not.toContain("Reveal in Finder");
+  expect(remote.some((l) => l.startsWith("Open In"))).toBe(false);
+  await app.closeMenu();
+  await opened(app, "Fix the login form");
+  expect(app.shows("label:Attach Files")).toBe(true);
+  await app.rightClick("text:Fix the login form >> nth=0");
+  const local = app.menu()!.map((e) => e.label);
+  expect(local).toContain("Reveal in Finder");
+  expect(local.some((l) => l.startsWith("Open In"))).toBe(true);
+  await app.closeMenu();
+});
+
+test("Copy Conversation for a remote agent uses chat.markdown and the clipboard, not the core's pbcopy", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.rightClick("text:Port the parser >> nth=0");
+  await app.chooseMenuItem("Copy Conversation as Markdown");
+  await app.waitUntil(() => app.clipboard() === "## You\n\nHere is the trace");
+  expect(callList(app)).toContain("chat.markdown");
+  expect(callList(app)).not.toContain("chat.copy");
+});
+
+test("New Agent on buildbox: its projects, a path checked there, and a browser of its folders", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play new agent");
+  await app.press("label:Machine: Studio. Change");
+  expect(app.menu()!.map((e) => e.label)).toEqual(["Studio", "buildbox"]);
+  await app.chooseMenuItem("buildbox");
+  await app.waitFor("text:Project on buildbox");
+  // The machine's projects and recent folders, the first one chosen.
+  await app.waitFor("label:Use tools on buildbox");
+  expect(app.value("label:Folder on buildbox")).toBe("/home/ade/app");
+  expect(app.shows("text:No Project")).toBe(false);
+  // A path that isn't a folder there says so.
+  await app.clear("label:Folder on buildbox");
+  await app.type("label:Folder on buildbox", "~/nope");
+  await app.waitFor("text:No folder ~/nope on buildbox.");
+  // Browse… lists the machine's folders; in, up, then Use.
+  await app.press("Browse…");
+  await app.waitFor("label:Open folder notes");
+  expect(app.shows("label:Open folder app")).toBe(true);
+  await app.press("label:Open folder app");
+  await app.waitFor("label:Open folder src");
+  await app.press("label:Enclosing folder");
+  await app.waitFor("label:Open folder notes");
+  await app.press("label:Open folder notes");
+  await app.waitFor("text:No folders in here.");
+  await app.press("Use This Folder");
+  expect(app.value("label:Folder on buildbox")).toBe("/home/ade/notes");
+  await app.waitUntil(() => !app.texts().some((t) => t.startsWith("No folder")));
+  for (const m of ["fs.listDirs", "fs.isDir", "projects.list", "projects.recent"]) expect(callList(app)).toContain(m);
+  await app.type("First message", "Check the notes");
+  await app.press("Start");
+  await app.waitUntil(() => lastCreate(app) !== null);
+  expect(lastCreate(app)).toMatchObject({ machine: "buildbox", cwd: "/home/ade/notes", provider: "claude", prompt: "Check the notes" });
+});
+
+test("a pasted image for a remote agent is uploaded with agents.putChunk, never agents.put", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.paste("Message", { files: ["shepherd.jpeg"] });
+  await app.waitUntil(() => callList(app).includes("agents.putChunk"));
+  expect(callList(app)).not.toContain("agents.put");
+  // Once the machine has it, the chip is ready to send.
+  await app.waitFor("text:shepherd.jpeg");
+  await app.type("Message", "and this");
+  expect(app.enabled("label:Send")).toBe(true);
+});
+
+test("term.reset clears a remote terminal; it waits under Reconnecting… while the machine is away", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Remote shell");
+  await app.waitUntil(() => callList(app).includes("term.attach"));
+  await app.press("Play term data");
+  await app.press("Play term reset");
+  await app.press("Play count resets");
+  expect(app.texts()).toContain("resets: 1");
+  await app.press("Play offline");
+  await app.waitFor("label:Reconnecting to buildbox");
+  // The stream is kept for the hub to reattach: no detach was sent.
+  expect(callList(app)).not.toContain("term.detach");
+  await app.press("Play online");
+  await app.waitFor("label:Reconnecting to buildbox", { state: "gone" });
+});
+
+test("an agent on a revoked or out-of-date machine says so, without a spinner or Reconnecting…", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Remote shell");
+  await app.press("Play revoked");
+  await app.waitFor("label:buildbox revoked this Mac");
+  expect(app.shows("label:Reconnecting to buildbox")).toBe(false);
+  expect(app.shows("label:Remote shell, on buildbox, buildbox revoked this Mac, Terminal · app, Idle")).toBe(true);
+  await app.press("Play outdated");
+  await app.waitFor("label:buildbox needs an update");
+  expect(app.shows("label:Reconnecting to buildbox")).toBe(false);
+});
+
+test("the sidebar: a machine with nothing listed has no header; the same folder's chips name their machine", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play pair lab");
+  await app.waitFor("text:Port the parser");
+  // lab has no agents: no header under All.
+  expect(app.texts()).not.toContain("lab");
+  // The chips: the remote one says where.
+  expect(app.texts()).toContain("app · buildbox");
+  // In buildbox's workspace, Studio has nothing: no header for it either.
+  await app.press("label:Workspace app on buildbox");
+  await app.waitFor("label:Machine Studio, This Mac", { state: "gone" });
+  expect(app.shows("label:Machine buildbox, Online")).toBe(true);
+  await app.press("label:Workspace app on buildbox");
+});
+
+test("a long machine name gives way in the header before the agent's title", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.press("Play long name");
+  await app.waitFor("text:gpu-workstation-in-the-basement-rack-02 >> nth=0");
+  // The header's copy of the name (the sidebar's comes first) is held to a short width.
+  expect(app.layout("text:gpu-workstation-in-the-basement-rack-02 >> nth=1")!.width).toBeLessThanOrEqual(160);
+  expect(app.layout("label:Port the parser. Agent actions")!.width).toBeGreaterThan(100);
+});
+
+test("a bad folder on buildbox: one red line, the picker's", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play new agent");
+  await app.press("label:Machine: Studio. Change");
+  await app.chooseMenuItem("buildbox");
+  await app.waitFor("label:Use tools on buildbox");
+  await app.clear("label:Folder on buildbox");
+  await app.type("label:Folder on buildbox", "~/nope");
+  await app.waitFor("text:No folder ~/nope on buildbox.");
+  await app.type("First message", "Check");
+  await app.press("Start");
+  expect(app.shows("text:Choose a folder on buildbox.")).toBe(false);
+  // An empty field still says what's missing.
+  await app.clear("label:Folder on buildbox");
+  await app.waitFor("text:Choose a folder on buildbox.");
+});
+
+test("an image not fetched yet is a placeholder tile, then the image", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.waitFor("label:Image from another machine, loading");
+  await app.press("Play fill image");
+  await app.waitFor("label:3f9a.png");
+  expect(app.shows("label:Image from another machine, loading")).toBe(false);
+});
+
+test("a remote agent's image is shown only: no press, no Open in Preview (the core refuses its cache)", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.press("Play fill image");
+  await app.waitFor("label:3f9a.png");
+  await app.press("label:3f9a.png").catch(() => {});
+  expect(callList(app)).not.toContain("fs.openIn");
+  await app.rightClick("label:3f9a.png");
+  const menu = app.menu()!.map((e) => e.label);
+  expect(menu).not.toContain("Open in Preview");
+  expect(menu).not.toContain("Show in Finder");
+  expect(menu).toContain("Copy Path");
+  await app.closeMenu();
+});
+
+test("a localhost link in a remote agent's reply is copied, not opened on this Mac; other links open", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.waitFor("text:http://localhost:5173");
+  await app.press("text:http://localhost:5173");
+  await app.waitUntil(() => app.clipboard() === "http://localhost:5173");
+  expect(app.openedUrls()).not.toContain("http://localhost:5173");
+  await app.press("text:example.com");
+  expect(app.openedUrls()).toContain("https://example.com/docs");
+});
+
+test("store: a remote agent's loopback link is marked; this Mac's own and real hosts aren't", async () => {
+  const s = await import("./src/store");
+  const caps = { reveal: false, openIn: false, pickers: false, clipboard: false };
+  s.setMachinesFixture([{ slug: "local", name: "Studio", state: "local", caps }, { slug: "buildbox", name: "buildbox", state: "online", caps }]);
+  const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0, activityMs: 0 } as const;
+  s.setAgentFixture({ ...base, id: "a1", title: "Local", machine: "local" });
+  s.setAgentFixture({ ...base, id: "buildbox:b1", title: "Remote", machine: "buildbox" });
+  for (const u of ["http://localhost:5173", "http://app.localhost/", "http://127.0.0.1:8080/x", "http://127.1.2.3/", "http://[::1]:3000/", "http://0.0.0.0:8000/", "http://[::]/"]) {
+    expect([u, s.remoteLoopback(u, "buildbox:b1")]).toEqual([u, true]);
+    expect([u, s.remoteLoopback(u, "buildbox:b1/sub/x")]).toEqual([u, true]);
+    expect([u, s.remoteLoopback(u, "a1")]).toEqual([u, false]);
+  }
+  for (const u of ["https://example.com", "http://192.168.1.4:3000", "http://128.0.0.1/", "http://localhost.example.com/", "not a url"]) {
+    expect([u, s.remoteLoopback(u, "buildbox:b1")]).toEqual([u, false]);
+  }
+});
+
+test("the pull request button opens the link through openUrl, never fs.openIn", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.waitFor("text:#12");
+  await app.press("text:#12");
+  expect(app.openedUrls()).toContain("https://github.com/example/app/pull/12");
+  expect(callList(app)).not.toContain("fs.openIn");
+});
+
+test("store: ⌘1–9 follow the machines' order, keys tell machines apart, errors name the machine", async () => {
+  const s = await import("./src/store");
+  const caps = { reveal: false, openIn: false, pickers: false, clipboard: false };
+  s.setMachinesFixture([
+    { slug: "local", name: "Studio", state: "local", caps: { reveal: true, openIn: true, pickers: true, clipboard: true } },
+    { slug: "buildbox", name: "buildbox", state: "offline", caps },
+  ]);
+  const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0 } as const;
+  const now = Date.now();
+  // The remote one moved last, yet this Mac's come first.
+  s.setAgentFixture({ ...base, id: "a1", title: "Local", activityMs: now - 5000, machine: "local" });
+  s.setAgentFixture({ ...base, id: "buildbox:b1", title: "Remote", activityMs: now, machine: "buildbox" });
+  expect(s.sidebarOrder().map((a) => a.id)).toEqual(["a1", "buildbox:b1"]);
+  expect(s.machineGroups()!.map((g) => [g.slug, g.state])).toEqual([["local", "local"], ["buildbox", "offline"]]);
+  expect(s.repoKey(s.agentById("a1")!)).toBe("/work/app");
+  expect(s.repoKey(s.agentById("buildbox:b1")!)).toBe("buildbox:/work/app");
+  expect(s.capsOf("a1").reveal).toBe(true);
+  expect(s.capsOf("buildbox:b1")).toEqual(caps);
+  expect(s.agentOffline(s.agentById("buildbox:b1"))).toBe(true);
+  expect(s.agentOffline(s.agentById("a1"))).toBe(false);
+  expect(s.errorText(Object.assign(new Error("x"), { kind: "machine_offline" }), "buildbox:b1")).toBe("buildbox is offline");
+  // A search lists them flat (a remote row then carries its machine's badge).
+  s.setFilter("re");
+  expect(s.machineGroups()).toBe(null);
+  s.setFilter("");
+});
+
+test("store: an empty machine has no group (but one that needs you does, under All); a stuck machine's words", async () => {
+  const s = await import("./src/store");
+  const caps = { reveal: false, openIn: false, pickers: false, clipboard: false };
+  const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0 } as const;
+  s.setMachinesFixture([
+    { slug: "local", name: "Studio", state: "local", caps: { reveal: true, openIn: true, pickers: true, clipboard: true } },
+    { slug: "buildbox", name: "buildbox", state: "online", caps },
+    { slug: "lab", name: "lab", state: "offline", caps },
+    { slug: "old", name: "old", state: "revoked", caps },
+  ]);
+  s.setAgentFixture({ ...base, id: "buildbox:b1", title: "Remote", activityMs: Date.now(), machine: "buildbox" });
+  const slugs = s.machineGroups()!.map((g) => g.slug);
+  expect(slugs).toContain("buildbox");
+  expect(slugs).toContain("old");
+  expect(slugs).not.toContain("lab");
+  expect(s.machineStuckText("old")).toBe("old revoked this Mac");
+  expect(s.machineStuckText("lab")).toBe(undefined);
+  s.setMachinesFixture([{ slug: "local", name: "Studio", state: "local", caps }, { slug: "buildbox", name: "buildbox", state: "incompatible", caps }]);
+  expect(s.offlineText(s.agentById("buildbox:b1")!)).toBe("buildbox needs an update");
+});

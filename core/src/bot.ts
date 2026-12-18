@@ -54,7 +54,7 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} overview\` — every agent: id, title, harness, state (working, idle, done, blocked, error,
   ended), project, worktree branch and its status, what it last said, what it waits for.
 - \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--provider claude|codex|pi]
-  [--model <m>] [--title <t>] "<task>"\` — start a worker on a task. With \`--worktree\` it works on its
+  [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task. With \`--worktree\` it works on its
   own branch in its own checkout (use this for code changes in a git repo, so workers never step on
   each other or on the user). Prints the new worker's id.
 - \`${bin} inspect <id> [--items 20]\` — a worker's state and its latest messages and steps.
@@ -66,8 +66,18 @@ Run it with Bash. Every call prints JSON.
   worktree). Anything else (deleting, network, credentials, pushing, outside the repo): ask the user.
 - \`${bin} archive <id>\` — archive a finished worker.
 - \`${bin} worktrees\` — ADE's worktrees with their status (uncommitted files, commits ahead, merged).
+- \`${bin} projects [--machine <slug>]\` — the projects ADE knows, on this Mac or another machine.
+- \`${bin} machines\` — the user's other machines ADE is paired with, and whether they're online.
 
 Ids may be shortened to their first 8 characters.
+
+## Other machines
+
+You also run agents on the user's other machines. \`${bin} machines\` lists them; \`dispatch --machine
+<slug>\` starts a worker there, with \`--repo\` a path on that machine (absolute, or starting with \`~/\`).
+A remote agent's id starts with its machine (\`buildbox:1a2b3c4d\`): keep that prefix and shorten
+only the rest to 8 characters. \`overview\` lists every machine's agents; one whose machine is out
+of reach is marked \`machineOffline\`.
 
 ## Notes from ADE
 
@@ -114,9 +124,26 @@ export function snippet(text: string | undefined, max = 600): string {
 
 export type WorkerEvent = "finished" | "blocked" | "failed" | "ended";
 
+/** What a worker's change means for the bot: a note, a record of where it now is, or nothing new.
+ * The first look at a worker only records where it is. */
+export function workerEvent(was: { state: string; turn: number } | undefined, state: string, turn: number): WorkerEvent | "record" | undefined {
+  if (!was) return "record";
+  if (state === "blocked" && was.state !== "blocked") return "blocked";
+  if (state === "error" && was.state !== "error") return "failed";
+  if (state === "ended" && was.state !== "ended") return "ended";
+  if ((state === "idle" || state === "done") && (was.state === "working" || turn > was.turn)) return "finished";
+  return was.state === state && was.turn === turn ? undefined : "record";
+}
+
+/** An id as the bot writes it: 8 characters, after the machine for a remote one ("buildbox:1a2b3c4d"). */
+export function shortId(id: string): string {
+  const m = /^([a-z0-9][a-z0-9-]{0,31}):(.+)$/.exec(id);
+  return m ? `${m[1]}:${m[2].slice(0, 8)}` : id.slice(0, 8);
+}
+
 /** The note the bot gets: one line it can act on, the reply's gist, where to look. */
 export function wakeNote(e: { event: WorkerEvent; id: string; title: string; where: string; question?: string; reply?: string }): string {
-  const who = `“${e.title}” (${e.id.slice(0, 8)}, ${e.where})`;
+  const who = `“${e.title}” (${shortId(e.id)}, ${e.where})`;
   const head =
     e.event === "finished"
       ? `[ADE] Worker ${who} finished its turn.`
@@ -126,5 +153,5 @@ export function wakeNote(e: { event: WorkerEvent; id: string; title: string; whe
           ? `[ADE] Worker ${who} stopped with an error.`
           : `[ADE] Worker ${who} ended.`;
   const reply = e.reply ? ` Its last reply: ${snippet(e.reply).replace(/\s*\n\s*/g, " ")}` : "";
-  return `${head}${reply} (ade inspect ${e.id.slice(0, 8)})`;
+  return `${head}${reply} (ade inspect ${shortId(e.id)})`;
 }

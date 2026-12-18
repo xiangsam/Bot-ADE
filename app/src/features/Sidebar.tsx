@@ -38,8 +38,15 @@ import {
   toggleSidebar,
   workspaces,
   workspaceWorktrees,
+  agentOffline,
+  isRemote,
+  machineGroups,
+  machineName,
+  offlineText,
+  type MachineGroup,
   type TimeKey,
 } from "../store";
+import { machineDotClass, machineStateText } from "./Machines";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
@@ -127,13 +134,17 @@ function AgentRow(props: { agent: () => Agent }) {
   });
   const a = () => props.agent();
   const active = () => selected() || a().unread || a().state === "working" || a().state === "blocked";
+  // Its machine out of reach: dimmed, and the tooltip says since when.
+  const offline = () => agentOffline(a());
+  // A flat list (a search) with other machines paired: a remote row names its machine.
+  const badge = () => isRemote(a()) && !machineGroups();
   return (
     <View
       ref={(r: ViewRef) => (ref = r)}
       role="option"
-      accessibilityLabel={`${a().title}, ${detail(a())}, ${stateLabel(a().state, a().unread)}`}
+      accessibilityLabel={`${a().title}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${detail(a())}, ${stateLabel(a().state, a().unread)}`}
       accessibilityState={{ selected: selected() }}
-      tooltip={detail(a())}
+      tooltip={offline() ? offlineText(a()) : detail(a())}
       focusable
       onPress={() => {
         // The selected row pressed again (Return on it, or a second click) goes on to the composer.
@@ -143,8 +154,10 @@ function AgentRow(props: { agent: () => Agent }) {
       }}
       onContextMenu={(e) => Menu.popup(agentMenu(a()), e.pagePosition)}
       style={m.style}
-      class={`mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`mx-2 h-[30px] flex-row items-center rounded-[7px] px-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
     >
+      {/* Dimmed inside the row: the row's own opacity is its entrance motion's. */}
+      <View class={`min-w-0 flex-1 flex-row items-center gap-2 ${offline() ? "opacity-50" : ""}`}>
       <If when={a().role === "bot"} else={<ProviderGlyph provider={a().provider} size={13} active={active()} />}>
         <ShepherdAvatar size={20} mood={moodOf(a())} />
       </If>
@@ -154,12 +167,18 @@ function AgentRow(props: { agent: () => Agent }) {
       >
         {a().title}
       </Text>
+      <If when={badge()}>
+        <Text class="max-w-[72px] shrink-0 rounded-[4px] bg-hover px-1 text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {machineName(a().machine)}
+        </Text>
+      </If>
       {/* ⌘ held: its number (⌘1–⌘9) in place of its time or state. */}
       <If when={isCmdHeld() && agentNumberOf(a().id)} else={<Trailing agent={a()} />}>
         <Text class="rounded-[4px] bg-hover px-1 text-[11px] font-medium text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
           {`⌘${agentNumberOf(a().id)}`}
         </Text>
       </If>
+      </View>
     </View>
   );
 }
@@ -178,8 +197,8 @@ function SectionTitle(props: { title: string; count?: number }) {
 }
 
 /** Snoozed agents, folded at the sidebar's end: a title that opens it, with how many. */
-function SnoozedSection() {
-  const list = () => timeSections().snoozed;
+function SnoozedSection(props: { list: () => Agent[] }) {
+  const list = () => props.list();
   // The agent selected stays visible, even in a folded section.
   const shown = () => (snoozedOpen() ? list() : list().filter((a) => a.id === selectedAgentId()));
   return (
@@ -208,8 +227,8 @@ function SnoozedSection() {
   );
 }
 
-function Section(props: { k: TimeKey }) {
-  const list = () => timeSections()[props.k];
+function Section(props: { k: TimeKey; list: () => Agent[] }) {
+  const list = () => props.list();
   return (
     <If when={list().length > 0}>
       <View class="gap-[1px]">
@@ -219,6 +238,44 @@ function Section(props: { k: TimeKey }) {
         </Each>
       </View>
     </If>
+  );
+}
+
+/** One list's sections: what needs you, what works, then by when it last moved; snoozed at the end. */
+function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
+  return (
+    <View>
+      <Each of={TIME_ORDER.filter((k) => k !== "snoozed")} key={(k) => k}>
+        {(k) => <Section k={k()} list={() => props.of()[k()]} />}
+      </Each>
+      <SnoozedSection list={() => props.of().snoozed} />
+    </View>
+  );
+}
+
+/** A machine's header, when other machines are paired: its dot, its name, and where it stands
+ * unless all is well. This Mac comes first, under its own name. */
+function MachineHeader(props: { group: MachineGroup }) {
+  const g = () => props.group;
+  const quiet = () => g().state === "online" || g().state === "local";
+  return (
+    <View
+      class="mx-2 flex-row items-center gap-1.5 px-2 pb-0.5 pt-3.5"
+      role="header"
+      accessible
+      accessibilityLabel={`Machine ${g().name}, ${machineStateText(g())}`}
+    >
+      <View class={`h-[6px] w-[6px] rounded-full ${machineDotClass(g().state)}`} />
+      <Text class="min-w-0 flex-1 text-[12px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {g().name}
+      </Text>
+      {/* Short beside the name ("Offline"), the time it was last seen in the tooltip: the name keeps the room. */}
+      <If when={!quiet()}>
+        <Text class="shrink-0 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={machineStateText(g())}>
+          {g().state === "offline" ? "Offline" : machineStateText(g())}
+        </Text>
+      </If>
+    </View>
   );
 }
 
@@ -295,20 +352,24 @@ function WorktreeRow(props: { tree: () => Worktree; repo?: boolean }) {
 }
 
 /** `squeeze`: the one chip that gives up width when the row is short (the older repo). */
-function Chip(props: { k: string | null; name: string; attention?: number; squeeze?: boolean }) {
+function Chip(props: { k: string | null; name: string; attention?: number; squeeze?: boolean; machine?: string }) {
   const on = () => selectedWorkspace() === props.k;
   return (
     <View
       role="radio"
       focusable
-      accessibilityLabel={props.k ? `Workspace ${props.name}${props.attention ? `, ${props.attention} need you` : ""}` : "All workspaces"}
+      accessibilityLabel={props.k ? `Workspace ${props.name}${props.machine ? ` on ${machineName(props.machine)}` : ""}${props.attention ? `, ${props.attention} need you` : ""}` : "All workspaces"}
       accessibilityState={{ checked: on() }}
-      tooltip={props.k ? shortPath(props.k) : undefined}
+      tooltip={props.k ? (props.machine ? `${machineName(props.machine)}: ${props.k.slice(props.machine.length + 1)}` : shortPath(props.k)) : undefined}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
       class={`h-[22px] ${props.squeeze ? "min-w-[44px] shrink" : "shrink-0"} ${props.k ? "max-w-[96px]" : ""} flex-row items-center gap-1 overflow-hidden rounded-[6px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.name}
+        {/* The same folder on two machines: the machine tells the chips apart. */}
+        <If when={props.machine}>
+          <Text class="text-faint">{` · ${machineName(props.machine)}`}</Text>
+        </If>
       </Text>
       <If when={(props.attention ?? 0) > 0}>
         <View class="h-[6px] w-[6px] rounded-full bg-warning" />
@@ -345,7 +406,7 @@ function Workspaces() {
         <View class="mx-2 flex-row items-center gap-0.5 overflow-hidden rounded-[8px] bg-selection/60 p-[2px]" role="radiogroup" accessibilityLabel="Workspaces">
           <Chip k={null} name="All" />
           <Each of={shown()} key={(w) => w.key}>
-            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={squeezed() === w().key} />}
+            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={squeezed() === w().key} machine={w().machine} />}
           </Each>
           <If when={more().length > 0}>
             <View
@@ -354,7 +415,7 @@ function Workspaces() {
               accessibilityLabel={`${more().length} more workspaces`}
               onPress={(e) =>
                 Menu.popup(
-                  more().map((w) => ({ label: w.attention ? `${w.name} ●` : w.name, onSelect: () => setWorkspace(w.key) })),
+                  more().map((w) => ({ label: `${w.name}${w.machine ? ` · ${machineName(w.machine)}` : ""}${w.attention ? " ●" : ""}`, onSelect: () => setWorkspace(w.key) })),
                   e?.pagePosition,
                 )
               }
@@ -465,16 +526,16 @@ export function Sidebar() {
             </If>
           }
         >
-          <View>
-            <Section k="needs" />
-            <Section k="pinned" />
-            <Section k="working" />
-            <Section k="today" />
-            <Section k="yesterday" />
-            <Section k="week" />
-            <Section k="older" />
-            <SnoozedSection />
-          </View>
+          <If when={machineGroups()} else={<Sections of={timeSections} />}>
+            <Each of={machineGroups() ?? []} key={(g) => g.slug}>
+              {(g) => (
+                <View>
+                  <MachineHeader group={g()} />
+                  <Sections of={() => g().sections} />
+                </View>
+              )}
+            </Each>
+          </If>
         </If>
         <WorktreesSection />
       </Scroll>

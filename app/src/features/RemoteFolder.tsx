@@ -1,0 +1,167 @@
+// New Agent's folder on another machine: this Mac's Open panel can't see it, so the machine's own
+// projects and recent folders, a path typed and checked there (fs.isDir), and a small browser of
+// its folders (fs.listDirs).
+import { effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { Button as BaseButton, Input } from "nsh/base";
+import { isDirOn, listDirsOn, machineName, projectsOn, recentOn } from "../store";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { tint } from "../ui/theme";
+
+/** The last part of a path, for a chip ("/home/ade/app" → "app"). */
+const baseName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
+
+/** The folder field for a remote machine. `onCheck` hears whether the path is a folder there, and
+ * its resolved form (`~` expanded); a start waits for that. */
+export function RemoteFolderPicker(props: {
+  machine: string;
+  value: string;
+  onChange: (path: string) => void;
+  onCheck: (ok: boolean, resolved: string) => void;
+  invalid?: boolean;
+}) {
+  const places = signal<Array<{ path: string; name: string }>>([]);
+  const browsing = signal(false);
+  const problem = signal("");
+  // The machine's projects and recent folders, once per machine chosen.
+  effect(() => {
+    const m = props.machine;
+    let live = true;
+    Promise.all([projectsOn(m), recentOn(m)]).then(([projects, recent]) => {
+      if (!live) return;
+      const seen = new Set<string>();
+      const list = [...projects, ...recent.map((r) => ({ path: r.path, name: r.name }))].filter((p) => !seen.has(p.path) && seen.add(p.path));
+      places.set(list.slice(0, 6));
+      // An empty field starts on its first project, as New Agent does on this Mac.
+      if (!untracked(() => props.value) && list[0]) props.onChange(list[0].path);
+    });
+    return () => (live = false);
+  });
+  // Is it a folder there? Checked as it is typed; the latest answer wins.
+  let asked = 0;
+  effect(() => {
+    const path = props.value.trim();
+    const m = props.machine;
+    const n = ++asked;
+    problem.set("");
+    if (!path) return untracked(() => props.onCheck(false, ""));
+    isDirOn(m, path).then((r) => {
+      if (n !== asked) return;
+      problem.set(r.ok ? "" : `No folder ${path} on ${machineName(m)}.`);
+      props.onCheck(r.ok, r.ok ? r.path : "");
+    });
+  });
+  return (
+    <View class="gap-2">
+      <View class="flex-row items-center gap-2">
+        <View class={`h-[34px] flex-1 flex-row items-center gap-2 rounded-[8px] border bg-field px-3 ${props.invalid || problem() ? "border-destructive" : "border-input"}`}>
+          <Icon name="folder" size={15} tint={tint("muted-foreground")} />
+          <Input
+            value={props.value}
+            onChange={({ value }) => props.onChange(value)}
+            placeholder="~/project"
+            accessibilityLabel={`Folder on ${machineName(props.machine)}`}
+            autoCorrect={false}
+            autoCapitalize="none"
+            class="h-[30px] flex-1 font-mono text-[12px] text-foreground"
+          />
+        </View>
+        <Button label={browsing() ? "Done" : "Browse…"} onPress={() => browsing.set(!browsing())} />
+      </View>
+      <If when={problem()}>
+        <Text class="text-[11px] text-destructive">{problem()}</Text>
+      </If>
+      <If when={browsing()}>
+        <RemoteBrowser
+          machine={props.machine}
+          start={props.value.trim() || "~"}
+          onPick={(path) => {
+            props.onChange(path);
+            browsing.set(false);
+          }}
+        />
+      </If>
+      <View class="flex-row flex-wrap gap-1.5">
+        <Each of={places()} key={(p) => p.path}>
+          {(p) => (
+            <BaseButton
+              onPress={() => props.onChange(p().path)}
+              accessibilityLabel={`Use ${p().name} on ${machineName(props.machine)}`}
+              tooltip={p().path}
+              class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${props.value === p().path ? "bg-selection" : "hover:bg-hover"}`}
+            >
+              <Text class={`text-[12px] ${props.value === p().path ? "font-medium text-foreground" : "text-muted-foreground"}`}>{p().name || baseName(p().path)}</Text>
+            </BaseButton>
+          )}
+        </Each>
+      </View>
+    </View>
+  );
+}
+
+/** A remote machine's folders, one level at a time: press one to go in, ↑ to go up, then Use. */
+export function RemoteBrowser(props: { machine: string; start: string; onPick: (path: string) => void }) {
+  const at = signal<{ path: string; dirs: string[]; truncated: boolean } | null>(null);
+  const error = signal("");
+  const go = (path: string) => {
+    error.set("");
+    listDirsOn(props.machine, path).then(
+      (r) => at.set(r),
+      (e) => {
+        // A typed path that isn't a folder there: start from home instead.
+        if (!at() && path !== "~") return go("~");
+        error.set((e as Error).message);
+      },
+    );
+  };
+  go(props.start);
+  const parent = () => {
+    const p = at()?.path ?? "/";
+    return p === "/" ? null : p.replace(/\/[^/]+\/?$/, "") || "/";
+  };
+  const join = (dir: string) => `${at()!.path === "/" ? "" : at()!.path}/${dir}`;
+  return (
+    <View class="overflow-hidden rounded-[10px] border border-line bg-card" accessibilityLabel={`Folders on ${machineName(props.machine)}`}>
+      <View class="h-[32px] flex-row items-center gap-2 border-b border-line px-2.5">
+        <BaseButton
+          onPress={() => parent() && go(parent()!)}
+          disabled={!parent()}
+          accessibilityLabel="Enclosing folder"
+          class={`h-[22px] w-[22px] items-center justify-center rounded-[5px] hover:bg-hover ${parent() ? "" : "opacity-40"}`}
+        >
+          <Icon name="chevron-up" size={11} tint={tint("muted-foreground")} />
+        </BaseButton>
+        <Text class="min-w-0 flex-1 font-mono text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+          {at()?.path ?? "…"}
+        </Text>
+        <Button label="Use This Folder" size="small" variant="prominent" disabled={!at()} onPress={() => at() && props.onPick(at()!.path)} />
+      </View>
+      <Scroll class="max-h-[168px]">
+        <If when={error()}>
+          <Text class="px-3 py-2 text-[12px] text-destructive">{error()}</Text>
+        </If>
+        <If when={at() && !at()!.dirs.length && !error()}>
+          <Text class="px-3 py-2 text-[12px] text-faint">No folders in here.</Text>
+        </If>
+        <Each of={at()?.dirs ?? []} key={(d) => d}>
+          {(d) => (
+            <BaseButton
+              onPress={() => go(join(d()))}
+              accessibilityLabel={`Open folder ${d()}`}
+              class="h-[26px] flex-row items-center gap-2 px-3 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Icon name="folder" size={13} tint={tint("muted-foreground")} />
+              <Text class="min-w-0 flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+                {d()}
+              </Text>
+              <Icon name="chevron-right" size={9} tint={tint("faint")} />
+            </BaseButton>
+          )}
+        </Each>
+        <If when={at()?.truncated}>
+          <Text class="px-3 py-1.5 text-[11px] text-faint">Only the first 500 are listed. Type the path to go further.</Text>
+        </If>
+      </Scroll>
+    </View>
+  );
+}
