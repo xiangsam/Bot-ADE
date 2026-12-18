@@ -147,19 +147,22 @@ export function modeOnScreen(provider: ProviderId, screen: string): string | und
  * so a provider's name in the same place is never taken for one. */
 const CODEX_EFFORT_WORDS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 
-/** Claude Code's reply to the /effort just typed: only what comes after that command's own line
- * (and before the next /effort), since an earlier change's reply may still be on screen above it. */
+/** Claude Code's reply to the /effort just typed. Its own line is the newest /effort on screen
+ * (an earlier change's, even to the same level, sits above it with its own reply): undefined
+ * until that line is there and answered. */
 export function effortReplyOnScreen(screen: string, effort: string): string | undefined {
   const lines = screen.split("\n");
   let from = -1;
-  for (let i = lines.length - 1; i >= 0 && from < 0; i--) if (new RegExp(`/effort ${effort}\\b`).test(lines[i])) from = i;
-  let to = lines.length;
-  if (from >= 0) for (let i = from + 1; i < lines.length && to === lines.length; i++) if (/\/effort (low|medium|high|xhigh|max|auto)\b/.test(lines[i])) to = i;
-  // Its own line not drawn yet: nothing (an earlier reply above isn't this one's).
-  if (from < 0) return undefined;
-  const tail = lines.slice(from, to).join("\n");
-  const all = [...tail.matchAll(/Set effort level to (low|medium|high|xhigh|max)\b/g)];
-  return all.length ? all[all.length - 1][1] : undefined;
+  for (let i = lines.length - 1; i >= 0 && from < 0; i--) if (EFFORT_ECHO.test(lines[i]!)) from = i;
+  if (from < 0 || EFFORT_ECHO.exec(lines[from]!)?.[1] !== effort) return undefined;
+  const all = [...lines.slice(from).join("\n").matchAll(/Set effort level to (low|medium|high|xhigh|max)\b/g)];
+  return all.length ? all[all.length - 1]![1] : undefined;
+}
+/** A /effort the user's input showed (its echo in the conversation, or still in the input box). */
+const EFFORT_ECHO = /^\s*[❯>]\s*\/effort (low|medium|high|xhigh|max|auto)\b/;
+/** The newest /effort line on screen, as a count of them, so a new one can be told from old. */
+export function effortEchoes(screen: string): number {
+  return screen.split("\n").filter((l) => EFFORT_ECHO.test(l)).length;
 }
 
 /** The effort a running CLI shows: Claude Code's indicator above its box ("● high · /effort",

@@ -203,7 +203,10 @@ test("effortReplyOnScreen: only the reply to the /effort just typed, not an earl
   // An older /effort high, then a max after it, then this one: this one's reply.
   const older = ["❯ /effort high", "  ⎿  Set effort level to high", ...earlier];
   assert.equal(effortReplyOnScreen([...older, "❯ /effort high", "  ⎿  Set effort level to high"].join("\n"), "high"), "high");
-  assert.equal(effortReplyOnScreen([...older].join("\n"), "high"), "high");
+  // The newest /effort is max: a high above it isn't this one's.
+  assert.equal(effortReplyOnScreen([...older].join("\n"), "high"), undefined);
+  // Max, High, then Max again, not drawn yet: the first Max's reply doesn't count.
+  assert.equal(effortReplyOnScreen([...earlier, "❯ /effort high", "  ⎿  Set effort level to high"].join("\n"), "max"), undefined);
   // Its own line not drawn yet: nothing, not the last change's reply.
   assert.equal(effortReplyOnScreen("❯ /effort max\n  ⎿  Set effort level to max", "high"), undefined);
 });

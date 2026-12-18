@@ -10,7 +10,7 @@ import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, d
 import { releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { codexEfforts, knownModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
@@ -316,6 +316,8 @@ export class Session {
   effortPicked?: { effort: string; until: number };
   /** A mode change of ADE's under way: the screen's mode is read by it, not by `noteScreen`. */
   modeBusy?: boolean;
+  /** When the last thing typed into it was done (see `inOrder`). */
+  typedMs?: number;
   /** The last thing being typed into it (see `inOrder`). */
   typing?: Promise<void>;
   /** A rewind call of ours under way (its /rewind still being typed and chosen). */
@@ -1707,9 +1709,13 @@ export class AgentManager extends EventEmitter {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([before, new Promise((r) => (timer = setTimeout(r, 15_000)))]);
     clearTimeout(timer);
+    // A breath after the last one: the CLI drops what is typed while it still redraws from it.
+    const since = Date.now() - (s.typedMs ?? 0);
+    if (since < 400) await new Promise((r) => setTimeout(r, 400 - since));
     try {
       return await fn();
     } finally {
+      s.typedMs = Date.now();
       done();
       if (s.typing === chain) s.typing = undefined;
     }
@@ -1991,35 +1997,53 @@ export class AgentManager extends EventEmitter {
   private async changeEffort(s: Session, effort: string): Promise<{ effort?: string }> {
     const hc = this.needHc();
     const id = s.id;
+    const read = async () => (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
     // Shown at once: the reply confirms it (or says otherwise) a moment later.
     const was = { now: s.effortNow, set: s.effortSet };
+    const undo = () => {
+      s.effortPicked = undefined;
+      s.effortNow = was.now;
+      s.effortSet = was.set;
+      this.markDirty(id);
+    };
     s.effortPicked = { effort, until: Infinity };
     s.effortNow = effort;
     s.effortSet = true;
     s.screenMs = Date.now();
     this.markDirty(id);
+    // The /effort lines on screen before this one: its own is a new one after them.
+    const before = effortEchoes(await read());
+    // Its reply, under its own line (the newest /effort): the indicator and the start banner may
+    // still name the old level, and an earlier change's reply is still above.
+    const answered = async (waits: number[]) => {
+      for (const ms of waits) {
+        await new Promise((r) => setTimeout(r, ms));
+        const screen = await read();
+        const said = effortEchoes(screen) > before ? effortReplyOnScreen(screen, effort) : undefined;
+        if (said) return said;
+      }
+      return undefined;
+    };
+    let seen: string | undefined;
     try {
       await this.sendNow(s, `/effort ${effort}`);
+      seen = await answered([300, 500, 800, 1200]);
+      if (!seen) {
+        // Not taken (typed while Claude was still on the last one): still in its input, Return;
+        // gone, typed again. Then it has to say so.
+        const screen = await read();
+        if (/^\/effort\b/.test(claudeInputLine(screen))) await hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
+        else if (effortEchoes(screen) <= before) await this.sendNow(s, `/effort ${effort}`);
+        seen = await answered([400, 800, 1200, 1600]);
+      }
     } catch (e) {
-      s.effortPicked = undefined;
-      s.effortNow = was.now;
-      s.effortSet = was.set;
-      this.markDirty(id);
+      undo();
       throw e;
     }
-    let seen: string | undefined;
-    for (const ms of [300, 500, 800, 1200]) {
-      await new Promise((r) => setTimeout(r, ms));
-      const screen = (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
-      // Its reply says it; the indicator may still show the old level for a moment (and the start
-      // banner names the old one), so only the reply or the new level counts.
-      const said = effortReplyOnScreen(screen, effort);
-      if (said || effortOnScreen("claude", screen, [], false) === effort) {
-        seen = said ?? effort;
-        break;
-      }
+    if (!seen) {
+      undo();
+      throw new Error(`Claude Code didn't take /effort ${effort}. Try again, or set it in the terminal.`);
     }
-    seen ??= effort;
     {
       // Claude's indicator keeps the old level up to ~20 s after a change.
       s.effortPicked = { effort: seen, until: Date.now() + 20_000 };
@@ -2032,6 +2056,7 @@ export class AgentManager extends EventEmitter {
     }
     return { effort: seen };
   }
+
 
   private todosOf(s: Session): AgentView["todos"] {
     const l = s.projector?.todos?.current();

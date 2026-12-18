@@ -8,14 +8,17 @@ process.env.ADE_HOME = mkdtempSync(join(tmpdir(), "ade-typing-"));
 const { AgentManager } = await import("../src/agents.ts");
 
 /** A Claude Code session whose /effort reply comes a moment after it is typed. */
-function fake(replyMs: number, shown = "") {
+function fake(replyMs: number, shown = "", drop = 0) {
   const typed: string[] = [];
   let reply = shown;
+  let dropped = 0;
   const s: any = { id: "a", provider: "claude", term: { state: "live", address: "t1", labels: {} }, items: new Map(), prompt: null };
   const hc = {
     async call(m: string, p: any) {
       if (m === "terminal.send") {
         typed.push(p.text);
+        // Typed while the CLI still redrew from the last one: lost.
+        if (dropped < drop && p.text.startsWith("/effort")) return void dropped++, { started: false };
         const e = /^\/effort (\w+)/.exec(p.text)?.[1];
         if (e) {
           reply += `\n❯ ${p.text}`;
@@ -23,7 +26,8 @@ function fake(replyMs: number, shown = "") {
         }
         return { started: true };
       }
-      if (m === "terminal.read") return { text: reply };
+      // As Claude draws it: the conversation, then its (empty) input box.
+      if (m === "terminal.read") return { text: `${reply}\n────────\n❯ \n────────` };
       return {};
     },
   };
@@ -62,5 +66,19 @@ test("Max, then High: Claude's indicator still saying max a moment after doesn't
   f.mgr.viewState = () => "idle";
   f.mgr.noteRewind = () => {};
   f.mgr.noteScreen(f.mgr.need("a"), "⏺ ok\n                ● max · /effort\n────────\n❯ \n────────");
+  assert.equal(f.mgr.need("a").effortNow, "high");
+});
+
+test("Max, High, then Max again: a /effort the CLI dropped is typed again, not taken as done", async () => {
+  const shown = "❯ /effort max\n  ⎿  Set effort level to max\n❯ /effort high\n  ⎿  Set effort level to high";
+  const f = fake(50, shown, 1);
+  assert.deepEqual(await f.mgr.setEffort("a", "max"), { effort: "max" });
+  assert.deepEqual(f.typed, ["/effort max", "/effort max"]);
+});
+
+test("a /effort the CLI never takes fails, and the level goes back", async () => {
+  const f = fake(50, "❯ /effort high\n  ⎿  Set effort level to high", 9);
+  f.mgr.need("a").effortNow = "high";
+  await assert.rejects(f.mgr.setEffort("a", "max"), /didn't take \/effort max/);
   assert.equal(f.mgr.need("a").effortNow, "high");
 });
