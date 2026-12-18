@@ -1,24 +1,29 @@
 #!/bin/sh
-# Installs Shepherd's core on a Linux machine, for the user who runs it (no root), so a Mac can
-# run agents here. It puts Node 24 in ~/.local/opt/node, herdr-core in ~/.local/bin/hc and the core
-# in ~/.local/share/ade-core, with ~/.local/bin/ade-core to start it. Every download is checked
-# against its checksum. Run it again to update; your settings and pairings are kept.
+# Installs Shepherd's core on a Linux machine so a Mac can run agents here. It puts Node 24 in
+# ~/.local/opt/node, herdr-core in ~/.local/bin/hc and the core in ~/.local/share/ade-core, with
+# ~/.local/bin/ade-core to start it. Every download is checked against its checksum. Run it again
+# to update; your settings and pairings are kept.
+# As root, it installs for the account --user names (default ade, made if missing) and runs the
+# daemon as a system service: systemctl status ade-core, journalctl -u ade-core -f, and
+# /usr/local/bin/ade-core runs the core as that account from root's shell. As any other user, the
+# daemon is that user's own service (systemctl --user, journalctl --user).
 #
 #   sh install-linux.sh [--from ade-core.tar.gz] [--relay HOST:PORT --token-file FILE|-]
-#                       [--public HOST:PORT] [--name NAME]
+#                       [--public HOST:PORT] [--name NAME] [--user NAME]
 #
 #   --relay       the relay this machine dials, and --token-file the relay's operator token
 #                 (from install-relay.sh; "-" reads it from stdin). With both, the daemon is set up
-#                 and started as a systemd user service.
+#                 and started as a systemd service (a system one as root, else your own).
 #   --public      where your Mac reaches the relay, when that differs from --relay (the relay on
 #                 this same host: --relay 127.0.0.1:7440 --public relay.example.net:7440).
 #   --name        the name your Mac shows (default: the host name).
+#   --user        as root: the account the daemon and its agents run as (default ade).
 #   --from        a core tarball you built with scripts/pack-core.sh, instead of the latest release.
 # Environment: ADE_RELEASES (default the project's GitHub releases), NODE_VERSION (default v24.21.0).
 set -eu
 RELEASES="${ADE_RELEASES:-https://github.com/xiangsam/Bot-ADE/releases/latest/download}"
 NODE_VERSION="${NODE_VERSION:-v24.21.0}"
-FROM="" RELAY="" TOKEN_FILE="" PUBLIC="" NAME=""
+FROM="" RELAY="" TOKEN_FILE="" PUBLIC="" NAME="" AS_USER=""
 usage() { sed -n '7,8p' "$0" | sed 's/^# //' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,12 +32,16 @@ while [ $# -gt 0 ]; do
     --token-file) [ $# -ge 2 ] || usage; TOKEN_FILE="$2"; shift 2 ;;
     --public) [ $# -ge 2 ] || usage; PUBLIC="$2"; shift 2 ;;
     --name) [ $# -ge 2 ] || usage; NAME="$2"; shift 2 ;;
+    --user) [ $# -ge 2 ] || usage; AS_USER="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
 [ "$(uname -s)" = Linux ] || { echo "This is for Linux. On a Mac, install Shepherd.app." >&2; exit 1; }
-[ "$(id -u)" != 0 ] || { echo "Run this as the user the agents should run as, not root (Claude Code refuses some modes as root)." >&2; exit 1; }
 { [ -z "$RELAY" ] && [ -z "$TOKEN_FILE" ]; } || { [ -n "$RELAY" ] && [ -n "$TOKEN_FILE" ]; } || { echo "--relay and --token-file go together" >&2; exit 2; }
+# These go through a shell again as root: only plain words.
+for v in "$RELAY" "$PUBLIC"; do [ -z "$v" ] || echo "$v" | grep -Eq '^[A-Za-z0-9.:-]+:[0-9]{1,5}$' || { echo "--relay and --public take HOST:PORT" >&2; exit 2; }; done
+[ -z "$NAME" ] || echo "$NAME" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' || { echo "--name: letters, digits and . _ - only" >&2; exit 2; }
+[ -z "$AS_USER" ] || [ "$(id -u)" = 0 ] || { echo "--user is for running this as root." >&2; exit 2; }
 echo "$NODE_VERSION" | grep -Eq '^v2[4-9]\.[0-9]+\.[0-9]+$' || { echo "NODE_VERSION must be v24 or later (vX.Y.Z)" >&2; exit 2; }
 for t in curl tar sha256sum xz; do command -v "$t" >/dev/null || { echo "Needs $t: install it first (apt install curl tar xz-utils coreutils)" >&2; exit 1; }; done
 case "$(uname -m)" in x86_64) NA=x64 HA=x86_64 ;; aarch64 | arm64) NA=arm64 HA=aarch64 ;; *) echo "Unsupported CPU: $(uname -m)" >&2; exit 1 ;; esac
@@ -51,6 +60,48 @@ if [ -n "$TOKEN_FILE" ]; then
   if [ "$TOKEN_FILE" = - ]; then TOKEN="$(cat)"; else TOKEN="$(cat "$TOKEN_FILE")"; fi
   [ -n "$TOKEN" ] || { echo "The token file is empty." >&2; exit 1; }
 fi
+
+# As root: the same install as the agents' account, then the daemon as a system service.
+if [ "$(id -u)" = 0 ]; then
+  U="${AS_USER:-ade}"
+  echo "$U" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' || { echo "--user: a plain account name" >&2; exit 2; }
+  [ "$U" != root ] || { echo "The agents shouldn't run as root (Claude Code refuses some modes there): pick another --user." >&2; exit 2; }
+  command -v systemctl >/dev/null || { echo "Needs systemd. Without it, run this as the agents' user and start \`ade-core serve\` yourself." >&2; exit 1; }
+  echo "== The account $U"
+  id "$U" >/dev/null 2>&1 || step useradd -m -s /bin/bash "$U"
+  uid="$(id -u "$U")"
+  home="$(getent passwd "$U" | cut -d: -f6)"
+  # Its own systemd manager, kept without a login: hc's terminals live there.
+  step loginctl enable-linger "$U"
+  i=0; while [ ! -d "/run/user/$uid" ] && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+  # This script (and a --from tarball) copied to where the account can read them.
+  [ -f "$0" ] || { echo "Save this script to a file and run it with sh, so it can run itself as $U." >&2; exit 2; }
+  d="$(runuser -u "$U" -- mktemp -d)"
+  trap 'rm -rf "$d"' EXIT
+  runuser -u "$U" -- sh -c 'cat > "$1"' sh "$d/install-linux.sh" < "$0"
+  set --
+  if [ -n "$FROM" ]; then runuser -u "$U" -- sh -c 'cat > "$1"' sh "$d/ade-core.tar.gz" < "$FROM"; set -- "$@" --from "$d/ade-core.tar.gz"; fi
+  [ -z "$RELAY" ] || set -- "$@" --relay "$RELAY" --token-file -
+  [ -z "$PUBLIC" ] || set -- "$@" --public "$PUBLIC"
+  [ -z "$NAME" ] || set -- "$@" --name "$NAME"
+  printf '%s\n' "$TOKEN" | runuser -l "$U" -c "export ADE_SYSTEM_UNIT=1 XDG_RUNTIME_DIR=/run/user/$uid ADE_RELEASES='$RELEASES' NODE_VERSION='$NODE_VERSION'; sh $d/install-linux.sh $*"
+  if [ -f "$home/.ade/remote/daemon.json" ]; then
+    echo "== The daemon, as a system service"
+    "$home/.local/bin/ade-core" serve install-unit --system --user "$U"
+    echo
+    echo "Done. The daemon runs as $U. From root's shell:"
+    echo "  systemctl status ade-core       journalctl -u ade-core -f       systemctl restart ade-core"
+    echo "  ade-core serve status           ade-core serve devices"
+    echo "To pair your Mac, run:  ade-core serve pair --wait"
+    echo "and paste the link in Shepherd ▸ Settings ▸ Machines ▸ Add Machine…"
+  else
+    echo
+    echo "Installed for $U. Next, point it at your relay and start it (as root):"
+    echo "  sh install-linux.sh --relay relay.example.net:7440 --token-file /etc/ade-relay/operator-token"
+  fi
+  exit 0
+fi
+
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 L="$HOME/.local"
 mkdir -p "$L/bin" "$L/opt" "$L/share"
@@ -135,6 +186,12 @@ if [ -n "$RELAY" ]; then
   else
     printf '%s\n' "$TOKEN" | ade-core serve init "$@"
   fi
+  # Run as root, the system service is set up after this (by the root half of this script).
+  [ -z "${ADE_SYSTEM_UNIT:-}" ] || exit 0
+  if [ -f /etc/systemd/system/ade-core.service ]; then
+    echo "Updated. The daemon is a system service: restart it as root (sudo systemctl restart ade-core)."
+    exit 0
+  fi
   ade-core serve install-unit
   # Already running (an update): start it again on the new core.
   systemctl --user restart ade-core
@@ -147,12 +204,18 @@ if [ -n "$RELAY" ]; then
   echo "Done. To pair your Mac, run:  ade-core serve pair --wait"
   echo "and paste the link in Shepherd ▸ Settings ▸ Machines ▸ Add Machine…"
 elif [ -f "${ADE_HOME:-$HOME/.ade}/remote/daemon.json" ]; then
+  [ -z "${ADE_SYSTEM_UNIT:-}" ] || exit 0
+  if [ -f /etc/systemd/system/ade-core.service ]; then
+    echo "Updated. The daemon is a system service: restart it as root (sudo systemctl restart ade-core)."
+    exit 0
+  fi
   # An update: the daemon starts again on the new core.
   ade-core serve install-unit
   systemctl --user restart ade-core
   echo
   echo "Updated. The daemon runs the new core; your pairings are kept."
 else
+  [ -z "${ADE_SYSTEM_UNIT:-}" ] || exit 0
   echo
   echo "Installed. Next, point it at your relay (the token is the one install-relay.sh saved):"
   echo "  ade-core serve init --relay relay.example.net:7440 --relay-token-file ~/relay-token"

@@ -38,17 +38,18 @@ curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install
 sudo sh install-relay.sh            # Node 24, the relay as a systemd service on port 7440
 ```
 
+The relay starts with the server and logs to the journal: `systemctl status ade-relay`, `journalctl -u ade-relay -f`.
+
 Open port 7440/tcp in your firewall yourself (the host's and your cloud provider's): the script never changes firewall rules, but tells you when `ufw` or `iptables` would block it. The operator token every machine needs is saved in `/etc/ade-relay/operator-token`.
 
-**2. Each Linux machine**, as the user the agents should run as (not root). Copy the operator token there first, as a 0600 file:
+**2. Each Linux machine.** Copy the operator token there first, as a 0600 file, then run as root:
 
 ```sh
 curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install-linux.sh
-sh install-linux.sh --relay relay.example.net:7440 --token-file ~/relay-token
-sudo loginctl enable-linger $USER   # once, so the daemon keeps running after you log out
+sudo sh install-linux.sh --relay relay.example.net:7440 --token-file ~/relay-token
 ```
 
-It installs Node 24, herdr-core and the core in `~/.local`, and starts the daemon (`ade-core serve`) as a systemd user service. On the relay's own server, use `--relay 127.0.0.1:7440 --public relay.example.net:7440`. Then install the agent CLIs you want there and log in to each one.
+It makes the account `ade` (or the one `--user` names), installs Node 24, herdr-core and the core in its `~/.local`, and runs the daemon as the system service `ade-core`, as that account: `systemctl status ade-core`, `journalctl -u ade-core -f`. `/usr/local/bin/ade-core` runs the core as that account from root's shell, so `ade-core serve pair` works there. On the relay's own server, use `--relay 127.0.0.1:7440 --public relay.example.net:7440 --token-file /etc/ade-relay/operator-token`. Then install the agent CLIs you want there, as that account, and log in to each one. Run without root, the script installs for you instead and the daemon is your own user service (`systemctl --user`, `journalctl --user -u ade-core`).
 
 **3. Pair your Mac:** on the machine, run `ade-core serve pair --wait`, and paste the link it prints in **Settings ▸ Machines ▸ Add Machine…**
 

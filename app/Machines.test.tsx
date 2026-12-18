@@ -77,7 +77,7 @@ test("pairing error texts and machine states, as words", async () => {
   const { pairErrorText, machineStateText, machineDotClass, tombstoneText } = await import("./src/features/Machines");
   const preview = { name: "lab", relay: { endpoint: "relay.example.net:7440", useTls: false }, fingerprint: "sha256:1", expMs: 0 };
   // A systemd install is started as one, not with a foreground `ade-core serve` beside it.
-  expect(pairErrorText({ kind: "route_offline" })).toContain("`ade-core serve install-unit` (or `systemctl --user start ade-core`");
+  expect(pairErrorText({ kind: "route_offline" })).toContain("`sudo systemctl start ade-core` (or `systemctl --user start ade-core`");
   expect(pairErrorText({ kind: "route_starting" })).toBe("The machine is just reconnecting to the relay. Try again in a few seconds.");
   // The core's own words for a link the machine hasn't let in yet.
   expect(pairErrorText({ kind: "link_pending", message: "The machine hasn't let this link in yet." })).toBe("The machine hasn't let this link in yet.");

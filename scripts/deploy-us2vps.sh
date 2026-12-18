@@ -9,10 +9,13 @@
 #              a fresh operator token, whose hash goes in /etc/ade-relay/config.json and the token
 #              itself in ~ade/.config/ade-relay/token (0600). Leaves the firewall alone: it says
 #              when ufw would block 7440/tcp, and you open it.
-#     stage3   the daemon as ade's user unit (`serve init`, `serve install-unit`), checks that a
+#     stage3   the daemon as a system unit that runs as ade (`serve init`, then `serve
+#              install-unit --system`, which also writes /usr/local/bin/ade-core), checks that a
 #              restart leaves hc's terminals alone, then prints a pairing link (needs --public).
 #     stage4   checks: units up, /health, a relay restart that the daemon rides out, then what to
 #              try from the Mac.
+#     update   stage1's files again (the new core and relay), then both services restarted on
+#              them; a daemon still on ade's user unit moves to the system unit. Keys stay.
 #     remove   lists what the stages made, asks, then removes exactly that.
 # The ssh login is root. Steps for ade run through `runuser -l ade`. Every step is printed before
 # it runs; --dry-run prints them all and runs nothing (it doesn't even connect).
@@ -34,7 +37,7 @@ done
 [ $# -eq 2 ] || usage
 HOST="$1" STAGE="$2"
 case "$HOST" in -* | "" | *[!A-Za-z0-9@._:-]*) echo "bad ssh host: $HOST" >&2; exit 2 ;; esac
-case "$STAGE" in stage0 | stage1 | stage2 | stage3 | stage4 | remove) ;; *) usage ;; esac
+case "$STAGE" in stage0 | stage1 | stage2 | stage3 | stage4 | update | remove) ;; *) usage ;; esac
 NODE_VERSION="${NODE_VERSION:-v24.21.0}"
 HC_VERSION="${HC_VERSION:-}" HC_SHA256="${HC_SHA256:-}" HC_URL="${HC_URL:-}"
 echo "$NODE_VERSION" | grep -Eq '^v24\.[0-9]+\.[0-9]+$' || { echo "NODE_VERSION must be v24.x.y" >&2; exit 2; }
@@ -143,7 +146,7 @@ EOF
 fi
 
 # ---- stage1 ---------------------------------------------------------------------------------
-if [ "$STAGE" = stage1 ]; then
+if [ "$STAGE" = stage1 ] || [ "$STAGE" = update ]; then
   script user.sh <<'EOF'
 mkdir -p -m 0700 /var/lib/ade-deploy
 if ! id ade >/dev/null 2>&1; then
@@ -241,6 +244,31 @@ EOF
   cleanup_remote
 fi
 
+# ---- update: the new files running ----------------------------------------------------------
+if [ "$STAGE" = update ]; then
+  script restart.sh <<'EOF'
+if [ -f /etc/systemd/system/ade-relay.service ]; then
+  step systemctl restart ade-relay
+  i=0; until curl -fsS 127.0.0.1:7440/health >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 30 ] || { journalctl -u ade-relay -n 30 --no-pager; exit 1; }; sleep 0.5; done
+  echo "the relay answers"
+fi
+h="$(getent passwd ade | cut -d: -f6)"
+if [ -f "$h/.ade/remote/daemon.json" ]; then
+  # install-unit --system restarts the daemon, and moves it off ade's user unit if it was there.
+  step "$h/.local/share/ade-core/bin/ade-core" serve install-unit --system --user ade
+  i=0; until systemctl is-active -q ade-core && grep -Eq '"relay": *"connected"' "$h/.ade/remote/status.json" 2>/dev/null; do i=$((i+1)); [ $i -lt 40 ] || { journalctl -u ade-core -n 30 --no-pager; exit 1; }; sleep 1; done
+  echo "the daemon is back on the relay"
+  step ade-core serve status
+else
+  echo "no daemon set up for ade yet: run stage3"
+fi
+EOF
+  say "Update: the relay and the daemon restarted on the new files"
+  push "$LOCAL/restart.sh"
+  as_root restart.sh
+  cleanup_remote
+fi
+
 # ---- stage2 ---------------------------------------------------------------------------------
 if [ "$STAGE" = stage2 ]; then
   # The token is never printed: only its hash goes in the config, and the token to ade's file.
@@ -300,25 +328,30 @@ if [ -f ~/.ade/remote/daemon.json ]; then
 else
   step "$core" serve init --relay 127.0.0.1:7440 --public "$PUBLIC" --relay-token-file ~/.config/ade-relay/token ${NAME:+--name "$NAME"}
 fi
-step "$core" serve install-unit
+EOF
+  # The daemon as a system unit (root's systemctl and journalctl), running as ade.
+  script unit.sh <<'EOF'
+h="$(getent passwd ade | cut -d: -f6)"
+step "$h/.local/share/ade-core/bin/ade-core" serve install-unit --system --user ade
 # I10: restarting the daemon must leave hc and its terminals alone.
-terms() { ~/.local/bin/hc ls 2>&1 | grep -o '"address":"[^"]*"' | sort; }
+terms() { runuser -l ade -c "XDG_RUNTIME_DIR=/run/user/$(id -u ade) ~/.local/bin/hc ls" 2>&1 | grep -o '"address":"[^"]*"' | sort; }
 before="$(terms)"
-step systemctl --user restart ade-core
+step systemctl restart ade-core
 sleep 3
 after="$(terms)"
-step systemctl --user is-active ade-core
+step systemctl is-active ade-core
 if [ "$before" != "$after" ]; then echo "hc ls changed across the restart:"; echo "$before"; echo "$after"; exit 1; fi
 echo "hc ls is the same after the restart"
-step "$core" serve status
+step ade-core serve status
 EOF
   script pair.sh <<'EOF'
 export ADE_NODE=~/.local/opt/node/bin/node PATH=~/.local/bin:~/.local/opt/node/bin:$PATH
 step ~/.local/share/ade-core/bin/ade-core serve pair --no-qr --wait
 EOF
-  say "Stage 3: the daemon as ade's user unit"
-  push "$LOCAL/daemon.sh" "$LOCAL/pair.sh"
+  say "Stage 3: the daemon as a system unit running as ade"
+  push "$LOCAL/daemon.sh" "$LOCAL/unit.sh" "$LOCAL/pair.sh"
   as_ade daemon.sh "$PUBLIC" "$(arg "$NAME")"
+  as_root unit.sh
   say "Pairing: paste the link in Shepherd ▸ Settings ▸ Machines ▸ Add Machine… (it waits until the link expires, 5 minutes)"
   as_ade pair.sh
   cleanup_remote
@@ -328,13 +361,13 @@ fi
 if [ "$STAGE" = stage4 ]; then
   script check-root.sh <<'EOF'
 step systemctl is-active ade-relay
+step systemctl is-active ade-core
 step curl -fsS 127.0.0.1:7440/health
 echo
 step systemctl restart ade-relay
 EOF
   script check-ade.sh <<'EOF'
 export ADE_NODE=~/.local/opt/node/bin/node PATH=~/.local/bin:~/.local/opt/node/bin:$PATH
-step systemctl --user is-active ade-core
 # After the relay's restart: back on it within the backoff.
 i=0; until grep -Eq '"relay": *"connected"' ~/.ade/remote/status.json 2>/dev/null; do i=$((i+1)); [ $i -lt 40 ] || { echo "the daemon didn't reconnect"; exit 1; }; sleep 1; done
 echo "the daemon is back on the relay"
@@ -361,7 +394,7 @@ fi
 # ---- remove ---------------------------------------------------------------------------------
 if [ "$STAGE" = remove ]; then
   script list.sh <<'EOF'
-for p in /etc/systemd/system/ade-relay.service /opt/ade-relay /etc/ade-relay /opt/ade-node /var/lib/ade-deploy; do [ -e "$p" ] && echo "  $p"; done
+for p in /etc/systemd/system/ade-relay.service /etc/systemd/system/ade-core.service /usr/local/bin/ade-core /opt/ade-relay /etc/ade-relay /opt/ade-node /var/lib/ade-deploy; do [ -e "$p" ] && echo "  $p"; done
 [ -f /var/lib/ade-deploy/created-user ] && echo "  user ade and /home/ade (created by stage1)"
 [ -f /var/lib/ade-deploy/enabled-linger ] && echo "  linger for ade (enabled by stage1)"
 [ -f /var/lib/ade-deploy/opened-ufw ] && echo "  ufw rule 7440/tcp (added by an older stage2)"
@@ -382,7 +415,8 @@ echo "kept ~/.ade (the daemon's keys and agents' files): remove it by hand if yo
 EOF
   script remove-root.sh <<'EOF'
 systemctl disable --now ade-relay 2>/dev/null || true
-step rm -f /etc/systemd/system/ade-relay.service
+systemctl disable --now ade-core 2>/dev/null || true
+step rm -f /etc/systemd/system/ade-relay.service /etc/systemd/system/ade-core.service /usr/local/bin/ade-core
 step systemctl daemon-reload
 step rm -rf /opt/ade-relay /etc/ade-relay /opt/ade-node
 if [ -f /var/lib/ade-deploy/opened-ufw ]; then step ufw delete allow 7440/tcp; fi

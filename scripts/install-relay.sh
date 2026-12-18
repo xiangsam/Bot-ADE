@@ -133,11 +133,15 @@ elif command -v iptables >/dev/null && iptables -S INPUT 2>/dev/null | grep -Eq 
 fi
 
 echo
-echo "Done. Check from your Mac:  curl http://<this server>:$PORT/health"
+echo "Done. The relay is the system service ade-relay; it starts with the machine and logs to the journal:"
+echo "  systemctl status ade-relay       journalctl -u ade-relay -f       systemctl restart ade-relay"
+echo "Check from your Mac:  curl http://<this server>:$PORT/health"
 echo "Your cloud provider's firewall may need port $PORT/tcp opened too."
 if [ -f /etc/ade-relay/operator-token ]; then
   echo "Each machine's daemon needs the operator token: copy /etc/ade-relay/operator-token to it"
   echo "(scp, mode 0600), then run install-linux.sh there with --relay <this server>:$PORT --token-file <it>."
+  echo "For agents on this same server, run as root:"
+  echo "  sh install-linux.sh --relay 127.0.0.1:$PORT --public <this server>:$PORT --token-file /etc/ade-relay/operator-token"
 else
   echo "Each machine's daemon needs this relay's operator token, the one made when it was set up."
 fi

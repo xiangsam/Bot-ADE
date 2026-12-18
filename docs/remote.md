@@ -34,7 +34,7 @@ By hand:
    - When the daemon reaches the relay at a different address from your Mac (for example, when both run on the same host), add `--relay 127.0.0.1:7440 --public relay.example.net:7440`.
    - `--tls` and `--public-tls` turn on wss:// once the relay has a certificate.
    - `--name` sets the name your Mac shows. It defaults to the host name.
-5. Start the daemon as a service: `ade-core serve install-unit`. If it reports that lingering is off, run `loginctl enable-linger $USER` once, so the service keeps running after you log out. Do this before you pair: a pairing link works only while the daemon is running and connected to the relay.
+5. Start the daemon as a service. As root: `~USER/.local/bin/ade-core serve install-unit --system --user USER` runs it as the system service `ade-core` for that account (`systemctl status ade-core`, `journalctl -u ade-core -f`) and writes `/usr/local/bin/ade-core`, which runs the core as that account from any shell. Without root: `ade-core serve install-unit` makes it your own user service; if it reports that lingering is off, run `loginctl enable-linger $USER` once, so it keeps running after you log out. `install-linux.sh` does this step for you. Do it before you pair: a pairing link works only while the daemon is running and connected to the relay.
 
 The staged deploy script in `scripts/` sets up a relay and a machine together on a fresh host over ssh, and prints every step first. Run it with `--dry-run` to see what it would do.
 
@@ -64,7 +64,7 @@ A link works once. Anyone who has the link before it is used can pair with it, s
 - **`ade-core serve rotate-route`** gives the machine a new route on the relay, and revokes every Mac.
 - **`ade-core serve rekey`** gives the machine a new key and route, and revokes every Mac. Use it if you think the machine's key has leaked.
 
-Both `rotate-route` and `rekey` take effect when the daemon restarts (`systemctl --user restart ade-core`). After either one, each Mac must pair again: on the Mac, remove the machine, then add it with a new `ade-core serve pair` link.
+Both `rotate-route` and `rekey` take effect when the daemon restarts (`sudo systemctl restart ade-core`, or `systemctl --user restart ade-core` for a user service). After either one, each Mac must pair again: on the Mac, remove the machine, then add it with a new `ade-core serve pair` link.
 
 ## Security
 
@@ -95,7 +95,7 @@ With those bearer values, an observer can only deny service: they can replace th
 | This link has expired / isn't a pairing link | Run `ade-core serve pair` again and paste the new link. |
 | This link was already used | Someone paired with it. On the machine, `ade-core serve devices` shows who. |
 | The machine hasn't let this link in yet | The daemon picks up a new link within a few seconds. Wait, then click **Add** again. If it keeps failing, check that the daemon is running (`ade-core serve status`); if it is, the link was already used. |
-| The machine's daemon isn't connected to the relay | On the machine, check `ade-core serve status` and `journalctl --user -u ade-core`. |
+| The machine's daemon isn't connected to the relay | On the machine, check `ade-core serve status` and `journalctl -u ade-core` (`journalctl --user -u ade-core` for a user service). |
 | …hasn't been on the relay for N min | Either the daemon is stopped, or the machine's keys changed (`serve rekey` or `rotate-route`). If `ade-core serve status` shows it connected, remove the machine here and pair again with a new link. |
 | Can't reach the relay | Check the address, the port and the firewall. `curl http://relay:7440/health` should answer. |
 | Revoked | The machine dropped this Mac's key. Remove the machine in **Settings ▸ Machines**, then pair again with a new link. |

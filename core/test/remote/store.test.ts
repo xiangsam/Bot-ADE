@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from "node:path";
 import { readJson, remoteDir, withLock, writeJson0600 } from "../../src/remote/store.ts";
 import { defaultShell, lsofPath, pidAlive } from "../../src/remote/platform.ts";
-import { unitText } from "../../src/remote/cli.ts";
+import { shortcutText, systemUnitText, unitText } from "../../src/remote/cli.ts";
 import { homedir } from "node:os";
 import { testRoot } from "./tmp.ts";
 
@@ -84,3 +84,19 @@ test("the systemd unit: never kills hc's core on restart, and waits for hc's uni
   assert.match(w, /^Wants=herdr-core.service$/m);
 });
 
+
+test("the system unit runs the daemon as its user, beside that user's hc, and logs to the journal", () => {
+  const o = { bin: "/home/ade/.local/share/ade-core/bin/ade-core", user: "ade", uid: 1001, home: "/home/ade" };
+  const u = systemUnitText(o);
+  assert.match(u, /^User=ade$/m);
+  assert.match(u, /^ExecStart=\/home\/ade\/\.local\/share\/ade-core\/bin\/ade-core serve$/m);
+  assert.match(u, /^Environment=XDG_RUNTIME_DIR=\/run\/user\/1001$/m);
+  assert.match(u, /^Environment=HOME=\/home\/ade$/m);
+  assert.match(u, /^Wants=network-online.target user@1001.service$/m);
+  assert.match(u, /^KillMode=process$/m);
+  assert.match(u, /^WantedBy=multi-user.target$/m);
+  assert.ok(!/%h/.test(u), "a system unit has no %h for the user");
+  const w = shortcutText(o);
+  assert.match(w, /^#!\/bin\/sh$/m);
+  assert.match(w, /exec runuser -u ade -- env HOME=\/home\/ade USER=ade XDG_RUNTIME_DIR=\/run\/user\/1001 \/home\/ade\/\.local\/share\/ade-core\/bin\/ade-core "\$@"/);
+});

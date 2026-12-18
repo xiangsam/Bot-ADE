@@ -64,7 +64,7 @@ export function pairErrorText(e: { kind?: string; message?: string }, preview?: 
     case "relay_unreachable":
       return `Couldn't reach the relay${preview ? ` at ${preview.relay.endpoint}` : ""}. Check that it is running and that this Mac can reach it.`;
     case "route_offline":
-      return "The machine's daemon isn't connected to the relay. Start it there: `ade-core serve install-unit` (or `systemctl --user start ade-core` if it is installed). If it is running, `ade-core serve status` says why (for example, the relay refused its token).";
+      return "The machine's daemon isn't connected to the relay. Start it there: `sudo systemctl start ade-core` (or `systemctl --user start ade-core` for a per-user install). If it is running, `ade-core serve status` says why (for example, the relay refused its token).";
     case "route_starting":
       return "The machine is just reconnecting to the relay. Try again in a few seconds.";
     case "unauthorized":
