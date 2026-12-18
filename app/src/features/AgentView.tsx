@@ -23,6 +23,7 @@ import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 import { Segmented } from "../ui/Segmented";
 import { RoutinesView, TodayView } from "./BotHub";
+import { TasksButton } from "./Tasks";
 import { ThreadPane } from "./Threads";
 import { Toasts } from "./Shell";
 
@@ -175,6 +176,9 @@ function Toolbar(props: { id: string }) {
             Menu.popup(scriptsMenu(props.id, await refreshScripts(props.id)), at);
           }}
         />
+      </If>
+      <If when={a()?.tasks?.length}>
+        <TasksButton agent={a()!} />
       </If>
       <If when={a()?.role !== "bot" && a()?.cwd}>
         <IconButton

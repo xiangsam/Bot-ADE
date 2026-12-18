@@ -1,12 +1,10 @@
 // What an agent runs besides its own turn: its sub-agents (Claude Code's Agent calls, Codex's
-// spawn_agent) and its background shells. A small mark in the composer's footer says how many
-// run; it opens a menu of them.
-import { Text, View } from "nsh";
+// spawn_agent) and its background shells: a button in the agent's toolbar opens a menu of them.
+import { View } from "nsh";
 import type { Agent, AgentTask } from "../lib/core";
 import { goToItem, openSubagent } from "../store";
 import { Icon } from "../ui/Icon";
 import { PickDown, type PickItem } from "../ui/PickMenu";
-import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -43,8 +41,9 @@ export function taskItems(agent: string, tasks: readonly AgentTask[]): PickItem[
   return [...agents, ...(agents.length && shells.length ? [{ type: "separator" as const }] : []), ...shells];
 }
 
-/** In the composer's footer: a spinner and "2 running" (a check and "Done" once all ended); opens the menu. */
-export function TasksMenu(props: { agent: Agent }) {
+/** In the agent's toolbar, beside Files and Changes: a button with a green dot while any runs;
+ * it drops the menu down. Shown while the agent has any. */
+export function TasksButton(props: { agent: Agent }) {
   const tasks = () => props.agent.tasks ?? [];
   const running = () => tasks().filter((t) => t.status === "running").length;
   const line = () => tasksLine(tasks());
@@ -53,7 +52,7 @@ export function TasksMenu(props: { agent: Agent }) {
       label=""
       a11y={`Background, ${line()}`}
       width={260}
-      placement="top"
+      placement="bottom"
       align="end"
       items={() => taskItems(props.agent.id, tasks())}
       trigger={
@@ -61,15 +60,13 @@ export function TasksMenu(props: { agent: Agent }) {
           focusable
           role="button"
           accessibilityLabel={`Background, ${line()}`}
-          tooltip={line()}
-          class="h-[26px] shrink-0 flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
+          tooltip={`Sub-agents and background shells · ${line()}`}
+          class="h-[28px] w-[28px] items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <If when={running()} else={<Icon name="check" size={11} weight={2} tint={tint("success")} />}>
-            <Spinner size={10} />
+          <Icon name="flow" size={16} weight={1.7} tint={tint("muted-foreground")} />
+          <If when={running()}>
+            <View class="absolute right-[2px] top-[2px] h-[7.5px] w-[7.5px] rounded-full border-[1.5px] border-background bg-success" />
           </If>
-          <Text class="text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-            {running() ? `${running()} running` : "Done"}
-          </Text>
         </View>
       }
     />

@@ -1,8 +1,8 @@
-// The composer footer's Background menu: sub-agents and background shells (no core: calls are answered here).
+// The agent toolbar's Background menu: sub-agents and background shells (no core: calls are answered here).
 import { mount, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { Composer } from "../src/features/Composer";
+import { TasksButton } from "../src/features/Tasks";
 import { agentById, setAgentFixture } from "../src/store";
 import { core } from "../src/lib/core";
 import type { Agent, AgentTask } from "../src/lib/core";
@@ -33,7 +33,12 @@ const step = (name: string) => {
 
 mount(() => (
   <Window id="main" defaultSize={{ width: 720, height: 520 }}>
-    <View class="flex-1 justify-end gap-2 bg-background py-4">
+    <View class="flex-1 gap-2 bg-background py-4">
+      <View class="flex-row justify-end px-7">
+        <If when={agentById("c1")!.tasks?.length}>
+          <TasksButton agent={agentById("c1")!} />
+        </If>
+      </View>
       <View class="flex-row gap-2 px-7">
         {["finish", "next"].map((n) => (
           <BaseButton onPress={() => step(n)} accessibilityLabel={`Step ${n}`}>
@@ -42,9 +47,6 @@ mount(() => (
         ))}
       </View>
       <Text class="px-7 text-[11px] text-faint">{`calls: ${calls().join(", ")}`}</Text>
-      <View class="px-7">
-        <Composer agent={agentById("c1")!} />
-      </View>
     </View>
   </Window>
 ));
