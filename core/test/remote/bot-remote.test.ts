@@ -23,9 +23,12 @@ const worker = (o: any = {}) => ({ id: "1a2b3c4d-9999", title: "Fix tests", term
 function setup() {
   const mgr = new AgentManager();
   const notes: [string, string][] = [];
-  // The bot is live and listening; its messages are recorded instead of typed.
+  // The bot (its General thread, the only one) is live and listening; its messages are recorded
+  // instead of typed.
+  const bot = { id: "bot-1", term: { state: "live" } };
   Object.assign(mgr as any, {
-    bot: () => ({ id: "bot-1", term: { state: "live" } }),
+    bot: () => bot,
+    threadRefs: () => [{ id: bot.id, kind: "general", listening: true, s: bot }],
     viewState: () => "idle",
     send: async (id: string, text: string) => {
       notes.push([id, text]);

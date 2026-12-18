@@ -60,6 +60,10 @@ Promise.all([
           <Control label="Play count enters" run={() => enters.set(presence.presenceEnters)} />
           <Control label="Play count strips" run={() => strips.set(composer.runningStripsMade)} />
           <Control label="Play bot" run={() => (play.bot(), setTimeout(() => store.select("bot"), 50))} />
+          <Control label="Play threads" run={() => (play.threads(), setTimeout(() => store.select("bot"), 50))} />
+          <Control label="Play thread blocked" run={play.threadBlocked} />
+          <Control label="Play open app thread" run={() => void store.createThread("app")} />
+          <Control label="Play select login" run={() => store.select("a1")} />
         </View>
         <View class="flex-1 flex-row">
           <Sidebar />

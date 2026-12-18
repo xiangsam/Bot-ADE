@@ -1,7 +1,7 @@
-// The personal bot: one Claude Code agent that runs the others. It lives in its own folder
-// (~/.ade/bot) with its instructions and notes, and drives ADE through the `ade` command, which
-// talks to this core over a socket. When a worker it dispatched finishes, fails or needs the user,
-// the core tells it with an "[ADE]" note typed into its terminal, as a person would.
+// The personal bot: Claude Code agents (its threads) that run the others. They live in one folder
+// (~/.ade/bot) with their instructions and notes, and drive ADE through the `ade` command, which
+// talks to this core over a socket. When a worker one dispatched finishes, fails or needs the user,
+// the core tells a thread with an "[ADE]" note typed into its terminal, as a person would.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,8 +27,9 @@ export function installCli(): string {
 }
 
 /** What \`ade dispatch\` starts a worker with. Only these: never a mode, effort or fast tier,
- * so the bot can't pick Bypass permissions or Full Access, or spend on the fast tier, for a worker. */
-export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefined) {
+ * so the bot can't pick Bypass permissions or Full Access, or spend on the fast tier, for a worker.
+ * `project` is the key of the project thread its notes go to. */
+export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefined, project?: string) {
   return {
     provider: String(p.provider ?? "claude") as "claude" | "codex" | "pi",
     cwd,
@@ -37,7 +38,134 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
     model: p.model ? String(p.model) : undefined,
     worktree: p.worktree || p.branch ? { branch: p.branch ? String(p.branch) : undefined, base: p.base ? String(p.base) : undefined } : undefined,
     dispatcher,
+    threadProject: project,
   };
+}
+
+// ---- threads: Shepherd is several conversations in one folder ---------------------------------
+//
+// Each thread is its own Claude Code session in the bot's folder, so they share CLAUDE.md,
+// MEMORY.md and PROJECTS.md but keep their own history. Exactly one is the General thread (the
+// Inbox); the others are about one project (their key, from the repo's folder name) or a topic.
+
+export type ThreadKind = "general" | "project" | "custom";
+
+/** Names that say nothing about a project: work with them stays in the Inbox. */
+const GENERIC_KEYS = new Set(["", "general", "inbox", "收件箱", "tmp", "temp", "private", "home", "users", "root", "workspace", "workspaces", "projects", "src", "bot", "scratch", ".ade", "shepherd"]);
+/** Ids rather than names (a UUID, a long hex hash, a prefixed id): never a thread's key. */
+const OPAQUE_ID = /^(?:(?:prj|wks|srv|agt|usr|org)_[a-z0-9_-]{6,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,})$/i;
+
+/** A project's thread key from its name or path: the last path segment, lowercase, spaces as
+ * dashes, only letters, digits, ". _ -" and CJK. Null for a generic name or an opaque id. */
+export function projectKey(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/^#+\s*/, "").replace(/[\\/]+$/, "");
+  const leaf = trimmed.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  const key = leaf
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9._\u4e00-\u9fff-]/g, "");
+  if (!key || GENERIC_KEYS.has(key) || OPAQUE_ID.test(key) || /^[._-]+$/.test(key)) return null;
+  return key;
+}
+
+export interface ThreadRef {
+  id: string;
+  kind: ThreadKind;
+  project?: string;
+  title?: string;
+  /** Its CLI runs and isn't waiting on a question of its own: a note typed in is read. */
+  listening?: boolean;
+}
+
+/** Where a worker's news goes: its project's thread, else the thread that dispatched it, else
+ * the General thread. Of those that exist, the first that is listening; when none is, the first
+ * (the note waits for it). */
+export function routeThread(w: { dispatcher?: string; project?: string }, threads: ThreadRef[]): string | undefined {
+  const general = threads.find((t) => t.kind === "general");
+  const candidates = [
+    w.project ? threads.find((t) => t.kind === "project" && t.project === w.project) : undefined,
+    w.dispatcher ? threads.find((t) => t.id === w.dispatcher) : undefined,
+    general,
+  ].filter((t): t is ThreadRef => !!t);
+  return (candidates.find((t) => t.listening) ?? candidates[0])?.id;
+}
+
+/** A thread by what the bot calls it: its id (or the id's start), "inbox" or "general", a project
+ * key, then a title, then part of a title. */
+export function matchThread<T extends ThreadRef>(query: string, threads: T[]): T | undefined {
+  const raw = String(query ?? "").trim();
+  if (!raw) return undefined;
+  const q = raw.replace(/^[#@\s]+/, "").trim();
+  const lower = q.toLowerCase();
+  const key = projectKey(q);
+  return (
+    threads.find((t) => t.id === raw || t.id === q) ??
+    (["inbox", "general", "收件箱"].includes(lower) ? threads.find((t) => t.kind === "general") : undefined) ??
+    (key ? threads.find((t) => t.kind === "project" && t.project === key) : undefined) ??
+    threads.find((t) => (t.title ?? "").trim().toLowerCase() === lower) ??
+    (q.length >= 4 ? threads.find((t) => t.id.startsWith(q)) : undefined) ??
+    threads.find((t) => !!lower && (t.title ?? "").toLowerCase().includes(lower))
+  );
+}
+
+/** What a thread is told at its start (appended to Claude Code's system prompt): which thread it
+ * is and what it keeps to. */
+export function threadPrompt(kind: ThreadKind, project?: string, title?: string): string {
+  const scope =
+    kind === "project" && project
+      ? `You are Shepherd's project thread #${project}. Keep to the project “${project}” unless the user asks about another one or for an overview; news from workers on ${project} lands here. If the user mentions another project, dispatch it from here (its news goes to that project's thread).`
+      : kind === "custom"
+        ? `You are Shepherd's topic thread “${title ?? "New Thread"}”. Keep to this topic; news from workers on a project goes to that project's thread.`
+        : "You are Shepherd's General thread (the Inbox): the user's cross-project entry point for overviews, routines and new work. News from workers on a project goes to that project's thread; say which #project when you dispatch from here.";
+  return `${scope} Other threads are other conversations of yours in this same folder: read them with \`ade thread read <name>\` and never say you can't see them.`;
+}
+
+// ---- the unified inbox feed: what the other threads said lately, put before the user's message
+// in the General thread so a short "do that" there can be about them.
+
+export const FEED_START = "<shepherd-feed>";
+export const FEED_END = "</shepherd-feed>";
+/** Threads active within this long are in the feed. */
+export const FEED_MAX_AGE_MS = 6 * 3_600_000;
+const FEED_BUDGET = 1_100;
+
+/** "4m", "2h", "3d". */
+export function shortAge(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
+}
+
+/** The block, newest thread first (at most 4, each active within 6 h), or null when there is
+ * nothing to say. Kept under ~1,100 characters. */
+export function inboxFeed(items: { title: string; key: string; activityMs: number; reply: string }[], now = Date.now()): string | null {
+  const recent = items
+    .filter((x) => x.reply.trim() && now - x.activityMs <= FEED_MAX_AGE_MS)
+    .sort((a, b) => b.activityMs - a.activityMs)
+    .slice(0, 4);
+  const head = "Context only: the latest from your other threads (the user writes in the Inbox). If the message below is about one of them, `ade thread read <thread>` first.";
+  const lines: string[] = [];
+  let budget = FEED_BUDGET - head.length - FEED_START.length - FEED_END.length;
+  for (const [i, x] of recent.entries()) {
+    const prefix = `${i + 1}. #${x.title} (${shortAge(now - x.activityMs)} ago · thread=${x.key}): `;
+    const room = Math.min(i === 0 ? 300 : 160, budget - prefix.length - 2);
+    if (room < 20) break;
+    const flat = stripInboxFeed(x.reply).replace(/\s+/g, " ").trim();
+    const text = flat.length > room ? `${flat.slice(0, room - 1).trimEnd()}…` : flat;
+    lines.push(prefix + text);
+    budget -= prefix.length + text.length + 1;
+  }
+  if (!lines.length) return null;
+  return [FEED_START, head, ...lines, FEED_END].join("\n");
+}
+
+/** A message without the feed block the core put before it. */
+export function stripInboxFeed(text: string): string {
+  if (!text.includes(FEED_START)) return text;
+  return text.replace(/<shepherd-feed>[\s\S]*?<\/shepherd-feed>\s*/g, "").replace(/^\s+/, "");
 }
 
 export function instructions(bin: string): string {
@@ -68,8 +196,35 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} worktrees\` — ADE's worktrees with their status (uncommitted files, commits ahead, merged).
 - \`${bin} projects [--machine <slug>]\` — the projects ADE knows, on this Mac or another machine.
 - \`${bin} machines\` — the user's other machines ADE is paired with, and whether they're online.
+- \`${bin} threads\` — your threads: id, title, kind (general, project, custom), project, state, last
+  activity.
+- \`${bin} thread read <thread> [--items 10]\` — another thread's latest user and assistant messages.
+  \`<thread>\` is its id, \`inbox\`, a project key (\`app\`), or its title or part of it.
+- \`${bin} thread route --project <name> "<note>"\` — hand something to a project's thread (made if it
+  isn't there yet); it reads the note when it is free.
 
 Ids may be shortened to their first 8 characters.
+
+## Threads
+
+You are several conversations at once, all in this folder: the **General thread** (the Inbox, the
+user's entry point across projects), one **project thread** per project (\`#app\`), and **custom
+threads** the user opened for a topic. Each keeps its own history, so it stays short and on topic.
+The start of your system prompt says which thread you are; keep to its scope:
+
+- General: cross-project overviews, routines, cleanups and new work. Say which \`#project\` a
+  dispatch goes to.
+- Project thread: that project. Another project mentioned here is still yours to dispatch.
+- Custom thread: its topic.
+
+When you dispatch a worker into a project, ADE makes that project's thread if there is none, and
+the worker's news (finished, failed, needs the user) goes there; with no project thread it comes
+back to the thread that dispatched it. You can always see the other threads: never tell the user
+you can't. When they refer to something another thread said, \`${bin} thread read\` it first. In the
+General thread, a user's message may start with a \`<shepherd-feed>\` block: the other threads'
+latest replies, context only (the user didn't write it, so don't quote it back).
+
+CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 
 ## Other machines
 
@@ -110,6 +265,9 @@ export function prepareBotFolder(): string {
   writeFileSync(join(dir, "CLAUDE.md"), instructions(bin));
   const projects = join(dir, "PROJECTS.md");
   if (!existsSync(projects)) writeFileSync(projects, "# Projects\n\nNothing in flight yet.\n");
+  // What the threads remember between them (each keeps its own conversation).
+  const memory = join(dir, "MEMORY.md");
+  if (!existsSync(memory)) writeFileSync(memory, "# Memory\n\nWhat every thread should know about the user and their work.\n");
   return dir;
 }
 

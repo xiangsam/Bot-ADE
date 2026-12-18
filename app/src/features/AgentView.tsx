@@ -4,7 +4,7 @@ import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import { modelLabel } from "../ui/Meter";
-import { steady, agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
@@ -22,6 +22,7 @@ import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 import { Segmented } from "../ui/Segmented";
 import { RoutinesView, TodayView } from "./BotHub";
+import { ThreadList } from "./Threads";
 import { Toasts } from "./Shell";
 
 /** The header, as quiet as Alma's: a breadcrumb (project / title ⌄), the branch, and a few line
@@ -61,6 +62,11 @@ function Toolbar(props: { id: string }) {
         {/* The bot's folder is its own business: its header is its face and "Shepherd ⌄". */}
         <If when={a()?.role === "bot"}>
           <ShepherdAvatar size={22} mood={moodOf(steady(a()))} />
+          {/* A thread other than the Inbox: whose it is, then its own title. */}
+          <If when={threadKind(a()) !== "general"}>
+            <Text class="shrink-0 pl-1 text-[13px] text-muted-foreground">Shepherd</Text>
+            <Text class="text-[13px] text-faint">/</Text>
+          </If>
         </If>
         <If when={a()?.role !== "bot"}>
           {/* Where it runs, always said for another machine's agent. */}
@@ -355,6 +361,10 @@ export function AgentView(props: { id: string }) {
     <View class="flex-1 bg-background">
       <Toolbar id={props.id} />
       <View class="min-h-0 flex-1 flex-row">
+        {/* Shepherd's threads beside its chat (and its terminal), not over Today or Routines. */}
+        <If when={agentById(props.id)?.role === "bot" && botTab() === "chat"}>
+          <ThreadList />
+        </If>
         <Body id={props.id} />
         <If when={isChangesShown() && agentById(props.id)?.role !== "bot"}>
           <ChangesPanel id={props.id} />

@@ -95,6 +95,9 @@ export interface Agent {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot started it. */
   dispatched?: boolean;
+  /** One of Shepherd's threads (role "bot"): the General one (the Inbox), a project's (its key),
+   * or one on a topic. A bot from an older core has none: it is the General thread. */
+  thread?: { kind: "general" | "project" | "custom"; project?: string };
   /** The machine it runs on: "local" (or absent, from an older core) is this Mac; else a machine's
    * slug, and its id is namespaced ("buildbox:1a2b…"). */
   machine?: string;

@@ -24,6 +24,7 @@ export type IconName =
   | "chevron-up"
   | "arrow-down"
   | "tray"
+  | "hash"
   | "play"
   | "archive"
   | "pencil"
@@ -174,6 +175,13 @@ const glyphs: Record<IconName, Draw> = {
   "arrow-down": (c) => {
     line(c, [10, 4, 10, 16]);
     line(c, [5, 11, 10, 16, 15, 11]);
+  },
+  hash: (c) => {
+    // number: two slanted uprights through two bars (a project thread).
+    line(c, [8.2, 3.5, 6.6, 16.5]);
+    line(c, [13.4, 3.5, 11.8, 16.5]);
+    line(c, [4, 7.5, 16.5, 7.5]);
+    line(c, [3.5, 12.5, 16, 12.5]);
   },
   tray: (c) => {
     line(c, [3, 11, 3, 16, 17, 16, 17, 11]);

@@ -302,6 +302,29 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   daily run missed while ADE was closed runs once on opening the same day, never a day late. A
   prompt can't start with "!".
 
+## Shepherd's threads
+
+- Shepherd is several Claude Code conversations in its one folder (`~/.ade/bot`), so they share
+  CLAUDE.md, MEMORY.md and PROJECTS.md but keep their own history: the **Inbox** (the General
+  thread, the one there was before threads; routines and Today's "Ask" go to it), a **project
+  thread** per project (`#app`, keyed by the repo folder's name, lowercase; generic names such as
+  tmp or workspace and opaque ids stay in the Inbox), and **topic threads** the user opens. Each
+  is told which it is on its command line (`--append-system-prompt`), and the hc labels
+  `ade-thread` and `ade-project` mark it.
+- **Routing:** `ade dispatch` into a project makes that project's thread if there is none and
+  labels the worker with it. A worker's news goes to its project's thread, else to the thread
+  that dispatched it, else to the Inbox; of those, the first that is listening (else it waits).
+- **Across threads:** `ade threads`, `ade thread read <thread>` and `ade thread route --project
+  <name> "<note>"`. A message the user sends to the Inbox takes a `<shepherd-feed>` block before it
+  (up to 4 threads active in the last 6 hours, under ~1,100 characters); the chat, Find, copy and
+  search leave it out.
+- **View:** a 196 pt column at the left of Shepherd's chat (not over Today or Routines): "Threads"
+  with a + (New Thread…, which asks for a name: a project ADE knows makes its thread), then the
+  Inbox (tray glyph), project threads (# glyph) and topic threads (chat glyph), the latest active
+  first, each with one cue (spinner, orange or red dot, green unread dot, else the time). A
+  thread's context menu has Rename… and Archive Thread; the Inbox has none. The sidebar keeps
+  one Shepherd row: it opens the thread last opened and shows any thread that needs you.
+
 ## Recall and long pastes (v0.16.13)
 
 - **↑ recalls.** In an empty composer, ↑ brings back the last prompt sent to this agent, and ↑ again the one before (blank prompts dropped, a repeat kept once). ↓ comes forward, and past the newest leaves an empty draft. The keys are bound only while the composer has the focus and its draft is empty or still the recalled prompt, so ↑ and ↓ move the caret in anything typed. A recalled prompt of several lines gives ↑ to history only from its very start, and ↓ only from its very end. Slash and @ suggestions keep ↑ ↓ while they show.

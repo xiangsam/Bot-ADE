@@ -74,6 +74,8 @@ export interface LaunchOptions {
   /** Claude Code tools allowed without asking, given on the command line (the bot's `ade`):
    * unlike a folder's settings file, this needs no extra folder trust. */
   allow?: string[];
+  /** Claude Code: text appended to its system prompt (which of Shepherd's threads it is). */
+  systemPrompt?: string;
   /** Reasoning effort, a level id ("high"): Claude Code's --effort, Codex's model_reasoning_effort. */
   effort?: string;
   /** Codex: the fast service tier, for a model whose catalog offers it. */
@@ -265,6 +267,7 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
   }
   const mode = MODES[provider]?.options.find((m) => m.id === o.mode);
   if (mode) out.push(...mode.args);
+  if (provider === "claude" && o.systemPrompt) out.push("--append-system-prompt", o.systemPrompt);
   if (provider === "claude" && o.allow?.length) out.push("--allowedTools", ...o.allow);
   if (validEffort(o.effort)) {
     if (provider === "claude" && EFFORTS.claude.some((e) => e.id === o.effort)) out.push("--effort", o.effort);

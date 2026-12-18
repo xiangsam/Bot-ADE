@@ -3,7 +3,7 @@ import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, u
 import { readFile } from "fs/promises";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
-import { relativeTime } from "./lib/format";
+import { relativeTime, stripFeed } from "./lib/format";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
@@ -164,7 +164,7 @@ export async function loadEarlier(id: string, item?: string): Promise<boolean> {
   loadingEarlier.add(id);
   try {
     const before = chatOf(id)[0]?.id;
-    const r = await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before });
+    const r = feedless(await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before }));
     const was = earlierCount(id);
     batch(() => {
       chats.update((c) => {
@@ -193,7 +193,7 @@ async function loadUntil(id: string, item: string) {
     const before = chatOf(id)[0]?.id;
     // No more than the chat may still take: a message further back is refused, not loaded.
     const room = CHAT_HELD_MAX - chatOf(id).length;
-    const r = await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before, room });
+    const r = feedless(await core.call<{ items: ChatItem[]; more: number }>("chat.page", { id, item, before, room }));
     batch(() => {
       chats.update((c) => {
         const held = c[id] ?? [];
@@ -210,7 +210,7 @@ async function loadUntil(id: string, item: string) {
 /** Far back: the chat shows a window around the message instead, and pages forward from there. */
 async function openAround(id: string, item: string) {
   try {
-    const r = await core.call<{ items: ChatItem[]; more: number; later: number }>("chat.around", { id, item });
+    const r = feedless(await core.call<{ items: ChatItem[]; more: number; later: number }>("chat.around", { id, item }));
     batch(() => {
       chats.update((c) => ({ ...c, [id]: r.items }));
       chatMore.update((m) => ({ ...m, [id]: r.more }));
@@ -227,7 +227,7 @@ export async function loadLater(id: string): Promise<boolean> {
   if (!laterCount(id) || loadingLater.has(id) || !held.length) return false;
   loadingLater.add(id);
   try {
-    const r = await core.call<{ items: ChatItem[]; later: number }>("chat.later", { id, after: held[held.length - 1].id });
+    const r = feedless(await core.call<{ items: ChatItem[]; later: number }>("chat.later", { id, after: held[held.length - 1].id }));
     // Holding too much: the oldest go (they page back in), as the newest come.
     const max = CHAT_HELD_MAX;
     batch(() => {
@@ -360,11 +360,19 @@ export function select(id: string | null) {
     const a = agentsById()[id];
     const ws = selectedWorkspace();
     if (a && ws && a.role !== "bot" && repoKey(a) !== ws) setWorkspace(null);
+    if (a?.role === "bot") lastThreadSig.set(id);
     // Work done outside ADE (a commit from the user's terminal) shows once its agent is looked at.
     if (a?.worktree) refreshWorktreesSoon();
     openChat(id);
     core.call("agents.seen", { id }).catch(() => {});
   }
+}
+
+/** A page of chat rows without the feed block the core puts before the user's messages in
+ * Shepherd's Inbox: the bubble, Find, copy and ↑ recall all see what the user typed. */
+function feedless<T extends { items: ChatItem[] }>(r: T): T {
+  if (!r.items.some((it) => it.kind === "user" && it.text.includes("<shepherd-feed>"))) return r;
+  return { ...r, items: r.items.map((it) => (it.kind === "user" ? { ...it, text: stripFeed(it.text) } : it)) };
 }
 
 /** Chats on their way from the core, for whatever waits on one (a jump to a message). */
@@ -375,7 +383,7 @@ function openChat(id: string): Promise<void> {
   holdChat(id);
   const p = (async () => {
     try {
-      const r = await core.call<{ items: ChatItem[]; more?: number; agent: Agent }>("chat.open", { id });
+      const r = feedless(await core.call<{ items: ChatItem[]; more?: number; agent: Agent }>("chat.open", { id }));
       batch(() => {
         chats.update((c) => ({ ...c, [id]: r.items }));
         chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
@@ -1182,7 +1190,7 @@ export const snoozedOpen = () => snoozedOpenSig();
 export const setSnoozedOpen = (open: boolean) => snoozedOpenSig.set(open);
 
 export function sidebarOrder(): Agent[] {
-  const bot = botAgent();
+  const bot = botRowAgent();
   // ↑ ↓ skip a folded Snoozed section, unless the agent selected is in it.
   const sel = selectedId();
   const listed = (s: Record<TimeKey, Agent[]>) => {
@@ -1195,8 +1203,58 @@ export function sidebarOrder(): Agent[] {
 }
 
 // ---- the personal bot -----------------------------------------------------
-/** The bot: one Claude Code agent in ~/.ade/bot that dispatches and watches the others. */
-export const botAgent = computed(() => agents().find((a) => a.role === "bot"));
+/** A thread's kind: a bot from before threads has none, and is the General thread. */
+export const threadKind = (a: Agent | undefined) => a?.thread?.kind ?? "general";
+/** The bot: its General thread (the Inbox), a Claude Code agent in ~/.ade/bot that dispatches and
+ * watches the others. Routines and Today's "Ask" go to it. */
+export const botAgent = computed(() => {
+  const bots = agents().filter((a) => a.role === "bot" && threadKind(a) === "general");
+  return bots.find((a) => a.state !== "ended") ?? bots[0];
+});
+/** Shepherd's threads: the Inbox first, then the latest active. */
+export const botThreads = computed(() => {
+  const general = botAgent();
+  const rest = agents()
+    .filter((a) => a.role === "bot" && a !== general)
+    .sort((x, y) => y.activityMs - x.activityMs);
+  return general ? [general, ...rest] : rest;
+});
+/** The thread last opened: the sidebar's Shepherd row opens it again. */
+const lastThreadSig = signal<string | null>(null);
+/** The sidebar's one Shepherd row: the thread shown (or last opened, else the Inbox), carrying any
+ * other thread's need of the user and its unread reply. */
+export const botRowAgent = computed((): Agent | undefined => {
+  const threads = botThreads();
+  const sel = selectedId();
+  const base = threads.find((a) => a.id === sel) ?? threads.find((a) => a.id === lastThreadSig()) ?? threads[0];
+  if (!base) return undefined;
+  const needs = base.state !== "blocked" && threads.some((a) => a.state === "blocked");
+  const unread = !base.unread && threads.some((a) => a.id !== sel && a.unread);
+  // It is Shepherd's row, whichever thread it opens.
+  const title = threads[0]?.title ?? base.title;
+  return needs || unread || title !== base.title ? { ...base, title, ...(needs ? { state: "blocked" as const } : {}), ...(unread ? { unread: true } : {}) } : base;
+});
+/** Its title in the thread list: the General thread is the Inbox. */
+export const threadTitle = (a: Agent) => (threadKind(a) === "general" ? "Inbox" : a.title);
+
+/** A new thread, opened. A name that is one of the user's projects makes (or opens) that
+ * project's thread; anything else, a thread on that topic. */
+export async function createThread(title: string) {
+  const a = await run("Couldn't make the thread", () => core.call<Agent>("threads.create", { title: title.trim() || undefined }));
+  if (!a) return;
+  putAgent(a);
+  select(a.id);
+}
+
+/** Archive a thread (never the Inbox), as an agent is archived (⌘Z brings it back); the Inbox
+ * shows if it was the one open. */
+export async function archiveThread(id: string) {
+  const general = botAgent();
+  if (!general || general.id === id) return;
+  if (selectedId() === id) select(general.id);
+  if (lastThreadSig() === id) lastThreadSig.set(null);
+  await archiveAgent(id, "threads.archive");
+}
 
 /** Start the bot (or resume it) and open it. */
 export const botStarting = signal(false);
@@ -2115,7 +2173,8 @@ export function undoArchive(): boolean {
 const archiving = new Set<string>();
 /** Each archive still on its way, for an Undo pressed meanwhile to wait on. */
 const archiveCalls = new Map<string, Promise<unknown>>();
-export async function archiveAgent(id: string) {
+/** `method`: threads.archive for one of Shepherd's threads (the core refuses the Inbox). */
+export async function archiveAgent(id: string, method: "agents.archive" | "threads.archive" = "agents.archive") {
   const order = sidebarOrder();
   const i = order.findIndex((a) => a.id === id);
   const was = agentsById()[id];
@@ -2134,7 +2193,7 @@ export async function archiveAgent(id: string) {
   clearTimeout(lastArchivedTimer);
   lastArchivedTimer = setTimeout(() => lastArchived() === id && lastArchived.set(null), 30_000);
   toast(title ? `Archived “${title}” · ⌘Z to undo` : "Archived · ⌘Z to undo", "info", { label: "Undo", run: () => undoArchiveOf(id) });
-  const call = run("Couldn't archive", () => core.call("agents.archive", { id }).then(() => true));
+  const call = run("Couldn't archive", () => core.call(method, { id }).then(() => true));
   archiveCalls.set(id, call);
   const ok = await call;
   archiveCalls.delete(id);
@@ -2222,7 +2281,7 @@ export function startStore() {
   });
   core.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number; sub?: SubHeader }) =>
     batch(() => {
-      chats.update((c) => ({ ...c, [d.id]: d.items }));
+      chats.update((c) => ({ ...c, [d.id]: feedless(d).items }));
       chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
       chatLaterSig.update((m) => ({ ...m, [d.id]: 0 }));
       // A sub-agent's transcript came after its sheet opened: the header learns it.
@@ -2317,7 +2376,7 @@ export function startStore() {
       // In a window around an old message nothing new comes (the core holds it back): an unknown
       // row is one trimmed from the top, not one to add at the bottom.
       const detached = laterCount(d.id) > 0;
-      for (const it of d.items) {
+      for (const it of feedless(d).items) {
         const i = index.get(it.id);
         if (i === undefined && detached) continue;
         if (i === undefined) {

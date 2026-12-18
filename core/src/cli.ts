@@ -1,6 +1,7 @@
 // `ade`: ADE from a shell, for the personal bot (and the user). It talks to the running ADE core
 // over $ADE_HOME/core.sock and prints JSON.
 //   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects | machines
+//       | threads | thread read | thread route
 // Ids of agents on another machine start with it ("buildbox:1a2b3c4d").
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
@@ -17,7 +18,10 @@ const USAGE = `usage:
   ade archive <id>
   ade worktrees
   ade projects [--machine <slug>]
-  ade machines`;
+  ade machines
+  ade threads
+  ade thread read <thread> [--items 10]
+  ade thread route --project <name> "<note>"`;
 
 /** Flags (--name value, or --name alone for true) and the words left over. */
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
@@ -83,6 +87,16 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       return { m: "projects.list", p: typeof flags.machine === "string" ? { machine: flags.machine } : {} };
     case "machines":
       return { m: "machines.list", p: {} };
+    case "threads":
+      return { m: "cli.threads", p: {} };
+    case "thread": {
+      const [sub, ...words] = rest;
+      if (sub === "read") return { m: "cli.threadRead", p: { thread: need(words.join(" ").trim(), "the thread"), items: Number(flags.items) || 10 } };
+      if (sub === "route")
+        // The thread it comes from: the one whose terminal runs \`ade\`.
+        return { m: "cli.threadRoute", p: { project: need(flags.project, "--project"), note: need(words.join(" ").trim(), "the note"), caller: env.HC_TERMINAL_ID } };
+      throw new Error(USAGE);
+    }
     default:
       throw new Error(USAGE);
   }

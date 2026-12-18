@@ -20,6 +20,9 @@ export interface ArchivedAgent {
   /** The bot, or a worker the bot dispatched (its id): kept so they come back as they were. */
   role?: string;
   dispatcher?: string;
+  /** A bot's thread kind, and a project thread's key (or a worker's project thread). */
+  thread?: string;
+  project?: string;
   archivedMs: number;
   createdMs?: number;
   /** The worktree it worked in, to make again if it was removed when the agent comes back. */
@@ -31,6 +34,8 @@ export interface QueuedMessage {
   text: string;
   images: string[];
   ms: number;
+  /** The user's message to the General thread: the other threads' feed goes before it when sent. */
+  feed?: boolean;
 }
 
 export interface Checkpoint {
@@ -61,6 +66,9 @@ export interface AdeState {
   /** Each dispatched worker's state and turn as the bot last heard of it: survives a restart, so a
    * worker that finished while ADE was closed is still reported. */
   botSeen?: Record<string, { state: string; turn: number }>;
+  /** Workers the bot dispatched on other machines: the thread that dispatched each and its
+   * project thread's key, for routing their news. */
+  remoteWorkers?: Record<string, { by?: string; project?: string }>;
   /** Each agent's turns as snapshots of its working tree (see git.ts): the latest 20. */
   checkpoints?: Record<string, Checkpoint[]>;
   projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;
