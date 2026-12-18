@@ -319,3 +319,29 @@ test("codex: its reasoning is a Thought row: the summary, else the raw text, not
   assert.deepEqual(b.upserts.map((u: any) => [u.kind, u.text]), [["thinking", "Raw steps."]]);
   assert.equal(r({ type: "reasoning", id: "rs3", summary: [], encrypted_content: "gAAAA" }).upserts.length, 0);
 });
+
+test("claude: a background shell runs until its notification, through an interrupt", () => {
+  const p = new ClaudeProjector();
+  p.push(j({ type: "assistant", uuid: "a", message: { content: [{ type: "tool_use", id: "sh", name: "Bash", input: { command: "npm test", description: "Run tests", run_in_background: true } }] } }));
+  const r = p.push(j({ type: "user", uuid: "u", toolUseResult: { stdout: "", backgroundTaskId: "b1" }, message: { content: [{ type: "tool_result", tool_use_id: "sh", content: "Command running in background with ID: b1. Output is being written to: /tmp/x/b1.output" }] } }));
+  assert.deepEqual([(r.upserts[0] as any).status, (r.upserts[0] as any).bg], ["running", "shell"]);
+  const i = p.push(j({ type: "user", uuid: "u2", message: { content: "[Request interrupted by user]" } }));
+  assert.ok(!i.upserts.some((u: any) => u.id === "sh"));
+  const n = p.push(j({ type: "user", uuid: "u3", message: { content: '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>sh</tool-use-id>\n<status>completed</status>\n<summary>Background command "Run tests" completed (exit code 1)</summary>\n</task-notification>' } }));
+  const row = n.upserts.find((u: any) => u.id === "sh") as any;
+  assert.deepEqual([row.status, row.result], ["error", 'Background command "Run tests" completed (exit code 1)']);
+});
+
+test("codex: an exec_command left running is a background shell until write_stdin reads its end", () => {
+  const p = new CodexProjector();
+  const call = (id: string, name: string, args: unknown) => j({ type: "response_item", payload: { type: "function_call", call_id: id, name, arguments: JSON.stringify(args) } });
+  const out = (id: string, output: string) => j({ type: "response_item", payload: { type: "function_call_output", call_id: id, output } });
+  p.push(call("e1", "exec_command", { cmd: "npm run dev" }));
+  const r = p.push(out("e1", "Chunk ID: 1\nWall time: 10.0 seconds\nProcess running with session ID 7\nOutput:\nready"));
+  const row = r.upserts.find((u: any) => u.id === "e1") as any;
+  assert.deepEqual([row.status, row.bg], ["running", "shell"]);
+  p.push(j({ type: "event_msg", payload: { type: "turn_aborted" } }));
+  p.push(call("w1", "write_stdin", { session_id: 7, chars: "" }));
+  const e = p.push(out("w1", "Chunk ID: 2\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\n"));
+  assert.equal((e.upserts.find((u: any) => u.id === "e1") as any).status, "done");
+});

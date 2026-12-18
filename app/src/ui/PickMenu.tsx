@@ -191,6 +191,8 @@ export function PickDown(props: {
   /** The popup's width; long names wrap their detail line. */
   width?: number;
   placement?: "top" | "bottom";
+  /** Which edge of the trigger the popup lines up with: "end" near a row's trailing edge. */
+  align?: "start" | "end";
   /** A filter field over the list: by default when it has more than ten choices. */
   search?: boolean;
   /** The filter field's placeholder. */
@@ -205,7 +207,7 @@ export function PickDown(props: {
   return (
     <Menu
       placement={props.placement ?? "top"}
-      align="start"
+      align={props.align ?? "start"}
       offset={6}
       popupClass={POPUP}
       popupStyle={{ width: width() }}

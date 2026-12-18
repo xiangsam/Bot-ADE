@@ -36,6 +36,8 @@ export type ChatItem =
       todos?: TodoItem[];
       /** The sub-agent this call started: its own chat opens with chat.subagent. */
       sub?: SubRef;
+      /** "shell": a command the CLI runs on in the background; the row runs until it ends. */
+      bg?: "shell";
       ts?: string;
     }
   /** tone "recap": Claude Code's recap of the session (its away summary), shown as a card. */

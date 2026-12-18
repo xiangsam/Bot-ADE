@@ -85,6 +85,9 @@ export interface Agent {
   plan?: boolean;
   /** Its to-do list as the latest to-do call left it (`current`: written this turn). */
   todos?: { items: TodoItem[]; toolId: string; done: number; total: number; current: boolean; stale?: boolean };
+  /** Its sub-agents and background shells: running, or ended since its last message. `sub`: the
+   * sub-agent's chat (opens in the sheet); a shell's output is on its row (`id`). */
+  tasks?: AgentTask[];
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
   /** Claude Code: the model a /model chose since its last reply (which names its model in `usage`). */
@@ -217,6 +220,15 @@ export interface WorkflowRun {
   final?: boolean;
 }
 
+/** A sub-agent or background shell an agent started. */
+export interface AgentTask {
+  id: string;
+  kind: "agent" | "shell";
+  title: string;
+  status: "running" | "done" | "error";
+  sub?: string;
+}
+
 /** The sub-agent a row started: "claude:<agentId>" or "codex:<thread>"; its chat opens in a sheet. */
 export interface SubRef {
   ref: string;
@@ -243,7 +255,7 @@ export type ChatItem =
   | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
-  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; ts?: string }
+  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; bg?: "shell"; ts?: string }
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
 

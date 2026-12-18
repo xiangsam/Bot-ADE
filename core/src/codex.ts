@@ -217,6 +217,10 @@ export class CodexProjector {
   /** How full the context is after the latest reply. */
   usage?: Usage;
   private tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
+  /** exec_command calls still running in the background, by their process session id; and
+   * write_stdin calls, by call id, with the session they read. */
+  private shells = new Map<string, string>();
+  private stdinCalls = new Map<string, string>();
   private seenUser = new Set<string>();
   // `exec` tool rows by the command they ran, and CommandExecution ids merged into them.
   private execByCmd = new Map<string, string>();
@@ -299,7 +303,7 @@ export class CodexProjector {
         for (const t of this.tools.values())
           if (t.status === "running") {
             // A started sub-agent outlives its parent's turn: its end settles the row.
-            if (t.sub) continue;
+            if (t.sub || t.bg) continue;
             if (t.todos) this.todos.stale(t.id);
             t.status = "error";
             t.result = "Interrupted";
@@ -447,6 +451,7 @@ export class CodexProjector {
           this.todos.set(item.id, item.todos);
         }
         this.tools.set(item.id, item);
+        if (p.name === "write_stdin" && input?.session_id != null) this.stdinCalls.set(item.id, String(input.session_id));
         if (p.name === "spawn_agent") this.spawns.add(item.id);
         if (p.name === "update_goal") this.goalCalls.add(item.id);
         if (p.name === "exec" && detail) this.execByCmd.set(detail.trim(), item.id);
@@ -482,11 +487,35 @@ export class CodexProjector {
             this.todos.drop([t.id]);
           }
           Object.assign(t, toolOutput(this.full, t.id, String(out)));
+          this.shellState(t, String(out), upserts);
           upserts.push({ ...t });
         }
       }
     }
     return { upserts, title: this.title };
+  }
+
+  /** Codex's long commands: an exec_command whose process runs on gives its session id ("Process
+   * running with session ID 7"), and its row runs until a write_stdin on that session reads its end. */
+  private shellState(t: Extract<ChatItem, { kind: "tool" }>, out: string, upserts: ChatItem[]) {
+    const head = out.slice(0, 400);
+    if (t.name === "exec_command") {
+      const id = head.match(/Process running with session ID (\d+)/)?.[1];
+      if (!id) return;
+      this.shells.set(id, t.id);
+      t.status = "running";
+      t.bg = "shell";
+      return;
+    }
+    const session = this.stdinCalls.get(t.id);
+    if (!session) return;
+    this.stdinCalls.delete(t.id);
+    const code = head.match(/Process exited with code (-?\d+)/)?.[1];
+    const row = this.tools.get(this.shells.get(session) ?? "");
+    if (code === undefined || !row || row.status !== "running") return;
+    this.shells.delete(session);
+    row.status = code === "0" ? "done" : "error";
+    upserts.push({ ...row });
   }
 
   /** A sub-agent started (its activity's id is the spawn call's) or ended. */

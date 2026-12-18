@@ -172,6 +172,18 @@ export function goalText(text: unknown): string {
 
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
+/** The most sub-agents and background shells an agent view lists. */
+export const TASKS_SHOWN = 12;
+
+/** A sub-agent or background shell an agent started: its row in the chat is `id`. */
+export interface AgentTask {
+  id: string;
+  kind: "agent" | "shell";
+  title: string;
+  status: "running" | "done" | "error";
+  sub?: string;
+}
+
 export interface AgentView {
   id: string;
   terminal: string;
@@ -223,6 +235,9 @@ export interface AgentView {
   /** Its to-do list as the latest to-do call left it, for the composer to pin; gone once every
    * item is done and a later message was sent. `current`: written in the turn now (or last) running. */
   todos?: { items: TodoItem[]; toolId: string; done: number; total: number; current: boolean; stale?: boolean };
+  /** Its sub-agents and background shells: those running, and those that ended since its last
+   * message (at most TASKS_SHOWN, the latest). `sub`: the sub-agent's chat ref. */
+  tasks?: AgentTask[];
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
   /** Claude Code: the model a /model chose since its last reply (which names its model in `usage`). */
@@ -441,6 +456,11 @@ export class Session {
   /** Tool calls in `items`, kept as they come (counted again when items go). */
   toolCount = 0;
 
+  /** Rows of sub-agents and background shells, for the composer's list (`AgentView.tasks`). */
+  tasks = new Set<string>();
+  /** Its background shells were settled after the CLI ended. */
+  shellsSettled = false;
+
   upsert(it: ChatItem): boolean {
     const prev = this.items.get(it.id);
     if (!prev) {
@@ -448,6 +468,7 @@ export class Session {
       this.order.push(it.id);
       if (it.kind === "tool") this.toolCount++;
     }
+    if (it.kind === "tool" && (it.sub || it.bg || it.name === "Agent" || it.name === "Task" || it.name === "spawn_agent")) this.tasks.add(it.id);
     else if (JSON.stringify(prev) === JSON.stringify(it)) return false;
     this.items.set(it.id, it);
     if (it.kind === "assistant") this.lastText = it.text;
@@ -458,6 +479,7 @@ export class Session {
   reindex() {
     this.pos = new Map(this.order.map((id, i) => [id, i]));
     this.toolCount = this.order.reduce((n, id) => n + (this.items.get(id)?.kind === "tool" ? 1 : 0), 0);
+    for (const id of this.tasks) if (!this.items.has(id)) this.tasks.delete(id);
     this.firstUserId = undefined;
   }
 
@@ -487,6 +509,7 @@ export class Session {
 
   clearChat() {
     this.items.clear();
+    this.tasks.clear();
     this.toolCount = 0;
     this.order = [];
     this.pos.clear();
@@ -723,6 +746,11 @@ export class AgentManager extends EventEmitter {
     s.subagentsDone.clear();
     s.workflowsDone.clear();
     s.subagentsSettled = false;
+    s.shellsSettled = false;
+    if (s.term.state !== "live") {
+      s.shellsSettled = true;
+      this.settleShells(s);
+    }
     if (s.term.state !== "live" && s.subagents) {
       s.subagentsSettled = true;
       this.followSubagents(s, "The CLI ended before its sub-agent finished");
@@ -941,6 +969,10 @@ export class AgentManager extends EventEmitter {
     this.followQueues();
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") {
+        if (!s.shellsSettled) {
+          s.shellsSettled = true;
+          this.settleShells(s);
+        }
         // Its background sub-agents ended with it: a last look, then settle what still runs.
         if (s.subagents && !s.subagentsSettled) {
           s.subagentsSettled = true;
@@ -1022,6 +1054,8 @@ export class AgentManager extends EventEmitter {
       if (settle) stop(row, settle);
       else if ((s.subagents!.quietMs(call) ?? 0) > 15 * 60_000) stop(row, "Its sub-agent stopped writing for 15 minutes");
     }
+    // A sub-agent's state is in the agent's view too (its tasks).
+    if (changed.some((c) => c.kind === "tool" && c.status !== "running" && s.tasks.has(c.id))) this.markDirty(s.id);
     if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
   }
 
@@ -1315,6 +1349,7 @@ export class AgentManager extends EventEmitter {
       fast: (s.provider === "codex" && s.term.labels?.[L.fast] === "1") || undefined,
       goal: this.goalOf(s),
       todos: this.todosOf(s),
+      tasks: this.tasksOf(s),
       plan: (s.provider === "codex" && s.planNow) || undefined,
       cwd: s.term.cwd,
       project: wt ? basename(wt.repo) : scratch ? "Scratch" : projectName(s.term.cwd),
@@ -2090,6 +2125,45 @@ export class AgentManager extends EventEmitter {
     return { effort: seen };
   }
 
+
+  private tasksOf(s: Session): AgentTask[] | undefined {
+    if (!s.tasks.size) return undefined;
+    let lastUser = -1;
+    for (let i = s.order.length - 1; i >= 0; i--)
+      if (s.items.get(s.order[i]!)?.kind === "user") {
+        lastUser = i;
+        break;
+      }
+    const out: AgentTask[] = [];
+    for (const id of s.tasks) {
+      const it = s.items.get(id);
+      if (it?.kind !== "tool") continue;
+      if (it.status !== "running" && (s.pos.get(id) ?? -1) < lastUser) continue;
+      out.push({
+        id,
+        kind: it.bg === "shell" ? "shell" : "agent",
+        title: it.title.replace(/^Agent · /, ""),
+        status: it.status,
+        ...(it.sub?.ref ? { sub: it.sub.ref } : {}),
+      });
+    }
+    return out.length ? out.slice(-TASKS_SHOWN) : undefined;
+  }
+
+  /** The CLI ended: its background shells ended with it. */
+  private settleShells(s: Session) {
+    const changed: ChatItem[] = [];
+    for (const id of s.tasks) {
+      const it = s.items.get(id);
+      if (it?.kind !== "tool" || it.bg !== "shell" || it.status !== "running") continue;
+      const next: ChatItem = { ...it, status: "error", result: "The CLI ended before its command finished", resultChars: undefined };
+      if (s.upsert(next)) changed.push(next);
+    }
+    if (changed.length) {
+      this.markDirty(s.id);
+      if (this.openChats.has(s.id)) this.emitItems(s, changed);
+    }
+  }
 
   private todosOf(s: Session): AgentView["todos"] {
     const l = s.projector?.todos?.current();

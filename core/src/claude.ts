@@ -268,6 +268,14 @@ export class ClaudeProjector {
                 if (TODO_TOOLS.has(t.name)) this.todoResult(t, !!b.is_error, o.toolUseResult, text);
                 const agentId = (t.name === "Agent" || t.name === "Task") && !b.is_error ? (typeof r?.agentId === "string" ? r.agentId : text.match(/agentId: (\w+)/)?.[1]) : undefined;
                 if (agentId) t.sub = { ...t.sub, ref: `claude:${agentId}`, type: t.sub?.type ?? this.agentTypes.get(t.id) };
+                if (t.name === "Bash" && !b.is_error && (typeof r?.backgroundTaskId === "string" || /^Command running in background with ID/.test(text))) {
+                  // A background shell (asked for, or a long command moved there): the row runs
+                  // until its task notification.
+                  this.background.add(t.id);
+                  t.bg = "shell";
+                  upserts.push({ ...t });
+                  continue;
+                }
                 if (!b.is_error && /^Async agent launched/.test(text)) {
                   // A background sub-agent: the row runs on (the core follows the sub-agent's own
                   // transcript) and its internal launch note is not output.
@@ -439,6 +447,13 @@ export class ClaudeProjector {
     const n = parseTaskNotification(text);
     const t = n?.toolUseId ? this.tools.get(n.toolUseId) : undefined;
     if (!n || !t || this.finalized.has(t.id)) return;
+    if (t.bg === "shell") {
+      // "Background command "Run tests" completed (exit code 1)": no result, the summary says it.
+      t.status = n.status === "completed" && !/exit code [1-9]/.test(n.summary ?? "") ? "done" : "error";
+      Object.assign(t, toolOutput(this.full, t.id, n.summary ?? (n.status === "killed" ? "Stopped" : n.status)));
+      out.push({ ...t });
+      return;
+    }
     const ok = n.status === "completed";
     t.status = ok ? "done" : "error";
     if (ok) {
