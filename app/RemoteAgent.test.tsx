@@ -739,12 +739,13 @@ test("an image the hub never fetches gives up after a while, naming the machine"
 test("New Workspace starts on the machine in view; Cancel works while starting; a machine going offline is said", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Port the parser");
-  await app.press("Play offline soon");
+  await app.press("Play offline after check");
   await app.press("Play new workspace");
   await app.waitFor("label:Machine: buildbox. Change");
   await app.waitUntil(() => app.value("label:Folder on buildbox") === "/home/ade/app");
   await app.waitUntil(() => app.accessibility("Create")?.disabled === false);
   expect(app.enabled("Cancel")).toBe(true);
+  // The machine drops once its folder was checked (not on a timer: a slow runner's sheet took longer).
   await app.waitFor("text:buildbox is offline.");
   expect(app.accessibility("Create")?.disabled).toBe(true);
   await app.press("Cancel");

@@ -118,6 +118,8 @@ export const state = {
   } as PhoneSettings,
   /** Calls made to fail with the core's error kind (`timeout`, `machine_offline`, …), by method. */
   fail: {} as Record<string, string>,
+  /** The machine drops 500 ms after the next folder check is answered (fs.isDir). */
+  offlineAfterCheck: false,
   /** Shepherd's nightly dream, as dream.get gives it. */
   dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
 };
@@ -215,6 +217,11 @@ async function handle(m: string, p: any): Promise<unknown> {
       return p.machine === "buildbox" ? [{ path: "/home/ade/tools", name: "tools", provider: "codex", lastUsed: now }] : [];
     case "fs.isDir": {
       const path = String(p.path ?? "").replace(/^~(?=\/|$)/, "/home/ade").replace(/\/$/, "");
+      // "Play offline after check": the machine drops once a folder check has been answered.
+      if (state.offlineAfterCheck) {
+        state.offlineAfterCheck = false;
+        setTimeout(() => play.offline(), 500);
+      }
       return { path, ok: path in DIRS };
     }
     case "fs.listDirs": {

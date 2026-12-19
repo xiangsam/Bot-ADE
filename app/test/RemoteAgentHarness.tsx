@@ -73,7 +73,7 @@ Promise.all([
           <Control label="Play open app thread" run={() => void store.createThread("app")} />
           <Control label="Play select login" run={() => store.select("a1")} />
           <Control label="Play hc down" run={play.hcDown} />
-          <Control label="Play offline soon" run={() => setTimeout(play.offline, 400)} />
+          <Control label="Play offline after check" run={() => (state.offlineAfterCheck = true)} />
           <Control label="Play turns" run={() => emit("turns", { id: "buildbox:b1" })} />
           <Control label="Play remote working" run={play.remoteWorking} />
           <Control label="Play git timeout" run={() => (state.fail["git.state"] = "timeout")} />

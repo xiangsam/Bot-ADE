@@ -28,6 +28,13 @@ mkdir -p "$STAGE/dmg" "$OUT"
 cp -R "$APP" "$STAGE/dmg/"
 ln -s /Applications "$STAGE/dmg/Applications"
 DMG="$OUT/Shepherd-$VERSION.dmg"
-rm -f "$DMG"
-hdiutil create -volname "Shepherd $VERSION" -srcfolder "$STAGE/dmg" -fs HFS+ -format UDZO "$DMG" >/dev/null
+# hdiutil now and then fails with "Resource busy" (a CI runner's disk images helper still at
+# work): tried again a few times, a little later each time.
+n=0
+until rm -f "$DMG" && hdiutil create -volname "Shepherd $VERSION" -srcfolder "$STAGE/dmg" -fs HFS+ -format UDZO "$DMG" >/dev/null; do
+  n=$((n + 1))
+  [ "$n" -lt 4 ] || exit 1
+  echo "hdiutil failed; trying again ($n of 3)" >&2
+  sleep $((n * 10))
+done
 echo "$DMG"
