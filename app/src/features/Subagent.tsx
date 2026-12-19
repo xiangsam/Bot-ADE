@@ -11,6 +11,7 @@ import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { modelLabel } from "../ui/Meter";
 import { COLUMN, Row, shortDuration, tokenCount } from "./ChatView";
+import { tip } from "../ui/Tip";
 
 /** How the sub-agent is doing: its row in the chat it was opened from says so live; else the
  * agent's own list of what it runs (its row paged out of the chat); a nested one in neither keeps
@@ -39,29 +40,22 @@ export function subLine(sub: SubHeader, status: SubHeader["status"]): string {
 /** The way back from a nested sub-agent: each one below it, then this one. */
 function Crumbs() {
   return (
-    <If when={(subSheetState()?.stack ?? []).length > 1}>
-      <View class="mb-1 flex-row flex-wrap items-center gap-1" accessibilityLabel="Sub-agents">
-        <Each of={(subSheetState()?.stack ?? []).slice(0, -1)} key={(e) => e.key}>
-          {(crumb, at) => (
-            <View class="flex-row items-center gap-1">
-              <BaseButton
-                onPress={() => subSheetBack(at())}
-                accessibilityLabel={`Back to ${crumb().title}`}
-                class="rounded-[5px] px-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                  {crumb().title}
-                </Text>
-              </BaseButton>
-              <Icon name="chevron-right" size={9} tint={tint("faint")} />
-            </View>
-          )}
-        </Each>
-        <Text class="text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-          {subSheetState()?.stack.at(-1)?.title ?? ""}
-        </Text>
-      </View>
-    </If>
+    <Each of={(subSheetState()?.stack ?? []).slice(0, -1)} key={(e) => e.key}>
+      {(crumb, at) => (
+        <View class="shrink flex-row items-center gap-1">
+          <BaseButton
+            onPress={() => subSheetBack(at())}
+            accessibilityLabel={`Back to ${crumb().title}`}
+            class="shrink rounded-[5px] px-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Text class="max-w-[160px] text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {crumb().title}
+            </Text>
+          </BaseButton>
+          <Text class="text-[13px] text-faint">/</Text>
+        </View>
+      )}
+    </Each>
   );
 }
 
@@ -86,27 +80,27 @@ export function SubagentSheet() {
       class="ml-auto w-[600px] max-w-full border-l border-border bg-background shadow-2xl"
       style={{ height: windowState()?.contentBounds.size.height ?? 820 }}
     >
-      <View class="gap-1 border-b border-line px-5 pb-3 pt-3.5">
-        <Crumbs />
-        <View class="flex-row items-center gap-2">
-          <View class="w-[14px] items-center">
-            <If when={status() === "running"} else={<Icon name={status() === "stopped" ? "close" : "bolt"} size={13} weight={status() === "stopped" ? 2 : undefined} tint={tint(status() === "stopped" ? "destructive" : "faint")} />}>
-              <Spinner size={12} />
-            </If>
-          </View>
-          <Text role="header" class="min-w-0 flex-1 text-[15px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-            {top()?.title ?? ""}
-          </Text>
-          <IconButton icon="close" label="Close" shortcut="Esc" size="small" tone="muted" onPress={closeSubSheet} />
+      {/* One row, as the agent's own toolbar: its state, the way back and its name, what it is. */}
+      <View desktop={{ windowDrag: true }} class="h-[52px] flex-row items-center gap-2 border-b border-line pl-4 pr-3">
+        <View class="w-[14px] items-center">
+          <If when={status() === "running"} else={<Icon name={status() === "stopped" ? "close" : "check"} size={12} weight={2} tint={tint(status() === "stopped" ? "destructive" : "success")} />}>
+            <Spinner size={11} />
+          </If>
         </View>
-        <Text class="pl-[22px] text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        <Crumbs />
+        <Text
+          role="header"
+          class="shrink text-[13px] font-medium text-foreground"
+          style={{ numberOfLines: 1 }}
+          tooltip={tip(top()?.sub.description && top()!.sub.description !== top()!.title ? top()!.sub.description : undefined)}
+          accessibilityLabel={top()?.sub.description && top()!.sub.description !== top()!.title ? `${top()!.title}: ${top()!.sub.description}` : top()?.title}
+        >
+          {top()?.title ?? ""}
+        </Text>
+        <Text class="min-w-0 flex-1 text-[12px] text-faint" style={{ numberOfLines: 1 }}>
           {top() ? subLine(top()!.sub, status()) : ""}
         </Text>
-        <If when={top()?.sub.description && top()!.sub.description !== top()!.title}>
-          <Text class="pl-[22px] text-[12px] text-faint" style={{ numberOfLines: 2 }}>
-            {top()!.sub.description}
-          </Text>
-        </If>
+        <IconButton icon="close" label="Close" shortcut="Esc" size="small" tone="muted" onPress={closeSubSheet} />
       </View>
       <If
         when={items().length}

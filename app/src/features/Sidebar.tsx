@@ -57,6 +57,7 @@ import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { dur, reduced, settle } from "../ui/motion";
 import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { tip } from "../ui/Tip";
 
 /** What the row's tooltip and VoiceOver say besides its title. */
 function detail(a: Agent): string {
@@ -80,7 +81,7 @@ export const deactivateSidebar = () => setListActive(false);
 function ModeMark(props: { agent: Agent; selected: boolean }) {
   const icon = computed(() => modeIcon(props.agent.provider, props.agent.modeLabel));
   return (
-    <View tooltip={props.agent.modeLabel ?? "Default permissions"} accessible accessibilityLabel={`Mode: ${props.agent.modeLabel ?? "Default permissions"}`}>
+    <View tooltip={tip(props.agent.modeLabel ?? "Default permissions")} accessible accessibilityLabel={`Mode: ${props.agent.modeLabel ?? "Default permissions"}`}>
       <Icon name={icon()} size={12} tint={tint(props.selected ? "primary" : "faint")} />
     </View>
   );
@@ -120,7 +121,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       <If when={!props.hovered || a().role === "bot" || away()}>
       <If when={asleep() && quiet() && !isSnoozed(a())}>
         <View
-          tooltip={a().asleep ? "Snoozed: its CLI was stopped to save memory. Send a message to wake it." : "Stopped: its CLI isn't running. Open it and press Resume to go on."}
+          tooltip={tip(a().asleep ? "Snoozed: its CLI was stopped to save memory. Send a message to wake it." : "Stopped: its CLI isn't running. Open it and press Resume to go on.")}
           accessible
           accessibilityLabel={a().asleep ? "Snoozed" : "Stopped"}
         >
@@ -128,7 +129,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
         </View>
       </If>
       <If when={busy() && away()}>
-        <View tooltip={offlineCue(a())} accessible accessibilityLabel={offlineCue(a())}>
+        <View tooltip={tip(offlineCue(a()))} accessible accessibilityLabel={offlineCue(a())}>
           <Icon name="pause" size={11} tint={tint("faint")} />
         </View>
       </If>
@@ -201,7 +202,7 @@ function AgentRow(props: { agent: () => Agent }) {
       role="option"
       accessibilityLabel={`${a().title}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${detail(a())}, ${offline() && (a().state === "working" || a().state === "starting") ? "Was working" : stateLabel(a().state, a().unread)}`}
       accessibilityState={{ selected: selected() }}
-      tooltip={offline() ? offlineCue(a()) : detail(a())}
+      tooltip={tip(offline() ? offlineCue(a()) : detail(a()))}
       focusable
       onPress={() => {
         // The selected row pressed again (Return on it, or a second click) goes on to the composer.
@@ -331,7 +332,7 @@ function MachineHeader(props: { group: MachineGroup }) {
       </Text>
       {/* Short beside the name ("Offline"), the time it was last seen in the tooltip: the name keeps the room. */}
       <If when={!quiet()}>
-        <Text class="shrink-0 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={stateText()}>
+        <Text class="shrink-0 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(stateText())}>
           {g().state === "offline" ? "Offline" : stateText()}
         </Text>
       </If>
@@ -397,7 +398,7 @@ function WorktreeRow(props: { tree: () => Worktree; repo?: boolean }) {
       accessibilityLabel={`Worktree ${w().branch}${worktreeSummary(w()) ? `, ${worktreeSummary(w())}` : ""}. Actions`}
       onPress={(e) => Menu.popup(worktreeMenu(w()), e?.pagePosition)}
       onContextMenu={(e) => Menu.popup(worktreeMenu(w()), e.pagePosition)}
-      tooltip={shortPath(w().path)}
+      tooltip={tip(shortPath(w().path))}
       class="mx-2 h-[28px] flex-row items-center gap-2 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Icon name="branch" size={13} tint={tint("faint")} />
@@ -420,7 +421,7 @@ function Chip(props: { k: string | null; name: string; attention?: number; squee
       focusable
       accessibilityLabel={props.k ? `Workspace ${props.name}${props.machine ? ` on ${machineName(props.machine)}` : ""}${props.attention ? `, ${props.attention} need you` : ""}` : "All workspaces"}
       accessibilityState={{ checked: on() }}
-      tooltip={props.k ? (props.machine ? `${machineName(props.machine)}: ${props.k.slice(props.machine.length + 1)}` : shortPath(props.k)) : undefined}
+      tooltip={tip(props.k ? (props.machine ? `${machineName(props.machine)}: ${props.k.slice(props.machine.length + 1)}` : shortPath(props.k)) : undefined)}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
       class={`h-[22px] ${props.squeeze ? "min-w-[44px] shrink" : "shrink-0"} ${props.k ? "max-w-[96px]" : ""} flex-row items-center gap-1 overflow-hidden rounded-[6px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
@@ -504,7 +505,7 @@ function BotRow() {
             role="button"
             focusable
             accessibilityLabel="Start Shepherd, the bot that runs the other agents"
-            tooltip="An agent that hands work to the others and tells you when they finish"
+            tooltip={tip("An agent that hands work to the others and tells you when they finish")}
             onPress={startBot}
             class="mx-2 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >
@@ -533,7 +534,7 @@ function Footer() {
       <If when={!ok()}>
         <View class="h-[6px] w-[6px] rounded-full bg-warning" />
       </If>
-      <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined}>
+      <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined)}>
         {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting Shepherd’s core…"}
       </Text>
       <IconButton icon="archive" label="Archived Sessions" shortcut={keyLabel("archived")} tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
@@ -580,7 +581,7 @@ export function Sidebar() {
               focusable
               role="button"
               accessibilityLabel="New Agent"
-              tooltip={keyLabel("newAgent") ? `New Agent  ${keyLabel("newAgent")}` : "New Agent"}
+              tooltip={tip(keyLabel("newAgent") ? `New Agent  ${keyLabel("newAgent")}` : "New Agent")}
               class="h-[28px] w-[28px] items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Icon name="compose" size={16} tint={tint("muted-foreground")} weight={1.7} />

@@ -7,6 +7,7 @@ import { Input, Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import type { ProviderId } from "../lib/core";
 import { Icon, ProviderGlyph, type IconName } from "./Icon";
 import { tint } from "./theme";
+import { tip } from "./Tip";
 
 export interface PickItem {
   label?: string;
@@ -223,7 +224,7 @@ export function PickDown(props: {
           focusable
           role="button"
           accessibilityLabel={props.a11y}
-          tooltip={props.tooltip}
+          tooltip={tip(props.tooltip)}
           class={`h-[26px] ${props.keep || !props.label ? "shrink-0" : "min-w-[56px] shrink"} max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <If when={props.glyph}>

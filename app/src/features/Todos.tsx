@@ -7,6 +7,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { tip } from "../ui/Tip";
 
 const STATUS_WORD = { pending: "to do", in_progress: "in progress", completed: "done" } as const;
 
@@ -46,7 +47,7 @@ export function TodoChecklist(props: { items: TodoItem[]; spin?: boolean }) {
             <Text
               class={`shrink text-[12px] leading-[17px] ${t().status === "completed" ? "text-faint line-through" : t().status === "in_progress" ? "font-medium text-foreground" : "text-muted-foreground"}`}
               style={{ numberOfLines: 1 }}
-              tooltip={t().text}
+              tooltip={tip(t().text)}
             >
               {todoText(t())}
             </Text>
@@ -92,11 +93,11 @@ export function TodoStrip(props: { agent: Agent }) {
           </If>
         </View>
         <Text class="text-[12px] font-medium text-foreground">To-dos</Text>
-        <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={now()?.text} accessibilityLiveRegion="polite">
+        <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={tip(now()?.text)} accessibilityLiveRegion="polite">
           {line()}
         </Text>
         <If when={todos().stale}>
-          <Text class="text-[11px] text-faint" tooltip="Its last change was interrupted: the list may be behind">Interrupted</Text>
+          <Text class="text-[11px] text-faint" tooltip={tip("Its last change was interrupted: the list may be behind")}>Interrupted</Text>
         </If>
         <Text class="text-[12px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
           {count()}

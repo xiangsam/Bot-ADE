@@ -13,6 +13,7 @@ import { Icon, type IconName } from "../ui/Icon";
 import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { rename } from "./actions";
+import { tip } from "../ui/Tip";
 
 /** The pane's width: room for a short title and its time. */
 export const THREADS_WIDTH = 220;
@@ -53,7 +54,7 @@ function ThreadRow(props: { agent: () => Agent }) {
       focusable
       accessibilityLabel={`${threadTitle(a())}, ${kindLabel(a())}, ${stateLabel(a().state, a().unread)}`}
       accessibilityState={{ selected: selected() }}
-      tooltip={general() ? "Shepherd's Inbox: across your projects" : threadKind(a()) === "project" ? `#${a().thread?.project ?? a().title}` : a().title}
+      tooltip={tip(general() ? "Shepherd's Inbox: across your projects" : threadKind(a()) === "project" ? `#${a().thread?.project ?? a().title}` : a().title)}
       onPress={() => select(a().id)}
       onContextMenu={(e) =>
         !general() &&

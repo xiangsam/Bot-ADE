@@ -63,6 +63,7 @@ import { tint } from "../ui/theme";
 import { archiveAsks, confirmArchive, isInbox } from "./actions";
 import { modeIcon } from "../lib/modeicons";
 import { cliMissing, showInstall, Welcome } from "./Welcome";
+import { tip } from "../ui/Tip";
 
 export function EmptyState() {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
@@ -312,7 +313,7 @@ export function EmptyState() {
               onPress={start}
               disabled={busy() || !ready()}
               accessibilityLabel={missing() ? `${label()} isn't installed` : `Start ${label()}`}
-              tooltip={missing() ? `${label()} isn't installed` : undefined}
+              tooltip={tip(missing() ? `${label()} isn't installed` : undefined)}
               class={`h-[26px] w-[26px] items-center justify-center rounded-full ${ready() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
             >
               <Icon name="send" size={13} weight={2.2} tint={ready() ? tint("background") : tint("faint")} />

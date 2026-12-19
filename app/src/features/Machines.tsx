@@ -14,6 +14,7 @@ import { PickDown, type PickItem } from "../ui/PickMenu";
 import { tint } from "../ui/theme";
 import { codeSpans } from "./Composer";
 import { fill, tr } from "../lib/i18n";
+import { tip } from "../ui/Tip";
 
 /** Words with `commands` in them: the commands monospaced, as the user would type them. VoiceOver
  * (and tests) read it without the backticks. */
@@ -176,7 +177,7 @@ function MoreMenu(props: { a11y: string; items: () => PickItem[] }) {
           focusable
           role="button"
           accessibilityLabel={props.a11y}
-          tooltip={tr("Actions")}
+          tooltip={tip(tr("Actions"))}
           class="-mr-1.5 h-[24px] w-[28px] shrink-0 items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Icon name="more" size={16} tint={tint("muted-foreground")} />

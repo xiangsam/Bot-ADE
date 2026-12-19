@@ -6,6 +6,7 @@ import { goToItem, openSubagent } from "../store";
 import { Icon } from "../ui/Icon";
 import { PickDown, type PickItem } from "../ui/PickMenu";
 import { tint } from "../ui/theme";
+import { tip } from "../ui/Tip";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -60,7 +61,7 @@ export function TasksButton(props: { agent: Agent }) {
           focusable
           role="button"
           accessibilityLabel={`Background, ${line()}`}
-          tooltip={`Sub-agents and background shells · ${line()}`}
+          tooltip={tip(`Sub-agents and background shells · ${line()}`)}
           class="h-[28px] w-[28px] items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Icon name="flow" size={16} weight={1.7} tint={tint("muted-foreground")} />

@@ -41,6 +41,7 @@ import { tr } from "../lib/i18n";
 import { MachinesPane } from "./Machines";
 import { PhonePane } from "./Phone";
 import { TerminalFontRows } from "./TerminalFont";
+import { tip } from "../ui/Tip";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
@@ -254,7 +255,7 @@ function KeyRecorder(props: { command: Command; recording: boolean; onRecord: (o
       captureKeys={props.recording ? "all" : "none"}
       accessibilityLabel={`${tr(props.command.label)}: ${props.recording ? tr("type the new shortcut") : keyLabel(props.command.id) || tr("none")}`}
       accessibilityHint={tr("Press to change")}
-      tooltip={props.recording ? undefined : tr("Click, then press the new keys. Esc cancels; ⌫ clears it.")}
+      tooltip={tip(props.recording ? undefined : tr("Click, then press the new keys. Esc cancels; ⌫ clears it."))}
       onPress={() => {
         props.onRecord(!props.recording);
         ref?.focus?.();

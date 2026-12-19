@@ -26,6 +26,7 @@ import { RoutinesView, TodayView } from "./BotHub";
 import { TasksButton } from "./Tasks";
 import { ThreadPane } from "./Threads";
 import { Toasts } from "./Shell";
+import { tip } from "../ui/Tip";
 
 /** A remote agent's machine out of reach, in a word or two for the header. */
 function machineCue(a: Agent | undefined): { text: string; stuck: boolean } | null {
@@ -83,14 +84,14 @@ function Toolbar(props: { id: string }) {
           {/* Where it runs, always said for another machine's agent. */}
           {/* A long machine name gives way first, then the title. */}
           <If when={isRemote(a())}>
-            <Text class="min-w-[32px] max-w-[160px] shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={machineName(a()!.machine)}>
+            <Text class="min-w-[32px] max-w-[160px] shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={tip(machineName(a()!.machine))}>
               {machineName(a()!.machine)}
             </Text>
             {/* Out of reach: how, beside the name (red when it won't come back by itself). */}
             <If when={machineCue(a())}>
               <Text
                 class={`shrink-0 text-[12px] ${machineCue(a())!.stuck ? "text-destructive" : "text-faint"}`}
-                tooltip={offlineText(a()!)}
+                tooltip={tip(offlineText(a()!))}
                 accessibilityLabel={offlineText(a()!)}
               >
                 {machineCue(a())!.text}
@@ -107,7 +108,7 @@ function Toolbar(props: { id: string }) {
           role="button"
           focusable
           accessibilityLabel={`${a()?.title ?? ""}. Agent actions`}
-          tooltip={[a()?.providerLabel, modelLabel(a()?.model), a()?.modeLabel, shortPath(a()?.cwd ?? "")].filter(Boolean).join(" · ")}
+          tooltip={tip([a()?.providerLabel, modelLabel(a()?.model), a()?.modeLabel, shortPath(a()?.cwd ?? "")].filter(Boolean).join(" · "))}
           onPress={() => {
             const agent = a();
             if (agent) Menu.popup(agentMenu(agent));
@@ -124,7 +125,7 @@ function Toolbar(props: { id: string }) {
             role="button"
             focusable
             accessibilityLabel={`Branch ${a()?.worktree?.branch}. Worktree actions`}
-            tooltip={(tree() && worktreeSummary(tree()!)) || "Worktree actions"}
+            tooltip={tip((tree() && worktreeSummary(tree()!)) || "Worktree actions")}
             onPress={() => tree() && Menu.popup(worktreeMenu(tree()!))}
             class="min-w-0 shrink flex-row items-center gap-1 rounded-[6px] px-1.5 py-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >

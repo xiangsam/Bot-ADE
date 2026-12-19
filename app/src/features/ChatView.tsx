@@ -19,6 +19,7 @@ import { Spinner } from "../ui/Status";
 import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
 import { markdownClasses } from "../ui/markdown";
+import { tip } from "../ui/Tip";
 
 // Expanded tool / thinking rows, keyed by item id (cells are recycled).
 export const expanded = signal<Record<string, boolean>>({});
@@ -138,7 +139,7 @@ function NoteRow(props: { text: string }) {
         focusable={!!worker()}
         accessibilityLabel={`From Shepherd: ${noteBody(props.text)}${worker() ? ". Open the worker" : ""}`}
         onPress={() => worker() && select(worker()!)}
-        tooltip={worker() ? "Open the worker" : undefined}
+        tooltip={tip(worker() ? "Open the worker" : undefined)}
         class={`-ml-1.5 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
       >
         <View class="mt-[3px]">
@@ -180,7 +181,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
         <Thumbnails paths={shots()} agent={props.agent} />
       </If>
       <If when={props.item().text || unseen()}>
-        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={messageTime(props.item().ts)} onContextMenu={menu}>
+        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={tip(messageTime(props.item().ts))} onContextMenu={menu}>
           <If when={props.item().text}>
             <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
               <InlineCode text={props.item().text} find={props.find} />
@@ -203,7 +204,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
 function DreamNote(props: { ts?: string }) {
   const text = () => (clockTime(props.ts) ? `Shepherd dreamt · ${clockTime(props.ts)}` : "Shepherd dreamt");
   return (
-    <View class={`${COLUMN} flex-row items-center justify-center gap-1.5 py-2`} accessibilityLabel={text()} tooltip={fullTime(props.ts)}>
+    <View class={`${COLUMN} flex-row items-center justify-center gap-1.5 py-2`} accessibilityLabel={text()} tooltip={tip(fullTime(props.ts))}>
       <Icon name="moon" size={11} tint={tint("faint")} />
       <Text class="text-[11px] font-medium text-muted-foreground">{text()}</Text>
     </View>
@@ -242,7 +243,7 @@ function Thumbnail(props: { path: string; more: number; agent?: string }) {
       role={remote() ? undefined : "button"}
       focusable={!remote()}
       accessibilityLabel={props.more ? `${name()} and ${props.more} more images` : name()}
-      tooltip={name()}
+      tooltip={tip(name())}
       onPress={remote() ? undefined : () => openFile(props.path, owner())}
       onContextMenu={(e: { pagePosition: { x: number; y: number } }) =>
         Menu.popup(
@@ -301,7 +302,7 @@ function PendingThumbnail(props: { more: number; agent?: string }) {
     <View
       accessible
       accessibilityLabel={failed() ? `Couldn't load from ${where()}` : "Image from another machine, loading"}
-      tooltip={failed() && agentOffline(owner()) ? offlineText(owner()!) : undefined}
+      tooltip={tip(failed() && agentOffline(owner()) ? offlineText(owner()!) : undefined)}
       class="h-[120px] w-[120px] items-center justify-center gap-1.5 overflow-hidden rounded-[18px] border border-line bg-well px-2"
     >
       <Icon name="image" size={22} tint={tint("faint")} />
@@ -341,7 +342,7 @@ function QueuedAction(props: { label: string; hidden?: boolean; tooltip?: string
   return (
     <If when={!props.hidden}>
       <Text class="text-[11px] text-faint">·</Text>
-      <View role="button" focusable accessibilityLabel={props.label} accessibilityHint={props.tooltip} tooltip={props.tooltip} onPress={props.onPress} class="group rounded-[4px] px-0.5 focus-visible:outline-2 focus-visible:outline-ring">
+      <View role="button" focusable accessibilityLabel={props.label} accessibilityHint={props.tooltip} tooltip={tip(props.tooltip)} onPress={props.onPress} class="group rounded-[4px] px-0.5 focus-visible:outline-2 focus-visible:outline-ring">
         <Text class="text-[11px] text-muted-foreground group-hover:text-foreground">{props.label}</Text>
       </View>
     </If>
@@ -353,7 +354,7 @@ function UnsentNote(props: { agentId: string; item: PendingSend }) {
   return (
     <View class={`${COLUMN} -mt-1 flex-row flex-wrap items-center justify-end gap-1 pb-2 pr-1`} role="group" accessibilityLabel={`Not sent: ${props.item.failed}`}>
       <Icon name="warning" size={11} tint={tint("destructive")} />
-      <Text class="text-[11px] text-destructive" tooltip={props.item.failed}>
+      <Text class="text-[11px] text-destructive" tooltip={tip(props.item.failed)}>
         Not sent
       </Text>
       <QueuedAction label="Retry" onPress={() => retryUnsent(props.agentId, props.item.key, "retry")} />
@@ -398,7 +399,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
       {/* At a narrow chat the actions wrap under the status, right-aligned, rather than clip. */}
       <View class="flex-row flex-wrap items-center justify-end gap-1 pr-1">
         <Icon name="clock" size={11} tint={tint("muted-foreground")} />
-        <Text class="text-[11px] text-muted-foreground" tooltip={n() > 0 ? "A message with images can't go back into the message field to edit: remove it and send it again." : undefined}>
+        <Text class="text-[11px] text-muted-foreground" tooltip={tip(n() > 0 ? "A message with images can't go back into the message field to edit: remove it and send it again." : undefined)}>
           Queued · sends when this turn ends
         </Text>
         <QueuedAction label="Edit" hidden={n() > 0 || local()} onPress={() => editQueued(props.agentId, props.item.key)} />
@@ -429,7 +430,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   };
   return (
     <View class={`${COLUMN} group py-2`}>
-      <View class="min-w-0" tooltip={messageTime(props.item().ts)} onContextMenu={(e) =>
+      <View class="min-w-0" tooltip={tip(messageTime(props.item().ts))} onContextMenu={(e) =>
           // Built when the menu opens: scanning for code blocks on every streamed chunk costs a reply's length each time.
           copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])(e)
         }>
@@ -1750,7 +1751,7 @@ function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
       role="button"
       focusable
       accessibilityLabel={props.missed ? "Jump to latest, new messages" : "Jump to latest"}
-      tooltip="Jump to Latest (⌘↓)"
+      tooltip={tip("Jump to Latest (⌘↓)")}
       onPress={props.onPress}
       class="h-[28px] w-[28px] items-center justify-center rounded-full border border-border bg-popover-glass shadow-md transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
       macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
@@ -1905,7 +1906,7 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
         />
       </If>
       <IconButton icon="more" label="More" size="small" tone="muted" onPress={more} />
-      <Text class="pl-1.5 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={fullTime(props.reply.ts)}>
+      <Text class="pl-1.5 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={tip(fullTime(props.reply.ts))}>
         {[clockTime(props.reply.ts), took()].filter(Boolean).join(" · ")}
       </Text>
     </View>
@@ -1920,7 +1921,7 @@ function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kin
   const resting = () => (a()?.state === "idle" || a()?.state === "done") && !agentOffline(a());
   return (
     <View class={`-mr-1.5 h-[24px] flex-row items-center gap-0.5 ${HOVER_ONLY}`}>
-      <Text class="pr-1 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={fullTime(props.item().ts)}>
+      <Text class="pr-1 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={tip(fullTime(props.item().ts))}>
         {clockTime(props.item().ts) ?? ""}
       </Text>
       <If when={props.item().text}>

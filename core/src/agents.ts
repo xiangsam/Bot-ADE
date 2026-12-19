@@ -402,6 +402,8 @@ export class Session {
   lastTranscriptMs = 0;
   /** When transcript lines last arrived (now, not their dates). */
   lastLinesMs = 0;
+  /** Claude Code replied and only waits on its background sub-agents or shells (see followBackgroundWaits). */
+  bgWaiting?: boolean;
   lastText?: string;
   promptTimer?: NodeJS.Timeout;
   createdMs: number;
@@ -970,6 +972,7 @@ export class AgentManager extends EventEmitter {
     this.followWorkers();
     this.followTurns();
     this.followForks();
+    this.followBackgroundWaits();
     this.followQueues();
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") {
@@ -1310,6 +1313,8 @@ export class AgentManager extends EventEmitter {
     // (Claude Code's own menus, like the /rewind ADE opened, don't report as blocked.)
     if (s.prompt && (s.term.status?.state === "blocked" || !PROVIDERS[s.provider].reportsStatus || s.rewinding || asksUser(s))) return "blocked";
     const st = s.term.status?.state;
+    // Replied, and only waiting on its background work: its prompt is open, as the terminal shows.
+    if (st === "working" && s.bgWaiting) return "done";
     if (st === "working" || st === "blocked" || st === "idle" || st === "done" || st === "error") return st as AgentState;
     if (!PROVIDERS[s.provider].reportsStatus) {
       const t = s.projector?.turnState;
@@ -1611,6 +1616,38 @@ export class AgentManager extends EventEmitter {
     q[id] = [m, ...(q[id] ?? [])];
     this.state.save();
     this.markDirty(id);
+  }
+
+  /** Claude Code has replied but keeps its turn open while its background sub-agents or shells
+   * run ("Waiting for 2 background agents to finish"), reporting working until they end; its prompt
+   * takes a message meanwhile (into its own queue). So: the turn's last row is a reply, no tool of
+   * the turn runs in the foreground, and something of the agent's runs in the background. */
+  waitsOnBackground(s: Session): boolean {
+    const bg = s.provider === "claude" ? s.projector?.background : undefined;
+    if (!bg?.size) return false;
+    const lastId = s.order[s.order.length - 1];
+    if (!lastId || s.items.get(lastId)?.kind !== "assistant") return false;
+    for (let i = s.order.length - 1; i >= 0; i--) {
+      const it = s.items.get(s.order[i]!);
+      if (it?.kind === "user") break;
+      if (it?.kind === "tool" && it.status === "running" && !bg.has(it.id)) return false;
+    }
+    for (const id of s.tasks) {
+      const it = s.items.get(id);
+      if (it?.kind === "tool" && it.status === "running" && bg.has(id)) return true;
+    }
+    return false;
+  }
+
+  /** Whether each live Claude Code agent only waits on background work, once its transcript has
+   * been quiet a moment (a reply mid-turn is followed by its next tool within that). */
+  private followBackgroundWaits(now = Date.now()) {
+    for (const s of this.sessions.values()) {
+      const on = s.term.state === "live" && s.term.status?.state === "working" && now - s.lastLinesMs > 2000 && this.waitsOnBackground(s);
+      if (on === !!s.bgWaiting) continue;
+      s.bgWaiting = on || undefined;
+      this.markDirty(s.id);
+    }
   }
 
   /** Send the next queued message of each agent that has rested a moment. */

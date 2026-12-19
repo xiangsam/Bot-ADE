@@ -776,7 +776,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             icon="bars"
             label={props.agent.fast ? `${effortText(props.agent)} · Fast` : effortText(props.agent)}
             a11y={`Reasoning effort: ${effortText(props.agent)}${props.agent.fast ? ", fast mode" : ""}. Change`}
-            tooltip="Reasoning effort"
+            tooltip={"Reasoning effort"}
             items={() => offlineInert(offline(), effortMenu(props.agent))}
           />
         </If>
@@ -796,7 +796,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           onPress={() => (showStop() ? interrupt(props.agent.id) : send())}
           disabled={!showStop() && !canSend()}
           accessibilityLabel={offline() ? "Send: machine offline" : showStop() ? (isStopping(props.agent.id) ? "Stopping" : "Stop") : hasContent() && uploading() ? "Uploading attachments…" : "Send"}
-          tooltip={offline() ? offlineText(props.agent) : undefined}
+          tooltip={tip(offline() ? offlineText(props.agent) : undefined)}
           class={`h-[26px] w-[26px] items-center justify-center rounded-full ${showStop() || canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <View style={glyph.style}>
@@ -1004,7 +1004,7 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
         else={
           <>
             <Text class="text-[12px] font-medium text-foreground">{`Goal · ${goal() ? GOAL_STATUS[goal()!.status] : ""}`}</Text>
-            <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={goal()?.text}>
+            <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={tip(goal()?.text)}>
               {goal()?.text ?? ""}
             </Text>
             <If
@@ -1043,6 +1043,7 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
 export { elapsed } from "../lib/format";
 import { elapsed } from "../lib/format";
 import { markdownClasses } from "../ui/markdown";
+import { tip } from "../ui/Tip";
 
 /** As in Alma, above the composer while a turn runs: the step that runs now, for how long, and Stop. */
 /** When the usage limit the agent's latest reply reports resets: only from what it said since your last message. */

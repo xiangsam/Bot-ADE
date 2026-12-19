@@ -4,6 +4,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Icon } from "./Icon";
 import { tint } from "./theme";
+import { tip } from "./Tip";
 
 /** The pane's title, with its main action ("Add Machine…") at the trailing edge. It drags the window. */
 export function PaneHeader(props: { title: string; children?: JSX.Element }) {
@@ -20,7 +21,7 @@ export function PaneHeader(props: { title: string; children?: JSX.Element }) {
 /** A small info mark whose tooltip (and VoiceOver label) is the one sentence worth keeping. */
 export function Help(props: { text: string }) {
   return (
-    <View accessible role="image" accessibilityLabel={props.text} tooltip={props.text} class="h-[14px] w-[14px] items-center justify-center">
+    <View accessible role="image" accessibilityLabel={props.text} tooltip={tip(props.text)} class="h-[14px] w-[14px] items-center justify-center">
       <Icon name="info" size={13} tint={tint("faint")} />
     </View>
   );

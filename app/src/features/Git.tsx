@@ -13,6 +13,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { parseDiff, type FileChange } from "./Changes";
+import { tip } from "../ui/Tip";
 
 /** What the branch can do next, and why not when it can't. */
 export function nextAction(st: RepoState | null | undefined, pr: PullRequest | null | undefined): { kind: "commit" | "push" | "pr" | "open-pr" | "none"; reason?: string } {
@@ -82,7 +83,7 @@ export function PrPill(props: { id: string }) {
       <BaseButton
         onPress={() => openWebUrl(pr()!.url)}
         accessibilityLabel={`Pull request ${prText(pr()!)}: ${pr()!.title}. Open on GitHub`}
-        tooltip={`${prText(pr()!)}\n${pr()!.title}`}
+        tooltip={tip(`${prText(pr()!)}\n${pr()!.title}`)}
         class="h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
       >
         <View class={`h-[6px] w-[6px] rounded-full ${checksTint(pr()!)}`} />

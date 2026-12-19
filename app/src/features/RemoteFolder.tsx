@@ -8,6 +8,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { tip } from "../ui/Tip";
 
 /** The last part of a path, for a chip ("/home/ade/app" → "app"). */
 const baseName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
@@ -118,7 +119,7 @@ export function RemoteFolderPicker(props: {
             <BaseButton
               onPress={() => props.onChange(p().path)}
               accessibilityLabel={`Use ${p().name} on ${machineName(props.machine)}`}
-              tooltip={p().path}
+              tooltip={tip(p().path)}
               class={`h-[24px] flex-row items-center rounded-[7px] px-2.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${props.value === p().path ? "bg-selection" : "hover:bg-hover"}`}
             >
               <Text class={`text-[12px] ${props.value === p().path ? "font-medium text-foreground" : "text-muted-foreground"}`}>{placeLabel(p())}</Text>

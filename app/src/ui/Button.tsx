@@ -4,6 +4,7 @@ import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
 import { iconPressClass, pressClass } from "./motion";
 import { tint } from "./theme";
+import { tip } from "./Tip";
 
 export type ButtonVariant = "prominent" | "bordered" | "plain" | "destructive";
 export type ButtonSize = "small" | "regular" | "large";
@@ -50,7 +51,7 @@ export function Button(props: {
     <BaseButton
       onPress={props.onPress}
       disabled={props.disabled}
-      tooltip={props.tooltip}
+      tooltip={tip(props.tooltip)}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       class={`flex-row items-center justify-center ${box[size()]} ${surface[variant()]} ${pressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 ${props.class ?? ""}`}
     >
