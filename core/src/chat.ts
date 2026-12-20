@@ -124,6 +124,8 @@ export interface Usage {
   window?: number;
   /** The window is a guess (Claude Code never says it): the meter says so. */
   windowAssumed?: boolean;
+  /** Claude Code: where it compacts the conversation (its autoCompactWindow), when under the window. */
+  compactAt?: number;
   /** What the session has cost so far, in dollars, when the transcript says it. */
   cost?: number;
   /** The model the latest reply came from, as the transcript names it. */

@@ -22,4 +22,11 @@ test("resting on the meter opens the card with the window and the numbers", asyn
   await app.hover("text:61.2k");
   await app.waitFor("text:61.2k tokens");
   expect(app.texts()).toContain("Window size not reported");
+  // Claude Code compacts at 400k of its 512k: full is 400k, and the window shows beside it.
+  await app.hover("text:39%");
+  await app.waitFor("text:39% used");
+  expect(app.texts()).toContain("Context before it compacts");
+  expect(app.texts()).toContain("156k / 400k tokens");
+  expect(app.texts()).toContain("Model window");
+  expect(app.texts()).toContain("524k tokens");
 });

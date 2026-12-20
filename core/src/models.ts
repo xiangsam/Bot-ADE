@@ -25,13 +25,19 @@ export interface ModelChoice {
   fast?: boolean;
   /** Its context window in tokens, as the CLI's own list or settings give it. */
   window?: number;
+  /** Claude Code: modelSettings.<model>.autoCompactWindow, where it compacts with this model. */
+  compactAt?: number;
 }
 export interface ModelList {
   models: ModelChoice[];
   /** The model the CLI starts with when none is given, as its own config names it. */
   default?: string;
-  /** Claude Code: CLAUDE_CODE_MAX_CONTEXT_TOKENS, the window it compacts against whatever the model. */
+  /** Claude Code: CLAUDE_CODE_MAX_CONTEXT_TOKENS, the window it takes for a model it doesn't know. */
   maxContext?: number;
+  /** Claude Code: its top-level autoCompactWindow, where it compacts (a model's own replaces it). */
+  compactAt?: number;
+  /** Claude Code: modelSettings' autoCompactWindow by model id (without "[1m]"), for a model not listed. */
+  compactBy?: Record<string, number>;
   /** Claude Code: what its aliases run (ANTHROPIC_DEFAULT_OPUS_MODEL, …), by alias. */
   aliases?: Record<string, string>;
 }
@@ -51,6 +57,9 @@ const readJson = (p: string): any => {
     return null;
   }
 };
+
+/** A Claude Code model id as its transcript and modelSettings name it: without "[1m]", lowercase. */
+export const bareModel = (id: string) => id.trim().replace(/\[1m\]$/i, "").toLowerCase();
 
 /** Claude Code's window for a model id: 1M for one marked "[1m]", else none known. */
 export const claudeWindow = (id: string | undefined) => (id && /\[1m\]$/i.test(id) ? 1_000_000 : undefined);
@@ -79,11 +88,26 @@ export function claudeModels(settings: any, env: Record<string, string | undefin
     models.push({ id, label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : id, group: "Your models", ...(w ? { window: w } : {}) });
   }
   const max = Number(str("CLAUDE_CODE_MAX_CONTEXT_TOKENS"));
+  // Where it compacts: modelSettings.<model>.autoCompactWindow, else the top-level one ("auto": none).
+  const tokens = (v: unknown) => (typeof v === "number" && v > 0 ? Math.round(v) : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : undefined);
+  const compactBy: Record<string, number> = {};
+  if (settings?.modelSettings && typeof settings.modelSettings === "object")
+    for (const [id, o] of Object.entries(settings.modelSettings as Record<string, any>)) {
+      const t = tokens(o?.autoCompactWindow);
+      if (t) compactBy[bareModel(id)] = t;
+    }
+  for (const m of [...models, ...aliases]) {
+    const t = compactBy[bareModel(m.id)] ?? (aliasTo[m.id] ? compactBy[bareModel(aliasTo[m.id]!)] : undefined);
+    if (t) m.compactAt = t;
+  }
+  const compactAt = tokens(settings?.autoCompactWindow);
   return {
     models: [...models, ...aliases],
     default: typeof settings?.model === "string" ? settings.model : undefined,
     ...(Number.isFinite(max) && max > 0 ? { maxContext: Math.round(max) } : {}),
     ...(Object.keys(aliasTo).length ? { aliases: aliasTo } : {}),
+    ...(compactAt ? { compactAt } : {}),
+    ...(Object.keys(compactBy).length ? { compactBy } : {}),
   };
 }
 

@@ -51,9 +51,11 @@ export function tokens(n: number): string {
 }
 
 /** The context meter's text: "Context: 19.7k of 258k tokens (8%) · $0.0012 so far". */
-export function usageText(u: { context: number; window?: number; cost?: number }): string {
-  const ctx = u.window
-    ? `Context: ${tokens(u.context)} of ${tokens(u.window)} tokens (${Math.round((u.context / u.window) * 100)}%)`
+export function usageText(u: { context: number; window?: number; compactAt?: number; cost?: number }): string {
+  // Up to where it compacts, when that comes before the window's end.
+  const limit = u.compactAt ?? u.window;
+  const ctx = limit
+    ? `Context: ${tokens(u.context)} of ${tokens(limit)} tokens (${Math.round((u.context / limit) * 100)}%)${u.compactAt ? " before it compacts" : ""}`
     : `Context: ${tokens(u.context)} tokens`;
   if (!u.cost) return ctx;
   return `${ctx} · $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)} so far`;

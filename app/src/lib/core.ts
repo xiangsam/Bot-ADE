@@ -372,6 +372,8 @@ export interface Usage {
   window?: number;
   /** The window is a guess (Claude Code never says it). */
   windowAssumed?: boolean;
+  /** Claude Code: where it compacts the conversation, when under the window. */
+  compactAt?: number;
   cost?: number;
   model?: string;
   input?: number;

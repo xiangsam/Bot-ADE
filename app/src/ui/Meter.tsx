@@ -26,6 +26,8 @@ const money = (c: number) => `$${c < 0.01 ? c.toFixed(4) : c.toFixed(2)}`;
  * hits, its cost and its tool calls. Each row only when the transcript gives it. */
 export function usageRows(u: Usage): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
+  // Compacted before it is full: the model's whole window, beside the share up to that point.
+  if (u.compactAt && u.window) rows.push({ label: "Model window", value: `${tokens(u.window)} tokens` });
   if (u.input != null || u.output != null) rows.push({ label: "Tokens", value: `${tokens((u.input ?? 0) + (u.cached ?? 0))} ↑ · ${tokens(u.output ?? 0)} ↓` });
   if (u.lastCache != null) rows.push({ label: "Cache (last reply)", value: pct(u.lastCache) });
   if (u.cost) rows.push({ label: "Cost", value: money(u.cost) });
@@ -36,7 +38,9 @@ export function usageRows(u: Usage): { label: string; value: string }[] {
 /** How full the model's context is: a slim gauge and the share when the window is known, the token
  * count otherwise. Resting the pointer on it opens a card with the session's numbers. */
 export function ContextMeter(props: { usage: Usage }) {
-  const share = () => (props.usage.window ? Math.min(1, props.usage.context / props.usage.window) : undefined);
+  // Full is where the conversation gets compacted (Claude Code's autoCompactWindow), else the window.
+  const limit = () => props.usage.compactAt ?? props.usage.window;
+  const share = () => (limit() ? Math.min(1, props.usage.context / limit()!) : undefined);
   const fill = () => ((share() ?? 0) >= 0.9 ? "bg-destructive" : (share() ?? 0) >= 0.75 ? "bg-warning" : "bg-muted-foreground");
   const a11y = () => [usageText(props.usage), ...usageRows(props.usage).map((r) => `${r.label}: ${r.value}`)].join(". ");
   return (
@@ -64,13 +68,13 @@ export function ContextMeter(props: { usage: Usage }) {
     >
       <View class="gap-3 px-3.5 py-3">
         <View class="gap-0.5">
-          <Text class="text-[12px] text-muted-foreground">Context window</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.usage.compactAt ? "Context before it compacts" : "Context window"}</Text>
           <Text class="text-[15px] font-semibold text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
             {share() !== undefined ? `${pct(share()!)} used` : `${tokens(props.usage.context)} tokens`}
           </Text>
           <Text class="text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-            {props.usage.window
-              ? `${tokens(props.usage.context)} / ${tokens(props.usage.window)} tokens${props.usage.windowAssumed ? " (window assumed)" : ""}`
+            {limit()
+              ? `${tokens(props.usage.context)} / ${tokens(limit()!)} tokens${props.usage.windowAssumed ? " (window assumed)" : ""}`
               : "Window size not reported"}
           </Text>
         </View>
