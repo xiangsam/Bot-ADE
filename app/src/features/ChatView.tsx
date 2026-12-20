@@ -485,7 +485,8 @@ function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }
       </View>
       <If when={open()}>
         <Text class="select-text mt-1 border-l-2 border-line pl-3 text-[13px] leading-[20px] text-muted-foreground">
-          {props.item().text}
+          {/* Its blank lines at either end would show as space under the bar, more than above it. */}
+          {props.item().text.trim()}
         </Text>
       </If>
     </View>
