@@ -11,7 +11,7 @@ import { releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
-import { codexEfforts, knownModels } from "./models.ts";
+import { claudeWindow, codexEfforts, knownModels, listModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { ClaudeSubagents } from "./subagents.ts";
@@ -2263,15 +2263,49 @@ export class AgentManager extends EventEmitter {
   /** What the composer's meter shows: the transcript's numbers, the tool calls so far, and for
    * Claude Code a window it never names: 1M when started with one or once the context is past
    * 200k, 200k otherwise (marked as assumed). */
+  /** The context window the CLI's own settings give the model the agent runs (its latest /model,
+   * else the model its last reply named, else the one it was started with): Claude Code's
+   * CLAUDE_CODE_MAX_CONTEXT_TOKENS or a "[1m]" model; the window Pi's and Codex's model lists give. */
+  private configuredWindow(s: Session, replied?: string): number | undefined {
+    const known = knownModels();
+    if (!known) {
+      // Not read yet in this core: read now, for the next view.
+      void listModels().catch(() => {});
+      return undefined;
+    }
+    const list = s.provider === "claude" || s.provider === "codex" || s.provider === "pi" ? known[s.provider] : undefined;
+    if (!list) return undefined;
+    const chosen = s.provider === "claude" ? s.projector?.modelChoice : undefined;
+    const launched = s.term.labels?.[L.model] || list.default;
+    if (s.provider === "claude") {
+      if (list.maxContext) return list.maxContext;
+      // A reply names the model without its "[1m]": the listed one it is, or the one it was asked for.
+      const bare = (id: string) => id.replace(/\[1m\]$/i, "").toLowerCase();
+      const alias = (id: string | undefined) => (id && list.aliases?.[id.toLowerCase()]) || id;
+      // A /model chosen in its menu has a name only: the listed model of that name.
+      if (chosen && !chosen.id) return list.models.find((m) => m.label.split(" · ")[0]!.trim() === chosen.label)?.window;
+      const id = alias(chosen?.id ?? replied ?? launched);
+      if (!id) return undefined;
+      return claudeWindow(id) ?? list.models.find((m) => bare(m.id) === bare(id))?.window;
+    }
+    for (const id of [replied, launched]) {
+      if (!id) continue;
+      // Pi's replies name the model alone ("auto/deepseek-flash"); its list, "provider/model".
+      const m = list.models.find((x) => x.id === id) ?? list.models.find((x) => x.id.endsWith(`/${id}`));
+      if (m?.window) return m.window;
+    }
+    return undefined;
+  }
+
   private usageOf(s: Session): Usage | undefined {
     const u = (s.projector?.usage ?? s.shelved?.usage) as Usage | undefined;
     if (!u) return undefined;
-    let window = u.window;
+    let window = u.window ?? this.configuredWindow(s, u.model);
     let windowAssumed: true | undefined;
     if (!window && s.provider === "claude") {
-      const big = /\[1m\]$/i.test(s.term.labels?.[L.model] ?? "");
-      window = big || u.context > 200_000 ? 1_000_000 : 200_000;
-      if (!big) windowAssumed = true;
+      // Nothing says: Claude Code's own default, or 1M once the context is past it.
+      window = u.context > 200_000 ? 1_000_000 : 200_000;
+      windowAssumed = true;
     }
     return { ...u, ...(window ? { window } : {}), ...(windowAssumed ? { windowAssumed } : {}), ...(s.toolCount ? { tools: s.toolCount } : {}) };
   }

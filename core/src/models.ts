@@ -23,11 +23,17 @@ export interface ModelChoice {
   defaultEffort?: string;
   /** Codex: the model offers the fast tier (its catalog's service_tiers has fast or priority). */
   fast?: boolean;
+  /** Its context window in tokens, as the CLI's own list or settings give it. */
+  window?: number;
 }
 export interface ModelList {
   models: ModelChoice[];
   /** The model the CLI starts with when none is given, as its own config names it. */
   default?: string;
+  /** Claude Code: CLAUDE_CODE_MAX_CONTEXT_TOKENS, the window it compacts against whatever the model. */
+  maxContext?: number;
+  /** Claude Code: what its aliases run (ANTHROPIC_DEFAULT_OPUS_MODEL, …), by alias. */
+  aliases?: Record<string, string>;
 }
 export type ModelsByCli = Partial<Record<"claude" | "codex" | "pi", ModelList>>;
 
@@ -46,19 +52,39 @@ const readJson = (p: string): any => {
   }
 };
 
-/** Claude Code's settings → its choices. */
-export function claudeModels(settings: any): ModelList {
+/** Claude Code's window for a model id: 1M for one marked "[1m]", else none known. */
+export const claudeWindow = (id: string | undefined) => (id && /\[1m\]$/i.test(id) ? 1_000_000 : undefined);
+
+/** Claude Code's settings (and the environment it inherits) → its choices. */
+export function claudeModels(settings: any, env: Record<string, string | undefined> = process.env): ModelList {
+  const vars = { ...env, ...(settings?.env && typeof settings.env === "object" ? settings.env : {}) } as Record<string, unknown>;
+  const str = (k: string) => (typeof vars[k] === "string" && (vars[k] as string).trim() ? (vars[k] as string).trim() : undefined);
   // Your own picker's models first (what you set up), then Claude Code's aliases.
-  const aliases: ModelChoice[] = ["opus", "sonnet", "haiku"].map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1), group: "Claude" }));
+  const aliasTo: Record<string, string> = {};
+  for (const a of ["opus", "sonnet", "haiku"]) {
+    const to = str(`ANTHROPIC_DEFAULT_${a.toUpperCase()}_MODEL`);
+    if (to) aliasTo[a] = to;
+  }
+  const aliases: ModelChoice[] = ["opus", "sonnet", "haiku"].map((id) => {
+    const w = claudeWindow(aliasTo[id]);
+    return { id, label: id[0].toUpperCase() + id.slice(1), group: "Claude", ...(w ? { window: w } : {}) };
+  });
   const models: ModelChoice[] = [];
   const seen = new Set(aliases.map((m) => m.id));
   for (const o of Array.isArray(settings?.modelPicker?.options) ? settings.modelPicker.options : []) {
     const id = typeof o?.model === "string" ? o.model.trim() : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    models.push({ id, label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : id, group: "Your models" });
+    const w = claudeWindow(id);
+    models.push({ id, label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : id, group: "Your models", ...(w ? { window: w } : {}) });
   }
-  return { models: [...models, ...aliases], default: typeof settings?.model === "string" ? settings.model : undefined };
+  const max = Number(str("CLAUDE_CODE_MAX_CONTEXT_TOKENS"));
+  return {
+    models: [...models, ...aliases],
+    default: typeof settings?.model === "string" ? settings.model : undefined,
+    ...(Number.isFinite(max) && max > 0 ? { maxContext: Math.round(max) } : {}),
+    ...(Object.keys(aliasTo).length ? { aliases: aliasTo } : {}),
+  };
 }
 
 /** `codex debug models` → the models it lists (hidden ones left out), in its order. */
@@ -86,6 +112,9 @@ export function codexModels(json: string, config: string): ModelList {
     // A tier the catalog doesn't list is dropped by Codex with a warning: offer fast only when listed.
     const tiers = (Array.isArray(m.service_tiers) ? m.service_tiers : []).map((t: any) => (typeof t === "string" ? t : (t?.id ?? t?.name ?? t?.tier)));
     if (tiers.some((t: unknown) => t === "fast" || t === "priority")) choice.fast = true;
+    // The share of it Codex lets the conversation use (the rest is its own headroom).
+    if (typeof m.context_window === "number" && m.context_window > 0)
+      choice.window = Math.round(m.context_window * (typeof m.effective_context_window_percent === "number" ? m.effective_context_window_percent / 100 : 1));
     models.push(choice);
   }
   // Only the top level: a table's `model` (a profile's, a provider's) isn't the default.
@@ -94,13 +123,28 @@ export function codexModels(json: string, config: string): ModelList {
   return { models, default: def };
 }
 
-/** `pi --list-models`'s table → "provider/model" ids, grouped by provider. */
+/** "1M", "200K", "128000" → tokens. */
+export function tokensOf(s: string | undefined): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)([kKmM]?)$/.exec(s?.trim() ?? "");
+  if (!m) return undefined;
+  const n = Number(m[1]) * (/m/i.test(m[2]!) ? 1_000_000 : /k/i.test(m[2]!) ? 1_000 : 1);
+  return n > 0 ? Math.round(n) : undefined;
+}
+
+/** `pi --list-models`'s table → "provider/model" ids, grouped by provider, with their context. */
 export function piModels(table: string, settings: any): ModelList {
   const models: ModelChoice[] = [];
+  let ctx = -1;
   for (const line of table.split("\n")) {
-    const [provider, model] = line.trim().split(/\s+/);
-    if (!provider || !model || provider === "provider") continue;
-    models.push({ id: `${provider}/${model}`, label: model, group: provider });
+    const cols = line.trim().split(/\s+/);
+    const [provider, model] = cols;
+    if (provider === "provider") {
+      ctx = cols.indexOf("context");
+      continue;
+    }
+    if (!provider || !model) continue;
+    const w = ctx > 1 ? tokensOf(cols[ctx]) : undefined;
+    models.push({ id: `${provider}/${model}`, label: model, group: provider, ...(w ? { window: w } : {}) });
   }
   const def = settings?.defaultProvider && settings?.defaultModel ? `${settings.defaultProvider}/${settings.defaultModel}` : undefined;
   return { models, default: def };
@@ -124,6 +168,8 @@ let last: ModelsByCli | undefined;
 
 /** The lists last read, without reading again (undefined before the first read finishes). */
 export const knownModels = () => last;
+/** Tests: the lists as if just read. */
+export const setKnownModels = (m: ModelsByCli | undefined) => void (last = m);
 
 /** The efforts Codex offers for `model` (its default model when none is given): the catalog's
  * levels for it, else the general list (with every level the catalog names, once it is read). */
