@@ -860,7 +860,12 @@ export function modelMenu(a: Agent) {
   if (a.provider === "claude") {
     // The models Claude Code lists (its aliases, your model picker); the one it runs checked.
     const listed = modelsOf("claude", a.machine);
-    const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? listed.find((m) => m.group === "Claude" && current.includes(m.id))?.id;
+    // Picked in Claude Code's own /model menu, the choice has a name only ("Set model to DeepSeek
+    // V4.1 Flash"): the entry of that name, as the pill shows it (the started model is old news).
+    const named = a.modelChoice && !a.modelChoice.id ? a.modelChoice.label.toLowerCase() : undefined;
+    const now = named
+      ? listed.find((m) => m.label.split(" · ")[0]!.trim().toLowerCase() === named)?.id
+      : (listed.find((m) => m.id.toLowerCase() === current)?.id ?? listed.find((m) => m.group === "Claude" && current.includes(m.id))?.id);
     const items = modelItems("claude", now, (m) => {
       if (!m) return;
       if (a.state === "working" || a.state === "starting") {

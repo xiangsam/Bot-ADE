@@ -427,6 +427,27 @@ test("models as people say them, and what the footer shows", async () => {
   expect(modelText({ model: "sonnet", usage: { context: 1, model: "claude-opus-5-5" }, modelChoice: { label: "Gemini 4 Hydrogen @ 300k" } })).toBe("Gemini 4 Hydrogen @ 300k");
 });
 
+test("the model menu checks what the pill shows: a model picked in Claude Code's own menu, by name", async () => {
+  const { modelMenu } = await import("./src/features/Composer");
+  const { providerModels } = await import("./src/store");
+  providerModels.set({
+    claude: {
+      models: [
+        { id: "gemini-neon", label: "Gemini 4 Neon · Antigravity", group: "Yours" },
+        { id: "deepseek-flash", label: "DeepSeek V4.1 Flash · routing group", group: "Yours" },
+      ],
+    } as any,
+  });
+  const checked = (a: object) => modelMenu({ id: "c1", provider: "claude", state: "idle", ...a } as any).find((i: any) => i.checked)?.label;
+  // Started on Gemini 4 Neon; /model's menu then set DeepSeek V4.1 Flash (no id in its reply).
+  expect(checked({ model: "gemini-neon", usage: { context: 1, model: "gemini-neon" }, modelChoice: { label: "DeepSeek V4.1 Flash" } })).toBe("DeepSeek V4.1 Flash · routing group");
+  // "/model deepseek-flash": by its id.
+  expect(checked({ model: "gemini-neon", modelChoice: { id: "deepseek-flash", label: "DeepSeek V4.1 Flash" } })).toBe("DeepSeek V4.1 Flash · routing group");
+  // No choice since the last reply: the model the reply named.
+  expect(checked({ model: "deepseek-flash", usage: { context: 1, model: "gemini-neon" } })).toBe("Gemini 4 Neon · Antigravity");
+  providerModels.set({});
+});
+
 test("the git action follows the branch: commit, push, pull request, or why not", async () => {
   const { nextAction, prText } = await import("./src/features/Git");
   const st = (o: object) => ({ branch: "ade/x", detached: false, ahead: 0, behind: 0, dirty: 0, hasCommits: true, gh: true, remote: "origin", upstream: "origin/ade/x", ...o }) as any;
