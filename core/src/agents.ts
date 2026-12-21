@@ -402,6 +402,9 @@ export class Session {
   lastTranscriptMs = 0;
   /** When transcript lines last arrived (now, not their dates). */
   lastLinesMs = 0;
+  /** Codex and Pi: the model a "/model <id>" switched to, shown until a reply names another than
+   * the one named when it was sent (`reply`); Claude Code's own reply says it (projector). */
+  modelAsked?: { id: string; reply?: string };
   /** Claude Code replied and only waits on its background sub-agents or shells (see followBackgroundWaits). */
   bgWaiting?: boolean;
   lastText?: string;
@@ -850,6 +853,11 @@ export class AgentManager extends EventEmitter {
       s.effortSet = true;
       // An earlier /effort's reply, read after ADE changed it again: not taken over the new one.
       if (!this.effortHeld(s, effortChose)) s.effortNow = effortChose;
+    }
+    // A reply since Codex's or Pi's /model names the model it runs: that is the news now.
+    if (s.modelAsked && s.projector?.usage?.model && s.projector.usage.model !== s.modelAsked.reply) {
+      s.modelAsked = undefined;
+      this.markDirty(s.id);
     }
     // A /model that named its model: Resume, Fork and Restore start on it, not the one it began with.
     const chose = s.provider === "claude" ? s.projector?.modelChoice?.id : undefined;
@@ -1356,7 +1364,7 @@ export class AgentManager extends EventEmitter {
       providerLabel: def.label,
       model: s.term.labels?.[L.model],
       usage: this.usageOf(s),
-      modelChoice: s.provider === "claude" ? s.projector?.modelChoice : undefined,
+      modelChoice: s.provider === "claude" ? s.projector?.modelChoice : s.modelAsked ? { id: s.modelAsked.id, label: s.modelAsked.id } : undefined,
       modeLabel: s.modeNow ?? MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       effort: s.provider === "claude" || s.provider === "codex" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
       fast: (s.provider === "codex" && s.term.labels?.[L.fast] === "1") || undefined,
@@ -1810,7 +1818,23 @@ export class AgentManager extends EventEmitter {
       this.queueMessage(s.id, text, images);
       return { started: false, queued: true };
     }
-    return this.inOrder(s, () => this.sendNow(s, text, images));
+    const asked = s.provider === "codex" || s.provider === "pi" ? /^\/model\s+(\S+)\s*$/.exec(text.trim())?.[1] : undefined;
+    return this.inOrder(s, async () => {
+      const r = await this.sendNow(s, text, images);
+      if (asked) this.notedModel(s, asked);
+      return r;
+    });
+  }
+
+  /** Codex or Pi took "/model <id>": shown at once (their transcripts name a model only with the
+   * next reply), and Resume, Fork and Restore start on it. */
+  private notedModel(s: Session, id: string) {
+    s.modelAsked = { id, reply: s.projector?.usage?.model };
+    if (s.term.labels?.[L.model] !== id) {
+      s.term.labels = { ...(s.term.labels ?? {}), [L.model]: id };
+      this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.model]: id } }).catch(() => {});
+    }
+    this.markDirty(s.id);
   }
 
   /** Whether a message to this ended agent may resume its CLI: one Shepherd snoozed, or any agent
@@ -2290,7 +2314,7 @@ export class AgentManager extends EventEmitter {
       const at = listed?.compactAt ?? (id ? list.compactBy?.[bareModel(id)] : undefined) ?? list.compactAt;
       return { window, compactAt: at && (!window || at < window) ? at : undefined };
     }
-    for (const id of [replied, launched]) {
+    for (const id of [s.modelAsked?.id, replied, launched]) {
       if (!id) continue;
       // Pi's replies name the model alone ("auto/deepseek-flash"); its list, "provider/model".
       const m = list.models.find((x) => x.id === id) ?? list.models.find((x) => x.id.endsWith(`/${id}`));

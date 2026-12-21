@@ -448,6 +448,38 @@ test("the model menu checks what the pill shows: a model picked in Claude Code's
   providerModels.set({});
 });
 
+test("Codex's and Pi's model menus list their models, check the one running, and switch by /model", async () => {
+  const { modelMenu, modelText } = await import("./src/features/Composer");
+  const { providerModels } = await import("./src/store");
+  const { core } = await import("./src/lib/core");
+  const sent: string[] = [];
+  const was = (core as any).call;
+  (core as any).call = async (m: string, p: any) => (sent.push(`${m} ${p?.text ?? ""}`.trim()), m === "agents.queue" ? { key: "k" } : {});
+  providerModels.set({
+    codex: { models: [{ id: "gpt-a", label: "GPT A" }, { id: "gpt-b", label: "GPT B" }] } as any,
+    pi: { models: [{ id: "magpie/auto/flash", label: "auto/flash", group: "magpie" }, { id: "magpie/auto/pro", label: "auto/pro", group: "magpie" }] } as any,
+  });
+  const cx = { id: "x1", provider: "codex", providerLabel: "Codex", state: "idle", model: "gpt-a", usage: { context: 1, model: "gpt-a" } } as any;
+  const items = modelMenu(cx);
+  expect(items.find((i: any) => i.checked)?.label).toBe("GPT A");
+  expect(items.some((i: any) => i.label === "Choose in Terminal…" || i.label === "Other…")).toBe(true);
+  expect(modelText(cx)).toBe("GPT A");
+  items.find((i: any) => i.label === "GPT B")!.onSelect();
+  // Pi's reply names its model without the provider: the listed one it is.
+  const pi = { id: "p1", provider: "pi", providerLabel: "Pi", state: "working", usage: { context: 1, model: "auto/flash" } } as any;
+  const pitems = modelMenu(pi);
+  expect(pitems.find((i: any) => i.checked)?.label).toBe("auto/flash");
+  // Mid-turn: queued for the turn's end, not typed into a CLI that refuses it.
+  pitems.find((i: any) => i.label === "auto/pro")!.onSelect();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(sent).toContain("agents.send /model gpt-b");
+  expect(sent).toContain("agents.queue /model magpie/auto/pro");
+  // Nothing listed (the CLI isn't installed, or didn't answer): only the terminal's menu.
+  providerModels.set({});
+  expect(modelMenu(cx).map((i: any) => i.label)).toContain("Choose in Terminal…");
+  (core as any).call = was;
+});
+
 test("the git action follows the branch: commit, push, pull request, or why not", async () => {
   const { nextAction, prText } = await import("./src/features/Git");
   const st = (o: object) => ({ branch: "ade/x", detached: false, ahead: 0, behind: 0, dirty: 0, hasCommits: true, gh: true, remote: "origin", upstream: "origin/ade/x", ...o }) as any;

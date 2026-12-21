@@ -41,6 +41,7 @@ import { shownState,
   setMode,
   setEffort,
   pickModel,
+  queueText,
   isStopping,
   inFlightSendsOf,
   setGoal,
@@ -826,10 +827,15 @@ function offlineInert(offline: boolean, items: any[]): any[] {
 
 /** The model in the footer: one chosen since the last reply (/model), else what the CLI last
  * answered with, else what it was started with. */
-export function modelText(a: Pick<Agent, "model" | "usage" | "modelChoice" | "machine">): string {
+export function modelText(a: Pick<Agent, "model" | "usage" | "modelChoice" | "machine"> & { provider?: Agent["provider"] }): string {
+  const p = a.provider === "codex" || a.provider === "pi" ? a.provider : "claude";
   const c = a.modelChoice;
-  if (c) return (c.id && modelName("claude", c.id, a.machine)) || c.label;
-  return modelLabel(a.usage?.model) ?? modelLabel(a.model) ?? "Default model";
+  if (c) return (c.id && modelName(p, c.id, a.machine)) || c.label;
+  if (p === "claude") return modelLabel(a.usage?.model) ?? modelLabel(a.model) ?? "Default model";
+  // Codex and Pi: the name their model list gives it (Pi's replies name the model without its provider).
+  const id = a.usage?.model ?? a.model;
+  const listed = id ? modelsOf(p, a.machine).find((m) => m.id === id || m.id.endsWith(`/${id}`)) : undefined;
+  return listed?.label ?? modelLabel(id) ?? "Default model";
 }
 
 function modeText(a: Agent): string {
@@ -877,11 +883,27 @@ export function modelMenu(a: Agent) {
     return items.slice(items[1]?.type === "separator" ? 2 : 1);
   }
   if (a.provider === "shell") return [{ label: "A terminal has no model", disabled: true }];
-  return [
-    { label: modelText(a), checked: true, disabled: true },
-    { type: "separator" as const },
-    { label: "Choose in Terminal…", onSelect: () => inTerminal(a, `Choose a model in ${a.providerLabel}'s menu.`, "/model") },
-  ];
+  // Codex ("/model <slug>") and Pi ("/model provider/model") switch at once by name; neither takes
+  // it mid-turn, so a pick then waits in the queue for the turn's end.
+  const p = a.provider;
+  const listed = modelsOf(p, a.machine);
+  const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? (current ? listed.find((m) => m.id.toLowerCase().endsWith(`/${current}`))?.id : undefined);
+  const terminal = () => inTerminal(a, `Choose a model in ${a.providerLabel}'s menu.`, "/model");
+  if (!listed.length)
+    return [
+      { label: modelText(a), checked: true, disabled: true },
+      { type: "separator" as const },
+      { label: "Choose in Terminal…", onSelect: terminal },
+    ];
+  const items = modelItems(p, now, (m) => {
+    if (!m) return;
+    const label = modelName(p, m, a.machine) ?? m;
+    if (a.state === "working" || a.state === "starting" || a.state === "blocked") {
+      void queueText(a.id, `/model ${m}`);
+      modelAfter.set({ ...modelAfter(), [a.id]: label });
+    } else void pickModel(a.id, m, label);
+  }, terminal, a.machine);
+  return items.slice(items[1]?.type === "separator" ? 2 : 1);
 }
 
 /** Snoozed by Shepherd: its terminal is gone until a message wakes it. */

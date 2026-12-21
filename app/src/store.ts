@@ -1690,6 +1690,8 @@ export async function sendMessage(id: string, text: string, images: string[] = [
 
 /** Into ADE's queue, on the list at once (dimmed, Queued) under a key of its own until the core
  * gives it its own; that row's actions wait for that key. */
+/** Queues `text` behind the turn under way (Codex's and Pi's /model, which they refuse mid-turn). */
+export const queueText = (id: string, text: string) => queueMessage(id, text, []);
 async function queueMessage(id: string, text: string, images: string[]) {
   const temp: QueuedMessage = { key: `local:${++pendingKeys}`, text, images, ms: Date.now() };
   const local = holdName(`queue:${temp.key}`);
@@ -1862,7 +1864,7 @@ function withPicks(a: Agent): Agent {
   }
   return out;
 }
-/** Claude Code's model, by /model while it rests: the footer names it at once. */
+/** The model, by /model while the agent rests (Claude Code, Codex, Pi): the footer names it at once. */
 export async function pickModel(id: string, model: string, label: string) {
   const hold = holdName("model");
   holdPick(id, hold, { modelChoice: { id: model, label } }, (a) => a.modelChoice?.id?.toLowerCase() === model.toLowerCase());
