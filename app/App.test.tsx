@@ -480,6 +480,21 @@ test("Codex's and Pi's model menus list their models, check the one running, and
   (core as any).call = was;
 });
 
+test("Codex's menus: its four access levels (and Plan Mode, with an icon), and the model's efforts", async () => {
+  const { modeMenu, effortMenu } = await import("./src/features/Composer");
+  const { providerModels } = await import("./src/store");
+  providerModels.set({ codex: { models: [{ id: "gpt-a", label: "GPT A", efforts: ["low", "medium", "high"] }] } as any });
+  const cx = { id: "x1", provider: "codex", providerLabel: "Codex", state: "idle", model: "gpt-a", effort: "medium", modeLabel: "Default access" } as any;
+  const modes = modeMenu(cx).map((i: any) => i.label);
+  for (const m of ["Default access", "Read Only", "Ask for approval", "Approve for me", "Full Access", "Plan Mode"]) expect(modes).toContain(m);
+  expect(modeMenu(cx).find((i: any) => i.label === "Plan Mode")?.icon).toBe("pause");
+  expect(modeMenu(cx).find((i: any) => i.label === "Full Access")?.disabled).toBe(false);
+  const eff = effortMenu(cx);
+  expect(eff.filter((i: any) => ["Low", "Medium", "High"].includes(i.label)).length).toBe(3);
+  expect(eff.find((i: any) => i.checked)?.label).toBe("Medium");
+  providerModels.set({});
+});
+
 test("the git action follows the branch: commit, push, pull request, or why not", async () => {
   const { nextAction, prText } = await import("./src/features/Git");
   const st = (o: object) => ({ branch: "ade/x", detached: false, ahead: 0, behind: 0, dirty: 0, hasCommits: true, gh: true, remote: "origin", upstream: "origin/ade/x", ...o }) as any;

@@ -1798,7 +1798,14 @@ export async function cycleMode(id: string) {
 export async function setMode(id: string, mode: string) {
   const hold = holdName("mode");
   holdPick(id, hold, { modeLabel: mode }, (a) => a.modeLabel === mode, 20_000);
-  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string }>("agents.setMode", { id, mode })));
+  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string; queued?: boolean }>("agents.setMode", { id, mode })));
+  // Codex takes /permissions once its turn is over: it waits in the queue, and the button keeps
+  // what the CLI runs now.
+  if (r?.queued) {
+    dropPick(id, hold);
+    toast(`Switches to ${mode} after this turn`);
+    return;
+  }
   if (r?.mode === mode) return;
   dropPick(id, hold);
   if (r?.mode) patchAgent(id, { modeLabel: r.mode });
@@ -1875,13 +1882,19 @@ export async function pickModel(id: string, model: string, label: string) {
     toast(`Couldn't change the model: ${errorText(e, id)}`, "error");
   }
 }
-/** Claude Code's effort, by /effort (which Claude also keeps as its default for new sessions). */
+/** The effort: Claude Code's by /effort (which it also keeps as its default for new sessions),
+ * Codex's by /model <slug> --reasoning=<level> (queued while a turn runs). */
 export async function setEffort(id: string, effort: string) {
   const hold = holdName("effort");
   holdPick(id, hold, { effort }, (a) => a.effort === effort);
-  const r = await run("Couldn't change the effort", () => core.call<{ effort?: string } | null>("agents.setEffort", { id, effort }));
+  const r = await run("Couldn't change the effort", () => core.call<{ effort?: string; queued?: boolean } | null>("agents.setEffort", { id, effort }));
   if (r === undefined) {
     dropPick(id, hold);
+    return;
+  }
+  if (r?.queued) {
+    dropPick(id, hold);
+    toast(`Switches to ${effortLabel(effort)} after this turn`);
     return;
   }
   // Said once the CLI has it, never before an error.

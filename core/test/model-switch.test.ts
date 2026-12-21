@@ -52,3 +52,33 @@ test("Pi's thinking level is set with /thinking <level>, by its label or id, wit
   assert.equal(mgr.view(s).modeLabel, "Thinking off");
   await assert.rejects(mgr.setMode("p", "Turbo"), /isn't one of Pi's thinking levels/);
 });
+
+test("Codex: access levels by /permissions <profile>, effort by /model <slug> --reasoning; queued mid-turn", async () => {
+  const mgr: any = new AgentManager();
+  mgr.hc = { async call() { return {}; } };
+  const typed: string[] = [];
+  mgr.sendNow = async (_s: any, text: string) => (typed.push(text), { started: false });
+  mgr.connected = true;
+  const s: any = new Session("c", "codex", { id: "c", address: "t-c", cwd: "/tmp/p", state: "live", labels: { "ade-model": "gpt-a" }, created_ms: 0, status: { state: "idle" } } as any);
+  s.projector = { usage: { context: 1, model: "gpt-a" } };
+  mgr.sessions.set("c", s);
+  assert.deepEqual(await mgr.setMode("c", "Read Only"), { mode: "Read Only" });
+  assert.deepEqual(await mgr.setMode("c", "Approve for me"), { mode: "Approve for me" });
+  assert.deepEqual(await mgr.setMode("c", "Full Access"), { mode: "Full Access" });
+  assert.deepEqual(await mgr.setEffort("c", "high"), { effort: "high" });
+  assert.deepEqual(typed, [
+    "/permissions :read-only",
+    "/permissions :workspace --approval-policy=on-request --reviewer=auto_review",
+    "/permissions :danger-full-access --approval-policy=never",
+    "/model gpt-a --reasoning=high",
+  ]);
+  const v = mgr.view(s);
+  assert.deepEqual([v.modeLabel, v.effort, s.term.labels["ade-mode"]], ["Full Access", "high", "full-access"]);
+  // Mid-turn: into the queue, not typed into a CLI that refuses it.
+  s.term.status = { state: "working" };
+  assert.deepEqual(await mgr.setMode("c", "Ask for approval"), { mode: "Ask for approval", queued: true });
+  assert.deepEqual(await mgr.setEffort("c", "low"), { effort: "low", queued: true });
+  assert.deepEqual(mgr.state.state.queue.c.map((m: any) => m.text), ["/permissions :workspace --approval-policy=on-request --reviewer=user", "/model gpt-a --reasoning=low"]);
+  assert.equal(typed.length, 4);
+  await assert.rejects(mgr.setMode("c", "Turbo"), /isn't one of Codex's access levels/);
+});

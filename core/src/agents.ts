@@ -172,6 +172,15 @@ export function goalText(text: unknown): string {
 
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
+/** Codex's access levels (MODES.codex) as "/permissions" sets them on a running session: its
+ * built-in profiles, with the approval policy and reviewer each level means. */
+export const CODEX_ACCESS: { id: string; command: string }[] = [
+  { id: "read-only", command: "/permissions :read-only" },
+  { id: "on-request", command: "/permissions :workspace --approval-policy=on-request --reviewer=user" },
+  { id: "approve-for-me", command: "/permissions :workspace --approval-policy=on-request --reviewer=auto_review" },
+  { id: "full-access", command: "/permissions :danger-full-access --approval-policy=never" },
+];
+
 /** The most sub-agents and background shells an agent view lists. */
 export const TASKS_SHOWN = 12;
 
@@ -1818,12 +1827,55 @@ export class AgentManager extends EventEmitter {
       this.queueMessage(s.id, text, images);
       return { started: false, queued: true };
     }
-    const asked = s.provider === "codex" || s.provider === "pi" ? /^\/model\s+(\S+)\s*$/.exec(text.trim())?.[1] : undefined;
     return this.inOrder(s, async () => {
       const r = await this.sendNow(s, text, images);
-      if (asked) this.notedModel(s, asked);
+      this.noteCommand(s, text.trim());
       return r;
     });
+  }
+
+  /** What a command Codex or Pi took by name changed, shown at once (their transcripts say it only
+   * with the next reply, if at all): Codex's "/model <slug> [--reasoning=<level>]" and
+   * "/permissions <profile> …", Pi's "/model <id>" and "/thinking <level>". Typed by the user,
+   * sent from a menu or from the queue alike. */
+  private noteCommand(s: Session, text: string) {
+    if (s.provider !== "codex" && s.provider !== "pi") return;
+    const model = /^\/model\s+(\S+)((?:\s+--(?:reasoning|speed)=\S+)*)\s*$/.exec(text);
+    if (model) {
+      this.notedModel(s, model[1]!);
+      const effort = /--reasoning=(\S+)/.exec(model[2] ?? "")?.[1];
+      if (effort && s.provider === "codex") {
+        s.effortNow = effort;
+        s.effortSet = true;
+        // Its footer redraws a moment later: an older level read meanwhile isn't taken.
+        s.effortPicked = { effort, until: Date.now() + 15_000 };
+        s.term.labels = { ...(s.term.labels ?? {}), [L.effort]: effort };
+        this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.effort]: effort } }).catch(() => {});
+        this.markDirty(s.id);
+      }
+      return;
+    }
+    const level = s.provider === "pi" ? /^\/thinking\s+(\S+)\s*$/.exec(text)?.[1] : undefined;
+    const access = s.provider === "codex" ? CODEX_ACCESS.find((a) => a.command === text) : undefined;
+    const opt = level ? MODES.pi?.options.find((o) => o.id === level) : access ? MODES.codex?.options.find((o) => o.id === access.id) : undefined;
+    if (!opt) return;
+    s.modeNow = opt.label;
+    if (s.term.labels?.[L.mode] !== opt.id) {
+      s.term.labels = { ...(s.term.labels ?? {}), [L.mode]: opt.id };
+      this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.mode]: opt.id } }).catch(() => {});
+    }
+    this.markDirty(s.id);
+  }
+
+  /** A command for a running Codex: now while it rests, else queued for the turn's end (it refuses
+   * /permissions and /model mid-turn). */
+  private sendOrQueue(s: Session, text: string): Promise<{ queued?: boolean }> {
+    const st = this.viewState(s);
+    if (st === "working" || st === "starting" || st === "blocked") {
+      this.queueMessage(s.id, text);
+      return Promise.resolve({ queued: true });
+    }
+    return this.send(s.id, text).then(() => ({}));
   }
 
   /** Codex or Pi took "/model <id>": shown at once (their transcripts name a model only with the
@@ -2103,20 +2155,24 @@ export class AgentManager extends EventEmitter {
   /** A mode chosen by name ("Plan", "High"): the CLIs only cycle (⇧⇥), so this steps through
    * the cycle, reading the screen after each step, until the screen shows it. A mode this session
    * never reaches (not enabled for it) ends the cycle where it began, and says so. */
-  async setMode(id: string, target: string): Promise<{ mode?: string }> {
+  async setMode(id: string, target: string): Promise<{ mode?: string; queued?: boolean }> {
     const s = this.need(id);
-    if (s.provider !== "claude" && s.provider !== "pi") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
+    if (s.provider !== "claude" && s.provider !== "pi" && s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
-    // Pi sets its thinking level by name (/thinking <level>), at any time: nothing to read or cycle.
+    // Pi sets its thinking level by name (/thinking <level>), at any time; Codex its access level by
+    // profile (/permissions <profile> …), once its turn is over: nothing to read or cycle.
     if (s.provider === "pi") {
       const opt = MODES.pi?.options.find((o) => o.label === target || o.id === target);
       if (!opt) throw new Error(`“${target}” isn't one of Pi's thinking levels.`);
-      return this.inOrder(s, async () => {
-        await this.sendNow(s, `/thinking ${opt.id}`, []);
-        s.modeNow = opt.label;
-        this.markDirty(id);
-        return { mode: opt.label };
-      });
+      await this.send(id, `/thinking ${opt.id}`);
+      return { mode: opt.label };
+    }
+    if (s.provider === "codex") {
+      const opt = MODES.codex?.options.find((o) => o.label === target || o.id === target);
+      const access = opt && CODEX_ACCESS.find((a) => a.id === opt.id);
+      if (!opt || !access) throw new Error(`“${target}” isn't one of Codex's access levels.`);
+      const r = await this.sendOrQueue(s, access.command);
+      return { mode: opt.label, ...(r.queued ? { queued: true } : {}) };
     }
     s.modeBusy = true;
     try {
@@ -2163,10 +2219,18 @@ export class AgentManager extends EventEmitter {
 
   /** Claude Code: a new effort, with its /effort. Claude also keeps it as the user's default for
    * new sessions (its own doing). Codex changes effort in its /model menu, so not here. */
-  async setEffort(id: string, effort: string): Promise<{ effort?: string }> {
+  async setEffort(id: string, effort: string): Promise<{ effort?: string; queued?: boolean }> {
     const hc = this.needHc();
     const s = this.need(id);
-    if (s.provider === "codex") throw new Error("Codex changes its effort in its /model menu.");
+    if (s.provider === "codex") {
+      // Codex takes the effort with its model: "/model <slug> --reasoning=<level>".
+      const model = s.modelAsked?.id ?? s.projector?.usage?.model ?? s.term.labels?.[L.model] ?? knownModels()?.codex?.default;
+      if (!model) throw new Error("Codex hasn't said which model it runs yet. Change the effort in the terminal.");
+      if (!/^[a-z]+$/.test(effort)) throw new Error(`“${effort}” isn't a reasoning effort.`);
+      if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+      const r = await this.sendOrQueue(s, `/model ${model} --reasoning=${effort}`);
+      return { effort, ...(r.queued ? { queued: true } : {}) };
+    }
     if (s.provider !== "claude") throw new Error(`${PROVIDERS[s.provider].label} has no effort to set.`);
     if (!EFFORTS.claude.some((e) => e.id === effort)) throw new Error(`“${effort}” isn't one of Claude Code's efforts.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });

@@ -938,18 +938,35 @@ export function effortMenu(a: Agent): any[] {
         ? [sep, { label: "Fast Mode…", icon: "bolt", disabled: snoozed(a), onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") }]
         : []),
     ];
-  if (a.provider === "codex")
+  if (a.provider === "codex") {
+    // The levels the model it runs lists; picked with "/model <slug> --reasoning=<level>".
+    const model = a.modelChoice?.id ?? a.usage?.model ?? a.model ?? "";
+    const levels = effortsFor("codex", model, a.machine);
     return [
       { label: "Reasoning effort", disabled: true },
-      { label: a.effort ? effortText(a) : "Model default", checked: true, disabled: true },
+      ...(levels.length
+        ? [
+            ...(a.effort ? [] : [{ label: "Model default", checked: true, disabled: true }]),
+            ...levels.map((o) => ({
+              label: o.label,
+              checked: o.id === a.effort,
+              disabled: !!a.prompt || snoozed(a),
+              onSelect: () => o.id !== a.effort && void setEffort(a.id, o.id),
+            })),
+          ]
+        : [{ label: a.effort ? effortText(a) : "Model default", checked: true, disabled: true }]),
       ...(a.fast ? [{ label: "Fast mode", icon: "bolt", checked: true, disabled: true }] : []),
       sep,
       { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
     ];
+  }
   return [];
 }
 
 /** The start modes, the current one checked; a running CLI changes them in its own terminal. */
+/** Codex's access levels as its /permissions sets them (core CODEX_ACCESS), by their labels. */
+const CODEX_ACCESS_LEVELS = ["Read Only", "Ask for approval", "Approve for me", "Full Access"];
+
 export function modeMenu(a: Agent): any[] {
   const set = modesOn(a.machine, a.provider);
   const hint =
@@ -959,9 +976,10 @@ export function modeMenu(a: Agent): any[] {
         ? ["Choose the access level in Codex's menu.", "/permissions"]
         : ["Press ⇧⇥ in the terminal to cycle the thinking level.", undefined];
   const current = a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
-  // Claude Code and Pi: pick one (the core steps ⇧⇥ to it); the one it's on stays listed even if
-  // it's not among the usual (Bypass permissions, Manual). Codex picks in its own menu.
-  const names = cyclesMode(a) ? RUNNING_MODES[a.provider] ?? [] : [];
+  // Claude Code and Pi: pick one (the core steps ⇧⇥ to it, or sends Pi's /thinking); Codex: one of
+  // its access levels. The one it's on stays listed even if it's not among them (Default access).
+  // Codex: its access levels, set by /permissions <profile> (the core waits for the turn's end).
+  const names = cyclesMode(a) ? RUNNING_MODES[a.provider] ?? [] : a.provider === "codex" && a.state !== "ended" ? CODEX_ACCESS_LEVELS : [];
   const list = names.includes(current) || !names.length ? names : [current, ...names];
   return [
     { label: set?.label ?? "Mode", disabled: true },
@@ -971,7 +989,7 @@ export function modeMenu(a: Agent): any[] {
     { type: "separator" as const },
     // Codex's Plan mode sits beside its access level, toggled in place.
     ...(a.provider === "codex" && a.state !== "ended"
-      ? [{ label: "Plan Mode", checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
+      ? [{ label: "Plan Mode", icon: modeIcon("codex", "plan"), checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
       : []),
     { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
