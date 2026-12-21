@@ -38,6 +38,8 @@ export type ChatItem =
       sub?: SubRef;
       /** "shell": a command the CLI runs on in the background; the row runs until it ends. */
       bg?: "shell";
+      /** The herdr-core terminal a Pi sub-agent or background task runs in (Shepherd's Pi tools). */
+      term?: string;
       /** Image files it showed or made (Codex's view_image and image generation), as thumbnails. */
       imagePaths?: string[];
       ts?: string;

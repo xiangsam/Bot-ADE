@@ -1,4 +1,5 @@
 // Harness definitions: how to start/resume each CLI and where its transcript lives.
+import { resolveHcBinary } from "./hc.ts";
 import { ClaudeProjector, claudeTranscriptPath } from "./claude.ts";
 import { CodexProjector, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { PiProjector, piSessionPath } from "./pi.ts";
@@ -28,8 +29,10 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Pi: ADE's extension reports the session to the same hook file (ext/ade-pi-session.ts). */
 const PI_EXTENSION = decodeURIComponent(new URL("../ext/ade-pi-session.ts", import.meta.url).pathname);
+/** Pi: sub-agents and background shells, as herdr-core terminals (ext/ade-pi-tools.ts). */
+const PI_TOOLS = decodeURIComponent(new URL("../ext/ade-pi-tools.ts", import.meta.url).pathname);
 function piArgs(adeId: string, args: string[]): string[] {
-  return ["env", `ADE_SESSION_HOOK=${sessionHookFile(adeId)}`, "pi", "-e", PI_EXTENSION, ...args];
+  return ["env", `ADE_SESSION_HOOK=${sessionHookFile(adeId)}`, `ADE_HC=${resolveHcBinary()}`, "pi", "-e", PI_EXTENSION, "-e", PI_TOOLS, ...args];
 }
 
 /** Claude Code: a per-launch settings layer whose SessionStart hook records the session. */

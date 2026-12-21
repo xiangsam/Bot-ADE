@@ -37,6 +37,32 @@ export function piSessionPath(cwd: string, sessionId: string): string | undefine
 // Pi's built-in tool names are lowercase; map them to the shared titles.
 const PI_TOOL: Record<string, string> = { bash: "Bash", read: "Read", write: "Write", edit: "Edit", grep: "Grep", find: "Glob", ls: "Glob" };
 
+/** Shepherd's Pi tools (ext/ade-pi-tools.ts): sub-agents and background shells. */
+const TASK_MESSAGE = "ade_task";
+const TASK_TOOLS = new Set(["subagent_run", "subagent_message", "subagent_stop", "background_run", "background_output", "background_stop", "background_tasks"]);
+
+/** Titles for Shepherd's Pi tools; undefined for any other tool. */
+function taskTitle(name: string, a: any): { title: string; detail?: string; diff?: string } | undefined {
+  const who = typeof a?.id === "string" ? a.id : "";
+  switch (name) {
+    case "subagent_run":
+      return { title: `Agent · ${String(a?.name || String(a?.task ?? "").split(/\s+/).slice(0, 4).join(" ") || "sub-agent")}`, detail: typeof a?.task === "string" ? a.task : undefined };
+    case "subagent_message":
+      return { title: `Message ${who}`, detail: typeof a?.message === "string" ? a.message : undefined };
+    case "subagent_stop":
+      return { title: `Stop ${who}` };
+    case "background_run":
+      return { title: clip(String(a?.command ?? "").split("\n")[0] ?? "", 80), detail: typeof a?.command === "string" ? a.command : undefined };
+    case "background_output":
+      return { title: `Read output of ${who}` };
+    case "background_stop":
+      return { title: `Stop ${who}` };
+    case "background_tasks":
+      return { title: "List background tasks" };
+  }
+  return undefined;
+}
+
 /** Text of a message's content: a string, or its text blocks. */
 const textOf = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n") : "";
@@ -172,6 +198,13 @@ export class PiProjector {
       if (typeof o.modelId === "string" && o.modelId) this.usage = { ...(this.usage ?? { context: 0 }), model: o.modelId };
     } else if (o.type === "thinking_level_change") {
       if (typeof o.thinkingLevel === "string" && o.thinkingLevel) this.thinkingLevel = o.thinkingLevel;
+    } else if (o.type === "custom_message" && o.customType === TASK_MESSAGE) {
+      // Shepherd's Pi tools: a sub-agent's reply or a background task's end settles its row.
+      const t = this.tools.get(String(o.details?.call ?? ""));
+      if (t) {
+        this.taskEnded(t, o.details ?? {});
+        upserts.push({ ...t });
+      }
     } else if (o.type === "custom_message") {
       // An extension's message the user sees (a goal's event, a tool's report); hidden ones aren't.
       const text = textOf(o.content).trim();
@@ -215,8 +248,9 @@ export class PiProjector {
         if (b.type === "text" && b.text?.trim()) upserts.push({ id, kind: "assistant", text: b.text, ts });
         else if (b.type === "thinking" && b.thinking?.trim()) upserts.push({ id, kind: "thinking", text: b.thinking, ts });
         else if (b.type === "toolCall") {
-          const { title, detail, diff } = toolTitle(PI_TOOL[b.name] ?? b.name, b.arguments);
+          const { title, detail, diff } = taskTitle(b.name, b.arguments) ?? toolTitle(PI_TOOL[b.name] ?? b.name, b.arguments);
           const item: Extract<ChatItem, { kind: "tool" }> = { id: b.id ?? id, kind: "tool", name: b.name, title, detail, diff, status: "running", ts };
+          if (b.name === "background_run") item.bg = "shell";
           this.tools.set(item.id, item);
           upserts.push({ ...item });
         }
@@ -229,6 +263,8 @@ export class PiProjector {
         // Running tools of an interrupted turn never get results.
         for (const t of this.tools.values())
           if (t.status === "running") {
+            // A started sub-agent or background task runs on: its end settles it.
+            if (t.sub || (t.bg && t.term)) continue;
             if (t.todos) this.todos.stale(t.id);
             t.status = "error";
             t.result = "Interrupted";
@@ -236,6 +272,26 @@ export class PiProjector {
           }
       }
       this.turnState = m.stopReason === "toolUse" ? "working" : "done";
+    } else if (m.role === "toolResult" && !m.isError && TASK_TOOLS.has(String(m.toolName ?? this.tools.get(m.toolCallId)?.name))) {
+      const t = this.tools.get(m.toolCallId);
+      const d = m.details ?? {};
+      if (t && (t.name === "subagent_run" || t.name === "background_run")) {
+        // Started: it runs on, in its own terminal, until its end comes back.
+        t.term = typeof d.id === "string" ? d.id : undefined;
+        if (t.name === "subagent_run" && typeof d.session === "string") t.sub = { ref: `pi:${d.session}`, name: typeof d.name === "string" ? d.name : undefined };
+        Object.assign(t, toolOutput(this.full, t.id, resultText(m.content)));
+        upserts.push({ ...t });
+      } else if (t) {
+        t.status = "done";
+        Object.assign(t, toolOutput(this.full, t.id, resultText(m.content)));
+        upserts.push({ ...t });
+        // A follow-up to a sub-agent: its row runs again.
+        const row = t.name === "subagent_message" ? this.tools.get(String(d.call ?? "")) : undefined;
+        if (row && row.status !== "running") {
+          row.status = "running";
+          upserts.push({ ...row });
+        }
+      }
     } else if (m.role === "toolResult") {
       const t = this.tools.get(m.toolCallId);
       if (t) {
@@ -262,6 +318,20 @@ export class PiProjector {
       });
     }
     return { upserts, title: this.title };
+  }
+
+  /** A task's end (ext/ade-pi-tools.ts's message): its row's status and what it said. */
+  private taskEnded(t: Extract<ChatItem, { kind: "tool" }>, d: any) {
+    const st = String(d.status ?? "");
+    if (st === "blocked") {
+      t.result = "Waiting for an answer in its terminal";
+      return;
+    }
+    t.status = st === "done" ? "done" : "error";
+    if (st === "stopped") t.result = "Stopped";
+    else if (t.sub && typeof d.reply === "string") Object.assign(t, toolOutput(this.full, t.id, d.reply));
+    else if (t.bg && typeof d.output === "string") Object.assign(t, toolOutput(this.full, t.id, d.output));
+    else if (t.bg && typeof d.exit === "number") t.result = `Exited with code ${d.exit}`;
   }
 
   private addCost(u: any) {

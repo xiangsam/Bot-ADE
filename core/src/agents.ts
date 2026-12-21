@@ -14,7 +14,7 @@ import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnS
 import { bareModel, claudeWindow, codexEfforts, knownModels, listModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
-import type { PiProjector } from "./pi.ts";
+import { piSessionPath, type PiProjector } from "./pi.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { ClaudeWorkflows } from "./workflows.ts";
 import { codexBuiltin } from "./slash.ts";
@@ -1980,6 +1980,15 @@ export class AgentManager extends EventEmitter {
   /** Codex's /stop: its background terminals end. Sent now while it rests, else after the turn. */
   async stopShells(id: string): Promise<{ queued?: boolean }> {
     const s = this.need(id);
+    if (s.provider === "pi") {
+      // Shepherd's Pi tools run each in a terminal of its own: end those; Pi hears of each end.
+      const hc = this.needHc();
+      for (const tid of s.tasks) {
+        const it = s.items.get(tid);
+        if (it?.kind === "tool" && it.bg === "shell" && it.status === "running" && it.term) await hc.call("terminal.kill", { terminal: it.term }).catch(() => {});
+      }
+      return {};
+    }
     if (s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label} has no /stop.`);
     return this.sendOrQueue(s, "/stop");
   }
@@ -3476,6 +3485,11 @@ export class AgentManager extends EventEmitter {
     if (r.provider === "codex") {
       const path = codexChildPath(r.id);
       return { provider: "codex", path, resolve: () => codexChildPath(r.id), header };
+    }
+    if (r.provider === "pi") {
+      // Shepherd's Pi tools start a sub-agent as another Pi with this session id.
+      const find = () => piSessionPath(s.term.cwd, r.id);
+      return { provider: "pi", path: find(), resolve: find, header };
     }
     const session = () => s.tail?.file ?? "";
     const path = claudeSubagentFile(session(), r.id, dirs);

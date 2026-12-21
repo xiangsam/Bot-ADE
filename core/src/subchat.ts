@@ -6,6 +6,7 @@ import { zstdDecompressSync } from "node:zlib";
 import { releaseOutputs, syncSub, type ChatItem, type SubRef } from "./chat.ts";
 import { ClaudeProjector } from "./claude.ts";
 import { CodexProjector, codexRolloutPath } from "./codex.ts";
+import { PiProjector } from "./pi.ts";
 import { JsonlTail } from "./tail.ts";
 
 /** What the sheet's header shows. `missing`: no transcript yet (a meta file can come first). */
@@ -23,9 +24,9 @@ const ID = /^[\w-]{1,80}$/;
 const ZST_MAX = 32 << 20;
 const ZST_OUT_MAX = 256 << 20;
 
-export function parseSubRef(ref: string): { provider: "claude" | "codex"; id: string } | undefined {
-  const m = /^(claude|codex):(.+)$/.exec(ref);
-  return m && ID.test(m[2]) ? { provider: m[1] as "claude" | "codex", id: m[2] } : undefined;
+export function parseSubRef(ref: string): { provider: "claude" | "codex" | "pi"; id: string } | undefined {
+  const m = /^(claude|codex|pi):(.+)$/.exec(ref);
+  return m && ID.test(m[2]) ? { provider: m[1] as "claude" | "codex" | "pi", id: m[2] } : undefined;
 }
 
 /** A Claude sub-agent's transcript: in <session>/subagents/ (nested ones too), in a workflow run's
@@ -58,7 +59,7 @@ export function claudeSubagentMeta(jsonl: string): any {
 
 /** Where its chat's lines come from, and what the parent's row already says of it. */
 export interface SubSource {
-  provider: "claude" | "codex";
+  provider: "claude" | "codex" | "pi";
   /** The transcript now; `resolve` finds it again while it is missing. */
   path?: string;
   resolve?: () => string | undefined;
@@ -82,7 +83,7 @@ function zstLines(path: string): string[] {
 export class SubChat {
   key: string;
   header: SubHeader;
-  projector: ClaudeProjector | CodexProjector;
+  projector: ClaudeProjector | CodexProjector | PiProjector;
   items = new Map<string, ChatItem>();
   order: string[] = [];
   pos = new Map<string, number>();
@@ -97,7 +98,7 @@ export class SubChat {
     this.key = key;
     this.src = src;
     this.header = { ...src.header, missing: !src.path || !existsSync(src.path) };
-    this.projector = src.provider === "claude" ? new ClaudeProjector({ sidechain: true }) : new CodexProjector({ child: true });
+    this.projector = src.provider === "claude" ? new ClaudeProjector({ sidechain: true }) : src.provider === "pi" ? new PiProjector() : new CodexProjector({ child: true });
   }
 
   /** Read what is there now; follow it on, unless it is a finished, packed one. */

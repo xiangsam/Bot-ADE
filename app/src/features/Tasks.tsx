@@ -41,7 +41,7 @@ export function taskItems(agent: string, tasks: readonly AgentTask[], provider?:
   const agents = group("agent", "Sub-agents");
   const shells = group("shell", "Background shells");
   const stop: PickItem[] =
-    provider === "codex" && tasks.some((t) => t.kind === "shell" && t.status === "running")
+    (provider === "codex" || provider === "pi") && tasks.some((t) => t.kind === "shell" && t.status === "running")
       ? [{ type: "separator" as const }, { label: "Stop Background Terminals", icon: "stop" as const, onSelect: () => void stopShells(agent) }]
       : [];
   return [...agents, ...(agents.length && shells.length ? [{ type: "separator" as const }] : []), ...shells, ...stop];
