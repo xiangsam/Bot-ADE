@@ -990,10 +990,21 @@ export class CodexProjector {
       t.sub = { ref: `codex:${thread}`, name: it.agent_nickname ?? it.agent_path ?? undefined, type: it.agent_role ?? undefined };
       if (t.status !== "running") t.status = "running";
       out.push({ ...t });
-    } else if (it.kind === "completed") {
+    } else {
       const t = this.tools.get(this.spawnByThread.get(thread) ?? "");
       if (!t) return;
-      t.status = "done";
+      const kind = String(it.kind ?? "");
+      // Codex 0.179: "interacted" when its parent gives it more to do (it runs again), "interrupted"
+      // by interrupt_agent (it stops, though Codex keeps it in its list), "completed" at its answer.
+      if (kind === "interacted" || kind === "resumed") {
+        if (t.status === "running") return;
+        t.status = "running";
+      } else if (/interrupt|cancel|abort/.test(kind)) {
+        t.status = "error";
+        t.result = "Interrupted";
+      } else if (/fail|error/.test(kind)) t.status = "error";
+      else if (kind === "completed" || kind === "closed") t.status = "done";
+      else return;
       out.push({ ...t });
     }
   }

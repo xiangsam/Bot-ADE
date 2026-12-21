@@ -150,3 +150,23 @@ test("Codex's \"Enable full access?\" over the chat, its composer still below, i
   assert.deepEqual(card.options.map((o) => [o.label.split(/\s{2,}/)[0], o.keys[0], !!o.selected]), [["Yes, continue anyway", "1", true], ["Cancel", "2", false]]);
   assert.equal(card.hint, "enter select · esc back");
 });
+
+test("Codex's chat with a sent message (\"› …\" and its wrapped lines) above its composer is no card", () => {
+  const screen = [
+    "  >_ OpenAI Codex (v0.179.0)",
+    "     /w/app",
+    "",
+    "› Spawn exactly one sub-agent with your agent-spawning tool. Its task: run the shell command sleep 40",
+    "  and reply with the output. Then wait for it with your wait tool and tell me what it said. Do not do the",
+    "  task yourself.",
+    "",
+    "• Started `/root/sleeper`",
+    "    ▸ • Waiting",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  gpt-5 medium · /w/app · Main [default]",
+    "  ← for agents · ? for shortcuts",
+  ].join("\n");
+  assert.equal(parsePrompt(screen), null);
+});

@@ -111,6 +111,21 @@ test("sub-agent chat: Codex spawn_agent is an Agent row that runs until its chil
   assert.deepEqual([answer.status, answer.result], ["done", "Drew it."]);
 });
 
+test("sub-agent chat: Codex 0.179's sub-agent runs again when given more, and stops when interrupted", () => {
+  const p = new CodexProjector();
+  const ev = (item: any) => j({ type: "event_msg", payload: { type: "item_completed", thread_id: "parent-1", item } });
+  const rows = (l: string) => p.push(l).upserts as any[];
+  rows(j({ type: "response_item", payload: { type: "function_call", name: "spawn_agent", namespace: "collaboration", call_id: "call_1", arguments: j({ task_name: "sleeper", message: "sleep 300" }) } }));
+  rows(ev({ type: "SubAgentActivity", id: "call_1", kind: "started", agent_thread_id: "0000-child-2", agent_path: "/root/sleeper" }));
+  assert.equal(rows(ev({ type: "SubAgentActivity", id: "subagent-completed-1", kind: "completed", agent_thread_id: "0000-child-2", agent_path: "/root/sleeper" }))[0].status, "done");
+  // send_input to it: running again.
+  const again = rows(ev({ type: "SubAgentActivity", id: "call_2", kind: "interacted", agent_thread_id: "0000-child-2", agent_path: "/root/sleeper" }))[0];
+  assert.deepEqual([again.id, again.status], ["call_1", "running"]);
+  // interrupt_agent: stopped (the menu and the sheet follow the row's status).
+  const stopped = rows(ev({ type: "SubAgentActivity", id: "call_3", kind: "interrupted", agent_thread_id: "0000-child-2", agent_path: "/root/sleeper" }))[0];
+  assert.deepEqual([stopped.id, stopped.status, stopped.result], ["call_1", "error", "Interrupted"]);
+});
+
 test("sub-agent chat: a forked Codex child skips its parent's replayed turn", () => {
   const p = new CodexProjector({ child: true });
   const meta = (id: string) => j({ type: "session_meta", payload: { id, cwd: "/tmp/x" } });

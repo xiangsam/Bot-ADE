@@ -39,10 +39,16 @@ export function parsePrompt(screen: string): PromptCard | null {
   // Find the last block of option lines.
   let end = -1;
   const blank = (i: number) => !(lines[i] ?? "").trim();
+  let overComposer = false;
   for (let i = lines.length - 1; i >= 0; i--) {
     // Codex's composer ("› Ask Codex…") stays below a dialog drawn over the chat (its "Enable full
     // access?"): one marked line alone between blank lines is no menu.
-    if (!NUMBERED.test(lines[i]) && MARKED.test(lines[i]) && blank(i - 1) && blank(i + 1)) continue;
+    if (!NUMBERED.test(lines[i]) && MARKED.test(lines[i]) && blank(i - 1) && blank(i + 1)) {
+      overComposer = true;
+      continue;
+    }
+    // Above it, only a numbered dialog: a sent message shows as "› …" with its wrapped lines too.
+    if (overComposer && !NUMBERED.test(lines[i])) continue;
     if (NUMBERED.test(lines[i]) || MARKED.test(lines[i])) {
       end = i;
       break;
@@ -65,6 +71,7 @@ export function parsePrompt(screen: string): PromptCard | null {
   if (lines.slice(start, end + 1).filter((l) => NUMBERED.test(l)).length >= 2) while (!NUMBERED.test(lines[start]!)) start++;
   const block = lines.slice(start, end + 1);
   const numbered = block.filter((l) => NUMBERED.test(l));
+  if (overComposer && numbered.length < 2) return null;
   let options: PromptOption[] = [];
   let submit: PromptCard["submit"];
   let submitRow = { label: "", selected: false };
