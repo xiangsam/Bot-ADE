@@ -44,7 +44,7 @@ jobs:
         run: scripts/build-dmg.sh dist
 
       # For Linux machines and the relay (README ▸ Other machines): fixed names, so
-      # releases/latest/download/<name> is always the newest, and their checksums.
+      # releases/latest/download/<name> is always the newest, and their checksums (the DMG's too).
       - name: Pack the Linux core and the relay
         run: |
           scripts/pack-core.sh --out dist/build --relay
@@ -53,6 +53,8 @@ jobs:
           cp dist/build/ade-relay-*.tar.gz dist/linux/ade-relay.tar.gz
           cp scripts/install-linux.sh scripts/install-relay.sh dist/linux/
           cd dist/linux && shasum -a 256 ade-core.tar.gz ade-relay.tar.gz install-linux.sh install-relay.sh > SHA256SUMS
+          # The DMG's too: Shepherd checks the one it downloads to update itself (core/src/update.ts).
+          cd .. && shasum -a 256 Shepherd-*.dmg >> linux/SHA256SUMS
 
       - uses: actions/upload-artifact@v5
         with:

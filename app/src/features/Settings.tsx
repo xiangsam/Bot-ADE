@@ -19,6 +19,10 @@ import {
   revealInFinder,
   setSetting,
   branchPrefix,
+  checkForUpdates,
+  downloadUpdate,
+  installUpdate,
+  updateState,
   setSettingsPane,
   settings,
   settingsWindow,
@@ -172,8 +176,58 @@ function General() {
           />
         </Row>
       </Group>
+      <Updates />
       <Worktrees />
     </>
+  );
+}
+
+/** Settings ▸ General ▸ Updates: this version, the newest one, and the one step to get it. */
+function Updates() {
+  const u = () => updateState();
+  const version = () => u()?.current ?? "";
+  const line = (): string => {
+    const s = u();
+    if (!s) return "";
+    if (!s.installable) return tr("This copy runs from source; it doesn't update itself.");
+    switch (s.status) {
+      case "checking":
+        return tr("Checking…");
+      case "current":
+        return tr("Up to date");
+      case "available":
+        return tr("Version %{v} is available", { v: s.latest ?? "" });
+      case "downloading":
+        return tr("Downloading %{v}… %{p}%", { v: s.latest ?? "", p: Math.round((s.progress ?? 0) * 100) });
+      case "ready":
+        return tr("Version %{v} is ready. Shepherd quits and opens again to install it.", { v: s.latest ?? "" });
+      default:
+        return "";
+    }
+  };
+  return (
+    <Group title={tr("Updates")}>
+      <Row label={version() ? `Shepherd ${version()}` : "Shepherd"} detail={line()} warn={u()?.status === "error" ? u()!.error : undefined}>
+        <If when={u()?.installable}>
+          <If when={u()?.status === "ready"}>
+            <Button label={tr("Restart to Update")} size="small" onPress={() => void installUpdate()} />
+          </If>
+          <If when={u()?.status === "available"}>
+            <Button label={tr("Update")} size="small" onPress={() => void downloadUpdate()} />
+          </If>
+          <If when={u()?.status !== "ready" && u()?.status !== "available" && u()?.status !== "downloading"}>
+            <Button label={tr("Check for Updates")} size="small" disabled={u()?.status === "checking"} onPress={() => void checkForUpdates()} />
+          </If>
+        </If>
+      </Row>
+      <Row label={tr("Check for updates automatically")} last>
+        <Toggle
+          checked={settings().autoUpdate !== false}
+          onChange={(e) => setSetting("autoUpdate", e.checked ? undefined : false)}
+          accessibilityLabel={tr("Check for updates automatically")}
+        />
+      </Row>
+    </Group>
   );
 }
 

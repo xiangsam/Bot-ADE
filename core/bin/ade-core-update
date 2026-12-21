@@ -1,0 +1,53 @@
+#!/bin/sh
+# `ade-core update`: this Linux machine's core to the newest release. It asks GitHub which release
+# is newest, fetches that release's install-linux.sh, checks it against the release's SHA256SUMS,
+# and runs it pinned to the release, which updates in place: your settings and pairings are kept
+# and the daemon restarts on the new core. Run it as the account you installed with (root for a
+# system service; with --user NAME if root installed it for another account).
+#
+#   ade-core update [--check] [install-linux.sh options, such as --user NAME]
+#
+#   --check   only say whether a newer release is out (exit 0: up to date, 10: newer available)
+# Environment: ADE_UPDATE_RELEASES (default the project's GitHub releases).
+set -eu
+self="$0"
+while [ -L "$self" ]; do
+  l="$(readlink "$self")"
+  case "$l" in /*) self="$l" ;; *) self="$(dirname "$self")/$l" ;; esac
+done
+here="$(cd "$(dirname "$self")/.." && pwd)"
+RELEASES="${ADE_UPDATE_RELEASES:-https://github.com/xiangsam/Bot-ADE/releases}"
+
+check=0
+case "${1:-}" in
+  -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  --check) check=1; shift ;;
+esac
+[ "$(uname -s)" = Linux ] || { echo "On a Mac, Shepherd updates itself: Settings ▸ General ▸ Updates." >&2; exit 1; }
+for t in curl sha256sum sort; do command -v "$t" >/dev/null || { echo "Needs $t: install it first." >&2; exit 1; }; done
+
+current="$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$here/version.json" 2>/dev/null | head -1)"
+current="${current:-0.0.0}"
+# releases/latest redirects to the newest release's tag page.
+latest="$(curl -fsSI --max-time 20 "$RELEASES/latest" | tr -d '\r' | sed -n 's#^[Ll]ocation: .*/tag/v\{0,1\}\([0-9][0-9A-Za-z._-]*\)/\{0,1\}$#\1#p' | tail -1)"
+[ -n "$latest" ] || { echo "Couldn't tell the newest release from $RELEASES/latest." >&2; exit 1; }
+
+newest="$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)"
+if [ "$current" = "$latest" ] || [ "$newest" = "$current" ]; then
+  echo "Shepherd's core $current is up to date."
+  exit 0
+fi
+if [ "$check" = 1 ]; then
+  echo "Shepherd's core $latest is out (this machine has $current). Update with: ade-core update"
+  exit 10
+fi
+
+echo "Updating Shepherd's core $current → $latest"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+base="$RELEASES/download/v$latest"
+curl -fsSL --max-time 60 "$base/install-linux.sh" -o "$TMP/install-linux.sh"
+curl -fsSL --max-time 60 "$base/SHA256SUMS" -o "$TMP/SHA256SUMS"
+(cd "$TMP" && grep ' install-linux.sh$' SHA256SUMS | sha256sum -c - >/dev/null) || { echo "install-linux.sh doesn't match the release's checksum; nothing was changed." >&2; exit 1; }
+# The installer fetches the core from this same release and checks it the same way.
+ADE_RELEASES="$base" sh "$TMP/install-linux.sh" "$@"

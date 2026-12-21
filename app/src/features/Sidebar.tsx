@@ -9,6 +9,9 @@ import { keyLabel } from "../lib/commands";
 import { agentMenu, confirmArchive, worktreeMenu } from "./actions";
 import { modeIcon } from "../lib/modeicons";
 import { steady, stopAgent,
+  updateState,
+  downloadUpdate,
+  installUpdate,
   clock,
   botRowAgent,
   coreStatus,
@@ -524,6 +527,35 @@ function BotRow() {
   );
 }
 
+/** A newer Shepherd, quietly at the sidebar's foot: one press downloads it, the next installs it. */
+function UpdateNote() {
+  const u = () => updateState();
+  const text = () => {
+    const x = u();
+    if (!x?.installable) return "";
+    if (x.status === "available") return `Update to ${x.latest}`;
+    if (x.status === "downloading") return `Downloading… ${Math.round((x.progress ?? 0) * 100)}%`;
+    if (x.status === "ready") return "Restart to Update";
+    return "";
+  };
+  return (
+    <If when={text()}>
+      <View
+        role="button"
+        focusable
+        onPress={() => (u()?.status === "ready" ? void installUpdate() : u()?.status === "available" ? void downloadUpdate() : undefined)}
+        accessibilityLabel={text()}
+        class="h-[22px] flex-row items-center gap-1 rounded-full px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Icon name="arrow-down" size={10} tint={tint("primary")} />
+        <Text class="text-[11px] font-medium text-primary" style={{ numberOfLines: 1 }}>
+          {text()}
+        </Text>
+      </View>
+    </If>
+  );
+}
+
 function Footer() {
   const s = () => coreStatus();
   const ok = () => s().running && s().connected;
@@ -537,6 +569,7 @@ function Footer() {
       <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined)}>
         {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting Shepherd’s core…"}
       </Text>
+      <UpdateNote />
       <IconButton icon="archive" label="Archived Sessions" shortcut={keyLabel("archived")} tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
     </View>
   );

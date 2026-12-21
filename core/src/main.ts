@@ -15,7 +15,8 @@ import { macHandlers } from "./mac.ts";
 import { Hub } from "./remote/hub.ts";
 import { ChatShare, HOST_APP_METHODS, PhoneHost } from "./remote/phone.ts";
 import { adeHome } from "./state.ts";
-import { CORE_VERSION_TEXT } from "./version.ts";
+import { CORE_VERSION, CORE_VERSION_TEXT } from "./version.ts";
+import { Updater } from "./update.ts";
 
 if (process.argv[2] === "--version") {
   process.stdout.write(`ade-core ${CORE_VERSION_TEXT}\n`);
@@ -40,9 +41,13 @@ const mgr = new AgentManager();
 // After the agents' transcripts have been read once, which touches the images they still use.
 setTimeout(() => pruneImages(30, mgr.imagesInUse()), 60_000).unref();
 
+// Shepherd updating itself (update.ts): looked for now and then unless Settings turned it off.
+const updater = new Updater(CORE_VERSION, { autoCheck: () => mgr.state.state.prefs.autoUpdate !== false });
+updater.onChange = (st) => mgr.emit("update", st);
+updater.start();
 const handlers = {
   ...portableHandlers(mgr, { dispatcher: (p) => mgr.agentOfTerminal(p.caller) }),
-  ...macHandlers(mgr, { version: VERSION, logDir }),
+  ...macHandlers(mgr, { version: VERSION, logDir, updater }),
 };
 // Paired phones hear what the app hears, filtered (remote/phone.ts); `phones` is made just below.
 let phones: PhoneHost | undefined;
@@ -60,7 +65,7 @@ const hub = new Hub({
 const share = new ChatShare((m, p, via) => hub.request(m, p, via));
 phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m) => CHANGES_GIT.has(m) && mgr.staleStatus() });
 
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice", "update"]) {
   mgr.on(ev, (d) => hub.localEvent(ev, d));
 }
 mgr.startRoutines();

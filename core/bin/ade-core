@@ -23,6 +23,8 @@ machine, `ade-core serve` runs the daemon your Mac reaches through the relay.
 Commands:
   serve [command]   the daemon for another machine, and its setup: init, pair, devices, status,
                     install-unit, rotate-route, rekey. See `ade-core serve --help`.
+  update [--check]  this Linux machine's core to the newest release (settings and pairings kept).
+                    On a Mac, Shepherd updates itself: Settings ▸ General ▸ Updates.
   --version         the version of this core
   --help            this help
 
@@ -30,8 +32,14 @@ Examples (on a Linux machine):
   ade-core serve status          is the daemon running, and is it on the relay?
   ade-core serve pair --wait     a pairing link for Settings ▸ Machines ▸ Add Machine…
   ade-core serve devices         the Macs paired with this machine
+  ade-core update                the newest release, in place
 HELP
     exit 0
+    ;;
+  update)
+    # Needs no Node: a shell script beside this one (bin/ade-core-update).
+    shift
+    exec sh "$here/bin/ade-core-update" "$@"
     ;;
 esac
 entry="$here/src/main.ts"

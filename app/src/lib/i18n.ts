@@ -80,6 +80,18 @@ const ZH: Record<string, string> = {
   "Worktrees with no open agent for this long, by the same rules.": "按相同规则，移除这么久没有打开智能体的工作树。",
   "After %{n} days": "%{n} 天后",
   "Check now": "立即检查",
+  // ---- General ▸ Updates
+  Updates: "更新",
+  "This copy runs from source; it doesn't update itself.": "此副本从源码运行，不会自动更新。",
+  "Checking…": "正在检查…",
+  "Up to date": "已是最新版本",
+  "Version %{v} is available": "有新版本 %{v}",
+  "Downloading %{v}… %{p}%": "正在下载 %{v}… %{p}%",
+  "Version %{v} is ready. Shepherd quits and opens again to install it.": "%{v} 已准备好。Shepherd 将退出并重新打开以完成安装。",
+  "Restart to Update": "重新启动以更新",
+  Update: "更新",
+  "Check for Updates": "检查更新",
+  "Check for updates automatically": "自动检查更新",
   "Clean Up Now…": "立即清理…",
   // Clean Up Now's confirm and toasts (features/actions.ts)
   "%{name}: %{error}": "%{name}：%{error}",

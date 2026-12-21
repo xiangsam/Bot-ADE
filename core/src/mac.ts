@@ -11,6 +11,7 @@ import { within, type Handler } from "./handlers.ts";
 import { pruneImages } from "./images.ts";
 import { projectPath } from "./projectfiles.ts";
 import { adeHome } from "./state.ts";
+import type { Updater } from "./update.ts";
 
 type Exec = (bin: string, args: string[]) => Promise<void>;
 const run: Exec = (bin, args) => new Promise((res) => execFile(bin, args, () => res()));
@@ -82,7 +83,7 @@ const appName = (a: unknown) => {
   return s;
 };
 
-export function macHandlers(mgr: AgentManager, o: { version: string; logDir: string; exec?: Exec }): Record<string, Handler> {
+export function macHandlers(mgr: AgentManager, o: { version: string; logDir: string; exec?: Exec; updater?: Updater }): Record<string, Handler> {
   const exec = o.exec ?? run;
   return {
     hello: () => ({ version: o.version, connected: mgr.connected, hc: mgr.hc?.version, home: homedir(), logs: o.logDir }),
@@ -138,6 +139,18 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
       return { home: adeHome(), imageBytes, imageCount, agents: mgr.list().length, archived: mgr.state.state.archived.length };
     },
     "images.clear": () => pruneImages(0, mgr.imagesInUse()),
+    // Settings ▸ General ▸ Updates: the newest release, downloaded and checked, then put in place
+    // of this app once it quits (update.ts).
+    "update.status": () => o.updater?.state ?? null,
+    "update.check": () => (o.updater ? o.updater.check() : null),
+    "update.download": () => {
+      if (!o.updater) throw new Error("Updates aren't available here.");
+      return o.updater.download();
+    },
+    "update.apply": () => {
+      if (!o.updater) throw new Error("Updates aren't available here.");
+      return o.updater.apply();
+    },
     "prefs.get": () => mgr.state.state.prefs,
     "prefs.set": (p) => {
       Object.assign(mgr.state.state.prefs, p);

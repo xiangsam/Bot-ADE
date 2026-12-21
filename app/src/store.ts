@@ -1,5 +1,6 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
 import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
+import { Application } from "nsh/desktop";
 import { readFile } from "fs/promises";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
@@ -2264,9 +2265,46 @@ export const logsPath = () => coreState().logs;
 /** Installed editors and terminals, for the Open In menus (filled when the core starts). */
 export const installedApps = signal<{ editors: string[]; terminals: string[] }>({ editors: [], terminals: [] });
 
+// ---- Updates: Shepherd updating itself (core/src/update.ts) ---------------------------------------
+
+export interface UpdateState {
+  status: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
+  current: string;
+  latest?: string;
+  progress?: number;
+  error?: string;
+  checkedMs?: number;
+  /** False when the core doesn't run inside an installed Shepherd.app (a checkout). */
+  installable: boolean;
+}
+const updateSig = signal<UpdateState | null>(null);
+/** Where updating stands, as the core last said. */
+export const updateState = () => updateSig();
+
+/** Settings ▸ General ▸ Check for Updates. */
+export async function checkForUpdates() {
+  const s = await run("Couldn't look for updates", () => core.call<UpdateState | null>("update.check"));
+  if (s) updateSig.set(s);
+}
+
+/** Download and check the newest release; it is ready to go in after. */
+export async function downloadUpdate() {
+  const s = await run("Couldn't download the update", () => core.call<UpdateState>("update.download"));
+  if (s) updateSig.set(s);
+  if (s?.status === "error") toast(s.error ?? "Couldn't download the update", "error");
+}
+
+/** Put the downloaded release in place: Shepherd quits, and opens again as the new version. */
+export async function installUpdate() {
+  const r = await run("Couldn't install the update", () => core.call<{ ok: boolean }>("update.apply"));
+  if (r?.ok) Application.quit();
+}
+
 // ---- Settings (⌘,): kept in the core's prefs ---------------------------------------------------
 export type ChatTextSize = "small" | "default" | "large";
 export interface Settings {
+  /** false: Shepherd doesn't look for updates by itself (Settings ▸ General ▸ Updates). */
+  autoUpdate?: boolean;
   /** The CLI New Agent starts with (it then remembers the last one used). */
   defaultProvider?: ProviderId;
   /** The editor files open in ("" or unset: the first installed). */
@@ -2433,6 +2471,7 @@ async function refreshAll() {
     coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs, version: hello.version }));
     if (Array.isArray(hello.machines)) machinesSig.set(hello.machines);
     if (Array.isArray(hello.pendingRevokes)) pendingRevokesSig.set(hello.pendingRevokes);
+    core.call<UpdateState | null>("update.status").then((u) => u && updateSig.set(u), () => {});
     const list: Agent[] = await core.call("agents.list");
     for (const k of Object.keys(coreAgents)) delete coreAgents[k];
     for (const a of list) coreAgents[a.id] = a;
@@ -2583,6 +2622,7 @@ export function startStore() {
   // What the core did by itself (a worktree cleaned up).
   // A remote machine's notice comes named ("buildbox: …").
   core.on("notice", (d: { text: string; machine?: string; tone?: string }) => (d.tone === "error" ? toast(d.text, "error") : toast(d.text)));
+  core.on("update", (d: UpdateState) => updateSig.set(d));
   core.on("phone", (d: PhoneSettings) => phoneSig.set(d));
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
