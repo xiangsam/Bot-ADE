@@ -3,6 +3,7 @@ import { Text, View } from "nsh";
 import { HoverCard } from "nsh/base";
 import type { Usage } from "../lib/core";
 import { tokens, usageText } from "../lib/format";
+import { wakeText } from "../lib/snooze";
 
 /** How full the model's context is: a slim gauge and the share when the window is known
  * (Codex reports it), the token count otherwise. The tooltip has the numbers and Pi's cost. */
@@ -22,9 +23,20 @@ export const modelLabel = (m: string | undefined) => {
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const money = (c: number) => `$${c < 0.01 ? c.toFixed(4) : c.toFixed(2)}`;
 
+/** A usage window by its length: "5-hour limit", "Weekly limit". */
+export function limitLabel(minutes: number | undefined): string {
+  if (!minutes || minutes <= 0) return "Usage limit";
+  if (minutes === 10_080) return "Weekly limit";
+  if (minutes === 1_440) return "Daily limit";
+  if (minutes % 1_440 === 0) return `${minutes / 1_440}-day limit`;
+  if (minutes % 60 === 0) return `${minutes / 60}-hour limit`;
+  return `${minutes}-minute limit`;
+}
+
 /** The meter's rows past the context: what the session sent and got back, the latest reply's cache
- * hits, its cost and its tool calls. Each row only when the transcript gives it. */
-export function usageRows(u: Usage): { label: string; value: string }[] {
+ * hits, its cost and its tool calls, then Codex's plan limits ("42% · resets 3:10 PM"). Each row
+ * only when the transcript gives it. */
+export function usageRows(u: Usage, now = Date.now()): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
   // Compacted before it is full: the model's whole window, beside the share up to that point.
   if (u.compactAt && u.window) rows.push({ label: "Model window", value: `${tokens(u.window)} tokens` });
@@ -32,6 +44,10 @@ export function usageRows(u: Usage): { label: string; value: string }[] {
   if (u.lastCache != null) rows.push({ label: "Cache (last reply)", value: pct(u.lastCache) });
   if (u.cost) rows.push({ label: "Cost", value: money(u.cost) });
   if (u.tools) rows.push({ label: "Tool calls", value: String(u.tools) });
+  for (const l of u.limits ?? []) {
+    const used = `${Math.round(Math.min(100, Math.max(0, l.usedPercent)))}%`;
+    rows.push({ label: limitLabel(l.windowMinutes), value: l.resetsAt && l.resetsAt > now ? `${used} · resets ${wakeText(l.resetsAt, now)}` : used });
+  }
   return rows;
 }
 

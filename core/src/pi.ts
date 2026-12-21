@@ -37,6 +37,17 @@ export function piSessionPath(cwd: string, sessionId: string): string | undefine
 // Pi's built-in tool names are lowercase; map them to the shared titles.
 const PI_TOOL: Record<string, string> = { bash: "Bash", read: "Read", write: "Write", edit: "Edit", grep: "Grep", find: "Glob", ls: "Glob" };
 
+/** Text of a message's content: a string, or its text blocks. */
+const textOf = (c: unknown): string =>
+  typeof c === "string" ? c : Array.isArray(c) ? c.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n") : "";
+
+/** One entry of the session's tree: its parent, what it showed, and the context after it. */
+interface Entry {
+  parent: string | null;
+  items: ChatItem[];
+  context?: number;
+}
+
 export class PiProjector {
   full = new Map<string, string>();
   /** How full the context is after the latest reply. */
@@ -46,6 +57,14 @@ export class PiProjector {
   turnState?: "working" | "done";
   /** Pi's todo tool: each result has the whole list after it. */
   todos = new Todos();
+  /** The thinking level the transcript last set (Pi writes a change as it happens). */
+  thinkingLevel?: string;
+  /** Pi's session is a tree: every entry names its parent, and /tree (or Shepherd's Go back) only
+   * moves Pi's pointer, so the next entry hangs off an older one. The chat is the path from the
+   * root to the latest entry: `path`, the entries on it in order. */
+  private entries = new Map<string, Entry>();
+  private path: string[] = [];
+  private lastId?: string;
 
   push(line: string): ProjectionUpdate {
     let o: any;
@@ -54,10 +73,112 @@ export class PiProjector {
     } catch {
       return { upserts: [] };
     }
+    if (o?.type === "session" || typeof o?.id !== "string" || !("parentId" in o)) return this.project(o);
+    const parent: string | null = typeof o.parentId === "string" ? o.parentId : null;
+    let removes: string[] | undefined;
+    const back: ChatItem[] = [];
+    const leaf = this.path.length ? this.path[this.path.length - 1]! : null;
+    if (parent !== leaf && (parent === null || this.entries.has(parent))) {
+      // Another branch: what is off it goes, what is on it and not shown (an older branch) comes back.
+      const to: string[] = [];
+      for (let at: string | null = parent; at !== null && to.length <= this.entries.size; at = this.entries.get(at)?.parent ?? null) to.push(at);
+      to.reverse();
+      let k = 0;
+      while (k < to.length && k < this.path.length && to[k] === this.path[k]) k++;
+      removes = this.dropFrom(k, to.slice(k));
+      for (const id of to.slice(k)) {
+        this.path.push(id);
+        for (const it of this.entries.get(id)!.items) {
+          back.push(it);
+          if (it.kind === "tool") this.tools.set(it.id, { ...it });
+          if (it.kind === "tool" && it.todos) this.todos.set(it.id, it.todos);
+        }
+      }
+      const ctx = this.contextOnPath();
+      if (this.usage && ctx !== undefined) this.usage = { ...this.usage, context: ctx };
+    }
+    const upd = this.project(o);
+    this.entries.set(o.id, { parent, items: upd.upserts, ...(o.type === "message" && o.message?.role === "assistant" && this.usage ? { context: this.usage.context } : {}) });
+    this.path.push(o.id);
+    this.lastId = o.id;
+    const out: ProjectionUpdate = back.length ? { ...upd, upserts: [...back, ...upd.upserts] } : upd;
+    return removes?.length ? { ...out, removes } : out;
+  }
+
+  /** The path's entries from `at` on are off it (`keep`, entries coming onto it, stay): the items
+   * only they showed. */
+  private dropFrom(at: number, keep: string[] = []): string[] {
+    const gone = this.path.slice(at);
+    this.path = this.path.slice(0, at);
+    const stays = new Set([...this.path, ...keep].flatMap((id) => this.entries.get(id)?.items.map((i) => i.id) ?? []));
+    const dropped = [...new Set(gone.flatMap((id) => this.entries.get(id)?.items.map((i) => i.id) ?? []))].filter((id) => !stays.has(id));
+    for (const id of dropped) this.tools.delete(id);
+    this.todos.drop(dropped);
+    return dropped;
+  }
+
+  /** The context after the last reply on the path. */
+  private contextOnPath(): number | undefined {
+    for (let i = this.path.length - 1; i >= 0; i--) {
+      const c = this.entries.get(this.path[i]!)?.context;
+      if (c !== undefined) return c;
+    }
+    return undefined;
+  }
+
+  /** Shepherd's Go back took Pi to before this message of the user's: Pi writes nothing until its
+   * next entry, so the chat is cut now. Undefined when the message isn't on the path. */
+  cutBefore(item: string): string[] | undefined {
+    const at = this.path.findIndex((id) => this.entries.get(id)?.items.some((i) => i.id === item));
+    if (at < 0) return undefined;
+    const dropped = this.dropFrom(at);
+    const ctx = this.contextOnPath();
+    if (this.usage) this.usage = { ...this.usage, context: ctx ?? 0 };
+    return dropped;
+  }
+
+  /** The latest entry read: where Pi's session was when it was written. */
+  get leaf(): string | undefined {
+    return this.lastId;
+  }
+
+  /** Whether this entry has been read. */
+  has(entry: string): boolean {
+    return this.entries.has(entry);
+  }
+
+  /** The id of the entry that showed this chat item (a message's blocks are `<entry>:<n>`). */
+  entryOf(item: string): string | undefined {
+    for (const id of this.path) if (this.entries.get(id)?.items.some((i) => i.id === item)) return id;
+    return undefined;
+  }
+
+  private project(o: any): ProjectionUpdate {
     const upserts: ChatItem[] = [];
     const ts: string | undefined = o.timestamp;
     if (o.type === "session_info" || o.type === "session_name") {
       if (o.name) this.title = String(o.name);
+    }
+    if (o.type === "compaction") {
+      upserts.push({ id: o.id, kind: "system", text: "Conversation compacted", tone: "info", ts });
+      // Until the next reply says how full the context is again.
+      if (this.usage) this.usage = { ...this.usage, context: 0, lastCache: undefined };
+      this.addCost(o.usage);
+    } else if (o.type === "branch_summary") {
+      const text = String(o.summary ?? "").trim();
+      if (text) upserts.push({ id: o.id, kind: "system", text: clip(text, 400), tone: "info", ts });
+      this.addCost(o.usage);
+    } else if (o.type === "model_change") {
+      if (typeof o.modelId === "string" && o.modelId) this.usage = { ...(this.usage ?? { context: 0 }), model: o.modelId };
+    } else if (o.type === "thinking_level_change") {
+      if (typeof o.thinkingLevel === "string" && o.thinkingLevel) this.thinkingLevel = o.thinkingLevel;
+    } else if (o.type === "custom_message") {
+      // An extension's message the user sees (a goal's event, a tool's report); hidden ones aren't.
+      const text = textOf(o.content).trim();
+      if (o.display && text) upserts.push({ id: o.id, kind: "system", text: clip(text, 400), tone: "info", ts });
+    } else if (o.type === "usage") {
+      // Spent outside the conversation (a cache warm-up): it costs, it doesn't fill the context.
+      this.addCost(o.usage);
     }
     if (o.type !== "message") return { upserts, title: this.title };
     const m = o.message ?? {};
@@ -141,5 +262,10 @@ export class PiProjector {
       });
     }
     return { upserts, title: this.title };
+  }
+
+  private addCost(u: any) {
+    const c = Number(u?.cost?.total) || 0;
+    if (c) this.usage = { ...(this.usage ?? { context: 0 }), cost: (this.usage?.cost ?? 0) + c };
   }
 }

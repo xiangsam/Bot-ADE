@@ -2,7 +2,7 @@
 import { ClaudeProjector, claudeTranscriptPath } from "./claude.ts";
 import { CodexProjector, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { PiProjector, piSessionPath } from "./pi.ts";
-import type { ProjectionUpdate, Usage } from "./chat.ts";
+import type { ChatItem, ProjectionUpdate, Usage } from "./chat.ts";
 import type { Todos } from "./todos.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -12,6 +12,11 @@ import { adeHome } from "./state.ts";
 /** Where a CLI's SessionStart hook reports the session it switched to (start, resume, /clear, compact). */
 export function sessionHookFile(adeId: string): string {
   return join(adeHome(), "sessions", `${adeId}.json`);
+}
+
+/** Pi: the commands it has loaded, as ADE's extension lists them beside the hook file. */
+export function piCommandsFile(adeId: string): string {
+  return join(adeHome(), "sessions", `${adeId}.commands.json`);
 }
 
 /** Codex: one empty file per thread that finished a turn, named by thread id (ext/ade-codex-notify.sh). */
@@ -296,8 +301,15 @@ export interface Projector {
   goal?: Goal;
   /** Claude Code: the level the latest /effort set, as its reply said. */
   effortChoice?: string;
+  /** Pi: the thinking level its transcript last set. */
+  thinkingLevel?: string;
   /** The agent's to-do list as its latest to-do call left it. */
   todos?: Todos;
+  /** Codex: what its rollout says it runs with (CodexSettings), and a count of its changes. */
+  settings?: { access?: string; effort?: string; plan?: boolean; fast?: boolean };
+  settingsSeq?: number;
+  /** Codex: its /stop ended the background shells; their rows, settled. */
+  stopShells?(): ChatItem[];
 }
 
 export interface ProviderDef {

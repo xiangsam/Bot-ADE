@@ -30,7 +30,7 @@ worktrees.remove archive.list archive.restore sessions.list archived.search sess
 fs.isDir fs.reveal agents.commands bot.ensure bot.overview agents.inspect agents.answer cli.dispatch cli.message cli.archive
 commands.forget providers.models providers.efforts providers.modes fs.openAt app.info images.clear fs.apps fs.openIn prefs.get prefs.set`.split(/\s+/);
 const MAC_ONLY = ["fs.chooseFolder", "fs.chooseFiles", "fs.reveal", "fs.openIn", "fs.openAt", "fs.apps", "prefs.get", "prefs.set", "app.info", "images.clear", "bot.ensure", "routines.list", "routines.save", "routines.remove", "routines.run", "chat.copy", "hello"];
-const NEW = ["fs.listDirs", "images.get", "chat.markdown", "agents.putChunk", "files.read", "chat.users"];
+const NEW = ["fs.listDirs", "images.get", "chat.markdown", "agents.putChunk", "files.read", "chat.users", "agents.stopShells"];
 
 const stubMgr: any = {
   toolOutput: (_id: string, _item: string) => ({ text: "abcdefghij", kept: true }),

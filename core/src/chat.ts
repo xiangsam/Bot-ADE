@@ -38,6 +38,8 @@ export type ChatItem =
       sub?: SubRef;
       /** "shell": a command the CLI runs on in the background; the row runs until it ends. */
       bg?: "shell";
+      /** Image files it showed or made (Codex's view_image and image generation), as thumbnails. */
+      imagePaths?: string[];
       ts?: string;
     }
   /** tone "recap": Claude Code's recap of the session (its away summary), shown as a card. */
@@ -138,6 +140,9 @@ export interface Usage {
   lastCache?: number;
   /** Tool calls in the conversation (the session adds it; projectors leave it out). */
   tools?: number;
+  /** Codex: the plan's usage windows (its 5-hour and weekly limits): how much is used (0–100),
+   * the window's length, and when it resets (ms since the epoch). */
+  limits?: { usedPercent: number; windowMinutes?: number; resetsAt?: number }[];
 }
 
 export interface ProjectionUpdate {
@@ -186,6 +191,8 @@ function forget(full: Map<string, string>, id: string) {
   }
   full.delete(id);
 }
+/** One row's kept output, no longer needed (its row was taken back). */
+export const forgetOutput = forget;
 /** A projector put away: all its kept outputs leave the shared budget. */
 export function releaseOutputs(full: Map<string, string>) {
   for (const id of [...full.keys()]) forget(full, id);

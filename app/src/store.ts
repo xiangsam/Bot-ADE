@@ -1650,11 +1650,11 @@ export async function sendMessage(id: string, text: string, images: string[] = [
     void reopenLatest(id);
     return queueMessage(id, text, images);
   }
-  // Shown at once: not a command (its row is kept quiet), nor Claude Code's !shell line (its
-  // transcript keeps it as a command of its own).
+  // Shown at once: not a command (its row is kept quiet), nor Claude Code's or Pi's !shell line
+  // (their transcripts keep it as a command or a shell row of its own).
   let key: string | undefined;
   const hold = holdName("state");
-  if (!command && !(a?.provider === "claude" && text.startsWith("!")) && (text.trim() || images.length)) {
+  if (!command && !((a?.provider === "claude" || a?.provider === "pi") && text.startsWith("!")) && (text.trim() || images.length)) {
     key = addPending(id, text, images);
     const turn = a?.turn;
     holdPick(id, hold, { state: "working" }, (x) => (x.state !== "idle" && x.state !== "done" ? true : x.turn !== turn), 15_000);
@@ -1932,6 +1932,11 @@ export async function setGoal(id: string, action: "set" | "clear" | "pause" | "r
   } finally {
     goalBusy.delete(id);
   }
+}
+/** Codex's /stop: its background terminals end, now or once its turn is over. */
+export async function stopShells(id: string) {
+  const r = await run("Couldn't stop the background terminals", () => core.call<{ queued?: boolean }>("agents.stopShells", { id }));
+  if (r?.queued) toast("Stops the background terminals after this turn");
 }
 /** Codex's Plan mode, on or off. */
 export async function setPlan(id: string, on: boolean) {

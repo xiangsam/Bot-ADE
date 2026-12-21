@@ -290,9 +290,24 @@ export function piBuiltins(home: string): [string, string][] | null {
   }
 }
 
+/** Pi's commands as ADE's extension listed them when its session started (`piCommandsFile`):
+ * extension commands, and prompts and skills from wherever Pi found them. ADE's own are left out. */
+export function piLoaded(file: string): SlashCommand[] {
+  try {
+    const list = JSON.parse(readFileSync(file, "utf8"));
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((c) => typeof c?.name === "string" && /^[\w:.-]{1,64}$/.test(c.name) && !c.name.startsWith("ade-"))
+      .map((c) => ({ name: c.name, description: typeof c.description === "string" ? c.description : "", kind: c.source === "skill" ? ("skill" as const) : ("custom" as const) }));
+  } catch {
+    return [];
+  }
+}
+
 /** What "/" offers in `provider` started in `cwd`: project entries first, then the user's, then
- * the CLI's own; a name is listed once (the first wins, as the CLIs let a project override). */
-export function slashCommands(provider: ProviderId, cwd: string, home = homedir(), used: string[] = []): SlashCommand[] {
+ * the CLI's own; a name is listed once (the first wins, as the CLIs let a project override).
+ * `piFile`: what a running Pi said it loaded (see `piLoaded`). */
+export function slashCommands(provider: ProviderId, cwd: string, home = homedir(), used: string[] = [], piFile?: string): SlashCommand[] {
   if (provider === "shell") return [];
   const found: SlashCommand[] = [];
   if (provider === "claude") {
@@ -306,6 +321,7 @@ export function slashCommands(provider: ProviderId, cwd: string, home = homedir(
     found.push(...markdown(join(home, ".pi", "agent", "prompts")), ...skills(join(home, ".pi", "agent", "skills"), "skill:"));
     // Pi also loads the shared skills folder other agents use.
     found.push(...skills(join(home, ".agents", "skills"), "skill:"));
+    if (piFile) found.push(...piLoaded(piFile));
   }
   const builtin = (provider === "pi" && piBuiltins(home)) || BUILTIN[provider];
   // Commands sent before that no list has (a CLI newer than the lists here): kept as they were used.
@@ -318,3 +334,6 @@ export function slashCommands(provider: ProviderId, cwd: string, home = homedir(
   const seen = new Set<string>();
   return all.filter((c) => !seen.has(c.name) && !!seen.add(c.name));
 }
+
+/** Whether `name` (no slash) is one of Codex's own commands. */
+export const codexBuiltin = (name: string): boolean => BUILTIN.codex.some(([n]) => n === name);

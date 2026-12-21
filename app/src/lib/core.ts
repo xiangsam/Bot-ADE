@@ -257,7 +257,7 @@ export type ChatItem =
   | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
-  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; bg?: "shell"; ts?: string }
+  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; bg?: "shell"; imagePaths?: string[]; ts?: string }
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
 
@@ -381,4 +381,6 @@ export interface Usage {
   output?: number;
   lastCache?: number;
   tools?: number;
+  /** Codex: its plan's usage windows: share used (0–100), the window's length, when it resets (ms). */
+  limits?: { usedPercent: number; windowMinutes?: number; resetsAt?: number }[];
 }

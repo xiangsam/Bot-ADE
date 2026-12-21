@@ -12,6 +12,7 @@ import { shownState,
   capsOf,
   attachData,
   attachmentsOf,
+  agentById,
   chatOf,
   chooseFiles,
   isRemote,
@@ -68,11 +69,11 @@ import { PickDown } from "../ui/PickMenu";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
-import { limitReset } from "../lib/limits";
+import { isLimitNotice, limitReset, windowReset } from "../lib/limits";
 import { bindCommand } from "../lib/commands";
 import { wakeText } from "../lib/snooze";
 import { modeIcon } from "../lib/modeicons";
-import { ASKS_PERMISSION, PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
+import { ASKS_PERMISSION, PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
 
 /** The prompt card's command block: 124 pt before it scrolls, 88 pt in a window under 640 pt
@@ -198,7 +199,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // What it asks about, from the tool it waits on; a plan shows as a document.
   const tool = () => waitingTool(chatOf(props.agent.id));
   const kind = () => (card()?.submit ? "question" : promptKind(card()?.question ?? props.agent.statusMsg ?? "", tool()));
-  const plan = () => (kind() === "plan" && tool()?.name === "ExitPlanMode" ? tool()?.detail : undefined);
+  // Claude Code's waits on its ExitPlanMode call; Codex's plan came before its menu.
+  const plan = () => (kind() !== "plan" ? undefined : tool()?.name === "ExitPlanMode" ? tool()?.detail : proposedPlan(chatOf(props.agent.id)));
   // 1–9 choose an option while the card shows: also from the message field (which keeps its focus
   // after a send) while it is empty, since a CLI with a menu open takes no message anyway. Typed
   // text keeps its digits, and so does every other field (⌘K, Find, New Agent, a commit message).
@@ -1103,7 +1105,9 @@ function limitResetOf(id: string): number | null {
     if (it.kind === "assistant" || it.kind === "system") {
       // Read against when it was said: a reset that has passed offers nothing.
       const said = it.ts ? new Date(it.ts) : new Date();
-      const at = limitReset(it.text, Number.isNaN(said.getTime()) ? new Date() : said);
+      if (!isLimitNotice(it.text)) continue;
+      // Codex says when its windows reset (exactly): that, over the time its notice words.
+      const at = windowReset(agentById(id)?.usage?.limits) ?? limitReset(it.text, Number.isNaN(said.getTime()) ? new Date() : said);
       if (at) return at > limitNow() ? at : null;
     }
   }

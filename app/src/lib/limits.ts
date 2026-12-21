@@ -42,14 +42,29 @@ function parseClock(s: string, now: Date): number | null {
   return nextAt(now, h, min, m[1] ? DAYS.indexOf(m[1].slice(0, 3).toLowerCase()) : undefined);
 }
 
-/** When the limit a message reports resets (ms), or null when it reports none. */
-export function limitReset(text: string, now = new Date()): number | null {
-  // Only the CLI's own notice, which starts the message: a reply that talks about a limit is not one.
-  // A glyph or "Error:" may come first; any "… limit reached" counts but the context window's, and
-  // not a sentence about one ("The rate limit reached its cap…").
+/** Whether a message is the CLI's own usage-limit notice. Only one that starts the message: a reply
+ * that talks about a limit is not one. A glyph or "Error:" may come first; any "… limit reached"
+ * counts but the context window's, and not a sentence about one ("The rate limit reached its cap…"). */
+export function isLimitNotice(text: string): boolean {
   const lead = /^[\W_]*(?:error:\s*)?/i.exec(text)![0].length;
   const head = text.slice(lead);
-  if (/^context\b/i.test(head) || !/^(?:(?!(?:the|a|an|our|my|your|its|this|that|their)\b)[\w-]+ ){0,3}limit reached|^you['’]ve hit your (?:usage )?limit/i.test(head)) return null;
+  return !/^context\b/i.test(head) && /^(?:(?!(?:the|a|an|our|my|your|its|this|that|their)\b)[\w-]+ ){0,3}limit reached|^you['’]ve hit your (?:usage )?limit/i.test(head);
+}
+
+/** When the limit that ran out resets, from Codex's own usage windows (their `resets_at`): the
+ * latest reset of those used up, else of the fullest; null when they say none. */
+export function windowReset(limits: readonly { usedPercent: number; resetsAt?: number }[] | undefined): number | null {
+  const timed = (limits ?? []).filter((l) => typeof l.resetsAt === "number" && l.resetsAt > 0);
+  if (!timed.length) return null;
+  const full = timed.filter((l) => l.usedPercent >= 100);
+  if (full.length) return Math.max(...full.map((l) => l.resetsAt!));
+  const top = Math.max(...timed.map((l) => l.usedPercent));
+  return Math.max(...timed.filter((l) => l.usedPercent === top).map((l) => l.resetsAt!));
+}
+
+/** When the limit a message reports resets (ms), or null when it reports none. */
+export function limitReset(text: string, now = new Date()): number | null {
+  if (!isLimitNotice(text)) return null;
   const epoch = /usage limit reached\|(\d{10})/i.exec(text);
   if (epoch) return Number(epoch[1]) * 1000;
   const dated = /(?:\bresets?|try again)\s+(?:at\s+|on\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?/i.exec(text);

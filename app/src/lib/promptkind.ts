@@ -28,6 +28,17 @@ export function waitingTool(items: readonly ChatItem[]): Extract<ChatItem, { kin
   return undefined;
 }
 
+/** The plan the agent proposed this turn: Codex's (its Plan mode writes a plan, then asks whether
+ * to implement it), the latest since the last user message. */
+export function proposedPlan(items: readonly ChatItem[]): string | undefined {
+  for (let i = items.length - 1; i >= 0 && i >= items.length - 60; i--) {
+    const it = items[i];
+    if (it.kind === "user") return undefined;
+    if (it.kind === "tool" && it.name === "proposed_plan") return it.detail;
+  }
+  return undefined;
+}
+
 export function promptKind(question: string, tool?: { name: string }): PromptKind {
   // A CLI's first question in a new folder: whether to trust it (its wording says "execute files").
   if (/trust this folder|do you trust|quick safety check|trust the (files|contents)/i.test(question)) return "trust";
@@ -35,6 +46,8 @@ export function promptKind(question: string, tool?: { name: string }): PromptKin
   if (/restore to the point before/i.test(question)) return "question";
   const n = tool?.name ?? "";
   if (n === "ExitPlanMode") return "plan";
+  // Codex's menu after Plan mode's plan: "Implement this plan?"
+  if (/implement this plan|stay in plan mode|fresh thread with this plan/i.test(question)) return "plan";
   if (n === "AskUserQuestion") return "question";
   if (/^(Bash|shell|exec_command|local_shell|bash)$/.test(n)) return "command";
   if (/^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|edit|write)$/.test(n)) return "edit";

@@ -14,7 +14,7 @@ mount(() => (
           <ContextMeter usage={{ context: 156_000, window: 524_288, compactAt: 400_000, tools: 34 }} />
         </View>
         <View testID="codex">
-          <ContextMeter usage={{ context: 192_000, window: 400_000, input: 1_100_000, cached: 700_000, output: 8_500, lastCache: 0.48, cost: 5.82, tools: 30 }} />
+          <ContextMeter usage={{ context: 192_000, window: 400_000, input: 1_100_000, cached: 700_000, output: 8_500, lastCache: 0.48, cost: 5.82, tools: 30, limits: [{ usedPercent: 42, windowMinutes: 300 }, { usedPercent: 12, windowMinutes: 10_080, resetsAt: Date.now() + 3 * 86_400_000 }] }} />
         </View>
       </View>
     </View>

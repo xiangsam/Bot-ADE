@@ -4,7 +4,7 @@ import { lsofPath } from "./remote/platform.ts";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, firstLine, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, firstLine, forgetOutput, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 import { Todos, todoItem, todoItems } from "./todos.ts";
 import type { Goal } from "./providers.ts";
 
@@ -212,6 +212,51 @@ function agentPayload(p: any): string | undefined {
 
 export type CodexTurnState = "working" | "done" | "idle" | "error";
 
+/** What Codex's rollout says the thread runs with (`thread_settings_applied`, `turn_context`):
+ * its access level as MODES.codex names it, its reasoning effort, Plan mode and the fast tier.
+ * A field is only set once the rollout said it. */
+export interface CodexSettings {
+  access?: string;
+  effort?: string;
+  plan?: boolean;
+  fast?: boolean;
+}
+
+/** A permission profile (":read-only", ":workspace", ":danger-full-access") with its approval
+ * policy and reviewer, as MODES.codex's level (see CODEX_ACCESS): undefined for one it has no
+ * level for (a custom profile). */
+export function codexAccessId(profile: unknown, approval: unknown, reviewer: unknown): string | undefined {
+  if (profile === ":read-only") return "read-only";
+  if (profile === ":danger-full-access") return "full-access";
+  if (profile !== ":workspace") return undefined;
+  if (reviewer === "auto_review") return "approve-for-me";
+  // on-request, or its granular form; "never" in the workspace sandbox has no level of its own.
+  return approval === "never" ? undefined : "on-request";
+}
+
+/** A review's result (ExitedReviewMode's `review_output`) as markdown: its verdict, then each finding. */
+function reviewText(r: any): string | undefined {
+  if (!r || typeof r !== "object") return undefined;
+  const out: string[] = [];
+  const verdict = typeof r.overall_correctness === "string" ? r.overall_correctness : "";
+  const why = typeof r.overall_explanation === "string" ? r.overall_explanation.trim() : "";
+  if (verdict || why) out.push([verdict && `**${verdict[0]!.toUpperCase()}${verdict.slice(1)}.**`, why].filter(Boolean).join(" "));
+  const findings = Array.isArray(r.findings) ? r.findings : [];
+  for (const f of findings) {
+    const loc = f?.code_location;
+    const file = typeof loc?.absolute_file_path === "string" ? loc.absolute_file_path : "";
+    const lines = loc?.line_range && typeof loc.line_range.start === "number" ? `:${loc.line_range.start}${loc.line_range.end && loc.line_range.end !== loc.line_range.start ? `-${loc.line_range.end}` : ""}` : "";
+    const head = `- ${typeof f?.priority === "number" ? `[P${f.priority}] ` : ""}**${String(f?.title ?? "Finding").trim()}**${file ? ` — \`${file}${lines}\`` : ""}`;
+    const body = typeof f?.body === "string" && f.body.trim() ? `\n  ${f.body.trim().replace(/\n/g, "\n  ")}` : "";
+    out.push(head + body);
+  }
+  if (findings.length === 0 && out.length) out.push("No findings.");
+  return out.length ? clip(out.join("\n\n"), 20_000) : undefined;
+}
+
+/** Codex's sub-agent control tools, titled by what they do to which agent. */
+const COLLAB_TOOLS = new Set(["send_input", "send_message", "followup_task", "resume_agent", "wait", "wait_agent", "close_agent", "stop_agent", "interrupt_agent", "list_agents", "assign_agent_task"]);
+
 export class CodexProjector {
   full = new Map<string, string>();
   /** How full the context is after the latest reply. */
@@ -245,6 +290,22 @@ export class CodexProjector {
   private spawns = new Set<string>();
   private spawnByThread = new Map<string, string>();
   private spawnByPath = new Map<string, string>();
+  /** The thread's settings as its rollout last said them; `settingsSeq` counts the changes. */
+  settings: CodexSettings = {};
+  settingsSeq = 0;
+  /** Its plan-usage windows (token_count.rate_limits), when the provider reports them. */
+  private limits?: NonNullable<Usage["limits"]>;
+  /** The rows each user turn made, for Codex's backtrack (thread_rolled_back drops the last N);
+   * `before` is what came before the first. */
+  private turnRows: { user: string; ids: string[] }[] = [];
+  private beforeRows: string[] = [];
+  private placed = new Set<string>();
+  /** One row for a compaction or a review Codex writes both as an item and as an event. */
+  private compactedInTurn = false;
+  private reviewStartedInTurn = false;
+  private reviewEndedInTurn = false;
+  /** Plans already shown (a Plan item and its `<proposed_plan>` block are one plan). */
+  private plans = new Set<string>();
 
   constructor(opts?: { child?: boolean }) {
     this.child = !!opts?.child;
@@ -270,13 +331,41 @@ export class CodexProjector {
         else return { upserts };
       }
     }
+    let removes: string[] | undefined;
     if (o.type === "turn_context" && typeof p.model === "string") {
       this.model = p.model;
       if (this.usage) this.usage = { ...this.usage, model: p.model };
     }
+    if (o.type === "turn_context") this.noteSettings(p, p.effort);
     if (o.type === "session_meta") {
       this.sessionId = p.id ?? p.session_id;
     } else if (o.type === "event_msg") {
+      if (p.type === "thread_settings_applied" && p.thread_settings && typeof p.thread_settings === "object") {
+        const t = p.thread_settings;
+        this.noteSettings(t, t.reasoning_effort ?? t.collaboration_mode?.settings?.reasoning_effort);
+      } else if (p.type === "thread_rolled_back") {
+        removes = this.rollBack(Number(p.num_turns));
+      } else if (p.type === "context_compacted") {
+        this.compacted(`compact:${this.n}`, ts, upserts);
+      } else if (p.type === "entered_review_mode") {
+        this.reviewStarted(`review:${this.n}`, ts, upserts);
+      } else if (p.type === "exited_review_mode") {
+        this.reviewEnded(`review:${this.n}`, p.review_output, ts, upserts);
+      }
+      if (p.type === "token_count" && p.rate_limits && typeof p.rate_limits === "object") {
+        const limits = [p.rate_limits.primary, p.rate_limits.secondary]
+          .filter((w: any) => w && typeof w.used_percent === "number")
+          .map((w: any) => ({
+            usedPercent: w.used_percent,
+            ...(typeof w.window_minutes === "number" ? { windowMinutes: w.window_minutes } : {}),
+            // Seconds since the epoch.
+            ...(typeof w.resets_at === "number" ? { resetsAt: w.resets_at * 1000 } : {}),
+          }));
+        if (limits.length) {
+          this.limits = limits;
+          if (this.usage) this.usage = { ...this.usage, limits };
+        }
+      }
       if (p.type === "token_count" && p.info?.last_token_usage) {
         const last = p.info.last_token_usage;
         const context = last.total_tokens ?? (last.input_tokens ?? 0) + (last.output_tokens ?? 0);
@@ -293,10 +382,13 @@ export class CodexProjector {
             ...(this.model ? { model: this.model } : {}),
             ...(p.info.total_token_usage ? totals : {}),
             ...(lastCache !== undefined ? { lastCache } : {}),
+            ...(this.limits ? { limits: this.limits } : {}),
           };
       }
-      if (p.type === "task_started") this.turnState = "working";
-      else if (p.type === "task_complete") this.turnState = "done";
+      if (p.type === "task_started") {
+        this.turnState = "working";
+        this.compactedInTurn = this.reviewStartedInTurn = this.reviewEndedInTurn = false;
+      } else if (p.type === "task_complete") this.turnState = "done";
       else if (p.type === "turn_aborted") {
         this.turnState = "idle";
         upserts.push({ id: `abort:${this.n}`, kind: "system", text: "Interrupted", tone: "warn", ts });
@@ -352,6 +444,17 @@ export class CodexProjector {
             this.tools.delete(execId);
           }
           const rowId = (it.id && this.commandRow.get(it.id)) ?? execId ?? it.id ?? `c:${this.n}`;
+          // A command that ran on in the background (its exec_command row): this is its end, or
+          // Codex still running it. Its row keeps its title and stays a background shell.
+          const bg = this.tools.get(rowId);
+          if (bg?.bg === "shell" && bg.status === "running") {
+            if (!done) return this.done(upserts, removes);
+            bg.status = failed ? "error" : "done";
+            for (const [k, v] of this.shells) if (v === bg.id) this.shells.delete(k);
+            if (it.aggregated_output) Object.assign(bg, toolOutput(this.full, bg.id, String(it.aggregated_output)));
+            upserts.push({ ...bg });
+            return this.done(upserts, removes);
+          }
           upserts.push({
             id: rowId,
             kind: "tool",
@@ -381,6 +484,44 @@ export class CodexProjector {
           this.subActivity(it, upserts);
         } else if (it.type === "WebSearch") {
           upserts.push({ id: it.id ?? `w:${this.n}`, kind: "tool", name: "WebSearch", title: `Search web “${clip(String(it.query ?? ""), 48)}”`, status: "done", ts });
+        } else if (it.type === "ContextCompaction") {
+          this.compacted(it.id ?? `compact:${this.n}`, ts, upserts);
+        } else if (it.type === "ImageView") {
+          // Its id is the view_image call's: that row, with the picture.
+          const id = it.id ?? `iv:${this.n}`;
+          const path = typeof it.path === "string" ? it.path : "";
+          const prior = this.tools.get(id);
+          upserts.push(
+            this.settle(id, "view_image", ts, {
+              title: path ? `View ${path.split("/").pop()}` : prior?.title || "View image",
+              detail: path || prior?.detail,
+              status: "done",
+              ...(path && existsSync(path) ? { imagePaths: [path] } : {}),
+            }),
+          );
+        } else if (it.type === "ImageGeneration") {
+          const id = it.id ?? `ig:${this.n}`;
+          const path = typeof it.saved_path === "string" ? it.saved_path : "";
+          const prompt = typeof it.revised_prompt === "string" ? it.revised_prompt.trim() : "";
+          const failed = /fail|error/i.test(String(it.status ?? ""));
+          upserts.push(
+            this.settle(id, "image_generation", ts, {
+              title: failed ? "Couldn't generate an image" : prompt ? `Generated “${clip(firstLine(prompt), 60)}”` : "Generated an image",
+              ...(prompt ? { detail: prompt } : {}),
+              status: failed ? "error" : "done",
+              ...(path && existsSync(path) ? { imagePaths: [path] } : {}),
+            }),
+          );
+        } else if (it.type === "McpToolCall") {
+          this.mcpDone(it, ts, upserts);
+        } else if (it.type === "CollabAgentToolCall") {
+          this.collabDone(it, ts, upserts);
+        } else if (it.type === "EnteredReviewMode") {
+          this.reviewStarted(it.id ?? `review:${this.n}`, ts, upserts);
+        } else if (it.type === "ExitedReviewMode") {
+          this.reviewEnded(it.id ?? `review:${this.n}`, it.review_output, ts, upserts);
+        } else if (it.type === "Plan") {
+          this.proposedPlan(it.id ?? `plan:${this.n}`, String(it.text ?? ""), ts, upserts);
         }
       }
     } else if (o.type === "response_item") {
@@ -405,7 +546,12 @@ export class CodexProjector {
           .map((b: any) => b.text)
           .join("\n")
           .trim();
-        if (text) upserts.push({ id: p.id ?? `a:${this.n}`, kind: "assistant", text, ts });
+        // Plan mode's plan comes in a <proposed_plan> block: it shows as the plan, the rest as the reply.
+        const plan = /(?:^|\n)<proposed_plan>\s*\n([\s\S]*?)\n?<\/proposed_plan>/.exec(text);
+        const id = p.id ?? `a:${this.n}`;
+        const rest = plan ? (text.slice(0, plan.index) + text.slice(plan.index + plan[0].length)).trim() : text;
+        if (rest) upserts.push({ id, kind: "assistant", text: rest, ts });
+        if (plan) this.proposedPlan(`${id}:plan`, plan[1]!, ts, upserts);
       } else if (p.type === "function_call" || p.type === "custom_tool_call" || p.type === "local_shell_call") {
         let input: any = p.input ?? p.arguments ?? p.action;
         if (typeof input === "string" && p.type === "function_call") {
@@ -433,7 +579,7 @@ export class CodexProjector {
           if (p.name === "spawn_agent") {
             title = `Agent · ${clip(String(input?.task_name ?? input?.agent_type ?? "task"), 60)}`;
             detail = undefined;
-          }
+          } else if (COLLAB_TOOLS.has(p.name)) ({ title, detail } = this.collabTitle(p.name, input));
         }
         const item: Extract<ChatItem, { kind: "tool" }> = {
           id: p.call_id ?? p.id ?? `t:${this.n}`,
@@ -492,7 +638,185 @@ export class CodexProjector {
         }
       }
     }
-    return { upserts, title: this.title };
+    return this.done(upserts, removes);
+  }
+
+  /** The line's update: its rows placed in their user turn, for a later backtrack. */
+  private done(upserts: ChatItem[], removes?: string[]): ProjectionUpdate {
+    for (const it of upserts) {
+      if (this.placed.has(it.id)) continue;
+      this.placed.add(it.id);
+      if (it.kind === "user" && !(it as { from?: string }).from) this.turnRows.push({ user: it.id, ids: [] });
+      else (this.turnRows.at(-1)?.ids ?? this.beforeRows).push(it.id);
+    }
+    return removes?.length ? { upserts, removes, title: this.title } : { upserts, title: this.title };
+  }
+
+  /** Codex's backtrack (Esc Esc, thread_rolled_back) dropped its last `n` user turns: those
+   * messages and all that came after them. */
+  private rollBack(n: number): string[] | undefined {
+    if (!Number.isFinite(n) || n < 1 || !this.turnRows.length) return undefined;
+    const gone = this.turnRows.splice(Math.max(0, this.turnRows.length - n));
+    const ids = gone.flatMap((t) => [t.user, ...t.ids]);
+    for (const id of ids) {
+      this.placed.delete(id);
+      this.tools.delete(id);
+      this.spawns.delete(id);
+      this.goalCalls.delete(id);
+      forgetOutput(this.full, id);
+    }
+    for (const m of [this.shells, this.stdinCalls, this.spawnByThread, this.spawnByPath, this.execByCmd, this.commandRow])
+      for (const [k, v] of m) if (ids.includes(v) || ids.includes(k)) m.delete(k);
+    this.todos.drop(ids);
+    this.todos.user(this.turnRows.at(-1)?.user ?? "");
+    return ids;
+  }
+
+  /** What a settings line says, kept as `settings`: its permission profile with its approval
+   * policy and reviewer, its effort, its collaboration mode (Plan) and service tier (fast). */
+  private noteSettings(t: any, effort: unknown) {
+    const next: CodexSettings = { ...this.settings };
+    const profile = t.active_permission_profile?.id;
+    if (typeof profile === "string") {
+      const access = codexAccessId(profile, t.approval_policy, t.approvals_reviewer);
+      if (access) next.access = access;
+    }
+    if (typeof effort === "string" && effort) next.effort = effort;
+    if (typeof t.collaboration_mode?.mode === "string") next.plan = t.collaboration_mode.mode === "plan";
+    if (typeof t.service_tier === "string") next.fast = t.service_tier === "fast";
+    if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    this.settings = next;
+    this.settingsSeq++;
+  }
+
+  /** A tool row given what it ended with: the call's own row when there is one, else a new one. */
+  private settle(id: string, name: string, ts: string | undefined, patch: Partial<Extract<ChatItem, { kind: "tool" }>>): ChatItem {
+    let row = this.tools.get(id);
+    if (!row) {
+      row = { id, kind: "tool", name, title: "", status: "running", ts };
+      this.tools.set(id, row);
+    }
+    Object.assign(row, patch);
+    return { ...row };
+  }
+
+  /** One "Conversation compacted" for a compaction, its item and its event alike; the context
+   * starts over (the next reply says how full it is). */
+  private compacted(id: string, ts: string | undefined, out: ChatItem[]) {
+    if (this.compactedInTurn) return;
+    this.compactedInTurn = true;
+    out.push({ id, kind: "system", text: "Conversation compacted", tone: "info", ts });
+    if (this.usage) this.usage = { ...this.usage, context: 0, lastCache: undefined };
+  }
+
+  private reviewStarted(id: string, ts: string | undefined, out: ChatItem[]) {
+    if (this.reviewStartedInTurn) return;
+    this.reviewStartedInTurn = true;
+    out.push({ id, kind: "system", text: "Code review started", tone: "info", ts });
+  }
+
+  /** A /review's end: a note, and what it found as the reply. */
+  private reviewEnded(id: string, output: unknown, ts: string | undefined, out: ChatItem[]) {
+    if (this.reviewEndedInTurn) return;
+    this.reviewEndedInTurn = true;
+    out.push({ id, kind: "system", text: "Code review finished", tone: "info", ts });
+    const text = reviewText(output);
+    if (text) out.push({ id: `${id}:findings`, kind: "assistant", text, ts });
+  }
+
+  /** Plan mode's proposed plan: a row the plan card reads (as Claude Code's ExitPlanMode). */
+  private proposedPlan(id: string, text: string, ts: string | undefined, out: ChatItem[]) {
+    const plan = text.trim();
+    if (!plan || this.plans.has(plan)) return;
+    this.plans.add(plan);
+    out.push({ id, kind: "tool", name: "proposed_plan", title: "Proposed a plan", detail: clip(plan, 40_000), status: "done", ts });
+  }
+
+  /** An MCP call's end (McpToolCall item): its row settles with what the tool answered. */
+  private mcpDone(it: any, ts: string | undefined, out: ChatItem[]) {
+    const id = String(it.id ?? `mcp:${this.n}`);
+    const blocks = Array.isArray(it.result?.content) ? it.result.content : [];
+    const text = blocks
+      .map((b: any) => (typeof b?.text === "string" ? b.text : b?.type === "image" ? "[image]" : ""))
+      .filter(Boolean)
+      .join("\n");
+    const err = typeof it.error?.message === "string" ? it.error.message : "";
+    const failed = it.status === "failed" || it.result?.isError === true || !!err;
+    const running = it.status === "in_progress" || it.status === "inProgress";
+    const prior = this.tools.get(id);
+    const args = it.arguments && typeof it.arguments === "object" ? it.arguments : {};
+    const fresh = prior ? {} : toolTitle(`mcp__${it.server ?? "mcp"}__${it.tool ?? "tool"}`, args);
+    out.push(
+      this.settle(id, `mcp__${it.server ?? "mcp"}__${it.tool ?? "tool"}`, ts, {
+        ...(prior ? {} : { title: typeof args.title === "string" ? args.title : fresh.title, detail: fresh.detail }),
+        status: running ? "running" : failed ? "error" : "done",
+        ...(text || err ? toolOutput(this.full, id, text || err) : {}),
+      }),
+    );
+  }
+
+  /** A sub-agent control call's end (CollabAgentToolCall item): its row settles. A spawn's row is
+   * settled by the child's own end, not this. */
+  private collabDone(it: any, ts: string | undefined, out: ChatItem[]) {
+    const id = String(it.id ?? `collab:${this.n}`);
+    const tool = String(it.tool ?? "");
+    if (tool === "spawn_agent" || this.spawns.has(id)) return;
+    const status = it.status === "in_progress" || it.status === "inProgress" ? "running" : /fail|error/i.test(String(it.status ?? "")) ? "error" : "done";
+    const prior = this.tools.get(id);
+    out.push(this.settle(id, tool || "agent", ts, { ...(prior ? {} : this.collabTitle(tool, { targets: it.receiver_thread_ids, message: it.prompt })), status }));
+  }
+
+  /** A sub-agent by what a call names it (its thread id, path or task name): its nickname when known. */
+  private agentName(ref: unknown): string {
+    const r = typeof ref === "string" ? ref : "";
+    const row = this.tools.get(this.spawnByThread.get(r) ?? this.spawnByPath.get(r) ?? "");
+    return clip(row?.sub?.name ?? (r.split("/").pop() || "agent"), 40);
+  }
+
+  /** "Message Ada", "Wait for agents", "Close Ada", … for send_input, wait_agent, close_agent and the rest. */
+  private collabTitle(name: string, input: any): { title: string; detail?: string } {
+    const i = input ?? {};
+    const targets: unknown[] = Array.isArray(i.targets) ? i.targets : Array.isArray(i.ids) ? i.ids : [];
+    const one = i.target ?? i.id ?? i.agent_id ?? i.agent ?? i.task_name ?? i.path ?? targets[0];
+    const who = this.agentName(one);
+    const message = typeof i.message === "string" ? i.message : typeof i.prompt === "string" ? i.prompt : typeof i.input === "string" ? i.input : undefined;
+    switch (name) {
+      case "send_input":
+      case "send_message":
+        return { title: `Message ${who}`, detail: message };
+      case "followup_task":
+      case "assign_agent_task":
+        return { title: `New task for ${who}`, detail: message };
+      case "resume_agent":
+        return { title: `Resume ${who}` };
+      case "wait":
+      case "wait_agent":
+        return { title: targets.length === 1 ? `Wait for ${this.agentName(targets[0])}` : "Wait for agents" };
+      case "close_agent":
+        return { title: `Close ${who}` };
+      case "stop_agent":
+        return { title: `Stop ${who}` };
+      case "interrupt_agent":
+        return { title: `Interrupt ${who}`, detail: message };
+      case "list_agents":
+        return { title: "List agents" };
+      default:
+        return { title: name };
+    }
+  }
+
+  /** Codex's /stop ended its background terminals: their rows settle as stopped. */
+  stopShells(): ChatItem[] {
+    const out: ChatItem[] = [];
+    for (const id of new Set(this.shells.values())) {
+      const t = this.tools.get(id);
+      if (!t || t.status !== "running") continue;
+      t.status = "error";
+      if (!t.result) t.result = "Stopped";
+      out.push({ ...t });
+    }
+    this.shells.clear();
+    return out;
   }
 
   /** Codex's long commands: an exec_command whose process runs on gives its session id ("Process

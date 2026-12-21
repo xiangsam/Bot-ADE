@@ -40,6 +40,7 @@ Promise.all([
           <Text class="text-[1px] opacity-0">{`chats: ${JSON.stringify(calls().filter((c) => c.m === "chat.open" || c.m === "chat.close").map((c) => `${c.m === "chat.open" ? "open" : "close"} ${c.p.id}`))}`}</Text>
           <Text class="text-[1px] opacity-0">{`trees: ${JSON.stringify(calls().filter((c) => c.m === "worktrees.list").map((c) => c.p?.machine ?? "all"))}`}</Text>
           <Text class="text-[1px] opacity-0">{`toasts: ${store.toastList().map((t) => t.title).join(" | ")}`}</Text>
+          <Text class="text-[1px] opacity-0">{`draft a1: ${store.draftOf("a1")}`}</Text>
           <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>
           <Text class="text-[9px] text-faint">{`strips: ${strips()}`}</Text>
           <Text class="text-[9px] text-faint">{`enters: ${enters()}`}</Text>
@@ -87,6 +88,7 @@ Promise.all([
           <Control label="Play buildbox worktrees" run={() => emit("worktrees", { machine: "buildbox" })} />
           <Control label="Play local worktrees" run={() => emit("worktrees", {})} />
           <Control label="Play snoozed" run={play.snoozed} />
+          <Control label="Play pi" run={play.pi} />
           <Control label="Play dream" run={() => (play.dream(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">

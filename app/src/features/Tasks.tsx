@@ -2,7 +2,7 @@
 // spawn_agent) and its background shells: a button in the agent's toolbar opens a menu of them.
 import { View } from "nsh";
 import type { Agent, AgentTask } from "../lib/core";
-import { goToItem, openSubagent } from "../store";
+import { goToItem, openSubagent, stopShells } from "../store";
 import { Icon } from "../ui/Icon";
 import { PickDown, type PickItem } from "../ui/PickMenu";
 import { tint } from "../ui/theme";
@@ -22,8 +22,9 @@ export function tasksLine(tasks: readonly AgentTask[]): string {
 const STATE_WORD = { running: "Running", done: "Done", error: "Stopped" } as const;
 
 /** The menu: sub-agents, then shells, each group under its title. A sub-agent opens its chat in
- * the sheet; a shell shows its row in the chat, where its output is. */
-export function taskItems(agent: string, tasks: readonly AgentTask[]): PickItem[] {
+ * the sheet; a shell shows its row in the chat, where its output is. Codex, with shells running,
+ * can stop them all (its /stop). */
+export function taskItems(agent: string, tasks: readonly AgentTask[], provider?: string): PickItem[] {
   const group = (kind: AgentTask["kind"], title: string): PickItem[] => {
     const of = tasks.filter((t) => t.kind === kind);
     if (!of.length) return [];
@@ -39,7 +40,11 @@ export function taskItems(agent: string, tasks: readonly AgentTask[]): PickItem[
   };
   const agents = group("agent", "Sub-agents");
   const shells = group("shell", "Background shells");
-  return [...agents, ...(agents.length && shells.length ? [{ type: "separator" as const }] : []), ...shells];
+  const stop: PickItem[] =
+    provider === "codex" && tasks.some((t) => t.kind === "shell" && t.status === "running")
+      ? [{ type: "separator" as const }, { label: "Stop Background Terminals", icon: "stop" as const, onSelect: () => void stopShells(agent) }]
+      : [];
+  return [...agents, ...(agents.length && shells.length ? [{ type: "separator" as const }] : []), ...shells, ...stop];
 }
 
 /** In the agent's toolbar, beside Files and Changes: a button with a green dot while any runs;
@@ -55,7 +60,7 @@ export function TasksButton(props: { agent: Agent }) {
       width={260}
       placement="bottom"
       align="end"
-      items={() => taskItems(props.agent.id, tasks())}
+      items={() => taskItems(props.agent.id, tasks(), props.agent.provider)}
       trigger={
         <View
           focusable

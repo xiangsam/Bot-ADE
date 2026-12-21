@@ -354,6 +354,12 @@ async function handle(m: string, p: any): Promise<unknown> {
       return { ...state.prefs };
     case "providers.efforts":
       return {};
+    // Going back puts the message in the composer (as Claude's restore, Pi's /tree).
+    case "agents.rewind": {
+      const it = (CHATS[p.id] ?? []).find((x) => x.id === p.item);
+      if (it?.kind === "user") emit("composer.fill", { id: p.id, text: it.text });
+      return {};
+    }
     default:
       return null;
   }
@@ -380,6 +386,11 @@ function setBuildbox(m: Partial<Machine>) {
 
 /** The scripted changes a harness's buttons play. */
 export const play = {
+  /** The login agent is a Pi session. */
+  pi() {
+    state.agents = state.agents.map((x) => (x.id === "a1" ? { ...x, provider: "pi" as const, providerLabel: "Pi" } : x));
+    emit("agents", { agents: state.agents, full: true });
+  },
   /** The login agent sat idle long enough: Shepherd stopped its CLI (snoozed). */
   snoozed() {
     state.agents = state.agents.map((x) => (x.id === "a1" ? { ...x, state: "ended" as const, asleep: true, exitCode: 143, sessionId: "s-a1" } : x));

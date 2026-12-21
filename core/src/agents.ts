@@ -7,15 +7,17 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
-import { releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
+import { clip, releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { bareModel, claudeWindow, codexEfforts, knownModels, listModels } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
+import type { PiProjector } from "./pi.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { ClaudeWorkflows } from "./workflows.ts";
+import { codexBuiltin } from "./slash.ts";
 import { SubChat, claudeSubagentFile, claudeSubagentMeta, codexChildPath, parseSubRef, type SubHeader, type SubSource } from "./subchat.ts";
 import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
@@ -411,8 +413,9 @@ export class Session {
   lastTranscriptMs = 0;
   /** When transcript lines last arrived (now, not their dates). */
   lastLinesMs = 0;
-  /** Codex and Pi: the model a "/model <id>" switched to, shown until a reply names another than
-   * the one named when it was sent (`reply`); Claude Code's own reply says it (projector). */
+  /** Codex and Pi: the model a "/model <id>" switched to, shown until the transcript names another
+   * than the one named when it was sent (`reply`): Codex's next reply, Pi's model change as it
+   * is written. Claude Code's own reply says it (projector). */
   modelAsked?: { id: string; reply?: string };
   /** Claude Code replied and only waits on its background sub-agents or shells (see followBackgroundWaits). */
   bgWaiting?: boolean;
@@ -443,8 +446,16 @@ export class Session {
   effortSet?: boolean;
   /** The transcript's latest /effort level, as last applied. */
   effortChoiceSeen?: string;
+  /** Pi: the thinking level and model its transcript last set, as last applied. */
+  piLevelSeen?: string;
+  piModelSeen?: string;
   /** Codex: Plan mode, as its footer last showed it or ADE last set it. */
   planNow?: boolean;
+  /** Codex: the effort and Plan mode its footer showed last (a change there wins until the rollout's next). */
+  screenEffort?: string;
+  screenPlan?: boolean;
+  /** Codex: the rollout's settings change last applied (its projector's `settingsSeq`). */
+  settingsSeen = 0;
   /** Codex: the goal's state as its footer last showed it, and the goal text ADE last sent. */
   goalOnScreen?: Goal["status"];
   goalSent?: string;
@@ -565,6 +576,8 @@ export class AgentManager extends EventEmitter {
   private sessions = new Map<string, Session>();
   /** Open chats, and where the app's window of each begins (a place in its session's `order`). */
   private openChats = new Map<string, number>();
+  /** Codex command rows made so far (their ids). */
+  private commandRows = 0;
   /** Where a window opened around an old message ends (absent: it runs to the end, live). */
   private chatEnd = new Map<string, number>();
   /** Worktrees whose branch is being renamed from their agent's title. */
@@ -854,7 +867,8 @@ export class AgentManager extends EventEmitter {
     if (s.provider === "claude") {
       if (compacted && this.state.state.rewound?.[s.id]?.guessed) return this.undoGuessedRewind(s);
       if (this.applyRewound(s, sawUser)) reset = true;
-    }
+    } else if (s.provider === "pi" && this.applyRewound(s, sawUser)) reset = true;
+    if (s.provider === "pi") this.piFromTranscript(s);
     // A /effort, from ADE or typed in the terminal: its level holds over the start banner's.
     const effortChose = s.provider === "claude" ? s.projector?.effortChoice : undefined;
     if (effortChose && effortChose !== s.effortChoiceSeen) {
@@ -863,6 +877,7 @@ export class AgentManager extends EventEmitter {
       // An earlier /effort's reply, read after ADE changed it again: not taken over the new one.
       if (!this.effortHeld(s, effortChose)) s.effortNow = effortChose;
     }
+    if (s.provider === "codex") this.applyCodexSettings(s);
     // A reply since Codex's or Pi's /model names the model it runs: that is the news now.
     if (s.modelAsked && s.projector?.usage?.model && s.projector.usage.model !== s.modelAsked.reply) {
       s.modelAsked = undefined;
@@ -1376,7 +1391,7 @@ export class AgentManager extends EventEmitter {
       modelChoice: s.provider === "claude" ? s.projector?.modelChoice : s.modelAsked ? { id: s.modelAsked.id, label: s.modelAsked.id } : undefined,
       modeLabel: s.modeNow ?? MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
       effort: s.provider === "claude" || s.provider === "codex" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
-      fast: (s.provider === "codex" && s.term.labels?.[L.fast] === "1") || undefined,
+      fast: (s.provider === "codex" && (s.projector?.settings?.fast ?? s.term.labels?.[L.fast] === "1")) || undefined,
       goal: this.goalOf(s),
       todos: this.todosOf(s),
       tasks: this.tasksOf(s),
@@ -1834,11 +1849,13 @@ export class AgentManager extends EventEmitter {
     });
   }
 
-  /** What a command Codex or Pi took by name changed, shown at once (their transcripts say it only
-   * with the next reply, if at all): Codex's "/model <slug> [--reasoning=<level>]" and
+  /** What a command Codex or Pi took by name changed, shown at once (Codex's transcript says it
+   * only with the next reply, if at all; Pi's writes the change as it happens, which then agrees,
+   * see `piFromTranscript`): Codex's "/model <slug> [--reasoning=<level>]" and
    * "/permissions <profile> …", Pi's "/model <id>" and "/thinking <level>". Typed by the user,
    * sent from a menu or from the queue alike. */
   private noteCommand(s: Session, text: string) {
+    if (s.provider === "codex") this.codexCommandRow(s, text);
     if (s.provider !== "codex" && s.provider !== "pi") return;
     const model = /^\/model\s+(\S+)((?:\s+--(?:reasoning|speed)=\S+)*)\s*$/.exec(text);
     if (model) {
@@ -1878,7 +1895,54 @@ export class AgentManager extends EventEmitter {
     return this.send(s.id, text).then(() => ({}));
   }
 
-  /** Codex or Pi took "/model <id>": shown at once (their transcripts name a model only with the
+  /** Codex writes nothing of a slash command it took: the chat shows it (as Claude Code's own
+   * command rows), its /permissions by the level's name. Its /compact shows as the compaction
+   * it writes; /stop settles the background shells' rows. */
+  private codexCommandRow(s: Session, text: string) {
+    const t = text.trim();
+    const name = /^\/([A-Za-z][\w-]*)(?:\s|$)/.exec(t)?.[1];
+    if (!name || name === "compact" || !codexBuiltin(name)) return;
+    const access = CODEX_ACCESS.find((a) => a.command === t);
+    const label = access && MODES.codex?.options.find((o) => o.id === access.id)?.label;
+    const row: ChatItem = { id: `cmd:${Date.now()}:${++this.commandRows}`, kind: "command", text: label ? `/permissions ${label}` : clip(t, 200), ts: new Date().toISOString() };
+    const changed: ChatItem[] = s.upsert(row) ? [row] : [];
+    if (/^\/stop$/.test(t)) for (const it of s.projector?.stopShells?.() ?? []) if (s.upsert(it)) changed.push(it);
+    if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
+    this.markDirty(s.id);
+  }
+
+  /** Codex's rollout said what it runs with (`thread_settings_applied`, `turn_context`): its
+   * access level, effort and Plan mode are that now, over its footer and ADE's own last command
+   * (a level chosen in Codex's own /permissions menu shows too). */
+  private applyCodexSettings(s: Session) {
+    const p = s.projector;
+    if (!p?.settings || !p.settingsSeq || p.settingsSeq === s.settingsSeen) return;
+    s.settingsSeen = p.settingsSeq;
+    const { access, effort, plan } = p.settings;
+    if (effort && !this.effortHeld(s, effort)) {
+      s.effortNow = effort;
+      s.effortSet = true;
+    }
+    if (plan !== undefined) s.planNow = plan;
+    const opt = access ? MODES.codex?.options.find((o) => o.id === access) : undefined;
+    if (opt) {
+      s.modeNow = opt.label;
+      if (s.term.labels?.[L.mode] !== opt.id && s.term.state === "live") {
+        s.term.labels = { ...(s.term.labels ?? {}), [L.mode]: opt.id };
+        this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.mode]: opt.id } }).catch(() => {});
+      }
+    }
+    this.markDirty(s.id);
+  }
+
+  /** Codex's /stop: its background terminals end. Sent now while it rests, else after the turn. */
+  async stopShells(id: string): Promise<{ queued?: boolean }> {
+    const s = this.need(id);
+    if (s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label} has no /stop.`);
+    return this.sendOrQueue(s, "/stop");
+  }
+
+  /** Codex or Pi took "/model <id>": shown at once (Codex's transcript names a model only with the
    * next reply), and Resume, Fork and Restore start on it. */
   private notedModel(s: Session, id: string) {
     s.modelAsked = { id, reply: s.projector?.usage?.model };
@@ -1887,6 +1951,34 @@ export class AgentManager extends EventEmitter {
       this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.model]: id } }).catch(() => {});
     }
     this.markDirty(s.id);
+  }
+
+  /** Pi writes a thinking level or model change as it happens (Ctrl+T, ⇧⇥ or /model in its
+   * terminal as well as ADE's commands): the transcript's latest is the mode and model, and Resume,
+   * Fork and Restore start on them. */
+  private piFromTranscript(s: Session) {
+    const level = s.projector?.thinkingLevel;
+    if (level && level !== s.piLevelSeen) {
+      s.piLevelSeen = level;
+      const opt = MODES.pi?.options.find((o) => o.id === level);
+      if (opt) {
+        s.modeNow = opt.label;
+        this.labelOnce(s, L.mode, opt.id);
+      }
+    }
+    const model = s.projector?.usage?.model;
+    if (model && model !== s.piModelSeen) {
+      s.piModelSeen = model;
+      // The id Pi took with ADE's /model names its provider too: kept while it is the same model.
+      const asked = s.term.labels?.[L.model];
+      if (!asked || (asked !== model && !asked.endsWith(`/${model}`))) this.labelOnce(s, L.model, model);
+    }
+  }
+
+  private labelOnce(s: Session, key: string, value: string) {
+    if (s.term.labels?.[key] === value || s.term.state !== "live") return;
+    s.term.labels = { ...(s.term.labels ?? {}), [key]: value };
+    this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [key]: value } }).catch(() => {});
   }
 
   /** Whether a message to this ended agent may resume its CLI: one Shepherd snoozed, or any agent
@@ -1996,6 +2088,7 @@ export class AgentManager extends EventEmitter {
   async rewind(id: string, item: string) {
     const hc = this.needHc();
     const s = this.need(id);
+    if (s.provider === "pi") return this.rewindPi(s, item);
     if (s.provider !== "claude") throw new Error("Only Claude Code can go back in its conversation.");
     const it = s.items.get(item);
     if (it?.kind !== "user") throw new Error("Choose one of your messages.");
@@ -2023,6 +2116,28 @@ export class AgentManager extends EventEmitter {
     } finally {
       s.rewindCall = false;
     }
+  }
+
+  /** Pi: ADE's extension's /ade-rewind takes Pi's session to before the message (its /tree,
+   * without a summary; the conversation only, files stay as they are). The chat is cut at once,
+   * and the message goes back to the composer. */
+  private async rewindPi(s: Session, item: string) {
+    const hc = this.needHc();
+    const it = s.items.get(item);
+    if (it?.kind !== "user") throw new Error("Choose one of your messages.");
+    if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
+    const t = await hc.call("terminal.get", { terminal: s.term.address });
+    if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer Pi's question first.");
+    if (this.isBusy(s)) throw new Error("Wait until Pi finishes this turn.");
+    const entry = (s.projector as PiProjector | undefined)?.entryOf(item);
+    if (!entry || !/^[\w-]{1,64}$/.test(entry)) throw new Error("Pi can't go back to that message.");
+    await this.inOrder(s, async () => {
+      await hc.call("terminal.send", { terminal: s.term.address, text: `/ade-rewind ${entry}`, force: false });
+      s.lastSendMs = Date.now();
+    });
+    this.cutBefore(s, item);
+    this.emit("composer.fill", { id: s.id, text: it.text });
+    return {};
   }
 
   private async rewindTo(s: Session, it: Extract<ChatItem, { kind: "user" }>, item: string) {
@@ -2493,7 +2608,13 @@ export class AgentManager extends EventEmitter {
     const before = JSON.stringify([s.effortNow, s.planNow, s.goalOnScreen, s.modeNow]);
     const model = s.term.labels?.[L.model];
     const effort = effortOnScreen(s.provider, text, s.provider === "codex" ? codexEfforts(knownModels()?.codex, model) : [], !s.effortSet);
-    if (effort && !this.effortHeld(s, effort)) s.effortNow = effort;
+    // Codex's rollout says its effort and Plan mode once it has; the footer too, as soon as what it
+    // shows changes (⇧⇥ into Plan, an effort picked in its menu: the rollout may say so only later).
+    // Whichever changed last is what it runs with.
+    const rollout = s.provider === "codex" ? s.projector?.settings : undefined;
+    const effortMoved = effort !== s.screenEffort;
+    if (effort) s.screenEffort = effort;
+    if (effort && !this.effortHeld(s, effort) && (!rollout?.effort || effortMoved)) s.effortNow = effort;
     // Claude Code's and Pi's mode, as its footer shows it now (a change made in the terminal, or
     // one that redrew after ADE stopped looking): only from its own input box, no card over it.
     if (s.provider === "claude" && !s.modeBusy && !s.prompt && /^❯/m.test(text.split("\n").slice(-8).join("\n"))) {
@@ -2504,7 +2625,8 @@ export class AgentManager extends EventEmitter {
       const plan = codexPlanOnScreen(text);
       // Only a screen with its footer says anything (not a menu over it).
       if (plan !== undefined) {
-        s.planNow = plan;
+        if (rollout?.plan === undefined || plan !== s.screenPlan) s.planNow = plan;
+        s.screenPlan = plan;
         s.goalOnScreen = codexGoalOnScreen(text);
       }
     }
@@ -2589,7 +2711,8 @@ export class AgentManager extends EventEmitter {
    * that reading the transcript again (a core restart) cuts there too. */
   private cutBefore(s: Session, item: string, guessed = false) {
     if (!s.sessionId) return;
-    const r = { term: s.term.address, session: s.sessionId, item, ...(guessed ? { guessed } : {}) };
+    const leaf = s.provider === "pi" ? (s.projector as PiProjector | undefined)?.leaf : undefined;
+    const r = { term: s.term.address, session: s.sessionId, item, ...(guessed ? { guessed } : {}), ...(leaf ? { leaf } : {}) };
     this.state.state.rewound = { ...(this.state.state.rewound ?? {}), [s.id]: r };
     this.state.save();
     if (this.applyRewound(s) && this.openChats.has(s.id)) this.resetChat(s);
@@ -2607,6 +2730,14 @@ export class AgentManager extends EventEmitter {
       this.forgetRewound(s);
       return false;
     }
+    // Pi: its session tree says where it is once it writes again (see PiProjector); until then the
+    // cut holds. A transcript read up to before the cut was made waits.
+    const pi = s.provider === "pi" ? (s.projector as PiProjector | undefined) : undefined;
+    if (pi && r.leaf && pi.has(r.leaf) && pi.leaf !== r.leaf) {
+      this.forgetRewound(s);
+      return false;
+    }
+    if (pi && r.leaf && !pi.has(r.leaf)) return false;
     if (!s.items.has(r.item)) return false;
     const dropped = new Set(s.projector?.cutBefore?.(r.item) ?? s.order.slice(s.order.indexOf(r.item)));
     for (const id of dropped) s.items.delete(id);
@@ -2885,6 +3016,7 @@ export class AgentManager extends EventEmitter {
     if (this.state.state.rewound) delete this.state.state.rewound[id];
     this.state.save();
     rmSync(sessionHookFile(id), { force: true });
+    rmSync(piCommandsFile(id), { force: true });
     rmSync(codexNotifyDir(id), { recursive: true, force: true });
     s.tail?.stop();
     this.closeSubagents(id);

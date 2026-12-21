@@ -9,7 +9,7 @@ import type { Agent, AgentTask } from "../src/lib/core";
 
 const calls = signal<string[]>([]);
 (core as any).call = async (method: string, params: any) => {
-  calls.set([...calls(), `${method} ${params?.ref ?? params?.item ?? ""}`.trim()]);
+  calls.set([...calls(), `${method} ${params?.ref ?? params?.item ?? (method === "agents.stopShells" ? params?.id : "")}`.trim()]);
   if (method === "chat.subagent") return { key: "k", items: [], more: 0, title: "Review the parser", sub: { ref: params.ref, title: "Review the parser" } };
   return {};
 };
@@ -30,6 +30,7 @@ const step = (name: string) => {
   if (name === "finish") setAgentFixture({ ...a, state: "done", tasks: tasks.map((t) => ({ ...t, status: t.kind === "shell" ? ("error" as const) : ("done" as const) })) });
   if (name === "next") setAgentFixture({ ...a, state: "working", tasks: undefined });
   if (name === "terminal") setViewMode("c1", "terminal");
+  if (name === "codex") setAgentFixture({ ...a, provider: "codex", providerLabel: "Codex" });
 };
 
 mount(() => (
@@ -41,7 +42,7 @@ mount(() => (
         </If>
       </View>
       <View class="flex-row gap-2 px-7">
-        {["finish", "next", "terminal"].map((n) => (
+        {["finish", "next", "terminal", "codex"].map((n) => (
           <BaseButton onPress={() => step(n)} accessibilityLabel={`Step ${n}`}>
             <View class="h-3 w-3" />
           </BaseButton>

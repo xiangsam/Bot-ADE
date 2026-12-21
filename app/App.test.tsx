@@ -109,6 +109,21 @@ test("a long command's caption survives agent updates and hides once scrolled to
   expect(caption()).toBe(false);
 });
 
+test("Codex's \"Implement this plan?\" menu is a Plan card that shows the plan it proposed", async () => {
+  const app = await open("./test/PromptCardHarness.tsx", { platform: "macos", width: 900, height: 700 } as any);
+  expect(app.texts()).not.toContain("Fix the parser");
+  await app.press("label:Codex plan card");
+  expect(app.texts()).toContain("Plan");
+  expect(app.texts()).toContain("Implement this plan?");
+  expect(app.texts()).toContain("Fix the parser");
+  expect(app.texts()).toContain("Yes, clear context and implement");
+  const { promptKind, proposedPlan } = await import("./src/lib/promptkind");
+  expect(promptKind("Implement this plan?")).toBe("plan");
+  const items = [{ id: "u", kind: "user", text: "go" }, { id: "p", kind: "tool", name: "proposed_plan", title: "Proposed a plan", detail: "# P", status: "done" }, { id: "a", kind: "assistant", text: "ok" }] as any;
+  expect(proposedPlan(items)).toBe("# P");
+  expect(proposedPlan([...items, { id: "u2", kind: "user", text: "no" }])).toBe(undefined);
+});
+
 test("a multi-select question ticks options and offers its submit row", async () => {
   const app = await open("./test/PromptCardHarness.tsx", { platform: "macos", width: 900, height: 700 } as any);
   await app.press("multi");

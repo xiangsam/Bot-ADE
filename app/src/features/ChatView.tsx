@@ -159,12 +159,13 @@ function NoteRow(props: { text: string }) {
 }
 
 export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
-  // Claude Code can go back to before a message (its /rewind); the others can't.
+  // Claude Code can go back to before a message (its /rewind, which then asks what to restore), and
+  // Pi (its /tree: the conversation only); the others can't.
   const menu = (e: { pagePosition: { x: number; y: number } }) => {
     const a = props.agent ? agentById(props.agent) : undefined;
     const items: MenuItem[] = [{ label: "Copy Message", onSelect: () => copy(props.item().text, "Message") }];
-    if (a?.provider === "claude" && a.state !== "ended")
-      items.push({ type: "separator" }, { label: "Go Back to Before This Message…", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id) || agentOffline(a), onSelect: () => void rewindTo(a.id, props.item().id) });
+    if ((a?.provider === "claude" || a?.provider === "pi") && a.state !== "ended")
+      items.push({ type: "separator" }, { label: a.provider === "pi" ? "Go Back to Before This Message" : "Go Back to Before This Message…", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id) || agentOffline(a), onSelect: () => void rewindTo(a.id, props.item().id) });
     Menu.popup(items, e.pagePosition);
   };
   const shots = () => props.item().imagePaths ?? [];
@@ -216,11 +217,11 @@ const fileUrl = (path: string) => "file://" + path.split("/").map(encodeURICompo
 
 /** A message's images as Messages shows them: rounded tiles above the bubble, the fourth saying
  * how many more there are. A press opens the image in Preview. */
-function Thumbnails(props: { paths: string[]; agent?: string }) {
+function Thumbnails(props: { paths: string[]; agent?: string; start?: boolean }) {
   const shown = () => props.paths.slice(0, THUMBS);
   const more = () => props.paths.length - THUMBS;
   return (
-    <View class={`flex-row flex-wrap justify-end gap-1 ${shown().length > 1 ? "w-[244px]" : ""}`}>
+    <View class={`flex-row flex-wrap ${props.start ? "justify-start" : "justify-end"} gap-1 ${shown().length > 1 ? "w-[244px]" : ""}`}>
       <Each of={shown()} key="index">
         {(path, i) => <Thumbnail path={path()} agent={props.agent} more={i() === THUMBS - 1 && more() > 0 ? more() : 0} />}
       </Each>
@@ -768,6 +769,12 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         <OpenSub label={openSubLabel(props.item().title)} onPress={() => openSubagent(props.agent, sub()!)} />
       </If>
       </View>
+      {/* An image it viewed or made (Codex's view_image, image generation). */}
+      <If when={props.item().imagePaths?.length}>
+        <View class="mb-1 mt-0.5 pl-[9px]">
+          <Thumbnails paths={props.item().imagePaths!} agent={props.agent} start />
+        </View>
+      </If>
       <If when={props.item().progress}>
         <Text class="mb-1 mt-0.5 pl-[9px] text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} accessibilityLiveRegion="polite">
           {subagentLine(props.item().progress!, props.item().status === "running")}
@@ -1914,11 +1921,11 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
   );
 }
 
-/** Under one of your messages, on hover: when you sent it, Copy, and in Claude Code Edit (it goes
- * back to before the message and puts it in the composer, as its /rewind does). */
+/** Under one of your messages, on hover: when you sent it, Copy, and in Claude Code and Pi Edit (it
+ * goes back to before the message and puts it in the composer, as Claude's /rewind does). */
 function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kind: "user" }> }) {
   const a = () => agentById(props.agent);
-  const canEdit = () => a()?.provider === "claude" && a()?.state !== "ended";
+  const canEdit = () => (a()?.provider === "claude" || a()?.provider === "pi") && a()?.state !== "ended";
   const resting = () => (a()?.state === "idle" || a()?.state === "done") && !agentOffline(a());
   return (
     <View class={`-mr-1.5 h-[24px] flex-row items-center gap-0.5 ${HOVER_ONLY}`}>
@@ -1939,7 +1946,7 @@ function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kin
         >
           <IconButton
             icon="pencil"
-            label={resting() ? "Edit" : "Edit (when Claude Code is done)"}
+            label={resting() ? "Edit" : `Edit (when ${a()?.providerLabel ?? "the agent"} is done)`}
             a11y="Edit: go back to before this message and put it in the composer"
             size="small"
             tone="muted"

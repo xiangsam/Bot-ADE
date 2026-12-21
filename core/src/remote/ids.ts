@@ -169,6 +169,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "agents.setEffort": I(),
   "agents.goal": I(),
   "agents.setPlan": I(),
+  "agents.stopShells": I(),
   "agents.rewind": I(),
   "agents.interrupt": I(),
   "agents.stop": I(),

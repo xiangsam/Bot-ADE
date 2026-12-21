@@ -11,7 +11,7 @@ import { conversationMarkdown } from "./markdown.ts";
 import { listModels } from "./models.ts";
 import { listFiles, readProjectFile } from "./projectfiles.ts";
 import { hasGit } from "./worktrees.ts";
-import { EFFORTS, MODES } from "./providers.ts";
+import { EFFORTS, MODES, piCommandsFile } from "./providers.ts";
 import { searchArchived } from "./sessions.ts";
 import { slashCommands } from "./slash.ts";
 import { adeHome } from "./state.ts";
@@ -70,6 +70,8 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.setEffort": (p) => mgr.setEffort(String(p.id), String(p.effort ?? "")),
     "agents.goal": (p) => mgr.goal(String(p.id), String(p.action ?? ""), p.text),
     "agents.setPlan": (p) => mgr.setPlan(String(p.id), !!p.on),
+    // Codex's /stop: its background terminals end (after the turn, while it works).
+    "agents.stopShells": (p) => mgr.stopShells(String(p.id)),
     "agents.rewind": (p) => mgr.rewind(String(p.id), String(p.item)),
     "agents.interrupt": (p) => mgr.interrupt(p.id),
     "agents.stop": (p) => mgr.stop(p.id),
@@ -178,7 +180,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     // What "/" offers in an agent's composer: the CLI's built-ins, skills and custom commands.
     "agents.commands": (p) => {
       const a = mgr.list().find((x) => x.id === p.id);
-      return a ? slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider)) : [];
+      return a ? slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider), a.provider === "pi" ? piCommandsFile(a.id) : undefined) : [];
     },
     // The personal bot, and what its `ade` command calls (see bot.ts and cli.ts).
     "bot.overview": () => mgr.overview(),

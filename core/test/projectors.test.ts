@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ClaudeProjector } from "../src/claude.ts";
 import { CodexProjector, execCommand } from "../src/codex.ts";
 import { PiProjector } from "../src/pi.ts";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -353,4 +353,275 @@ test("pi: an aborted turn settles its running tools", () => {
   const tool = a.upserts.find((u) => u.kind === "tool") as any;
   assert.deepEqual([tool.id, tool.status, tool.result], ["t1", "error", "Interrupted"]);
   assert.equal(p.turnState, "done");
+});
+
+// Pi's session is a tree: each entry names its parent.
+const pe = (id: string, parentId: string | null, message: unknown, extra: Record<string, unknown> = {}) => j({ type: "message", id, parentId, message, ...extra });
+const pu = (id: string, parentId: string | null, text: string) => pe(id, parentId, { role: "user", content: [{ type: "text", text }] });
+const pa = (id: string, parentId: string | null, text: string, usage?: unknown) => pe(id, parentId, { role: "assistant", stopReason: "stop", content: [{ type: "text", text }], ...(usage ? { usage } : {}) });
+
+test("pi: a branch (/tree, Go back) drops what is off the path; going back to it brings it back", () => {
+  const p = new PiProjector();
+  p.push(j({ type: "session", id: "sess", version: 3 }));
+  p.push(j({ type: "thinking_level_change", id: "t0", parentId: null, thinkingLevel: "high" }));
+  p.push(pu("u1", "t0", "first"));
+  p.push(pa("a1", "u1", "one", { totalTokens: 100 }));
+  p.push(pu("u2", "a1", "second"));
+  p.push(pe("a2", "u2", { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } }], usage: { totalTokens: 300 } }));
+  p.push(pe("r2", "a2", { role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "x" }] }));
+  // The next prompt hangs off a1: u2 and all after it are another branch now.
+  const b = p.push(pu("u3", "a1", "second, again"));
+  assert.deepEqual(new Set(b.removes), new Set(["u2", "c1"]));
+  assert.deepEqual(b.upserts.map((u) => u.id), ["u3"]);
+  assert.equal(p.usage?.context, 100);
+  p.push(pa("a3", "u3", "three"));
+  // A summary of the abandoned branch, then back to it: its rows come back, the other branch's go.
+  const s = p.push(j({ type: "branch_summary", id: "bs", parentId: "r2", fromId: "a3", summary: "Tried again." }));
+  assert.deepEqual(new Set(s.removes), new Set(["u3", "a3:0"]));
+  assert.deepEqual(s.upserts.map((u) => u.id), ["u2", "c1", "c1", "bs"]);
+  assert.equal((s.upserts.at(-2) as any).status, "done");
+  assert.deepEqual([s.upserts.at(-1)!.kind, (s.upserts.at(-1) as any).text], ["system", "Tried again."]);
+  // Back to the very start (the first message re-edited): everything goes.
+  const r = p.push(pu("u4", null, "redo"));
+  assert.deepEqual(new Set(r.removes), new Set(["u1", "a1:0", "u2", "c1", "bs"]));
+  // Entries without parents (older files, tests) read top to bottom as before.
+  const q = new PiProjector();
+  q.push(j({ type: "message", id: "x", message: { role: "user", content: "hi" } }));
+  assert.equal(q.push(j({ type: "message", id: "y", message: { role: "user", content: "hi" } })).removes, undefined);
+});
+
+test("pi: Go back cuts the chat before a message at once; Pi's next entry agrees", () => {
+  const p = new PiProjector();
+  p.push(pu("u1", null, "first"));
+  p.push(pa("a1", "u1", "one", { totalTokens: 100 }));
+  p.push(pu("u2", "a1", "second"));
+  p.push(pa("a2", "u2", "two", { totalTokens: 200 }));
+  assert.equal(p.entryOf("a2:0"), "a2");
+  assert.deepEqual(p.cutBefore("u2"), ["u2", "a2:0"]);
+  assert.equal(p.usage?.context, 100);
+  assert.equal(p.cutBefore("u2"), undefined);
+  const n = p.push(pu("u3", "a1", "edited"));
+  assert.equal(n.removes, undefined);
+  assert.deepEqual(n.upserts.map((u) => u.id), ["u3"]);
+});
+
+test("pi: compaction, model and thinking changes, extension messages, usage entries", () => {
+  const p = new PiProjector();
+  p.push(j({ type: "model_change", id: "m0", parentId: null, provider: "anthropic", modelId: "claude-opus-5-5" }));
+  assert.equal(p.usage?.model, "claude-opus-5-5");
+  p.push(j({ type: "thinking_level_change", id: "t0", parentId: "m0", thinkingLevel: "medium" }));
+  assert.equal(p.thinkingLevel, "medium");
+  p.push(pu("u1", "t0", "go"));
+  p.push(pa("a1", "u1", "ok", { totalTokens: 5000, cost: { total: 0.5 } }));
+  const c = p.push(j({ type: "compaction", id: "k1", parentId: "a1", summary: "...", firstKeptEntryId: "u1", tokensBefore: 5000, usage: { cost: { total: 0.25 } } }));
+  assert.deepEqual([c.upserts[0].kind, (c.upserts[0] as any).text], ["system", "Conversation compacted"]);
+  assert.equal(p.usage?.context, 0);
+  assert.equal(p.usage?.cost, 0.75);
+  p.push(j({ type: "usage", id: "w1", parentId: "k1", kind: "cache_warm", provider: "anthropic", model: "claude-opus-5-5", usage: { cost: { total: 0.25 } } }));
+  assert.equal(p.usage?.cost, 1);
+  p.push(j({ type: "model_change", id: "m1", parentId: "w1", provider: "openai", modelId: "gpt-x" }));
+  p.push(j({ type: "thinking_level_change", id: "t1", parentId: "m1", thinkingLevel: "off" }));
+  assert.deepEqual([p.usage?.model, p.thinkingLevel, p.usage?.cost], ["gpt-x", "off", 1]);
+  const shown = p.push(j({ type: "custom_message", id: "x1", parentId: "t1", customType: "goal", content: [{ type: "text", text: "Goal met" }], display: true }));
+  assert.deepEqual([shown.upserts[0].kind, (shown.upserts[0] as any).text], ["system", "Goal met"]);
+  assert.equal(p.push(j({ type: "custom_message", id: "x2", parentId: "x1", customType: "state", content: "hidden", display: false })).upserts.length, 0);
+  assert.equal(p.push(pe("s1", "x2", { role: "system", content: "You are Pi" })).upserts.length, 0);
+});
+
+// Codex rollout events beyond messages and tools (synthetic lines, field names as Codex 0.174 writes them).
+const cx = {
+  ev: (payload: unknown) => j({ type: "event_msg", payload }),
+  item: (item: unknown) => j({ type: "event_msg", payload: { type: "item_completed", item } }),
+  user: (id: string, text: string) => j({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id, content: [{ type: "text", text }] } } }),
+  say: (id: string, text: string) => j({ type: "response_item", payload: { type: "message", role: "assistant", id, content: [{ type: "output_text", text }] } }),
+  call: (id: string, name: string, args: unknown) => j({ type: "response_item", payload: { type: "function_call", call_id: id, name, arguments: JSON.stringify(args) } }),
+};
+
+test("codex: settings from thread_settings_applied and turn_context: access level, effort, Plan, fast", async () => {
+  const { codexAccessId } = await import("../src/codex.ts");
+  assert.equal(codexAccessId(":read-only", "on-request", "user"), "read-only");
+  assert.equal(codexAccessId(":workspace", "on-request", "user"), "on-request");
+  assert.equal(codexAccessId(":workspace", { granular: { rules: false } }, "user"), "on-request");
+  assert.equal(codexAccessId(":workspace", "on-request", "auto_review"), "approve-for-me");
+  assert.equal(codexAccessId(":danger-full-access", "never", "user"), "full-access");
+  assert.equal(codexAccessId(":workspace", "never", "user"), undefined);
+  assert.equal(codexAccessId("my-profile", "on-request", "user"), undefined);
+  const p = new CodexProjector();
+  assert.deepEqual([p.settings, p.settingsSeq], [{}, 0]);
+  p.push(cx.ev({
+    type: "thread_settings_applied",
+    thread_id: "t",
+    thread_settings: {
+      model: "gpt-x", service_tier: "default", approval_policy: "on-request", approvals_reviewer: "user", active_permission_profile: { id: ":workspace" },
+      reasoning_effort: "medium", collaboration_mode: { mode: "default", settings: { model: "gpt-x", reasoning_effort: "medium" } },
+    },
+  }));
+  assert.deepEqual(p.settings, { access: "on-request", effort: "medium", plan: false, fast: false });
+  assert.equal(p.settingsSeq, 1);
+  // Changed in Codex's own /permissions menu, then Plan mode and the fast tier.
+  p.push(cx.ev({ type: "thread_settings_applied", thread_settings: { approval_policy: "on-request", approvals_reviewer: "auto_review", active_permission_profile: { id: ":workspace" }, service_tier: "fast", collaboration_mode: { mode: "plan", settings: { reasoning_effort: "high" } } } }));
+  assert.deepEqual(p.settings, { access: "approve-for-me", effort: "high", plan: true, fast: true });
+  // A turn's context: its effort, policy and profile; no collaboration mode leaves Plan as it was.
+  p.push(j({ type: "turn_context", payload: { model: "gpt-x", effort: "low", approval_policy: "never", approvals_reviewer: "user", active_permission_profile: { id: ":danger-full-access" } } }));
+  assert.deepEqual(p.settings, { access: "full-access", effort: "low", plan: true, fast: true });
+  const seq = p.settingsSeq;
+  p.push(j({ type: "turn_context", payload: { model: "gpt-x", effort: "low", approval_policy: "never", active_permission_profile: { id: ":danger-full-access" } } }));
+  assert.equal(p.settingsSeq, seq);
+  // A custom provider's null effort is no effort.
+  p.push(cx.ev({ type: "thread_settings_applied", thread_settings: { collaboration_mode: { mode: "default", settings: { reasoning_effort: null } } } }));
+  assert.deepEqual(p.settings, { access: "full-access", effort: "low", plan: false, fast: true });
+});
+
+test("codex: a backtrack (thread_rolled_back) takes back its last user turns and all after them", () => {
+  const p = new CodexProjector();
+  p.push(cx.user("u1", "first"));
+  p.push(cx.say("a1", "one"));
+  p.push(cx.user("u2", "second"));
+  p.push(cx.call("c2", "exec_command", { cmd: "ls" }));
+  p.push(cx.say("a2", "two"));
+  p.push(cx.user("u3", "third"));
+  p.push(cx.say("a3", "three"));
+  const r = p.push(cx.ev({ type: "thread_rolled_back", num_turns: 2 }));
+  assert.deepEqual(r.removes, ["u2", "c2", "a2", "u3", "a3"]);
+  // The next turn goes on from the first: one more back takes only it.
+  p.push(cx.user("u4", "again"));
+  p.push(cx.say("a4", "four"));
+  assert.deepEqual(p.push(cx.ev({ type: "thread_rolled_back", num_turns: 1 })).removes, ["u4", "a4"]);
+  // Nothing to take back: no removes.
+  assert.equal(p.push(cx.ev({ type: "thread_rolled_back", num_turns: 0 })).removes, undefined);
+  assert.deepEqual(p.push(cx.ev({ type: "thread_rolled_back", num_turns: 9 })).removes, ["u1", "a1"]);
+});
+
+test("codex: a backtrack drops the to-do list its turns wrote", () => {
+  const p = new CodexProjector();
+  p.push(cx.user("u1", "plan it"));
+  p.push(cx.call("p1", "update_plan", { plan: [{ step: "a", status: "pending" }] }));
+  p.push(cx.user("u2", "more"));
+  p.push(cx.call("p2", "update_plan", { plan: [{ step: "a", status: "completed" }, { step: "b", status: "pending" }] }));
+  assert.equal(p.todos.current()?.toolId, "p2");
+  p.push(cx.ev({ type: "thread_rolled_back", num_turns: 1 }));
+  assert.equal(p.todos.current()?.toolId, "p1");
+});
+
+test("codex: compaction is one row (item or event) and the context starts over", () => {
+  const p = new CodexProjector();
+  p.push(cx.ev({ type: "token_count", info: { last_token_usage: { input_tokens: 900, output_tokens: 100, total_tokens: 1000 }, model_context_window: 4000 } }));
+  assert.equal(p.usage?.context, 1000);
+  p.push(cx.ev({ type: "task_started" }));
+  const a = p.push(cx.item({ type: "ContextCompaction", id: "cc1" }));
+  assert.deepEqual(a.upserts, [{ id: "cc1", kind: "system", text: "Conversation compacted", tone: "info", ts: undefined }]);
+  assert.equal(p.usage?.context, 0);
+  assert.equal(p.push(cx.ev({ type: "context_compacted" })).upserts.length, 0);
+  // A later compaction, in its own turn, from its event alone.
+  p.push(cx.ev({ type: "task_started" }));
+  assert.equal((p.push(cx.ev({ type: "context_compacted" })).upserts[0] as any)?.text, "Conversation compacted");
+});
+
+test("codex: image views and generated images are tool rows with their pictures", () => {
+  const dir = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "ade-cx-img-"));
+  const pic = join(dir, "shot.png");
+  writeFileSync(pic, "png");
+  const p = new CodexProjector();
+  p.push(cx.call("v1", "view_image", { path: pic }));
+  const v = p.push(cx.item({ type: "ImageView", id: "v1", path: pic })).upserts[0] as any;
+  assert.deepEqual([v.id, v.title, v.status, v.imagePaths], ["v1", "View shot.png", "done", [pic]]);
+  const g = p.push(cx.item({ type: "ImageGeneration", id: "g1", status: "completed", revised_prompt: "A red fox in snow", result: "", saved_path: pic })).upserts[0] as any;
+  assert.deepEqual([g.name, g.title, g.detail, g.status, g.imagePaths], ["image_generation", "Generated “A red fox in snow”", "A red fox in snow", "done", [pic]]);
+  // A file that is gone shows no picture; a failed one says so.
+  const f = p.push(cx.item({ type: "ImageGeneration", id: "g2", status: "failed", saved_path: join(dir, "none.png") })).upserts[0] as any;
+  assert.deepEqual([f.status, f.imagePaths, f.title], ["error", undefined, "Couldn't generate an image"]);
+});
+
+test("codex: an MCP call's item settles its row with the tool's answer", () => {
+  const p = new CodexProjector();
+  p.push(j({ type: "response_item", payload: { type: "function_call", call_id: "m1", namespace: "mcp__docs", name: "search", arguments: JSON.stringify({ q: "x" }) } }));
+  const done = p.push(cx.item({ type: "McpToolCall", id: "m1", server: "docs", tool: "search", arguments: { q: "x" }, status: "completed", result: { content: [{ type: "text", text: "3 hits" }], isError: false } })).upserts[0] as any;
+  assert.deepEqual([done.id, done.status, done.result, done.name], ["m1", "done", "3 hits", "search"]);
+  // No call row before it: a row of its own; a failed one is an error.
+  const bad = p.push(cx.item({ type: "McpToolCall", id: "m2", server: "docs", tool: "fetch", arguments: { title: "Fetch the page" }, status: "failed", result: { content: [{ type: "text", text: "blocked" }], isError: true } })).upserts[0] as any;
+  assert.deepEqual([bad.title, bad.status, bad.result], ["Fetch the page", "error", "blocked"]);
+});
+
+test("codex: a review shows its start, its end and its findings", () => {
+  const p = new CodexProjector();
+  p.push(cx.ev({ type: "task_started" }));
+  const s = p.push(cx.item({ type: "EnteredReviewMode", id: "r1", target: { type: "uncommittedChanges" } }));
+  assert.equal((s.upserts[0] as any).text, "Code review started");
+  assert.equal(p.push(cx.ev({ type: "entered_review_mode", target: {} })).upserts.length, 0);
+  const review_output = {
+    findings: [{ title: "Off by one", body: "The loop skips the last row.", confidence_score: 0.8, priority: 1, code_location: { absolute_file_path: "/w/a.ts", line_range: { start: 4, end: 6 } } }],
+    overall_correctness: "patch is incorrect",
+    overall_explanation: "One bug.",
+    overall_confidence_score: 0.7,
+  };
+  const e = p.push(cx.item({ type: "ExitedReviewMode", id: "r2", review_output }));
+  assert.equal((e.upserts[0] as any).text, "Code review finished");
+  const found = e.upserts[1] as any;
+  assert.equal(found.kind, "assistant");
+  assert.match(found.text, /^\*\*Patch is incorrect\.\*\* One bug\./);
+  assert.match(found.text, /\[P1\] \*\*Off by one\*\* — `\/w\/a\.ts:4-6`\n  The loop skips the last row\./);
+  assert.equal(p.push(cx.ev({ type: "exited_review_mode", review_output })).upserts.length, 0);
+});
+
+test("codex: Plan mode's proposed plan is a plan row, once, from its item or its <proposed_plan> block", () => {
+  const p = new CodexProjector();
+  const r = p.push(cx.say("a1", "Here it is.\n<proposed_plan>\n# Ship it\n- step one\n</proposed_plan>"));
+  assert.deepEqual(r.upserts.map((u: any) => [u.kind, u.name ?? u.text]), [["assistant", "Here it is."], ["tool", "proposed_plan"]]);
+  const plan = r.upserts[1] as any;
+  assert.deepEqual([plan.title, plan.detail, plan.status], ["Proposed a plan", "# Ship it\n- step one", "done"]);
+  assert.equal(p.push(cx.item({ type: "Plan", id: "pl1", text: "# Ship it\n- step one" })).upserts.length, 0);
+  const only = p.push(cx.item({ type: "Plan", id: "pl2", text: "# Another" })).upserts[0] as any;
+  assert.deepEqual([only.id, only.name, only.detail], ["pl2", "proposed_plan", "# Another"]);
+  // A reply that is only the plan shows no empty bubble.
+  assert.deepEqual(p.push(cx.say("a2", "<proposed_plan>\n# Third\n</proposed_plan>")).upserts.map((u) => u.kind), ["tool"]);
+});
+
+test("codex: rate limits ride on the usage; nulls (custom providers) leave them out", () => {
+  const p = new CodexProjector();
+  const info = { last_token_usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
+  p.push(cx.ev({ type: "token_count", info, rate_limits: { limit_id: "codex", primary: null, secondary: null, credits: null } }));
+  assert.equal(p.usage?.limits, undefined);
+  p.push(cx.ev({ type: "token_count", info, rate_limits: { primary: { used_percent: 42, window_minutes: 300, resets_at: 1797600000 }, secondary: { used_percent: 7.5, window_minutes: 10080, resets_at: null } } }));
+  assert.deepEqual(p.usage?.limits, [{ usedPercent: 42, windowMinutes: 300, resetsAt: 1797600000000 }, { usedPercent: 7.5, windowMinutes: 10080 }]);
+  // A count with no usage info still updates them; the next usage keeps them.
+  p.push(cx.ev({ type: "token_count", info: null, rate_limits: { primary: { used_percent: 50, window_minutes: 300 } } }));
+  assert.deepEqual(p.usage?.limits, [{ usedPercent: 50, windowMinutes: 300 }]);
+  p.push(cx.ev({ type: "token_count", info, rate_limits: null }));
+  assert.deepEqual(p.usage?.limits, [{ usedPercent: 50, windowMinutes: 300 }]);
+});
+
+test("codex: a background shell settles when its CommandExecution ends, or when /stop ends them all", () => {
+  const p = new CodexProjector();
+  const out = (id: string, output: string) => j({ type: "response_item", payload: { type: "function_call_output", call_id: id, output } });
+  p.push(cx.call("e1", "exec_command", { cmd: "npm run dev" }));
+  p.push(out("e1", "Process running with session ID 7\nOutput:\nready"));
+  p.push(cx.call("e2", "exec_command", { cmd: "npm run watch" }));
+  p.push(out("e2", "Process running with session ID 8\nOutput:\n"));
+  // Still running: nothing changes.
+  assert.equal(p.push(cx.item({ type: "CommandExecution", id: "e1", process_id: "7", command: ["/bin/zsh", "-lc", "npm run dev"], status: "in_progress" })).upserts.length, 0);
+  const end = p.push(cx.item({ type: "CommandExecution", id: "e1", process_id: "7", command: ["/bin/zsh", "-lc", "npm run dev"], status: "completed", exit_code: 1, aggregated_output: "crashed" })).upserts[0] as any;
+  assert.deepEqual([end.id, end.status, end.bg, end.title, end.result], ["e1", "error", "shell", "npm run dev", "crashed"]);
+  const stopped = p.stopShells() as any[];
+  assert.deepEqual(stopped.map((t) => [t.id, t.status, t.bg]), [["e2", "error", "shell"]]);
+  assert.deepEqual(p.stopShells(), []);
+});
+
+test("codex: sub-agent control calls read as what they do", () => {
+  const p = new CodexProjector();
+  p.push(cx.call("s1", "spawn_agent", { task_name: "explore" }));
+  p.push(cx.item({ type: "SubAgentActivity", id: "s1", kind: "started", agent_thread_id: "th1", agent_path: "/root/explore", agent_nickname: "Ada" }));
+  const title = (name: string, args: unknown) => (p.push(cx.call(`c-${name}`, name, args)).upserts[0] as any).title;
+  assert.equal(title("send_input", { id: "th1", message: "also check b" }), "Message Ada");
+  assert.equal(title("send_message", { target: "/root/explore", message: "hi" }), "Message Ada");
+  assert.equal(title("followup_task", { target: "explore", message: "next" }), "New task for explore");
+  assert.equal(title("wait_agent", { targets: ["th1"] }), "Wait for Ada");
+  assert.equal(title("wait", { ids: ["th1", "th2"] }), "Wait for agents");
+  assert.equal(title("close_agent", { id: "th1" }), "Close Ada");
+  assert.equal(title("interrupt_agent", { target: "th1" }), "Interrupt Ada");
+  assert.equal(title("list_agents", {}), "List agents");
+  assert.equal(title("resume_agent", { id: "th9" }), "Resume th9");
+  // The call's item settles its row (a spawn's own end settles the spawn).
+  const settled = p.push(cx.item({ type: "CollabAgentToolCall", id: "c-close_agent", tool: "close_agent", status: "completed", receiver_thread_ids: ["th1"] })).upserts[0] as any;
+  assert.deepEqual([settled.title, settled.status], ["Close Ada", "done"]);
+  assert.equal(p.push(cx.item({ type: "CollabAgentToolCall", id: "s1", tool: "spawn_agent", status: "completed" })).upserts.length, 0);
 });
