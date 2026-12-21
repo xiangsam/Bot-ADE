@@ -41,6 +41,9 @@ test("Pi: Go back sends /ade-rewind with the message's entry, cuts the chat at o
   const s = piSession(mgr);
   mgr.onLines(s, [user("e1", null, "first"), reply("e2", "e1", "one"), user("e3", "e2", "second"), reply("e4", "e3", "two")]);
   assert.deepEqual(s.order, ["e1", "e2:0", "e3", "e4:0"]);
+  // Shepherd's extension (the one with /ade-rewind) listed Pi's commands.
+  mkdirSync(join(root, "ade", "sessions"), { recursive: true });
+  writeFileSync(join(root, "ade", "sessions", "p.commands.json"), "[]");
   await mgr.rewind("p", "e3");
   assert.deepEqual(sent, ["/ade-rewind e3"]);
   assert.deepEqual(s.order, ["e1", "e2:0"]);
@@ -167,4 +170,38 @@ test("the Pi extension reports the session, lists commands, and /ade-rewind goes
   await commands["ade-rewind"].handler("", cctx);
   assert.equal(calls.length, 1);
   assert.ok(existsSync(hook));
+});
+
+test("Pi started before Shepherd's extension had /ade-rewind: its extensions load again first, or Go back says so", async () => {
+  const mgr: any = new AgentManager();
+  const sent: string[] = [];
+  let reloads = true;
+  mgr.hc = {
+    async call(m: string, p: any) {
+      if (m === "terminal.get") return { status: { state: "idle" } };
+      if (m === "terminal.send") {
+        sent.push(p.text);
+        // The reloaded extension lists the commands, as on any session_start.
+        if (p.text === "/reload" && reloads) setTimeout(() => writeFileSync(join(root, "ade", "sessions", "old.commands.json"), "[]"), 300);
+      }
+      return {};
+    },
+  };
+  mgr.connected = true;
+  mgr.isBusy = () => false;
+  mkdirSync(join(root, "ade", "sessions"), { recursive: true });
+  const s = piSession(mgr, "old");
+  mgr.onLines(s, [user("e1", null, "first"), reply("e2", "e1", "one"), user("e3", "e2", "second"), reply("e4", "e3", "two")]);
+  await mgr.rewind("old", "e3");
+  assert.deepEqual(sent, ["/reload", "/ade-rewind e3"]);
+  assert.deepEqual(s.order, ["e1", "e2:0"]);
+
+  // Nothing comes of /reload: no /ade-rewind typed as a message, the chat as it was.
+  reloads = false;
+  sent.length = 0;
+  const t = piSession(mgr, "older");
+  mgr.onLines(t, [user("e1", null, "first"), reply("e2", "e1", "one"), user("e3", "e2", "second"), reply("e4", "e3", "two")]);
+  await assert.rejects(mgr.rewind("older", "e3"), /Restart it/);
+  assert.deepEqual(sent, ["/reload"]);
+  assert.deepEqual(t.order, ["e1", "e2:0", "e3", "e4:0"]);
 });

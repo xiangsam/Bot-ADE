@@ -2174,6 +2174,14 @@ export class AgentManager extends EventEmitter {
     const entry = (s.projector as PiProjector | undefined)?.entryOf(item);
     if (!entry || !/^[\w-]{1,64}$/.test(entry)) throw new Error("Pi can't go back to that message.");
     await this.inOrder(s, async () => {
+      // A Pi started before Shepherd's extension had /ade-rewind would take it as a message: its
+      // extensions loaded again (/reload) first. Only that extension writes the commands file.
+      if (!existsSync(piCommandsFile(s.id))) {
+        await hc.call("terminal.send", { terminal: s.term.address, text: "/reload", force: false });
+        const until = Date.now() + 10_000;
+        while (!existsSync(piCommandsFile(s.id)) && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+        if (!existsSync(piCommandsFile(s.id))) throw new Error("This Pi can't go back from Shepherd. Restart it, then try again.");
+      }
       await hc.call("terminal.send", { terminal: s.term.address, text: `/ade-rewind ${entry}`, force: false });
       s.lastSendMs = Date.now();
     });
