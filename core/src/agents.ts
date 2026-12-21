@@ -2107,6 +2107,17 @@ export class AgentManager extends EventEmitter {
     const s = this.need(id);
     if (s.provider !== "claude" && s.provider !== "pi") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    // Pi sets its thinking level by name (/thinking <level>), at any time: nothing to read or cycle.
+    if (s.provider === "pi") {
+      const opt = MODES.pi?.options.find((o) => o.label === target || o.id === target);
+      if (!opt) throw new Error(`“${target}” isn't one of Pi's thinking levels.`);
+      return this.inOrder(s, async () => {
+        await this.sendNow(s, `/thinking ${opt.id}`, []);
+        s.modeNow = opt.label;
+        this.markDirty(id);
+        return { mode: opt.label };
+      });
+    }
     s.modeBusy = true;
     try {
       return await this.stepToMode(s, target);

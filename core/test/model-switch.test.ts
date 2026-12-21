@@ -38,3 +38,17 @@ test("a /model sent to Codex or Pi is its model now; a reply naming another ends
   await mgr.send("cl", "/model opus");
   assert.equal(cl.modelAsked, undefined);
 });
+
+test("Pi's thinking level is set with /thinking <level>, by its label or id, without reading the screen", async () => {
+  const mgr: any = new AgentManager();
+  const typed: string[] = [];
+  mgr.hc = { async call(m: string) { if (m === "terminal.read") throw new Error("not read"); return {}; } };
+  mgr.sendNow = async (_s: any, text: string) => (typed.push(text), { started: false });
+  const s: any = new Session("p", "pi", { id: "p", address: "t-p", cwd: "/tmp/p", state: "live", labels: {}, created_ms: 0 } as any);
+  mgr.sessions.set("p", s);
+  assert.deepEqual(await mgr.setMode("p", "High"), { mode: "High" });
+  assert.deepEqual(await mgr.setMode("p", "off"), { mode: "Thinking off" });
+  assert.deepEqual(typed, ["/thinking high", "/thinking off"]);
+  assert.equal(mgr.view(s).modeLabel, "Thinking off");
+  await assert.rejects(mgr.setMode("p", "Turbo"), /isn't one of Pi's thinking levels/);
+});
