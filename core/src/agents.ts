@@ -12,7 +12,7 @@ import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { bareModel, claudeWindow, codexEfforts, knownModels, listModels } from "./models.ts";
-import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
+import { adeHome, StateStore, type Checkpoint, type KeptTerm, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { piSessionPath, type PiProjector } from "./pi.ts";
 import { claudeProjectsDir, claudeSlug, claudeTranscriptPath } from "./claude.ts";
@@ -633,8 +633,18 @@ export class AgentManager extends EventEmitter {
       if (!t.labels) full = await hc.call("terminal.get", { terminal: t.address }).catch(() => t);
       this.adopt(full);
     }
-    // Agents whose terminals vanished while we were away (only when the full list came back).
+    // Agents herdr-core no longer has a terminal for: from Shepherd's own record.
+    if (all) {
+      this.recoverFromHooks();
+      this.restoreKept();
+    }
+    // Agents whose terminals vanished while we were away (only when the full list came back):
+    // ended, when Shepherd keeps their record; else gone.
     for (const s of all ? [...this.sessions.values()] : []) {
+      if (!seen.has(s.term.address) && this.state.state.kept?.[s.id]) {
+        if (s.term.state === "live") this.endKept(s);
+        continue;
+      }
       if (!seen.has(s.term.address)) {
         s.tail?.stop();
         this.closeSubagents(s.id);
@@ -987,6 +997,11 @@ export class AgentManager extends EventEmitter {
         break;
       case "removed":
         if (s && s.term.address === terminal) {
+          // Kept: herdr-core forgot its terminal, the agent stays, ended (Resume starts a new one).
+          if (this.state.state.kept?.[s.id]) {
+            if (s.term.state === "live") this.endKept(s);
+            return;
+          }
           // Only forget it when nothing replaced it.
           if (s.term.state !== "live") {
             s.tail?.stop();
@@ -1013,9 +1028,96 @@ export class AgentManager extends EventEmitter {
     }
   }
 
+  /** Shepherd's own record of each agent's terminal (see `kept` in state.ts), saved when it changes. */
+  private keepAgents() {
+    const kept = (this.state.state.kept ??= {});
+    let changed = false;
+    for (const s of this.sessions.values()) {
+      if (s.shelved && kept[s.id]) continue;
+      const t = s.term;
+      const rec: KeptTerm = {
+        address: t.address,
+        cwd: t.cwd,
+        labels: { ...(t.labels ?? {}), [L.kind]: "agent", [L.id]: s.id, [L.provider]: s.provider, ...(s.sessionId ? { [L.session]: s.sessionId } : {}) },
+        ...(t.created_ms != null ? { created_ms: t.created_ms } : {}),
+        ...(t.state !== "live" ? { finished_ms: t.finished_ms ?? kept[s.id]?.finished_ms ?? Date.now(), exit_code: t.exit_code ?? null } : {}),
+      };
+      if (JSON.stringify(kept[s.id]) !== JSON.stringify(rec)) {
+        kept[s.id] = rec;
+        changed = true;
+      }
+    }
+    if (changed) this.state.save();
+  }
+
+  /** Kept agents that herdr-core has no terminal for: back in the list, ended. */
+  private restoreKept() {
+    const archived = new Set(this.state.state.archived.map((a) => a.id));
+    for (const [id, k] of Object.entries(this.state.state.kept ?? {})) {
+      if (this.sessions.has(id)) continue;
+      if (archived.has(id)) {
+        delete this.state.state.kept![id];
+        continue;
+      }
+      const provider = k.labels?.[L.provider];
+      if (!isProvider(provider)) continue;
+      const s = new Session(id, provider, { address: k.address, cwd: k.cwd, labels: k.labels, state: "finished", created_ms: k.created_ms, finished_ms: k.finished_ms ?? Date.now(), exit_code: k.exit_code ?? null });
+      this.sessions.set(id, s);
+      this.startTail(s);
+      this.markDirty(id);
+    }
+  }
+
+  /** Agents Shepherd knew before it kept records (snoozed, or with turns seen), whose terminals
+   * herdr-core forgot: rebuilt from the session their CLI last reported (Claude Code, Pi). */
+  private recoverFromHooks() {
+    const st = this.state.state;
+    const kept = (st.kept ??= {});
+    const archived = new Set(st.archived.map((a) => a.id));
+    const known = new Set([...Object.keys(st.seenTurn ?? {}), ...(st.asleep ?? [])]);
+    let changed = false;
+    for (const id of known) {
+      if (this.sessions.has(id) || kept[id] || archived.has(id)) continue;
+      let info: any;
+      try {
+        info = JSON.parse(readFileSync(sessionHookFile(id), "utf8"));
+      } catch {
+        continue;
+      }
+      const sid = typeof info?.session_id === "string" ? info.session_id : "";
+      const path = typeof info?.transcript_path === "string" ? info.transcript_path : "";
+      if (!sid || !path || (typeof info.agent_type === "string" && info.agent_type) || !existsSync(path)) continue;
+      const provider: ProviderId = /\/\.pi\/|\/pi\/agent\/sessions\//.test(path) ? "pi" : "claude";
+      let cwd = typeof info.cwd === "string" ? info.cwd : "";
+      if (!cwd && provider === "pi") {
+        try {
+          cwd = JSON.parse(readFileSync(path, "utf8").split("\n", 1)[0]!)?.cwd ?? "";
+        } catch {}
+      }
+      if (!cwd) continue;
+      const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: provider, [L.session]: sid };
+      if (typeof info.model === "string" && info.model) labels[L.model] = info.model;
+      let at = Date.now();
+      try {
+        at = statSync(path).mtimeMs;
+      } catch {}
+      kept[id] = { address: `gone-${id.slice(0, 8)}`, cwd, labels, created_ms: at, finished_ms: at, exit_code: null };
+      changed = true;
+      this.emit("log", `agent ${id}: its terminal is gone; kept from its ${provider} session ${sid}`);
+    }
+    if (changed) this.state.save();
+  }
+
+  /** A kept agent whose terminal herdr-core forgot while it ran: ended now. */
+  private endKept(s: Session) {
+    s.term = { ...s.term, state: "finished", finished_ms: s.term.finished_ms ?? Date.now() };
+    this.markDirty(s.id);
+  }
+
   /** Periodic work: prompt detection for CLIs without status, session switches, initial prompts. */
   private housekeeping() {
     if (!this.connected) return;
+    this.keepAgents();
     this.followSetups();
     this.followWorkers();
     this.followTurns();
@@ -3122,6 +3224,7 @@ export class AgentManager extends EventEmitter {
     if (this.state.state.botSeen) delete this.state.state.botSeen[id];
     if (this.state.state.pending) delete this.state.state.pending[id];
     if (this.state.state.rewound) delete this.state.state.rewound[id];
+    if (this.state.state.kept) delete this.state.state.kept[id];
     this.state.save();
     rmSync(sessionHookFile(id), { force: true });
     rmSync(piCommandsFile(id), { force: true });

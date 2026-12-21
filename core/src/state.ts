@@ -64,6 +64,9 @@ export interface AdeState {
   snoozed?: Record<string, { until: number; turn: number }>;
   /** Agents whose CLI Shepherd stopped after they sat idle (auto-snooze): they wake on the next message. */
   asleep?: string[];
+  /** Every agent's terminal as Shepherd last knew it, by agent: herdr-core may forget a finished
+   * terminal, and the agent stays (ended, resumable) on this record. Gone when it is archived. */
+  kept?: Record<string, KeptTerm>;
   /** Agents marked unread by hand (until they are next looked at). */
   markedUnread?: string[];
   /** Each dispatched worker's state and turn as the bot last heard of it: survives a restart, so a
@@ -95,6 +98,15 @@ export interface AdeState {
   routinesCheckedAt?: number;
   /** Shepherd's nightly dream (see dream.ts): on or off, its time, and how the last one went. */
   dream?: Partial<DreamSetting>;
+}
+
+export interface KeptTerm {
+  address: string;
+  cwd: string;
+  labels: Record<string, string>;
+  created_ms?: number;
+  finished_ms?: number;
+  exit_code?: number | null;
 }
 
 export function adeHome(): string {
