@@ -1872,6 +1872,12 @@ export class AgentManager extends EventEmitter {
       this.queueMessage(s.id, text, images);
       return { started: false, queued: true };
     }
+    // A question on screen that herdr-core doesn't see (Codex's "Enable full access?" over its
+    // chat): the message's Enter would answer it. It waits for the answer in the queue.
+    if (s.term.state === "live" && s.prompt && this.viewState(s) === "blocked" && (text.trim() || images.length)) {
+      this.queueMessage(s.id, text, images);
+      return { started: false, queued: true };
+    }
     return this.inOrder(s, async () => {
       const r = await this.sendNow(s, text, images);
       this.noteCommand(s, text.trim());
@@ -1904,6 +1910,12 @@ export class AgentManager extends EventEmitter {
     }
     const level = s.provider === "pi" ? /^\/thinking\s+(\S+)\s*$/.exec(text)?.[1] : undefined;
     const access = s.provider === "codex" ? CODEX_ACCESS.find((a) => a.command === text) : undefined;
+    if (access?.id === "full-access") {
+      // Codex asks "Enable full access?" first: its card, for the user to answer here (a message
+      // typed into it would say yes). The level shows once Codex writes that it took it.
+      for (const ms of [400, 1200, 2500]) setTimeout(() => void this.refreshPrompt(s), ms);
+      return;
+    }
     const opt = level ? MODES.pi?.options.find((o) => o.id === level) : access ? MODES.codex?.options.find((o) => o.id === access.id) : undefined;
     if (!opt) return;
     s.modeNow = opt.label;
@@ -2317,7 +2329,8 @@ export class AgentManager extends EventEmitter {
       const access = opt && CODEX_ACCESS.find((a) => a.id === opt.id);
       if (!opt || !access) throw new Error(`“${target}” isn't one of Codex's access levels.`);
       const r = await this.sendOrQueue(s, access.command);
-      return { mode: opt.label, ...(r.queued ? { queued: true } : {}) };
+      // Full Access: Codex asks first (its card); the level changes once that is answered.
+      return { mode: opt.label, ...(r.queued ? { queued: true } : access.id === "full-access" ? { confirming: true } : {}) };
     }
     s.modeBusy = true;
     try {

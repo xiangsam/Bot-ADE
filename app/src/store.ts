@@ -1798,7 +1798,12 @@ export async function cycleMode(id: string) {
 export async function setMode(id: string, mode: string) {
   const hold = holdName("mode");
   holdPick(id, hold, { modeLabel: mode }, (a) => a.modeLabel === mode, 20_000);
-  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string; queued?: boolean }>("agents.setMode", { id, mode })));
+  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string; queued?: boolean; confirming?: boolean }>("agents.setMode", { id, mode })));
+  // Codex's "Enable full access?" comes up as its card: the button shows the level once it's taken.
+  if (r?.confirming) {
+    dropPick(id, hold);
+    return;
+  }
   // Codex takes /permissions once its turn is over: it waits in the queue, and the button keeps
   // what the CLI runs now.
   if (r?.queued) {

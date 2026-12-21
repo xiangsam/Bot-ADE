@@ -142,3 +142,11 @@ test("Pi's ask_user_question plugin: its question without the header chip, numbe
     [["Red", "1", false, true], ["Blue", "2", false, false], ["Green", "3", false, false], ["Type something.", "4", true, false]],
   );
 });
+
+test("Codex's \"Enable full access?\" over the chat, its composer still below, is a card", () => {
+  const screen = "\n\u2022 OK\n\n  Worked for 1s \u2022 9:00 AM\n\n\n                          Enable full access?\n                          When Codex runs with full access, it can edit any file on your\n                          computer and run commands with network, without your approval.\n                          Exercise caution when enabling full access. This significantly\n                          increases the risk of data loss, leaks, or unexpected behavior.\n\n\n                        \u203a 1. Yes, continue anyway  Apply full access for this session\n                          2. Cancel                Go back without enabling full access\n\n                          enter select \u00b7 esc back\n\n\n\n\n\n\n\n\n\n\u203a Ask Codex to do anything\n\n  gpt-5 medium \u00b7 /w/app \u00b7 Reply with just OK\n\n";
+  const card = parsePrompt(screen)!;
+  assert.match(card.question, /^Enable full access\? When Codex runs with full access/);
+  assert.deepEqual(card.options.map((o) => [o.label.split(/\s{2,}/)[0], o.keys[0], !!o.selected]), [["Yes, continue anyway", "1", true], ["Cancel", "2", false]]);
+  assert.equal(card.hint, "enter select · esc back");
+});

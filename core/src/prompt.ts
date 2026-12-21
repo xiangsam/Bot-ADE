@@ -38,7 +38,11 @@ export function parsePrompt(screen: string): PromptCard | null {
   const lines = screen.split("\n").map(clean);
   // Find the last block of option lines.
   let end = -1;
+  const blank = (i: number) => !(lines[i] ?? "").trim();
   for (let i = lines.length - 1; i >= 0; i--) {
+    // Codex's composer ("› Ask Codex…") stays below a dialog drawn over the chat (its "Enable full
+    // access?"): one marked line alone between blank lines is no menu.
+    if (!NUMBERED.test(lines[i]) && MARKED.test(lines[i]) && blank(i - 1) && blank(i + 1)) continue;
     if (NUMBERED.test(lines[i]) || MARKED.test(lines[i])) {
       end = i;
       break;

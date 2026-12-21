@@ -64,7 +64,7 @@ test("Codex: access levels by /permissions <profile>, effort by /model <slug> --
   mgr.sessions.set("c", s);
   assert.deepEqual(await mgr.setMode("c", "Read Only"), { mode: "Read Only" });
   assert.deepEqual(await mgr.setMode("c", "Approve for me"), { mode: "Approve for me" });
-  assert.deepEqual(await mgr.setMode("c", "Full Access"), { mode: "Full Access" });
+  assert.deepEqual(await mgr.setMode("c", "Full Access"), { mode: "Full Access", confirming: true });
   assert.deepEqual(await mgr.setEffort("c", "high"), { effort: "high" });
   assert.deepEqual(typed, [
     "/permissions :read-only",
@@ -72,8 +72,9 @@ test("Codex: access levels by /permissions <profile>, effort by /model <slug> --
     "/permissions :danger-full-access --approval-policy=never",
     "/model gpt-a --reasoning=high",
   ]);
+  // Full Access waits for Codex's "Enable full access?" to be answered: the level Codex had stays.
   const v = mgr.view(s);
-  assert.deepEqual([v.modeLabel, v.effort, s.term.labels["ade-mode"]], ["Full Access", "high", "full-access"]);
+  assert.deepEqual([v.modeLabel, v.effort, s.term.labels["ade-mode"]], ["Approve for me", "high", "approve-for-me"]);
   // Mid-turn: into the queue, not typed into a CLI that refuses it.
   s.term.status = { state: "working" };
   assert.deepEqual(await mgr.setMode("c", "Ask for approval"), { mode: "Ask for approval", queued: true });
