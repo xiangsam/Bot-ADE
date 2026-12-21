@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { codexForkPrefix, codexIdFromPath, codexOpenRollout, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
+import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, codexOpenRollout, codexRolloutPath, codexSegmentPrefix, discoverCodexRollout } from "./codex.ts";
 import { clip, releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
@@ -426,6 +426,8 @@ export class Session {
   hookMtime = 0;
   /** When the transcript was last checked for a switch (/clear, /new, ...). */
   switchCheckMs = 0;
+  /** Codex: when it last looked for a new file of the same thread (a backtrack, in 0.179). */
+  segmentCheckMs = 0;
   pid?: number;
   flushing = false;
   /** Codex: lsof checks that found no open rollout (the time-window search waits for two). */
@@ -820,7 +822,8 @@ export class AgentManager extends EventEmitter {
     const changed: ChatItem[] = [];
     let latest = 0;
     // A Codex fork: the parent's conversation up to the fork comes first.
-    const lines = s.provider === "codex" ? raw.flatMap((l) => [...codexForkPrefix(l), l]) : raw;
+    // A Codex thread that went on in a new file after a backtrack: what it kept of the earlier files.
+    const lines = s.provider === "codex" ? raw.flatMap((l) => [...codexForkPrefix(l), ...codexSegmentPrefix(l), l]) : raw;
     let reset = false;
     let sawUser = false;
     let compacted = false;
@@ -1154,6 +1157,28 @@ export class AgentManager extends EventEmitter {
     }
   }
 
+  /** Codex 0.179 writes a backtrack (Esc Esc in its terminal) as a new file of the same thread,
+   * starting where the conversation went back to: read the thread again from it. */
+  private followSegment(s: Session) {
+    const file = s.tail?.file;
+    if (!s.sessionId || !file || s.term.state !== "live") return;
+    const every = this.openChats.has(s.id) || Date.now() - s.lastSendMs < 120_000 ? 3000 : 30_000;
+    if (Date.now() - s.segmentCheckMs < every) return;
+    s.segmentCheckMs = Date.now();
+    let next: string | undefined;
+    try {
+      next = codexNewSegment(s.sessionId, file);
+    } catch {
+      return;
+    }
+    if (!next) return;
+    this.emit("log", `agent ${s.id}: thread ${s.sessionId} goes on in ${next.slice(next.lastIndexOf("/") + 1)}`);
+    s.clearChat();
+    this.startTail(s);
+    if (this.openChats.has(s.id)) this.resetChat(s);
+    this.markDirty(s.id);
+  }
+
   /** Follow the CLI to a new session: Claude's /clear and compaction, Pi's /new, Codex's /new. */
   private async checkSessionSwitch(s: Session) {
     const def = PROVIDERS[s.provider];
@@ -1161,6 +1186,7 @@ export class AgentManager extends EventEmitter {
     const hooked = s.provider === "codex" ? this.readCodexNotify(s) : this.readSessionHook(s);
     if (def.sessionHook) return;
     if (hooked) return;
+    if (s.provider === "codex") this.followSegment(s);
     if (Date.now() - s.switchCheckMs < 3000 || s.switchChecking) return;
     // Codex starts a new thread only when told something (a message, /new): once it has one, look
     // for a switch only in the two minutes after a send, not every 3 s for as long as it lives.
@@ -1260,7 +1286,11 @@ export class AgentManager extends EventEmitter {
       const threads = readdirSync(dir)
         .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
         .sort((x, y) => y.at - x.at);
-      for (const t of threads) if (codexRolloutPath(t.name)) return this.adoptSession(s, t.name);
+      for (const t of threads) {
+        const p = codexRolloutPath(t.name);
+        // A /review or a sub-agent ends its turns too: not a thread to follow.
+        if (p && codexIsUserRollout(p)) return this.adoptSession(s, t.name);
+      }
     } catch {}
     return false;
   }

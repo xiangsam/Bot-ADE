@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ClaudeProjector } from "../src/claude.ts";
@@ -525,11 +526,23 @@ test("codex: image views and generated images are tool rows with their pictures"
   p.push(cx.call("v1", "view_image", { path: pic }));
   const v = p.push(cx.item({ type: "ImageView", id: "v1", path: pic })).upserts[0] as any;
   assert.deepEqual([v.id, v.title, v.status, v.imagePaths], ["v1", "View shot.png", "done", [pic]]);
+  // Codex 0.179 writes the path as a file:// URL.
+  const u = p.push(cx.item({ type: "ImageView", id: "v2", path: pathToFileURL(pic).href })).upserts[0] as any;
+  assert.deepEqual([u.title, u.detail, u.imagePaths], ["View shot.png", pic, [pic]]);
   const g = p.push(cx.item({ type: "ImageGeneration", id: "g1", status: "completed", revised_prompt: "A red fox in snow", result: "", saved_path: pic })).upserts[0] as any;
   assert.deepEqual([g.name, g.title, g.detail, g.status, g.imagePaths], ["image_generation", "Generated “A red fox in snow”", "A red fox in snow", "done", [pic]]);
   // A file that is gone shows no picture; a failed one says so.
   const f = p.push(cx.item({ type: "ImageGeneration", id: "g2", status: "failed", saved_path: join(dir, "none.png") })).upserts[0] as any;
   assert.deepEqual([f.status, f.imagePaths, f.title], ["error", undefined, "Couldn't generate an image"]);
+});
+
+test("codex 0.179: a command's item comes before its call's output; the item's clean output stands", () => {
+  const p = new CodexProjector();
+  p.push(cx.call("c1", "exec_command", { cmd: "cat a.txt" }));
+  const done = p.push(cx.item({ type: "CommandExecution", id: "c1", command: ["/bin/zsh", "-lc", "cat a.txt"], status: "completed", exit_code: 0, aggregated_output: "notes" })).upserts[0] as any;
+  assert.deepEqual([done.id, done.name, done.status], ["c1", "exec_command", "done"]);
+  const raw = j({ type: "response_item", payload: { type: "function_call_output", call_id: "c1", output: "Chunk ID: 1\nWall time: 0.0 seconds\nProcess exited with code 0\nOutput:\nnotes" } });
+  assert.equal(p.push(raw).upserts.length, 0);
 });
 
 test("codex: an MCP call's item settles its row with the tool's answer", () => {

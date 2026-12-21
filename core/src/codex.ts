@@ -4,6 +4,7 @@ import { lsofPath } from "./remote/platform.ts";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { clip, firstLine, forgetOutput, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 import { Todos, todoItem, todoItems } from "./todos.ts";
 import type { Goal } from "./providers.ts";
@@ -47,9 +48,124 @@ function dayDirs(root: string, sinceMs: number): string[] {
   return out;
 }
 
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const ROLLOUT_ID = new RegExp(`(${UUID})(?:_(${UUID}))?\\.jsonl(?:\\.zst)?$`);
+
+/** The thread a rollout belongs to. Codex 0.179 goes on in a new file, `<thread>_<segment>.jsonl`,
+ * after a backtrack: the same thread. */
 export function codexIdFromPath(p: string): string | undefined {
-  const m = p.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/);
-  return m?.[1];
+  return p.match(ROLLOUT_ID)?.[1];
+}
+
+/** Whether a rollout is a segment that continues its thread (not the thread's first file). */
+export function codexIsSegment(p: string): boolean {
+  return !!p.match(ROLLOUT_ID)?.[2];
+}
+
+/** Whether a rollout is a thread the user started: not one Codex runs for itself (a /review,
+ * a sub-agent, a title), whose file the same Codex process has open beside the user's. */
+export function codexIsUserRollout(p: string): boolean {
+  try {
+    const meta = JSON.parse(readFirstLine(p));
+    if (meta?.type !== "session_meta") return true;
+    const src = meta.payload?.source;
+    if (src && typeof src === "object" && "subagent" in src) return false;
+    return !meta.payload?.thread_source || meta.payload.thread_source === "user";
+  } catch {
+    return true;
+  }
+}
+
+/** The thread's files, oldest first (their names start with when each was made). */
+export function codexSegments(id: string, compressed = false): string[] {
+  const root = codexSessionsDir();
+  if (!existsSync(root)) return [];
+  const out: string[] = [];
+  const desc = (p: string) => (existsSync(p) ? readdirSync(p).sort().reverse() : []);
+  // From the newest day back to the one holding the thread's first file.
+  for (const y of desc(root))
+    for (const m of desc(join(root, y)))
+      for (const d of desc(join(root, y, m))) {
+        const dir = join(root, y, m, d);
+        const here = readdirSync(dir).filter((f) => f.endsWith(`${id}.jsonl`) || (compressed && f.endsWith(`${id}.jsonl.zst`)) || segmentOf(f) === id);
+        for (const f of here) out.push(join(dir, f));
+        if (here.some((f) => segmentOf(f) !== id)) return out.sort((a, b) => base(a).localeCompare(base(b)));
+      }
+  return out.sort((a, b) => base(a).localeCompare(base(b)));
+}
+const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+const SEGMENT = new RegExp(`-([^/]+)_(${UUID})\\.jsonl$`);
+/** The thread a segment file (`…-<thread>_<segment>.jsonl`) goes on with, or undefined. */
+const segmentOf = (f: string) => {
+  const m = f.match(SEGMENT);
+  // The thread id is the name's last part before "_" that looks like one (ids hold "-").
+  return m ? (m[1]!.match(new RegExp(`(${UUID})$`))?.[1] ?? m[1]) : undefined;
+};
+
+/** A segment Codex started for thread `id` since `sinceMs` that is newer than `than`: looked for
+ * only in the day folders around now, so it is cheap to ask often. */
+export function codexNewSegment(id: string, than: string, sinceMs = Date.now()): string | undefined {
+  let best: string | undefined;
+  for (const dir of dayDirs(codexSessionsDir(), sinceMs))
+    for (const f of readdirSync(dir)) {
+      if (segmentOf(f) !== id) continue;
+      if (base(than).localeCompare(f) < 0 && (!best || base(best).localeCompare(f) < 0)) best = join(dir, f);
+    }
+  return best;
+}
+
+/** Ordinal of a rollout line (Codex 0.179 numbers them), or undefined. */
+function ordinalOf(l: string): number | undefined {
+  const m = /^\{"timestamp":"[^"]*","ordinal":(\d+)/.exec(l);
+  if (m) return Number(m[1]);
+  try {
+    const o = JSON.parse(l)?.ordinal;
+    return typeof o === "number" ? o : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The thread's lines before the segment whose first line is `meta` (or all of them), each
+ * later segment taking the place of what the earlier ones had from its first ordinal on. */
+function threadLines(id: string, depth: number, meta?: string): string[] {
+  let acc: string[] = [];
+  for (const p of codexSegments(id)) {
+    let lines: string[];
+    try {
+      lines = readFileSync(p, "utf8").split("\n").filter(Boolean);
+    } catch {
+      continue;
+    }
+    if (meta !== undefined && lines[0] === meta) break;
+    const from = ordinalOf(lines[0] ?? "");
+    if (from !== undefined && acc.length) acc = acc.filter((l) => (ordinalOf(l) ?? -1) < from);
+    for (const l of lines) {
+      if (l.startsWith('{"timestamp"') && l.includes('"type":"session_meta"')) {
+        // The first file's own fork, its parent's conversation first.
+        if (!acc.length) acc.push(...codexForkPrefix(l, depth + 1));
+        continue;
+      }
+      acc.push(l);
+    }
+  }
+  return acc;
+}
+
+/** A segment's session_meta: the thread's lines before it (the earlier files, less what the
+ * backtrack that started it took away). Empty for any other line. */
+export function codexSegmentPrefix(line: string, depth = 0): string[] {
+  if (depth > 8 || !line.includes('"type":"session_meta"')) return [];
+  let meta: any;
+  try {
+    meta = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const from = meta?.ordinal;
+  const id = meta?.payload?.id;
+  if (meta?.type !== "session_meta" || typeof from !== "number" || from <= 0 || typeof id !== "string") return [];
+  return threadLines(id, depth, line).filter((l) => (ordinalOf(l) ?? -1) < from);
 }
 
 /** Find the rollout a Codex started in `cwd` after `sinceMs` wrote, skipping ids already claimed. */
@@ -78,6 +194,7 @@ export function discoverCodexRollout(cwd: string, sinceMs: number, claimed: Set<
       const meta = JSON.parse(readFirstLine(c.path));
       const mcwd = meta?.payload?.cwd;
       if (meta?.type !== "session_meta" || (mcwd !== cwd && mcwd !== real)) continue;
+      if (!codexIsUserRollout(c.path)) continue;
       if (contains === undefined || readHead(c.path, 1 << 20).includes(JSON.stringify(contains).slice(1, -1))) return c.path;
     } catch {}
   }
@@ -118,7 +235,9 @@ export function codexOpenRollout(pid: number): Promise<string | undefined | null
       const hit = String(out ?? "")
         .split("\n")
         .filter((l) => l.startsWith("n") && /\/sessions\/.*rollout-.*\.jsonl$/.test(l))
-        .map((l) => l.slice(1));
+        .map((l) => l.slice(1))
+        // A /review or a sub-agent runs in the same process, its own file open beside the user's.
+        .filter((p) => codexIsUserRollout(p));
       resolve(hit.at(-1));
     });
   });
@@ -138,9 +257,12 @@ export function codexForkPrefix(line: string, depth = 0): string[] {
   }
   const parent = meta?.type === "session_meta" ? meta.payload?.forked_from_id : undefined;
   if (typeof parent !== "string") return [];
-  const path = codexRolloutPath(parent);
+  const segs = codexSegments(parent);
+  const path = segs[0];
   if (!path) return [];
   const upTo = Number(meta.payload.forked_from_ordinal_exclusive);
+  // A parent that went on in more files (a backtrack): its conversation as they make it up.
+  if (segs.length > 1) return threadLines(parent, depth).filter((l) => !Number.isFinite(upTo) || (ordinalOf(l) ?? -1) < upTo);
   // Only the part the fork took (Codex records where it ends): no need to read past it, and a
   // huge parent never becomes one string.
   const end = Number(meta.payload.history_base?.end_byte_offset);
@@ -175,18 +297,10 @@ export function codexForkPrefix(line: string, depth = 0): string[] {
   return out;
 }
 
-/** A thread's rollout; with `compressed`, a finished one Codex packed to .jsonl.zst counts too. */
+/** A thread's rollout, its newest file; with `compressed`, a finished one Codex packed to
+ * .jsonl.zst counts too. */
 export function codexRolloutPath(id: string, compressed = false): string | undefined {
-  const root = codexSessionsDir();
-  if (!existsSync(root)) return undefined;
-  // Newest first: walk years/months/days descending.
-  const desc = (p: string) => (existsSync(p) ? readdirSync(p).sort().reverse() : []);
-  for (const y of desc(root))
-    for (const m of desc(join(root, y)))
-      for (const d of desc(join(root, y, m)))
-        for (const f of readdirSync(join(root, y, m, d)))
-          if (f.endsWith(`${id}.jsonl`) || (compressed && f.endsWith(`${id}.jsonl.zst`))) return join(root, y, m, d, f);
-  return undefined;
+  return codexSegments(id, compressed).at(-1);
 }
 
 const HIDDEN_USER = ["<environment_context>", "<user_instructions>", "# AGENTS.md", "<permissions", "<skills_instructions>", "<turn_aborted>"];
@@ -270,6 +384,9 @@ export class CodexProjector {
   // `exec` tool rows by the command they ran, and CommandExecution ids merged into them.
   private execByCmd = new Map<string, string>();
   private commandRow = new Map<string, string>();
+  /** Command rows a finished CommandExecution settled (Codex 0.179 writes it before the call's
+   * output): its clean output stands, not the output's "Chunk ID … Output:" wrapper. */
+  private settledCmds = new Set<string>();
   title?: string;
   turnState?: CodexTurnState;
   sessionId?: string;
@@ -304,6 +421,11 @@ export class CodexProjector {
   private compactedInTurn = false;
   private reviewStartedInTurn = false;
   private reviewEndedInTurn = false;
+  /** In a /review: the thread it reviews for. The reviewer's own items come into this rollout
+   * under its thread (its instructions as a "user" message, hidden here). */
+  private reviewOf?: string;
+  /** A review's findings shown from its result: Codex's reply that repeats them is not shown again. */
+  private findingsShown = false;
   /** Plans already shown (a Plan item and its `<proposed_plan>` block are one plan). */
   private plans = new Set<string>();
 
@@ -388,6 +510,7 @@ export class CodexProjector {
       if (p.type === "task_started") {
         this.turnState = "working";
         this.compactedInTurn = this.reviewStartedInTurn = this.reviewEndedInTurn = false;
+        this.findingsShown = false;
       } else if (p.type === "task_complete") this.turnState = "done";
       else if (p.type === "turn_aborted") {
         this.turnState = "idle";
@@ -411,7 +534,9 @@ export class CodexProjector {
         if (p.name || p.thread_name) this.title = String(p.name ?? p.thread_name);
       } else if (p.type === "item_completed") {
         const it = p.item ?? {};
-        if (it.type === "UserMessage") {
+        if (it.type === "UserMessage" && this.reviewOf && typeof p.thread_id === "string" && p.thread_id !== this.reviewOf) {
+          // The reviewer's instructions.
+        } else if (it.type === "UserMessage") {
           const text = (it.content ?? [])
             .filter((b: any) => b.type === "text")
             .map((b: any) => b.text)
@@ -437,6 +562,7 @@ export class CodexProjector {
           const done = it.status !== "in_progress";
           const failed = typeof it.exit_code === "number" && it.exit_code !== 0;
           // The same command already shows as the `exec` tool call that ran it: update that row.
+          const priorName = this.tools.get(it.id ?? "")?.name;
           const execId = this.execByCmd.get(cmd.trim());
           if (execId) {
             this.execByCmd.delete(cmd.trim());
@@ -455,10 +581,11 @@ export class CodexProjector {
             upserts.push({ ...bg });
             return this.done(upserts, removes);
           }
+          if (done) this.settledCmds.add(rowId);
           upserts.push({
             id: rowId,
             kind: "tool",
-            name: "shell",
+            name: priorName ?? "shell",
             title: clip(cmd.split("\n")[0], 80),
             detail: cmd,
             status: !done ? "running" : failed ? "error" : "done",
@@ -489,7 +616,7 @@ export class CodexProjector {
         } else if (it.type === "ImageView") {
           // Its id is the view_image call's: that row, with the picture.
           const id = it.id ?? `iv:${this.n}`;
-          const path = typeof it.path === "string" ? it.path : "";
+          const path = localPath(it.path);
           const prior = this.tools.get(id);
           upserts.push(
             this.settle(id, "view_image", ts, {
@@ -501,7 +628,7 @@ export class CodexProjector {
           );
         } else if (it.type === "ImageGeneration") {
           const id = it.id ?? `ig:${this.n}`;
-          const path = typeof it.saved_path === "string" ? it.saved_path : "";
+          const path = localPath(it.saved_path);
           const prompt = typeof it.revised_prompt === "string" ? it.revised_prompt.trim() : "";
           const failed = /fail|error/i.test(String(it.status ?? ""));
           upserts.push(
@@ -517,8 +644,10 @@ export class CodexProjector {
         } else if (it.type === "CollabAgentToolCall") {
           this.collabDone(it, ts, upserts);
         } else if (it.type === "EnteredReviewMode") {
+          if (typeof p.thread_id === "string") this.reviewOf = p.thread_id;
           this.reviewStarted(it.id ?? `review:${this.n}`, ts, upserts);
         } else if (it.type === "ExitedReviewMode") {
+          this.reviewOf = undefined;
           this.reviewEnded(it.id ?? `review:${this.n}`, it.review_output, ts, upserts);
         } else if (it.type === "Plan") {
           this.proposedPlan(it.id ?? `plan:${this.n}`, String(it.text ?? ""), ts, upserts);
@@ -550,7 +679,9 @@ export class CodexProjector {
         const plan = /(?:^|\n)<proposed_plan>\s*\n([\s\S]*?)\n?<\/proposed_plan>/.exec(text);
         const id = p.id ?? `a:${this.n}`;
         const rest = plan ? (text.slice(0, plan.index) + text.slice(plan.index + plan[0].length)).trim() : text;
-        if (rest) upserts.push({ id, kind: "assistant", text: rest, ts });
+        // Codex's reply after a review repeats the findings already shown from its result.
+        if (rest && this.findingsShown) this.findingsShown = false;
+        else if (rest) upserts.push({ id, kind: "assistant", text: rest, ts });
         if (plan) this.proposedPlan(`${id}:plan`, plan[1]!, ts, upserts);
       } else if (p.type === "function_call" || p.type === "custom_tool_call" || p.type === "local_shell_call") {
         let input: any = p.input ?? p.arguments ?? p.action;
@@ -619,6 +750,8 @@ export class CodexProjector {
             Object.assign(t, toolOutput(this.full, t.id, out));
             upserts.push({ ...t });
           }
+        } else if (t && this.settledCmds.delete(t.id)) {
+          // Already settled by its CommandExecution, with the command's own output.
         } else if (t) {
           const out = Array.isArray(p.output)
             ? p.output.map((b: any) => b.text ?? "").join("\n")
@@ -721,7 +854,10 @@ export class CodexProjector {
     this.reviewEndedInTurn = true;
     out.push({ id, kind: "system", text: "Code review finished", tone: "info", ts });
     const text = reviewText(output);
-    if (text) out.push({ id: `${id}:findings`, kind: "assistant", text, ts });
+    if (text) {
+      out.push({ id: `${id}:findings`, kind: "assistant", text, ts });
+      this.findingsShown = true;
+    }
   }
 
   /** Plan mode's proposed plan: a row the plan card reads (as Claude Code's ExitPlanMode). */
@@ -879,5 +1015,16 @@ export class CodexProjector {
     t.status = "done";
     Object.assign(t, toolOutput(this.full, t.id, text));
     out.push({ ...t });
+  }
+}
+
+/** A file path from the rollout: Codex 0.179 writes an ImageView's as a file:// URL. */
+export function localPath(v: unknown): string {
+  if (typeof v !== "string") return "";
+  if (!v.startsWith("file://")) return v;
+  try {
+    return fileURLToPath(v);
+  } catch {
+    return "";
   }
 }
