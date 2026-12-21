@@ -36,7 +36,7 @@ test("a paused Codex goal offers Resume; an achieved one only closes", async () 
   expect(app.texts()).not.toContain("Goal · Achieved");
 });
 
-test("the effort menus: titled, Fast Mode only for an Opus model; Codex's in its own menu; Codex's Plan Mode", async () => {
+test("the effort menus: titled, Fast Mode only for an Opus model; Codex's access levels and Plan Mode", async () => {
   const app = await open("test/GoalHarness.tsx", { platform: "macos", width: 720, height: 420 });
   expect(line(app.texts(), "claude effort:")).toBe(
     "claude effort: Reasoning effort (off) | Low | Medium | ✓High | Extra High | Max",
@@ -44,7 +44,9 @@ test("the effort menus: titled, Fast Mode only for an Opus model; Codex's in its
   expect(line(app.texts(), "codex effort:")).toBe(
     "codex effort: Reasoning effort (off) | ✓Persistent (off) | ✓Fast mode (off) | — | Change in Terminal…",
   );
-  expect(line(app.texts(), "codex mode:")).toBe("codex mode: Access (off) | ✓Default access | — | ✓Plan Mode | — | Change in Terminal…");
+  expect(line(app.texts(), "codex mode:")).toBe(
+    "codex mode: Access (off) | ✓Default access | Read Only | Ask for approval | Approve for me | Full Access | — | ✓Plan Mode | — | Change in Terminal…",
+  );
   // Snoozed: nothing reaches its CLI until a message wakes it.
   expect(line(app.texts(), "snoozed effort:")).toBe(
     "snoozed effort: Reasoning effort (off) | Low (off) | Medium (off) | ✓High (off) | Extra High (off) | Max (off)",
