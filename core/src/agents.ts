@@ -4,7 +4,7 @@
 import { conversationMarkdown, toClipboard } from "./markdown.ts";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, codexOpenRollout, codexRolloutPath, codexSegmentPrefix, discoverCodexRollout } from "./codex.ts";
 import { clip, releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
@@ -15,6 +15,7 @@ import { bareModel, claudeWindow, codexEfforts, knownModels, listModels } from "
 import { adeHome, StateStore, type Checkpoint, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { piSessionPath, type PiProjector } from "./pi.ts";
+import { claudeProjectsDir, claudeSlug, claudeTranscriptPath } from "./claude.ts";
 import { ClaudeSubagents } from "./subagents.ts";
 import { ClaudeWorkflows } from "./workflows.ts";
 import { codexBuiltin } from "./slash.ts";
@@ -824,6 +825,18 @@ export class AgentManager extends EventEmitter {
     // A Codex fork: the parent's conversation up to the fork comes first.
     // A Codex thread that went on in a new file after a backtrack: what it kept of the earlier files.
     const lines = s.provider === "codex" ? raw.flatMap((l) => [...codexForkPrefix(l), ...codexSegmentPrefix(l), l]) : raw;
+    // Claude Code went on with this conversation in a new file (after compacting): follow it there.
+    if (s.provider === "claude" && s.term.state === "live") {
+      for (let i = raw.length - 1; i >= 0; i--) {
+        const l = raw[i]!;
+        if (!l.includes('"continued-in"')) continue;
+        try {
+          const next = JSON.parse(l)?.continuedInSessionId;
+          if (typeof next === "string" && next !== s.sessionId) setTimeout(() => this.sessions.get(s.id) === s && this.adoptSession(s, next), 0);
+        } catch {}
+        break;
+      }
+    }
     let reset = false;
     let sawUser = false;
     let compacted = false;
@@ -1264,10 +1277,45 @@ export class AgentManager extends EventEmitter {
     s.hookMtime = mtime;
     try {
       const info = JSON.parse(readFileSync(file, "utf8"));
-      return this.adoptSession(s, typeof info.session_id === "string" ? info.session_id : undefined);
+      const sid = typeof info.session_id === "string" ? info.session_id : undefined;
+      // Claude Code also starts sessions of its own agents in the same process (agent_type set);
+      // they write no transcript of the conversation: not the agent's session.
+      if (typeof info.agent_type === "string" && info.agent_type) {
+        if (sid && sid === s.sessionId) this.recoverClaude(s);
+        return false;
+      }
+      return this.adoptSession(s, sid);
     } catch {
       return false;
     }
+  }
+
+  /** An agent taken to a Claude session with no transcript (an internal agent's, before Shepherd
+   * knew to skip those): back to the conversation, the newest unclaimed transcript in its folder
+   * written since it started, followed on through its continued-in records. */
+  private recoverClaude(s: Session) {
+    if (s.provider !== "claude" || !s.sessionId || existsSync(claudeTranscriptPath(s.term.cwd, s.sessionId))) return;
+    const claimed = new Set([...this.sessions.values()].filter((x) => x !== s).map((x) => x.sessionId).filter(Boolean) as string[]);
+    const dir = join(claudeProjectsDir(), claudeSlug(s.term.cwd));
+    let best: { id: string; at: number } | undefined;
+    try {
+      for (const f of readdirSync(dir)) {
+        if (!f.endsWith(".jsonl")) continue;
+        const id = f.slice(0, -6);
+        if (claimed.has(id)) continue;
+        const at = statSync(join(dir, f)).mtimeMs;
+        if (at >= s.createdMs && (!best || at > best.at)) best = { id, at };
+      }
+    } catch {}
+    if (!best) return;
+    let id = best.id;
+    for (let i = 0; i < 8; i++) {
+      const next = claudeContinuedIn(join(dir, `${id}.jsonl`));
+      if (!next || claimed.has(next) || !existsSync(join(dir, `${next}.jsonl`))) break;
+      id = next;
+    }
+    this.emit("log", `agent ${s.id}: session ${s.sessionId} has no transcript; back to ${id}`);
+    this.switchSession(s, id);
   }
 
   /** Codex: the newest thread that finished a turn in this process and has a rollout (skips
@@ -5036,4 +5084,24 @@ function asksUser(s: Session): boolean {
     return it.status === "running" && ASKING_TOOL.test(it.name ?? "");
   }
   return false;
+}
+
+/** The session a Claude transcript says the conversation went on in (its last continued-in record). */
+export function claudeContinuedIn(file: string): string | undefined {
+  try {
+    const st = statSync(file);
+    const fd = openSync(file, "r");
+    try {
+      const n = Math.min(st.size, 64 * 1024);
+      const buf = Buffer.alloc(n);
+      readSync(fd, buf, 0, n, st.size - n);
+      const lines = buf.toString("utf8").split("\n").filter((l) => l.includes('"continued-in"'));
+      const id = lines.length ? JSON.parse(lines[lines.length - 1]!)?.continuedInSessionId : undefined;
+      return typeof id === "string" && /^[\w-]{1,80}$/.test(id) ? id : undefined;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
 }
