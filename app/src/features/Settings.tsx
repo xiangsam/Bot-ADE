@@ -140,7 +140,8 @@ function ShepherdPane() {
           const p = (): WorkerProfile => all()[d().id] ?? {};
           const provider = (): ProviderId => p().provider ?? "claude";
           const on = () => p().enabled !== false;
-          const efforts = () => effortsFor(provider(), p().model ?? "");
+          // Pi's levels are its thinking levels (its modes); the others', their efforts for the model.
+          const efforts = () => (provider() === "pi" ? (providerModes().pi?.options ?? []).map((o) => ({ id: o.id, label: o.label })) : effortsFor(provider(), p().model ?? ""));
           const effortText = () => efforts().find((o) => o.id === p().effort)?.label ?? (p().effort ? p().effort!.charAt(0).toUpperCase() + p().effort!.slice(1) : tr("CLI default"));
           // One line that says what it runs: "Codex · GPT-5.5 Codex · High".
           const summary = () => [PROVIDER_LABEL[provider()], p().model ? modelName(provider(), p().model!) : tr("its default model"), p().effort ? effortText() : ""].filter(Boolean).join(" · ");
@@ -174,7 +175,7 @@ function ShepherdPane() {
                   <ModelPicker flush provider={provider()} value={p().model} onCommit={(model) => set(d().id, { model, effort: undefined })} />
                 </Row>
                 <If when={efforts().length > 0}>
-                  <Row label={tr("Effort")}>
+                  <Row label={provider() === "pi" ? tr("Thinking") : tr("Effort")}>
                     <PullDown
                       flush
                       icon="bars"

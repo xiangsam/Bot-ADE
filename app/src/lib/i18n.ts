@@ -34,6 +34,7 @@ const ZH: Record<string, string> = {
   Harness: "Harness",
   Model: "模型",
   Effort: "思考等级",
+  Thinking: "思考等级",
   "CLI default": "CLI 默认",
   "its default model": "默认模型",
   "Use it for": "适用于",

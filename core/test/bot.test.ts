@@ -110,3 +110,9 @@ test("worker profiles: the bot says what kind of task, the user's settings say w
   assert.equal(toRequest(["dispatch", "--repo", "/r", "--profile", "deep", "go"], {}).p.profile, "deep");
   assert.deepEqual(toRequest(["profiles"]), { m: "cli.profiles", p: {} });
 });
+
+test("a Pi worker's level from the user's profile is its thinking level (its mode)", async () => {
+  const { dispatchOptions } = await import("../src/bot.ts");
+  const o = dispatchOptions({ provider: "pi", task: "t" }, "/w", "bot1", undefined, undefined, "high");
+  assert.deepEqual([o.provider, (o as any).mode, "effort" in o], ["pi", "high", false]);
+});

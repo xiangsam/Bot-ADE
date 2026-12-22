@@ -31,7 +31,7 @@ export function installCli(): string {
  * `project` is the key of the project thread its notes go to. */
 /** A worker's start from the bot's dispatch. `effort` is the user's, from their worker profile
  * (never one the bot sent). */
-export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefined, project?: string, effort?: string) {
+export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefined, project?: string, effort?: string, mode?: string) {
   return {
     provider: String(p.provider ?? "claude") as "claude" | "codex" | "pi",
     cwd,
@@ -39,6 +39,8 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
     title: p.title ? String(p.title) : undefined,
     model: p.model ? String(p.model) : undefined,
     ...(effort ? { effort } : {}),
+    // Pi's thinking level is its mode: the user's, from their profile, as an effort is.
+    ...(mode ? { mode } : {}),
     worktree: p.worktree || p.branch ? { branch: p.branch ? String(p.branch) : undefined, base: p.base ? String(p.base) : undefined } : undefined,
     dispatcher,
     threadProject: project,
