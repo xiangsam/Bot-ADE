@@ -762,7 +762,15 @@ export async function restoreArchived(id: string) {
  * Agent"): pick the CLI, project, model and permissions in its composer and type. */
 const startFocus = signal(0);
 export const startFocusRequest = () => startFocus();
-export function startNewAgent() {
+/** Where the start screen's agent goes: a workspace's folder (on a machine), or a scratch folder. */
+export type StartPlace = { path: string; machine?: string; scratch?: boolean };
+const startPlaceSig = signal<StartPlace | null>(null);
+/** The place New Agent opened the start screen for (null: the latest project). */
+export const startPlace = () => startPlaceSig();
+
+/** New Agent: the start screen, for `place` when given. Nothing runs until its first message. */
+export function startNewAgent(place?: StartPlace) {
+  startPlaceSig.set(place ?? null);
   paletteOpen.set(false);
   archiveOpen.set(false);
   newWorkspaceOpen.set(false);
@@ -1427,10 +1435,10 @@ export const botRowAgent = computed((): Agent | undefined => {
 /** Its title in the thread list: the General thread is the Inbox. */
 export const threadTitle = (a: Agent) => (threadKind(a) === "general" ? "Inbox" : a.title);
 
-/** A new thread, opened. A name that is one of the user's projects makes (or opens) that
- * project's thread; anything else, a thread on that topic. */
-export async function createThread(title: string) {
-  const a = await run("Couldn't make the thread", () => core.call<Agent>("threads.create", { title: title.trim() || undefined }));
+/** A new thread, opened. A workspace's folder (`project`) makes (or opens) that project's thread;
+ * so does a name that is one of the user's projects; anything else, a thread on that topic. */
+export async function createThread(title: string, project?: string) {
+  const a = await run("Couldn't make the thread", () => core.call<Agent>("threads.create", project ? { project } : { title: title.trim() || undefined }));
   if (!a) return;
   putAgent(a);
   select(a.id);

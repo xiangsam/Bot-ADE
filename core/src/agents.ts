@@ -4519,13 +4519,38 @@ export class AgentManager extends EventEmitter {
     checkBotText(text);
     const s = await this.ensureProjectThread(key, project);
     if (caller === s.id) throw new Error(`This is #${key}'s thread already.`);
+    return { ...(await this.deliverToThread(s, text, caller)), project: key };
+  }
+
+  /** Hand a note to any thread: by its id, "inbox", a project key or its title (see matchThread).
+   * A project ADE knows with no thread yet gets one. */
+  async routeToThread(query: string, note: string, caller?: string) {
+    const text = String(note ?? "").trim();
+    if (!text) throw new Error("Say what to hand over.");
+    checkBotText(text);
+    let s = matchThread(query, this.threadRefs())?.s;
+    if (!s) {
+      const key = projectKey(query);
+      if (key && this.knownProject(key)) s = await this.ensureProjectThread(key, query);
+    }
+    if (!s) throw new HcError(`No thread “${query}”. \`ade threads\` lists them; a project's thread is made with \`ade thread route --project <name>\`.`, "not_found");
+    if (caller === s.id) throw new Error("That is this thread.");
+    const t = this.threadRefs().find((x) => x.id === s!.id);
+    return { ...(await this.deliverToThread(s, text, caller)), kind: t?.kind, project: t?.project };
+  }
+
+  /** The note typed into the thread (resumed first if it ended), or queued while it works; it
+   * says which thread it came from. */
+  private async deliverToThread(s: Session, text: string, caller?: string) {
     if (s.term.state !== "live") await this.resume(s.id);
     const from = caller && this.sessions.get(caller) ? this.threadRefs().find((t) => t.id === caller) : undefined;
     const body = from ? `[From ${from.kind === "general" ? "the Inbox" : `“${from.title}”`}] ${text}` : text;
     const st = this.viewState(s);
-    if (st === "working" || st === "blocked" || st === "starting") this.queueMessage(s.id, body);
+    const queued = st === "working" || st === "blocked" || st === "starting";
+    if (queued) this.queueMessage(s.id, body);
     else await this.send(s.id, body);
-    return { thread: s.id, title: this.view(s).title, project: key, queued: st === "working" || st === "blocked" || st === "starting" };
+    const t = this.threadRefs().find((x) => x.id === s.id);
+    return { thread: s.id, title: t?.kind === "general" ? "Inbox" : this.view(s).title, queued };
   }
 
   /** The project key a dispatch into `repo` belongs to: its project thread is made if needed. A

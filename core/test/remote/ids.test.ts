@@ -11,7 +11,7 @@ import { checkUrl, EVENTS, METHODS, ns, split } from "../../src/remote/ids.ts";
 const stub: any = { list: () => [], on() {}, off() {} };
 const handlerNames = [...Object.keys(portableHandlers(stub, { dispatcher: () => undefined })), ...Object.keys(macHandlers(stub, { version: "0", logDir: "/" }))];
 /** main.ts's CLI_METHODS. */
-const CLI = ["hello", "bot.overview", "agents.inspect", "agents.answer", "cli.dispatch", "cli.message", "cli.archive", "cli.threads", "cli.threadRead", "cli.threadRoute", "worktrees.list", "worktrees.branches", "projects.list", "machines.list"];
+const CLI = ["hello", "bot.overview", "agents.inspect", "agents.answer", "cli.dispatch", "cli.message", "cli.archive", "cli.threads", "cli.threadRead", "cli.threadRoute", "cli.threadSend", "worktrees.list", "worktrees.branches", "projects.list", "machines.list"];
 
 test("every handler has a row, and every row names a handler, machines.* or tunnel.*", () => {
   for (const h of handlerNames) assert.ok(METHODS[h], `${h} has no METHODS row`);

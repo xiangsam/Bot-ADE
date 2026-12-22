@@ -4,7 +4,7 @@ import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, 
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
-import { lastProvider, newScratch, PROVIDERS, startHere } from "./NewMenu";
+import { installedOn, lastProvider, newScratch, startHere } from "./NewMenu";
 import { setNewWorkspaceOpen } from "../store";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
@@ -54,7 +54,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline } from "../store";
+  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -73,7 +73,8 @@ export function EmptyState() {
   effect(() => emptyDraft.set(text()));
   cleanup(() => setMessageFocus(false));
   const busy = signal(false);
-  const chosen = signal<string | null>(null);
+  // The place picked here; else the one New Agent opened the screen for; else the latest project.
+  const chosen = signal<StartPlace | null>(null);
   // Picking a recent folder puts the cursor back in the field.
   const focusField = signal(0);
   let field: { focus(): void; insertText(t: string): void } | undefined;
@@ -88,20 +89,28 @@ export function EmptyState() {
     if (focusField()) field?.focus();
   });
   // New Agent again while here: back to the message field.
+  // New Agent again while here: its place, and back to the message field.
   effect(() => {
-    if (startFocusRequest()) field?.focus();
+    if (!startFocusRequest()) return;
+    chosen.set(null);
+    field?.focus();
   });
-  const folder = () => chosen() ?? projects()[0]?.path ?? "";
+  const place = (): StartPlace | null => chosen() ?? startPlace() ?? (projects()[0] ? { path: projects()[0].path } : null);
+  const folder = () => place()?.path ?? "";
+  const machine = () => place()?.machine;
+  const scratch = () => !!place()?.scratch;
+  const placeName = () => (scratch() ? "No Project" : folder() ? shortName(folder()) : "Choose a project");
   const provider = () => lastProvider();
   const label = () => PROVIDER_LABEL[provider()];
   loadModels();
   const model = () => launchModelOf(provider());
+  // The CLI's lists on the machine it starts on.
   const mode = () => launchModeOf(provider());
   const modes = () => providerModes()[provider()];
   // Effort and Codex's fast tier, for the model chosen (or the CLI's default one).
-  const effort = () => launchEffortOf(provider(), model());
-  const efforts = () => effortsFor(provider(), model());
-  const fast = () => launchFastOf(provider(), model());
+  const effort = () => launchEffortOf(provider(), model(), machine());
+  const efforts = () => effortsFor(provider(), model(), machine());
+  const fast = () => launchFastOf(provider(), model(), machine());
   // The level once one is picked, else the icon alone: the row is full. Codex's fast tier is a row
   // of its menu.
   const effortName = () => efforts().find((o) => o.id === effort())?.label;
@@ -111,29 +120,29 @@ export function EmptyState() {
         { label: "Reasoning effort", disabled: true },
         { label: "Default", checked: !effort(), onSelect: () => setLaunchFor(provider(), { effort: "" }) },
         ...efforts().map((o) => ({ label: o.label, checked: effort() === o.id, onSelect: () => setLaunchFor(provider(), { effort: o.id }) })),
-        ...(fastOffered(provider(), model())
+        ...(fastOffered(provider(), model(), machine())
           ? [{ type: "separator" as const }, { label: "Fast Mode", icon: "bolt", checked: fast(), onSelect: () => setLaunchFor(provider(), { fast: !fast() }) }]
           : []),
       ];
   const launchModelItems = (): any[] =>
-      modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }));
+      modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }), undefined, machine());
   const modeItems = (): any[] =>
       [
         { label: modes()?.label ?? "Mode", disabled: true },
         { label: "Default", icon: modeIcon(provider(), "default"), checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
         ...(modes()?.options ?? []).map((o) => ({ label: o.label, icon: modeIcon(provider(), o.id), checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
       ];
-  const missing = () => cliMissing(provider());
+  const missing = () => (machine() ? !installedOn(provider(), machine()) : cliMissing(provider()));
   const start = async () => {
     const prompt = text().trim();
     if (busy() || !ready()) return;
     if (uploading()) return toast("Wait for the files to finish attaching", "info");
-    if (missing()) return showInstall(provider() as "claude" | "codex" | "pi");
+    if (missing()) return machine() ? toast(`${label()} isn't installed on ${machineName(machine()!)}`, "info") : showInstall(provider() as "claude" | "codex" | "pi");
     // Without a folder (a first run), the folder picker asks for one right here; what was typed stays.
-    if (!folder()) {
+    if (!folder() && !scratch()) {
       const r = await chooseFolder();
       if (!r?.path) return focusField.set(focusField() + 1);
-      chosen.set(r.path);
+      chosen.set({ path: r.path });
     }
     busy.set(true);
     // A terminal takes no first message: what was typed is kept, to paste or send later.
@@ -146,7 +155,9 @@ export function EmptyState() {
     if (!shell) clearAttachments(NEW_DRAFT);
     const a = await createAgent({
       provider: provider(),
-      cwd: folder(),
+      cwd: scratch() ? "" : folder(),
+      scratch: scratch() || undefined,
+      machine: machine(),
       prompt: shell ? undefined : first.text || undefined,
       images: first.images.length ? first.images : undefined,
       model: shell ? undefined : model().trim() || undefined,
@@ -163,8 +174,9 @@ export function EmptyState() {
   const inRepo = signal(false);
   effect(() => {
     const f = folder();
+    const on = machine();
     inRepo.set(false);
-    if (f) void branchesOf(f).then((r) => folder() === f && inRepo.set(!!r));
+    if (f && !scratch()) void branchesOf(f, on).then((r) => folder() === f && machine() === on && inRepo.set(!!r));
   });
   const whereItems = (): any[] =>
       [
@@ -172,24 +184,28 @@ export function EmptyState() {
         { label: "Project Folder", icon: "laptop", checked: lastWhere() === "local", onSelect: () => setLastWhere("local") },
         { label: "New Worktree", icon: "branch", checked: lastWhere() === "worktree", onSelect: () => setLastWhere("worktree") },
       ];
-  const harnessItems = (): any[] =>
-      PROVIDERS.map((p) =>
-        cliMissing(p.id)
-          ? { label: p.label, glyph: p.id, detail: "Not installed", disabled: true, checked: false }
-          : { label: p.label, glyph: p.id, checked: p.id === provider(), onSelect: () => lastProvider.set(p.id) },
-      );
   const projectItems = (): any[] =>
       [
-        ...projects()
+        // The sidebar's workspaces (on any machine), then recent projects not among them.
+        ...workspaces()
+          .filter((w) => !w.key.includes("scratch:"))
           .slice(0, 10)
-          .map((p) => ({ label: p.name, icon: "folder", checked: p.path === folder(), onSelect: () => chosen.set(p.path) })),
+          .map((w) => {
+            const path = w.machine ? w.key.slice(w.machine.length + 1) : w.key;
+            return { label: w.machine ? `${w.name} · ${machineName(w.machine)}` : w.name, icon: w.machine ? "globe" : "folder", checked: !scratch() && path === folder() && w.machine === machine(), onSelect: () => chosen.set({ path, machine: w.machine }) };
+          }),
+        ...projects()
+          .filter((p) => !workspaces().some((w) => !w.machine && w.key === p.path))
+          .slice(0, 6)
+          .map((p) => ({ label: p.name, icon: "folder", checked: !machine() && !scratch() && p.path === folder(), onSelect: () => chosen.set({ path: p.path }) })),
+        { label: "No Project", icon: "sparkle", checked: scratch(), onSelect: () => chosen.set({ path: "", scratch: true }) },
         { type: "separator" as const },
         {
           label: "Choose Folder…",
           icon: "plus",
           onSelect: async () => {
             const r = await chooseFolder();
-            if (r?.path) chosen.set(r.path);
+            if (r?.path) chosen.set({ path: r.path });
           },
         },
       ];
@@ -255,18 +271,21 @@ export function EmptyState() {
                 });
               } else field?.insertText(e.text);
             }}
-            placeholder={missing() ? `${label()} isn't installed on this Mac` : provider() === "shell" ? "Return opens a terminal" : `Message ${label()}`}
+            placeholder={missing() ? `${label()} isn't installed on ${machine() ? machineName(machine()!) : "this Mac"}` : provider() === "shell" ? "Return opens a terminal" : `Message ${label()}`}
             accessibilityLabel={`First message for ${label()}`}
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
           />
           <View class="h-[36px] flex-row items-center gap-1 pl-1.5 pr-1.5">
             {/* The harness and where by their glyphs alone (named above, in the field and the
                 tooltips): the row keeps its width for the project, model, mode and effort. */}
-            <PickDown label="" glyph={provider()} tooltip={label()} a11y={`Harness ${label()}. Change`} items={harnessItems} />
+            {/* The harness New Agent was opened for: its mark, not a choice here. */}
+            <View class="h-[26px] w-[26px] items-center justify-center" accessible accessibilityLabel={`Harness ${label()}`} tooltip={tip(label())}>
+              <ProviderGlyph provider={provider()} size={14} active />
+            </View>
             <PickDown
-              label={folder() ? shortName(folder()) : "Choose a project"}
-              icon="folder"
-              a11y={folder() ? `Project ${folder()}. Change` : "Choose a project"}
+              label={machine() ? `${placeName()} · ${machineName(machine()!)}` : placeName()}
+              icon={machine() ? "globe" : "folder"}
+              a11y={folder() || scratch() ? `Project ${scratch() ? "No Project" : folder()}${machine() ? ` on ${machineName(machine()!)}` : ""}. Change` : "Choose a project"}
               items={projectItems}
             />
             <If when={inRepo() && provider() !== "shell"}>
@@ -321,7 +340,7 @@ export function EmptyState() {
             </View>
           </View>
         </View>
-        <Welcome folder={folder()} onPick={(path) => (chosen.set(path), focusField.set(focusField() + 1))} />
+        <Welcome folder={folder()} onPick={(path) => (chosen.set({ path }), focusField.set(focusField() + 1))} />
       </View>
       </Scroll>
     </View>

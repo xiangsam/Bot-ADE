@@ -1,5 +1,5 @@
 // Shepherd's threads on the fake core (test/fake-core.ts): the list beside its chat, switching,
-// New Thread…, archiving from a thread's menu, the sidebar's one Shepherd row, and the Inbox feed
+// New Thread, archiving from a thread's menu, the sidebar's one Shepherd row, and the Inbox feed
 // left out of the user's bubble.
 import { expect, open, test, type App } from "nsh/test";
 
@@ -70,12 +70,15 @@ test("a thread needing you shows on the sidebar's Shepherd row and in the list",
   await app.waitUntil(() => app.shows("label:/^Shepherd, .*Needs you$/"));
 });
 
-test("New Thread… asks for a name and opens the new thread; a project's name opens its thread", async () => {
+test("New Thread lists the workspaces and a topic thread; a topic asks for a name and opens the new thread", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await threads(app);
-  app.onDialog((d) => (d.title === "New Thread" ? "Create" : null));
-  await app.press("label:New Thread…");
-  expect(app.dialogs().some((d) => d.title === "New Thread")).toBe(true);
+  app.onDialog((d) => (d.title === "New Topic Thread" ? "Create" : null));
+  await app.press("label:New Thread");
+  // app's thread is there already (✓); the same repo on buildbox is the same thread.
+  expect(app.menu()!.map((e) => [e.label, !!e.checked])).toEqual([["app", true], ["Topic Thread…", false]]);
+  await app.chooseMenuItem("Topic Thread…");
+  await app.waitUntil(() => app.dialogs().some((d) => d.title === "New Topic Thread"));
   await app.waitFor("label:New Thread, Thread, Idle");
   expect(callList(app)).toContain("threads.create");
   // It is the one shown.

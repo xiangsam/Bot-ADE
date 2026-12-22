@@ -195,17 +195,27 @@ test("a bad folder on buildbox: the picker says so, and nothing starts", async (
   expect(callList(app)).not.toContain("agents.create");
 });
 
-test("New Agent is a short menu: the workspace in view, then each CLI, which starts there at once", async () => {
+test("New Agent is a short menu: the workspace in view, then each CLI; nothing runs until the first message", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
   await app.press("text:Fix the login form");
   await app.press("label:New Agent");
   await app.waitFor("text:New Workspace…");
-  await app.press("text:Codex");
+  await app.press("text:Claude Code");
+  // The start screen, in that workspace, Claude Code's mark (no harness to choose).
+  await app.waitFor("label:Harness Claude Code");
+  await app.waitFor("label:/^Project \\/home\\/ade\\/app\\. Change$/");
+  expect(callList(app)).not.toContain("agents.create");
+  // Another workspace, on buildbox.
+  await app.press("label:/^Project /");
+  // The pull-down lists the workspaces (the sidebar's chip is the first "app · buildbox").
+  await app.waitFor("text:No Project");
+  await app.press("text:app · buildbox >> nth=1");
+  await app.waitFor("label:/on buildbox\\. Change$/");
+  await app.type("label:First message for Claude Code", "Port the lexer");
+  await app.press("label:Start Claude Code");
   await app.waitUntil(() => lastCreate(app) !== null);
-  expect(lastCreate(app)).toMatchObject({ provider: "codex", cwd: "/home/ade/app" });
-  expect(lastCreate(app).machine).toBe(undefined);
-  expect(lastCreate(app).prompt).toBe(undefined);
+  expect(lastCreate(app)).toMatchObject({ provider: "claude", machine: "buildbox", prompt: "Port the lexer" });
 });
 
 test("an image not fetched yet is a placeholder tile, then the image", async () => {
@@ -629,11 +639,11 @@ test("⌘N in an offline machine's workspace says the machine is away and starts
   await app.press("Play start here");
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("toasts: ") && t.includes("buildbox: Offline")));
   expect(callList(app)).not.toContain("agents.create");
-  // Back online, it starts there.
+  // Back online, the start screen opens there.
   await app.press("Play online");
   await app.press("Play start here");
-  await app.waitUntil(() => lastCreate(app) !== null);
-  expect(lastCreate(app).machine).toBe("buildbox");
+  await app.waitFor("label:/on buildbox\\. Change$/");
+  expect(callList(app)).not.toContain("agents.create");
 });
 
 test("clicking an offline agent shows the chat's place, no toast; back online, its chat, branch and files read again", async () => {

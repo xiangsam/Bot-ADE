@@ -104,25 +104,31 @@ export async function startIn(provider: ProviderId, place: Place) {
   );
 }
 
-/** ⌘N: the last CLI, in the workspace in view; with none yet (a first run), the start screen. A
- * workspace on another machine asks that machine for the CLI, and says so when it is away. */
-export function startHere() {
-  const place = placeInView();
+/** A CLI in a place: a coding agent opens the start screen there (as Alma does, nothing runs until
+ * its first message, which starts it with the model and effort picked there); a terminal opens at
+ * once. A workspace on another machine asks that machine for the CLI, and says so when it is away. */
+export function newIn(provider: ProviderId, place: Place | undefined) {
   if (place?.machine && machineBySlug(place.machine)?.state !== "online") return void toast(`${machineName(place.machine)}: ${awayWord(place.machine)}`);
-  if (!place || !installedOn(lastProvider(), place.machine)) return startNewAgent();
-  void startIn(lastProvider(), place);
+  lastProvider.set(provider);
+  if (provider === "shell" && place) return void startIn(provider, place);
+  startNewAgent(place && installedOn(provider, place.machine) ? { path: place.path, machine: place.machine, scratch: place.scratch } : undefined);
+}
+
+/** ⌘N: the last CLI, in the workspace in view. */
+export function startHere() {
+  newIn(lastProvider(), placeInView());
 }
 
 /** New Scratch Agent: the last CLI in a new scratch folder, no project. */
 export function newScratch() {
   const p = lastProvider();
-  void startIn(cliMissing(p) ? "shell" : p, { path: "", name: "Scratch", scratch: true });
+  newIn(cliMissing(p) ? "shell" : p, { path: "", name: "Scratch", scratch: true });
 }
 
 /** Whether a CLI can start there: what the machine says it has installed (`clis.installed`). One
  * that can't say (an older daemon, or not asked yet) is taken to have them all: a start then
  * explains what is missing. */
-const installedOn = (id: ProviderId, machine?: string) => {
+export const installedOn = (id: ProviderId, machine?: string) => {
   if (id === "shell") return true;
   if (!machine) return !cliMissing(id);
   const l = clisOn(machine);
@@ -152,7 +158,7 @@ export function newMenuItems(): PickItem[] {
             label: p.label,
             glyph: p.id,
             disabled: !!offline,
-            onSelect: () => void startIn(p.id, place),
+            onSelect: () => newIn(p.id, place),
           })),
         ]
       : []),

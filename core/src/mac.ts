@@ -165,6 +165,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "threads.archive": (p) => mgr.archiveThread(String(p.id)),
     "cli.threads": () => mgr.threads(),
     "cli.threadRead": (p) => mgr.readThread(String(p.thread ?? ""), Number(p.items) || 10),
+    "cli.threadSend": (p) => mgr.routeToThread(String(p.thread ?? ""), String(p.note ?? ""), mgr.agentOfTerminal(p.caller)),
     "cli.threadRoute": (p) => mgr.routeToProject(String(p.project ?? ""), String(p.note ?? ""), mgr.agentOfTerminal(p.caller)),
   };
 }

@@ -109,7 +109,7 @@ test("each thread is told which one it is, on Claude Code's command line; the in
   assert.deepEqual(launchArgs("claude", { systemPrompt: "You are X." }), ["--append-system-prompt", "You are X."]);
   assert.deepEqual(launchArgs("codex", { systemPrompt: "You are X." }), []);
   const md = instructions("/home/ade/.ade/bin/ade");
-  for (const s of ["ade threads", "ade thread read", "ade thread route --project", "never tell the user", "MEMORY.md", "<shepherd-feed>"]) assert.ok(md.includes(s), s);
+  for (const s of ["ade threads", "ade thread read", "ade thread send", "ade thread route --project", "never tell the user", "MEMORY.md", "<shepherd-feed>"]) assert.ok(md.includes(s), s);
 });
 
 test("ade threads, thread read and thread route become core requests", () => {
@@ -120,6 +120,11 @@ test("ade threads, thread read and thread route become core requests", () => {
     m: "cli.threadRoute",
     p: { project: "app", note: "Look at CI", caller: "t9" },
   });
+  assert.deepEqual(toRequest(["thread", "send", "Release notes", "Add", "the", "fix"], { HC_TERMINAL_ID: "t9" }), {
+    m: "cli.threadSend",
+    p: { thread: "Release notes", note: "Add the fix", caller: "t9" },
+  });
+  assert.throws(() => toRequest(["thread", "send", "app"]), /the note is missing/);
   assert.throws(() => toRequest(["thread", "route", "note"]), /--project is missing/);
   assert.throws(() => toRequest(["thread", "read"]), /the thread is missing/);
   assert.throws(() => toRequest(["thread", "nope"]), /usage/);
@@ -254,6 +259,26 @@ test("thread route hands a note to the project's thread; thread read gives its m
   assert.equal(read.id, api.id);
   assert.equal(read.kind, "project");
   assert.throws(() => mgr.readThread("nothing"), /No thread/);
+});
+
+test("thread send hands a note to any thread: a topic one, a project's, the Inbox", async () => {
+  const { mgr, typed } = await world();
+  const general = await mgr.ensureBot();
+  const topic = await mgr.createThread({ title: "Release notes" });
+  const r = await mgr.routeToThread("release notes", "Add the login fix", general.id);
+  assert.deepEqual([r.thread, r.kind, r.queued], [topic.id, "custom", false]);
+  assert.equal(typed.at(-1)!.terminal, mgr.sessions.get(topic.id).term.address);
+  assert.equal(typed.at(-1)!.text, "[From the Inbox] Add the login fix");
+  // Back to the Inbox, from the topic thread.
+  const back = await mgr.routeToThread("inbox", "Done", topic.id);
+  assert.equal(back.thread, general.id);
+  assert.equal(typed.at(-1)!.text, "[From “Release notes”] Done");
+  // A project ADE knows, with no thread yet: made.
+  mgr.state.state.projects = [{ path: "/home/ade/web", name: "web" }];
+  const web = await mgr.routeToThread("#web", "Check CI", general.id);
+  assert.deepEqual([web.kind, web.project], ["project", "web"]);
+  await assert.rejects(mgr.routeToThread("nowhere", "x", general.id), /No thread/);
+  await assert.rejects(mgr.routeToThread("inbox", "x", general.id), /this thread/);
 });
 
 test("the user's message to the General thread carries the feed; other threads' and slash commands don't", async () => {

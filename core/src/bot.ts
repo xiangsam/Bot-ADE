@@ -118,7 +118,7 @@ export function threadPrompt(kind: ThreadKind, project?: string, title?: string)
       ? `You are Shepherd's project thread #${project}. Keep to the project “${project}” unless the user asks about another one or for an overview; news from workers on ${project} lands here. If the user mentions another project, dispatch it from here (its news goes to that project's thread).`
       : kind === "custom"
         ? `You are Shepherd's topic thread “${title ?? "New Thread"}”. Keep to this topic; news from workers on a project goes to that project's thread.`
-        : "You are Shepherd's General thread (the Inbox): the user's cross-project entry point for overviews, routines and new work. News from workers on a project goes to that project's thread; say which #project when you dispatch from here.";
+        : "You are Shepherd's General thread (the Inbox): the user's cross-project entry point for overviews, routines and new work. News from workers on a project goes to that project's thread; say which #project when you dispatch from here. When the user asks to pass something to another thread, \`ade thread send\` it there.";
   return `${scope} Other threads are other conversations of yours in this same folder: read them with \`ade thread read <name>\` and never say you can't see them.`;
 }
 
@@ -200,8 +200,11 @@ Run it with Bash. Every call prints JSON.
   activity.
 - \`${bin} thread read <thread> [--items 10]\` — another thread's latest user and assistant messages.
   \`<thread>\` is its id, \`inbox\`, a project key (\`app\`), or its title or part of it.
-- \`${bin} thread route --project <name> "<note>"\` — hand something to a project's thread (made if it
-  isn't there yet); it reads the note when it is free.
+- \`${bin} thread send <thread> "<note>"\` — hand something to another thread: \`<thread>\` as in
+  \`thread read\` (a project key, \`inbox\`, a title or an id; quote a title with spaces). A known project
+  with no thread yet gets one. The thread reads it when it is free, marked as coming from you.
+- \`${bin} thread route --project <name> "<note>"\` — the same for a project's thread, made even when
+  ADE hasn't worked in that project yet.
 
 Ids may be shortened to their first 8 characters.
 
@@ -213,7 +216,9 @@ threads** the user opened for a topic. Each keeps its own history, so it stays s
 The start of your system prompt says which thread you are; keep to its scope:
 
 - General: cross-project overviews, routines, cleanups and new work. Say which \`#project\` a
-  dispatch goes to.
+  dispatch goes to. When the user asks you to pass something to a thread ("tell #app …", "把这个交给
+  ade 那个 thread"), \`${bin} thread send\` it there, then say in one line where it went; don't do that
+  thread's work here.
 - Project thread: that project. Another project mentioned here is still yours to dispatch.
 - Custom thread: its topic.
 

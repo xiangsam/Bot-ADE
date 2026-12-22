@@ -1,13 +1,13 @@
 // Shepherd's threads: a small pane at the top right of its chat, over the room beside the
 // messages. The Inbox (the General thread) first, then the project threads (#) and the topic
 // threads, each its own Claude Code conversation in the bot's folder. Choosing one shows its chat;
-// New Thread… asks for a name. Folded, the pane is one line: the thread in view and a cue.
+// New Thread lists the workspaces (one thread each) and a topic thread. Folded, the pane is one line: the thread in view and a cue.
 import { Scroll, signal, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { listTime } from "../lib/format";
-import { archiveThread, botThreads, createThread, select, selectedAgentId, steady, threadKind, threadTitle } from "../store";
+import { archiveThread, botThreads, createThread, isLocalSlug, machineName, select, selectedAgentId, steady, threadKind, threadTitle, workspaces } from "../store";
 import { IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Spinner, stateLabel } from "../ui/Status";
@@ -26,11 +26,43 @@ const unfolded = signal<boolean | undefined>(undefined);
 const kindIcon = (a: Agent): IconName => (threadKind(a) === "general" ? "tray" : threadKind(a) === "project" ? "hash" : "chat");
 const kindLabel = (a: Agent) => (threadKind(a) === "general" ? "Inbox" : threadKind(a) === "project" ? "Project thread" : "Thread");
 
-/** Asks for a name: a project's makes (or opens) that project's thread, anything else a thread on
- * that topic. */
+/** A workspace's thread key, as the core makes it from the folder's name (see projectKey). */
+const keyOf = (name: string) => name.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9._\u4e00-\u9fff-]/g, "");
+
+/** New Thread: one per workspace in the sidebar (✓ where it has one: choosing it opens it), or a
+ * thread on a topic. */
+export function newThreadMenu(e?: any) {
+  // One row per thread key: a repo of the same name on two machines has one thread.
+  const seen = new Set<string>();
+  const ws = workspaces()
+    .filter((w) => !w.key.startsWith("scratch:") && !w.key.endsWith(":scratch:") && keyOf(w.name) && !seen.has(keyOf(w.name)) && !!seen.add(keyOf(w.name)))
+    .slice(0, 12);
+  const threadOf = (name: string) => botThreads().find((t) => threadKind(t) === "project" && t.thread?.project === keyOf(name));
+  Menu.popup(
+    [
+      ...ws.map((w) => {
+        const t = threadOf(w.name);
+        const path = isLocalSlug(w.machine) ? w.key : w.key.slice(w.machine!.length + 1);
+        return {
+          // The machine named only when the repo is on that one alone.
+          label: isLocalSlug(w.machine) || workspaces().some((x) => isLocalSlug(x.machine) && keyOf(x.name) === keyOf(w.name)) ? w.name : `${w.name} · ${machineName(w.machine!)}`,
+          symbol: "number",
+          checked: !!t,
+          onSelect: () => (t ? select(t.id) : void createThread(w.name, path)),
+        };
+      }),
+      ...(ws.length ? [{ type: "separator" as const }] : []),
+      { label: "Topic Thread…", symbol: "bubble.left", onSelect: () => void askNewThread() },
+    ],
+    e?.pagePosition,
+  );
+}
+
+/** Asks for a topic's name: a project's makes (or opens) that project's thread, anything else a
+ * thread on that topic. */
 export async function askNewThread() {
   const r = await AlertDialog.show({
-    title: "New Thread",
+    title: "New Topic Thread",
     description: "A project's name makes that project's thread.",
     input: { defaultValue: "", placeholder: "Thread name", selectTextOnFocus: true },
     actions: [
@@ -131,7 +163,7 @@ export function ThreadPane(props: { room: () => number }) {
             <View class={`h-[7px] w-[7px] rounded-full ${othersCue()!.dot}`} accessible accessibilityLabel={othersCue()!.label} />
           </If>
         </View>
-        <IconButton icon="plus" label="New Thread…" size="small" tone="muted" onPress={() => void askNewThread()} />
+        <IconButton icon="plus" label="New Thread" size="small" tone="muted" onPress={(e) => newThreadMenu(e)} />
       </View>
       <If when={open()}>
         <Scroll class="max-h-[320px]" contentClass="gap-[1px] pb-1.5">

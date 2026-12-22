@@ -24,7 +24,8 @@ Promise.all([
   import("../src/ui/Presence"),
   import("../src/features/BotHub"),
   import("../src/features/ChatView"),
-]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet }, chatView]) => {
+  import("../src/features/Shell"),
+]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet }, chatView, { EmptyState }]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
@@ -93,7 +94,7 @@ Promise.all([
         </View>
         <View class="flex-1 flex-row">
           <Sidebar />
-          <View class="flex-1 bg-background">{store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <View />}</View>
+          <View class="flex-1 bg-background">{store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <EmptyState />}</View>
           <If when={store.isNewWorkspaceOpen()}>
             <NewWorkspaceDialog />
           </If>
