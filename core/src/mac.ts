@@ -164,6 +164,10 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     // The Inbox's replies that ask the user to decide: which are read (app and phones alike).
     "inbox.decisions": () => mgr.decisions(),
     "cli.decisions": () => mgr.openDecisions(),
+    // Handing an agent over to Shepherd (one on another machine with its view from the app).
+    "agents.managed": () => mgr.managedIds(),
+    "agents.handOver": (p) => mgr.handOver(String(p?.id ?? ""), p?.view && typeof p.view === "object" ? p.view : undefined),
+    "agents.release": (p) => mgr.release(String(p?.id ?? "")),
     "cli.decisionsRead": (p) => mgr.markDecisionsRead(String(p?.which ?? "")),
     "inbox.markDecision": (p) => mgr.markDecision(String(p?.key ?? ""), p?.read !== false),
     "threads.create": (p) => mgr.createThread({ title: p?.title == null ? undefined : String(p.title), project: p?.project == null ? undefined : String(p.project) }),

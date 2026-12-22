@@ -1471,6 +1471,27 @@ export const workerNames = computed(() => {
   return workerList;
 });
 
+// ---- agents handed over to Shepherd ("托管") ----------------------------------------------------
+// Shepherd follows one as its own worker (its project's thread is told, made if there is none, and
+// gets its news) until the user writes to it again. The Mac's core keeps which.
+const managedSig = signal<ReadonlySet<string>>(new Set());
+export const isManaged = (id: string) => managedSig().has(id);
+const setManaged = (ids: readonly string[]) => managedSig.set(new Set(ids));
+export async function handOver(id: string) {
+  const a = agentsById()[id];
+  if (!a) return;
+  managedSig.update((s) => new Set([...s, id]));
+  const r = await run("Couldn't hand it over to Shepherd", () => core.call<{ project?: string }>("agents.handOver", { id, view: isRemote(a) ? a : undefined }));
+  if (r === undefined) managedSig.update((s) => new Set([...s].filter((x) => x !== id)));
+  else toast(r.project ? `Handed over to Shepherd · #${r.project} reports on it` : "Handed over to Shepherd");
+}
+export function takeBack(id: string, say = false) {
+  if (!untracked(managedSig).has(id)) return;
+  managedSig.update((s) => new Set([...s].filter((x) => x !== id)));
+  core.call("agents.release", { id }).catch(() => {});
+  if (say) toast("Taken back from Shepherd");
+}
+
 /** The Inbox follows every thread: their chats open while it shows (each once), closed after. */
 export function followInboxFeeds(ids: readonly string[]) {
   for (const id of ids) {
@@ -1734,6 +1755,8 @@ export function retryUnsent(id: string, key: string, how: "retry" | "edit" | "re
 }
 
 export async function sendMessage(id: string, text: string, images: string[] = []) {
+  // The user writing to an agent takes it back from Shepherd.
+  takeBack(id);
   // A slash command goes now: the CLI handles it at once or queues it itself. Anything else waits
   // while the agent works, behind messages already waiting, or behind one still on its way.
   const a = agentsById()[id];
@@ -2726,6 +2749,8 @@ export function startStore() {
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
   core.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsReadSig.set(d.read));
+  core.on("managed", (d: { ids?: string[] }) => Array.isArray(d?.ids) && setManaged(d.ids));
+  core.call<string[]>("agents.managed").then((ids) => Array.isArray(ids) && setManaged(ids), () => {});
   core.call<Record<string, number>>("inbox.decisions").then((m) => m && decisionsReadSig.set(m), () => {});
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);

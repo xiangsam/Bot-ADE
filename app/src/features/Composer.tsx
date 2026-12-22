@@ -6,6 +6,9 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, ChatItem, PromptCard as Card } from "../lib/core";
 import { shownState,
+  handOver,
+  isManaged,
+  takeBack,
   answeredIn,
   inboxTarget,
   setInboxTarget,
@@ -66,7 +69,7 @@ import { shownState,
   withAttachments,
 } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
-import { Icon } from "../ui/Icon";
+import { Icon, ShepherdAvatar } from "../ui/Icon";
 import { Checkbox } from "../ui/Checkbox";
 import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
@@ -875,6 +878,19 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             a11y={`${modeText(props.agent)}. Change`}
             items={() => offlineInert(offline(), modeMenu(props.agent))}
           />
+        </If>
+        {/* Hand it over to Shepherd ("托管"), or see that it is: writing to it takes it back. */}
+        <If when={!props.agent.role && props.agent.provider !== "shell"}>
+          <View
+            role="button"
+            accessibilityLabel={isManaged(props.agent.id) ? "Shepherd manages this agent. Take Back" : "Hand Over to Shepherd"}
+            tooltip={tip(isManaged(props.agent.id) ? "Shepherd watches it and reports in the Inbox. Writing to it takes it back." : "Shepherd watches it as one of its workers and reports in the Inbox")}
+            onPress={() => (isManaged(props.agent.id) ? takeBack(props.agent.id, true) : void handOver(props.agent.id))}
+            class={`h-[24px] flex-row items-center gap-1 rounded-full px-2 ${isManaged(props.agent.id) ? "bg-info-tint" : "hover:bg-hover"} active:bg-pressed`}
+          >
+            <ShepherdAvatar size={15} quiet />
+            <Text class={`text-[12px] ${isManaged(props.agent.id) ? "font-medium text-primary" : "text-muted-foreground"}`}>{isManaged(props.agent.id) ? "Shepherd's" : "Hand Over"}</Text>
+          </View>
         </If>
         <View class="flex-1" />
         <If when={props.agent.usage}>

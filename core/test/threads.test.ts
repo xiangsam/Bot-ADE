@@ -332,3 +332,24 @@ test("decisions: replies asking the user to choose are open until the bot or the
   assert.deepEqual(mgr.openDecisions(), []);
   assert.throws(() => mgr.markDecisionsRead("nowhere"), /No decision or thread/);
 });
+
+test("handing an agent over: its project's thread is made and told, follows it, until released", async () => {
+  const { mgr, typed } = await world();
+  const { Session, L } = await import("../src/agents.ts");
+  await mgr.ensureBot();
+  const w = new Session("w1", "claude", { address: "t-w1", cwd: "/home/ade/shop", state: "live", labels: { [L.kind]: "agent", [L.id]: "w1", [L.provider]: "claude" } } as any);
+  mgr.sessions.set("w1", w);
+  const r = await mgr.handOver("w1");
+  assert.equal(r.project, "shop");
+  const thread = mgr.sessions.get(r.thread);
+  assert.equal(thread.term.labels[L.project], "shop");
+  await new Promise((res) => setTimeout(res, 50));
+  assert.ok(typed.some((t: any) => t.terminal === thread.term.address && t.text.includes("handed") && t.text.includes("over to you")), JSON.stringify(typed));
+  assert.deepEqual(mgr.managedIds(), ["w1"]);
+  assert.equal(mgr.isManaged("w1"), true);
+  mgr.release("w1");
+  assert.deepEqual(mgr.managedIds(), []);
+  const shell = new Session("s1", "shell", { address: "t-s1", cwd: "/w", state: "live", labels: { [L.kind]: "agent", [L.id]: "s1", [L.provider]: "shell" } } as any);
+  mgr.sessions.set("s1", shell);
+  await assert.rejects(mgr.handOver("s1"), /coding agent/);
+});

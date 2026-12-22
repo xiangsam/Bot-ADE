@@ -4487,6 +4487,53 @@ export class AgentManager extends EventEmitter {
     return this.create({ provider: "claude", cwd: prepareBotFolder(), title: title || "New Thread", role: "bot", thread: { kind: "custom" } });
   }
 
+  // ---- handing an agent over to Shepherd ---------------------------------------------------
+  // As the Paseo personal bot's "托管": Shepherd watches the agent as one of its own workers (its
+  // news goes to the project's thread, made if there is none) until the user writes to it again.
+
+  /** The agents handed over, by id (a remote one's "<machine>:<id>" too). */
+  managedIds(): string[] {
+    return Object.keys(this.state.state.managed ?? {});
+  }
+  isManaged(id: string): boolean {
+    return !!this.state.state.managed?.[id];
+  }
+
+  /** Hand an agent over: its project's thread (made if needed) is told and follows it. `view` is
+   * a remote agent's (the hub's copy); a local one is looked up. */
+  async handOver(id: string, view?: Partial<AgentView> & { machine?: string }) {
+    const s = this.sessions.get(id);
+    const v: Partial<AgentView> & { machine?: string } = s ? this.view(s) : view ?? {};
+    if (!v.id) throw new HcError("No such agent.", "not_found");
+    if (v.role || v.provider === "shell") throw new Error("Only a coding agent can be handed over to Shepherd.");
+    const repo = v.worktree?.repo ?? v.cwd ?? "";
+    const key = projectKey(repo) ?? projectKey(v.project) ?? undefined;
+    const thread = key ? await this.ensureProjectThread(key, basename(repo) || v.project) : this.bot();
+    if (!thread) throw new Error("Shepherd isn't running. Start it first.");
+    (this.state.state.managed ??= {})[id] = { since: Date.now(), project: key, title: v.title };
+    // Its current state is the baseline: only what changes from here is news.
+    const seen = (this.state.state.botSeen ??= {});
+    seen[id] = { state: String(v.state ?? ""), turn: v.turn ?? 0 };
+    this.state.save();
+    const where = [v.machine ? v.machine : "", v.worktree ? `${v.worktree.repoName} · ${v.worktree.branch}` : v.project].filter(Boolean).join(" · ");
+    const busy = v.state === "working" || v.state === "starting";
+    const note = `[ADE] The user handed “${v.title}” (${id.slice(id.lastIndexOf(":") + 1, id.lastIndexOf(":") + 9)}, ${where}) over to you. ${
+      busy ? "It is working now: you'll be told when it finishes; report then." : `It is ${v.state ?? "idle"}: catch up on it (ade inspect) and say in one or two lines where it stands.`
+    } Manage it as your own worker until the user writes to it again. (ade inspect ${id})`;
+    void this.deliverToThread(thread, note).catch((e) => this.emit("log", `handover note: ${e.message}`));
+    this.emit("managed", { ids: this.managedIds() });
+    return { managed: true, thread: thread.id, project: key };
+  }
+
+  /** The user took it back (wrote to it, or chose so): no longer followed for Shepherd. */
+  release(id: string) {
+    if (!this.state.state.managed?.[id]) return { managed: false };
+    delete this.state.state.managed[id];
+    this.state.save();
+    this.emit("managed", { ids: this.managedIds() });
+    return { managed: false };
+  }
+
   /** The decisions still waiting on the user: replies in Shepherd's threads that ask for one,
    * not marked read. For the bot (`ade decisions`). */
   openDecisions() {
@@ -5012,9 +5059,11 @@ export class AgentManager extends EventEmitter {
     let threads: ReturnType<AgentManager["threadRefs"]> | undefined;
     for (const s of this.sessions.values()) {
       const by = s.term.labels?.[L.dispatcher];
-      if (!by) continue;
+      // One handed over to Shepherd is followed as its own worker, for its project's thread.
+      const handed = this.state.state.managed?.[s.id];
+      if (!by && !handed) continue;
       threads ??= this.threadRefs();
-      const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] }, threads);
+      const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] ?? handed?.project }, threads);
       this.followOne(s.id, this.viewState(s), s.term.turn ?? 0, to, (event) => {
         const v = this.view(s);
         return {
@@ -5031,8 +5080,8 @@ export class AgentManager extends EventEmitter {
    * the same rules and note as a local worker's, with the machine in "where". */
   followRemote(view: AgentView & { machine: string; machineState?: string }, machineName: string) {
     if (view.machineState) return; // the hub's last copy, not news
-    const w = this.state.state.remoteWorkers?.[view.id];
-    const to = this.noteTarget({ dispatcher: w?.by, project: w?.project }, this.threadRefs());
+    const w = this.state.state.remoteWorkers?.[view.id] ?? this.state.state.managed?.[view.id];
+    const to = this.noteTarget({ dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
     this.followOne(view.id, view.state, view.turn ?? 0, to, (event) => ({
       title: view.title,
       where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,

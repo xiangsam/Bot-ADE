@@ -1,7 +1,13 @@
 // The workers a Shepherd reply names (by id, or the first 8 characters of it, as `ade` prints
-// them) become chips: a link with the worker's title, which opens it. Code blocks stay as they are.
+// them) become chips: a token the reply's TextView shows as a chip with the worker's title (see
+// WORKER_EXTENSION), which opens it. Code blocks and links stay as they are.
 
 export const WORKER_LINK = "ade-agent:";
+/** The token a worker becomes, and the TextView extension that makes it a custom node. */
+export const workerToken = (id: string) => `⟦w:${encodeURIComponent(id)}⟧`;
+export const WORKER_EXTENSION = { name: "worker", pattern: "⟦w:([^⟧\\s]+)⟧" };
+/** The worker a custom node stands for. */
+export const workerOfNode = (n: { name: string; attributes?: Record<string, string> }) => (n.name === "worker" && n.attributes?.["1"] ? decodeURIComponent(n.attributes["1"]) : undefined);
 
 /** `markdown` with each known worker's id (bare, or in backticks) as a link to it. */
 export function linkWorkers(markdown: string, workers: readonly { id: string; title: string }[]): string {
@@ -14,7 +20,7 @@ export function linkWorkers(markdown: string, workers: readonly { id: string; ti
       return own === h || (h.length >= 8 && own.startsWith(h));
     });
   };
-  const chip = (w: { id: string; title: string }) => `[\`${(w.title || "Worker").replace(/[`\[\]]/g, "").slice(0, 40)}\`](${WORKER_LINK}${encodeURIComponent(w.id)})`;
+  const chip = (w: { id: string; title: string }) => workerToken(w.id);
   let fenced = false;
   return markdown
     .split("\n")

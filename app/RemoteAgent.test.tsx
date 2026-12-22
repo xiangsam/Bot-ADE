@@ -54,6 +54,7 @@ test("Open In (Finder first) and the attach picker are hidden for a remote agent
     "Rename…",
     "Pin",
     ...remote.filter((l) => l.startsWith("Remind Me Later… > ")),
+    "Hand Over to Shepherd",
     "Mark as Unread",
     "Stop Claude Code",
     "Archive",
@@ -838,4 +839,28 @@ test("Remind Me Later: the menu says so, the row says when it's back, and its gr
   await app.rightClick("text:Fix the login form >> nth=0");
   expect(app.menu()!.map((e) => e.label)).toContain("Bring Back Now");
   await app.closeMenu();
+});
+
+test("an agent handed over to Shepherd shows so; writing to it takes it back", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("text:Fix the login form");
+  await app.waitFor("label:Hand Over to Shepherd");
+  await app.press("label:Hand Over to Shepherd");
+  await app.waitFor("label:Shepherd manages this agent. Take Back");
+  expect(callList(app)).toContain("agents.handOver");
+  await app.type("Message", "I'll take it");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:Hand Over to Shepherd");
+  expect(callList(app)).toContain("agents.release");
+});
+
+test("Shepherd's workers finish quietly: no done notification for one dispatched or handed over", async () => {
+  const { attentionNotes } = await import("./src/features/attention");
+  const a = (x: any) => ({ id: "w", title: "W", provider: "claude", providerLabel: "Claude Code", project: "p", state: "done", ...x });
+  const prev = new Map([["w", "working" as const]]);
+  expect(attentionNotes(prev as any, [a({})] as any, () => false).map((n) => n.kind)).toEqual(["done"]);
+  expect(attentionNotes(prev as any, [a({ dispatched: true })] as any, () => false)).toEqual([]);
+  // Needing the user still says so.
+  expect(attentionNotes(prev as any, [a({ dispatched: true, state: "blocked" })] as any, () => false).map((n) => n.kind)).toEqual(["needs"]);
 });

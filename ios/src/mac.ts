@@ -68,6 +68,10 @@ export class MacApi {
   pageChat = (id: string, before: string | undefined) => this.link.call<{ items: ChatItem[]; more: number }>("chat.page", { id, before });
   closeChat = (id: string) => this.link.call("chat.close", { id });
   /** The Inbox's decisions read (or unread again), kept by the Mac; and one marked. */
+  /** Agents handed over to Shepherd (the Mac keeps which); hand one over, or take it back. */
+  managed = () => this.link.call<string[]>("agents.managed");
+  handOver = (id: string, view?: unknown) => this.link.call<{ project?: string }>("agents.handOver", { id, view });
+  release = (id: string) => this.link.call("agents.release", { id });
   decisions = () => this.link.call<Record<string, number>>("inbox.decisions");
   markDecision = (key: string, read: boolean) => this.link.call<Record<string, number>>("inbox.markDecision", { key, read });
   /** Drops a new agent left with no message (the Mac keeps it if one came in). */

@@ -38,7 +38,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText } from "../store";
+  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText, handOver, isManaged, takeBack } from "../store";
 import { startInWorktreeItems } from "./NewMenu";
 import { gitStep } from "./Git";
 import { tr } from "../lib/i18n";
@@ -338,6 +338,11 @@ export function agentMenu(a: Agent, bar = false) {
                   { label: busy ? "Can't Remind Later While Working" : a.state === "blocked" ? "Can't Remind Later While Waiting for You" : "Can't Remind Later After an Error", symbol: "clock", disabled: true }
                 : { label: "Remind Me Later…", symbol: "clock", submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
           ]),
+      ...(!a.role && a.provider !== "shell"
+        ? [isManaged(a.id)
+            ? { label: "Take Back from Shepherd", symbol: "hand.raised", onSelect: () => takeBack(a.id, true) }
+            : { label: "Hand Over to Shepherd", symbol: "person.crop.circle.badge.checkmark", onSelect: () => void handOver(a.id) }]
+        : []),
       a.unread
         ? { label: "Mark as Read", symbol: "envelope.open", onSelect: () => markSeen(a.id) }
         : { label: "Mark as Unread", symbol: "envelope.badge", onSelect: () => markUnread(a.id) },

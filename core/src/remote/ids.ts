@@ -290,6 +290,9 @@ export const METHODS: Record<string, MethodSpec> = table({
   // Shepherd's threads live on this Mac, with the bot.
   "threads.list": LOCAL,
   "inbox.decisions": LOCAL,
+  "agents.managed": LOCAL,
+  "agents.handOver": LOCAL,
+  "agents.release": LOCAL,
   "inbox.markDecision": LOCAL,
   "threads.create": LOCAL,
   "threads.archive": LOCAL,

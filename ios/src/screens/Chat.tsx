@@ -10,6 +10,9 @@ import { InboxTimeline } from "./Inbox";
 import {
   agentOf,
   answeredIn,
+  handOver,
+  managed,
+  takeBack,
   inboxTarget,
   chatLoading,
   chatMore,
@@ -254,6 +257,9 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
           </View>
         </View>
       </If>
+      <If when={managed().has(props.agent().id)}>
+        <Text class="mb-2 text-[13px] text-muted-foreground">Shepherd manages this agent: writing to it takes it back.</Text>
+      </If>
       <If when={target()}>
         <View class="mb-2 flex-row items-center gap-1.5 rounded-[12px] bg-well py-1 pl-3 pr-1" accessible accessibilityLabel={`Sends to ${target()!.title}`}>
           <Text class="text-[13px] text-muted-foreground">{target()!.quote ? "Replying to" : "To"}</Text>
@@ -288,6 +294,7 @@ async function moreActions(a: Agent) {
       { id: "rename", label: "Rename…" },
       { id: "pin", label: a.pinned ? "Unpin" : "Pin" },
       { id: "unread", label: "Mark as Unread" },
+      ...(!a.role ? [managed().has(a.id) ? { id: "takeBack", label: "Take Back from Shepherd" } : { id: "handOver", label: "Hand Over to Shepherd" }] : []),
       ended ? { id: "resume", label: "Resume" } : { id: "stop", label: "Stop Agent", role: "destructive" },
       { id: "cancel", label: "Cancel", role: "cancel" },
     ],
@@ -302,6 +309,10 @@ async function moreActions(a: Agent) {
       return void pinAgent(a.id, !a.pinned);
     case "unread":
       return void markUnread(a.id);
+    case "handOver":
+      return void handOver(a);
+    case "takeBack":
+      return takeBack(a.id);
     case "stop":
       return void stopAgent(a.id);
     case "resume":

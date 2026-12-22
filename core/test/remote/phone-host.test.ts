@@ -29,7 +29,7 @@ after(async () => {
 
 test("the phone's method table: exactly these, each one the hub knows, none of the dangerous ones", () => {
   assert.deepEqual(Object.keys(PHONE_METHODS).sort(), [
-    "agents.create", "agents.discard", "agents.interrupt", "agents.keys", "agents.list", "agents.pin", "agents.queue", "agents.rename", "agents.resume",
+    "agents.create", "agents.discard", "agents.handOver", "agents.interrupt", "agents.keys", "agents.list", "agents.managed", "agents.pin", "agents.queue", "agents.release", "agents.rename", "agents.resume",
     "agents.seen", "agents.send", "agents.sendQueued", "agents.stop", "agents.unqueue", "agents.unread",
     "chat.around", "chat.close", "chat.later", "chat.open", "chat.page", "chat.users",
     "hello", "inbox.decisions", "inbox.markDecision", "machines.list", "projects.list", "providers.efforts", "providers.models", "providers.modes",
@@ -41,7 +41,7 @@ test("the phone's method table: exactly these, each one the hub knows, none of t
   }
   for (const m of ["agents.put", "agents.putChunk", "agents.setMode", "agents.setEffort", "agents.cycleMode", "agents.goal", "agents.answer", "chat.copy", "chat.output", "threads.archive", "constructor", "__proto__"]) assert.ok(!PHONE_METHODS[m], m);
   for (const m of HOST_APP_METHODS) assert.ok(!PHONE_METHODS[m], `${m} is the Mac app's`);
-  assert.deepEqual(Object.keys(PHONE_EVENTS).sort(), ["agent.removed", "agents", "chat.items", "chat.reset", "inbox.decisions", "machines"]);
+  assert.deepEqual(Object.keys(PHONE_EVENTS).sort(), ["agent.removed", "agents", "chat.items", "chat.reset", "inbox.decisions", "machines", "managed"]);
   // Params outside a row's list are dropped: no images, no bot role on a create.
   assert.deepEqual(phoneParams(PHONE_METHODS["agents.send"], { id: "a1", text: "hi", images: ["/etc/passwd"] }), { id: "a1", text: "hi" });
   assert.deepEqual(Object.keys(phoneParams(PHONE_METHODS["agents.create"], { provider: "claude", cwd: "/x", role: "bot", dispatcher: "b", images: [] })), ["provider", "cwd"]);

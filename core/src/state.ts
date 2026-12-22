@@ -75,6 +75,9 @@ export interface AdeState {
   /** Workers the bot dispatched on other machines: the thread that dispatched each and its
    * project thread's key, for routing their news. */
   remoteWorkers?: Record<string, { by?: string; project?: string }>;
+  /** Agents the user handed over to Shepherd (any agent, on any machine): its project thread
+   * follows them as it follows its own workers, until the user writes to one again. */
+  managed?: Record<string, { since: number; project?: string; title?: string }>;
   /** Each agent's turns as snapshots of its working tree (see git.ts): the latest 20. */
   checkpoints?: Record<string, Checkpoint[]>;
   projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;

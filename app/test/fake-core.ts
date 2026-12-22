@@ -288,6 +288,21 @@ async function handle(m: string, p: any): Promise<unknown> {
       return { pinned: p.pinned };
     case "agents.queue":
       return { key: `q${calls().length}` };
+    // Handing an agent over to Shepherd, and taking it back.
+    case "agents.managed":
+      return [...((state as any).managed ?? [])];
+    case "agents.handOver": {
+      const st = state as any;
+      st.managed = [...new Set([...(st.managed ?? []), p.id])];
+      emit("managed", { ids: st.managed });
+      return { managed: true, project: "app" };
+    }
+    case "agents.release": {
+      const st = state as any;
+      st.managed = (st.managed ?? []).filter((x: string) => x !== p.id);
+      emit("managed", { ids: st.managed });
+      return { managed: false };
+    }
     // The Inbox's decisions, read or unread again: kept here as the core keeps them.
     case "inbox.decisions":
       return { ...(state as any).decisions };
@@ -466,8 +481,16 @@ export const play = {
   },
   /** The release-notes thread asks the user to choose; #app has a message waiting for its turn. */
   decision() {
-    emit("chat.items", { id: "bot-notes", items: [{ id: "notes-r2", kind: "assistant", text: "Option A: ship the notes today. Option B: wait for the parser fix.", ts: new Date().toISOString() }] });
-    state.agents = state.agents.map((a) => (a.id === "bot-app" ? { ...a, queued: [{ key: "q-app", text: "And the logs", images: [], ms: Date.now() }] } : a));
+    const now = new Date().toISOString();
+    emit("chat.items", { id: "bot-app", items: [
+      { id: "app-d1", kind: "tool", name: "Bash", title: "dispatch", detail: "ade dispatch --repo ~/app 'Fix login'", result: '{"id": "0fe8e488-1111-2222-3333-444455556666"}', status: "done", ts: now },
+      { id: "app-r2", kind: "assistant", text: "Sent `0fe8e488` to fix the login form.", ts: now },
+    ] });
+    emit("chat.items", { id: "bot-notes", items: [{ id: "notes-r2", kind: "assistant", text: "Option A: ship the notes today. Option B: wait for the parser fix.", ts: now }] });
+    state.agents = [
+      ...state.agents.filter((a) => a.id !== "0fe8e488-1111-2222-3333-444455556666").map((a) => (a.id === "bot-app" ? { ...a, queued: [{ key: "q-app", text: "And the logs", images: [], ms: Date.now() }] } : a)),
+      agent({ id: "0fe8e488-1111-2222-3333-444455556666", title: "Fix login", dispatched: true, state: "done" }),
+    ];
     emit("agents", { agents: state.agents, full: true });
   },
   /** #app stops on a question: the sidebar's one Shepherd row says it needs you. */

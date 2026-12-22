@@ -5,7 +5,7 @@
 import { cleanup, computed, effect, List, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { clockTime } from "../lib/format";
-import { inboxBubbles, linkWorkers, workerOfLink, type InboxBubble } from "../lib/inbox";
+import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import type { Agent } from "../lib/types";
 import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxTarget, isDecisionRead, markDecision, openDecisions, threads } from "../store";
 import { Icon } from "../ui/Icon";
@@ -131,18 +131,25 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
           <TextView
             markdown={linkWorkers(props.b.text, props.workers)}
             links="report"
-            onLinkPress={({ url }) => {
-              const w = workerOfLink(url);
-              if (w && worker(w)) props.onOpen(w);
+            extensions={[WORKER_EXTENSION]}
+            renderCustom={(n) => {
+              const w = workerOfNode(n);
+              if (!w) return <Text>{n.text ?? ""}</Text>;
+              return (
+                <View role="button" accessibilityLabel={`Worker ${worker(w)?.title ?? ""}. Open`} onPress={() => worker(w) && props.onOpen(w)} class="mx-[1px] max-w-[220px] flex-row items-center self-center rounded-full border border-line bg-well px-2 py-[1px]">
+                  <Text class="shrink text-[14px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{worker(w)?.title ?? w.slice(0, 8)}</Text>
+                </View>
+              );
             }}
             classes={markdownClasses("text-[16px] leading-[23px]")}
           />
         </If>
         <Each of={props.b.workers} key={(w) => w}>
           {(w) => (
-            <View role="button" accessibilityLabel={`Worker ${worker(w())?.title ?? ""}. Open`} onPress={() => worker(w()) && props.onOpen(w())} class="flex-row items-center gap-2 rounded-[10px] bg-well px-3 py-2">
-              <Text class="min-w-0 flex-1 text-[14px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{worker(w())?.title ?? "Worker"}</Text>
-              <Text class="text-[12px] text-muted-foreground">{worker(w())?.state === "working" ? "Working" : worker(w())?.state === "blocked" ? "Needs you" : worker(w()) ? "Done" : "Archived"}</Text>
+            <View role="button" accessibilityLabel={`Worker ${worker(w())?.title ?? ""}, ${worker(w())?.state === "working" ? "Working" : worker(w())?.state === "blocked" ? "Needs you" : worker(w()) ? "Done" : "Archived"}. Open`} onPress={() => worker(w()) && props.onOpen(w())} class="min-h-[30px] flex-row items-center gap-1.5">
+              <View class={`h-[7px] w-[7px] rounded-full ${worker(w())?.state === "working" ? "bg-info" : worker(w())?.state === "blocked" ? "bg-warning" : worker(w()) ? "bg-success" : "bg-faint"}`} />
+              <Text class={`text-[13px] font-medium ${worker(w())?.state === "blocked" ? "text-warning-text" : worker(w()) ? "text-success" : "text-faint"}`}>{worker(w())?.state === "working" ? "Working" : worker(w())?.state === "blocked" ? "Needs you" : worker(w()) ? "Done" : "Archived"}</Text>
+              <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{worker(w())?.title ?? "Worker"}</Text>
             </View>
           )}
         </Each>

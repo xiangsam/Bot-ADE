@@ -3,18 +3,19 @@
 // said on the right, Shepherd's replies on the left, a thread's name over the bubbles from it. No
 // tools or thinking (each thread's own chat has them); the workers a reply dispatched sit in its
 // bubble. Reply on a bubble answers in its thread, quoting it.
-import { cleanup, computed, effect, openUrl, Scroll, Text, View } from "nsh";
+import { cleanup, computed, effect, openUrl, Scroll, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isDecisionRequest } from "../lib/decisions";
-import { linkWorkers, workerOfLink } from "../lib/workerlinks";
+import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
-import { BotProfile, COLUMN, DispatchCard, dispatchOf, isAdeNote } from "./ChatView";
+import { BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, WorkerChip } from "./ChatView";
+import { Presence } from "../ui/Presence";
 
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
@@ -102,6 +103,8 @@ export function InboxView(props: { agentId: string }) {
   const busy = computed(() => threads().filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
   let scroll: { scrollToEnd(o?: { animated?: boolean }): void } | undefined;
   let near = true;
+  // Shepherd's face stays at the top once its profile has scrolled away.
+  const pastProfile = signal(false);
   effect(() => {
     bubbles().length;
     busy().length;
@@ -113,16 +116,14 @@ export function InboxView(props: { agentId: string }) {
     focusComposer();
   };
   return (
+    <View class="flex-1">
     <Scroll
       class="flex-1"
       contentClass="pb-4 pt-2"
       ref={(r: any) => (scroll = r)}
-      onScroll={(e: any) => {
-        const n = e?.nativeEvent ?? e;
-        const y = n?.contentOffset?.y ?? 0;
-        const h = n?.contentSize?.height ?? 0;
-        const vh = n?.layoutMeasurement?.height ?? 0;
-        near = h - y - vh < 120;
+      onScroll={(e) => {
+        near = e.contentSize.height - (e.offset.y + e.size.height) < 120;
+        if (pastProfile() !== e.offset.y > 150) pastProfile.set(e.offset.y > 150);
       }}
     >
       <If when={bubbles().length > 0} else={<BotProfile agentId={props.agentId} empty />}>
@@ -168,6 +169,12 @@ export function InboxView(props: { agentId: string }) {
         </View>
       </If>
     </Scroll>
+    <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
+      <Presence when={pastProfile() && bubbles().length > 0} rise={-6}>
+        <BotBar agentId={props.agentId} />
+      </Presence>
+    </View>
+    </View>
   );
 }
 
@@ -220,12 +227,20 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
         </View>
       </If>
       <If when={props.b.text}>
-        <TextView markdown={shown()} selectable links="report" onLinkPress={onLink} classes={markdownClasses(chatTextClass())} />
+        <TextView
+          markdown={shown()}
+          selectable
+          links="report"
+          onLinkPress={onLink}
+          extensions={[WORKER_EXTENSION]}
+          renderCustom={(n) => (workerOfNode(n) ? <WorkerChip id={workerOfNode(n)!} /> : <Text>{n.text ?? ""}</Text>)}
+          classes={markdownClasses(chatTextClass())}
+        />
       </If>
       <If when={props.b.workers.length}>
-        <View class="border-t border-line pt-1">
+        <View class="gap-0.5 border-t border-line pt-1.5">
           <Each of={props.b.workers} key={(w) => w}>
-            {(w) => <DispatchCard id={w()} />}
+            {(w) => <WorkerLine id={w()} />}
           </Each>
         </View>
       </If>
@@ -254,6 +269,32 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           </View>
         </View>
       </If>
+    </View>
+  );
+}
+
+/** A worker the reply dispatched, on one line as Paseo's bot shows it: "● Done  Fix login ↗". */
+function WorkerLine(props: { id: string }) {
+  const a = () => agentById(props.id);
+  const st = () => {
+    const x = a();
+    if (!x) return { word: "Archived", dot: "bg-faint", text: "text-faint" };
+    if (x.state === "blocked") return { word: "Needs you", dot: "bg-warning", text: "text-warning-text" };
+    if (x.state === "error") return { word: "Failed", dot: "bg-destructive", text: "text-destructive" };
+    if (x.state === "working" || x.state === "starting") return { word: "Working", dot: "bg-info", text: "text-primary" };
+    return { word: x.state === "ended" ? "Ended" : "Done", dot: "bg-success", text: "text-success" };
+  };
+  return (
+    <View
+      role="button"
+      accessibilityLabel={`Worker ${a()?.title ?? ""}, ${st().word}. Open`}
+      onPress={() => a() && select(props.id)}
+      class="-mx-1.5 h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed"
+    >
+      <View class={`h-[6px] w-[6px] rounded-full ${st().dot}`} />
+      <Text class={`text-[12px] font-medium ${st().text}`}>{st().word}</Text>
+      <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{a()?.title ?? props.id.slice(0, 8)}</Text>
+      <Icon name="reveal" size={11} tint={tint("faint")} />
     </View>
   );
 }

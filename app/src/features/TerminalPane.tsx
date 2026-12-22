@@ -4,7 +4,7 @@ import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
 import { ANSI, faintFilter } from "../lib/termfaint";
 import { buttonBytes, motionBytes, MouseModes, Osc52, WheelNotches, wheelBytes, type Button as MouseButtonName } from "../lib/termmouse";
-import { agentById, coreStatus, errorText, hhmm, isRemote, machineBySlug, machineName, machineStuckText, reconnectMachine, terminalFontFamily, terminalFontSize } from "../store";
+import { agentById, coreStatus, errorText, hhmm, isRemote, takeBack, machineBySlug, machineName, machineStuckText, reconnectMachine, terminalFontFamily, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -205,7 +205,12 @@ export function TerminalPane(props: { agentId: string }) {
           cursorClass="bg-primary"
           palette={{ foreground: tint("terminal-foreground"), background: tint("terminal"), ansi: ANSI }}
           accessibilityLabel={`${agent()?.providerLabel ?? "Agent"} terminal`}
-          onData={({ data }) => stream && core.notify("term.input", { stream, data })}
+          onData={({ data }) => {
+            if (!stream) return;
+            core.notify("term.input", { stream, data });
+            // Return typed into an agent's own terminal: the user took it back from Shepherd.
+            if (/[\r\n]/.test(data)) takeBack(props.agentId);
+          }}
           onResize={({ cols, rows }) => {
             size = { cols, rows };
             if (stream) core.notify("term.resize", { stream, cols, rows });

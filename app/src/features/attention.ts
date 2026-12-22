@@ -3,7 +3,7 @@
 import { effect, Notifications } from "nsh";
 import type { WindowRef } from "nsh/desktop";
 import type { Agent, AgentState } from "../lib/core";
-import { agents, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId } from "../store";
+import { agents, isManaged, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId } from "../store";
 
 export interface AttentionNote {
   id: string;
@@ -41,7 +41,8 @@ export function attentionNotes(
       out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
     } else if (a.state === "error") {
       out.push({ id, title: `${title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
-    } else if (a.state === "done" && (was === "working" || was === "blocked")) {
+    } else if (a.state === "done" && (was === "working" || was === "blocked") && !a.dispatched && !isManaged(a.id)) {
+      // Shepherd's workers (dispatched, or handed over) finish quietly: it reports them in the Inbox.
       out.push({ id, title: `${title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
     }
   }

@@ -213,6 +213,9 @@ test("the Inbox marks a reply asking the user to decide until it is read; anothe
   await app.type("Message", "A");
   await app.keyboard.press("enter");
   await app.waitFor("label:Read. Mark as Needing Your Call");
+  // The worker #app's reply names: a chip in its text, and a line under it; both open it.
+  await app.waitFor("label:Worker Fix login. Open");
+  await app.waitFor("label:Worker Fix login, Done. Open");
   // #app's queued message, with its actions.
   await app.waitFor("label:Queued for #app: And the logs");
   await app.press("label:Remove");

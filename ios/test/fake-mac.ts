@@ -94,6 +94,7 @@ export class FakeMac implements MacLink {
   agents = initialAgents();
   chats: Record<string, ChatItem[]> = JSON.parse(JSON.stringify(CHATS));
   decisions: Record<string, number> = {};
+  managed = new Set<string>();
   #st: LinkStatus = { state: "connecting", since: Date.now() };
   #ev = new Map<string, Set<Fn>>();
   #stFns = new Set<(s: LinkStatus) => void>();
@@ -205,6 +206,16 @@ export class FakeMac implements MacLink {
         }
         case "agents.queue":
           return { key: "q1" };
+        case "agents.managed":
+          return [...this.managed];
+        case "agents.handOver":
+          this.managed.add(id);
+          setTimeout(() => this.emit("managed", { ids: [...this.managed] }), 10);
+          return { managed: true, project: "app" };
+        case "agents.release":
+          this.managed.delete(id);
+          setTimeout(() => this.emit("managed", { ids: [...this.managed] }), 10);
+          return { managed: false };
         case "inbox.decisions":
           return { ...this.decisions };
         case "inbox.markDecision":

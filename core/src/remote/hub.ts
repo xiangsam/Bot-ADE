@@ -121,7 +121,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker">>;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -712,9 +712,11 @@ export class Hub {
   /** Wake notes for the bot's workers on this machine (the bot runs here, on the Mac). */
   #followWorkers(link: Link, agents: any[]): void {
     const mine = new Set(link.rec.botWorkers ?? []);
-    if (!mine.size || link.state !== "online") return;
+    // And the agents there the user handed over to Shepherd.
+    const handed = (id: string) => !!this.#o.mgr.isManaged?.(id);
+    if (link.state !== "online") return;
     for (const a of agents) {
-      if (!mine.has(a.id)) continue;
+      if (!mine.has(a.id) && !handed(a.id)) continue;
       try {
         this.#o.mgr.followRemote(a, link.rec.name);
       } catch (e: any) {

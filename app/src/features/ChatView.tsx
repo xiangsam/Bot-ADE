@@ -1,6 +1,6 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
-import { linkWorkers, workerOfLink } from "../lib/workerlinks";
+import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
 import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
@@ -446,6 +446,8 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
           selectable
           links="report"
           onLinkPress={onLink}
+          extensions={[WORKER_EXTENSION]}
+          renderCustom={(n) => (workerOfNode(n) ? <WorkerChip id={workerOfNode(n)!} /> : <Text>{n.text ?? ""}</Text>)}
           searchMatches={props.find?.ranges ?? []}
           currentSearchMatch={props.find?.current ?? null}
           classes={{
@@ -1109,6 +1111,26 @@ export function dispatchOf(it: ChatItem): string | undefined {
   if (it.kind !== "tool" || !/bash|shell|exec|command/i.test(it.name)) return undefined;
   if (!/(^|[\s/])ade\s+dispatch\b/.test(it.detail ?? "")) return undefined;
   return /"id":\s*"([0-9a-f-]{8,})"/.exec(it.result ?? "")?.[1];
+}
+
+/** A worker a Shepherd reply names, in its text: a chip with its CLI's mark and its title; press to
+ * open it. (Archived: its id, dimmed.) */
+export function WorkerChip(props: { id: string }) {
+  const a = () => agentById(props.id);
+  return (
+    <View
+      role="button"
+      accessibilityLabel={`Worker ${a()?.title ?? props.id.slice(0, 8)}. Open`}
+      onPress={() => a() && select(props.id)}
+      class={`mx-[1px] h-[22px] max-w-[260px] flex-row items-center gap-1 self-center rounded-full border border-border bg-selection px-2 ${a() ? "hover:bg-hover active:bg-pressed" : "opacity-60"}`}
+    >
+      <ProviderGlyph provider={a()?.provider ?? "shell"} size={11} active={!!a()} />
+      <Text class="shrink text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{a()?.title ?? props.id.slice(props.id.lastIndexOf(":") + 1, props.id.lastIndexOf(":") + 9)}</Text>
+      <If when={a()?.state === "working" || a()?.state === "starting"}>
+        <Spinner size={9} role="faint" />
+      </If>
+    </View>
+  );
 }
 
 /** A worker the bot dispatched, live: what it is, where it works, how it is doing; press to open it. */
@@ -1806,7 +1828,7 @@ function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
 
 /** Shepherd's face kept at the top of its chat once its profile has scrolled away: a round badge
  * with nothing but its face, whose moves say what it is doing (only a screen reader hears it). */
-function BotBar(props: { agentId: string }) {
+export function BotBar(props: { agentId: string }) {
   const agent = () => agentById(props.agentId);
   const doing = () => {
     const st = shownState(agent());

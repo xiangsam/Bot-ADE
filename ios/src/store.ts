@@ -147,6 +147,7 @@ function adopt(rec: MacRecord, l: MacLink) {
     l.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number }) => onReset(d)),
     l.on("machines", (d: { machines: Machine[] }) => Array.isArray(d?.machines) && machines.set(d.machines)),
     l.on("notice", (d: { text: string }) => d?.text && toast(d.text)),
+    l.on("managed", (d: { ids?: string[] }) => Array.isArray(d?.ids) && managed.set(new Set(d.ids))),
     l.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsRead.set(d.read)),
   ];
   // A link already open when adopted (pairing hands one over) said link.open before we listened.
@@ -178,6 +179,7 @@ export async function refreshAll() {
     });
     void refreshThreads();
     void loadDecisions();
+    void api?.managed().then((ids) => Array.isArray(ids) && managed.set(new Set(ids)), () => {});
     const open = untracked(openChatId);
     if (open) void openChat(open);
     // Back online: the Inbox's threads read again.
@@ -308,6 +310,20 @@ async function openFeed(id: string) {
   }
 }
 
+/** Agents handed over to Shepherd ("托管"): it follows them until the user writes to one. */
+export const managed = signal<ReadonlySet<string>>(new Set());
+export async function handOver(a: Agent) {
+  managed.update((s) => new Set([...s, a.id]));
+  const r = await run("Couldn't hand it over to Shepherd", () => api!.handOver(a.id, isLocalSlug(a.machine) ? undefined : a));
+  if (r === undefined) managed.update((s) => new Set([...s].filter((x) => x !== a.id)));
+  else toast(r?.project ? `Handed over to Shepherd · #${r.project} reports on it` : "Handed over to Shepherd");
+}
+export function takeBack(id: string) {
+  if (!untracked(managed).has(id)) return;
+  managed.update((s) => new Set([...s].filter((x) => x !== id)));
+  void api?.release(id).catch(() => {});
+}
+
 /** Where the Inbox's composer sends: the thread of a bubble replied to (with its quote). */
 export type InboxTarget = { id: string; title: string; quote?: string; decision?: string };
 export const inboxTarget = signal<InboxTarget | null>(null);
@@ -417,6 +433,8 @@ export async function sendMessage(id: string, text: string): Promise<boolean> {
   const t = text.trim();
   if (!t || !api) return false;
   written.add(id);
+  // Writing to an agent takes it back from Shepherd.
+  takeBack(id);
   const a = untracked(agentsById)[id];
   if (a && (a.state === "working" || a.state === "starting" || (a.queued?.length ?? 0) > 0)) {
     const r = await run("Couldn't queue the message", () => api!.queue(id, t));
