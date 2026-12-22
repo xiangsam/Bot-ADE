@@ -3,6 +3,7 @@ import { cleanup, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
 import { ANSI, faintFilter } from "../lib/termfaint";
+import { MouseModes, WheelNotches, wheelBytes } from "../lib/termmouse";
 import { agentById, coreStatus, errorText, hhmm, isRemote, machineBySlug, machineName, machineStuckText, reconnectMachine, terminalFontFamily, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
@@ -22,6 +23,11 @@ export function TerminalPane(props: { agentId: string }) {
   let attaching = false;
   let disposed = false;
   let size = { cols: 0, rows: 0 };
+  // The mouse modes the program asked for (Claude Code's fullscreen TUI scrolls its own
+  // transcript): the wheel goes to it then (lib/termmouse.ts).
+  const mouse = new MouseModes();
+  const notches = new WheelNotches();
+  let box = { width: 0, height: 0 };
   const queued: string[] = [];
   const status = signal<"attaching" | "live" | "closed" | "error">("attaching");
   const error = signal("");
@@ -34,6 +40,7 @@ export function TerminalPane(props: { agentId: string }) {
 
   const offData = core.on("term.data", (d: { stream: string; data: string }) => {
     if (d.stream !== stream) return;
+    mouse.feed(d.data);
     const data = faint(d.data);
     if (term) term.write(data);
     else queued.push(data);
@@ -44,6 +51,7 @@ export function TerminalPane(props: { agentId: string }) {
     if (d.stream !== stream) return;
     terminalResets++;
     queued.length = 0;
+    mouse.reset();
     faint = faintFilter(tint("terminal-foreground"), tint("terminal"));
     term?.reset();
     term?.write(HIDE_CURSOR);
@@ -127,6 +135,7 @@ export function TerminalPane(props: { agentId: string }) {
       lastTerminal = t;
       if (stream) core.notify("term.detach", { stream });
       stream = null;
+      mouse.reset();
       term?.reset?.();
       term?.write(HIDE_CURSOR);
       // A new terminal (Resume): an earlier error is about the old one.
@@ -147,7 +156,22 @@ export function TerminalPane(props: { agentId: string }) {
 
   return (
     <View class="flex-1 bg-terminal">
-      <View class="flex-1 px-3 pt-2 pb-1">
+      <View
+        class="flex-1 px-3 pt-2 pb-1"
+        onLayout={(e) => (box = { width: e.bounds.size.width, height: e.bounds.size.height })}
+        // Heard beside the terminal's own scrolling, which has nothing to scroll in a program's
+        // alternate screen: a notch to the program, at the cell under the pointer.
+        onWheel={(e) => {
+          if (!stream || !mouse.on || !size.cols || !size.rows) return;
+          const n = notches.take(e.delta.y, e.deltaMode);
+          if (!n) return;
+          const cellW = Math.max(1, (box.width - 24) / size.cols);
+          const cellH = Math.max(1, (box.height - 12) / size.rows);
+          const col = Math.min(size.cols, Math.floor((e.position.x - 12) / cellW) + 1);
+          const row = Math.min(size.rows, Math.floor((e.position.y - 8) / cellH) + 1);
+          core.notify("term.input", { stream, data: wheelBytes(n, col, row, mouse.sgr) });
+        }}
+      >
         <Terminal
           ref={(r) => {
             term = r;
