@@ -1,9 +1,9 @@
 // The live CLI itself: an attach stream from herdr-core into the Terminal view.
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, effect, signal, Text, View } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { core } from "../lib/core";
 import { ANSI, faintFilter } from "../lib/termfaint";
-import { MouseModes, WheelNotches, wheelBytes } from "../lib/termmouse";
+import { buttonBytes, motionBytes, MouseModes, Osc52, WheelNotches, wheelBytes, type Button as MouseButtonName } from "../lib/termmouse";
 import { agentById, coreStatus, errorText, hhmm, isRemote, machineBySlug, machineName, machineStuckText, reconnectMachine, terminalFontFamily, terminalFontSize } from "../store";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Status";
@@ -30,6 +30,13 @@ export function TerminalPane(props: { agentId: string }) {
   let box = { width: 0, height: 0 };
   /** Whether the program has the mouse now: the wheel is taken from the terminal then. */
   const mouseOn = signal(false);
+  /** Shift held over the terminal: the layer steps aside, so the terminal selects as its own. */
+  const shiftHeld = signal(false);
+  /** The program's copies (OSC 52): to the clipboard. */
+  const osc52 = new Osc52();
+  /** The button held in the layer, and the cell last reported, so a drag says each cell once. */
+  let held: MouseButtonName | null = null;
+  let lastCell = "";
   const queued: string[] = [];
   const status = signal<"attaching" | "live" | "closed" | "error">("attaching");
   const error = signal("");
@@ -40,10 +47,21 @@ export function TerminalPane(props: { agentId: string }) {
   // Faint text drawn faint (lib/termfaint.ts); one per stream, as it follows the stream's colours.
   let faint = faintFilter(tint("terminal-foreground"), tint("terminal"));
 
+  /** The cell, 1-based, at a point in the pane (12 points of padding at the side, 8 on top). */
+  const cell = (p: { x: number; y: number }): [number, number] => {
+    const cellW = Math.max(1, (box.width - 24) / Math.max(1, size.cols));
+    const cellH = Math.max(1, (box.height - 12) / Math.max(1, size.rows));
+    return [Math.max(1, Math.min(size.cols, Math.floor((p.x - 12) / cellW) + 1)), Math.max(1, Math.min(size.rows, Math.floor((p.y - 8) / cellH) + 1))];
+  };
+  const send = (data: string) => {
+    if (stream && data) core.notify("term.input", { stream, data });
+  };
+
   const offData = core.on("term.data", (d: { stream: string; data: string }) => {
     if (d.stream !== stream) return;
     mouse.feed(d.data);
     if (mouse.on !== mouseOn()) mouseOn.set(mouse.on);
+    for (const text of osc52.feed(d.data)) void Clipboard.writeText(text).catch(() => {});
     const data = faint(d.data);
     if (term) term.write(data);
     else queued.push(data);
@@ -55,6 +73,7 @@ export function TerminalPane(props: { agentId: string }) {
     terminalResets++;
     queued.length = 0;
     mouse.reset();
+    osc52.reset();
     mouseOn.set(false);
     faint = faintFilter(tint("terminal-foreground"), tint("terminal"));
     term?.reset();
@@ -161,7 +180,13 @@ export function TerminalPane(props: { agentId: string }) {
 
   return (
     <View class="flex-1 bg-terminal">
-      <View class="flex-1 px-3 pt-2 pb-1" onLayout={(e) => (box = { width: e.bounds.size.width, height: e.bounds.size.height })}>
+      <View
+        class="flex-1 px-3 pt-2 pb-1"
+        onLayout={(e) => (box = { width: e.bounds.size.width, height: e.bounds.size.height })}
+        // With the layer aside for Shift, letting Shift go brings it back.
+        onMouseMove={(e) => shiftHeld() && !e.modifiers.shift && !e.pressedButton && shiftHeld.set(false)}
+        onMouseLeave={() => shiftHeld.set(false)}
+      >
         <Terminal
           ref={(r) => {
             term = r;
@@ -188,23 +213,68 @@ export function TerminalPane(props: { agentId: string }) {
             else if (reachable()) attach();
           }}
         />
-        {/* The program has the mouse (Claude Code's fullscreen TUI scrolls its own transcript): a
-            layer over the terminal takes the wheel, so the terminal doesn't scroll as well, and
-            sends each notch to the program at the cell under the pointer. A press focuses it. */}
-        <If when={mouseOn()}>
+        {/* The program has the mouse (Claude Code's fullscreen TUI scrolls and selects in its own
+            transcript): a layer over the terminal hears the mouse, so the terminal neither scrolls
+            nor selects as well, and tells the program as a terminal does (lib/termmouse.ts). Shift
+            held: it steps aside, and the terminal selects, as terminals let you. */}
+        <If when={mouseOn() && !shiftHeld()}>
           <View
             class="absolute inset-0"
-            accessibilityLabel="Terminal scroll"
+            accessibilityLabel="Terminal mouse"
             onPress={() => term?.focus()}
+            // The left button, as touches (a mouse's too): down, each cell of a drag, up. A press
+            // that becomes a drag is cancelled as a press, so presses can't say it.
+            onTouchStart={(e) => {
+              term?.focus();
+              held = "left";
+              const at = cell({ x: e.locationX, y: e.locationY });
+              lastCell = at.join(",");
+              send(buttonBytes("left", false, ...at, e.modifiers, mouse.sgr));
+            }}
+            onTouchMove={(e) => {
+              if (held !== "left" || mouse.level < 1002) return;
+              const at = cell({ x: e.locationX, y: e.locationY });
+              const key = at.join(",");
+              if (key === lastCell) return;
+              lastCell = key;
+              send(motionBytes("left", ...at, e.modifiers, mouse.sgr));
+            }}
+            onTouchEnd={(e) => {
+              if (held !== "left") return;
+              held = null;
+              send(buttonBytes("left", true, ...cell({ x: e.locationX, y: e.locationY }), e.modifiers, mouse.sgr));
+            }}
+            onTouchCancel={(e) => {
+              if (held !== "left") return;
+              held = null;
+              const [c, r] = lastCell.split(",").map(Number);
+              send(buttonBytes("left", true, c || 1, r || 1, e.modifiers, mouse.sgr));
+            }}
+            onContextMenu={(e) => {
+              held = "right";
+              send(buttonBytes("right", false, ...cell(e.position), e.modifiers, mouse.sgr));
+            }}
+            onMouseUp={(e) => {
+              // The left button's release is the touches'.
+              if (e.button !== "right" && e.button !== "middle") return;
+              if (e.button === "middle") send(buttonBytes("middle", false, ...cell(e.position), e.modifiers, mouse.sgr));
+              held = null;
+              send(buttonBytes(e.button, true, ...cell(e.position), e.modifiers, mouse.sgr));
+            }}
+            onMouseMove={(e) => {
+              if (e.modifiers.shift && !held) return shiftHeld.set(true);
+              // A left drag is the touches'.
+              if (held === "left" || e.pressedButton === "left") return;
+              const button = held ?? (e.pressedButton === "right" || e.pressedButton === "middle" ? e.pressedButton : null);
+              const at = cell(e.position);
+              const key = at.join(",");
+              if (key === lastCell) return;
+              lastCell = key;
+              if (button ? mouse.level >= 1002 : mouse.level === 1003) send(motionBytes(button, ...at, e.modifiers, mouse.sgr));
+            }}
             onWheel={(e) => {
-              if (!stream || !size.cols || !size.rows) return;
               const n = notches.take(e.delta.y, e.deltaMode);
-              if (!n) return;
-              const cellW = Math.max(1, (box.width - 24) / size.cols);
-              const cellH = Math.max(1, (box.height - 12) / size.rows);
-              const col = Math.min(size.cols, Math.floor((e.position.x - 12) / cellW) + 1);
-              const row = Math.min(size.rows, Math.floor((e.position.y - 8) / cellH) + 1);
-              core.notify("term.input", { stream, data: wheelBytes(n, col, row, mouse.sgr) });
+              if (n) send(wheelBytes(n, ...cell(e.position), mouse.sgr, e.modifiers));
             }}
           />
         </If>
