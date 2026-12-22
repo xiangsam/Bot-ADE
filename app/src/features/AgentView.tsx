@@ -18,6 +18,7 @@ import { worktreeSummary } from "./Sidebar";
 import { dur, reduced, settle } from "../ui/motion";
 import { Presence } from "../ui/Presence";
 import { ChatView, COLUMN } from "./ChatView";
+import { InboxView, isInboxAgent } from "./Inbox";
 import { Composer, EndedBar, PromptCard } from "./Composer";
 import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
@@ -363,7 +364,10 @@ function ChatBody(props: { id: string; shown: boolean }) {
           <Text class="text-[13px] font-medium text-primary">Drop to attach</Text>
         </View>
       </If>
-      <ChatView agentId={props.id} />
+      {/* Shepherd's Inbox: every thread's results as bubbles, not one chat's steps. */}
+      <If when={isInboxAgent(a())} else={<ChatView agentId={props.id} />}>
+        <InboxView agentId={props.id} />
+      </If>
       <View class={`${COLUMN()} relative gap-2.5 pb-4 pt-1`}>
         {/* Toasts over the composer, centred on it, while this chat shows. */}
         <If when={props.shown}>

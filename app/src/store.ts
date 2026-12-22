@@ -163,9 +163,11 @@ const CHATS_HELD = 6;
  * closed when they fall out of the held few. (A chat on this Mac is closed when it isn't selected,
  * as the core reads open chats' screens: opening it again is a local call.) */
 const keptOpen = new Set<string>();
+/** Shepherd's threads followed while the Inbox shows (their replies are in it): held, not dropped. */
+const inboxFeeds = new Set<string>();
 function holdChat(id: string) {
   chatsHeld = [...chatsHeld.filter((x) => x !== id), id];
-  const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD));
+  const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD)).filter((g) => !inboxFeeds.has(g));
   if (!gone.length) return;
   chatsHeld = chatsHeld.slice(gone.length);
   for (const g of gone) {
@@ -175,6 +177,7 @@ function holdChat(id: string) {
 }
 /** Whether a chat is let go of when another is selected: not a remote one still held. */
 function closesOnLeave(id: string): boolean {
+  if (inboxFeeds.has(id)) return false;
   return !(keptOpen.has(id) && chatsHeld.includes(id) && isRemote(untracked(agentsById)[id]));
 }
 /** Each chat's window, numbered: a page asked for under one window isn't put into the next (a
@@ -1453,6 +1456,29 @@ export async function createThread(title: string, project?: string) {
   putAgent(a);
   select(a.id);
 }
+
+/** The Inbox follows every thread: their chats open while it shows (each once), closed after. */
+export function followInboxFeeds(ids: readonly string[]) {
+  for (const id of ids) {
+    if (inboxFeeds.has(id)) continue;
+    inboxFeeds.add(id);
+    // Opened again even when held: a chat closed meanwhile wasn't kept current.
+    if (!chatOpening.has(id) && id !== untracked(selectedId)) void openChat(id);
+  }
+  for (const id of [...inboxFeeds]) {
+    if (ids.includes(id)) continue;
+    inboxFeeds.delete(id);
+    if (id !== untracked(selectedId)) core.call("chat.close", { id }).catch(() => {});
+  }
+}
+export const leaveInboxFeeds = () => followInboxFeeds([]);
+
+/** Where the Inbox's composer sends: a thread picked with "#", or the one a reply quotes (with
+ * its text). Null: the Inbox's own agent. */
+export type InboxTarget = { id: string; title: string; quote?: string };
+const inboxTargetSig = signal<InboxTarget | null>(null);
+export const inboxTarget = () => inboxTargetSig();
+export const setInboxTarget = (t: InboxTarget | null) => inboxTargetSig.set(t);
 
 /** Archive a thread (never the Inbox), as an agent is archived (⌘Z brings it back); the Inbox
  * shows if it was the one open. */

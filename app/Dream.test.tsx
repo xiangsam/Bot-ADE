@@ -12,11 +12,10 @@ async function dreamt(app: App) {
   await app.waitFor("text:Two pull requests wait for review.");
 }
 
-test("the dream's message is a small note, not a bubble; its reply shows as any other", async () => {
+test("in the Inbox, the dream's message is no bubble; its reply shows, tagged as the dream's", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await dreamt(app);
-  await app.waitFor("label:/^Shepherd dreamt/");
-  expect(app.texts().some((t) => t.startsWith("Shepherd dreamt · "))).toBe(true);
+  await app.waitFor("text:Dream");
   // Not as the user's words.
   expect(app.shows("text:Nightly dream")).toBe(false);
   expect(app.texts().some((t) => t.includes("shepherd-dream"))).toBe(false);

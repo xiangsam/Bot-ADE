@@ -6,6 +6,9 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, ChatItem, PromptCard as Card } from "../lib/core";
 import { shownState,
+  inboxTarget,
+  setInboxTarget,
+  type InboxTarget,
   botThreads,
   threadKind,
   threadTitle,
@@ -551,15 +554,17 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     // The composer stays mounted across agents: a failed send goes back to the agent it was for.
     const id = props.agent.id;
     // Picked with "#" in a Shepherd thread: the message goes to that thread, as typed there.
-    const to = target();
+    const to = targetNow();
     const typed = draft().trim();
-    const { text, images } = withAttachments(typed, files());
+    // A reply to a bubble carries what it answers, as a quote above the text.
+    const quoted = to?.quote ? `> ${to.quote}\n\n${typed}` : typed;
+    const { text, images } = withAttachments(quoted, files());
     setDraft(id, "");
     const sent = files();
     clearAttachments(id);
     if (to) target.set(null);
     const r = await sendMessage(to?.id ?? id, text, images);
-    if (r !== undefined && to) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
+    if (r !== undefined && to && to.id !== id && !isInbox()) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
     if (r === undefined) {
       if (to) target.set(to);
       const now = draftOf(id);
@@ -595,12 +600,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   // Shepherd's Inbox: "#" (or "@") at the start of its draft lists the other threads; the one
   // picked is where the message goes, shown as a chip over the field. Only in the Inbox.
   const isInbox = () => props.agent.role === "bot" && threadKind(props.agent) === "general";
-  const target = signal<{ id: string; title: string } | null>(null);
-  let targetOf = props.agent.id;
-  effect(() => {
-    if (props.agent.id !== targetOf) untracked(() => target.set(null));
-    targetOf = props.agent.id;
-  });
+  // Kept in the store: a bubble's Reply in the Inbox sets it too.
+  const target = { set: (t: InboxTarget | null) => setInboxTarget(t) };
+  const targetNow = () => (isInbox() ? inboxTarget() : null);
   const threadSuggestions = () => {
     if (!isInbox() || slashHidden() === draft()) return [];
     const m = draft().match(/^[#@]([^\s#@]*)$/);
@@ -756,11 +758,14 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       <If when={focused() && threadSuggestions().length > 0}>
         <ThreadList items={threadSuggestions()} selected={slashSel()} onPick={completeThread} />
       </If>
-      <If when={target()}>
+      <If when={targetNow()}>
         <View class="flex-row items-center gap-1.5 px-3.5 pt-2.5">
-          <Text class="text-[12px] text-muted-foreground">To</Text>
-          <View class="h-[22px] flex-row items-center gap-1 rounded-full bg-selection pl-2.5 pr-1" accessible accessibilityLabel={`Sends to ${target()!.title}`}>
-            <Text class="text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{target()!.title}</Text>
+          <Text class="text-[12px] text-muted-foreground">{targetNow()!.quote ? "Replying to" : "To"}</Text>
+          <View class="h-[22px] min-w-0 shrink flex-row items-center gap-1 rounded-full bg-selection pl-2.5 pr-1" accessible accessibilityLabel={`Sends to ${targetNow()!.title}`}>
+            <Text class="shrink-0 text-[12px] font-medium text-primary" style={{ numberOfLines: 1 }}>{targetNow()!.title}</Text>
+            <If when={targetNow()!.quote}>
+              <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`· ${targetNow()!.quote}`}</Text>
+            </If>
             <IconButton icon="close" label="Send Here Instead" size="small" tone="muted" onPress={() => (target.set(null), input?.focus())} />
           </View>
         </View>
@@ -807,7 +812,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={offline() ? offlineText(props.agent) : target() ? `Message ${target()!.title}` : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : isInbox() ? "Message Shepherd · # sends to a thread" : `Message ${props.agent.providerLabel}`}
+          placeholder={offline() ? offlineText(props.agent) : targetNow() ? `Message ${targetNow()!.title}` : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : isInbox() ? "Message Shepherd · # sends to a thread" : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />

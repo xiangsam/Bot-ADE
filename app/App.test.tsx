@@ -396,6 +396,35 @@ test("the stretch at work is a queue: its summary, then its last rows; pressed, 
   expect([g.get(1)!.live, [...g.values()].some((x) => x.tail)]).toEqual([undefined, false]);
 });
 
+test("the Inbox merges the threads' bubbles by time: no steps, workers in their reply, notes as tags", async () => {
+  const { inboxBubbles } = await import("./src/features/Inbox");
+  const at = (m: number) => `2026-12-22T10:${String(m).padStart(2, "0")}:00Z`;
+  const general: any[] = [
+    { id: "u1", kind: "user", text: "<shepherd-feed>x</shepherd-feed>\nHow is app?", ts: at(1) },
+    { id: "th", kind: "thinking", text: "hmm", ts: at(2) },
+    { id: "d", kind: "tool", name: "Bash", title: "dispatch", detail: "ade dispatch ~/app 'fix'", result: '{"id": "0fe8e488-aaaa"}', status: "done", ts: at(2) },
+    { id: "a1", kind: "assistant", text: "Sent a worker.", ts: at(3) },
+  ];
+  const app: any[] = [
+    { id: "n", kind: "user", text: "[ADE] Worker “fix” finished (0fe8e488).", ts: at(4) },
+    { id: "a2", kind: "assistant", text: "The fix is in.", ts: at(5) },
+    { id: "u2", kind: "user", text: "[From the Inbox] > The fix is in.\n\nShip it", ts: at(6) },
+  ];
+  const b = inboxBubbles([
+    { id: "g", title: "Inbox", general: true, items: general },
+    { id: "p", title: "#app", general: false, items: app },
+  ]);
+  expect(b.map((x) => [x.kind, x.thread, x.text])).toEqual([
+    ["user", "g", "How is app?"],
+    ["reply", "g", "Sent a worker."],
+    ["reply", "p", "The fix is in."],
+    ["user", "p", "Ship it"],
+  ]);
+  expect((b[1] as any).workers).toEqual(["0fe8e488-aaaa"]);
+  expect((b[2] as any).tag).toBe("Worker update");
+  expect((b[3] as any).quote).toBe("The fix is in.");
+});
+
 test("the bot's chat: ADE notes, dispatched workers, and steps that stay in sight", async () => {
   const { dispatchOf, isAdeNote, foldsOf } = await import("./src/features/ChatView");
   expect(isAdeNote("[ADE] Worker “x” finished its turn.")).toBe(true);

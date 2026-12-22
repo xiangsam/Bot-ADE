@@ -1107,7 +1107,7 @@ export function dispatchOf(it: ChatItem): string | undefined {
 }
 
 /** A worker the bot dispatched, live: what it is, where it works, how it is doing; press to open it. */
-function DispatchCard(props: { id: string }) {
+export function DispatchCard(props: { id: string }) {
   const a = () => agentById(props.id);
   const state = () => {
     const x = a();
@@ -1821,7 +1821,7 @@ function BotBar(props: { agentId: string }) {
 
 /** The top of the personal bot's chat: Shepherd's face (acting out its state), its name and what
  * it runs on. Empty, it also says what to ask it. */
-function BotProfile(props: { agentId: string; empty?: boolean }) {
+export function BotProfile(props: { agentId: string; empty?: boolean }) {
   const agent = () => agentById(props.agentId);
   return (
     <View class={`items-center gap-1 ${props.empty ? "flex-1 justify-center pt-16" : "pb-6 pt-6"}`}>

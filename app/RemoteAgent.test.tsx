@@ -438,40 +438,14 @@ test("the message ruler stays out of a narrow chat", async () => {
   expect(app.shows("label:Your messages: 40")).toBe(false);
 });
 
-test("Shepherd's face stays at the top of its chat: a small bar once its profile scrolls away", async () => {
+test("Shepherd's Inbox opens on its face, over the timeline of bubbles", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
   await app.press("Play bot");
   await app.waitFor("text:Your personal bot, on Claude Code");
-  // At the start of the conversation: the profile, no bar.
   await app.waitFor("text:Question 22");
-  await app.scroll("text:Question 22", -100000);
-  await app.waitUntil(() => app.shows("text:Your personal bot, on Claude Code"));
-  await new Promise((r) => setTimeout(r, 300));
-  expect(app.shows("label:Shepherd, idle")).toBe(false);
-  // Read down: the profile goes, the bar stays.
-  await app.scroll("text:Your personal bot, on Claude Code", 100000);
-  await app.waitFor("label:Shepherd, idle");
-});
-
-test("Shepherd's pinned face isn't faded in again at each step of its turn", async () => {
-  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
-  await app.waitFor("text:Port the parser");
-  await app.press("Play bot");
-  await app.waitFor("text:Your personal bot, on Claude Code");
-  // The chat opens at its end, past the profile: the face is pinned.
-  await app.waitFor("label:Shepherd, idle");
-  await new Promise((r) => setTimeout(r, 300));
-  await app.press("Play count enters");
-  const before = app.texts().find((t) => t.startsWith("enters: "))!;
-  for (let i = 0; i < 3; i++) {
-    await app.press("Play bot step");
-    await new Promise((r) => setTimeout(r, 120));
-  }
-  // The steps are in (folded into one line, the turn over).
-  await app.waitUntil(() => app.texts().some((t) => t.startsWith("Ran 3 commands")));
-  await app.press("Play count enters");
-  await app.waitFor(`text:${before}`);
+  const t = app.texts();
+  expect(t.indexOf("Your personal bot, on Claude Code")).toBeLessThan(t.indexOf("Question 22"));
 });
 
 test("Shepherd's turns one after another keep the composer's strip: it doesn't go and come back", async () => {

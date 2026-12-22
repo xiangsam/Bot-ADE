@@ -167,7 +167,8 @@ test("in the Inbox, # lists the other threads; the one picked gets the message, 
   const sends = JSON.parse(app.texts().find((t) => t.startsWith("sends: "))!.slice(7));
   expect(sends.at(-1)[1]).toBe("Add the login fix");
   expect(sends.at(-1)[0]).not.toBe("bot");
-  await app.waitUntil(() => app.texts().some((t) => t.startsWith("toasts: ") && t.includes("Sent to Release notes")));
+  // It shows in the Inbox, under the thread's name.
+  await app.waitFor("label:/^You to Release notes: Add the login fix/");
   expect(app.shows("label:/^Sends to /")).toBe(false);
   // Another thread's composer: "#" is just text.
   await app.press("label:/^Release notes, Thread/");
@@ -175,4 +176,22 @@ test("in the Inbox, # lists the other threads; the one picked gets the message, 
   await app.type("Message", "#app");
   await new Promise((r) => setTimeout(r, 200));
   expect(app.shows("label:Send to app")).toBe(false);
+});
+
+test("the Inbox is every thread's results as bubbles; Reply answers in the bubble's thread, quoting it", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  // Another thread's reply, under its name, in the Inbox's own timeline.
+  await app.waitFor("text:Drafted the release notes.");
+  expect(app.shows("label:Open Release notes")).toBe(true);
+  await app.press("label:Reply in Release notes");
+  await app.waitFor("label:Sends to Release notes");
+  await app.type("Message", "Ship it");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("sends: ") && t.includes("Ship it")));
+  const sends = JSON.parse(app.texts().find((t) => t.startsWith("sends: "))!.slice(7));
+  expect(sends.at(-1)[1]).toBe("> Drafted the release notes.\n\nShip it");
+  expect(sends.at(-1)[0]).not.toBe("bot");
+  // Shown as the user's bubble with what it answers.
+  await app.waitFor("text:↩ Drafted the release notes.");
 });
