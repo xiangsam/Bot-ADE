@@ -164,6 +164,7 @@ const ZH: Record<string, string> = {
   Size: "大小",
   "System (%{font})": "系统 (%{font})",
   "Other…": "其他…",
+  "Refresh Model List": "刷新模型列表",
   "Font name": "字体名称",
   "Terminal font: %{font}. Change": "终端字体：%{font}。更改",
   "Terminal font name": "终端字体名称",

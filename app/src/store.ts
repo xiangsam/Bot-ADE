@@ -1183,11 +1183,11 @@ export interface ProviderLists {
 }
 const machineListsSig = signal<Record<string, ProviderLists>>({});
 export const machineLists = (machine: string | undefined): ProviderLists | undefined => (isLocalSlug(machine) ? undefined : machineListsSig()[machine!]);
-export function loadMachineLists(machine: string) {
+export function loadMachineLists(machine: string, fresh = false) {
   if (isLocalSlug(machine)) return;
   const set = (patch: Partial<ProviderLists>) =>
     machineListsSig.update((m) => ({ ...m, [machine]: { ...(m[machine] ?? { models: {}, modes: {}, efforts: {} }), ...patch } }));
-  core.call("providers.models", { machine }).then((models) => set({ models: models ?? {} }), () => {});
+  core.call("providers.models", fresh ? { machine, fresh } : { machine }).then((models) => set({ models: models ?? {} }), () => {});
   core.call("providers.modes", { machine }).then((modes) => set({ modes: modes ?? {} }), () => {});
   core.call("providers.efforts", { machine }).then((efforts) => set({ efforts: efforts ?? {} }), () => {});
 }
@@ -2325,7 +2325,14 @@ let modelsAt = 0;
 export function loadModels(fresh = false) {
   if (!fresh && Date.now() - modelsAt < 60_000) return;
   modelsAt = Date.now();
-  core.call("providers.models", { fresh }).then((m) => providerModels.set(m ?? {}), () => (modelsAt = 0));
+  return core.call("providers.models", { fresh }).then((m) => providerModels.set(m ?? {}), () => (modelsAt = 0));
+}
+
+/** Read the CLIs' model lists again now (after you edited a CLI's settings): this Mac's, or a machine's. */
+export function refreshModels(machine?: string) {
+  if (!isLocalSlug(machine)) return loadMachineLists(machine!, true);
+  void loadModels(true);
+  core.call("providers.efforts").then((e) => providerEfforts.set(e ?? {}), () => {});
 }
 
 /** The effort levels each CLI takes at launch, from the core: Claude Code's, and Codex's for a

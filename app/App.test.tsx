@@ -886,7 +886,7 @@ test("a CLI's model menu: its default, its models by group (one list, however lo
   });
   const picked: (string | undefined)[] = [];
   const codex = modelItems("codex", "b", (v) => picked.push(v), () => {});
-  expect(codex.map((x: any) => x.label ?? "—")).toEqual(["Default (Model A)", "—", "Acme", "Model A", "—", "Other Co", "Model B", "—", "Other…"]);
+  expect(codex.map((x: any) => x.label ?? "—")).toEqual(["Default (Model A)", "—", "Acme", "Model A", "—", "Other Co", "Model B", "—", "Other…", "—", "Refresh Model List"]);
   expect(codex.find((x: any) => x.label === "Model B").checked).toBe(true);
   codex.find((x: any) => x.label === "Model A").onSelect();
   codex[0].onSelect();

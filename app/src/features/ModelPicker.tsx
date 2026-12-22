@@ -5,7 +5,7 @@ import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
-import { machineLists, providerModels, type ModelList, type ModelChoice } from "../store";
+import { machineLists, providerModels, refreshModels, type ModelList, type ModelChoice } from "../store";
 import { modelLabel } from "../ui/Meter";
 import { PullDown } from "../ui/PullDown";
 
@@ -41,6 +41,9 @@ export function modelItems(p: ProviderId, value: string | undefined, pick: (v: s
     ...(custom ? [{ label: modelName(p, value, machine) ?? value!, checked: true, onSelect: () => pick(value) }] : []),
     ...(body.length ? [sep, ...body] : []),
     ...(other ? [sep, { label: "Other…", onSelect: other }] : []),
+    // Edited a CLI's settings? Its list is cached a few minutes; this reads it now.
+    sep,
+    { label: "Refresh Model List", icon: "refresh", onSelect: () => refreshModels(machine) },
   ];
 }
 
