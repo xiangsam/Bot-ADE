@@ -67,6 +67,8 @@ export class MacApi {
   openChat = (id: string) => this.link.call<{ items: ChatItem[]; more?: number; agent: Agent }>("chat.open", { id });
   pageChat = (id: string, before: string | undefined) => this.link.call<{ items: ChatItem[]; more: number }>("chat.page", { id, before });
   closeChat = (id: string) => this.link.call("chat.close", { id });
+  /** Drops a new agent left with no message (the Mac keeps it if one came in). */
+  discard = (id: string) => this.link.call("agents.discard", { id });
 
   send = (id: string, text: string) => this.link.call("agents.send", { id, text, images: [] });
   /** While it works: into the Mac's queue, sent when the turn ends. */

@@ -37,6 +37,10 @@ test("blank: a coding agent with no message is blank; a terminal, a bot or a tit
   const queued = add(mgr, "a6");
   mgr.state.state.queue = { a6: [{ id: "q", text: "hi" }] };
   assert.equal(mgr.view(queued).blank, undefined);
+  // Sent to, before its transcript shows the message.
+  const sent = add(mgr, "a7");
+  sent.written = true;
+  assert.equal(mgr.view(sent).blank, undefined);
 });
 
 test("blank: discard drops a blank agent without an archive entry, and keeps one with a message", async () => {

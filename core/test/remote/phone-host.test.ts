@@ -29,7 +29,7 @@ after(async () => {
 
 test("the phone's method table: exactly these, each one the hub knows, none of the dangerous ones", () => {
   assert.deepEqual(Object.keys(PHONE_METHODS).sort(), [
-    "agents.create", "agents.interrupt", "agents.keys", "agents.list", "agents.pin", "agents.queue", "agents.rename", "agents.resume",
+    "agents.create", "agents.discard", "agents.interrupt", "agents.keys", "agents.list", "agents.pin", "agents.queue", "agents.rename", "agents.resume",
     "agents.seen", "agents.send", "agents.sendQueued", "agents.stop", "agents.unqueue", "agents.unread",
     "chat.around", "chat.close", "chat.later", "chat.open", "chat.page", "chat.users",
     "hello", "machines.list", "projects.list", "providers.efforts", "providers.models", "providers.modes",

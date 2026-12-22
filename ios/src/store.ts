@@ -244,6 +244,10 @@ export const threads = computed((): ThreadRow[] => {
 const HIDDEN_ROLES = new Set(["bot", "setup", "service", "script"]);
 const needs = (a: Agent) => a.state === "blocked";
 const busy = (a: Agent) => a.state === "working" || a.state === "starting";
+/** Sent to from this phone: not blank, whatever the Mac's list still says. */
+const written = new Set<string>();
+/** A new agent no one has written to stays off the list, except while its chat is open or it needs you. */
+const unlisted = (a: Agent) => !!a.blank && !written.has(a.id) && a.id !== openChatId() && !needs(a);
 /** The agents by machine: the Mac first, then the others by name; each needing-you, then working,
  * then pinned, then the latest. Terminals are left out (the phone has no terminal). */
 export const agentGroups = computed(() => {
@@ -251,6 +255,7 @@ export const agentGroups = computed(() => {
   for (const a of Object.values(agentsById())) {
     if (a.role && HIDDEN_ROLES.has(a.role)) continue;
     if (a.provider === "shell") continue;
+    if (unlisted(a)) continue;
     const k = isLocalSlug(a.machine) ? "local" : a.machine!;
     groups.set(k, [...(groups.get(k) ?? []), a]);
   }
@@ -295,6 +300,12 @@ export function closeChat(id: string) {
   if (untracked(openChatId) !== id) return;
   openChatId.set(null);
   void api?.closeChat(id).catch(() => {});
+  // Left with no message: it goes (the Mac keeps it if one came in meanwhile).
+  const a = untracked(agentsById)[id];
+  if (a && unlisted(a)) {
+    removeAgent(id);
+    void api?.discard(id).catch(() => {});
+  }
 }
 
 export async function loadEarlier(id: string) {
@@ -347,6 +358,7 @@ let sendKeys = 0;
 export async function sendMessage(id: string, text: string): Promise<boolean> {
   const t = text.trim();
   if (!t || !api) return false;
+  written.add(id);
   const a = untracked(agentsById)[id];
   if (a && (a.state === "working" || a.state === "starting" || (a.queued?.length ?? 0) > 0)) {
     const r = await run("Couldn't queue the message", () => api!.queue(id, t));

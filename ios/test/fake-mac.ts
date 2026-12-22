@@ -186,7 +186,13 @@ export class FakeMac implements MacLink {
         case "agents.stop":
         case "agents.resume":
           return null;
+        case "agents.discard": {
+          const gone = this.agents.some((a) => a.id === id && a.blank);
+          if (gone) this.agents = this.agents.filter((a) => a.id !== id);
+          return { discarded: gone };
+        }
         case "agents.send": {
+          this.#update(id, { blank: undefined });
           const items = [{ id: `u${Date.now()}`, kind: "user", text: String(p.text) }];
           setTimeout(() => {
             this.emit("chat.items", { id, items });
@@ -216,6 +222,7 @@ export class FakeMac implements MacLink {
             model: p.model as string | undefined,
             state: "starting",
             activityMs: Date.now(),
+            ...(p.prompt ? {} : { blank: true }),
           });
           this.agents.push(a);
           this.chats[a.id] = p.prompt ? [{ id: "u1", kind: "user", text: String(p.prompt) }] : [];

@@ -39,3 +39,29 @@ test("on buildbox: its folders and Codex's models and efforts from there", async
   await app.waitFor("text:Codex · buildbox · Starting");
   expect(JSON.parse(readout(app, "create"))).toEqual({ provider: "codex", cwd: "/home/ade/parser", machine: "buildbox", model: "gpt-5.5-codex", effort: "medium" });
 });
+
+test("an agent started with no message is listed only while its chat is open; left so, it goes", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Folder: app");
+  await app.press("Start");
+  await app.waitFor("text:Claude Code · Studio · Starting");
+  await app.press("label:Home");
+  await app.waitFor("label:Agents on Studio");
+  await new Promise((r) => setTimeout(r, 200));
+  expect(readout(app, "calls").split(" ")).toContain("agents.discard");
+  expect(app.texts()).not.toContain("New agent");
+  // One given a message stays.
+  await app.press("label:New Agent");
+  await app.waitFor("label:Folder: app");
+  await app.press("Start");
+  await app.waitFor("text:Claude Code · Studio · Starting");
+  await app.type("label:Message", "Hello there");
+  await app.press("label:Send");
+  await new Promise((r) => setTimeout(r, 200));
+  await app.press("label:Home");
+  await app.waitFor("label:Agents on Studio");
+  expect(readout(app, "calls").split(" ").filter((m) => m === "agents.discard").length).toBe(1);
+  expect(app.texts()).toContain("New agent");
+});

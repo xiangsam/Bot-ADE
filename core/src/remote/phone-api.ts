@@ -38,6 +38,8 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
   "agents.interrupt": { keep: ID, act: true },
   "agents.resume": { keep: ID, act: true },
   "agents.stop": { keep: ID },
+  // A new agent left with no message (the core keeps one that has any).
+  "agents.discard": { keep: ID },
   "agents.seen": { keep: ID },
   "agents.unread": { keep: ID },
   "agents.rename": { keep: ["id", "title"] },

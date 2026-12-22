@@ -42,6 +42,8 @@ export interface Agent {
   /** Works in a scratch folder (~/.ade/scratch), not a project. */
   scratch?: boolean;
   title: string;
+  /** No one has written to it yet: listed only while its chat is open. */
+  blank?: boolean;
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;

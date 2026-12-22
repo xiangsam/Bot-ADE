@@ -494,6 +494,8 @@ export class Session {
   shellsSettled = false;
   /** dropStaleBlanks is removing it. */
   discarding = false;
+  /** Something was sent to it (its transcript may not show it yet): never blank again. */
+  written = false;
 
   upsert(it: ChatItem): boolean {
     const prev = this.items.get(it.id);
@@ -1560,7 +1562,7 @@ export class AgentManager extends EventEmitter {
    * title, no first user message and nothing queued. */
   private isBlank(s: Session, firstUser = (s.firstUser() ?? s.shelved?.firstUser) as any): boolean {
     if (s.provider === "shell" || s.term.labels?.[L.role] || s.term.labels?.[L.dispatcher]) return false;
-    if (s.customTitle || s.title || firstUser) return false;
+    if (s.written || s.pendingPrompt || s.customTitle || s.title || firstUser) return false;
     return !this.state.state.queue?.[s.id]?.length;
   }
 
@@ -2052,6 +2054,7 @@ export class AgentManager extends EventEmitter {
 
   async send(id: string, text: string, images: string[] = []) {
     const s = this.need(id);
+    s.written = true;
     // Snoozed (or ended with a session to go back to): the message wakes it.
     if (s.term.state !== "live" && this.wakes(s)) return this.wakeWith(s, text, images);
     // Its first message (or the one that woke it) still waits for the CLI: this one goes after it.
