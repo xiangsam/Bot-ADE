@@ -1447,7 +1447,7 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   );
 }
 
-export function ChatView(props: { agentId: string }) {
+export function ChatView(props: { agentId: string; inset?: number }) {
   const agent = () => agentById(props.agentId);
   const items = () => chatOf(props.agentId);
   // Just the state: the agent changes on every update, its state seldom.
@@ -1764,6 +1764,8 @@ export function ChatView(props: { agentId: string }) {
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
               {(m) => <QueuedRow agentId={props.agentId} item={m()} to={agent()?.providerLabel ?? "the agent"} />}
             </Each>
+            {/* Room for the composer that floats over the chat's end. */}
+            <View style={{ height: props.inset ?? 0 }} />
           </View>
         }
       >
@@ -1778,7 +1780,7 @@ export function ChatView(props: { agentId: string }) {
       <If when={marks().length >= 2 && width() >= 820}>
         <MessageRuler marks={marks()} current={currentMark()} onGo={(m) => void goToItem(props.agentId, m.id)} />
       </If>
-      <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
+      <View class="absolute left-0 right-0 items-center" style={{ pointerEvents: "box-none", bottom: (props.inset ?? 0) + 12 }}>
         <Presence when={away() || laterCount(props.agentId) > 0} rise={6}>
           <JumpToLatest onPress={toLatest} missed={missed()} />
         </Presence>

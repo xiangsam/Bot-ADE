@@ -349,6 +349,9 @@ function ChatBody(props: { id: string; shown: boolean }) {
     return () => clearTimeout(t);
   });
   const dragging = signal(false);
+  // The composer floats over the chat's end, as Alma's: the chat scrolls on under it (seen past its
+  // rounded corners), and keeps this much room at its end so its last line clears it.
+  const dock = signal(0);
   return (
     <View
       class="flex-1"
@@ -365,10 +368,11 @@ function ChatBody(props: { id: string; shown: boolean }) {
         </View>
       </If>
       {/* Shepherd's Inbox: every thread's results as bubbles, not one chat's steps. */}
-      <If when={isInboxAgent(a())} else={<ChatView agentId={props.id} />}>
-        <InboxView agentId={props.id} />
+      <If when={isInboxAgent(a())} else={<ChatView agentId={props.id} inset={dock()} />}>
+        <InboxView agentId={props.id} inset={dock()} />
       </If>
-      <View class={`${COLUMN()} relative gap-2.5 pb-4 pt-1`}>
+      <View class="absolute bottom-0 left-0 right-0" style={{ pointerEvents: "box-none" }} onLayout={(e) => dock.set(Math.round(e.bounds.size.height))}>
+      <View class={`${COLUMN()} relative gap-2.5 pb-4 pt-1`} style={{ pointerEvents: "box-none" }}>
         {/* Toasts over the composer, centred on it, while this chat shows. */}
         <If when={props.shown}>
           <Toasts docked />
@@ -381,6 +385,7 @@ function ChatBody(props: { id: string; shown: boolean }) {
         <If when={!ended()} else={<EndedBar agent={a()!} />}>
           <Composer agent={a()!} dimmed={held()} />
         </If>
+      </View>
       </View>
     </View>
   );

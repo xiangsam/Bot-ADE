@@ -80,7 +80,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
 
 const threadLabel = (a: Agent) => (threadKind(a) === "project" ? `#${a.thread?.project ?? a.title}` : threadTitle(a));
 
-export function InboxView(props: { agentId: string }) {
+export function InboxView(props: { agentId: string; inset?: number }) {
   const threads = () => botThreads();
   // Follow the other threads while the Inbox shows.
   effect(() => followInboxFeeds(threads().filter((t) => t.id !== props.agentId).map((t) => t.id)));
@@ -108,6 +108,8 @@ export function InboxView(props: { agentId: string }) {
   effect(() => {
     bubbles().length;
     busy().length;
+    // The composer's room at the end grows too (it is measured after the first layout).
+    props.inset;
     if (near) queueMicrotask(() => scroll?.scrollToEnd({ animated: false }));
   });
   const reply = (b: InboxBubble) => {
@@ -168,6 +170,8 @@ export function InboxView(props: { agentId: string }) {
           </Each>
         </View>
       </If>
+      {/* Room for the composer that floats over the end. */}
+      <View style={{ height: props.inset ?? 0 }} />
     </Scroll>
     <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
       <Presence when={pastProfile() && bubbles().length > 0} rise={-6}>
