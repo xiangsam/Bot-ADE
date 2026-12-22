@@ -1,5 +1,6 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
+import { linkWorkers, workerOfLink } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
 import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
@@ -9,7 +10,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
+import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -420,8 +421,12 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   // reads the whole reply each time.
   const cwd = computed(() => agentById(owner())?.cwd ?? "");
   const files = computed(() => fileSetOf(owner()));
-  const shown = computed(() => (props.find?.ranges.length ? props.item().text : linkFiles(props.item().text, cwd(), files())));
+  // Shepherd's replies: the workers they name as chips that open them.
+  const bot = computed(() => agentById(owner())?.role === "bot");
+  const shown = computed(() => (props.find?.ranges.length ? props.item().text : bot() ? linkWorkers(props.item().text, workerNames()) : linkFiles(props.item().text, cwd(), files())));
   const onLink = ({ url }: { url: string }) => {
+    const w = workerOfLink(url);
+    if (w) return void (agentById(w) && select(w));
     const f = parseFileLink(url);
     if (f) return showProjectFile(owner(), f.path, f.line);
     // The machine's own localhost isn't this Mac's: copied, as the scripts menu does.

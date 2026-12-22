@@ -1457,6 +1457,20 @@ export async function createThread(title: string, project?: string) {
   select(a.id);
 }
 
+/** The agents Shepherd's replies may name (its workers), as id and title: the same array while
+ * none comes, goes or is renamed. */
+let workerSig = "";
+let workerList: { id: string; title: string }[] = [];
+export const workerNames = computed(() => {
+  const list = agents().filter((a) => a.role !== "bot").map((a) => ({ id: a.id, title: a.title }));
+  const sig = list.map((w) => `${w.id}\u0000${w.title}`).join("\n");
+  if (sig !== workerSig) {
+    workerSig = sig;
+    workerList = list;
+  }
+  return workerList;
+});
+
 /** The Inbox follows every thread: their chats open while it shows (each once), closed after. */
 export function followInboxFeeds(ids: readonly string[]) {
   for (const id of ids) {

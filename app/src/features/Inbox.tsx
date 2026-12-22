@@ -8,7 +8,8 @@ import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isDecisionRequest } from "../lib/decisions";
-import { agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
+import { linkWorkers, workerOfLink } from "../lib/workerlinks";
+import { workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
@@ -199,7 +200,11 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
 
 function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onReply: (b: InboxBubble) => void }) {
   const replying = () => inboxTarget()?.id === props.b.thread && !!inboxTarget()?.quote && props.b.text.replace(/\s+/g, " ").trim().startsWith(inboxTarget()!.quote!);
+  // The workers it names, as chips that open them.
+  const shown = computed(() => linkWorkers(props.b.text, workerNames()));
   const onLink = ({ url }: { url: string }) => {
+    const w = workerOfLink(url);
+    if (w) return agentById(w) && select(w);
     if (/^(https?|mailto):/i.test(url)) void openUrl(url);
   };
   return (
@@ -215,7 +220,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
         </View>
       </If>
       <If when={props.b.text}>
-        <TextView markdown={props.b.text} selectable links="report" onLinkPress={onLink} classes={markdownClasses(chatTextClass())} />
+        <TextView markdown={shown()} selectable links="report" onLinkPress={onLink} classes={markdownClasses(chatTextClass())} />
       </If>
       <If when={props.b.workers.length}>
         <View class="border-t border-line pt-1">

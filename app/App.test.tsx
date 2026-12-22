@@ -396,6 +396,16 @@ test("the stretch at work is a queue: its summary, then its last rows; pressed, 
   expect([g.get(1)!.live, [...g.values()].some((x) => x.tail)]).toEqual([undefined, false]);
 });
 
+test("a Shepherd reply's worker ids become chips with the worker's title; code and links stay", async () => {
+  const { linkWorkers, workerOfLink } = await import("./src/lib/workerlinks");
+  const w = [{ id: "0fe8e488-1111-2222-3333-444455556666", title: "Fix login" }, { id: "buildbox:9abc1234-0000", title: "Port [lexer]" }];
+  expect(linkWorkers("Dispatched `0fe8e488` and 9abc1234.", w)).toBe("Dispatched [`Fix login`](ade-agent:0fe8e488-1111-2222-3333-444455556666) and [`Port lexer`](ade-agent:buildbox%3A9abc1234-0000).");
+  expect(linkWorkers("```\n0fe8e488\n```", w)).toBe("```\n0fe8e488\n```");
+  expect(linkWorkers("[x](https://e.com/0fe8e488) deadbeef", w)).toBe("[x](https://e.com/0fe8e488) deadbeef");
+  expect(workerOfLink("ade-agent:buildbox%3A9abc1234-0000")).toBe("buildbox:9abc1234-0000");
+  expect(workerOfLink("https://e.com")).toBe(undefined);
+});
+
 test("the Inbox merges the threads' bubbles by time: no steps, workers in their reply, notes as tags", async () => {
   const { inboxBubbles } = await import("./src/features/Inbox");
   const at = (m: number) => `2026-12-22T10:${String(m).padStart(2, "0")}:00Z`;
