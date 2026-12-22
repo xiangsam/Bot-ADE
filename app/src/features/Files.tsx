@@ -5,7 +5,7 @@ import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, 
 import { Dialog, Input, TextView } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { agentById, capsOf, closeFileSheet, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
+import { agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -418,6 +418,14 @@ export function FileSheet() {
       e?.pagePosition,
     );
   };
+  // Centred on the chat's area, not the window: the sidebar's width is left out.
+  const box = () => {
+    const win = windowState()?.contentBounds.size ?? { width: 1200, height: 820 };
+    const left = isSidebarShown() ? sidebarWidth() : 0;
+    const room = Math.max(320, win.width - left);
+    const width = Math.min(860, Math.round(room * 0.92));
+    return { width, height: Math.max(320, win.height - 96), marginLeft: left + Math.round((room - width) / 2) };
+  };
   return (
     <Dialog
       open={!!f()}
@@ -425,8 +433,8 @@ export function FileSheet() {
       closeOnEscape
       accessibilityLabel={`File ${f()?.path ?? ""}`}
       animation="fade"
-      style={{ height: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 96) }}
-      class="mx-auto my-auto w-[860px] max-w-[92%] overflow-hidden rounded-[14px] border border-border bg-background shadow-2xl"
+      style={box()}
+      class="my-auto overflow-hidden rounded-[14px] border border-border bg-background shadow-2xl"
     >
       <View class="h-[46px] flex-row items-center gap-2 border-b border-line pl-4 pr-2">
         <Icon name={remote() ? "globe" : "doc"} size={13} tint={tint("faint")} />
