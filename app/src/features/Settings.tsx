@@ -125,6 +125,8 @@ export function SettingsView() {
 
 /** Shepherd's workers: for each kind of task it dispatches, the harness, model and effort the user
  * wants (as the Paseo personal bot's worker profiles). Shepherd only says which kind a task is. */
+const FIELD = "h-[24px] w-[280px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground";
+
 function ShepherdPane() {
   loadModels();
   const all = () => settings().workerProfiles ?? {};
@@ -146,6 +148,8 @@ function ShepherdPane() {
           // One line that says what it runs: "Codex · GPT-5.5 Codex · High".
           const summary = () => [PROVIDER_LABEL[provider()], p().model ? modelName(provider(), p().model!) : tr("its default model"), p().effort ? effortText() : ""].filter(Boolean).join(" · ");
           const useWhen = signal<string | null>(null);
+          const editing = signal(false);
+          const useWhenText = () => useWhen() ?? p().useWhen ?? d().useWhen;
           let t: ReturnType<typeof setTimeout> | undefined;
           const saveUseWhen = () => {
             clearTimeout(t);
@@ -186,18 +190,44 @@ function ShepherdPane() {
                   </Row>
                 </If>
                 <Row label={tr("Use it for")} help={tr("What Shepherd reads to pick this profile.")} last>
-                  <Input
-                    value={useWhen() ?? p().useWhen ?? d().useWhen}
-                    onChange={({ value }) => {
-                      useWhen.set(value);
-                      clearTimeout(t);
-                      t = setTimeout(saveUseWhen, 600);
-                    }}
-                    onBlur={saveUseWhen}
-                    onSubmit={saveUseWhen}
-                    accessibilityLabel={`${tr(d().name)}: ${tr("Use it for")}`}
-                    class="h-[24px] w-[280px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
-                  />
+                  {/* A native field scrolled into view draws its text late: until pressed, its text is a label. */}
+                  <If
+                    when={editing()}
+                    else={
+                      <View
+                        role="button"
+                        focusable
+                        onPress={() => editing.set(true)}
+                        accessibilityLabel={`${tr(d().name)}: ${tr("Use it for")}`}
+                        accessibilityValue={{ text: useWhenText() }}
+                        class={`${FIELD} justify-center focus-visible:outline-2 focus-visible:outline-ring`}
+                      >
+                        <Text class="text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+                          {useWhenText()}
+                        </Text>
+                      </View>
+                    }
+                  >
+                    <Input
+                      value={useWhenText()}
+                      autoFocus
+                      onChange={({ value }) => {
+                        useWhen.set(value);
+                        clearTimeout(t);
+                        t = setTimeout(saveUseWhen, 600);
+                      }}
+                      onBlur={() => {
+                        saveUseWhen();
+                        editing.set(false);
+                      }}
+                      onSubmit={() => {
+                        saveUseWhen();
+                        editing.set(false);
+                      }}
+                      accessibilityLabel={`${tr(d().name)}: ${tr("Use it for")}`}
+                      class={`${FIELD} focus:outline-2 focus:outline-ring`}
+                    />
+                  </If>
                 </Row>
               </If>
             </Group>
