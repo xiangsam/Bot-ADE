@@ -3195,9 +3195,30 @@ export class AgentManager extends EventEmitter {
   /** One of Shepherd's workers whose last turn the bot has heard about: its result is the bot's now,
    * so it rests sooner (see SNOOZE_SHEPHERD_DONE). */
   private shepherdDone(s: Session): boolean {
+    const turn = s.term.turn ?? 0;
+    // On another machine the Mac says so (`agents.rest`): the bot's records are there.
+    if ((this.state.state.rested?.[s.id] ?? -1) >= turn) return true;
     if (!this.shepherds(s)) return false;
     const heard = this.state.state.botSeen?.[s.id];
-    return !!heard && heard.turn >= (s.term.turn ?? 0) && (heard.state === "done" || heard.state === "idle");
+    return !!heard && heard.turn >= turn && (heard.state === "done" || heard.state === "idle");
+  }
+
+  /** The Mac's word that Shepherd has this worker's result up to `turn`: it rests as one of the
+   * bot's here would (ten idle minutes, the same checks, and not when auto-snooze is off). */
+  markRested(id: string, turn: number) {
+    const s = this.need(id);
+    if (!Number.isFinite(turn) || turn < 0) throw new Error("Say which turn.");
+    const all = this.state.state.rested ?? {};
+    for (const k of Object.keys(all)) if (!this.sessions.has(k)) delete all[k];
+    all[s.id] = Math.min(turn, s.term.turn ?? 0);
+    this.state.state.rested = all;
+    this.state.save();
+    return { rested: true };
+  }
+
+  /** What the bot last heard of a worker (the hub tells its machine when that is its result). */
+  botHeard(id: string): { state: string; turn: number } | undefined {
+    return this.state.state.botSeen?.[id];
   }
 
   private snoozing = false;
@@ -3275,6 +3296,7 @@ export class AgentManager extends EventEmitter {
     this.noteRetry.delete(id);
     if (this.state.state.markedUnread) this.state.state.markedUnread = this.state.state.markedUnread.filter((x) => x !== id);
     if (this.state.state.botSeen) delete this.state.state.botSeen[id];
+    if (this.state.state.rested) delete this.state.state.rested[id];
     if (this.state.state.pending) delete this.state.state.pending[id];
     if (this.state.state.rewound) delete this.state.state.rewound[id];
     if (this.state.state.kept) delete this.state.state.kept[id];
@@ -5076,6 +5098,8 @@ export class AgentManager extends EventEmitter {
       // One handed over to Shepherd is followed as its own worker, for its project's thread.
       const handed = this.state.state.managed?.[s.id];
       if (!by && !handed) continue;
+      // Snoozed (its CLI stopped while idle): not news; the bot heard its result already.
+      if (this.state.state.asleep?.includes(s.id) && this.viewState(s) === "ended") continue;
       threads ??= this.threadRefs();
       const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] ?? handed?.project }, threads);
       this.followOne(s.id, this.viewState(s), s.term.turn ?? 0, to, (event) => {
@@ -5091,9 +5115,11 @@ export class AgentManager extends EventEmitter {
   }
 
   /** A worker the bot dispatched on another machine (the hub calls this on each of its changes):
-   * the same rules and note as a local worker's, with the machine in "where". */
-  followRemote(view: AgentView & { machine: string; machineState?: string }, machineName: string) {
+   * the same rules and note as a local worker's, with the machine in "where". `heard` runs once
+   * what the bot heard of it moves on (its machine is told it may rest). */
+  followRemote(view: AgentView & { machine: string; machineState?: string }, machineName: string, heard?: () => void) {
     if (view.machineState) return; // the hub's last copy, not news
+    if (view.asleep) return; // snoozed there: not news either
     const w = this.state.state.remoteWorkers?.[view.id] ?? this.state.state.managed?.[view.id];
     const to = this.noteTarget({ dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
     this.followOne(view.id, view.state, view.turn ?? 0, to, (event) => ({
@@ -5101,7 +5127,7 @@ export class AgentManager extends EventEmitter {
       where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,
       question: view.prompt?.question.split("\n")[0],
       reply: event === "blocked" ? undefined : view.lastText,
-    }));
+    }), heard);
   }
 
   /** The thread a worker's note goes to (see routeThread), and whether it can read it now. */
@@ -5111,7 +5137,7 @@ export class AgentManager extends EventEmitter {
     return t ? { s: t.s, listening: !!t.listening } : undefined;
   }
 
-  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string }) {
+  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string }, heard?: () => void) {
     const listening = !!to?.listening;
     const seen = (this.state.state.botSeen ??= {});
     const was = seen[id];
@@ -5119,6 +5145,7 @@ export class AgentManager extends EventEmitter {
       if (seen[id]?.state === state && seen[id]?.turn === turn) return;
       seen[id] = { state, turn };
       this.state.save();
+      heard?.();
     };
     // The first look only records where the worker is.
     if (!was) return record();

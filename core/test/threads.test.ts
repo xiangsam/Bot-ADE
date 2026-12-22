@@ -235,6 +235,14 @@ test("a worker's news goes to its project's thread, else the thread that dispatc
   const note = typed.find((t) => t.text.startsWith("[ADE] Worker “Fix login”"));
   assert.ok(note, JSON.stringify(typed));
   assert.equal(note!.terminal, mgr.sessions.get(appThread.id).term.address);
+  // Snoozed (its idle CLI stopped): not news for the bot.
+  const before = typed.length;
+  mgr.state.state.asleep = [worker.id];
+  w.term = { ...w.term, state: "exited", exit_code: 143 };
+  assert.equal(mgr.viewState(w), "ended");
+  mgr.followWorkers();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(typed.length, before, JSON.stringify(typed.slice(before)));
   // A remote worker is routed the same way, by what the hub recorded.
   mgr.recordRemoteWorker("buildbox:abc", mgr.sessions.get(custom.id).term.address, "~/parser");
   assert.deepEqual(mgr.state.state.remoteWorkers["buildbox:abc"], { by: custom.id, project: "parser" });

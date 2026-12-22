@@ -178,6 +178,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "agents.discard": I(),
   "agents.rename": I(),
   "agents.seen": I(),
+  "agents.rest": I(),
   "agents.unread": I(),
   "agents.pin": I(),
   "agents.resumeAt": I(),

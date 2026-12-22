@@ -80,6 +80,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.discard": (p) => mgr.discardBlank(String(p.id)),
     "agents.rename": (p) => mgr.rename(p.id, p.title),
     "agents.seen": (p) => mgr.markSeen(p.id),
+    "agents.rest": (p) => mgr.markRested(String(p.id), Number(p.turn)),
     "files.list": (p) => listFiles(mgr.cwdOf(String(p.id)), p ?? {}),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),

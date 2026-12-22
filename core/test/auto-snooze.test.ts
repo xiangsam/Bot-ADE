@@ -120,6 +120,20 @@ test("Shepherd's worker rests after ten minutes once the bot heard its result; n
   assert.deepEqual(await off.mgr.tickSnooze(now), []);
 });
 
+test("on another machine, the Mac's agents.rest lets a worker rest after ten minutes, for that turn only", async () => {
+  const r = rig();
+  const MIN = 60_000;
+  const a = r.add("w", { state: "done", idleMs: 11 * MIN });
+  a.term.turn = 2;
+  r.add("other", { state: "done", idleMs: 11 * MIN });
+  assert.deepEqual(await r.mgr.tickSnooze(now), [], "not told");
+  r.mgr.markRested("w", 2);
+  r.mgr.markRested("other", 1);
+  r.mgr.sessions.get("other").term.turn = 2; // a newer turn than the one heard
+  assert.deepEqual(await r.mgr.tickSnooze(now), ["w"]);
+  assert.throws(() => r.mgr.markRested("gone", 1));
+});
+
 test("a message to a snoozed agent resumes its CLI, then goes once the CLI is ready", async () => {
   const r = rig();
   const s = r.add("a");

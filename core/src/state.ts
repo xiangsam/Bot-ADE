@@ -70,6 +70,8 @@ export interface AdeState {
   /** Each dispatched worker's state and turn as the bot last heard of it: survives a restart, so a
    * worker that finished while ADE was closed is still reported. */
   botSeen?: Record<string, { state: string; turn: number }>;
+  /** Shepherd's workers here whose result the bot (on the Mac) has: the turn it heard. They rest sooner. */
+  rested?: Record<string, number>;
   /** Workers the bot dispatched on other machines: the thread that dispatched each and its
    * project thread's key, for routing their news. */
   remoteWorkers?: Record<string, { by?: string; project?: string }>;

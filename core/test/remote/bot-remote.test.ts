@@ -144,6 +144,32 @@ test("a remote worker's turn ending wakes the bot once, naming the machine", asy
   }
 });
 
+test("a remote worker whose result the bot has is told to rest; snoozed there, it is not news", async () => {
+  const { box, k, notes } = setup();
+  box.methods["agents.rest"] = () => ({ rested: true });
+  try {
+    await until(() => state(k, "buildbox") === "online");
+    await k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "fix it" }, "cli");
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "working", turn: 1 })] });
+    await tick(20);
+    assert.equal(box.last("agents.rest"), undefined, "working: not yet");
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "idle", turn: 1 })] });
+    await until(() => notes.length === 1);
+    // Once the note went through, the machine hears it may rest (its own id, the turn), once.
+    await until(() => !!box.last("agents.rest"));
+    assert.deepEqual(box.last("agents.rest"), { id: "5e6f7a8b-0000", turn: 1 });
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "idle", turn: 1 })] });
+    await tick(30);
+    assert.equal(box.calls.filter((c) => c.m === "agents.rest").length, 1);
+    // Snoozed there: no "ended" note.
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "ended", asleep: true, turn: 1 })] });
+    await tick(50);
+    assert.equal(notes.length, 1, JSON.stringify(notes));
+  } finally {
+    await k.done();
+  }
+});
+
 test("ade: --machine dispatches there with the path as that machine's; machines and projects --machine", async () => {
   const { toRequest } = await import("../../src/cli.ts");
   const d = toRequest(["dispatch", "--machine", "buildbox", "--repo", "~/app", "fix", "it"], { HOME: "/Users/me", HC_TERMINAL_ID: "t7" });

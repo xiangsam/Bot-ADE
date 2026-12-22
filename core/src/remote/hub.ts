@@ -121,7 +121,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile">>;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile" | "botHeard">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -210,6 +210,8 @@ class Link {
   /** App stream → the daemon's, and back. */
   streams = new Map<string, StreamMap>();
   byDaemon = new Map<string, string>();
+  /** Workers told they may rest, and the turn (see #rest). */
+  rested = new Map<string, number>();
   /** Daemon streams whose output waits until the app has the attach's answer. */
   holding = new Map<string, any[]>();
   attaching = 0;
@@ -720,11 +722,28 @@ export class Hub {
     for (const a of agents) {
       if ((!mine.has(a.id) || this.#o.mgr.isReleased?.(a.id)) && !handed(a.id)) continue;
       try {
-        this.#o.mgr.followRemote(a, link.rec.name);
+        this.#o.mgr.followRemote(a, link.rec.name, () => this.#rest(link, a));
       } catch (e: any) {
         this.#o.log(`bot note: ${e?.message ?? e}`);
       }
+      this.#rest(link, a);
     }
+  }
+
+  /** The bot has this worker's result: its machine lets it rest as soon as one here would. Told
+   * once per turn (a core too old for it just keeps its own limit). */
+  #rest(link: Link, a: any): void {
+    const heard = this.#o.mgr.botHeard?.(a.id);
+    const turn = Number(a.turn ?? 0);
+    if (!heard || heard.turn !== turn || (heard.state !== "done" && heard.state !== "idle") || a.state !== heard.state) return;
+    if (link.rested.get(a.id) === turn || !link.tunnel) return;
+    const id = split(a.id)?.id;
+    if (!id) return;
+    link.rested.set(a.id, turn);
+    this.#call(link, link.tunnel, "agents.rest", { id, turn }).catch((e: any) => {
+      // Only a call that never got there is tried again; an old core or a gone agent is left be.
+      if (e?.kind === "timeout" || e?.kind === "machine_offline") link.rested.delete(a.id);
+    });
   }
 
   #recordWorker(link: Link, id: string): void {

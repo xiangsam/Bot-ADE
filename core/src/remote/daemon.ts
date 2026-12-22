@@ -23,7 +23,7 @@ import { MIN_PROTO, PROTO, Tunnel, type HelloReply, type TunnelOptions } from ".
 /** The D column of §7.3, exactly. */
 export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "agents.list", "agents.create", "agents.send", "agents.keys", "agents.cycleMode", "agents.setMode", "agents.setEffort", "agents.goal",
-  "agents.setPlan", "agents.stopShells", "agents.rewind", "agents.interrupt", "agents.stop", "agents.resume", "agents.archive", "agents.discard", "agents.rename", "agents.seen",
+  "agents.setPlan", "agents.stopShells", "agents.rewind", "agents.interrupt", "agents.stop", "agents.resume", "agents.archive", "agents.discard", "agents.rename", "agents.seen", "agents.rest",
   "agents.unread", "agents.pin", "agents.resumeAt", "agents.queue", "agents.unqueue", "agents.sendQueued", "agents.put",
   "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read",
   "chat.open", "chat.page", "chat.around", "chat.users", "chat.later", "chat.close", "chat.output", "chat.markdown", "chat.subagent", "chat.subagent.page",
