@@ -131,31 +131,57 @@ export function noteWorker(text: string, ids: readonly string[]): string | undef
   return m ? ids.find((id) => id.startsWith(m[1])) : undefined;
 }
 
+/** A worker note's one line ("Worker “Fix login” finished its turn."), and the rest: its id and
+ * place, the question, its last reply. */
+export function noteParts(text: string): { head: string; rest: string } {
+  const body = noteBody(text);
+  const m = /^(Worker “[^”]*”) \(([^)]*)\) (finished its turn\.|stopped with an error\.|ended\.|is waiting for an answer: )([\s\S]*)$/.exec(body);
+  if (!m) return { head: body.split("\n")[0], rest: body.includes("\n") ? body.slice(body.indexOf("\n") + 1) : "" };
+  const waiting = m[3].startsWith("is waiting");
+  const tail = m[4].trim().replace(/^Its last reply:\s*/, "");
+  return { head: `${m[1]} ${waiting ? "is waiting for an answer." : m[3]}`, rest: [m[2], waiting ? tail.replace(/^/, "Asks: ") : tail].filter(Boolean).join("\n") };
+}
+
 function NoteRow(props: { text: string }) {
   // A computed: the note's row redraws only when its worker comes or goes, not on every agent update.
   const worker = computed(() => noteWorker(props.text, agents().map((x) => x.id)));
+  // One line: what happened. The detail (where, its last reply) opens below on request.
+  const parts = computed(() => noteParts(props.text));
+  const open = signal(false);
   return (
     <View class={`${COLUMN()} py-0.5`} onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}>
-      <View
-        role={worker() ? "button" : undefined}
-        focusable={!!worker()}
-        accessibilityLabel={`From Shepherd: ${noteBody(props.text)}${worker() ? ". Open the worker" : ""}`}
-        onPress={() => worker() && select(worker()!)}
-        tooltip={tip(worker() ? "Open the worker" : undefined)}
-        class={`-ml-1.5 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
-      >
-        <View class="mt-[3px]">
+      <View class="-ml-1.5 flex-row items-center gap-1">
+        <View
+          role={worker() ? "button" : undefined}
+          focusable={!!worker()}
+          accessibilityLabel={`From Shepherd: ${parts().head}${worker() ? ". Open the worker" : ""}`}
+          onPress={() => worker() && select(worker()!)}
+          tooltip={tip(worker() ? "Open the worker" : undefined)}
+          class={`min-w-0 shrink flex-row items-center gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
+        >
           <Icon name="bolt" size={12} tint={tint("faint")} />
+          <Text class="min-w-0 shrink text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {parts().head}
+          </Text>
         </View>
-        <Text class="select-text min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground">
-          <InlineCode text={noteBody(props.text)} />
-        </Text>
-        <If when={worker()}>
-          <View class="mt-[3px]">
-            <Icon name="chevron-right" size={10} tint={tint("faint")} />
+        <If when={parts().rest}>
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={open() ? "Hide the details" : "Show the details"}
+            accessibilityState={{ expanded: open() }}
+            onPress={() => open.set(!open())}
+            class="rounded-[5px] p-1 hover:bg-hover active:bg-pressed"
+          >
+            <Chevron open={open()} />
           </View>
         </If>
       </View>
+      <If when={open() && parts().rest}>
+        <Text class="select-text ml-[22px] pb-1 text-[12px] leading-[18px] text-muted-foreground">
+          <InlineCode text={parts().rest} />
+        </Text>
+      </If>
     </View>
   );
 }

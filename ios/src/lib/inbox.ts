@@ -68,6 +68,12 @@ export const workerOfLink = (url: string) => (url.startsWith(WORKER_LINK) ? deco
 
 /** A note the core typed into a thread for the bot (a worker's news, a routine). */
 export const isAdeNote = (text: string | undefined) => !!text && /^\s*\[ADE\]/.test(text);
+/** A worker note's one line: "Worker “Fix login” finished its turn." (its id, place and reply left out). */
+export function noteHead(text: string): string {
+  const body = text.replace(/^\s*\[ADE\]\s*/, "");
+  const m = /^(Worker “[^”]*”) \([^)]*\) (finished its turn\.|stopped with an error\.|ended\.|is waiting for an answer)/.exec(body);
+  return m ? `${m[1]} ${m[2].startsWith("is waiting") ? "is waiting for an answer." : m[2]}` : body.split("\n")[0];
+}
 /** The worker an `ade dispatch` step started: its id, from the JSON the command printed. */
 export function dispatchOf(it: ChatItem): string | undefined {
   if (it.kind !== "tool" || !/bash|shell|exec|command/i.test(it.name)) return undefined;

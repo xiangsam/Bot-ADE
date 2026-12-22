@@ -396,6 +396,16 @@ test("the stretch at work is a queue: its summary, then its last rows; pressed, 
   expect([g.get(1)!.live, [...g.values()].some((x) => x.tail)]).toEqual([undefined, false]);
 });
 
+test("a worker note in a thread is one line; its place and last reply are the detail", async () => {
+  const { noteParts } = await import("./src/features/ChatView");
+  expect(noteParts("[ADE] Worker “Fix login” (0fe8e488, app · ade/login) finished its turn. Its last reply: Merged it. (ade inspect 0fe8e488)")).toEqual({
+    head: "Worker “Fix login” finished its turn.",
+    rest: "0fe8e488, app · ade/login\nMerged it.",
+  });
+  expect(noteParts("[ADE] Worker “Deploy” (1a2b3c4d, site) is waiting for an answer: Run this?. (ade inspect 1a2b3c4d)").head).toBe("Worker “Deploy” is waiting for an answer.");
+  expect(noteParts("[ADE] Worker “X” (1a2b3c4d, p) ended. (ade inspect 1a2b3c4d)")).toEqual({ head: "Worker “X” ended.", rest: "1a2b3c4d, p" });
+});
+
 test("a Shepherd reply's worker ids become chips; code and links stay", async () => {
   const { linkWorkers, workerOfLink } = await import("./src/lib/workerlinks");
   const w = [{ id: "0fe8e488-1111-2222-3333-444455556666", title: "Fix login" }, { id: "buildbox:9abc1234-0000", title: "Port [lexer]" }];

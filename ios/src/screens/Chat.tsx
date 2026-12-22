@@ -7,6 +7,7 @@ import { firstLine, isDreamItem } from "../lib/format";
 import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
+import { isAdeNote, noteHead } from "../lib/inbox";
 import {
   agentOf,
   answeredIn,
@@ -94,7 +95,11 @@ function Item(props: { item: () => ChatItem }) {
   const it = () => props.item();
   return (
     <>
-      <If when={it().kind === "user" && !isDreamItem(it() as any)}>
+      {/* A worker's news the Mac typed into a Shepherd thread: one quiet line. */}
+      <If when={it().kind === "user" && isAdeNote((it() as { text: string }).text)}>
+        <Text class="px-5 py-1 text-[13px] text-faint" style={{ numberOfLines: 1 }}>{`⚡ ${noteHead((it() as { text: string }).text)}`}</Text>
+      </If>
+      <If when={it().kind === "user" && !isDreamItem(it() as any) && !isAdeNote((it() as { text: string }).text)}>
         <View class="items-end px-4 py-1.5">
           <View class="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2">
             <Text class="text-[16px] leading-[22px] text-bubble-foreground">{(it() as { text: string }).text}</Text>
