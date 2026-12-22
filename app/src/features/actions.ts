@@ -1,6 +1,5 @@
 // Agent actions shared by the sidebar's context menu, the toolbar's ⋯ menu,
 // the command palette and the application menu.
-import { choiceText, snoozeChoices } from "../lib/snooze";
 import { Clipboard } from "nsh";
 import { AlertDialog } from "nsh/base";
 import type { Agent, ChatItem, Worktree } from "../lib/core";
@@ -38,7 +37,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, isSnoozed, snoozeAgent, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText, handOver, isManaged, takeBack } from "../store";
+  worktreeList, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText, handOver, isManaged, takeBack } from "../store";
 import { startInWorktreeItems } from "./NewMenu";
 import { gitStep } from "./Git";
 import { tr } from "../lib/i18n";
@@ -331,12 +330,6 @@ export function agentMenu(a: Agent, bar = false) {
         ? [{ label: "Show Terminal", symbol: "terminal", shortcut: shortcutOf("terminal"), onSelect: () => setViewMode(a.id, "terminal") }]
         : [
             { label: a.pinned ? "Unpin" : "Pin", symbol: a.pinned ? "pin.slash" : "pin", shortcut: bar ? shortcutOf("pin") : undefined, onSelect: () => pinAgent(a.id, !a.pinned) },
-            isSnoozed(a)
-              ? { label: "Bring Back Now", symbol: "bell", onSelect: () => snoozeAgent(a.id, null) }
-              : busy || a.state === "blocked" || a.state === "error"
-                ? // Its turn ending would bring it back at once: offered for what rests, and why not.
-                  { label: busy ? "Can't Remind Later While Working" : a.state === "blocked" ? "Can't Remind Later While Waiting for You" : "Can't Remind Later After an Error", symbol: "clock", disabled: true }
-                : { label: "Remind Me Later…", symbol: "clock", submenu: snoozeChoices().map((c) => ({ label: choiceText(c), onSelect: () => snoozeAgent(a.id, c.until) })) },
           ]),
       ...(!a.role && a.provider !== "shell"
         ? [isManaged(a.id)

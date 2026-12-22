@@ -181,7 +181,6 @@ export const METHODS: Record<string, MethodSpec> = table({
   "agents.unread": I(),
   "agents.pin": I(),
   "agents.resumeAt": I(),
-  "agents.snooze": I(),
   "agents.queue": I(),
   "agents.unqueue": I(),
   "agents.sendQueued": I(),

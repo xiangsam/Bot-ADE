@@ -10,7 +10,6 @@ import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { keyLabel, shortcutOf } from "../lib/commands";
 import { modelItems, modelPickLabel } from "./ModelPicker";
-import { choiceText, snoozeChoices } from "../lib/snooze";
 import { gitStep } from "./Git";
 import { setShortcutsOpen } from "./Shortcuts";
 import { AttachmentChips } from "./Composer";
@@ -54,7 +53,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, isSnoozed, openFind, pinAgent, showChanges, snoozeAgent, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
+  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -417,9 +416,6 @@ export function CommandPalette() {
       if (a.provider !== "shell") list.push({ id: "find", label: "Find in Conversation…", group: "Actions", shortcut: shortcutOf("find"), keywords: ["search"] });
       if (!away && !a.role) {
         list.push({ id: "pin", label: a.pinned ? `Unpin “${a.title}”` : `Pin “${a.title}”`, group: "Actions", shortcut: shortcutOf("pin") });
-        const resting = !(a.state === "working" || a.state === "starting" || a.state === "blocked" || a.state === "error");
-        if (isSnoozed(a)) list.push({ id: "unsnooze", label: `Bring Back “${a.title}”`, group: "Actions" });
-        else if (resting) snoozeChoices().forEach((c, i) => list.push({ id: `snooze:${i}`, label: `Remind Me Later: ${choiceText(c)}`, group: "Actions", keywords: ["later", "remind", "hide"] }));
       }
       if (!away && !isInbox(a)) list.push({ id: "archive", label: `Archive “${a.title}”${archiveAsks(a) ? "…" : ""}`, group: "Actions" });
     }
@@ -455,11 +451,6 @@ export function CommandPalette() {
     else if (id === "git" && a) gitStep(a)?.onSelect();
     else if (id === "find" && a) openFind();
     else if (id === "pin" && a) void pinAgent(a.id, !a.pinned);
-    else if (id === "unsnooze" && a) void snoozeAgent(a.id, null);
-    else if (id.startsWith("snooze:") && a) {
-      const c = snoozeChoices()[Number(id.slice(7))];
-      if (c) void snoozeAgent(a.id, c.until);
-    }
     else if (id === "archive" && a) confirmArchive(a.id, a.title, a.state !== "ended");
     else if (id.startsWith("go:")) select(id.slice(3));
     else if (id.startsWith("file:") && a) showProjectFile(a.id, id.slice(5));

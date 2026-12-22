@@ -764,42 +764,6 @@ test("a trust prompt is Trust Folder", async () => {
   expect(promptKind("Allow this command?\n$ rm -rf build")).toBe("command");
 });
 
-test("remind me later: an hour, this evening before 5 PM, tomorrow and next Monday at 9; wake times read short", async () => {
-  const { snoozeChoices, wakeText } = await import("./src/lib/snooze");
-  const wed = new Date(2026, 11, 16, 14, 30); // a Wednesday afternoon
-  const c = snoozeChoices(wed);
-  expect(c.map((x) => x.label)).toEqual(["For 1 Hour", "Until This Evening", "Until Tomorrow", "Until Next Week"]);
-  expect(c[0].until).toBe(wed.getTime() + 3_600_000);
-  expect(c[1].until).toBe(new Date(2026, 11, 16, 18, 0).getTime());
-  expect(c[2].until).toBe(new Date(2026, 11, 17, 9, 0).getTime());
-  expect(c[3].until).toBe(new Date(2026, 11, 21, 9, 0).getTime());
-  // After 5 PM, no evening; on a Sunday, next week is tomorrow's Monday (and "Tomorrow" isn't offered twice).
-  expect(snoozeChoices(new Date(2026, 11, 16, 18, 0)).map((x) => x.label)).not.toContain("Until This Evening");
-  const sun = snoozeChoices(new Date(2026, 11, 20, 18, 0));
-  expect(sun.map((x) => x.label)).toEqual(["For 1 Hour", "Until Next Week"]);
-  expect(sun[1].until).toBe(new Date(2026, 11, 21, 9, 0).getTime());
-  // On a Monday, next week is the Monday after.
-  expect(snoozeChoices(new Date(2026, 11, 21, 10, 0))[3].until).toBe(new Date(2026, 11, 28, 9, 0).getTime());
-  const t = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const nine = new Date(2026, 11, 17, 9, 0);
-  expect(wakeText(new Date(2026, 11, 16, 18, 0).getTime(), wed.getTime())).toBe(t(new Date(2026, 11, 16, 18, 0)));
-  expect(wakeText(nine.getTime(), wed.getTime())).toBe(`Tomorrow ${t(nine)}`);
-  const mon = new Date(2026, 11, 21, 9, 0);
-  expect(wakeText(mon.getTime(), wed.getTime())).toBe(`${mon.toLocaleDateString(undefined, { weekday: "short" })} ${t(mon)}`);
-  // The menu: the time alone for today and tomorrow, the weekday for next week (a Sunday's too).
-  const { choiceText } = await import("./src/lib/snooze");
-  expect(choiceText(c[2], wed.getTime())).toBe(`Until Tomorrow (${t(nine)})`);
-  expect(choiceText(sun[1], new Date(2026, 11, 20, 18, 0).getTime())).toBe(`Until Next Week (${mon.toLocaleDateString(undefined, { weekday: "short" })} ${t(mon)})`);
-  // A week out, from a Monday: still the weekday.
-  const nextMon = new Date(2026, 11, 28, 9, 0);
-  expect(wakeText(nextMon.getTime(), new Date(2026, 11, 21, 10, 0).getTime())).toBe(`${nextMon.toLocaleDateString(undefined, { weekday: "short" })} ${t(nextMon)}`);
-  // Said in full (the row's label): "Back at …".
-  const { backText } = await import("./src/lib/snooze");
-  expect(backText(new Date(2026, 11, 16, 18, 0).getTime(), wed.getTime())).toBe(`Back at ${t(new Date(2026, 11, 16, 18, 0))}`);
-  expect(backText(nine.getTime(), wed.getTime())).toBe(`Back tomorrow at ${t(nine)}`);
-  expect(backText(mon.getTime(), wed.getTime())).toBe(`Back ${mon.toLocaleDateString(undefined, { weekday: "short" })} at ${t(mon)}`);
-});
-
 test("usage: agents that used tokens, most first, with their sum; cost only where some agent has it", async () => {
   const { usageSummary, dollars } = await import("./src/features/Usage");
   const a = (id: string, provider: string, usage?: any) => ({ id, provider, title: id, usage }) as any;

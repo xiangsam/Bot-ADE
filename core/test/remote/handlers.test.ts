@@ -21,7 +21,7 @@ const { REMOTE_METHODS } = await import("../../src/remote/daemon.ts");
 /** main.ts's method table before the hub split it (v0.16.81). */
 const OLD_TABLE = `hello agents.list agents.create agents.send agents.keys agents.cycleMode agents.setMode agents.setEffort agents.goal agents.setPlan
 agents.rewind agents.interrupt agents.stop agents.resume agents.archive agents.rename agents.seen files.list agents.search agents.queue
-agents.unqueue agents.sendQueued agents.pin agents.resumeAt agents.snooze agents.unread agents.put agents.screen chat.open chat.page
+agents.unqueue agents.sendQueued agents.pin agents.resumeAt agents.unread agents.put agents.screen chat.open chat.page
 chat.copy chat.around chat.later chat.close chat.output chat.subagent chat.subagent.page chat.subagent.close term.attach term.input
 term.resize term.focus term.detach projects.list projects.recent projects.promote routines.list routines.save routines.remove routines.run
 scripts.list scripts.run clis.installed worktrees.list worktrees.branches worktrees.cleanup worktrees.pullRequest worktrees.diff

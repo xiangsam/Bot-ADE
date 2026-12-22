@@ -60,8 +60,6 @@ export interface AdeState {
   pinned?: string[];
   /** A message to send an agent at a time: "continue" once a usage limit resets. */
   resumeAt?: Record<string, { at: number; text: string }>;
-  /** Agents snoozed out of the sidebar's way: until when, and the turn they were on (a new turn wakes them). */
-  snoozed?: Record<string, { until: number; turn: number }>;
   /** Agents whose CLI Shepherd stopped after they sat idle (auto-snooze): they wake on the next message. */
   asleep?: string[];
   /** Every agent's terminal as Shepherd last knew it, by agent: herdr-core may forget a finished

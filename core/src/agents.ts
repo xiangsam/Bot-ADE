@@ -218,8 +218,6 @@ export interface AgentView {
   turn: number;
   unread: boolean;
   pinned?: boolean;
-  /** Snoozed until then: shown apart until it passes, a new turn ends, or it needs you. */
-  snoozedUntil?: number;
   /** Its CLI was stopped by Shepherd after it sat idle; a message wakes it (resumes the CLI). */
   asleep?: boolean;
   /** When ADE sends it "continue" (its usage limit resets then). */
@@ -1635,7 +1633,6 @@ export class AgentManager extends EventEmitter {
       // the user, only a Mark as Unread is.
       unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s)) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
-      snoozedUntil: this.snoozedUntil(s.id, turn, state, s.provider === "shell"),
       asleep: (state === "ended" && this.state.state.asleep?.includes(s.id)) || undefined,
       resumeAtMs: this.state.state.resumeAt?.[s.id]?.at,
       workingSinceMs: working ? s.workingSince : undefined,
@@ -3260,7 +3257,6 @@ export class AgentManager extends EventEmitter {
     this.state.state.archived = this.state.state.archived.slice(0, 200);
     delete this.state.state.seenTurn[id];
     if (this.state.state.pinned) this.state.state.pinned = this.state.state.pinned.filter((x) => x !== id);
-    if (this.state.state.snoozed) delete this.state.state.snoozed[id];
     this.wake(id, false);
     if (this.state.state.resumeAt) delete this.state.state.resumeAt[id];
     if (this.state.state.queue) delete this.state.state.queue[id];
@@ -3349,18 +3345,6 @@ export class AgentManager extends EventEmitter {
     this.markDirty(id);
   }
 
-  /** A view's snooze. Needing you wakes it for good: the entry goes, so a cancelled prompt doesn't send it back. */
-  private snoozedUntil(id: string, turn: number, state: string, shell: boolean): number | undefined {
-    const z = this.state.state.snoozed?.[id];
-    if (!z) return undefined;
-    if (state === "blocked" || state === "error") {
-      delete this.state.state.snoozed![id];
-      this.state.save();
-      return undefined;
-    }
-    return snoozeLeft(z, turn, state, Date.now(), shell);
-  }
-
   /** Send an agent `text` at `at` (ms): "continue" once its usage limit resets. null cancels. */
   resumeAt(id: string, at: number | null, text = "continue") {
     this.need(id);
@@ -3403,21 +3387,6 @@ export class AgentManager extends EventEmitter {
     this.state.save();
   }
 
-  /** Snooze an agent until `until` (ms), or wake it (null). A turn that ends after this wakes it too. */
-  snooze(id: string, until: number | null) {
-    const s = this.need(id);
-    const all = { ...this.state.state.snoozed };
-    // Entries that woke by themselves go as any other changes.
-    for (const [k, v] of Object.entries(all)) if (v.until <= Date.now() || !this.sessions.has(k)) delete all[k];
-    if (until === null) delete all[id];
-    else {
-      if (!Number.isFinite(until) || until <= Date.now()) throw new Error("A snooze must end in the future.");
-      all[id] = { until, turn: s.term.turn ?? 0 };
-    }
-    this.state.state.snoozed = Object.keys(all).length ? all : undefined;
-    this.state.save();
-    this.markDirty(id);
-  }
 
   /** Show an agent as unread again, until it is next looked at. */
   markUnread(id: string) {
@@ -5359,13 +5328,6 @@ export class AgentManager extends EventEmitter {
       }
     await discardFile(s.term.cwd, path);
   }
-}
-
-/** When a snooze ends, while it still holds: not once its time passed, a later turn ended, or the agent
- * needs you. A shell's "turn" is only a command ending, so only the time wakes it. */
-export function snoozeLeft(z: { until: number; turn: number } | undefined, turn: number, state: string, now = Date.now(), shell = false): number | undefined {
-  if (!z || z.until <= now || (!shell && turn > z.turn) || state === "blocked" || state === "error") return undefined;
-  return z.until;
 }
 
 /** A planned resume: not yet, send now, or too long past to send (over 12 hours: ADE was closed). */

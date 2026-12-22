@@ -689,12 +689,6 @@ async function changeAgent<K extends keyof Agent>(id: string, field: K, value: A
   return r;
 }
 
-export async function snoozeAgent(id: string, until: number | null) {
-  // The clock moves to now, so a snooze just set counts from the present minute.
-  minuteNow.set(Date.now());
-  await changeAgent(id, "snoozedUntil", until ?? undefined, until ? "Couldn't set the reminder" : "Couldn't bring it back", () => core.call("agents.snooze", { id, until }));
-}
-
 export async function pinAgent(id: string, pinned: boolean) {
   await changeAgent(id, "pinned", pinned || undefined, pinned ? "Couldn't pin" : "Couldn't unpin", () => core.call("agents.pin", { id, pinned }));
 }
@@ -1250,17 +1244,10 @@ const dayStart = () => {
   return d.getTime();
 };
 const today = signal(dayStart());
-/** Now, to the minute: snoozes end on it. */
-const minuteNow = signal(Date.now());
 setInterval(() => {
   const t = dayStart();
   if (t !== today()) today.set(t);
-  // Only when a snooze has ended: the sections recompute then, not every minute.
-  const now = Date.now();
-  if (agents().some((a) => a.snoozedUntil && a.snoozedUntil > minuteNow() && a.snoozedUntil <= now)) minuteNow.set(now);
 }, 60_000);
-/** Whether an agent is snoozed now (the core already dropped snoozes a new turn or a prompt ended). */
-export const isSnoozed = (a: Agent) => !!a.snoozedUntil && a.snoozedUntil > minuteNow();
 export function setWorkspace(key: string | null) {
   workspaceSel.set(key);
   core.call("prefs.set", { workspace: key }).catch(() => {});
@@ -1300,7 +1287,7 @@ setInterval(() => {
   if (agents().some((a) => a.state === "working" || a.state === "starting")) clockNow.set(Date.now());
 }, 1000);
 
-export type TimeKey = "needs" | "pinned" | "working" | "today" | "yesterday" | "week" | "older" | "snoozed";
+export type TimeKey = "needs" | "pinned" | "working" | "today" | "yesterday" | "week" | "older";
 export const TIME_TITLES: Record<TimeKey, string> = {
   needs: "Needs You",
   pinned: "Pinned",
@@ -1309,9 +1296,8 @@ export const TIME_TITLES: Record<TimeKey, string> = {
   yesterday: "Yesterday",
   week: "Previous 7 Days",
   older: "Older",
-  snoozed: "Later",
 };
-export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday", "week", "older", "snoozed"];
+export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday", "week", "older"];
 
 /** The agents the sidebar lists: the chosen workspace's, matching the search. */
 const listedAgents = computed(() => {
@@ -1364,7 +1350,7 @@ export const machineGroups = computed<MachineGroup[] | null>(() => {
 function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   const t0 = today();
   const day = 86_400_000;
-  const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [], snoozed: [] };
+  const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [] };
   for (const a of list) {
     const s = sectionOf(a);
     // A worktree's setup and servers are terminals, not agents at work: they sort by time,
@@ -1373,8 +1359,7 @@ function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
       // A pinned agent stays in Pinned while it works; only needing you moves it.
       if (s === "working" && a.pinned) out.pinned.push(a);
       else out[s].push(a);
-    } else if (isSnoozed(a)) out.snoozed.push(a);
-    else if (a.pinned) out.pinned.push(a);
+    } else if (a.pinned) out.pinned.push(a);
     else if (a.activityMs >= t0) out.today.push(a);
     else if (a.activityMs >= t0 - day) out.yesterday.push(a);
     else if (a.activityMs >= t0 - 7 * day) out.week.push(a);
@@ -1395,19 +1380,9 @@ export const workspaceWorktrees = computed(() => {
 });
 
 /** The agents in the order the sidebar shows them. */
-/** The Later section ("Remind Me Later") is folded until opened (for this run of the app). */
-const snoozedOpenSig = signal(false);
-export const snoozedOpen = () => snoozedOpenSig();
-export const setSnoozedOpen = (open: boolean) => snoozedOpenSig.set(open);
-
 export function sidebarOrder(): Agent[] {
   const bot = botRowAgent();
-  // ↑ ↓ skip a folded Later section, unless the agent selected is in it.
-  const sel = selectedId();
-  const listed = (s: Record<TimeKey, Agent[]>) => {
-    const showSnoozed = snoozedOpen() || s.snoozed.some((a) => a.id === sel);
-    return TIME_ORDER.flatMap((k) => (k === "snoozed" && !showSnoozed ? [] : s[k]));
-  };
+  const listed = (s: Record<TimeKey, Agent[]>) => TIME_ORDER.flatMap((k) => s[k]);
   // Machine by machine when the sidebar groups them, so ⌘1–9 follow what it shows.
   const groups = machineGroups();
   return [...(bot ? [bot] : []), ...(groups ? groups.flatMap((g) => listed(g.sections)) : listed(timeSections()))];

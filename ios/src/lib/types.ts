@@ -54,8 +54,6 @@ export interface Agent {
   turn: number;
   unread: boolean;
   pinned?: boolean;
-  /** Snoozed until then (ms): out of the way until it passes, a new turn ends, or it needs you. */
-  snoozedUntil?: number;
   /** When ADE sends it "continue" (its usage limit resets then). */
   resumeAtMs?: number;
   workingSinceMs?: number;

@@ -3,7 +3,7 @@ import { Text, View } from "nsh";
 import { HoverCard } from "nsh/base";
 import type { Usage } from "../lib/core";
 import { tokens, usageText } from "../lib/format";
-import { wakeText } from "../lib/snooze";
+import { wakeText } from "../lib/when";
 
 /** How full the model's context is: a slim gauge and the share when the window is known
  * (Codex reports it), the token count otherwise. The tooltip has the numbers and Pi's cost. */

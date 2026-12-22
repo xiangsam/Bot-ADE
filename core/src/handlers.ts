@@ -88,7 +88,6 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.sendQueued": (p, c) => (user(c), mgr.sendQueuedNow(String(p.id), String(p.key))),
     "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
     "agents.resumeAt": (p) => mgr.resumeAt(String(p.id), p.at == null ? null : Number(p.at), p.text == null ? undefined : String(p.text)),
-    "agents.snooze": (p) => mgr.snooze(String(p.id), p.until == null ? null : Number(p.until)),
     "agents.unread": (p) => mgr.markUnread(String(p.id)),
     "agents.put": (p) => mgr.putFile(p.id, p.name, p.data),
     // A file a chunk at a time: how attachments reach an agent on another machine.

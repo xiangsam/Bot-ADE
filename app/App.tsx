@@ -48,7 +48,7 @@ import {
   closeSettings,
   openSettings,
   settings,
-  settingsWindow, undoArchive, undoArchiveInField, chatOf, gitStateOf, pullRequestOf, worktreeList, agentOffline, isSnoozed } from "./src/store";
+  settingsWindow, undoArchive, undoArchiveInField, chatOf, gitStateOf, pullRequestOf, worktreeList, agentOffline } from "./src/store";
 
 startStore();
 
@@ -66,7 +66,7 @@ function applicationMenu() {
   // Its machine going away, a question open and a snooze running out change them too.
   const shownKey = computed(() => {
     const a = selected();
-    return a ? JSON.stringify([a.id, a.title, a.state, a.pinned, a.snoozedUntil, a.unread, a.sessionId, a.provider, a.role, a.scratch, a.cwd, a.worktree?.id, agentOffline(a), !!a.prompt, isSnoozed(a)]) : "";
+    return a ? JSON.stringify([a.id, a.title, a.state, a.pinned, a.unread, a.sessionId, a.provider, a.role, a.scratch, a.cwd, a.worktree?.id, agentOffline(a), !!a.prompt]) : "";
   });
   // The agent's repo state and pull request by content: refreshGit writes the whole record for
   // every agent, and the menu bar is rebuilt only when the selected one's changes.

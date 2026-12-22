@@ -4,7 +4,6 @@ import { computed, createMotion, effect, keymap, Scroll, signal, Text, View, typ
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
-import { backText, wakeText } from "../lib/snooze";
 import { keyLabel } from "../lib/commands";
 import { agentMenu, confirmArchive, worktreeMenu } from "./actions";
 import { modeIcon } from "../lib/modeicons";
@@ -17,9 +16,6 @@ import { steady, stopAgent,
   coreStatus,
   canUndoArchive,
   undoArchive,
-  isSnoozed,
-  setSnoozedOpen,
-  snoozedOpen,
   startBot,
   botStarting,
   focusComposer,
@@ -122,7 +118,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
         </View>
       </If>
       <If when={!props.hovered || a().role === "bot" || away()}>
-      <If when={asleep() && quiet() && !isSnoozed(a())}>
+      <If when={asleep() && quiet()}>
         <View
           tooltip={tip(a().asleep ? "Snoozed: its CLI was stopped to save memory. Send a message to wake it." : "Stopped: its CLI isn't running. Open it and press Resume to go on.")}
           accessible
@@ -158,22 +154,9 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
       <If when={quiet() && a().role !== "service"}>
-        {/* One set to Remind Me Later says when it comes back. */}
-        <If
-          when={isSnoozed(a())}
-          else={
-            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-              {listTime(a().activityMs)}
-            </Text>
-          }
-        >
-          <View class="flex-row items-center gap-1" accessible accessibilityLabel={backText(a().snoozedUntil!)}>
-            <Icon name="clock" size={9} tint={tint("faint")} />
-            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-              {wakeText(a().snoozedUntil!)}
-            </Text>
-          </View>
-        </If>
+        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+          {listTime(a().activityMs)}
+        </Text>
       </If>
       </If>
     </View>
@@ -257,37 +240,6 @@ function SectionTitle(props: { title: string; count?: number }) {
   );
 }
 
-/** Agents set to Remind Me Later, folded at the sidebar's end ("Later"): a title that opens it, with how many. */
-function SnoozedSection(props: { list: () => Agent[] }) {
-  const list = () => props.list();
-  // The agent selected stays visible, even in a folded section.
-  const shown = () => (snoozedOpen() ? list() : list().filter((a) => a.id === selectedAgentId()));
-  return (
-    <If when={list().length > 0}>
-      <View class="gap-[1px]">
-        <View
-          role="button"
-          focusable
-          onPress={() => setSnoozedOpen(!snoozedOpen())}
-          accessibilityLabel={`${TIME_TITLES.snoozed}, ${list().length}. ${snoozedOpen() ? "Hide" : "Show"}`}
-          accessibilityState={{ expanded: snoozedOpen() }}
-          class="mx-2 flex-row items-center gap-1 rounded-[6px] px-2 pb-1 pt-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <Text class="text-[11px] font-medium text-faint">{TIME_TITLES.snoozed}</Text>
-          <Icon name={snoozedOpen() ? "chevron-down" : "chevron-right"} size={9} tint={tint("faint")} />
-          <View class="flex-1" />
-          <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-            {String(list().length)}
-          </Text>
-        </View>
-        <Each of={shown()} key={(a) => a.id}>
-          {(a) => <AgentRow agent={a} />}
-        </Each>
-      </View>
-    </If>
-  );
-}
-
 function Section(props: { k: TimeKey; list: () => Agent[] }) {
   const list = () => props.list();
   return (
@@ -302,14 +254,13 @@ function Section(props: { k: TimeKey; list: () => Agent[] }) {
   );
 }
 
-/** One list's sections: what needs you, what works, then by when it last moved; Later at the end. */
+/** One list's sections: what needs you, what works, then by when it last moved. */
 function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
   return (
     <View>
-      <Each of={TIME_ORDER.filter((k) => k !== "snoozed")} key={(k) => k}>
+      <Each of={TIME_ORDER} key={(k) => k}>
         {(k) => <Section k={k()} list={() => props.of()[k()]} />}
       </Each>
-      <SnoozedSection list={() => props.of().snoozed} />
     </View>
   );
 }

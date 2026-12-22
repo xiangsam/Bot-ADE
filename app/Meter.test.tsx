@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { limitLabel, usageRows } from "./src/ui/Meter";
 import { windowReset } from "./src/lib/limits";
-import { wakeText } from "./src/lib/snooze";
+import { wakeText } from "./src/lib/when";
 
 test("the meter's rows: what was sent and got back, the last reply's cache, cost and tool calls when known", () => {
   expect(usageRows({ context: 192_000, window: 400_000, input: 1_100_000, cached: 700_000, output: 8_500, lastCache: 0.48, cost: 5.82, tools: 30 })).toEqual([

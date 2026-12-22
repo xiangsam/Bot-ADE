@@ -56,8 +56,6 @@ export interface Agent {
   turn: number;
   unread: boolean;
   pinned?: boolean;
-  /** "Remind Me Later" until then (ms): out of the way until it passes, a new turn ends, or it needs you. */
-  snoozedUntil?: number;
   /** Snoozed: Shepherd stopped its CLI after it sat idle, to save memory. A message wakes it. */
   asleep?: boolean;
   /** When ADE sends it "continue" (its usage limit resets then). */

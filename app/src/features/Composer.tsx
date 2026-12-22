@@ -82,7 +82,7 @@ import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { isLimitNotice, limitReset, windowReset } from "../lib/limits";
 import { bindCommand } from "../lib/commands";
-import { wakeText } from "../lib/snooze";
+import { wakeText } from "../lib/when";
 import { modeIcon } from "../lib/modeicons";
 import { ASKS_PERMISSION, PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
 import { TextView } from "nsh/base";
