@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, messageTime, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
+import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -75,7 +75,8 @@ function copyMenu(items: Array<[label: string, text: string | undefined | (() =>
 }
 
 /** The reading column shared by the chat and the composer area under it. */
-export const COLUMN = "w-full max-w-[780px] self-center px-7";
+/** The chat's column, as wide as Settings ▸ Appearance ▸ Chat width says. */
+export const COLUMN = () => `w-full ${chatWidthClass()} self-center px-7`;
 
 /** Text with `backtick` spans in mono, the backticks dropped; fenced blocks stay as typed. */
 function InlineCode(props: { text: string; find?: RowFind }) {
@@ -133,7 +134,7 @@ function NoteRow(props: { text: string }) {
   // A computed: the note's row redraws only when its worker comes or goes, not on every agent update.
   const worker = computed(() => noteWorker(props.text, agents().map((x) => x.id)));
   return (
-    <View class={`${COLUMN} py-0.5`} onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}>
+    <View class={`${COLUMN()} py-0.5`} onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}>
       <View
         role={worker() ? "button" : undefined}
         focusable={!!worker()}
@@ -174,7 +175,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
   return (
     <If when={!isDreamItem(props.item())} else={<DreamNote ts={props.item().ts} />}>
     <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
-    <View class={`${COLUMN} group items-end gap-1 py-2`}>
+    <View class={`${COLUMN()} group items-end gap-1 py-2`}>
       <If when={props.item().from === "parent"}>
         <Text class="text-[11px] text-faint">From the parent agent</Text>
       </If>
@@ -205,7 +206,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
 function DreamNote(props: { ts?: string }) {
   const text = () => (clockTime(props.ts) ? `Shepherd dreamt · ${clockTime(props.ts)}` : "Shepherd dreamt");
   return (
-    <View class={`${COLUMN} flex-row items-center justify-center gap-1.5 py-2`} accessibilityLabel={text()} tooltip={tip(fullTime(props.ts))}>
+    <View class={`${COLUMN()} flex-row items-center justify-center gap-1.5 py-2`} accessibilityLabel={text()} tooltip={tip(fullTime(props.ts))}>
       <Icon name="moon" size={11} tint={tint("faint")} />
       <Text class="text-[11px] font-medium text-muted-foreground">{text()}</Text>
     </View>
@@ -353,7 +354,7 @@ function QueuedAction(props: { label: string; hidden?: boolean; tooltip?: string
 /** Under a message that never reached the CLI: why, and what to do with it. */
 function UnsentNote(props: { agentId: string; item: PendingSend }) {
   return (
-    <View class={`${COLUMN} -mt-1 flex-row flex-wrap items-center justify-end gap-1 pb-2 pr-1`} role="group" accessibilityLabel={`Not sent: ${props.item.failed}`}>
+    <View class={`${COLUMN()} -mt-1 flex-row flex-wrap items-center justify-end gap-1 pb-2 pr-1`} role="group" accessibilityLabel={`Not sent: ${props.item.failed}`}>
       <Icon name="warning" size={11} tint={tint("destructive")} />
       <Text class="text-[11px] text-destructive" tooltip={tip(props.item.failed)}>
         Not sent
@@ -380,7 +381,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   ];
   return (
     <View
-      class={`${COLUMN} items-end gap-1 py-2`}
+      class={`${COLUMN()} items-end gap-1 py-2`}
       role="group"
       accessibilityLabel={`Queued: ${text() || `${n()} image${n() === 1 ? "" : "s"}`}`}
       onContextMenu={(e) => !local() && Menu.popup(queuedMenu(), e.pagePosition)}
@@ -430,7 +431,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     if (/^(https?|mailto):/i.test(url)) void openUrl(url);
   };
   return (
-    <View class={`${COLUMN} group py-2`}>
+    <View class={`${COLUMN()} group py-2`}>
       <View class="min-w-0" tooltip={tip(messageTime(props.item().ts))} onContextMenu={(e) =>
           // Built when the menu opens: scanning for code blocks on every streamed chunk costs a reply's length each time.
           copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])(e)
@@ -469,7 +470,7 @@ export function thoughtLabel(start: string | undefined, end: string | undefined)
 function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }>; endTs?: string }) {
   const open = () => !!expanded()[props.item().id];
   return (
-    <View class={`${COLUMN} py-[2px]`}>
+    <View class={`${COLUMN()} py-[2px]`}>
       <View
         role="button"
         focusable
@@ -530,7 +531,7 @@ function LiveActivity(props: { agentId: string }) {
   const secs = () => Math.max(0, Math.floor((now() - shownAt()) / 1000));
   return (
     <If when={text()}>
-      <View class={`${COLUMN} py-[2px] transition-opacity duration-150 ${stepRunning() ? "opacity-0" : "opacity-100"}`} accessibilityElementsHidden={stepRunning()} accessibilityLiveRegion="polite" accessibilityLabel={text()!}>
+      <View class={`${COLUMN()} py-[2px] transition-opacity duration-150 ${stepRunning() ? "opacity-0" : "opacity-100"}`} accessibilityElementsHidden={stepRunning()} accessibilityLiveRegion="polite" accessibilityLabel={text()!}>
         <View class="-ml-1.5 flex-row items-center gap-1.5 self-start px-1.5 py-[3px]">
           <Breathe>
             <Icon name="sparkle" size={13} tint={tint("muted-foreground")} />
@@ -722,8 +723,8 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
   // A step that started a worker shows as that worker's live card instead; a workflow as its run.
   return (
     <If when={!isWorkflow()} else={<WorkflowCard agent={props.agent} item={props.item} find={props.find} />}>
-    <If when={!dispatchOf(props.item())} else={<View class={COLUMN}><DispatchCard id={dispatchOf(props.item())!} /></View>}>
-    <View class={`${COLUMN} py-[2px]`}>
+    <If when={!dispatchOf(props.item())} else={<View class={COLUMN()}><DispatchCard id={dispatchOf(props.item())!} /></View>}>
+    <View class={`${COLUMN()} py-[2px]`}>
       <View class="max-w-full flex-row items-center gap-1 self-start">
       <View
         role="button"
@@ -940,7 +941,7 @@ function WorkflowCard(props: { agent: string; item: () => Extract<ChatItem, { ki
   const groups = computed(() => workflowGroups(wf()));
   const full = () => (props.item().resultChars ? fullOutputOf(props.agent, id()) : undefined);
   return (
-    <View class={`${COLUMN} py-[2px]`}>
+    <View class={`${COLUMN()} py-[2px]`}>
       <View
         role="button"
         focusable
@@ -1045,7 +1046,7 @@ export const quietCommand = (text: string) => QUIET_COMMANDS.has(text.trim().spl
 
 function Divider(props: { text: string; color?: string }) {
   return (
-    <View class={`${COLUMN} flex-row items-center gap-3 py-2`}>
+    <View class={`${COLUMN()} flex-row items-center gap-3 py-2`}>
       <View class="h-px flex-1 bg-line" />
       <Text class={`text-[11px] font-medium ${props.color ?? "text-muted-foreground"}`} style={{ numberOfLines: 2 }}>
         {props.text}
@@ -1060,7 +1061,7 @@ function CommandRow(props: { item: () => Extract<ChatItem, { kind: "command" }>;
   // A divider with nothing above it divides nothing (until earlier rows come in above it).
   return (
     <If when={!divider()} else={<If when={!props.first} else={<View />}><Divider text={divider()!} /></If>}>
-    <View class={`${COLUMN} items-end gap-1 py-1.5`}>
+    <View class={`${COLUMN()} items-end gap-1 py-1.5`}>
       <View class={`rounded-full border px-2.5 py-[3px] transition-colors duration-150 ${props.find?.rowCurrent ? "border-[#e0b000] bg-[#ffd60a]/40 dark:bg-[#ffd60a]/25" : props.find?.row ? "border-border bg-find" : "border-border bg-well"}`}>
         <Text class="font-mono text-[12px] text-foreground">{props.item().text}</Text>
       </View>
@@ -1078,7 +1079,7 @@ function SystemRow(props: { item: () => Extract<ChatItem, { kind: "system" }> })
   const color = () => (props.item().tone === "error" ? "text-destructive" : props.item().tone === "warn" ? "text-warning" : "text-muted-foreground");
   return (
     <If when={props.item().tone === "recap"} else={<Divider text={props.item().text} color={color()} />}>
-      <View class={COLUMN}>
+      <View class={COLUMN()}>
         <RecapCard text={props.item().text} />
       </View>
     </If>
@@ -1206,7 +1207,11 @@ function spanText(steps: readonly ChatItem[]): string {
   return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
 }
 
-export type Fold = { head: boolean; headId: string; open: boolean; summary: string; failed: number };
+/** `live`: the stretch the agent is in now, shown as a queue: its summary line, then only its
+ * last LIVE_ROWS steps (`tail`) until the summary is pressed. */
+export type Fold = { head: boolean; headId: string; open: boolean; summary: string; failed: number; live?: true; tail?: true };
+/** While a turn goes on, its current stretch of steps shows at most this many rows under its summary. */
+export const LIVE_ROWS = 4;
 
 /** Which rows fold: index → its stretch. `live`: the agent is still in a turn, so the last
  * stretch stays open while it grows. `forced`: rows a find match is in (their stretch opens). */
@@ -1227,7 +1232,7 @@ function foldText(steps: readonly ChatItem[]): { summary: string; failed: number
 }
 
 /** Each stretch's fold objects, by its first step: dropped with the item. */
-const foldsSeen = new WeakMap<ChatItem, { head?: Fold; rest?: Fold }>();
+const foldsSeen = new WeakMap<ChatItem, { head?: Fold; rest?: Fold; tail?: Fold }>();
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
   // A dispatched worker's card, or a workflow's, stays in sight: it ends a stretch instead of folding into it.
@@ -1241,25 +1246,30 @@ export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Recor
     while (j < items.length && isStep(items[j])) j++;
     const done = j < items.length || !live;
     const steps = items.slice(i, j);
-    if (done && steps.length >= 2 && !steps.some((s) => s.kind === "tool" && s.status === "running")) {
+    const settled = done && steps.length >= 2 && !steps.some((s) => s.kind === "tool" && s.status === "running");
+    // The stretch still growing: a queue once it has more rows than fit (the summary takes one).
+    const queue = !settled && !done && steps.length > LIVE_ROWS + 1;
+    if (settled || queue) {
       const headId = items[i].id;
       let open = !!opened[`fold:${headId}`];
       for (let k = i; k < j; k++) if (forced.has(k)) open = true;
       const { summary, failed } = foldText(steps);
-      const keep = (head: boolean): Fold => {
+      const keep = (kind: "head" | "rest" | "tail"): Fold => {
         // The same object as last time when nothing in it changed: its rows aren't touched.
         let seen = foldsSeen.get(items[i]);
         if (!seen) foldsSeen.set(items[i], (seen = {}));
-        const was = head ? seen.head : seen.rest;
-        if (was && was.open === open && was.summary === summary && was.failed === failed) return was;
-        const f = { head, headId, open, summary, failed };
-        if (head) seen.head = f;
-        else seen.rest = f;
+        const was = seen[kind];
+        if (was && was.open === open && was.summary === summary && was.failed === failed && !!was.live === queue) return was;
+        const f: Fold = { head: kind === "head", headId, open, summary, failed };
+        if (queue) f.live = true;
+        if (kind === "tail") f.tail = true;
+        seen[kind] = f;
         return f;
       };
-      const head = keep(true);
-      const rest = j - i > 1 ? keep(false) : head;
-      for (let k = i; k < j; k++) out.set(k, k === i ? head : rest);
+      const head = keep("head");
+      const rest = j - i > 1 ? keep("rest") : head;
+      const tail = queue ? keep("tail") : rest;
+      for (let k = i; k < j; k++) out.set(k, k === i ? head : k >= j - LIVE_ROWS && queue ? tail : rest);
     }
     i = j;
   }
@@ -1268,7 +1278,7 @@ export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Recor
 
 function FoldRow(props: { fold: Fold }) {
   return (
-    <View class={`${COLUMN} py-[2px]`}>
+    <View class={`${COLUMN()} py-[2px]`}>
       <View
         role="button"
         focusable
@@ -1338,7 +1348,7 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   // summary stays the same view as the fold opens and closes; only the rows under it come and go.
   // A quiet command (a setting the composer shows) isn't drawn at all.
   const quiet = () => kind() === "command" && quietCommand((props.item() as Extract<ChatItem, { kind: "command" }>).text);
-  const hidden = () => quiet() || (!!fold() && !fold()!.open && !fold()!.head);
+  const hidden = () => quiet() || (!!fold() && !fold()!.open && !fold()!.head && !fold()!.tail);
   return (
     <If when={!hidden()} else={<Seen id={id()} />}>
       <Enter id={id()}>
@@ -1346,7 +1356,7 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
           <If when={fold()?.head}>
             <FoldRow fold={fold()!} />
           </If>
-          <If when={!fold() || fold()!.open}>
+          <If when={!fold() || fold()!.open || fold()!.tail}>
             {kind() === "user" ? (
               <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
             ) : kind() === "assistant" ? (

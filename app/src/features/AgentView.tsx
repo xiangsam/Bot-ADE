@@ -364,7 +364,7 @@ function ChatBody(props: { id: string; shown: boolean }) {
         </View>
       </If>
       <ChatView agentId={props.id} />
-      <View class={`${COLUMN} relative gap-2.5 pb-4 pt-1`}>
+      <View class={`${COLUMN()} relative gap-2.5 pb-4 pt-1`}>
         {/* Toasts over the composer, centred on it, while this chat shows. */}
         <If when={props.shown}>
           <Toasts docked />

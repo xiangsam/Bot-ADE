@@ -27,7 +27,7 @@ import {
   settings,
   settingsWindow,
   toast,
-  type ChatTextSize,
+  type ChatTextSize, type ChatWidth,
   type SettingsPane,
 } from "../store";
 import { Button } from "../ui/Button";
@@ -577,6 +577,18 @@ function Appearance() {
             { value: "system", label: tr("System") },
             { value: "light", label: tr("Light") },
             { value: "dark", label: tr("Dark") },
+          ]}
+        />
+      </Row>
+      <Row label={tr("Chat width")}>
+        <Segmented<ChatWidth>
+          label={tr("Chat width")}
+          value={settings().chatWidth ?? "default"}
+          onChange={(v) => setSetting("chatWidth", v === "default" ? undefined : v)}
+          options={[
+            { value: "narrow", label: tr("Narrow") },
+            { value: "default", label: tr("Medium") },
+            { value: "wide", label: tr("Wide") },
           ]}
         />
       </Row>

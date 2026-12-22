@@ -2315,6 +2315,7 @@ export async function installUpdate() {
 
 // ---- Settings (⌘,): kept in the core's prefs ---------------------------------------------------
 export type ChatTextSize = "small" | "default" | "large";
+export type ChatWidth = "narrow" | "default" | "wide";
 export interface Settings {
   /** false: Shepherd doesn't look for updates by itself (Settings ▸ General ▸ Updates). */
   autoUpdate?: boolean;
@@ -2327,6 +2328,8 @@ export interface Settings {
   /** Which notifications to show; unset is on. */
   notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean; sound?: boolean };
   chatText?: ChatTextSize;
+  /** How wide the chat's column reads; unset is the middle one. */
+  chatWidth?: ChatWidth;
   /** Light or dark whatever the system shows; absent follows the system. */
   theme?: "light" | "dark";
   terminalFont?: number;
@@ -2343,7 +2346,7 @@ export interface Settings {
   /** The app's language (lib/i18n.ts); unset is English. */
   language?: "en" | "zh";
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -2363,6 +2366,11 @@ export function setSetting<K extends keyof Settings>(key: K, value: Settings[K])
 }
 /** Is this notification on (unset counts as on)? */
 export const notifyOn = (k: keyof NonNullable<Settings["notify"]>) => settings().notify?.[k] !== false;
+/** The chat column's widest: narrow is the old 780pt, then 900pt and 1080pt. */
+export function chatWidthClass() {
+  const w = settings().chatWidth;
+  return w === "narrow" ? "max-w-[780px]" : w === "wide" ? "max-w-[1080px]" : "max-w-[900px]";
+}
 /** The chat's reading text: size and line height for the chosen size. */
 export function chatTextClass() {
   const t = settings().chatText;

@@ -376,6 +376,27 @@ test("folded steps: a finished stretch of two or more becomes one summary line",
   expect(foldSummary([{ id: "x", kind: "thinking", text: "" }, { id: "y", kind: "thinking", text: "" }] as any)).toBe("Thought 2 times");
 });
 
+test("the stretch at work is a queue: its summary, then its last rows; pressed, all of it; done, one line", async () => {
+  const { foldsOf, LIVE_ROWS } = await import("./src/features/ChatView");
+  const t = (id: string, status = "done") => ({ id, kind: "tool", name: "Bash", title: id, status });
+  const steps = (n: number) => Array.from({ length: n }, (_, k) => t(`s${k}`, k === n - 1 ? "running" : "done"));
+  // Short enough to show whole: not folded.
+  const few: any[] = [{ id: "u", kind: "user", text: "go" }, ...steps(LIVE_ROWS + 1)];
+  expect(foldsOf(few, true, {}).size).toBe(0);
+  const many: any[] = [{ id: "u", kind: "user", text: "go" }, ...steps(LIVE_ROWS + 4)];
+  const f = foldsOf(many, true, {});
+  const head = f.get(1)!;
+  expect([head.head, head.live, head.open]).toEqual([true, true, false]);
+  const tails = [...f.entries()].filter(([, x]) => x.tail).map(([i]) => i);
+  expect(tails).toEqual(Array.from({ length: LIVE_ROWS }, (_, k) => many.length - LIVE_ROWS + k));
+  expect(f.get(2)!.tail).toBeUndefined();
+  expect(foldsOf(many, true, { "fold:s0": true }).get(2)!.open).toBe(true);
+  // The turn over: one line, closed, no tail.
+  const over = many.map((x) => ({ ...x, status: x.kind === "tool" ? "done" : undefined }));
+  const g = foldsOf(over, false, {});
+  expect([g.get(1)!.live, [...g.values()].some((x) => x.tail)]).toEqual([undefined, false]);
+});
+
 test("the bot's chat: ADE notes, dispatched workers, and steps that stay in sight", async () => {
   const { dispatchOf, isAdeNote, foldsOf } = await import("./src/features/ChatView");
   expect(isAdeNote("[ADE] Worker “x” finished its turn.")).toBe(true);
