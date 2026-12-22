@@ -28,6 +28,8 @@ export function TerminalPane(props: { agentId: string }) {
   const mouse = new MouseModes();
   const notches = new WheelNotches();
   let box = { width: 0, height: 0 };
+  /** Whether the program has the mouse now: the wheel is taken from the terminal then. */
+  const mouseOn = signal(false);
   const queued: string[] = [];
   const status = signal<"attaching" | "live" | "closed" | "error">("attaching");
   const error = signal("");
@@ -41,6 +43,7 @@ export function TerminalPane(props: { agentId: string }) {
   const offData = core.on("term.data", (d: { stream: string; data: string }) => {
     if (d.stream !== stream) return;
     mouse.feed(d.data);
+    if (mouse.on !== mouseOn()) mouseOn.set(mouse.on);
     const data = faint(d.data);
     if (term) term.write(data);
     else queued.push(data);
@@ -52,6 +55,7 @@ export function TerminalPane(props: { agentId: string }) {
     terminalResets++;
     queued.length = 0;
     mouse.reset();
+    mouseOn.set(false);
     faint = faintFilter(tint("terminal-foreground"), tint("terminal"));
     term?.reset();
     term?.write(HIDE_CURSOR);
@@ -136,6 +140,7 @@ export function TerminalPane(props: { agentId: string }) {
       if (stream) core.notify("term.detach", { stream });
       stream = null;
       mouse.reset();
+      mouseOn.set(false);
       term?.reset?.();
       term?.write(HIDE_CURSOR);
       // A new terminal (Resume): an earlier error is about the old one.
@@ -156,22 +161,7 @@ export function TerminalPane(props: { agentId: string }) {
 
   return (
     <View class="flex-1 bg-terminal">
-      <View
-        class="flex-1 px-3 pt-2 pb-1"
-        onLayout={(e) => (box = { width: e.bounds.size.width, height: e.bounds.size.height })}
-        // Heard beside the terminal's own scrolling, which has nothing to scroll in a program's
-        // alternate screen: a notch to the program, at the cell under the pointer.
-        onWheel={(e) => {
-          if (!stream || !mouse.on || !size.cols || !size.rows) return;
-          const n = notches.take(e.delta.y, e.deltaMode);
-          if (!n) return;
-          const cellW = Math.max(1, (box.width - 24) / size.cols);
-          const cellH = Math.max(1, (box.height - 12) / size.rows);
-          const col = Math.min(size.cols, Math.floor((e.position.x - 12) / cellW) + 1);
-          const row = Math.min(size.rows, Math.floor((e.position.y - 8) / cellH) + 1);
-          core.notify("term.input", { stream, data: wheelBytes(n, col, row, mouse.sgr) });
-        }}
-      >
+      <View class="flex-1 px-3 pt-2 pb-1" onLayout={(e) => (box = { width: e.bounds.size.width, height: e.bounds.size.height })}>
         <Terminal
           ref={(r) => {
             term = r;
@@ -198,6 +188,26 @@ export function TerminalPane(props: { agentId: string }) {
             else if (reachable()) attach();
           }}
         />
+        {/* The program has the mouse (Claude Code's fullscreen TUI scrolls its own transcript): a
+            layer over the terminal takes the wheel, so the terminal doesn't scroll as well, and
+            sends each notch to the program at the cell under the pointer. A press focuses it. */}
+        <If when={mouseOn()}>
+          <View
+            class="absolute inset-0"
+            accessibilityLabel="Terminal scroll"
+            onPress={() => term?.focus()}
+            onWheel={(e) => {
+              if (!stream || !size.cols || !size.rows) return;
+              const n = notches.take(e.delta.y, e.deltaMode);
+              if (!n) return;
+              const cellW = Math.max(1, (box.width - 24) / size.cols);
+              const cellH = Math.max(1, (box.height - 12) / size.rows);
+              const col = Math.min(size.cols, Math.floor((e.position.x - 12) / cellW) + 1);
+              const row = Math.min(size.rows, Math.floor((e.position.y - 8) / cellH) + 1);
+              core.notify("term.input", { stream, data: wheelBytes(n, col, row, mouse.sgr) });
+            }}
+          />
+        </If>
       </View>
       {/* Revoked or out of date, the hub has stopped trying: say so, without a spinner. */}
       <If when={machineDown()}>
