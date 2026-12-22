@@ -218,6 +218,23 @@ test("New Agent is a short menu: the workspace in view, then each CLI; nothing r
   expect(lastCreate(app)).toMatchObject({ provider: "claude", machine: "buildbox", prompt: "Port the lexer" });
 });
 
+test("a file a reply names opens in Shepherd's viewer, read from the agent's machine", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Port the parser");
+  await app.waitUntil(() => callList(app).includes("files.list"));
+  await app.press("Play show file");
+  await app.waitFor("label:File src/parse.ts");
+  await app.waitFor("text:/export function parse/");
+  expect(app.shows("text:src · buildbox")).toBe(true);
+  expect(callList(app)).toContain("files.read");
+  // No editor of this Mac's for a file on buildbox: only Copy Path.
+  await app.press("label:File Actions");
+  expect(app.menu()!.map((e) => e.label)).toEqual(["Copy Path"]);
+  // Esc closes it.
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("label:File src/parse.ts"));
+});
+
 test("an image not fetched yet is a placeholder tile, then the image", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Port the parser");

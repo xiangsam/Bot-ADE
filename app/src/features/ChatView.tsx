@@ -9,7 +9,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
+import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -413,7 +413,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
 }
 
 function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind; reply?: Reply }) {
-  // Paths of the project's files become links that open in the editor (at the line, if given).
+  // Paths of the project's files become links that open in Shepherd's viewer (at the line, if given).
   // In a sub-agent's sheet the files are its agent's: its chat key starts with that agent's id.
   const owner = () => ownerOf(props.agent);
   // Computed: the working agent changes every 60 ms, its folder and files hardly ever, and linking
@@ -423,7 +423,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   const shown = computed(() => (props.find?.ranges.length ? props.item().text : linkFiles(props.item().text, cwd(), files())));
   const onLink = ({ url }: { url: string }) => {
     const f = parseFileLink(url);
-    if (f) return openProjectFile(owner(), f.path, f.line);
+    if (f) return showProjectFile(owner(), f.path, f.line);
     // The machine's own localhost isn't this Mac's: copied, as the scripts menu does.
     if (/^https?:/i.test(url) && remoteLoopback(url, owner())) {
       return void Clipboard.writeText(url).then(() => toast(`Copied ${url} (it is on ${machineName(agentById(owner())?.machine)})`), () => {});

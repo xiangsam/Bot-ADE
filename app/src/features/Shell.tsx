@@ -37,7 +37,7 @@ import { steady,
   filesOf,
   forkAgent,
   interrupt,
-  openProjectFile,
+  showProjectFile,
   openAtMatch,
   searchMessages,
   type MessageHit,
@@ -462,7 +462,7 @@ export function CommandPalette() {
     }
     else if (id === "archive" && a) confirmArchive(a.id, a.title, a.state !== "ended");
     else if (id.startsWith("go:")) select(id.slice(3));
-    else if (id.startsWith("file:") && a) openProjectFile(a.id, id.slice(5));
+    else if (id.startsWith("file:") && a) showProjectFile(a.id, id.slice(5));
     else if (id.startsWith("msg:")) {
       const h = hits()[Number(id.slice(4))];
       if (h) void openAtMatch(h.id, found().q, h.item);

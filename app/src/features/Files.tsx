@@ -2,10 +2,10 @@
 // not), and one file at a time, read-only. The core reads them where the agent runs, so an agent on
 // another machine shows that machine's files.
 import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
-import { Input, TextView } from "nsh/base";
-import { Menu } from "nsh/desktop";
+import { Dialog, Input, TextView } from "nsh/base";
+import { Menu, windowState } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { agentById, capsOf, draftOf, errorText, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, type FileText } from "../store";
+import { agentById, capsOf, closeFileSheet, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -353,5 +353,137 @@ export function FilesPanel(props: { id: string }) {
         </If>
       </If>
     </View>
+  );
+}
+
+// ---- the file viewer: a file the agent's reply names, opened over the window ---------------------
+const LINE_H = 17;
+
+/** A project file in a sheet over the window (a reply's file link, ⌘K's files): Markdown rendered
+ * with its source a switch away, other text with line numbers, scrolled to the line named. The
+ * file is read through the core, so a remote agent's file shows the same. */
+export function FileSheet() {
+  const f = () => fileSheet();
+  const shown = signal<FileText | null>(null);
+  const error = signal<string | null>(null);
+  const source = signal(false);
+  let scroll: { scrollTo(o: { y: number; animated?: boolean }): void } | undefined;
+  let seq = 0;
+  effect(() => {
+    const at = f();
+    const my = ++seq;
+    untracked(() => {
+      shown.set(null);
+      error.set(null);
+      source.set(false);
+    });
+    if (!at) return;
+    readProjectFile(at.id, at.path).then(
+      (r) => {
+        if (my !== seq) return;
+        shown.set(r);
+        // The line named: a few lines of context above it.
+        if (at.line && !isMarkdownPath(at.path)) queueMicrotask(() => scroll?.scrollTo({ y: Math.max(0, (at.line! - 4) * LINE_H), animated: false }));
+      },
+      (e) => my === seq && error.set(errorText(e, at.id)),
+    );
+  });
+  const rendered = () => isMarkdownPath(f()?.path ?? "") && !source();
+  const lines = () => (shown()?.text ?? "").replace(/\n$/, "").split("\n");
+  const cut = () => lines().length > VIEW_LINES;
+  const body = () => (cut() ? lines().slice(0, VIEW_LINES) : lines());
+  const numbers = () => body().map((_, i) => String(i + 1)).join("\n");
+  const remote = () => isRemote(agentById(f()?.id ?? ""));
+  const name = () => (f()?.path ?? "").slice((f()?.path ?? "").lastIndexOf("/") + 1);
+  const where = () => {
+    const p = f()?.path ?? "";
+    const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+    const m = remote() ? machineName(agentById(f()!.id)?.machine) : "";
+    return [dir, m].filter(Boolean).join(" · ");
+  };
+  const onMarkdownLink = ({ url }: { url: string }) => {
+    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
+    const at = f();
+    const to = at && linkedPath(at.path, url);
+    if (at && to && (filesOf(at.id) ?? []).includes(to)) showProjectFile(at.id, to);
+  };
+  const more = (e?: { pagePosition?: { x: number; y: number } }) => {
+    const at = f();
+    if (!at) return;
+    Menu.popup(
+      [
+        ...(capsOf(at.id).openIn ? [{ label: "Open in Editor", symbol: "arrow.up.forward.app", onSelect: () => openProjectFile(at.id, at.path, at.line) }] : []),
+        { label: "Copy Path", symbol: "doc.on.doc", onSelect: () => Clipboard.writeText(at.path).then(() => toast("Copied the path"), () => {}) },
+      ],
+      e?.pagePosition,
+    );
+  };
+  return (
+    <Dialog
+      open={!!f()}
+      onOpenChange={(e) => !e.open && closeFileSheet()}
+      closeOnEscape
+      accessibilityLabel={`File ${f()?.path ?? ""}`}
+      animation="fade"
+      style={{ height: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 96) }}
+      class="mx-auto my-auto w-[860px] max-w-[92%] overflow-hidden rounded-[14px] border border-border bg-background shadow-2xl"
+    >
+      <View class="h-[46px] flex-row items-center gap-2 border-b border-line pl-4 pr-2">
+        <Icon name={remote() ? "globe" : "doc"} size={13} tint={tint("faint")} />
+        <Text role="header" class="shrink text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+          {name()}
+        </Text>
+        <Text class="min-w-0 flex-1 text-[12px] text-faint" style={{ numberOfLines: 1 }}>
+          {where()}
+        </Text>
+        <If when={!shown() && !error()}>
+          <Spinner size={11} />
+        </If>
+        <If when={isMarkdownPath(f()?.path ?? "")}>
+          <Segmented
+            label="Show"
+            value={source() ? "source" : "preview"}
+            onChange={(v) => source.set(v === "source")}
+            options={[
+              { value: "preview", label: "Preview" },
+              { value: "source", label: "Source" },
+            ]}
+          />
+        </If>
+        <IconButton icon="more" label="File Actions" size="small" tone="muted" onPress={more} />
+        <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={closeFileSheet} />
+      </View>
+      <If
+        when={shown()?.text !== undefined}
+        else={
+          <Text class="px-4 py-3 text-[12px] text-muted-foreground">
+            {error() ?? (shown()?.binary ? "A binary file: nothing to show as text." : "Loading…")}
+          </Text>
+        }
+      >
+        <If when={rendered()}>
+          <Scroll class="min-h-0 flex-1" contentClass="px-6 pb-6 pt-3">
+            <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} classes={markdownClasses("text-[14px] leading-[22px]")} />
+          </Scroll>
+        </If>
+        <If when={!rendered()}>
+          <Scroll class="min-h-0 flex-1" contentClass="pb-4 pt-2" ref={(r: any) => (scroll = r)}>
+            <View class="flex-row">
+              <Text class="w-[52px] shrink-0 select-none pr-3 text-right font-mono text-[11px] text-faint" style={{ lineHeight: LINE_H, fontVariant: ["tabular-nums"] }}>
+                {numbers()}
+              </Text>
+              <Scroll horizontal class="min-w-0 flex-1" contentClass="pr-4">
+                <Text class="select-text font-mono text-[12px] text-foreground" style={{ lineHeight: LINE_H }}>{body().join("\n")}</Text>
+              </Scroll>
+            </View>
+          </Scroll>
+        </If>
+        <If when={cut() || shown()?.truncated}>
+          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-muted-foreground">
+            {cut() ? `Showing the first ${VIEW_LINES.toLocaleString()} lines.` : `Showing the first ${sizeText(shown()!.text!.length)}.`}
+          </Text>
+        </If>
+      </If>
+    </Dialog>
   );
 }

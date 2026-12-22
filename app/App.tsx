@@ -14,6 +14,7 @@ import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
 import { InstallSheet } from "./src/features/Welcome";
 import { DreamSheet, RoutineSheet } from "./src/features/BotHub";
 import { toggleUsage, UsageSheet } from "./src/features/Usage";
+import { FileSheet } from "./src/features/Files";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
@@ -289,6 +290,7 @@ function App() {
       <RoutineSheet />
       <DreamSheet />
       <UsageSheet />
+      <FileSheet />
       <Window
         id="settings"
         open={settingsWindow().open}

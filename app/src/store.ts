@@ -611,6 +611,16 @@ export function fileSetOf(id: string): Set<string> {
 
 /** Open one of an agent's project files (a path relative to its folder) in the editor, at a line
  * when given. Anything else is refused here and again by the core: links come from replies. */
+/** The file open in Shepherd's own viewer (a sheet over the window): one of an agent's project
+ * files, read through the core, so it is the same for a remote agent's. */
+const fileSheetSig = signal<{ id: string; path: string; line?: number } | null>(null);
+export const fileSheet = () => fileSheetSig();
+export function showProjectFile(id: string, rel: string, line?: number) {
+  if (!agentsById()[id] || !fileSetOf(id).has(rel)) return toast("That isn't one of this project's files.", "error");
+  fileSheetSig.set({ id, path: rel, line });
+}
+export const closeFileSheet = () => fileSheetSig.set(null);
+
 export function openProjectFile(id: string, rel: string, line?: number) {
   if (!agentsById()[id] || !fileSetOf(id).has(rel)) return toast("That isn't one of this project's files.", "error");
   // Its files are on that machine, where no editor of this Mac's can open them.

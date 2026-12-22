@@ -25,7 +25,8 @@ Promise.all([
   import("../src/features/BotHub"),
   import("../src/features/ChatView"),
   import("../src/features/Shell"),
-]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet }, chatView, { EmptyState }]) => {
+  import("../src/features/Files"),
+]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet }, chatView, { EmptyState }, { FileSheet }]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
@@ -84,6 +85,7 @@ Promise.all([
           <Control label="Play short image wait" run={() => (chatView.pendingImage.waitMs = 300)} />
           <Control label="Play select parser" run={() => store.select("buildbox:b1")} />
           <Control label="Play start here" run={startHere} />
+          <Control label="Play show file" run={() => store.showProjectFile("buildbox:b1", "src/parse.ts", 2)} />
           <Control label="Play bare buildbox" run={() => (state.bareBuildbox = true)} />
           <Control label="Play parser row" run={() => emit("chat.items", { id: "buildbox:b1", items: [{ id: "r2", kind: "assistant", text: "Found the bug in the lexer." }] })} />
           <Control label="Play buildbox worktrees" run={() => emit("worktrees", { machine: "buildbox" })} />
@@ -99,6 +101,7 @@ Promise.all([
             <NewWorkspaceDialog />
           </If>
           <DreamSheet />
+          <FileSheet />
         </View>
       </View>
     </Window>
