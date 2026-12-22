@@ -195,3 +195,26 @@ test("the Inbox is every thread's results as bubbles; Reply answers in the bubbl
   // Shown as the user's bubble with what it answers.
   await app.waitFor("text:↩ Drafted the release notes.");
 });
+
+test("the Inbox marks a reply asking the user to decide until it is read; another thread's queue shows under the timeline", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("Play decision");
+  await app.waitFor("text:/Option A: ship the notes today/");
+  await app.waitFor("label:Needs your call. Mark as Read");
+  // Marked by hand, and back.
+  await app.press("label:Needs your call. Mark as Read");
+  await app.waitFor("label:Read. Mark as Needing Your Call");
+  expect(callList(app)).toContain("inbox.markDecision");
+  await app.press("label:Read. Mark as Needing Your Call");
+  await app.waitFor("label:Needs your call. Mark as Read");
+  // Answered by replying to it: read.
+  await app.press("label:Reply in Release notes >> nth=1");
+  await app.type("Message", "A");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:Read. Mark as Needing Your Call");
+  // #app's queued message, with its actions.
+  await app.waitFor("label:Queued for #app: And the logs");
+  await app.press("label:Remove");
+  await app.waitUntil(() => callList(app).includes("agents.unqueue"));
+});

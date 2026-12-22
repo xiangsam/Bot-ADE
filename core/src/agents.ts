@@ -28,7 +28,7 @@ import { listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { botAllow, botDir, inboxFeed, matchThread, prepareBotFolder, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { botAllow, botDir, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -4485,6 +4485,58 @@ export class AgentManager extends EventEmitter {
     const key = title ? projectKey(title) : null;
     if (key && this.knownProject(key)) return this.view(await this.ensureProjectThread(key, title));
     return this.create({ provider: "claude", cwd: prepareBotFolder(), title: title || "New Thread", role: "bot", thread: { kind: "custom" } });
+  }
+
+  /** The decisions still waiting on the user: replies in Shepherd's threads that ask for one,
+   * not marked read. For the bot (`ade decisions`). */
+  openDecisions() {
+    const read = this.state.state.decisionsRead ?? {};
+    const out: { key: string; thread: string; title: string; text: string; ts?: string }[] = [];
+    for (const t of this.threadRefs()) {
+      this.unshelve(t.s);
+      for (const it of t.s.list()) {
+        if (it.kind !== "assistant" || !isDecisionRequest(it.text)) continue;
+        const key = `${t.id}:${it.id}`;
+        if ((read[key] ?? 0) > 0) continue;
+        out.push({ key, thread: t.kind === "general" ? "inbox" : t.kind === "project" ? t.project ?? t.title : t.title, title: t.kind === "general" ? "Inbox" : t.title, text: snippet(it.text, 400), ts: it.ts });
+      }
+    }
+    return out;
+  }
+
+  /** The bot marks decisions handled: by key, or every open one of a thread. */
+  markDecisionsRead(which: string) {
+    const q = String(which ?? "").trim();
+    if (!q) throw new Error("Say which decision (its key from `ade decisions`) or thread.");
+    const open = this.openDecisions();
+    let keys = open.filter((d) => d.key === q).map((d) => d.key);
+    if (!keys.length) {
+      const t = matchThread(q, this.threadRefs());
+      if (!t) throw new HcError(`No decision or thread “${q}”. \`ade decisions\` lists them.`, "not_found");
+      keys = open.filter((d) => d.key.startsWith(`${t.id}:`)).map((d) => d.key);
+    }
+    for (const k of keys) this.markDecision(k, true);
+    return { read: keys };
+  }
+
+  /** The Inbox's decisions as read or unread again (see State.decisionsRead). */
+  decisions(): Record<string, number> {
+    return this.state.state.decisionsRead ?? {};
+  }
+
+  /** Mark one of the Inbox's decisions read (or unread again); the newest 1,000 are kept. */
+  markDecision(key: string, read: boolean): Record<string, number> {
+    const k = String(key ?? "").trim();
+    if (!k || k.length > 300) throw new Error("No such decision.");
+    const map = { ...(this.state.state.decisionsRead ?? {}) };
+    delete map[k];
+    map[k] = read ? Date.now() : -Date.now();
+    const keys = Object.keys(map);
+    for (const old of keys.slice(0, Math.max(0, keys.length - 1000))) delete map[old];
+    this.state.state.decisionsRead = map;
+    this.state.save();
+    this.emit("inbox.decisions", { read: map });
+    return map;
   }
 
   /** Archive a thread (not the General one). It comes back from Archived Sessions. */

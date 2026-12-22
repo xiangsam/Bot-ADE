@@ -288,6 +288,15 @@ async function handle(m: string, p: any): Promise<unknown> {
       return { pinned: p.pinned };
     case "agents.queue":
       return { key: `q${calls().length}` };
+    // The Inbox's decisions, read or unread again: kept here as the core keeps them.
+    case "inbox.decisions":
+      return { ...(state as any).decisions };
+    case "inbox.markDecision": {
+      const st = state as any;
+      st.decisions = { ...st.decisions, [p.key]: p.read ? Date.now() : -Date.now() };
+      emit("inbox.decisions", { read: st.decisions });
+      return st.decisions;
+    }
     // As Claude Code takes a moment: the core's next update still has the old level.
     case "agents.setEffort":
       emit("agents", { agents: state.agents, full: true });
@@ -454,6 +463,12 @@ export const play = {
     state.agents = [...state.agents.filter((a) => a.role !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "general" } })];
     emit("agents", { agents: state.agents, full: true });
     emit("routines", {});
+  },
+  /** The release-notes thread asks the user to choose; #app has a message waiting for its turn. */
+  decision() {
+    emit("chat.items", { id: "bot-notes", items: [{ id: "notes-r2", kind: "assistant", text: "Option A: ship the notes today. Option B: wait for the parser fix.", ts: new Date().toISOString() }] });
+    state.agents = state.agents.map((a) => (a.id === "bot-app" ? { ...a, queued: [{ key: "q-app", text: "And the logs", images: [], ms: Date.now() }] } : a));
+    emit("agents", { agents: state.agents, full: true });
   },
   /** #app stops on a question: the sidebar's one Shepherd row says it needs you. */
   threadBlocked() {

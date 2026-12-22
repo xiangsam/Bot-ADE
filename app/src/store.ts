@@ -1475,10 +1475,30 @@ export const leaveInboxFeeds = () => followInboxFeeds([]);
 
 /** Where the Inbox's composer sends: a thread picked with "#", or the one a reply quotes (with
  * its text). Null: the Inbox's own agent. */
-export type InboxTarget = { id: string; title: string; quote?: string };
+export type InboxTarget = { id: string; title: string; quote?: string; decision?: string };
 const inboxTargetSig = signal<InboxTarget | null>(null);
 export const inboxTarget = () => inboxTargetSig();
 export const setInboxTarget = (t: InboxTarget | null) => inboxTargetSig.set(t);
+
+// ---- the Inbox's decisions: replies asking the user to choose, marked until read ---------------
+// Read by the user (here or on a phone) or by the bot (`ade decisions read`); the core keeps which.
+const decisionsReadSig = signal<Record<string, number>>({});
+export const isDecisionRead = (key: string) => (decisionsReadSig()[key] ?? 0) > 0;
+export function markDecision(key: string, read: boolean) {
+  decisionsReadSig.update((m) => ({ ...m, [key]: read ? Date.now() : -Date.now() }));
+  core.call<Record<string, number>>("inbox.markDecision", { key, read }).then((m) => m && decisionsReadSig.set(m), () => {});
+}
+/** The decisions the Inbox shows unread, by thread (the Inbox keeps it current). */
+const openDecisionsSig = signal<Record<string, string[]>>({});
+export const openDecisions = () => openDecisionsSig();
+export const setOpenDecisions = (m: Record<string, string[]>) => openDecisionsSig.set(m);
+/** The user answered in a thread: the decision quoted, else the thread's only open one, is read.
+ * (With several open and none quoted, the bot marks the one it was.) */
+export function answeredIn(thread: string, quoted?: string) {
+  if (quoted) return markDecision(quoted, true);
+  const open = untracked(openDecisionsSig)[thread] ?? [];
+  if (open.length === 1) markDecision(open[0], true);
+}
 
 /** Archive a thread (never the Inbox), as an agent is archived (⌘Z brings it back); the Inbox
  * shows if it was the one open. */
@@ -2691,6 +2711,8 @@ export function startStore() {
   core.on("phone", (d: PhoneSettings) => phoneSig.set(d));
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
+  core.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsReadSig.set(d.read));
+  core.call<Record<string, number>>("inbox.decisions").then((m) => m && decisionsReadSig.set(m), () => {});
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);
     void refreshGit(d.id);

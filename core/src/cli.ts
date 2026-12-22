@@ -1,7 +1,7 @@
 // `ade`: ADE from a shell, for the personal bot (and the user). It talks to the running ADE core
 // over $ADE_HOME/core.sock and prints JSON.
 //   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects | machines
-//       | threads | thread read | thread send | thread route
+//       | threads | thread read | thread send | thread route | decisions [read]
 // Ids of agents on another machine start with it ("buildbox:1a2b3c4d").
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
@@ -22,7 +22,9 @@ const USAGE = `usage:
   ade threads
   ade thread read <thread> [--items 10]
   ade thread send <thread> "<note>"
-  ade thread route --project <name> "<note>"`;
+  ade thread route --project <name> "<note>"
+  ade decisions
+  ade decisions read <key|thread>`;
 
 /** Flags (--name value, or --name alone for true) and the words left over. */
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
@@ -90,6 +92,10 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       return { m: "machines.list", p: {} };
     case "threads":
       return { m: "cli.threads", p: {} };
+    case "decisions":
+      if (!rest.length) return { m: "cli.decisions", p: {} };
+      if (rest[0] === "read") return { m: "cli.decisionsRead", p: { which: need(rest.slice(1).join(" ").trim(), "the decision or thread") } };
+      throw new Error(USAGE);
     case "thread": {
       const [sub, ...words] = rest;
       if (sub === "read") return { m: "cli.threadRead", p: { thread: need(words.join(" ").trim(), "the thread"), items: Number(flags.items) || 10 } };

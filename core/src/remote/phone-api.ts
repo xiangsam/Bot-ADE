@@ -51,6 +51,8 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
   "chat.users": { keep: ID },
   "chat.close": { keep: ID },
   "threads.list": { keep: [] },
+  "inbox.decisions": { keep: [] },
+  "inbox.markDecision": { keep: ["key", "read"] },
   "threads.create": { keep: ["title", "project"] },
   "projects.list": { keep: ["machine"] },
   "machines.list": { keep: [] },
@@ -69,6 +71,7 @@ export const PHONE_EVENTS: Record<string, "all" | "chat"> = table<"all" | "chat"
   machines: "all",
   "chat.items": "chat",
   "chat.reset": "chat",
+  "inbox.decisions": "all",
 });
 
 /** A terminal, not a coding agent: a shell, or one ADE runs for a worktree or a script. */

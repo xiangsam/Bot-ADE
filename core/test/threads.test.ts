@@ -299,3 +299,36 @@ test("the user's message to the General thread carries the feed; other threads' 
   const { key } = mgr.queueMessage(general.id, "Later", [], { feed: true });
   assert.equal(mgr.state.state.queue[general.id].find((m: any) => m.key === key).text, "Later");
 });
+
+test("the Inbox's decisions: marked read or unread again, kept for the app and the phones", async () => {
+  const { mgr } = await world();
+  const seen: any[] = [];
+  mgr.on("inbox.decisions", (d: any) => seen.push(d));
+  const m = mgr.markDecision("t1:a1", true);
+  assert.ok(m["t1:a1"] > 0);
+  assert.ok(mgr.markDecision("t1:a1", false)["t1:a1"] < 0);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(Object.keys(mgr.decisions()), ["t1:a1"]);
+  assert.throws(() => mgr.markDecision("", true), /No such decision/);
+});
+
+test("decisions: replies asking the user to choose are open until the bot or the user marks them read", async () => {
+  const { isDecisionRequest } = await import("../src/bot.ts");
+  assert.equal(isDecisionRequest("Option A: ship now. Option B: wait for review."), true);
+  assert.equal(isDecisionRequest("这一版需要你拍板：要不要合入？"), true);
+  assert.equal(isDecisionRequest("Needs your call: 无需回复，我会继续跑。"), false);
+  assert.equal(isDecisionRequest("Merged and pushed."), false);
+  assert.deepEqual(toRequest(["decisions"]), { m: "cli.decisions", p: {} });
+  assert.deepEqual(toRequest(["decisions", "read", "app"]), { m: "cli.decisionsRead", p: { which: "app" } });
+  const { mgr } = await world();
+  const general = await mgr.ensureBot();
+  const s = mgr.sessions.get(general.id);
+  s.list = () => [
+    { id: "a1", kind: "assistant", text: "Option A: ship now. Option B: wait." },
+    { id: "a2", kind: "assistant", text: "Done, merged." },
+  ];
+  assert.deepEqual(mgr.openDecisions().map((d: any) => [d.key, d.thread]), [[`${general.id}:a1`, "inbox"]]);
+  assert.deepEqual(mgr.markDecisionsRead("inbox").read, [`${general.id}:a1`]);
+  assert.deepEqual(mgr.openDecisions(), []);
+  assert.throws(() => mgr.markDecisionsRead("nowhere"), /No decision or thread/);
+});

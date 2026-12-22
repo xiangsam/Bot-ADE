@@ -289,12 +289,16 @@ export const METHODS: Record<string, MethodSpec> = table({
   "bot.ensure": LOCAL,
   // Shepherd's threads live on this Mac, with the bot.
   "threads.list": LOCAL,
+  "inbox.decisions": LOCAL,
+  "inbox.markDecision": LOCAL,
   "threads.create": LOCAL,
   "threads.archive": LOCAL,
   "cli.threads": { route: "L", cli: true },
   "cli.threadRead": { route: "L", cli: true },
   "cli.threadRoute": { route: "L", cli: true },
   "cli.threadSend": { route: "L", cli: true },
+  "cli.decisions": { route: "L", cli: true },
+  "cli.decisionsRead": { route: "L", cli: true },
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({
     cli: true,

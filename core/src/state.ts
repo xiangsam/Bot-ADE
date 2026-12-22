@@ -80,6 +80,9 @@ export interface AdeState {
   projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;
   archived: ArchivedAgent[];
   prefs: Record<string, unknown>;
+  /** The Inbox's replies that asked the user to decide, by "<thread>:<item>": when marked read
+   * (a time), or marked unread again (minus the time). Shared by the app and the phones. */
+  decisionsRead?: Record<string, number>;
   /** First messages waiting for their CLI to be ready, by agent: kept so a core restart in the
    * meantime still sends them. */
   pending?: Record<string, string>;

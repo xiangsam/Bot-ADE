@@ -7,7 +7,8 @@ import { cleanup, computed, effect, openUrl, Scroll, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
-import { botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, select, setInboxTarget, threadKind, threadTitle, focusComposer } from "../store";
+import { isDecisionRequest } from "../lib/decisions";
+import { agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
@@ -17,7 +18,7 @@ import { BotProfile, COLUMN, DispatchCard, dispatchOf, isAdeNote } from "./ChatV
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string };
+  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
 const fromPrefix = /^\[From (?:the Inbox|“[^”]*”)\]\s*/;
@@ -60,7 +61,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
-        push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts });
+        push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) });
         workers = [];
         tag = undefined;
       } else if (it.kind === "tool") {
@@ -87,6 +88,15 @@ export function InboxView(props: { agentId: string }) {
       threads().map((t) => ({ id: t.id, title: threadLabel(t), general: t.id === props.agentId, items: chatOf(t.id) })),
     ),
   );
+  // The decisions still open, by thread: an answer sent to one clears it (see answeredIn).
+  effect(() => {
+    const m: Record<string, string[]> = {};
+    for (const b of bubbles()) if (b.kind === "reply" && b.decision && !isDecisionRead(b.key)) (m[b.thread] ??= []).push(b.key);
+    setOpenDecisions(m);
+  });
+  cleanup(() => setOpenDecisions({}));
+  // Messages waiting for a thread to finish its turn: each thread's queue, under the timeline.
+  const queued = computed(() => threads().flatMap((t) => (t.queued ?? []).map((q) => ({ thread: t, q }))));
   // Threads at work or waiting on the user: a line each under the timeline.
   const busy = computed(() => threads().filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
   let scroll: { scrollToEnd(o?: { animated?: boolean }): void } | undefined;
@@ -98,7 +108,7 @@ export function InboxView(props: { agentId: string }) {
   });
   const reply = (b: InboxBubble) => {
     const quote = b.text.replace(/\s+/g, " ").trim().slice(0, 80);
-    setInboxTarget({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quote || undefined });
+    setInboxTarget({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quote || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
     focusComposer();
   };
   return (
@@ -120,6 +130,22 @@ export function InboxView(props: { agentId: string }) {
         <View class={`${COLUMN()} gap-4`}>
           <Each of={bubbles()} key={(b) => b.key}>
             {(b) => (b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />)}
+          </Each>
+          <Each of={queued()} key={(x) => `${x.thread.id}:${x.q.key}`}>
+            {(x) => (
+              <View class="max-w-[80%] gap-1 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Inbox" : threadLabel(x().thread)}: ${x().q.text}`}>
+                <Text class="text-[12px] text-faint">{`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)} · sent when its turn ends`}</Text>
+                <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{x().q.text}</Text>
+                <View class="flex-row justify-end gap-3">
+                  <View role="button" onPress={() => void removeQueued(x().thread.id, x().q.key)} accessibilityLabel="Remove" class="rounded-[6px] px-1 hover:bg-hover">
+                    <Text class="text-[12px] text-muted-foreground">Remove</Text>
+                  </View>
+                  <View role="button" onPress={() => void sendQueuedNow(x().thread.id, x().q.key)} accessibilityLabel="Send Now" class="rounded-[6px] px-1 hover:bg-hover">
+                    <Text class="text-[12px] font-medium text-primary">Send Now</Text>
+                  </View>
+                </View>
+              </View>
+            )}
           </Each>
           <Each of={busy()} key={(t) => t.id}>
             {(t) => (
@@ -200,7 +226,23 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
       </If>
       <If when={props.b.text}>
         <View class="flex-row items-center justify-between border-t border-line pt-1.5">
-          <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.b.ts) ?? ""}</Text>
+          <View class="flex-row items-center gap-2">
+            {/* A reply asking the user to decide: waiting until read (here, on a phone, or by the bot). */}
+            <If when={props.b.decision}>
+              <View
+                role="button"
+                accessibilityLabel={isDecisionRead(props.b.key) ? "Read. Mark as Needing Your Call" : "Needs your call. Mark as Read"}
+                onPress={() => markDecision(props.b.key, !isDecisionRead(props.b.key))}
+                class="flex-row items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed"
+              >
+                <If when={isDecisionRead(props.b.key)} else={<View class="h-[7px] w-[7px] rounded-full bg-warning" />}>
+                  <Icon name="check" size={11} tint={tint("faint")} />
+                </If>
+                <Text class={`text-[12px] ${isDecisionRead(props.b.key) ? "text-faint" : "font-medium text-warning-text"}`}>{isDecisionRead(props.b.key) ? "Read" : "Needs your call"}</Text>
+              </View>
+            </If>
+            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.b.ts) ?? ""}</Text>
+          </View>
           <View role="button" accessibilityLabel={`Reply${props.b.general ? "" : ` in ${props.b.title}`}`} onPress={() => props.onReply(props.b)} class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed">
             <Icon name="chat" size={12} tint={tint("muted-foreground")} />
             <Text class="text-[12px] text-muted-foreground">Reply</Text>

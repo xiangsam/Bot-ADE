@@ -6,6 +6,7 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, ChatItem, PromptCard as Card } from "../lib/core";
 import { shownState,
+  answeredIn,
   inboxTarget,
   setInboxTarget,
   type InboxTarget,
@@ -563,6 +564,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     const sent = files();
     clearAttachments(id);
     if (to) target.set(null);
+    // In the Inbox, an answer clears the decision it answers.
+    if (isInbox()) answeredIn(to?.id ?? id, to?.decision);
     const r = await sendMessage(to?.id ?? id, text, images);
     if (r !== undefined && to && to.id !== id && !isInbox()) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
     if (r === undefined) {

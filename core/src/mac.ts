@@ -161,6 +161,11 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "bot.ensure": () => mgr.ensureBot(),
     // Shepherd's threads: the app's list and New Thread, and the bot's `ade threads` / `ade thread`.
     "threads.list": () => mgr.threads(),
+    // The Inbox's replies that ask the user to decide: which are read (app and phones alike).
+    "inbox.decisions": () => mgr.decisions(),
+    "cli.decisions": () => mgr.openDecisions(),
+    "cli.decisionsRead": (p) => mgr.markDecisionsRead(String(p?.which ?? "")),
+    "inbox.markDecision": (p) => mgr.markDecision(String(p?.key ?? ""), p?.read !== false),
     "threads.create": (p) => mgr.createThread({ title: p?.title == null ? undefined : String(p.title), project: p?.project == null ? undefined : String(p.project) }),
     "threads.archive": (p) => mgr.archiveThread(String(p.id)),
     "cli.threads": () => mgr.threads(),

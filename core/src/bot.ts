@@ -50,6 +50,25 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
 
 export type ThreadKind = "general" | "project" | "custom";
 
+// ---- decisions: a reply that asks the user to choose or confirm (as the Paseo personal bot reads
+// them). The Inbox marks them until they are read: by the user, or by the bot once handled.
+const STRONG_DECISION_RE =
+  /Needs Your Call(?!\??\s*(?:\*{0,2}\s*)?(?:无需|不用|暂无|不需要|no\s+(?:reply|action|decision)\s+needed|none\b))|(?<![不无])需要你(?:拍板|决策|确认)|待拍板|一键拍板|请拍板|等你拍板|待决策|待你确认|请确认(?:下一步|是否)|ready for your decision|please confirm\b|which option\b|approve before\b/i;
+const OPTION_PAIR_RE = /(?:Option\s*A[\s\S]{1,400}Option\s*B|方案\s*A[\s\S]{1,400}方案\s*B|选项\s*A[\s\S]{1,400}选项\s*B|\b1A\b[\s\S]{1,400}\b1B\b)/i;
+const PASSIVE_NO_ACTION_CALL_RE =
+  /(?:\*{0,2}|_{0,2})(?:Needs\s+your\s+call\??|是否需要(?:你)?(?:拍板|决策|确认)[？?：:]?|需要你(?:拍板|决策|确认)吗[？?：:]?)(?:\*{0,2}|_{0,2})\s*(?:[：:—–-]\s*)?(?:\*{0,2}|_{0,2})(?:无需(?:回复|操作|拍板|确认)|不用(?:回复|操作|拍板|确认)|暂无需(?:回复|操作|拍板|确认)?|不需要(?:回复|操作|拍板|确认)|暂无|no\s+(?:reply|action|decision)\s+needed|none\b)/i;
+const NO_ACTION_RE =
+  /(?:^|[\n。；！!？?：:]\s*(?:\*{0,2}|_{0,2})\s*)(?:无需(?:回复|操作|拍板|确认)|不用(?:回复|操作|拍板|确认)|暂无需(?:回复|操作|拍板|确认)|不需要(?:回复|操作|拍板|确认)|no\s+(?:reply|action|decision)\s+needed)/i;
+
+/** Does this reply ask the user to decide (choose between options, confirm before going on)? */
+export function isDecisionRequest(text: string | undefined): boolean {
+  const t = (text ?? "").trim();
+  if (t.length < 12) return false;
+  if (OPTION_PAIR_RE.test(t)) return true;
+  if (PASSIVE_NO_ACTION_CALL_RE.test(t) || NO_ACTION_RE.test(t)) return false;
+  return STRONG_DECISION_RE.test(t);
+}
+
 /** Names that say nothing about a project: work with them stays in the Inbox. */
 const GENERIC_KEYS = new Set(["", "general", "inbox", "收件箱", "tmp", "temp", "private", "home", "users", "root", "workspace", "workspaces", "projects", "src", "bot", "scratch", ".ade", "shepherd"]);
 /** Ids rather than names (a UUID, a long hex hash, a prefixed id): never a thread's key. */
@@ -205,6 +224,10 @@ Run it with Bash. Every call prints JSON.
   with no thread yet gets one. The thread reads it when it is free, marked as coming from you.
 - \`${bin} thread route --project <name> "<note>"\` — the same for a project's thread, made even when
   ADE hasn't worked in that project yet.
+- \`${bin} decisions\` — the decisions still waiting on the user: replies in your threads that ask them
+  to choose or confirm (an Option A / Option B, "需要你拍板", "Needs your call"), with a key each.
+- \`${bin} decisions read <key|thread>\` — mark one handled (its key), or every open one of a thread.
+  The Inbox shows them as waiting until then.
 
 Ids may be shortened to their first 8 characters.
 
@@ -228,6 +251,11 @@ back to the thread that dispatched it. You can always see the other threads: nev
 you can't. When they refer to something another thread said, \`${bin} thread read\` it first. In the
 General thread, a user's message may start with a \`<shepherd-feed>\` block: the other threads'
 latest replies, context only (the user didn't write it, so don't quote it back).
+
+When the user has answered a decision (in any thread, in their own words or by acting on it), or it
+no longer applies, run \`${bin} decisions read\` for it. With several open in a thread, mark only the
+one they answered. When you ask the user to decide, say so plainly ("需要你拍板", "Option A / Option
+B") so the Inbox marks it.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 

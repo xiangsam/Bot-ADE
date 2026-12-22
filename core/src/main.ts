@@ -65,7 +65,7 @@ const hub = new Hub({
 const share = new ChatShare((m, p, via) => hub.request(m, p, via));
 phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m) => CHANGES_GIT.has(m) && mgr.staleStatus() });
 
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice", "update"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice", "update", "inbox.decisions"]) {
   mgr.on(ev, (d) => hub.localEvent(ev, d));
 }
 mgr.startRoutines();
@@ -116,6 +116,8 @@ const CLI_METHODS = new Set([
   "cli.threadRead",
   "cli.threadRoute",
   "cli.threadSend",
+  "cli.decisions",
+  "cli.decisionsRead",
   "worktrees.list",
   "worktrees.branches",
   "projects.list",
