@@ -14,6 +14,8 @@ import { steady, stopAgent,
   clock,
   botRowAgent,
   coreStatus,
+  hcInstalling,
+  installHerdrCore,
   canUndoArchive,
   undoArchive,
   startBot,
@@ -272,7 +274,7 @@ function MachineHeader(props: { group: MachineGroup }) {
   // Online but its herdr-core is down: its terminals won't attach, so it says so.
   const noHc = () => g().state === "online" && machineBySlug(g().slug)?.hcConnected === false;
   const quiet = () => (g().state === "online" && !noHc()) || g().state === "local";
-  const stateText = () => (noHc() ? "herdr-core not running" : machineStateText(g()));
+  const stateText = () => (noHc() ? (machineBySlug(g().slug)?.hcProblem ?? "herdr-core not running") : machineStateText(g()));
   return (
     <View
       class="mx-2 flex-row items-center gap-1.5 px-2 pb-0.5 pt-3.5"
@@ -517,9 +519,25 @@ function Footer() {
       <If when={!ok()}>
         <View class="h-[6px] w-[6px] rounded-full bg-warning" />
       </If>
-      <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(ok() ? `herdr-core ${s().hc ?? ""}`.trim() : undefined)}>
-        {ok() ? "" : s().running ? "Connecting to herdr-core…" : s().error || "Starting Shepherd’s core…"}
+      <Text class="flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(ok() ? `herdr-core ${s().hc ?? ""}`.trim() : s().hcProblem?.error)}>
+        {ok() ? "" : s().hcProblem ? (s().hcProblem!.kind === "hc_missing" ? "herdr-core isn't installed" : "herdr-core is too old") : s().running ? "Connecting to herdr-core…" : s().error || "Starting Shepherd’s core…"}
       </Text>
+      {/* Missing or too old: installed or updated here, to the version Shepherd needs. */}
+      <If when={!ok() && s().running && s().hcProblem}>
+        <View
+          role="button"
+          focusable
+          onPress={() => void installHerdrCore()}
+          accessibilityLabel={hcInstalling() ? "Installing herdr-core" : s().hcProblem?.kind === "hc_missing" ? "Install herdr-core" : "Update herdr-core"}
+          tooltip={tip(s().hcProblem?.error)}
+          class="flex-row items-center gap-1 rounded-[5px] bg-primary px-2 py-[2px] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <If when={hcInstalling()}>
+            <Spinner size={9} role="primary-foreground" />
+          </If>
+          <Text class="text-[11px] font-medium text-primary-foreground">{hcInstalling() ? "Installing…" : s().hcProblem?.kind === "hc_missing" ? "Install" : "Update"}</Text>
+        </View>
+      </If>
       <UpdateNote />
       <IconButton icon="archive" label="Archived Sessions" shortcut={keyLabel("archived")} tone="muted" size="small" onPress={() => setArchiveOpen(true, "archived")} />
     </View>

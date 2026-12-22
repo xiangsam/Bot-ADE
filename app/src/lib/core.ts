@@ -136,6 +136,8 @@ export interface Machine {
   core?: string;
   hc?: string;
   hcConnected?: boolean;
+  /** Its herdr-core is missing or too old: what to do there. */
+  hcProblem?: string;
   /** The machine's key, and this Mac's key for it ("sha256:…"). */
   fingerprint?: string;
   deviceFingerprint?: string;

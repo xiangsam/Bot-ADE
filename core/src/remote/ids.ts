@@ -279,6 +279,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "images.get": CONTROL,
   "images.clear": LOCAL,
   "app.info": LOCAL,
+  "hc.install": LOCAL,
   // Shepherd updating itself: this Mac's app (a Linux machine has `ade-core update`).
   "update.status": LOCAL,
   "update.check": LOCAL,

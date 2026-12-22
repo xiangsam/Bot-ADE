@@ -18,14 +18,15 @@ cd app && nsh run --target macos
 
 To install it as an app: `scripts/build-dmg.sh` builds `dist/Shepherd-<version>.dmg`, with the core
 inside `Shepherd.app`; open it and drag Shepherd to Applications. It needs Node 24 or later, herdr-core
-(`hc`) and the CLIs on the machine; it finds them through your login shell. It is signed ad hoc,
+(`hc`) 0.1.23 or newer and the CLIs on the machine; it finds them through your login shell. Without
+herdr-core, or with an older one, the sidebar's footer offers to install or update it. It is signed ad hoc,
 so on another Mac, right-click ▸ Open the first time.
 
 Pushing a tag (`git tag v0.16.61 && git push origin v0.16.61`) has GitHub Actions run the tests,
 build the DMG and attach it to that tag's release (`.github/workflows/release.yml`).
 
 
-Requires `hc` (herdr-core), Node 24, and whichever of `claude`, `codex`, `pi` you use.
+Requires `hc` (herdr-core) 0.1.23 or newer, Node 24, and whichever of `claude`, `codex`, `pi` you use.
 
 ## Other machines
 
@@ -49,7 +50,7 @@ curl -fsSLO https://github.com/xiangsam/Bot-ADE/releases/latest/download/install
 sudo sh install-linux.sh --relay relay.example.net:7440 --token-file ~/relay-token
 ```
 
-It installs Node 24, herdr-core and the core in your `~/.local`, and the agents run as you. Run as root, the daemon is the system service `ade-core` (`systemctl status ade-core`, `journalctl -u ade-core -f`) and `ade-core` is on root's PATH as `/usr/local/bin/ade-core`. Run as another user, it is that user's own service (`systemctl --user status ade-core`, `journalctl --user -u ade-core -f`); turn on lingering once (`sudo loginctl enable-linger $USER`) so it keeps running after you log out. On the relay's own server, use `--relay 127.0.0.1:7440 --public relay.example.net:7440 --token-file /etc/ade-relay/operator-token`. Then install the agent CLIs you want there, for the same account, and log in to each one. Claude Code refuses its Bypass permissions mode as root; the other modes work.
+It installs Node 24, herdr-core (unless one new enough is there already) and the core in your `~/.local`, and the agents run as you. Run as root, the daemon is the system service `ade-core` (`systemctl status ade-core`, `journalctl -u ade-core -f`) and `ade-core` is on root's PATH as `/usr/local/bin/ade-core`. Run as another user, it is that user's own service (`systemctl --user status ade-core`, `journalctl --user -u ade-core -f`); turn on lingering once (`sudo loginctl enable-linger $USER`) so it keeps running after you log out. On the relay's own server, use `--relay 127.0.0.1:7440 --public relay.example.net:7440 --token-file /etc/ade-relay/operator-token`. Then install the agent CLIs you want there, for the same account, and log in to each one. Claude Code refuses its Bypass permissions mode as root; the other modes work.
 
 **3. Pair your Mac:** on the machine, run `ade-core serve pair --wait`, and paste the link it prints in **Settings ▸ Machines ▸ Add Machine…**
 

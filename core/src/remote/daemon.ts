@@ -90,7 +90,7 @@ export interface Session {
   ended: boolean;
 }
 
-type Mgr = Pick<AgentManager, "on" | "off" | "list" | "projects" | "readScreen" | "closeChat" | "closeSubagent" | "detach" | "connected" | "hc"> &
+type Mgr = Pick<AgentManager, "on" | "off" | "list" | "projects" | "readScreen" | "closeChat" | "closeSubagent" | "detach" | "connected" | "hc" | "hcProblem"> &
   Partial<Pick<AgentManager, "staleStatus" | "startUpkeep" | "stopUpkeep" | "setUpkeepRules">>;
 
 export class Daemon {
@@ -363,6 +363,7 @@ export class Daemon {
       home: homedir(),
       hc: this.#mgr.hc?.version,
       hcConnected: !!this.#mgr.connected,
+      ...(this.#mgr.hcProblem ? { hcProblem: this.#mgr.hcProblem.error } : {}),
       caps: { reveal: false, openIn: false, pickers: false, clipboard: false },
       device: s.device,
     };

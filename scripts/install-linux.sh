@@ -141,29 +141,57 @@ node="$L/opt/node/bin/node"
 "$node" --version
 
 echo "== herdr-core (hc)"
-need_mb "$L" 60
-step curl -fsSL https://releases.herdr.dev/core/latest.json -o "$TMP/latest.json"
-# This CPU's entry: an object with a herdr-core-linux-<arch> tarball and its sha256.
-set -- $("$node" -e '
-  const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const arch = process.argv[2];
-  let hit; const walk = (o) => { if (hit || !o || typeof o !== "object") return;
-    const vals = Object.values(o).filter((v) => typeof v === "string");
-    const url = vals.find((v) => v.includes(`linux-${arch}`) && /\.tar\.gz$/.test(v));
-    const sha = vals.find((v) => /^[0-9a-f]{64}$/.test(v));
-    if (url && sha) hit = [new URL(url, "https://releases.herdr.dev/core/").href, sha]; else Object.values(o).forEach(walk); };
-  walk(j); if (!hit) { console.error("herdr-core has no Linux " + arch + " build"); process.exit(1); }
-  console.log(hit.join(" "));' "$TMP/latest.json" "$HA")
-case "$1" in https://*) ;; *) echo "refusing a non-https herdr-core URL" >&2; exit 1 ;; esac
-step curl -fsSL "$1" -o "$TMP/hc.tar.gz"
-echo "$2  $TMP/hc.tar.gz" | sha256sum -c -
-mkdir "$TMP/hc"
-tar -xzf "$TMP/hc.tar.gz" -C "$TMP/hc"
-bin="$(find "$TMP/hc" -type f \( -name hc -o -name herdr-core \) | head -1)"
-[ -n "$bin" ] || { echo "no hc binary in herdr-core's tarball" >&2; exit 1; }
-# A running hc keeps its old binary open; the new one takes over on its next start.
-step install -m 0755 "$bin" "$L/bin/hc.new"
-mv -f "$L/bin/hc.new" "$L/bin/hc"
-"$L/bin/hc" --version
+# Shepherd needs herdr-core HC_MIN or newer (core/src/hc.ts says the same). One already here that is
+# new enough is kept, whoever installed it; a missing or older one gets HC_PIN, the version tested
+# with this core, from its own manifest (its sha256 checked).
+HC_MIN=0.1.23
+HC_PIN=0.1.23
+hc_older() { # $1 older than $2?
+  [ -n "$1" ] || return 0
+  awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".");
+    for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } exit 1 }'
+}
+have_hc=""
+for c in "$L/bin/hc" "$L/bin/herdr-core" "$(command -v hc 2>/dev/null || true)"; do
+  [ -n "$c" ] && [ -x "$c" ] || continue
+  have_hc="$c"; break
+done
+have_v=""
+[ -z "$have_hc" ] || have_v="$("$have_hc" --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+if [ -n "$have_v" ] && ! hc_older "$have_v" "$HC_MIN"; then
+  echo "herdr-core $have_v is here ($have_hc): kept"
+else
+  [ -z "$have_v" ] || echo "herdr-core $have_v is older than $HC_MIN: installing $HC_PIN"
+  need_mb "$L" 60
+  step curl -fsSL "https://releases.herdr.dev/core/$HC_PIN/manifest.json" -o "$TMP/hc-manifest.json"
+  # This CPU's entry: an object with a herdr-core-linux-<arch> tarball and its sha256.
+  set -- $("$node" -e '
+    const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const arch = process.argv[2];
+    let hit; const walk = (o) => { if (hit || !o || typeof o !== "object") return;
+      const vals = Object.values(o).filter((v) => typeof v === "string");
+      const url = vals.find((v) => v.includes(`linux-${arch}`) && /\.tar\.gz$/.test(v));
+      const sha = vals.find((v) => /^[0-9a-f]{64}$/.test(v));
+      if (url && sha) hit = [new URL(url, "https://releases.herdr.dev/core/").href, sha]; else Object.values(o).forEach(walk); };
+    walk(j); if (!hit) { console.error("herdr-core has no Linux " + arch + " build"); process.exit(1); }
+    console.log(hit.join(" "));' "$TMP/hc-manifest.json" "$HA")
+  case "$1" in https://*) ;; *) echo "refusing a non-https herdr-core URL" >&2; exit 1 ;; esac
+  step curl -fsSL "$1" -o "$TMP/hc.tar.gz"
+  echo "$2  $TMP/hc.tar.gz" | sha256sum -c -
+  mkdir "$TMP/hc"
+  tar -xzf "$TMP/hc.tar.gz" -C "$TMP/hc"
+  bin="$(find "$TMP/hc" -type f \( -name hc -o -name herdr-core \) | head -1)"
+  [ -n "$bin" ] || { echo "no hc binary in herdr-core's tarball" >&2; exit 1; }
+  if [ "$have_hc" = "$L/bin/hc" ] && [ -n "$have_v" ]; then
+    # Swapped the planned way (herdr-core's own update): its running terminals keep running.
+    step "$have_hc" update --from "$bin" || { echo "updating herdr-core failed" >&2; exit 1; }
+  else
+    step install -m 0755 "$bin" "$L/bin/hc.new"
+    mv -f "$L/bin/hc.new" "$L/bin/hc"
+    # An older hc elsewhere may be the one running: the new one takes over.
+    if [ -n "$have_v" ]; then "$L/bin/hc" server restart >/dev/null 2>&1 || true; fi
+  fi
+fi
+"$L/bin/hc" --version 2>/dev/null || "$have_hc" --version
 
 echo "== Shepherd's core"
 if [ -n "$FROM" ]; then

@@ -683,6 +683,19 @@ test("a remote terminal: herdr-core down says so; offline says since when, with 
   await app.waitUntil(() => callList(app).includes("machines.reconnect"));
 });
 
+test("this Mac's herdr-core too old: the footer says so and updates it; another machine's says why", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitUntil(() => app.texts().includes("Port the parser"));
+  await app.press("Play hc old");
+  await app.waitFor("text:herdr-core is too old");
+  await app.press("label:Update herdr-core");
+  await app.waitUntil(() => callList(app).includes("hc.install"));
+  await app.waitUntil(() => !app.shows("text:herdr-core is too old"));
+  expect(app.shows("label:Update herdr-core")).toBe(false);
+  await app.press("Play hc old there");
+  await app.waitFor("text:herdr-core 0.1.20 is too old: Shepherd needs 0.1.23 or newer.");
+});
+
 test("errors name the machine: a slow file read, a call an older machine doesn't know", async () => {
   const s = await import("./src/store");
   const caps = { reveal: false, openIn: false, pickers: false, clipboard: false };

@@ -143,6 +143,10 @@ async function handle(m: string, p: any): Promise<unknown> {
   switch (m) {
     case "hello":
       return { connected: true, hc: "0.1.23", logs: "/work/.ade/logs/core.log", machines: state.machines, pendingRevokes: state.revokes };
+    case "hc.install":
+      // As the real one: herdr-core installed, then the core connects to it.
+      setTimeout(() => emit("connection", { connected: true, version: "0.1.23" }), 50);
+      return { version: "0.1.23", installed: true };
     case "machines.dismissRevoke":
       state.revokes = state.revokes.filter((r) => r.device !== p.device);
       emit("machines", { machines: state.machines, pendingRevokes: state.revokes });
@@ -530,6 +534,14 @@ export const play = {
   /** buildbox's core speaks another protocol: the hub stops trying until one is updated. */
   outdated() {
     setBuildbox({ state: "incompatible", error: "Its core speaks protocol 1; this Mac's speaks 2." });
+  },
+  /** This Mac's herdr-core is older than the core needs. */
+  hcOld() {
+    emit("connection", { connected: false, kind: "hc_too_old", error: "herdr-core 0.1.20 is too old: Shepherd needs 0.1.23 or newer." });
+  },
+  /** buildbox's herdr-core is older than its core needs. */
+  hcOldThere() {
+    setMachines(state.machines.map((x) => (x.slug === "buildbox" ? { ...x, hcConnected: false, hcProblem: "herdr-core 0.1.20 is too old: Shepherd needs 0.1.23 or newer." } : x)));
   },
   /** buildbox answers, but its herdr-core isn't running. */
   hcDown() {

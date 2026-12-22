@@ -8,7 +8,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rea
 import { basename, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, codexOpenRollout, codexRolloutPath, codexSegmentPrefix, discoverCodexRollout } from "./codex.ts";
 import { clip, releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
-import { HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
+import { HC_MISSING, HC_TOO_OLD, HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { bareModel, claudeWindow, codexEfforts, knownModels, listModels } from "./models.ts";
@@ -607,10 +607,26 @@ export class AgentManager extends EventEmitter {
     try {
       await this.connect();
     } catch (e) {
-      this.emit("connection", { connected: false, error: String((e as Error)?.message ?? e) });
+      this.connectFailed(e);
       this.scheduleReconnect();
     }
   }
+
+  /** Why herdr-core can't be used now: missing or too old (the app offers to install or update it). */
+  hcProblem: { kind: string; error: string; hint?: string } | undefined;
+  private connectFailed(e: unknown) {
+    const err = e as HcError;
+    const kind = err?.kind === HC_MISSING || err?.kind === HC_TOO_OLD ? err.kind : undefined;
+    this.hcProblem = kind ? { kind, error: err.message, hint: err.hint } : undefined;
+    this.emit("connection", { connected: false, error: String(err?.message ?? e), ...(kind ? { kind, hint: err.hint } : {}) });
+  }
+
+  /** Try herdr-core again now (after it was installed or updated), not at the next retry. */
+  retryHc() {
+    if (this.connected) return;
+    this.reconnectNow?.();
+  }
+  private reconnectNow?: () => void;
 
   private async connect() {
     const hc = new HcClient();
@@ -663,6 +679,7 @@ export class AgentManager extends EventEmitter {
       }
     }
     this.connected = true;
+    this.hcProblem = undefined;
     this.emit("connection", { connected: true, version: hc.version });
     this.emitAll();
   }
@@ -671,16 +688,31 @@ export class AgentManager extends EventEmitter {
     if (this.reconnecting) return;
     this.reconnecting = true;
     let delay = 500;
+    let timer: ReturnType<typeof setTimeout>;
+    let trying = false;
     const attempt = async () => {
+      if (trying) return;
+      trying = true;
       try {
         await this.connect();
         this.reconnecting = false;
+        this.reconnectNow = undefined;
+        this.hcProblem = undefined;
       } catch (e) {
+        // Missing or too old says so, each time: an install elsewhere may change it.
+        this.connectFailed(e);
         delay = Math.min(delay * 2, 8000);
-        setTimeout(attempt, delay);
+        timer = setTimeout(attempt, delay);
+      } finally {
+        trying = false;
       }
     };
-    setTimeout(attempt, delay);
+    this.reconnectNow = () => {
+      clearTimeout(timer);
+      delay = 500;
+      void attempt();
+    };
+    timer = setTimeout(attempt, delay);
   }
 
   private adopt(t: HcTerminal): Session | undefined {

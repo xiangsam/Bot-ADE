@@ -120,7 +120,7 @@ export const versionNote = (theirs: string | undefined, ours: string | undefined
   coreBehind(theirs, ours) ? tr(" (older than this Mac's)") : coreBehind(ours, theirs) ? tr(" (newer than this Mac's · update Shepherd here)") : "";
 /** "Linux x86_64 · core 0.16.81 (older than this Mac's) · herdr-core 0.1.23" (or "herdr-core not running"). */
 const systemText = (m: Machine) =>
-  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${versionNote(m.core, coreInfo().version)}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? tr(" (not connected)") : ""}` : m.hcConnected === false ? tr("herdr-core not running") : ""]
+  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${versionNote(m.core, coreInfo().version)}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? tr(" (not connected)") : ""}` : m.hcConnected === false ? (m.hcProblem ?? tr("herdr-core not running")) : ""]
     .filter(Boolean)
     .join(" · ");
 const statusText = (m: Machine) =>

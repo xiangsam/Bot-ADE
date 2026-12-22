@@ -57,6 +57,8 @@ export interface HelloReply {
   home: string;
   hc?: string;
   hcConnected: boolean;
+  /** Why its herdr-core isn't used: missing, or older than its core needs (said as the app shows it). */
+  hcProblem?: string;
   caps: { reveal: boolean; openIn: boolean; pickers: boolean; clipboard: boolean };
   device: string;
   relayToken?: string;

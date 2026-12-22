@@ -72,10 +72,36 @@ export class HcError extends Error {
   }
 }
 
+/** The herdr-core Shepherd needs: `terminal.run` with a size and automatic input (0.1.18), a draft
+ * holding messages (0.1.20), terminals that don't take the environment of what started the core
+ * (0.1.23). An older one is refused with HC_TOO_OLD; a newer one is used. */
+export const HC_MIN = "0.1.23";
+/** The one Shepherd installs, on a Mac (hc.install) and on Linux (install-linux.sh): tested here. */
+export const HC_PIN = "0.1.23";
+
+/** "0.1.23" (or "hc 0.1.23") as numbers; undefined for anything else. */
+export function hcVersionParts(v: string | undefined): number[] | undefined {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v ?? ""));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
+}
+/** Whether `v` is older than `min` (an unreadable version counts as older). */
+export function hcOlder(v: string | undefined, min = HC_MIN): boolean {
+  const a = hcVersionParts(v);
+  const b = hcVersionParts(min)!;
+  if (!a) return true;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! < b[i]!;
+  return false;
+}
+/** What the app offers for a herdr-core that is missing or too old: install or update it. */
+export const HC_MISSING = "hc_missing";
+export const HC_TOO_OLD = "hc_too_old";
+
 export function resolveHcBinary(): string {
   const candidates = [
     process.env.ADE_HC,
     join(homedir(), ".local", "bin", "hc"),
+    // herdr-core's installer names it so, with `hc` beside it only when no other hc exists.
+    join(homedir(), ".local", "bin", "herdr-core"),
     "/opt/homebrew/bin/hc",
     "/usr/local/bin/hc",
   ].filter(Boolean) as string[];
@@ -152,13 +178,23 @@ export class HcClient extends EventEmitter {
     this.proc.on("error", (e) => this.shutdown(e));
     this.proc.stderr.on("data", (d) => this.emit("log", String(d)));
     this.proc.stdout.on("data", (chunk: Buffer) => this.onBytes(chunk));
-    const hello = await this.call("hello", {
-      framed: true,
-      generation: 1,
-      features: ["size_control", "automatic_input"],
-    });
+    let hello: any;
+    try {
+      hello = await this.call("hello", {
+        framed: true,
+        generation: 1,
+        features: ["size_control", "automatic_input"],
+      });
+    } catch (e: any) {
+      if (e?.code === "ENOENT") throw new HcError("herdr-core isn't installed.", HC_MISSING, "Install herdr-core to run agents.");
+      throw e;
+    }
     this.features = hello.features ?? [];
     this.version = hello.version;
+    if (hcOlder(this.version)) {
+      this.close();
+      throw new HcError(`herdr-core ${hcVersionParts(this.version)?.join(".") ?? this.version ?? "?"} is too old: Shepherd needs ${HC_MIN} or newer.`, HC_TOO_OLD, `Update herdr-core to ${HC_MIN}.`);
+    }
   }
 
   private onBytes(chunk: Buffer) {

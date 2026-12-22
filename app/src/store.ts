@@ -49,7 +49,9 @@ const chats = Object.assign(() => chatMap, {
   },
 });
 const viewModes = signal<Record<string, ViewMode>>({});
-const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string; logs?: string; version?: string }>({ running: false, connected: false });
+/** This Mac's herdr-core is missing or older than the core needs: the footer offers to install it. */
+export type HcProblem = { kind: "hc_missing" | "hc_too_old"; error: string };
+const coreState = signal<{ running: boolean; connected: boolean; error?: string; hc?: string; logs?: string; version?: string; hcProblem?: HcProblem }>({ running: false, connected: false });
 const newWorkspaceOpen = signal(false);
 const paletteOpen = signal(false);
 const archiveOpen = signal(false);
@@ -823,6 +825,22 @@ export function dockToasts(): () => void {
     toastDocks.update((n) => n - 1);
   };
 }
+const hcInstallingSig = signal(false);
+export const hcInstalling = () => hcInstallingSig();
+/** Install this Mac's herdr-core, or update it, to the version the core needs (herdr-core's own installer). */
+export async function installHerdrCore() {
+  if (hcInstallingSig()) return;
+  hcInstallingSig.set(true);
+  try {
+    const r = await core.call<{ version: string; installed: boolean }>("hc.install");
+    toast(r.installed ? `herdr-core ${r.version} installed` : `herdr-core ${r.version} is already here`, "info");
+  } catch (e) {
+    toast(`Couldn't install herdr-core: ${(e as Error).message}`, "error");
+  } finally {
+    hcInstallingSig.set(false);
+  }
+}
+
 export function toast(title: string, tone: ToastTone = "info", action?: ToastAction) {
   const id = toastId++;
   toasts.update((t) => [...t.slice(-2), { id, title, tone, action }]);
@@ -2609,7 +2627,7 @@ export async function archiveAgent(id: string, method: "agents.archive" | "threa
 async function refreshAll() {
   try {
     const hello = await core.call("hello");
-    coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs, version: hello.version }));
+    coreState.update((s) => ({ ...s, connected: !!hello.connected, hc: hello.hc, logs: hello.logs, version: hello.version, hcProblem: hello.connected ? undefined : hello.hcProblem ?? s.hcProblem }));
     if (Array.isArray(hello.machines)) machinesSig.set(hello.machines);
     if (Array.isArray(hello.pendingRevokes)) pendingRevokesSig.set(hello.pendingRevokes);
     core.call<UpdateState | null>("update.status").then((u) => u && updateSig.set(u), () => {});
@@ -2674,7 +2692,8 @@ export function startStore() {
   });
   core.on("connection", (d) => {
     const was = coreState().connected;
-    coreState.update((s) => ({ ...s, connected: !!d.connected, hc: d.version ?? s.hc, error: d.connected ? undefined : d.error }));
+    const problem = !d.connected && (d.kind === "hc_missing" || d.kind === "hc_too_old") ? { kind: d.kind, error: String(d.error ?? "") } : undefined;
+    coreState.update((s) => ({ ...s, connected: !!d.connected, hc: d.version ?? s.hc, error: d.connected ? undefined : d.error, hcProblem: problem }));
     // A core that went away has no chat open any more: each is opened again when selected.
     if (!d.connected) keptOpen.clear();
     if (d.connected && !was) {

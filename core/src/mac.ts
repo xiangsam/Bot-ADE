@@ -3,6 +3,7 @@
 // check what they're given here, in the core (C1): an agent's own files, a worktree, or
 // Shepherd's own folder, and never a URL or something that runs when opened.
 import { execFile } from "node:child_process";
+import { installHc } from "./hcinstall.ts";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
@@ -86,7 +87,14 @@ const appName = (a: unknown) => {
 export function macHandlers(mgr: AgentManager, o: { version: string; logDir: string; exec?: Exec; updater?: Updater }): Record<string, Handler> {
   const exec = o.exec ?? run;
   return {
-    hello: () => ({ version: o.version, connected: mgr.connected, hc: mgr.hc?.version, home: homedir(), logs: o.logDir }),
+    hello: () => ({ version: o.version, connected: mgr.connected, hc: mgr.hc?.version, hcProblem: mgr.hcProblem, home: homedir(), logs: o.logDir }),
+    // This Mac's herdr-core, missing or too old: install the version Shepherd needs (herdr-core's
+    // own installer, given that version), then connect to it at once.
+    "hc.install": async () => {
+      const r = await installHc();
+      mgr.retryHc();
+      return r;
+    },
     "chat.copy": (p) => mgr.copyChat(String(p.id)),
     "routines.list": () => mgr.routines(),
     "routines.save": (p) => mgr.saveRoutine(p ?? {}),

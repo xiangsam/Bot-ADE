@@ -43,6 +43,8 @@ export interface Machine {
   core?: string;
   hc?: string;
   hcConnected?: boolean;
+  /** Its herdr-core is missing or too old (what to do there). */
+  hcProblem?: string;
   fingerprint?: string;
   deviceFingerprint?: string;
   device?: string;
@@ -188,6 +190,7 @@ class Link {
   rttMs?: number;
   info?: HelloReply;
   hcConnected?: boolean;
+  hcProblem?: string;
   tunnel: Tunnel | null = null;
   connecting = false;
   gen = 0;
@@ -684,6 +687,7 @@ export class Hub {
     if (ev === "term.data" || ev === "term.closed" || ev === "term.reset") return this.#streamEvent(link, ev, d);
     if (ev === "connection") {
       link.hcConnected = !!d?.connected;
+      link.hcProblem = !d?.connected && (d?.kind === "hc_missing" || d?.kind === "hc_too_old") ? String(d.error ?? "") : undefined;
       return this.#machinesChanged();
     }
     const fn = Object.hasOwn(EVENTS, ev) ? EVENTS[ev] : undefined;
@@ -976,6 +980,7 @@ export class Hub {
   async #online(link: Link, hello: HelloReply): Promise<void> {
     link.info = hello;
     link.hcConnected = hello.hcConnected;
+    link.hcProblem = hello.hcConnected ? undefined : hello.hcProblem;
     link.connectedAt = this.#now();
     link.rec.lastSeenMs = this.#now();
     link.error = undefined;
@@ -1524,6 +1529,7 @@ export class Hub {
       core: l.info?.core,
       hc: l.info?.hc,
       hcConnected: l.hcConnected,
+      hcProblem: l.state === "online" ? l.hcProblem : undefined,
       fingerprint: fp(l.rec.dk),
       deviceFingerprint: fp(l.rec.device.pub),
       device: l.rec.device.id,
