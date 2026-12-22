@@ -41,6 +41,7 @@ Promise.all([
           <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
           <Text class="text-[1px] opacity-0">{`chats: ${JSON.stringify(calls().filter((c) => c.m === "chat.open" || c.m === "chat.close").map((c) => `${c.m === "chat.open" ? "open" : "close"} ${c.p.id}`))}`}</Text>
           <Text class="text-[1px] opacity-0">{`trees: ${JSON.stringify(calls().filter((c) => c.m === "worktrees.list").map((c) => c.p?.machine ?? "all"))}`}</Text>
+          <Text class="text-[1px] opacity-0">{`sends: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").map((c) => [c.p.id, c.p.text]))}`}</Text>
           <Text class="text-[1px] opacity-0">{`toasts: ${store.toastList().map((t) => t.title).join(" | ")}`}</Text>
           <Text class="text-[1px] opacity-0">{`draft a1: ${store.draftOf("a1")}`}</Text>
           <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>

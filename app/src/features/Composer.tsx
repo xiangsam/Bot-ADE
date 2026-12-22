@@ -6,6 +6,10 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import type { Agent, ChatItem, PromptCard as Card } from "../lib/core";
 import { shownState,
+  botThreads,
+  threadKind,
+  threadTitle,
+  select,
   agentOffline,
   offlineText,
   offlineCue,
@@ -458,6 +462,34 @@ function FileList(props: { items: string[]; query: string; selected: number; onP
   );
 }
 
+/** Shepherd's other threads over the composer while "#" is typed in one of them. */
+function ThreadList(props: { items: Agent[]; selected: number; onPick: (t: Agent) => void }) {
+  return (
+    <View role="listbox" accessibilityLabel="Threads" class="gap-[1px] border-b border-line px-1.5 py-1.5">
+      <Each of={props.items} key={(t) => t.id}>
+        {(t, i) => {
+          const on = () => i() === props.selected;
+          const kind = () => threadKind(t());
+          return (
+            <BaseButton
+              role="option"
+              accessibilityLabel={`Send to ${threadTitle(t())}`}
+              accessibilityState={{ selected: on() }}
+              onPress={() => props.onPick(t())}
+              class={`h-[28px] flex-row items-center gap-2 rounded-[7px] px-2.5 ${on() ? "bg-primary" : "hover:bg-hover"}`}
+            >
+              <Icon name={kind() === "general" ? "tray" : kind() === "project" ? "hash" : "chat"} size={13} tint={on() ? tint("primary-foreground") : tint("muted-foreground")} />
+              <Text class={`flex-1 text-[13px] ${on() ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+                {threadTitle(t())}
+              </Text>
+            </BaseButton>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
 /** The suggestions over the composer while a slash command is typed. */
 function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c: SlashCommand) => void; onForget: (c: SlashCommand) => void }) {
   // One name column for the rows shown, so the descriptions line up (12 pt mono ≈ 7.3 pt a character).
@@ -518,13 +550,18 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     if (!canSend()) return;
     // The composer stays mounted across agents: a failed send goes back to the agent it was for.
     const id = props.agent.id;
+    // Picked with "#" in a Shepherd thread: the message goes to that thread, as typed there.
+    const to = target();
     const typed = draft().trim();
     const { text, images } = withAttachments(typed, files());
     setDraft(id, "");
     const sent = files();
     clearAttachments(id);
-    const r = await sendMessage(id, text, images);
+    if (to) target.set(null);
+    const r = await sendMessage(to?.id ?? id, text, images);
+    if (r !== undefined && to) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
     if (r === undefined) {
+      if (to) target.set(to);
       const now = draftOf(id);
       setDraft(id, now ? `${typed}\n${now}` : typed);
       restoreAttachments(id, sent);
@@ -555,18 +592,43 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     draft();
     slashSel.set(0);
   });
+  // Shepherd's Inbox: "#" (or "@") at the start of its draft lists the other threads; the one
+  // picked is where the message goes, shown as a chip over the field. Only in the Inbox.
+  const isInbox = () => props.agent.role === "bot" && threadKind(props.agent) === "general";
+  const target = signal<{ id: string; title: string } | null>(null);
+  let targetOf = props.agent.id;
+  effect(() => {
+    if (props.agent.id !== targetOf) untracked(() => target.set(null));
+    targetOf = props.agent.id;
+  });
+  const threadSuggestions = () => {
+    if (!isInbox() || slashHidden() === draft()) return [];
+    const m = draft().match(/^[#@]([^\s#@]*)$/);
+    if (!m) return [];
+    const q = m[1].toLowerCase();
+    return botThreads()
+      .filter((t) => t.id !== props.agent.id && (!q || threadTitle(t).toLowerCase().includes(q) || (t.thread?.project ?? "").includes(q)))
+      .slice(0, 8);
+  };
+  const completeThread = (t: Agent) => {
+    target.set({ id: t.id, title: threadKind(t) === "project" ? `#${t.thread?.project ?? t.title}` : threadTitle(t) });
+    setDraft(props.agent.id, "");
+    input?.focus();
+  };
   const complete = (c: SlashCommand) => {
     setDraft(props.agent.id, `/${c.name} `);
     input?.focus();
   };
   // File mentions: "@query" at the end of the draft lists the project's files, the same way.
   const fileSuggestions = () => {
-    if (slashHidden() === draft() || props.agent.provider === "shell" || suggestions().length) return [];
+    // The Inbox's "@" lists threads, not the bot folder's files.
+    if (slashHidden() === draft() || props.agent.provider === "shell" || isInbox() || suggestions().length) return [];
     const m = mentionAt(draft());
     return m ? matchFiles(m.query, filesOf(props.agent.id) ?? []) : [];
   };
   effect(() => {
     fileSuggestions().length;
+    threadSuggestions().length;
     slashSel.set(0);
   });
   const completeFile = (f: string) => {
@@ -580,9 +642,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     if (!focused() || composing()) return;
     const items = suggestions();
     const files = fileSuggestions();
-    const n = items.length || files.length;
+    const threads = threadSuggestions();
+    const n = items.length || files.length || threads.length;
     if (!n) return;
-    const pick = () => (items.length ? complete(items[slashSel()]) : completeFile(files[slashSel()]));
+    const pick = () => (items.length ? complete(items[slashSel()]) : files.length ? completeFile(files[slashSel()]) : completeThread(threads[slashSel()]));
     return keymap.bind(
       {
         up: () => slashSel.set((slashSel() - 1 + n) % n),
@@ -602,7 +665,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [i.text] : [])).join("\u0000"));
   const history = computed(() => promptHistory(userTexts().split("\u0000")));
   effect(() => {
-    if (!focused() || composing() || suggestions().length || fileSuggestions().length) return;
+    if (!focused() || composing() || suggestions().length || fileSuggestions().length || threadSuggestions().length) return;
     const d = draft();
     const r = recall();
     if (d !== "" && !(r && r.id === props.agent.id)) return;
@@ -626,8 +689,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const submit = () => {
     const items = suggestions();
     const files = fileSuggestions();
+    const threads = threadSuggestions();
     if (items.length) complete(items[slashSel()]);
     else if (files.length) completeFile(files[slashSel()]);
+    else if (threads.length) completeThread(threads[slashSel()]);
     else void send();
   };
   // The goal's field, open from the target button or Edit; another agent's composer starts closed.
@@ -688,6 +753,18 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       <If when={focused() && fileSuggestions().length > 0}>
         <FileList items={fileSuggestions()} query={mentionAt(draft())?.query ?? ""} selected={slashSel()} onPick={completeFile} />
       </If>
+      <If when={focused() && threadSuggestions().length > 0}>
+        <ThreadList items={threadSuggestions()} selected={slashSel()} onPick={completeThread} />
+      </If>
+      <If when={target()}>
+        <View class="flex-row items-center gap-1.5 px-3.5 pt-2.5">
+          <Text class="text-[12px] text-muted-foreground">To</Text>
+          <View class="h-[22px] flex-row items-center gap-1 rounded-full bg-selection pl-2.5 pr-1" accessible accessibilityLabel={`Sends to ${target()!.title}`}>
+            <Text class="text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{target()!.title}</Text>
+            <IconButton icon="close" label="Send Here Instead" size="small" tone="muted" onPress={() => (target.set(null), input?.focus())} />
+          </View>
+        </View>
+      </If>
       <AttachmentChips id={props.agent.id} />
       <Input
           ref={(r) => (input = r)}
@@ -730,7 +807,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={offline() ? offlineText(props.agent) : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : `Message ${props.agent.providerLabel}`}
+          placeholder={offline() ? offlineText(props.agent) : target() ? `Message ${target()!.title}` : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : isInbox() ? "Message Shepherd · # sends to a thread" : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />

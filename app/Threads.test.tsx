@@ -152,3 +152,27 @@ test("the pane sits at the top right: folded where the messages need the room, o
   await wide.waitFor("label:Shepherd's threads");
   expect(wide.shows("label:Fold Threads")).toBe(true);
 });
+
+test("in the Inbox, # lists the other threads; the one picked gets the message, as typed; not in another thread", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.type("Message", "#rel");
+  await app.waitFor("label:Send to Release notes");
+  expect(app.shows("label:Send to Inbox")).toBe(false);
+  await app.keyboard.press("tab");
+  await app.waitFor("label:Sends to Release notes");
+  await app.type("Message", "Add the login fix");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("sends: ") && t.includes("Add the login fix")));
+  const sends = JSON.parse(app.texts().find((t) => t.startsWith("sends: "))!.slice(7));
+  expect(sends.at(-1)[1]).toBe("Add the login fix");
+  expect(sends.at(-1)[0]).not.toBe("bot");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("toasts: ") && t.includes("Sent to Release notes")));
+  expect(app.shows("label:/^Sends to /")).toBe(false);
+  // Another thread's composer: "#" is just text.
+  await app.press("label:/^Release notes, Thread/");
+  await app.waitFor("text:Drafted the release notes.");
+  await app.type("Message", "#app");
+  await new Promise((r) => setTimeout(r, 200));
+  expect(app.shows("label:Send to app")).toBe(false);
+});
