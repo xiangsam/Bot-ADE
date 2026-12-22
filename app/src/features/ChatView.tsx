@@ -7,7 +7,7 @@ import { linkFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
-import { clockTime, fullTime, isDreamItem, messageTime, workedFor } from "../lib/format";
+import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
 import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, openProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
@@ -183,7 +183,7 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
         <Thumbnails paths={shots()} agent={props.agent} />
       </If>
       <If when={props.item().text || unseen()}>
-        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" tooltip={tip(messageTime(props.item().ts))} onContextMenu={menu}>
+        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" onContextMenu={menu}>
           <If when={props.item().text}>
             <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
               <InlineCode text={props.item().text} find={props.find} />
@@ -432,7 +432,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   };
   return (
     <View class={`${COLUMN()} group py-2`}>
-      <View class="min-w-0" tooltip={tip(messageTime(props.item().ts))} onContextMenu={(e) =>
+      <View class="min-w-0" onContextMenu={(e) =>
           // Built when the menu opens: scanning for code blocks on every streamed chunk costs a reply's length each time.
           copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])(e)
         }>
