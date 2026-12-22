@@ -414,6 +414,10 @@ test("a Shepherd reply's worker ids become chips; code and links stay", async ()
   expect(workerOfNode({ name: "worker", attributes: { "1": "buildbox%3A9abc1234-0000" } })).toBe("buildbox:9abc1234-0000");
   expect(linkWorkers("```\n0fe8e488\n```", w)).toBe("```\n0fe8e488\n```");
   expect(linkWorkers("[x](https://e.com/0fe8e488) deadbeef", w)).toBe("[x](https://e.com/0fe8e488) deadbeef");
+  // With its machine, in code or not: the whole of it is the chip; other code stays whole.
+  expect(linkWorkers("Worker `buildbox:9abc1234-0000` ended; buildbox:9abc1234 too.", w)).toBe("Worker ⟦w:buildbox%3A9abc1234-0000⟧ ended; ⟦w:buildbox%3A9abc1234-0000⟧ too.");
+  expect(linkWorkers("Run `git log 0fe8e488` and `other:9abc1234`.", w)).toBe("Run `git log 0fe8e488` and `other:9abc1234`.");
+  expect(linkWorkers("Note:0fe8e488", w)).toBe("Note:⟦w:0fe8e488-1111-2222-3333-444455556666⟧");
   expect(workerOfLink("ade-agent:buildbox%3A9abc1234-0000")).toBe("buildbox:9abc1234-0000");
   expect(workerOfLink("https://e.com")).toBe(undefined);
 });

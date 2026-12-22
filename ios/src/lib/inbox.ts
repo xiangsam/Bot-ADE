@@ -35,11 +35,15 @@ export const workerOfNode = (n: { name: string; attributes?: Record<string, stri
 /** `markdown` with each known worker's id (bare, or in backticks) as a link to it. */
 export function linkWorkers(markdown: string, workers: readonly { id: string; title: string }[]): string {
   if (!workers.length || !/[0-9a-f]{8}/i.test(markdown)) return markdown;
-  const find = (hex: string) => {
+  const find = (hex: string, machine?: string) => {
     const h = hex.toLowerCase();
-    // An id on another machine is "<machine>:<id>": its own part is what the bot writes.
+    const on = machine ? `${machine.toLowerCase()}:` : undefined;
+    // An id on another machine is "<machine>:<id>": its own part is what the bot writes, with the
+    // machine before it or not.
     return workers.find((w) => {
-      const own = w.id.slice(w.id.lastIndexOf(":") + 1).toLowerCase();
+      const id = w.id.toLowerCase();
+      if (on && !id.startsWith(on)) return false;
+      const own = id.slice(id.lastIndexOf(":") + 1);
       return own === h || (h.length >= 8 && own.startsWith(h));
     });
   };
@@ -54,10 +58,20 @@ export function linkWorkers(markdown: string, workers: readonly { id: string; ti
       }
       if (fenced) return line;
       // Not inside a link's own text or target ([..](..)), which it already is.
-      return line.replace(/(\[[^\]]*\]\([^)]*\))|`([0-9a-f]{8}(?:-[0-9a-f-]{4,})?)`|(?<![\w/-])([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)(?![\w-])/gi, (m, link, tick, bare) => {
+      // A code span is a chip when it is a worker's id (and its machine), else left whole: a chip
+      // can't show inside code.
+      return line.replace(/(\[[^\]]*\]\([^)]*\))|`([^`\n]+)`|(?<![\w/:-])(?:([a-z0-9][a-z0-9-]{0,31}):)?([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)(?![\w-])/gi, (m, link, code, machine, bare) => {
         if (link) return link;
-        const w = find(tick ?? bare);
-        return w ? chip(w) : m;
+        if (code !== undefined) {
+          const c = /^(?:([a-z0-9][a-z0-9-]{0,31}):)?([0-9a-f]{8}(?:-[0-9a-f-]{4,})?)$/i.exec(code.trim());
+          const w = c ? find(c[2]!, c[1]) : undefined;
+          return w ? chip(w) : m;
+        }
+        const w = find(bare, machine);
+        if (w) return chip(w);
+        // "Note:1a2b3c4d": not a machine; the id alone may still be a worker's.
+        const own = machine ? find(bare) : undefined;
+        return own ? `${machine}:${chip(own)}` : m;
       });
     })
     .join("\n");
