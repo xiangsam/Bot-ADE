@@ -75,3 +75,22 @@ test("Shepherd's Inbox: its feed block stays out of the user's bubble", async ()
   expect(app.texts().some((t) => t.includes("shepherd-feed"))).toBe(false);
   expect(app.texts()).toContain("Shepherd · Idle");
 });
+
+test("the Inbox: every thread's results as bubbles; a decision marked until read; Reply answers in its thread", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Inbox, Inbox, Idle");
+  await app.press("label:Inbox, Inbox, Idle");
+  await app.waitFor("text:All quiet across your projects.");
+  // Release notes' reply, under its name, waiting on the user.
+  await app.waitFor("text:/Option A: ship the notes today/");
+  expect(app.shows("label:Open Release notes")).toBe(true);
+  await app.waitFor("label:Needs your call. Mark as Read");
+  await app.press("label:Reply in Release notes");
+  await app.waitFor("label:Sends to Release notes");
+  await app.type("label:Message", "A, today");
+  await app.press("label:Send");
+  await app.waitUntil(() => readout(app, "send").includes("A, today"));
+  expect(JSON.parse(readout(app, "send"))).toMatchObject({ id: "bot3", text: "> Option A: ship the notes today. Option B: wait for the parser fix.\n\nA, today" });
+  // Answered: read.
+  await app.waitFor("label:Read. Mark as Needing Your Call");
+});

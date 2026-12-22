@@ -147,6 +147,7 @@ function adopt(rec: MacRecord, l: MacLink) {
     l.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number }) => onReset(d)),
     l.on("machines", (d: { machines: Machine[] }) => Array.isArray(d?.machines) && machines.set(d.machines)),
     l.on("notice", (d: { text: string }) => d?.text && toast(d.text)),
+    l.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsRead.set(d.read)),
   ];
   // A link already open when adopted (pairing hands one over) said link.open before we listened.
   if (l.status().state === "online") void refreshAll();
@@ -176,8 +177,11 @@ export async function refreshAll() {
       if (Array.isArray(ms)) machines.set(ms);
     });
     void refreshThreads();
+    void loadDecisions();
     const open = untracked(openChatId);
     if (open) void openChat(open);
+    // Back online: the Inbox's threads read again.
+    for (const id of feeds) void openFeed(id);
   } catch (e) {
     toast(`Couldn't load your Mac's agents: ${errorText(e)}`, "error");
   } finally {
@@ -274,6 +278,59 @@ export const chatLoading = signal(false);
 /** The Inbox's feed block before the user's words is context for the bot, not the user's text. */
 const feedless = (items: ChatItem[]) => items.map((it) => (it.kind === "user" && it.text.includes("<shepherd-feed>") ? { ...it, text: stripFeed(it.text) } : it));
 
+// ---- Shepherd's Inbox: every thread's results in one timeline (see lib/inbox.ts) ---------------
+/** The other threads' chats, held while the Inbox shows: opened without becoming the open chat. */
+const feeds = new Set<string>();
+export function followFeeds(ids: readonly string[]) {
+  for (const id of ids) {
+    if (feeds.has(id)) continue;
+    feeds.add(id);
+    void openFeed(id);
+  }
+  for (const id of [...feeds]) {
+    if (ids.includes(id)) continue;
+    feeds.delete(id);
+    if (untracked(openChatId) !== id) void api?.closeChat(id).catch(() => {});
+  }
+}
+async function openFeed(id: string) {
+  if (!api || untracked(status).state !== "online") return;
+  try {
+    const r = await api.openChat(id);
+    if (!feeds.has(id)) return void api.closeChat(id).catch(() => {});
+    batch(() => {
+      chats.update((c) => ({ ...c, [id]: feedless(r.items ?? []) }));
+      chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
+      if (r.agent) agentsById.update((m) => ({ ...m, [id]: r.agent }));
+    });
+  } catch {
+    // A thread the Mac can't open now: the Inbox goes on without it.
+  }
+}
+
+/** Where the Inbox's composer sends: the thread of a bubble replied to (with its quote). */
+export type InboxTarget = { id: string; title: string; quote?: string; decision?: string };
+export const inboxTarget = signal<InboxTarget | null>(null);
+
+/** The Inbox's replies that need the user's call: read by the user, here or on the Mac, or by the bot. */
+export const decisionsRead = signal<Record<string, number>>({});
+export const isDecisionRead = (key: string) => (decisionsRead()[key] ?? 0) > 0;
+export function markDecision(key: string, read: boolean) {
+  decisionsRead.update((m) => ({ ...m, [key]: read ? Date.now() : -Date.now() }));
+  void api?.markDecision(key, read).then((m) => m && decisionsRead.set(m), () => {});
+}
+export async function loadDecisions() {
+  const m = await api?.decisions().catch(() => null);
+  if (m) decisionsRead.set(m);
+}
+/** Open decisions by thread, as the Inbox shows them: an answer to the thread clears its only one. */
+export const openDecisions = signal<Record<string, string[]>>({});
+export function answeredIn(thread: string, quoted?: string) {
+  if (quoted) return markDecision(quoted, true);
+  const open = untracked(openDecisions)[thread] ?? [];
+  if (open.length === 1) markDecision(open[0], true);
+}
+
 export async function openChat(id: string) {
   const prev = untracked(openChatId);
   if (prev && prev !== id) void api?.closeChat(prev).catch(() => {});
@@ -299,7 +356,8 @@ export async function openChat(id: string) {
 export function closeChat(id: string) {
   if (untracked(openChatId) !== id) return;
   openChatId.set(null);
-  void api?.closeChat(id).catch(() => {});
+  // A thread the Inbox follows stays open on the Mac.
+  if (!feeds.has(id)) void api?.closeChat(id).catch(() => {});
   // Left with no message: it goes (the Mac keeps it if one came in meanwhile).
   const a = untracked(agentsById)[id];
   if (a && unlisted(a)) {

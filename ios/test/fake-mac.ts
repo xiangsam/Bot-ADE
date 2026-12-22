@@ -80,6 +80,8 @@ const CHATS: Record<string, ChatItem[]> = {
     { id: "u1", kind: "user", text: "<shepherd-feed>\n1. #app: merged\n</shepherd-feed>\n\nWhat's new?" },
     { id: "r1", kind: "assistant", text: "All quiet across your projects." },
   ],
+  // The release notes thread asks the user to choose (a decision in the Inbox).
+  bot3: [{ id: "n1", kind: "assistant", text: "Option A: ship the notes today. Option B: wait for the parser fix." }],
 };
 
 export const calls = signal<{ m: string; p: any }[]>([]);
@@ -91,6 +93,7 @@ type Fn = (d: any) => void;
 export class FakeMac implements MacLink {
   agents = initialAgents();
   chats: Record<string, ChatItem[]> = JSON.parse(JSON.stringify(CHATS));
+  decisions: Record<string, number> = {};
   #st: LinkStatus = { state: "connecting", since: Date.now() };
   #ev = new Map<string, Set<Fn>>();
   #stFns = new Set<(s: LinkStatus) => void>();
@@ -202,6 +205,12 @@ export class FakeMac implements MacLink {
         }
         case "agents.queue":
           return { key: "q1" };
+        case "inbox.decisions":
+          return { ...this.decisions };
+        case "inbox.markDecision":
+          this.decisions = { ...this.decisions, [String(p.key)]: p.read ? Date.now() : -Date.now() };
+          setTimeout(() => this.emit("inbox.decisions", { read: this.decisions }), 10);
+          return this.decisions;
         case "agents.keys":
           setTimeout(() => this.#update(id, { state: "working", prompt: null, statusMsg: undefined }), 20);
           return null;

@@ -6,8 +6,11 @@ import { AlertDialog, Input, TextView } from "nsh/base";
 import { firstLine, isDreamItem } from "../lib/format";
 import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
+import { InboxTimeline } from "./Inbox";
 import {
   agentOf,
+  answeredIn,
+  inboxTarget,
   chatLoading,
   chatMore,
   chats,
@@ -209,8 +212,10 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
   );
 }
 
-function Composer(props: { agent: () => Agent }) {
+function Composer(props: { agent: () => Agent; inbox?: boolean }) {
   const text = signal("");
+  // In the Inbox, a bubble's Reply sends to its thread, quoting it.
+  const target = () => (props.inbox ? inboxTarget() : null);
   const working = () => props.agent().state === "working" || props.agent().state === "starting";
   const online = () => status().state === "online" && props.agent().machineState !== "offline";
   const ended = () => props.agent().state === "ended";
@@ -218,8 +223,14 @@ function Composer(props: { agent: () => Agent }) {
     const t = text();
     if (!t.trim()) return;
     text.set("");
-    const ok = await sendMessage(props.agent().id, t);
-    if (!ok) text.set(t);
+    const to = target();
+    if (to) inboxTarget.set(null);
+    if (props.inbox) answeredIn(to?.id ?? props.agent().id, to?.decision);
+    const ok = await sendMessage(to?.id ?? props.agent().id, to?.quote ? `> ${to.quote}\n\n${t.trim()}` : t);
+    if (!ok) {
+      text.set(t);
+      if (to) inboxTarget.set(to);
+    }
   };
   // As the Mac's footer says them: "High", "Extra High".
   const effortLabel = (e: string | undefined) => (!e ? undefined : e === "xhigh" ? "Extra High" : e.charAt(0).toUpperCase() + e.slice(1));
@@ -241,6 +252,14 @@ function Composer(props: { agent: () => Agent }) {
           <View role="button" accessibilityLabel="Resume" onPress={() => void resumeAgent(props.agent().id)} class="min-h-[36px] justify-center px-2">
             <Text class="text-[15px] font-semibold text-primary">Resume</Text>
           </View>
+        </View>
+      </If>
+      <If when={target()}>
+        <View class="mb-2 flex-row items-center gap-1.5 rounded-[12px] bg-well py-1 pl-3 pr-1" accessible accessibilityLabel={`Sends to ${target()!.title}`}>
+          <Text class="text-[13px] text-muted-foreground">{target()!.quote ? "Replying to" : "To"}</Text>
+          <Text class="text-[13px] font-semibold text-primary">{target()!.title}</Text>
+          <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{target()!.quote ? `· ${target()!.quote}` : ""}</Text>
+          <IconButton icon="close" label="Send Here Instead" onPress={() => inboxTarget.set(null)} />
         </View>
       </If>
       <View class="flex-row items-end gap-2">
@@ -290,11 +309,14 @@ async function moreActions(a: Agent) {
   }
 }
 
-export function Chat(props: { id: string; onBack: () => void }) {
+export function Chat(props: { id: string; onBack: () => void; onOpen?: (id: string) => void }) {
   void openChat(props.id);
   cleanup(() => closeChat(props.id));
   const agent = () => agentOf(props.id);
   const items = () => chats()[props.id] ?? [];
+  // Shepherd's Inbox (its General thread): every thread's results, not one chat's steps.
+  const inbox = () => agent()?.role === "bot" && (agent()?.thread?.kind ?? "general") === "general";
+  cleanup(() => inbox() && inboxTarget.set(null));
   const title = () => {
     const a = agent();
     if (!a) return "Chat";
@@ -322,6 +344,10 @@ export function Chat(props: { id: string; onBack: () => void }) {
           <Text class="text-[13px] text-warning-text">{status().state !== "online" ? "Offline: showing what was last loaded." : `${machineName(agent()?.machine)} is offline.`}</Text>
         </View>
       </If>
+      <If when={inbox()}>
+        <InboxTimeline id={props.id} onOpen={(id) => props.onOpen?.(id)} />
+      </If>
+      <If when={!inbox()}>
       <List
         class="flex-1"
         contentClass="py-2"
@@ -381,11 +407,12 @@ export function Chat(props: { id: string; onBack: () => void }) {
       >
         {(it) => <Item item={it} />}
       </List>
+      </If>
       <If when={agent()?.prompt}>
         <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} />
       </If>
       <If when={agent()}>
-        <Composer agent={() => agent()!} />
+        <Composer agent={() => agent()!} inbox={inbox()} />
       </If>
     </View>
   );

@@ -32,7 +32,7 @@ function Main() {
               <Settings onBack={() => stack.pop()} />
             </If>
             <If when={route.startsWith("chat:")}>
-              <Chat id={route.slice(5)} onBack={() => stack.pop()} />
+              <Chat id={route.slice(5)} onBack={() => stack.pop()} onOpen={(id) => stack.push(`chat:${id}`)} />
             </If>
           </NavPage>
         )}
