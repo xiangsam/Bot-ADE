@@ -200,7 +200,9 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       // Its project's thread is made if needed, and the worker's news goes there. Only for the
       // bot on this Mac: a machine that runs a dispatch for the Mac's bot has no threads.
       const project = c.via === "cli" ? await mgr.dispatchThread(cwd) : undefined;
-      const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project));
+      // The effort is the user's: looked up from their profile here, whatever the request says.
+      const effort = typeof mgr.workerProfiles === "function" ? mgr.workerProfiles().find((x) => x.id === p.profile && x.provider === provider)?.effort : undefined;
+      const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project, effort));
       return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state, profile: p.profile, harness: provider, model: a.model };
     },
     "cli.message": (p) => {
