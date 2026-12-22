@@ -347,9 +347,35 @@ test("handing an agent over: its project's thread is made and told, follows it, 
   assert.ok(typed.some((t: any) => t.terminal === thread.term.address && t.text.includes("handed") && t.text.includes("over to you")), JSON.stringify(typed));
   assert.deepEqual(mgr.managedIds(), ["w1"]);
   assert.equal(mgr.isManaged("w1"), true);
+  assert.equal(mgr.view(w).managed, true);
   mgr.release("w1");
   assert.deepEqual(mgr.managedIds(), []);
+  assert.equal(mgr.view(w).managed, undefined);
   const shell = new Session("s1", "shell", { address: "t-s1", cwd: "/w", state: "live", labels: { [L.kind]: "agent", [L.id]: "s1", [L.provider]: "shell" } } as any);
   mgr.sessions.set("s1", shell);
   await assert.rejects(mgr.handOver("s1"), /coding agent/);
+});
+
+test("Shepherd's workers aren't unread for the user: one it dispatched or was handed", async () => {
+  const { mgr } = await world();
+  const { Session, L } = await import("../src/agents.ts");
+  const mk = (id: string, labels: Record<string, string> = {}) => {
+    const s = new Session(id, "claude", { address: `t-${id}`, cwd: "/w", state: "live", status: { state: "idle" }, labels: { [L.kind]: "agent", [L.id]: id, [L.provider]: "claude", ...labels } } as any);
+    s.term.turn = 2;
+    mgr.sessions.set(id, s);
+    return s;
+  };
+  assert.equal(mgr.view(mk("u1")).unread, true);
+  const d = mk("d1", { [L.dispatcher]: "bot" });
+  assert.deepEqual([mgr.view(d).unread, mgr.view(d).managed], [false, true]);
+  // Taken over: the user's again, its turns unread; handed over again: Shepherd's.
+  mgr.release("d1");
+  assert.deepEqual([mgr.view(d).unread, mgr.view(d).managed, mgr.managedState().released], [true, undefined, ["d1"]]);
+  await mgr.handOver("d1").catch(() => {});
+  assert.equal(mgr.isReleased("d1"), false);
+  const h = mk("h1");
+  mgr.state.state.managed = { h1: { since: 1 } };
+  assert.equal(mgr.view(h).unread, false);
+  mgr.state.state.markedUnread = ["h1"];
+  assert.equal(mgr.view(h).unread, true);
 });

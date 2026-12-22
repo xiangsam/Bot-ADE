@@ -121,7 +121,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged">>;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -716,7 +716,7 @@ export class Hub {
     const handed = (id: string) => !!this.#o.mgr.isManaged?.(id);
     if (link.state !== "online") return;
     for (const a of agents) {
-      if (!mine.has(a.id) && !handed(a.id)) continue;
+      if ((!mine.has(a.id) || this.#o.mgr.isReleased?.(a.id)) && !handed(a.id)) continue;
       try {
         this.#o.mgr.followRemote(a, link.rec.name);
       } catch (e: any) {

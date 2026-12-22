@@ -12,7 +12,7 @@ import {
   agentOf,
   answeredIn,
   handOver,
-  managed,
+  isManaged,
   takeBack,
   inboxTarget,
   chatLoading,
@@ -262,9 +262,6 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
           </View>
         </View>
       </If>
-      <If when={managed().has(props.agent().id)}>
-        <Text class="mb-2 text-[13px] text-muted-foreground">Shepherd manages this agent: writing to it takes it back.</Text>
-      </If>
       <If when={target()}>
         <View class="mb-2 flex-row items-center gap-1.5 rounded-[12px] bg-well py-1 pl-3 pr-1" accessible accessibilityLabel={`Sends to ${target()!.title}`}>
           <Text class="text-[13px] text-muted-foreground">{target()!.quote ? "Replying to" : "To"}</Text>
@@ -273,6 +270,19 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
           <IconButton icon="close" label="Send Here Instead" onPress={() => inboxTarget.set(null)} />
         </View>
       </If>
+      {/* Shepherd's: no field, only Take Over (and Hand Over in the actions locks it again). */}
+      <If when={isManaged(props.agent().id) && !props.inbox}>
+        <View accessibilityLabel="Shepherd manages this agent" class="flex-row items-center gap-3 rounded-[14px] bg-well px-3.5 py-2.5">
+          <View class="min-w-0 flex-1">
+            <Text class="text-[15px] font-medium text-foreground">Shepherd manages this agent</Text>
+            <Text class="text-[13px] text-muted-foreground">It reports in the Inbox.</Text>
+          </View>
+          <View role="button" accessibilityLabel="Take Over" onPress={() => takeBack(props.agent().id)} class="min-h-[36px] justify-center rounded-full bg-primary px-4">
+            <Text class="text-[15px] font-semibold text-primary-foreground">Take Over</Text>
+          </View>
+        </View>
+      </If>
+      <If when={!isManaged(props.agent().id) || props.inbox}>
       <View class="flex-row items-end gap-2">
         <Input
           accessibilityLabel="Message"
@@ -287,6 +297,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
           <IconButton icon="stop" label="Stop" tone="destructive" disabled={!online()} onPress={() => void interrupt(props.agent().id)} />
         </If>
       </View>
+      </If>
     </View>
   );
 }
@@ -299,7 +310,7 @@ async function moreActions(a: Agent) {
       { id: "rename", label: "Rename…" },
       { id: "pin", label: a.pinned ? "Unpin" : "Pin" },
       { id: "unread", label: "Mark as Unread" },
-      ...(!a.role ? [managed().has(a.id) ? { id: "takeBack", label: "Take Back from Shepherd" } : { id: "handOver", label: "Hand Over to Shepherd" }] : []),
+      ...(!a.role ? [isManaged(a.id) ? { id: "takeBack", label: "Take Over from Shepherd" } : { id: "handOver", label: "Hand Over to Shepherd" }] : []),
       ended ? { id: "resume", label: "Resume" } : { id: "stop", label: "Stop Agent", role: "destructive" },
       { id: "cancel", label: "Cancel", role: "cancel" },
     ],

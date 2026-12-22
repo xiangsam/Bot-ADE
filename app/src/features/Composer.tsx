@@ -469,6 +469,20 @@ function FileList(props: { items: string[]; query: string; selected: number; onP
   );
 }
 
+/** In place of the field while Shepherd manages the agent: who has it, and Take Over. */
+function ManagedBar(props: { agent: Agent }) {
+  return (
+    <View class="min-h-[52px] flex-row items-center gap-2.5 px-3.5 py-2.5" accessibilityLabel="Shepherd manages this agent">
+      <ShepherdAvatar size={22} quiet />
+      <View class="min-w-0 flex-1">
+        <Text class="text-[13px] font-medium text-foreground">Shepherd manages this agent</Text>
+        <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>It follows the work and reports in the Inbox. Take over to write to it yourself.</Text>
+      </View>
+      <Button label="Take Over" size="small" onPress={() => takeBack(props.agent.id, true)} />
+    </View>
+  );
+}
+
 /** Shepherd's other threads over the composer while "#" is typed in one of them. */
 function ThreadList(props: { items: Agent[]; selected: number; onPick: (t: Agent) => void }) {
   return (
@@ -606,6 +620,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   // Shepherd's Inbox: "#" (or "@") at the start of its draft lists the other threads; the one
   // picked is where the message goes, shown as a chip over the field. Only in the Inbox.
   const isInbox = () => props.agent.role === "bot" && threadKind(props.agent) === "general";
+  const locked = () => isManaged(props.agent.id);
   // Kept in the store: a bubble's Reply in the Inbox sets it too.
   const target = { set: (t: InboxTarget | null) => setInboxTarget(t) };
   const targetNow = () => (isInbox() ? inboxTarget() : null);
@@ -755,6 +770,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           }}
         />
       </If>
+      {/* Shepherd's (handed over, or a worker it dispatched): no field, only Take Over. */}
+      <If when={!locked()} else={<ManagedBar agent={props.agent} />}>
       <If when={focused() && suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
@@ -883,13 +900,13 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         <If when={!props.agent.role && props.agent.provider !== "shell"}>
           <View
             role="button"
-            accessibilityLabel={isManaged(props.agent.id) ? "Shepherd manages this agent. Take Back" : "Hand Over to Shepherd"}
-            tooltip={tip(isManaged(props.agent.id) ? "Shepherd watches it and reports in the Inbox. Writing to it takes it back." : "Shepherd watches it as one of its workers and reports in the Inbox")}
-            onPress={() => (isManaged(props.agent.id) ? takeBack(props.agent.id, true) : void handOver(props.agent.id))}
-            class={`h-[24px] flex-row items-center gap-1 rounded-full px-2 ${isManaged(props.agent.id) ? "bg-info-tint" : "hover:bg-hover"} active:bg-pressed`}
+            accessibilityLabel="Hand Over to Shepherd"
+            tooltip={tip("Shepherd follows it as one of its workers and reports in the Inbox; the field locks until you take over")}
+            onPress={() => void handOver(props.agent.id)}
+            class="h-[24px] flex-row items-center gap-1 rounded-full px-2 hover:bg-hover active:bg-pressed"
           >
             <ShepherdAvatar size={15} quiet />
-            <Text class={`text-[12px] ${isManaged(props.agent.id) ? "font-medium text-primary" : "text-muted-foreground"}`}>{isManaged(props.agent.id) ? "Shepherd's" : "Hand Over"}</Text>
+            <Text class="text-[12px] text-muted-foreground">Hand Over</Text>
           </View>
         </If>
         <View class="flex-1" />
@@ -918,6 +935,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           </View>
         </BaseButton>
       </View>
+      </If>
       </View>
     </View>
   );

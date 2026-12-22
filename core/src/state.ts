@@ -78,6 +78,8 @@ export interface AdeState {
   /** Agents the user handed over to Shepherd (any agent, on any machine): its project thread
    * follows them as it follows its own workers, until the user writes to one again. */
   managed?: Record<string, { since: number; project?: string; title?: string }>;
+  /** Workers Shepherd dispatched that the user took over: no longer Shepherd's (newest last). */
+  released?: string[];
   /** Each agent's turns as snapshots of its working tree (see git.ts): the latest 20. */
   checkpoints?: Record<string, Checkpoint[]>;
   projects: Array<{ path: string; lastUsedMs: number; pinned?: boolean }>;

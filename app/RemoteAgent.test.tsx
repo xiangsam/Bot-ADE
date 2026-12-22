@@ -841,18 +841,19 @@ test("Remind Me Later: the menu says so, the row says when it's back, and its gr
   await app.closeMenu();
 });
 
-test("an agent handed over to Shepherd shows so; writing to it takes it back", async () => {
+test("an agent handed over to Shepherd has no field, only Take Over; taking it over brings the field back", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
   await app.press("text:Fix the login form");
   await app.waitFor("label:Hand Over to Shepherd");
   await app.press("label:Hand Over to Shepherd");
-  await app.waitFor("label:Shepherd manages this agent. Take Back");
+  await app.waitFor("label:Shepherd manages this agent");
   expect(callList(app)).toContain("agents.handOver");
-  await app.type("Message", "I'll take it");
-  await app.keyboard.press("enter");
-  await app.waitFor("label:Hand Over to Shepherd");
+  expect(app.shows("label:Message")).toBe(false);
+  await app.press("label:Take Over");
+  await app.waitFor("label:Message");
   expect(callList(app)).toContain("agents.release");
+  expect(app.shows("label:Hand Over to Shepherd")).toBe(true);
 });
 
 test("Shepherd's workers finish quietly: no done notification for one dispatched or handed over", async () => {

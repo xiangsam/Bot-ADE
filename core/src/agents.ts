@@ -208,6 +208,8 @@ export interface AgentView {
   title: string;
   /** A coding agent no one has written to yet: the sidebar leaves it out until its first message. */
   blank?: boolean;
+  /** Shepherd's: handed over to it, or dispatched by it and not taken over. */
+  managed?: boolean;
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;
@@ -1623,12 +1625,15 @@ export class AgentManager extends EventEmitter {
       thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
       title,
       blank: this.isBlank(s, firstUser) || undefined,
+      managed: this.shepherds(s) || undefined,
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
       statusMsg: s.term.status?.msg ?? s.prompt?.question.split("\n")[0],
       activity: s.activityNow,
       turn,
-      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen) || !!this.state.state.markedUnread?.includes(s.id),
+      // Shepherd's workers (dispatched, or handed over) report to it: their turns aren't news for
+      // the user, only a Mark as Unread is.
+      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s)) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
       snoozedUntil: this.snoozedUntil(s.id, turn, state, s.provider === "shell"),
       asleep: (state === "ended" && this.state.state.asleep?.includes(s.id)) || undefined,
@@ -4498,6 +4503,18 @@ export class AgentManager extends EventEmitter {
   isManaged(id: string): boolean {
     return !!this.state.state.managed?.[id];
   }
+  /** A worker Shepherd dispatched that the user took over. */
+  isReleased(id: string): boolean {
+    return !!this.state.state.released?.includes(id);
+  }
+  /** Shepherd's to follow: handed over, or dispatched by it and not taken over since. */
+  private shepherds(s: Session): boolean {
+    return this.isManaged(s.id) || (!!s.term.labels?.[L.dispatcher] && !this.isReleased(s.id));
+  }
+  /** For the app and the phones: who is handed over, and which dispatched workers were taken over. */
+  managedState() {
+    return { ids: this.managedIds(), released: this.state.state.released ?? [] };
+  }
 
   /** Hand an agent over: its project's thread (made if needed) is told and follows it. `view` is
    * a remote agent's (the hub's copy); a local one is looked up. */
@@ -4511,6 +4528,7 @@ export class AgentManager extends EventEmitter {
     const thread = key ? await this.ensureProjectThread(key, basename(repo) || v.project) : this.bot();
     if (!thread) throw new Error("Shepherd isn't running. Start it first.");
     (this.state.state.managed ??= {})[id] = { since: Date.now(), project: key, title: v.title };
+    this.state.state.released = (this.state.state.released ?? []).filter((x) => x !== id);
     // Its current state is the baseline: only what changes from here is news.
     const seen = (this.state.state.botSeen ??= {});
     seen[id] = { state: String(v.state ?? ""), turn: v.turn ?? 0 };
@@ -4521,16 +4539,22 @@ export class AgentManager extends EventEmitter {
       busy ? "It is working now: you'll be told when it finishes; report then." : `It is ${v.state ?? "idle"}: catch up on it (ade inspect) and say in one or two lines where it stands.`
     } Manage it as your own worker until the user writes to it again. (ade inspect ${id})`;
     void this.deliverToThread(thread, note).catch((e) => this.emit("log", `handover note: ${e.message}`));
-    this.emit("managed", { ids: this.managedIds() });
+    this.emit("managed", this.managedState());
     return { managed: true, thread: thread.id, project: key };
   }
 
   /** The user took it back (wrote to it, or chose so): no longer followed for Shepherd. */
   release(id: string) {
-    if (!this.state.state.managed?.[id]) return { managed: false };
-    delete this.state.state.managed[id];
+    const handed = !!this.state.state.managed?.[id];
+    if (handed) delete this.state.state.managed![id];
+    // A worker Shepherd dispatched (here, or on another machine, which this Mac follows) stays the
+    // user's from now on.
+    const s = this.sessions.get(id);
+    const dispatched = s ? !!s.term.labels?.[L.dispatcher] : id.includes(":");
+    if (dispatched && !this.isReleased(id)) this.state.state.released = [...(this.state.state.released ?? []), id].slice(-500);
+    else if (!handed) return { managed: false };
     this.state.save();
-    this.emit("managed", { ids: this.managedIds() });
+    this.emit("managed", this.managedState());
     return { managed: false };
   }
 
@@ -5058,7 +5082,8 @@ export class AgentManager extends EventEmitter {
   private followWorkers() {
     let threads: ReturnType<AgentManager["threadRefs"]> | undefined;
     for (const s of this.sessions.values()) {
-      const by = s.term.labels?.[L.dispatcher];
+      // Taken over by the user: no longer Shepherd's worker.
+      const by = this.isReleased(s.id) ? undefined : s.term.labels?.[L.dispatcher];
       // One handed over to Shepherd is followed as its own worker, for its project's thread.
       const handed = this.state.state.managed?.[s.id];
       if (!by && !handed) continue;

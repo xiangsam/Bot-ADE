@@ -44,6 +44,8 @@ export interface Agent {
   title: string;
   /** No one has written to it yet: listed only while its chat is open. */
   blank?: boolean;
+  /** Shepherd's: handed over to it, or a worker it dispatched not taken over. */
+  managed?: boolean;
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;

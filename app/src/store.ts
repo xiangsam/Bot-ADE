@@ -1475,21 +1475,39 @@ export const workerNames = computed(() => {
 // Shepherd follows one as its own worker (its project's thread is told, made if there is none, and
 // gets its news) until the user writes to it again. The Mac's core keeps which.
 const managedSig = signal<ReadonlySet<string>>(new Set());
-export const isManaged = (id: string) => managedSig().has(id);
-const setManaged = (ids: readonly string[]) => managedSig.set(new Set(ids));
+/** Workers Shepherd dispatched that the user took over. */
+const releasedSig = signal<ReadonlySet<string>>(new Set());
+/** Shepherd's: handed over, or a worker it dispatched that the user hasn't taken over. */
+export const isManaged = (id: string) => isManagedAgent(agentsById()[id], id);
+/** The same, for an agent as given (a notification's, before the store has it). */
+export function isManagedAgent(a: Agent | undefined, id = a?.id ?? ""): boolean {
+  if (releasedSig().has(id) && !managedSig().has(id)) return false;
+  if (managedSig().has(id)) return true;
+  return !!(a?.managed || a?.dispatched);
+}
+const setManaged = (d: { ids?: string[]; released?: string[] } | string[]) => {
+  const x = Array.isArray(d) ? { ids: d } : d;
+  batch(() => {
+    if (Array.isArray(x.ids)) managedSig.set(new Set(x.ids));
+    if (Array.isArray(x.released)) releasedSig.set(new Set(x.released));
+  });
+};
 export async function handOver(id: string) {
   const a = agentsById()[id];
   if (!a) return;
   managedSig.update((s) => new Set([...s, id]));
+  releasedSig.update((s) => new Set([...s].filter((x) => x !== id)));
   const r = await run("Couldn't hand it over to Shepherd", () => core.call<{ project?: string }>("agents.handOver", { id, view: isRemote(a) ? a : undefined }));
   if (r === undefined) managedSig.update((s) => new Set([...s].filter((x) => x !== id)));
   else toast(r.project ? `Handed over to Shepherd · #${r.project} reports on it` : "Handed over to Shepherd");
 }
 export function takeBack(id: string, say = false) {
-  if (!untracked(managedSig).has(id)) return;
+  if (!untracked(() => isManaged(id))) return;
+  const a = untracked(agentsById)[id];
   managedSig.update((s) => new Set([...s].filter((x) => x !== id)));
+  if (a?.dispatched || a?.managed) releasedSig.update((s) => new Set([...s, id]));
   core.call("agents.release", { id }).catch(() => {});
-  if (say) toast("Taken back from Shepherd");
+  if (say) toast("You took it over from Shepherd");
 }
 
 /** The Inbox follows every thread: their chats open while it shows (each once), closed after. */
@@ -1982,6 +2000,9 @@ function dropPicksOf(id: string) {
 }
 /** An agent from the core with the picks still held over it. */
 function withPicks(a: Agent): Agent {
+  // Another machine's agent handed over to Shepherd (which this Mac keeps): its turns report to
+  // Shepherd, not to the sidebar's unread dot.
+  if (a.unread && isRemote(a) && untracked(managedSig).has(a.id)) a = { ...a, unread: false };
   if (!held.size) return a;
   let out = a;
   for (const [key, h] of held) {
@@ -2749,8 +2770,8 @@ export function startStore() {
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
   core.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsReadSig.set(d.read));
-  core.on("managed", (d: { ids?: string[] }) => Array.isArray(d?.ids) && setManaged(d.ids));
-  core.call<string[]>("agents.managed").then((ids) => Array.isArray(ids) && setManaged(ids), () => {});
+  core.on("managed", (d: { ids?: string[]; released?: string[] }) => d && setManaged(d));
+  core.call<{ ids: string[]; released: string[] } | string[]>("agents.managed").then((d) => d && setManaged(d), () => {});
   core.call<Record<string, number>>("inbox.decisions").then((m) => m && decisionsReadSig.set(m), () => {});
   core.on("turns", (d: { id: string }) => {
     bumpTurns(d.id);

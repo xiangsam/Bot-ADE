@@ -165,7 +165,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "inbox.decisions": () => mgr.decisions(),
     "cli.decisions": () => mgr.openDecisions(),
     // Handing an agent over to Shepherd (one on another machine with its view from the app).
-    "agents.managed": () => mgr.managedIds(),
+    "agents.managed": () => mgr.managedState(),
     "agents.handOver": (p) => mgr.handOver(String(p?.id ?? ""), p?.view && typeof p.view === "object" ? p.view : undefined),
     "agents.release": (p) => mgr.release(String(p?.id ?? "")),
     "cli.decisionsRead": (p) => mgr.markDecisionsRead(String(p?.which ?? "")),

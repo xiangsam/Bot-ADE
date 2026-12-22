@@ -46,6 +46,8 @@ export interface Agent {
   title: string;
   /** No one has written to it yet: the sidebar leaves it out (but the one open) until its first message. */
   blank?: boolean;
+  /** Shepherd's: handed over to it, or a worker it dispatched not taken over (this agent's core says). */
+  managed?: boolean;
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;

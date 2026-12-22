@@ -147,7 +147,7 @@ function adopt(rec: MacRecord, l: MacLink) {
     l.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number }) => onReset(d)),
     l.on("machines", (d: { machines: Machine[] }) => Array.isArray(d?.machines) && machines.set(d.machines)),
     l.on("notice", (d: { text: string }) => d?.text && toast(d.text)),
-    l.on("managed", (d: { ids?: string[] }) => Array.isArray(d?.ids) && managed.set(new Set(d.ids))),
+    l.on("managed", (d: { ids?: string[]; released?: string[] }) => setManaged(d)),
     l.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsRead.set(d.read)),
   ];
   // A link already open when adopted (pairing hands one over) said link.open before we listened.
@@ -179,7 +179,7 @@ export async function refreshAll() {
     });
     void refreshThreads();
     void loadDecisions();
-    void api?.managed().then((ids) => Array.isArray(ids) && managed.set(new Set(ids)), () => {});
+    void api?.managed().then((d) => setManaged(d as never), () => {});
     const open = untracked(openChatId);
     if (open) void openChat(open);
     // Back online: the Inbox's threads read again.
@@ -312,15 +312,35 @@ async function openFeed(id: string) {
 
 /** Agents handed over to Shepherd ("托管"): it follows them until the user writes to one. */
 export const managed = signal<ReadonlySet<string>>(new Set());
+/** Workers Shepherd dispatched that the user took over. */
+export const released = signal<ReadonlySet<string>>(new Set());
+/** Shepherd's: handed over, or a worker it dispatched not taken over since. */
+export const isManaged = (id: string) => {
+  if (released().has(id) && !managed().has(id)) return false;
+  if (managed().has(id)) return true;
+  const a = agentsById()[id];
+  return !!(a?.managed || a?.dispatched);
+};
+function setManaged(d: { ids?: string[]; released?: string[] } | string[] | null | undefined) {
+  if (!d) return;
+  const x = Array.isArray(d) ? { ids: d } : d;
+  batch(() => {
+    if (Array.isArray(x.ids)) managed.set(new Set(x.ids));
+    if (Array.isArray(x.released)) released.set(new Set(x.released));
+  });
+}
 export async function handOver(a: Agent) {
   managed.update((s) => new Set([...s, a.id]));
+  released.update((s) => new Set([...s].filter((x) => x !== a.id)));
   const r = await run("Couldn't hand it over to Shepherd", () => api!.handOver(a.id, isLocalSlug(a.machine) ? undefined : a));
   if (r === undefined) managed.update((s) => new Set([...s].filter((x) => x !== a.id)));
   else toast(r?.project ? `Handed over to Shepherd · #${r.project} reports on it` : "Handed over to Shepherd");
 }
 export function takeBack(id: string) {
-  if (!untracked(managed).has(id)) return;
+  if (!untracked(() => isManaged(id))) return;
+  const a = untracked(agentsById)[id];
   managed.update((s) => new Set([...s].filter((x) => x !== id)));
+  if (a?.dispatched || a?.managed) released.update((s) => new Set([...s, id]));
   void api?.release(id).catch(() => {});
 }
 

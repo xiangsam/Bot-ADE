@@ -340,7 +340,7 @@ export function agentMenu(a: Agent, bar = false) {
           ]),
       ...(!a.role && a.provider !== "shell"
         ? [isManaged(a.id)
-            ? { label: "Take Back from Shepherd", symbol: "hand.raised", onSelect: () => takeBack(a.id, true) }
+            ? { label: "Take Over from Shepherd", symbol: "hand.raised", onSelect: () => takeBack(a.id, true) }
             : { label: "Hand Over to Shepherd", symbol: "person.crop.circle.badge.checkmark", onSelect: () => void handOver(a.id) }]
         : []),
       a.unread

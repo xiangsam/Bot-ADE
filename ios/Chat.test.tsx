@@ -95,7 +95,7 @@ test("the Inbox: every thread's results as bubbles; a decision marked until read
   await app.waitFor("label:Read. Mark as Needing Your Call");
 });
 
-test("hand an agent over to Shepherd from its actions; writing to it takes it back", async () => {
+test("hand an agent over to Shepherd from its actions: the field locks until Take Over", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("label:Fix the login form, Idle");
   await app.press("label:Fix the login form, Idle");
@@ -103,9 +103,10 @@ test("hand an agent over to Shepherd from its actions; writing to it takes it ba
   app.onDialog((d) => (d.buttons.includes("Hand Over to Shepherd") ? "Hand Over to Shepherd" : null));
   await app.press("label:Agent Actions");
   await app.waitUntil(() => readout(app, "calls").split(" ").includes("agents.handOver"));
-  await app.waitFor("text:Shepherd manages this agent: writing to it takes it back.");
-  await app.type("label:Message", "I'll take it from here");
-  await app.press("label:Send");
+  // No field while Shepherd has it: Take Over brings it back.
+  await app.waitFor("label:Shepherd manages this agent");
+  expect(app.shows("label:Message")).toBe(false);
+  await app.press("label:Take Over");
   await app.waitUntil(() => readout(app, "calls").split(" ").includes("agents.release"));
-  await app.waitUntil(() => !app.shows("text:Shepherd manages this agent: writing to it takes it back."));
+  await app.waitFor("label:Message");
 });
