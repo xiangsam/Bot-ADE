@@ -11,7 +11,7 @@ import { socketPath } from "./bot.ts";
 
 const USAGE = `usage:
   ade overview
-  ade dispatch --repo <path> [--worktree] [--branch <name>] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
+  ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile quick|standard|deep] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
   ade inspect <id> [--items 20]
   ade message <id> "<text>"
   ade answer <id> <option number>
@@ -24,7 +24,8 @@ const USAGE = `usage:
   ade thread send <thread> "<note>"
   ade thread route --project <name> "<note>"
   ade decisions
-  ade decisions read <key|thread>`;
+  ade decisions read <key|thread>
+  ade profiles`;
 
 /** Flags (--name value, or --name alone for true) and the words left over. */
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
@@ -67,7 +68,8 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
           task: need(rest.join(" ").trim(), "the task"),
           worktree: !!flags.worktree,
           branch: typeof flags.branch === "string" ? flags.branch : undefined,
-          provider: typeof flags.provider === "string" ? flags.provider : "claude",
+          provider: typeof flags.provider === "string" ? flags.provider : undefined,
+          profile: typeof flags.profile === "string" ? flags.profile : undefined,
           model: typeof flags.model === "string" ? flags.model : undefined,
           title: typeof flags.title === "string" ? flags.title : undefined,
           // herdr-core tells a program which terminal it runs in: the bot, when the bot calls.
@@ -92,6 +94,8 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       return { m: "machines.list", p: {} };
     case "threads":
       return { m: "cli.threads", p: {} };
+    case "profiles":
+      return { m: "cli.profiles", p: {} };
     case "decisions":
       if (!rest.length) return { m: "cli.decisions", p: {} };
       if (rest[0] === "read") return { m: "cli.decisionsRead", p: { which: need(rest.slice(1).join(" ").trim(), "the decision or thread") } };

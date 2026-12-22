@@ -117,6 +117,7 @@ const CLI_METHODS = new Set([
   "cli.threadRoute",
   "cli.threadSend",
   "cli.decisions",
+  "cli.profiles",
   "cli.decisionsRead",
   "worktrees.list",
   "worktrees.branches",

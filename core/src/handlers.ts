@@ -190,6 +190,8 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "cli.dispatch": async (p, c) => {
       // The bot runs `ade` without asking, so `ade` must not be a way to a shell: workers are
       // coding agents with their own permission prompts, never a plain terminal.
+      // Through the hub, the profile is applied already; a direct call (tests) gets it here.
+      if (!p.profile && typeof mgr.applyWorkerProfile === "function") p = mgr.applyWorkerProfile(p);
       const provider = String(p.provider ?? "claude");
       if (!["claude", "codex", "pi"].includes(provider)) throw new Error(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`);
       checkBotText(String(p.task ?? ""));
@@ -199,7 +201,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       // bot on this Mac: a machine that runs a dispatch for the Mac's bot has no threads.
       const project = c.via === "cli" ? await mgr.dispatchThread(cwd) : undefined;
       const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project));
-      return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state };
+      return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state, profile: p.profile, harness: provider, model: a.model };
     },
     "cli.message": (p) => {
       const id = mgr.resolve(p.id);

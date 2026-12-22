@@ -28,7 +28,7 @@ import { listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { botAllow, botDir, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { applyWorkerProfile, workerProfiles, botAllow, botDir, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -4588,6 +4588,14 @@ export class AgentManager extends EventEmitter {
     }
     for (const k of keys) this.markDecision(k, true);
     return { read: keys };
+  }
+
+  /** A dispatch from the bot with the user's worker profile applied (see bot.ts). */
+  applyWorkerProfile(p: Record<string, unknown>): Record<string, unknown> {
+    return applyWorkerProfile(p, this.state.state.prefs ?? {});
+  }
+  workerProfiles() {
+    return workerProfiles(this.state.state.prefs ?? {});
   }
 
   /** The Inbox's decisions as read or unread again (see State.decisionsRead). */

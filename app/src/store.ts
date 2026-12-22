@@ -2438,6 +2438,20 @@ export async function installUpdate() {
 // ---- Settings (⌘,): kept in the core's prefs ---------------------------------------------------
 export type ChatTextSize = "small" | "default" | "large";
 export type ChatWidth = "narrow" | "default" | "wide";
+export type WorkerProfileId = "quick" | "standard" | "deep";
+export interface WorkerProfile {
+  provider?: "claude" | "codex" | "pi";
+  model?: string;
+  effort?: string;
+  useWhen?: string;
+  enabled?: boolean;
+}
+/** Shepherd's kinds of task, as the core's bot.ts names them (its defaults when unset). */
+export const WORKER_PROFILES: { id: WorkerProfileId; name: string; useWhen: string; icon: "bolt" | "tool" | "target" }[] = [
+  { id: "quick", name: "Quick look", useWhen: "read-only checks, logs, quick questions, small scripts", icon: "bolt" },
+  { id: "standard", name: "Main work", useWhen: "features, bug fixes, tests and docs", icon: "tool" },
+  { id: "deep", name: "Deep work", useWhen: "architecture, hard bugs, risky refactors, deep reviews", icon: "target" },
+];
 export interface Settings {
   /** false: Shepherd doesn't look for updates by itself (Settings ▸ General ▸ Updates). */
   autoUpdate?: boolean;
@@ -2450,6 +2464,8 @@ export interface Settings {
   /** Which notifications to show; unset is on. */
   notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean; sound?: boolean };
   chatText?: ChatTextSize;
+  /** What runs each kind of task Shepherd dispatches (Settings ▸ Shepherd; the core's bot.ts). */
+  workerProfiles?: Partial<Record<WorkerProfileId, WorkerProfile>>;
   /** How wide the chat's column reads; unset is the middle one. */
   chatWidth?: ChatWidth;
   /** Light or dark whatever the system shows; absent follows the system. */
@@ -2468,7 +2484,7 @@ export interface Settings {
   /** The app's language (lib/i18n.ts); unset is English. */
   language?: "en" | "zh";
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -2505,7 +2521,7 @@ export const monoFonts = signal<string[]>([]);
 export const refreshMonoFonts = () => core.call<string[]>("fs.fonts").then((f) => monoFonts.set(Array.isArray(f) ? f : []), () => {});
 
 const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
-export type SettingsPane = "general" | "agents" | "machines" | "phone" | "notifications" | "appearance" | "shortcuts" | "advanced";
+export type SettingsPane = "general" | "agents" | "shepherd" | "machines" | "phone" | "notifications" | "appearance" | "shortcuts" | "advanced";
 export const settingsWindow = () => settingsOpen();
 export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
 export const closeSettings = () => settingsOpen.update((s) => ({ ...s, open: false }));

@@ -16,6 +16,10 @@ import {
   providerModes,
   effortsFor,
   fastOffered,
+  loadModels,
+  WORKER_PROFILES,
+  type WorkerProfile,
+  type WorkerProfileId,
   revealInFinder,
   setSetting,
   branchPrefix,
@@ -33,7 +37,7 @@ import {
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { PullDown } from "../ui/PullDown";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, modelName } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
 import { language, type Language } from "../lib/i18n";
 import { Toggle } from "../ui/Toggle";
@@ -50,6 +54,7 @@ import { tip } from "../ui/Tip";
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
   { id: "agents", label: "Agents", icon: "sparkle" },
+  { id: "shepherd", label: "Shepherd", icon: "tray" },
   { id: "machines", label: "Machines", icon: "globe" },
   { id: "phone", label: "Phone", icon: "phone" },
   { id: "notifications", label: "Notifications", icon: "bell" },
@@ -94,6 +99,9 @@ export function SettingsView() {
         <If when={pane() === "phone"}>
           <PhonePane />
         </If>
+        <If when={pane() === "shepherd"}>
+          <ShepherdPane />
+        </If>
         <If when={pane() === "notifications"}>
           <Notifications />
         </If>
@@ -112,6 +120,90 @@ export function SettingsView() {
       <View class="absolute left-0 top-0 h-[40px] w-[180px]" desktop={{ windowDrag: true }} />
       <View class="absolute left-[180px] right-0 top-0 h-[12px]" desktop={{ windowDrag: true }} />
     </View>
+  );
+}
+
+/** Shepherd's workers: for each kind of task it dispatches, the harness, model and effort the user
+ * wants (as the Paseo personal bot's worker profiles). Shepherd only says which kind a task is. */
+function ShepherdPane() {
+  loadModels();
+  const all = () => settings().workerProfiles ?? {};
+  const set = (id: WorkerProfileId, patch: Partial<WorkerProfile>) => setSetting("workerProfiles", { ...all(), [id]: { ...all()[id], ...patch } });
+  return (
+    <>
+      <PaneHeader title="Shepherd" />
+      <Text class="-mt-2 mb-4 max-w-[520px] text-[12px] leading-[18px] text-muted-foreground">
+        {tr("When Shepherd dispatches a worker, it says which kind of task it is; what runs it is set here. A harness you name in your message wins.")}
+      </Text>
+      <Each of={WORKER_PROFILES} key={(p) => p.id}>
+        {(d: () => (typeof WORKER_PROFILES)[number]) => {
+          const p = (): WorkerProfile => all()[d().id] ?? {};
+          const provider = (): ProviderId => p().provider ?? "claude";
+          const on = () => p().enabled !== false;
+          const efforts = () => effortsFor(provider(), p().model ?? "");
+          const effortText = () => efforts().find((o) => o.id === p().effort)?.label ?? (p().effort ? p().effort!.charAt(0).toUpperCase() + p().effort!.slice(1) : tr("CLI default"));
+          // One line that says what it runs: "Codex · GPT-5.5 Codex · High".
+          const summary = () => [PROVIDER_LABEL[provider()], p().model ? modelName(provider(), p().model!) : tr("its default model"), p().effort ? effortText() : ""].filter(Boolean).join(" · ");
+          const useWhen = signal<string | null>(null);
+          let t: ReturnType<typeof setTimeout> | undefined;
+          const saveUseWhen = () => {
+            clearTimeout(t);
+            const v = useWhen();
+            if (v === null) return;
+            useWhen.set(null);
+            set(d().id, { useWhen: v.trim() || undefined });
+          };
+          cleanup(saveUseWhen);
+          return (
+            <Group title={tr(d().name)} icon={<Icon name={d().icon} size={12} tint={tint(on() ? "foreground" : "faint")} />} trailing={on() ? summary() : tr("Off")}>
+              <Row label={tr("Use")} help={tr("Off: Shepherd sends these tasks to the next profile that is on.")}>
+                <Toggle checked={on()} onChange={(e) => set(d().id, { enabled: e.checked ? undefined : false })} accessibilityLabel={`${tr(d().name)}: ${tr("Use")}`} />
+              </Row>
+              <If when={on()}>
+                <Row label={tr("Harness")}>
+                  <PullDown
+                    flush
+                    glyph={provider()}
+                    label={PROVIDER_LABEL[provider()]}
+                    a11y={`${tr(d().name)} harness: ${PROVIDER_LABEL[provider()]}. Change`}
+                    // Another harness: its own model and effort, so those start from its defaults.
+                    onPress={(e) => popUp(e, AGENT_CLIS.map((c) => ({ value: c, label: PROVIDER_LABEL[c] })), provider(), (v) => v !== provider() && set(d().id, { provider: v as WorkerProfile["provider"], model: undefined, effort: undefined }))}
+                  />
+                </Row>
+                <Row label={tr("Model")}>
+                  <ModelPicker flush provider={provider()} value={p().model} onCommit={(model) => set(d().id, { model, effort: undefined })} />
+                </Row>
+                <If when={efforts().length > 0}>
+                  <Row label={tr("Effort")}>
+                    <PullDown
+                      flush
+                      icon="bars"
+                      label={effortText()}
+                      a11y={`${tr(d().name)} effort: ${effortText()}. Change`}
+                      onPress={(e) => popUp(e, [{ value: "", label: tr("CLI default") }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], p().effort ?? "", (v) => set(d().id, { effort: v || undefined }))}
+                    />
+                  </Row>
+                </If>
+                <Row label={tr("Use it for")} help={tr("What Shepherd reads to pick this profile.")} last>
+                  <Input
+                    value={useWhen() ?? p().useWhen ?? d().useWhen}
+                    onChange={({ value }) => {
+                      useWhen.set(value);
+                      clearTimeout(t);
+                      t = setTimeout(saveUseWhen, 600);
+                    }}
+                    onBlur={saveUseWhen}
+                    onSubmit={saveUseWhen}
+                    accessibilityLabel={`${tr(d().name)}: ${tr("Use it for")}`}
+                    class="h-[24px] w-[280px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring"
+                  />
+                </Row>
+              </If>
+            </Group>
+          );
+        }}
+      </Each>
+    </>
   );
 }
 

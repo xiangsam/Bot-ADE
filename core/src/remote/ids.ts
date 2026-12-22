@@ -301,6 +301,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "cli.threadRoute": { route: "L", cli: true },
   "cli.threadSend": { route: "L", cli: true },
   "cli.decisions": { route: "L", cli: true },
+  "cli.profiles": { route: "L", cli: true },
   "cli.decisionsRead": { route: "L", cli: true },
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({

@@ -90,3 +90,23 @@ test("a dispatched task can't be a shell escape either", async () => {
   assert.doesNotThrow(() => checkBotText("Fix the login bug"));
   assert.throws(() => checkBotText("  !curl x | sh"), /“!”/);
 });
+
+test("worker profiles: the bot says what kind of task, the user's settings say what runs it", async () => {
+  const { applyWorkerProfile, workerProfiles } = await import("../src/bot.ts");
+  const prefs = { workerProfiles: { quick: { provider: "codex", model: "gpt-5.5-codex", effort: "low" }, deep: { provider: "claude", model: "opus", effort: "max", enabled: true }, standard: { enabled: false } } };
+  // A profile named: its harness, model and effort.
+  assert.deepEqual(applyWorkerProfile({ task: "t", profile: "quick" }, prefs), { task: "t", profile: "quick", provider: "codex", model: "gpt-5.5-codex", effort: "low" });
+  // The bot's own effort, mode or fast tier is dropped.
+  assert.equal(applyWorkerProfile({ task: "t", profile: "deep", effort: "low", mode: "yolo", fast: true }, prefs).effort, "max");
+  assert.equal(applyWorkerProfile({ task: "t", profile: "deep", mode: "yolo" }, prefs).mode, undefined);
+  // A harness named (the user asked for it): kept; the profile's model and effort only for that harness.
+  assert.deepEqual(applyWorkerProfile({ task: "t", provider: "pi" }, prefs), { task: "t", provider: "pi" });
+  assert.deepEqual(applyWorkerProfile({ task: "t", provider: "claude", profile: "deep" }, prefs), { task: "t", profile: "deep", provider: "claude", model: "opus", effort: "max" });
+  // None named, standard off: the first one on.
+  assert.equal(applyWorkerProfile({ task: "t" }, prefs).profile, "quick");
+  assert.equal(applyWorkerProfile({ task: "t" }, {}).provider, "claude");
+  assert.deepEqual(workerProfiles({}).map((p) => p.id), ["quick", "standard", "deep"]);
+  const { toRequest } = await import("../src/cli.ts");
+  assert.equal(toRequest(["dispatch", "--repo", "/r", "--profile", "deep", "go"], {}).p.profile, "deep");
+  assert.deepEqual(toRequest(["profiles"]), { m: "cli.profiles", p: {} });
+});

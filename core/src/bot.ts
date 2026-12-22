@@ -36,6 +36,8 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
     prompt: String(p.task ?? ""),
     title: p.title ? String(p.title) : undefined,
     model: p.model ? String(p.model) : undefined,
+    // Only the user's own choice in a worker profile (see applyWorkerProfile), never the bot's.
+    effort: p.effort ? String(p.effort) : undefined,
     worktree: p.worktree || p.branch ? { branch: p.branch ? String(p.branch) : undefined, base: p.base ? String(p.base) : undefined } : undefined,
     dispatcher,
     threadProject: project,
@@ -49,6 +51,45 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
 // Inbox); the others are about one project (their key, from the repo's folder name) or a topic.
 
 export type ThreadKind = "general" | "project" | "custom";
+
+// ---- worker profiles: the harness, model and effort the user wants for each kind of task ---------
+// As the Paseo personal bot's: Shepherd says which kind a task is (`ade dispatch --profile`), the
+// user's settings say what runs it. The bot never picks an effort itself.
+export type WorkerProfileId = "quick" | "standard" | "deep";
+export interface WorkerProfile {
+  provider?: "claude" | "codex" | "pi";
+  model?: string;
+  effort?: string;
+  useWhen?: string;
+  enabled?: boolean;
+}
+export const WORKER_PROFILES: { id: WorkerProfileId; name: string; useWhen: string }[] = [
+  { id: "quick", name: "Quick look", useWhen: "read-only checks, logs, quick questions, small scripts" },
+  { id: "standard", name: "Main work", useWhen: "features, bug fixes, tests and docs" },
+  { id: "deep", name: "Deep work", useWhen: "architecture, hard bugs, risky refactors, deep reviews" },
+];
+
+/** The profiles as the user set them (Settings ▸ Shepherd), each with its defaults filled in. */
+export function workerProfiles(prefs: Record<string, unknown>) {
+  const set = (prefs.workerProfiles ?? {}) as Partial<Record<WorkerProfileId, WorkerProfile>>;
+  return WORKER_PROFILES.map((d) => {
+    const u = set[d.id] ?? {};
+    return { id: d.id, name: d.name, provider: u.provider || "claude", model: u.model || undefined, effort: u.effort || undefined, useWhen: (u.useWhen ?? "").trim() || d.useWhen, enabled: u.enabled !== false };
+  });
+}
+
+/** A dispatch with the user's profile applied: its harness, model and effort unless the bot named
+ * a harness (the user asked for one); an effort, mode or fast tier the bot sent is dropped. */
+export function applyWorkerProfile(p: Record<string, unknown>, prefs: Record<string, unknown>): Record<string, unknown> {
+  const { effort: _e, mode: _m, fast: _f, ...q } = p;
+  const all = workerProfiles(prefs).filter((x) => x.enabled);
+  const asked = typeof q.profile === "string" ? q.profile.trim().toLowerCase() : "";
+  const prof = all.find((x) => x.id === asked || x.name.toLowerCase() === asked) ?? (q.provider ? undefined : all.find((x) => x.id === "standard") ?? all[0]);
+  if (!prof) return q;
+  const provider = (q.provider as string | undefined) ?? prof.provider;
+  const same = provider === prof.provider;
+  return { ...q, profile: prof.id, provider, ...(q.model ? {} : same && prof.model ? { model: prof.model } : {}), ...(same && prof.effort ? { effort: prof.effort } : {}) };
+}
 
 // ---- decisions: a reply that asks the user to choose or confirm (as the Paseo personal bot reads
 // them). The Inbox marks them until they are read: by the user, or by the bot once handled.
@@ -200,10 +241,14 @@ Run it with Bash. Every call prints JSON.
 
 - \`${bin} overview\` — every agent: id, title, harness, state (working, idle, done, blocked, error,
   ended), project, worktree branch and its status, what it last said, what it waits for.
-- \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--provider claude|codex|pi]
-  [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task. With \`--worktree\` it works on its
+- \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--profile quick|standard|deep]
+  [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task.
+  Say what kind of task it is with \`--profile\` (\`${bin} profiles\` says what each is for); the user's
+  settings pick the harness, model and effort for it. Name \`--provider\` / \`--model\` only when the user
+  asked for them. With \`--worktree\` it works on its
   own branch in its own checkout (use this for code changes in a git repo, so workers never step on
   each other or on the user). Prints the new worker's id.
+- \`${bin} profiles\` — the worker profiles: what each kind of task is, and what the user set it to run.
 - \`${bin} inspect <id> [--items 20]\` — a worker's state and its latest messages and steps.
 - \`${bin} message <id> "<text>"\` — say something to a worker (it queues while the worker works).
 - \`${bin} answer <id> <option number>\` — answer the question a worker is blocked on (see

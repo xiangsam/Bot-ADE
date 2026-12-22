@@ -121,7 +121,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased">>;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -295,6 +295,8 @@ export class Hub {
     if (spec.route === "H") return this.#hubMethod(m, p);
     if (spec.route === "F") return this.#fanout(m, p, via, spec);
     if (spec.prefix && str(p.id) && !split(p.id)) this.#resolvePrefix(p);
+    // The bot's dispatch, on any machine: the user's worker profile says what runs it.
+    if (m === "cli.dispatch" && via === "cli" && this.#o.mgr.applyWorkerProfile) p = this.#o.mgr.applyWorkerProfile(p);
     const link = this.#target(spec, p);
     if (!link) return this.#local(m, p, via);
     if (spec.route === "L" || spec.route === "X") throw err("That works only for agents on this Mac.", "remote_unsupported");
