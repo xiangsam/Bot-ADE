@@ -408,8 +408,14 @@ export function select(id: string | null) {
     keptOpen.delete(prev);
     core.call("chat.close", { id: prev }).catch(() => {});
   }
+  const left = prev ? agentsById()[prev] : undefined;
   closeSubSheet();
   selectedId.set(id);
+  // A new session left without a message goes (the core keeps it if one arrived meanwhile).
+  if (left && unlisted(left, null)) {
+    agentsById.update(({ [left.id]: _, ...rest }) => rest);
+    core.call("agents.discard", { id: left.id }).catch(() => {});
+  }
   if (id) {
     // An agent the workspace filter hides (from ⌘K, a notification): the sidebar shows All again.
     const a = agentsById()[id];
@@ -1290,8 +1296,15 @@ export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "ye
 const listedAgents = computed(() => {
   const q = filter().trim().toLowerCase();
   const ws = selectedWorkspace();
-  return agents().filter((a) => a.role !== "bot" && matches(a, q) && (!ws || repoKey(a) === ws));
+  const sel = selectedId();
+  return agents().filter((a) => a.role !== "bot" && !unlisted(a, sel) && matches(a, q) && (!ws || repoKey(a) === ws));
 });
+
+/** A new session no one has written to stays out of the sidebar, except while it is open, needs
+ * you, or has a message on its way. */
+function unlisted(a: Agent, sel: string | null) {
+  return !!a.blank && a.id !== sel && sectionOf(a) !== "needs" && !pendingSendsOf(a.id).length;
+}
 
 /** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
 export const timeSections = computed(() => bySection(listedAgents()));

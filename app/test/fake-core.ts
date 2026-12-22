@@ -237,7 +237,7 @@ async function handle(m: string, p: any): Promise<unknown> {
       return { claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "acceptEdits", label: "Accept edits" }] } };
     case "agents.create": {
       // With a first message: starting, the message waiting for the CLI (see play.firstSent).
-      const a = agent({ id: p.machine ? `${p.machine}:n${state.agents.length}` : `n${state.agents.length}`, title: p.prompt || "New agent", cwd: p.cwd, machine: p.machine ?? "local", items: 0, ...(p.prompt ? { state: "starting" as const, firstText: p.prompt, firstWaiting: true } : {}) });
+      const a = agent({ id: p.machine ? `${p.machine}:n${state.agents.length}` : `n${state.agents.length}`, title: p.prompt || "New agent", cwd: p.cwd, machine: p.machine ?? "local", items: 0, ...(p.prompt ? { state: "starting" as const, firstText: p.prompt, firstWaiting: true } : { blank: true }) });
       state.agents.push(a);
       return a;
     }
@@ -246,6 +246,7 @@ async function handle(m: string, p: any): Promise<unknown> {
       await new Promise((r) => setTimeout(r, 500));
       // A message the CLI never gets.
       if (String(p.text).includes("[lost]")) throw new Error("The terminal went away.");
+      state.agents = state.agents.map((x) => (x.id === p.id && x.blank ? { ...x, blank: undefined } : x));
       if (!String(p.text).startsWith("/")) {
         // A snoozed agent wakes: its CLI resumed, the message given it once ready.
         state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1, asleep: undefined } : x));
@@ -261,6 +262,13 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents = state.agents.filter((x) => x.id !== p.id);
       emit("agents", { agents: state.agents, full: true });
       return { archived: true };
+    // Left with no message: gone, with no archive entry; one written to stays.
+    case "agents.discard": {
+      const gone = state.agents.some((x) => x.id === p.id && x.blank);
+      if (gone) state.agents = state.agents.filter((x) => x.id !== p.id);
+      emit("agents", { agents: state.agents, full: true });
+      return { discarded: gone };
+    }
     // Stopped: its CLI sleeps (the sidebar's leaf), and resumes on the next send.
     case "agents.stop":
       state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "ended" } : x));

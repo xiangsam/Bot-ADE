@@ -77,6 +77,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.stop": (p) => mgr.stop(p.id),
     "agents.resume": (p) => mgr.resume(p.id),
     "agents.archive": (p) => mgr.archive(p.id),
+    "agents.discard": (p) => mgr.discardBlank(String(p.id)),
     "agents.rename": (p) => mgr.rename(p.id, p.title),
     "agents.seen": (p) => mgr.markSeen(p.id),
     "files.list": (p) => listFiles(mgr.cwdOf(String(p.id)), p ?? {}),

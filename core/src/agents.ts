@@ -206,6 +206,8 @@ export interface AgentView {
   /** Works in a scratch folder (~/.ade/scratch), not a project. */
   scratch?: boolean;
   title: string;
+  /** A coding agent no one has written to yet: the sidebar leaves it out until its first message. */
+  blank?: boolean;
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;
@@ -490,6 +492,8 @@ export class Session {
   tasks = new Set<string>();
   /** Its background shells were settled after the CLI ended. */
   shellsSettled = false;
+  /** dropStaleBlanks is removing it. */
+  discarding = false;
 
   upsert(it: ChatItem): boolean {
     const prev = this.items.get(it.id);
@@ -1115,9 +1119,24 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Periodic work: prompt detection for CLIs without status, session switches, initial prompts. */
+  /** A blank agent nobody came back to (the app quit while it was open, or another device made
+   * it): gone after a day, or 10 minutes after its CLI ended. */
+  private dropStaleBlanks() {
+    const now = Date.now();
+    for (const s of this.sessions.values()) {
+      if (s.discarding || !this.isBlank(s) || s.prompt) continue;
+      const ended = s.term.state !== "live";
+      if (now - s.createdMs < (ended ? 10 * 60_000 : 24 * 3600_000)) continue;
+      if (ended && now - (s.term.finished_ms ?? s.createdMs) < 10 * 60_000) continue;
+      s.discarding = true;
+      this.discardBlank(s.id).catch(() => (s.discarding = false));
+    }
+  }
+
   private housekeeping() {
     if (!this.connected) return;
     this.keepAgents();
+    this.dropStaleBlanks();
     this.followSetups();
     this.followWorkers();
     this.followTurns();
@@ -1537,6 +1556,23 @@ export class AgentManager extends EventEmitter {
     return Date.now() - s.createdMs < 4000 ? "starting" : "idle";
   }
 
+  /** No message yet: a coding agent (not a terminal, not one Shepherd or a worktree runs) with no
+   * title, no first user message and nothing queued. */
+  private isBlank(s: Session, firstUser = (s.firstUser() ?? s.shelved?.firstUser) as any): boolean {
+    if (s.provider === "shell" || s.term.labels?.[L.role] || s.term.labels?.[L.dispatcher]) return false;
+    if (s.customTitle || s.title || firstUser) return false;
+    return !this.state.state.queue?.[s.id]?.length;
+  }
+
+  /** Drops an agent that never got a message (the user left it): no archive entry, its terminal
+   * gone. One written to since, or asking something, stays. */
+  async discardBlank(id: string) {
+    const s = this.sessions.get(id);
+    if (!s || s.prompt || !this.isBlank(s)) return { discarded: false };
+    await this.archive(id, { forget: true });
+    return { discarded: true };
+  }
+
   view(s: Session): AgentView {
     const def = PROVIDERS[s.provider];
     const state = this.viewState(s);
@@ -1584,6 +1620,7 @@ export class AgentManager extends EventEmitter {
       dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
       thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
       title,
+      blank: this.isBlank(s, firstUser) || undefined,
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
       statusMsg: s.term.status?.msg ?? s.prompt?.question.split("\n")[0],
