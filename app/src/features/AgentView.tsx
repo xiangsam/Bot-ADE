@@ -372,6 +372,9 @@ function ChatBody(props: { id: string; shown: boolean }) {
         <InboxView agentId={props.id} inset={dock()} />
       </If>
       <View class="absolute bottom-0 left-0 right-0" style={{ pointerEvents: "box-none" }} onLayout={(e) => dock.set(Math.round(e.bounds.size.height))}>
+      {/* Under the composer the chat doesn't show: the window's ground from its lower half (its bottom
+          corners too) to the edge; only past its top does the chat run on. */}
+      <View class="absolute bottom-0 left-0 right-0 h-[40px] bg-background" style={{ pointerEvents: "none" }} />
       <View class={`${COLUMN()} relative gap-2.5 pb-4 pt-1`} style={{ pointerEvents: "box-none" }}>
         {/* Toasts over the composer, centred on it, while this chat shows. */}
         <If when={props.shown}>
