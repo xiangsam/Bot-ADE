@@ -569,6 +569,9 @@ export const CHAT_WINDOW = 300;
 /** An ended agent's chat this long is put away while it isn't open (see `shelve`). */
 /** Auto-snooze's default: an agent idle four hours has its CLI stopped. */
 export const SNOOZE_IDLE_DEFAULT = 240;
+/** A worker of Shepherd's whose result the bot already heard rests after ten idle minutes (or the
+ * user's shorter limit; never when auto-snooze is off). */
+export const SNOOZE_SHEPHERD_DONE = 10;
 const SHELVE_MIN = 2_000;
 /** The most a jump brings into the app at once (it holds at most 20,000 items of a chat). */
 const CHAT_HELD_LIMIT = 19_000;
@@ -3189,6 +3192,14 @@ export class AgentManager extends EventEmitter {
     return !!s.sessionId && this.canResume(s.provider, s.term.cwd, s.sessionId);
   }
 
+  /** One of Shepherd's workers whose last turn the bot has heard about: its result is the bot's now,
+   * so it rests sooner (see SNOOZE_SHEPHERD_DONE). */
+  private shepherdDone(s: Session): boolean {
+    if (!this.shepherds(s)) return false;
+    const heard = this.state.state.botSeen?.[s.id];
+    return !!heard && heard.turn >= (s.term.turn ?? 0) && (heard.state === "done" || heard.state === "idle");
+  }
+
   private snoozing = false;
   /** Snooze the agents that sat idle past the user's limit (every minute, on each machine). */
   async tickSnooze(now = Date.now()): Promise<string[]> {
@@ -3198,14 +3209,15 @@ export class AgentManager extends EventEmitter {
     const done: string[] = [];
     try {
       for (const s of [...this.sessions.values()]) {
-        if (!this.maySnooze(s, now - mins * 60_000)) continue;
+        const wait = this.shepherdDone(s) ? Math.min(mins, SNOOZE_SHEPHERD_DONE) : mins;
+        if (!this.maySnooze(s, now - wait * 60_000)) continue;
         // Marked first, so the end the kill brings shows as a snooze, not an exit.
         this.state.state.asleep = [...(this.state.state.asleep ?? []).filter((x) => x !== s.id), s.id];
         this.state.save();
         try {
           await this.hc.call("terminal.kill", { terminal: s.term.address });
           done.push(s.id);
-          this.emit("log", `snoozed ${s.id} after ${mins} idle minutes`);
+          this.emit("log", `snoozed ${s.id} after ${wait} idle minutes`);
         } catch (e) {
           this.wake(s.id);
           this.emit("log", `snooze ${s.id}: ${(e as Error).message}`);

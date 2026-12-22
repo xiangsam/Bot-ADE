@@ -124,8 +124,8 @@ const ZH: Record<string, string> = {
   Behavior: "行为",
   "Codex's fast service tier, for the models that offer it.": "Codex 的快速服务层级，适用于提供它的模型。",
   "Snooze idle agents": "空闲时休眠",
-  "Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open.":
-    "停止它的 CLI 以节省内存。它保留位置和聊天，在你发消息时唤醒。聊天打开时不会休眠。",
+  "Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open. Shepherd's workers rest ten minutes after it has their result.":
+    "停止它的 CLI 以节省内存。它保留位置和聊天，在你发消息时唤醒。聊天打开时不会休眠。Shepherd 的 worker 在它拿到结果十分钟后休眠。",
   "After 1 day": "1 天后",
   "After 1 hour": "1 小时后",
   "After %{n} hours": "%{n} 小时后",

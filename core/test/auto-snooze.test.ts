@@ -97,6 +97,29 @@ test("the limit is the user's: shorter, longer, or off", async () => {
   assert.deepEqual(await r.mgr.tickSnooze(now), ["a"], "an hour");
 });
 
+test("Shepherd's worker rests after ten minutes once the bot heard its result; not before, nor the user's own", async () => {
+  const r = rig();
+  const MIN = 60_000;
+  const w = (id: string, idle: number) => r.add(id, { state: "done", idleMs: idle * MIN, labels: { "ade-dispatcher": "bot1" } });
+  w("heard", 11);
+  w("unheard", 11);
+  w("soon", 5);
+  w("taken", 11);
+  r.add("mine", { state: "done", idleMs: 11 * MIN });
+  r.add("handed", { state: "done", idleMs: 11 * MIN });
+  r.mgr.state.state.managed = { handed: { since: now } };
+  r.mgr.state.state.released = ["taken"];
+  const heard = { state: "done", turn: 0 };
+  r.mgr.state.state.botSeen = { heard, soon: heard, taken: heard, mine: heard, handed: heard, unheard: { state: "working", turn: 0 } };
+  assert.deepEqual(await r.mgr.tickSnooze(now), ["heard", "handed"]);
+  // Auto-snooze off: off for Shepherd's too.
+  const off = rig();
+  off.add("heard", { state: "done", idleMs: 11 * MIN, labels: { "ade-dispatcher": "bot1" } });
+  off.mgr.state.state.botSeen = { heard };
+  off.mgr.state.state.prefs.snoozeIdleMinutes = 0;
+  assert.deepEqual(await off.mgr.tickSnooze(now), []);
+});
+
 test("a message to a snoozed agent resumes its CLI, then goes once the CLI is ready", async () => {
   const r = rig();
   const s = r.add("a");

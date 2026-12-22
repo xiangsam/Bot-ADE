@@ -592,7 +592,7 @@ function Agents() {
       <Group title={tr("Behavior")}>
         <Row
           label={tr("Snooze idle agents")}
-          help={tr("Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open.")}
+          help={tr("Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open. Shepherd's workers rest ten minutes after it has their result.")}
           last
         >
           <PullDown
