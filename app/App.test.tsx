@@ -367,8 +367,8 @@ test("folded steps: a finished stretch of two or more becomes one summary line",
   expect(f.get(1)).toEqual({ head: true, headId: "th", open: false, summary: "Ran 2 commands, edited 1 file, thought · 1m 12s", failed: 1 });
   expect(f.get(5)?.head).toBe(false);
   expect(f.has(0) || f.has(6)).toBe(false);
-  // The last stretch is still growing while the agent works; once it rests, it folds too.
-  expect(f.has(7)).toBe(false);
+  // The last stretch is still growing while the agent works: a queue, its rows in sight; once it rests, it folds too.
+  expect([f.get(7)?.live, f.get(7)?.tail, f.get(8)?.tail]).toEqual([true, true, true]);
   expect(foldsOf(items, false, {}).get(7)?.summary).toBe("Ran 1 command, read 1 file");
   // Opened by the user, or by a find match inside it.
   expect(foldsOf(items, true, { "fold:th": true }).get(3)?.open).toBe(true);
@@ -380,9 +380,8 @@ test("the stretch at work is a queue: its summary, then its last rows; pressed, 
   const { foldsOf, LIVE_ROWS } = await import("./src/features/ChatView");
   const t = (id: string, status = "done") => ({ id, kind: "tool", name: "Bash", title: id, status });
   const steps = (n: number) => Array.from({ length: n }, (_, k) => t(`s${k}`, k === n - 1 ? "running" : "done"));
-  // Short enough to show whole: not folded.
-  const few: any[] = [{ id: "u", kind: "user", text: "go" }, ...steps(LIVE_ROWS + 1)];
-  expect(foldsOf(few, true, {}).size).toBe(0);
+  // A single step: no queue yet.
+  expect(foldsOf([{ id: "u", kind: "user", text: "go" }, ...steps(1)] as any, true, {}).size).toBe(0);
   const many: any[] = [{ id: "u", kind: "user", text: "go" }, ...steps(LIVE_ROWS + 4)];
   const f = foldsOf(many, true, {});
   const head = f.get(1)!;

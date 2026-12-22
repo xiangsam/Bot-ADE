@@ -1247,22 +1247,25 @@ export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Recor
     const done = j < items.length || !live;
     const steps = items.slice(i, j);
     const settled = done && steps.length >= 2 && !steps.some((s) => s.kind === "tool" && s.status === "running");
-    // The stretch still growing: a queue once it has more rows than fit (the summary takes one).
-    const queue = !settled && !done && steps.length > LIVE_ROWS + 1;
+    // The stretch still growing: a queue, its summary over its last rows.
+    const queue = !settled && !done && steps.length >= 2;
     if (settled || queue) {
       const headId = items[i].id;
       let open = !!opened[`fold:${headId}`];
       for (let k = i; k < j; k++) if (forced.has(k)) open = true;
       const { summary, failed } = foldText(steps);
+      // A short queue shows all its rows, its first one too (under the summary).
+      const headTail = queue && j - i <= LIVE_ROWS;
       const keep = (kind: "head" | "rest" | "tail"): Fold => {
+        const tailed = kind === "tail" || (kind === "head" && headTail);
         // The same object as last time when nothing in it changed: its rows aren't touched.
         let seen = foldsSeen.get(items[i]);
         if (!seen) foldsSeen.set(items[i], (seen = {}));
         const was = seen[kind];
-        if (was && was.open === open && was.summary === summary && was.failed === failed && !!was.live === queue) return was;
+        if (was && was.open === open && was.summary === summary && was.failed === failed && !!was.live === queue && !!was.tail === tailed) return was;
         const f: Fold = { head: kind === "head", headId, open, summary, failed };
         if (queue) f.live = true;
-        if (kind === "tail") f.tail = true;
+        if (tailed) f.tail = true;
         seen[kind] = f;
         return f;
       };
@@ -1287,7 +1290,11 @@ function FoldRow(props: { fold: Fold }) {
         onPress={() => toggle(`fold:${props.fold.headId}`)}
         class="-ml-1.5 flex-row items-center gap-1.5 self-start max-w-full rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Icon name="tool" size={13} tint={tint("faint")} />
+        <If when={props.fold.live} else={<Icon name="tool" size={13} tint={tint("faint")} />}>
+          <View class="w-[13px] items-center">
+            <Spinner size={11} role="faint" />
+          </View>
+        </If>
         <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
           {props.fold.summary}
         </Text>
@@ -1349,14 +1356,8 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   // A quiet command (a setting the composer shows) isn't drawn at all.
   const quiet = () => kind() === "command" && quietCommand((props.item() as Extract<ChatItem, { kind: "command" }>).text);
   const hidden = () => quiet() || (!!fold() && !fold()!.open && !fold()!.head && !fold()!.tail);
-  return (
-    <If when={!hidden()} else={<Seen id={id()} />}>
-      <Enter id={id()}>
-        <View>
-          <If when={fold()?.head}>
-            <FoldRow fold={fold()!} />
-          </If>
-          <If when={!fold() || fold()!.open || fold()!.tail}>
+  const body = () => (
+          <>
             {kind() === "user" ? (
               <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
             ) : kind() === "assistant" ? (
@@ -1370,6 +1371,22 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
             ) : (
               <SystemRow item={props.item as () => Extract<ChatItem, { kind: "system" }>} />
             )}
+          </>
+  );
+  return (
+    <If when={!hidden()} else={<Seen id={id()} />}>
+      <Enter id={id()}>
+        <View>
+          <If when={fold()?.head}>
+            <FoldRow fold={fold()!} />
+          </If>
+          <If when={!fold() || fold()!.open || fold()!.tail}>
+            {/* Under a fold's summary, as in Alma: indented, on a line from its icon. */}
+            <If when={fold()} else={body()}>
+              <View class={COLUMN()}>
+                <View class="-mr-7 ml-[6px] border-l border-border">{body()}</View>
+              </View>
+            </If>
           </If>
         </View>
       </Enter>
