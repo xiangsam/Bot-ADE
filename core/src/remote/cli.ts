@@ -1,6 +1,6 @@
 // `ade-core serve …`: set up this machine, pair Macs with it, list and revoke them, and run the
 // daemon. The CLI never talks to a running daemon: it writes files the daemon watches.
-import { CORE_VERSION_TEXT, readVersion, versionText } from "../version.ts";
+import { CORE_VERSION_TEXT, installedVersion, RESTART_EXIT } from "../version.ts";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -510,12 +510,4 @@ async function run(io: ServeIo): Promise<number> {
   return 0;
 }
 
-/** The exit code that has systemd start the daemon again on the core installed over it. */
-export const RESTART_EXIT = 75;
-const CORE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-/** The core installed where this one was started from (its version.json), when it is a packed one. */
-export function installedVersion(root = CORE_ROOT): string | undefined {
-  if (!existsSync(join(root, "version.json"))) return undefined;
-  const v = readVersion(root);
-  return v.version === "0.0.0" ? undefined : versionText(v);
-}
+

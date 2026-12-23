@@ -51,7 +51,7 @@ test("no version.json and no git: 0.0.0", () => {
 });
 
 test("the daemon sees a core installed over it: version.json's, none in a checkout", async () => {
-  const { installedVersion, RESTART_EXIT } = await import("../src/remote/cli.ts");
+  const { installedVersion, RESTART_EXIT } = await import("../src/version.ts");
   const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { tmpdir } = await import("node:os");
