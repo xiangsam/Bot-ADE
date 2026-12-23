@@ -334,7 +334,7 @@ export function trimToLatest(id: string) {
   if (laterCount(id) || chatOf(id).length <= TRIM_PAST) return;
   void openChat(id);
 }
-const TRIM_PAST = 900;
+const TRIM_PAST = 400;
 
 /** Back to the end of the chat (Jump to Latest, or a send) from a window around an old message. */
 export async function reopenLatest(id: string) {

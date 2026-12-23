@@ -1501,6 +1501,8 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   );
 }
 
+/** Held past this, a chat at its end goes back to the latest page by itself (see trimToLatest). */
+const TRIM_AT_END = 400;
 export function ChatView(props: { agentId: string; inset?: number }) {
   const agent = () => agentById(props.agentId);
   const items = () => chatOf(props.agentId);
@@ -1722,6 +1724,14 @@ export function ChatView(props: { agentId: string; inset?: number }) {
           // Scrolled by the user: ⌃⌘↑ ↓ step from what shows now.
           if (Date.now() > stepping) atId = undefined;
           if (gap <= 120) missed.set(false);
+          // Scrolled back down to the end after reading far back: a few seconds there and only the
+          // latest is kept again, so a long chat stays light (earlier pages come back on scroll).
+          if (gap <= 120 && !laterCount(props.agentId) && chatOf(props.agentId).length > TRIM_AT_END) {
+            clearTimeout(trimTimer);
+            trimTimer = setTimeout(() => {
+              if (!untracked(away)) trimToLatest(props.agentId);
+            }, 3000);
+          }
           // Read back to the top of what is held: the page before it comes in above.
           if (gap > 120 && e.offset.y < 400 && earlierCount(props.agentId)) void loadEarlier(props.agentId);
         }}

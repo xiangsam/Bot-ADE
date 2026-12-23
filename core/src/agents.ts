@@ -565,8 +565,11 @@ export class Session {
   }
 }
 
-/** The items a chat opens with: the latest ones; earlier ones come a page at a time. */
-export const CHAT_WINDOW = 300;
+/** The items a chat opens with: the latest ones, a screen or two (a long chat stays light: its
+ * scroll bar a real one); earlier ones come a page at a time as it is scrolled back. */
+export const CHAT_OPEN = 80;
+/** A page of earlier items. */
+export const CHAT_WINDOW = 120;
 /** An ended agent's chat this long is put away while it isn't open (see `shelve`). */
 /** Auto-snooze's default: an agent idle four hours has its CLI stopped. */
 export const SNOOZE_IDLE_DEFAULT = 240;
@@ -3651,7 +3654,7 @@ export class AgentManager extends EventEmitter {
   }
 
   private chatWindow(s: Session): { items: ChatItem[]; more: number } {
-    const from = Math.max(0, s.order.length - CHAT_WINDOW);
+    const from = Math.max(0, s.order.length - CHAT_OPEN);
     this.openChats.set(s.id, from);
     this.chatEnd.delete(s.id);
     return { items: s.list(from), more: from };

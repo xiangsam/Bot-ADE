@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 const home = mkdtempSync(join(tmpdir(), "ade-perf-home-"));
 process.env.ADE_HOME = home;
-const { AgentManager, CHAT_WINDOW, Session, slots } = await import("../src/agents.ts");
+const { AgentManager, CHAT_OPEN, CHAT_WINDOW, Session, slots } = await import("../src/agents.ts");
 const { JsonlTail } = await import("../src/tail.ts");
 
 const user = (i: number) => ({ id: `u${i}`, kind: "user" as const, text: `message ${i}` });
@@ -25,15 +25,17 @@ function managerWith(n: number) {
 test("a long chat opens on its latest items; earlier ones come a page at a time; all of it for a copy", () => {
   const { mgr } = managerWith(1000);
   const w = (mgr as any).chatWindow((mgr as any).sessions.get("x"));
-  assert.equal(w.items.length, CHAT_WINDOW);
-  assert.equal(w.more, 1000 - CHAT_WINDOW);
-  assert.equal(w.items[0].id, `u${1000 - CHAT_WINDOW}`);
+  // Opened: a few screens' worth, not hundreds (the scroll bar stays a real one).
+  assert.ok(CHAT_OPEN <= 100);
+  assert.equal(w.items.length, CHAT_OPEN);
+  assert.equal(w.more, 1000 - CHAT_OPEN);
+  assert.equal(w.items[0].id, `u${1000 - CHAT_OPEN}`);
   const p = mgr.chatPage("x");
   assert.equal(p.items.length, CHAT_WINDOW);
-  assert.equal(p.items.at(-1)!.id, `a${1000 - CHAT_WINDOW - 1}`);
-  assert.equal(p.more, 1000 - 2 * CHAT_WINDOW);
+  assert.equal(p.items.at(-1)!.id, `a${1000 - CHAT_OPEN - 1}`);
+  assert.equal(p.more, 1000 - CHAT_OPEN - CHAT_WINDOW);
   const rest = mgr.chatPage("x", 0);
-  assert.equal(rest.items.length, 1000 - 2 * CHAT_WINDOW);
+  assert.equal(rest.items.length, 1000 - CHAT_OPEN - CHAT_WINDOW);
   assert.equal(rest.more, 0);
   assert.deepEqual(mgr.chatPage("x"), { items: [], more: 0 });
   assert.equal(mgr.chatAll("x").length, 1000);
@@ -191,8 +193,8 @@ test("paging goes back from the oldest item held, even once the chat is closed; 
 test("a jump further back than the app may still hold is refused, not sent", () => {
   const { mgr, s } = managerWith(1000);
   (mgr as any).chatWindow(s);
-  assert.throws(() => mgr.chatPage("x", undefined, "u10", `u${1000 - CHAT_WINDOW}`, 100), (e: any) => e.kind === "too_far");
-  assert.equal(mgr.chatPage("x", undefined, "u600", `u${1000 - CHAT_WINDOW}`, 200).items.length, 120);
+  assert.throws(() => mgr.chatPage("x", undefined, "u10", "u700", 100), (e: any) => e.kind === "too_far");
+  assert.equal(mgr.chatPage("x", undefined, "u600", "u700", 200).items.length, 120);
 });
 
 test("the clipboard is written as UTF-8, whatever locale the core started with", async () => {
