@@ -11,7 +11,7 @@ import { socketPath } from "./bot.ts";
 
 const USAGE = `usage:
   ade overview
-  ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile quick|standard|deep] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
+  ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
   ade inspect <id> [--items 20]
   ade message <id> "<text>"
   ade answer <id> <option number>

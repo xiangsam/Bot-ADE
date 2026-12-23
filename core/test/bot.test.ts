@@ -116,3 +116,24 @@ test("a Pi worker's level from the user's profile is its thinking level (its mod
   const o = dispatchOptions({ provider: "pi", task: "t" }, "/w", "bot1", undefined, undefined, "high");
   assert.deepEqual([o.provider, (o as any).mode, "effort" in o], ["pi", "high", false]);
 });
+
+test("worker profiles are the user's own list: added, renamed, removed; the bot names them by id", async () => {
+  const { applyWorkerProfile, workerProfiles } = await import("../src/bot.ts");
+  const prefs = { workerProfiles: [
+    { id: "review", name: "代码审查", useWhen: "reviews of a branch", provider: "codex", model: "gpt-5.5", effort: "high" },
+    { id: "standard", name: "Everyday", provider: "claude" },
+    { id: "Docs Only!", name: "Docs", provider: "pi", effort: "low", enabled: false },
+    { id: "review", name: "dup" },
+  ] };
+  const list = workerProfiles(prefs);
+  assert.deepEqual(list.map((x) => x.id), ["review", "standard", "docs-only"]);
+  assert.equal(list[1].useWhen, "features, bug fixes, tests and docs", "a built-in id keeps its default use");
+  assert.equal(applyWorkerProfile({ task: "t", profile: "review" }, prefs).provider, "codex");
+  assert.equal(applyWorkerProfile({ task: "t", profile: "代码审查" }, prefs).profile, "review");
+  // One that is off, or gone: the main one.
+  assert.equal(applyWorkerProfile({ task: "t", profile: "docs-only" }, prefs).profile, "standard");
+  assert.equal(applyWorkerProfile({ task: "t", profile: "quick" }, prefs).profile, "standard");
+  // No main one: the first that is on.
+  assert.equal(applyWorkerProfile({ task: "t" }, { workerProfiles: [{ id: "a", enabled: false }, { id: "b", provider: "pi" }] }).profile, "b");
+  assert.deepEqual(workerProfiles({ workerProfiles: [] }), []);
+});

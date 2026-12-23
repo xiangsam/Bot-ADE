@@ -58,8 +58,11 @@ export type ThreadKind = "general" | "project" | "custom";
 // ---- worker profiles: the harness, model and effort the user wants for each kind of task ---------
 // As the Paseo personal bot's: Shepherd says which kind a task is (`ade dispatch --profile`), the
 // user's settings say what runs it. The bot never picks an effort itself.
-export type WorkerProfileId = "quick" | "standard" | "deep";
+/** A profile's id: what the bot names with --profile. The three built in, or one the user added. */
+export type WorkerProfileId = string;
 export interface WorkerProfile {
+  id?: string;
+  name?: string;
   provider?: "claude" | "codex" | "pi";
   model?: string;
   effort?: string;
@@ -71,18 +74,38 @@ export const WORKER_PROFILES: { id: WorkerProfileId; name: string; useWhen: stri
   { id: "standard", name: "Main work", useWhen: "features, bug fixes, tests and docs" },
   { id: "deep", name: "Deep work", useWhen: "architecture, hard bugs, risky refactors, deep reviews" },
 ];
+const PROVIDERS_OK = new Set(["claude", "codex", "pi"]);
+const profileId = (s: unknown) => (typeof s === "string" ? s.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) : "");
 
-/** The profiles as the user set them (Settings ▸ Shepherd), each with its defaults filled in. */
+/** The profiles as the user set them (Settings ▸ Shepherd): a list of their own (any number, in
+ * their order), or, as before, changes to the three built in. Defaults filled in. */
 export function workerProfiles(prefs: Record<string, unknown>) {
-  const set = (prefs.workerProfiles ?? {}) as Partial<Record<WorkerProfileId, WorkerProfile>>;
-  return WORKER_PROFILES.map((d) => {
-    const u = set[d.id] ?? {};
-    return { id: d.id, name: d.name, provider: u.provider || "claude", model: u.model || undefined, effort: u.effort || undefined, useWhen: (u.useWhen ?? "").trim() || d.useWhen, enabled: u.enabled !== false };
-  });
+  const raw = prefs.workerProfiles;
+  const list: (WorkerProfile & { id: string })[] = Array.isArray(raw)
+    ? (raw as WorkerProfile[]).map((u) => ({ ...u, id: profileId(u?.id) })).filter((u) => u.id)
+    : WORKER_PROFILES.map((d) => ({ ...((raw as Record<string, WorkerProfile> | undefined)?.[d.id] ?? {}), id: d.id }));
+  const seen = new Set<string>();
+  const out = [];
+  for (const u of list) {
+    if (seen.has(u.id)) continue;
+    seen.add(u.id);
+    const d = WORKER_PROFILES.find((x) => x.id === u.id);
+    out.push({
+      id: u.id,
+      name: (typeof u.name === "string" && u.name.trim()) || d?.name || u.id,
+      provider: (PROVIDERS_OK.has(String(u.provider)) ? u.provider : "claude") as "claude" | "codex" | "pi",
+      model: u.model || undefined,
+      effort: u.effort || undefined,
+      useWhen: (typeof u.useWhen === "string" ? u.useWhen : "").trim() || d?.useWhen || "",
+      enabled: u.enabled !== false,
+    });
+  }
+  return out;
 }
 
 /** A dispatch with the user's profile applied: its harness, model and effort unless the bot named
- * a harness (the user asked for one); an effort, mode or fast tier the bot sent is dropped. */
+ * a harness (the user asked for one); an effort, mode or fast tier the bot sent is dropped. A
+ * profile it didn't name, or one that is off or gone, is the main one (else the first on). */
 export function applyWorkerProfile(p: Record<string, unknown>, prefs: Record<string, unknown>): Record<string, unknown> {
   const { effort: _e, mode: _m, fast: _f, ...q } = p;
   const all = workerProfiles(prefs).filter((x) => x.enabled);
@@ -244,9 +267,9 @@ Run it with Bash. Every call prints JSON.
 
 - \`${bin} overview\` — every agent: id, title, harness, state (working, idle, done, blocked, error,
   ended), project, worktree branch and its status, what it last said, what it waits for.
-- \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--profile quick|standard|deep]
+- \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>]
   [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task.
-  Say what kind of task it is with \`--profile\` (\`${bin} profiles\` says what each is for); the user's
+  Say what kind of task it is with \`--profile\`: \`${bin} profiles\` lists the user's profiles, each with what it is for; the user's
   settings pick the harness, model and effort for it. Name \`--provider\` / \`--model\` only when the user
   asked for them. With \`--worktree\` it works on its
   own branch in its own checkout (use this for code changes in a git repo, so workers never step on

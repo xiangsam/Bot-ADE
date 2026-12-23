@@ -2457,8 +2457,11 @@ export async function installUpdate() {
 // ---- Settings (⌘,): kept in the core's prefs ---------------------------------------------------
 export type ChatTextSize = "small" | "default" | "large";
 export type ChatWidth = "narrow" | "default" | "wide";
-export type WorkerProfileId = "quick" | "standard" | "deep";
+/** A profile's id: what Shepherd names with --profile (the three built in, or one the user added). */
+export type WorkerProfileId = string;
 export interface WorkerProfile {
+  id?: string;
+  name?: string;
   provider?: "claude" | "codex" | "pi";
   model?: string;
   effort?: string;
@@ -2471,6 +2474,27 @@ export const WORKER_PROFILES: { id: WorkerProfileId; name: string; useWhen: stri
   { id: "standard", name: "Main work", useWhen: "features, bug fixes, tests and docs", icon: "tool" },
   { id: "deep", name: "Deep work", useWhen: "architecture, hard bugs, risky refactors, deep reviews", icon: "target" },
 ];
+/** The profiles as set: the user's own list, or (as before) changes to the three built in. The
+ * core's bot.ts reads them the same way. */
+export function workerProfileList(): (WorkerProfile & { id: string; name: string; useWhen: string })[] {
+  const raw = settings().workerProfiles;
+  const list: WorkerProfile[] = Array.isArray(raw) ? raw : WORKER_PROFILES.map((d) => ({ ...(raw?.[d.id] ?? {}), id: d.id }));
+  return list
+    .filter((u) => u.id)
+    .map((u) => {
+      const d = WORKER_PROFILES.find((x) => x.id === u.id);
+      return { ...u, id: u.id!, name: u.name?.trim() || d?.name || u.id!, useWhen: u.useWhen?.trim() || d?.useWhen || "" };
+    });
+}
+export const profileIcon = (id: string) => WORKER_PROFILES.find((d) => d.id === id)?.icon ?? "sparkle";
+export const setWorkerProfiles = (list: WorkerProfile[]) => setSetting("workerProfiles", list);
+/** A new profile's id: from its name when it reads as one, else "profile-N"; never one in use. */
+export function newProfileId(name: string, taken: string[]): string {
+  const base = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "profile";
+  let id = base;
+  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
+  return id;
+}
 export interface Settings {
   /** false: Shepherd doesn't look for updates by itself (Settings ▸ General ▸ Updates). */
   autoUpdate?: boolean;
@@ -2484,7 +2508,7 @@ export interface Settings {
   notify?: { needs?: boolean; done?: boolean; error?: boolean; badge?: boolean; sound?: boolean };
   chatText?: ChatTextSize;
   /** What runs each kind of task Shepherd dispatches (Settings ▸ Shepherd; the core's bot.ts). */
-  workerProfiles?: Partial<Record<WorkerProfileId, WorkerProfile>>;
+  workerProfiles?: WorkerProfile[] | Partial<Record<WorkerProfileId, WorkerProfile>>;
   /** How wide the chat's column reads; unset is the middle one. */
   chatWidth?: ChatWidth;
   /** Light or dark whatever the system shows; absent follows the system. */

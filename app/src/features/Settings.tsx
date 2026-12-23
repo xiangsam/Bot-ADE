@@ -1,7 +1,7 @@
 // Settings (⌘,): a window of its own, as System Settings is: a source list of panes on the
 // left, grouped inset forms on the right. Each change is kept at once (no Apply button).
 import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Input } from "nsh/base";
+import { AlertDialog, Button as BaseButton, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { formatBytes, shortPath } from "../lib/format";
@@ -17,9 +17,11 @@ import {
   effortsFor,
   fastOffered,
   loadModels,
-  WORKER_PROFILES,
   type WorkerProfile,
-  type WorkerProfileId,
+  workerProfileList,
+  setWorkerProfiles,
+  newProfileId,
+  profileIcon,
   revealInFinder,
   setSetting,
   branchPrefix,
@@ -138,19 +140,90 @@ export function SettingsView() {
  * wants (as the Paseo personal bot's worker profiles). Shepherd only says which kind a task is. */
 const FIELD = "h-[24px] w-[280px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground";
 
+/** A text that is a field when pressed: a native field scrolled into view draws its text late, so
+ * until pressed it is a label. Saved a moment after typing stops, on Return or on leaving it. */
+function PressToEdit(props: { value: string; placeholder?: string; a11y: string; onSave: (v: string) => void }) {
+  const draft = signal<string | null>(null);
+  const editing = signal(false);
+  const text = () => draft() ?? props.value;
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const save = () => {
+    clearTimeout(t);
+    const v = draft();
+    if (v === null) return;
+    draft.set(null);
+    props.onSave(v);
+  };
+  cleanup(save);
+  const done = () => {
+    save();
+    editing.set(false);
+  };
+  return (
+    <If
+      when={editing()}
+      else={
+        <View role="button" focusable onPress={() => editing.set(true)} accessibilityLabel={props.a11y} accessibilityValue={{ text: text() }} class={`${FIELD} justify-center focus-visible:outline-2 focus-visible:outline-ring`}>
+          <Text class={`text-[12px] ${text() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
+            {text() || props.placeholder || ""}
+          </Text>
+        </View>
+      }
+    >
+      <Input
+        value={text()}
+        autoFocus
+        placeholder={props.placeholder}
+        onChange={({ value }) => {
+          draft.set(value);
+          clearTimeout(t);
+          t = setTimeout(save, 600);
+        }}
+        onBlur={done}
+        onSubmit={done}
+        accessibilityLabel={props.a11y}
+        class={`${FIELD} focus:outline-2 focus:outline-ring`}
+      />
+    </If>
+  );
+}
+
 function ShepherdPane() {
   loadModels();
-  const all = () => settings().workerProfiles ?? {};
-  const set = (id: WorkerProfileId, patch: Partial<WorkerProfile>) => setSetting("workerProfiles", { ...all(), [id]: { ...all()[id], ...patch } });
+  const list = () => workerProfileList();
+  const save = (next: WorkerProfile[]) => setWorkerProfiles(next.map(({ id, name, provider, model, effort, useWhen, enabled }) => ({ id, name, provider, model, effort, useWhen, enabled })));
+  const set = (id: string, patch: Partial<WorkerProfile>) => save(list().map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const add = () => {
+    const name = tr("New profile");
+    save([...list(), { id: newProfileId("profile", list().map((x) => x.id)), name, provider: "claude", useWhen: "" }]);
+  };
+  const remove = async (id: string, name: string) => {
+    const r = await AlertDialog.show({
+      title: tr("Remove “%{name}”?", { name }),
+      description: tr("Shepherd won't dispatch to it any more; its tasks go to another profile."),
+      actions: [
+        { id: "cancel", label: tr("Cancel"), role: "cancel" },
+        { id: "remove", label: tr("Remove"), role: "destructive" },
+      ],
+    });
+    if (r.action === "remove") save(list().filter((x) => x.id !== id));
+  };
   return (
     <>
-      <PaneHeader title="Shepherd" />
-      <Text class="-mt-2 mb-4 max-w-[520px] text-[12px] leading-[18px] text-muted-foreground">
-        {tr("When Shepherd dispatches a worker, it says which kind of task it is; what runs it is set here. A harness you name in your message wins.")}
+      <PaneHeader title="Shepherd">
+        <View class="flex-row gap-2">
+          <Button label={tr("Restore Defaults")} size="small" onPress={() => setSetting("workerProfiles", undefined)} />
+          <Button label={tr("Add Profile")} size="small" onPress={add} />
+        </View>
+      </PaneHeader>
+      <Text class="-mt-2 mb-4 max-w-[560px] text-[12px] leading-[18px] text-muted-foreground">
+        {tr("When Shepherd dispatches a worker, it picks the profile whose use fits the task; what runs it is set here. Add your own for the kinds of work you hand it. A harness you name in your message wins.")}
       </Text>
-      <Each of={WORKER_PROFILES} key={(p) => p.id}>
-        {(d: () => (typeof WORKER_PROFILES)[number]) => {
-          const p = (): WorkerProfile => all()[d().id] ?? {};
+      <If when={list().length === 0}>
+        <Text class="text-[13px] text-muted-foreground">{tr("No profiles: Shepherd's workers start on Claude Code with its defaults.")}</Text>
+      </If>
+      <Each of={list()} key={(p) => p.id}>
+        {(p: () => ReturnType<typeof workerProfileList>[number]) => {
           const provider = (): ProviderId => p().provider ?? "claude";
           const on = () => p().enabled !== false;
           // Pi's levels are its thinking levels (its modes); the others', their efforts for the model.
@@ -158,22 +231,17 @@ function ShepherdPane() {
           const effortText = () => efforts().find((o) => o.id === p().effort)?.label ?? (p().effort ? p().effort!.charAt(0).toUpperCase() + p().effort!.slice(1) : tr("CLI default"));
           // One line that says what it runs: "Codex · GPT-5.5 Codex · High".
           const summary = () => [PROVIDER_LABEL[provider()], p().model ? modelName(provider(), p().model!) : tr("its default model"), p().effort ? effortText() : ""].filter(Boolean).join(" · ");
-          const useWhen = signal<string | null>(null);
-          const editing = signal(false);
-          const useWhenText = () => useWhen() ?? p().useWhen ?? d().useWhen;
-          let t: ReturnType<typeof setTimeout> | undefined;
-          const saveUseWhen = () => {
-            clearTimeout(t);
-            const v = useWhen();
-            if (v === null) return;
-            useWhen.set(null);
-            set(d().id, { useWhen: v.trim() || undefined });
-          };
-          cleanup(saveUseWhen);
+          const name = () => tr(p().name);
           return (
-            <Group title={tr(d().name)} icon={<Icon name={d().icon} size={12} tint={tint(on() ? "foreground" : "faint")} />} trailing={on() ? summary() : tr("Off")}>
-              <Row label={tr("Use")} help={tr("Off: Shepherd sends these tasks to the next profile that is on.")}>
-                <Toggle checked={on()} onChange={(e) => set(d().id, { enabled: e.checked ? undefined : false })} accessibilityLabel={`${tr(d().name)}: ${tr("Use")}`} />
+            <Group title={name()} icon={<Icon name={profileIcon(p().id)} size={12} tint={tint(on() ? "foreground" : "faint")} />} trailing={on() ? summary() : tr("Off")}>
+              <Row label={tr("Use")} help={tr("Off: Shepherd sends these tasks to the main profile, else the first that is on.")}>
+                <Toggle checked={on()} onChange={(e) => set(p().id, { enabled: e.checked ? undefined : false })} accessibilityLabel={`${name()}: ${tr("Use")}`} />
+              </Row>
+              <Row label={tr("Name")} help={tr("Shepherd names it by its id: %{id}.", { id: p().id })}>
+                <PressToEdit value={p().name} a11y={`${name()}: ${tr("Name")}`} onSave={(v) => set(p().id, { name: v.trim() || undefined })} />
+              </Row>
+              <Row label={tr("Use it for")} help={tr("What Shepherd reads to pick this profile.")}>
+                <PressToEdit value={p().useWhen} placeholder={tr("The kind of task, in a few words")} a11y={`${name()}: ${tr("Use it for")}`} onSave={(v) => set(p().id, { useWhen: v.trim() || undefined })} />
               </Row>
               <If when={on()}>
                 <Row label={tr("Harness")}>
@@ -181,13 +249,13 @@ function ShepherdPane() {
                     flush
                     glyph={provider()}
                     label={PROVIDER_LABEL[provider()]}
-                    a11y={`${tr(d().name)} harness: ${PROVIDER_LABEL[provider()]}. Change`}
+                    a11y={`${name()} harness: ${PROVIDER_LABEL[provider()]}. Change`}
                     // Another harness: its own model and effort, so those start from its defaults.
-                    onPress={(e) => popUp(e, AGENT_CLIS.map((c) => ({ value: c, label: PROVIDER_LABEL[c] })), provider(), (v) => v !== provider() && set(d().id, { provider: v as WorkerProfile["provider"], model: undefined, effort: undefined }))}
+                    onPress={(e) => popUp(e, AGENT_CLIS.map((c) => ({ value: c, label: PROVIDER_LABEL[c] })), provider(), (v) => v !== provider() && set(p().id, { provider: v as WorkerProfile["provider"], model: undefined, effort: undefined }))}
                   />
                 </Row>
                 <Row label={tr("Model")}>
-                  <ModelPicker flush provider={provider()} value={p().model} onCommit={(model) => set(d().id, { model, effort: undefined })} />
+                  <ModelPicker flush provider={provider()} value={p().model} onCommit={(model) => set(p().id, { model, effort: undefined })} />
                 </Row>
                 <If when={efforts().length > 0}>
                   <Row label={provider() === "pi" ? tr("Thinking") : tr("Effort")}>
@@ -195,52 +263,15 @@ function ShepherdPane() {
                       flush
                       icon="bars"
                       label={effortText()}
-                      a11y={`${tr(d().name)} effort: ${effortText()}. Change`}
-                      onPress={(e) => popUp(e, [{ value: "", label: tr("CLI default") }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], p().effort ?? "", (v) => set(d().id, { effort: v || undefined }))}
+                      a11y={`${name()} effort: ${effortText()}. Change`}
+                      onPress={(e) => popUp(e, [{ value: "", label: tr("CLI default") }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], p().effort ?? "", (v) => set(p().id, { effort: v || undefined }))}
                     />
                   </Row>
                 </If>
-                <Row label={tr("Use it for")} help={tr("What Shepherd reads to pick this profile.")} last>
-                  {/* A native field scrolled into view draws its text late: until pressed, its text is a label. */}
-                  <If
-                    when={editing()}
-                    else={
-                      <View
-                        role="button"
-                        focusable
-                        onPress={() => editing.set(true)}
-                        accessibilityLabel={`${tr(d().name)}: ${tr("Use it for")}`}
-                        accessibilityValue={{ text: useWhenText() }}
-                        class={`${FIELD} justify-center focus-visible:outline-2 focus-visible:outline-ring`}
-                      >
-                        <Text class="text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-                          {useWhenText()}
-                        </Text>
-                      </View>
-                    }
-                  >
-                    <Input
-                      value={useWhenText()}
-                      autoFocus
-                      onChange={({ value }) => {
-                        useWhen.set(value);
-                        clearTimeout(t);
-                        t = setTimeout(saveUseWhen, 600);
-                      }}
-                      onBlur={() => {
-                        saveUseWhen();
-                        editing.set(false);
-                      }}
-                      onSubmit={() => {
-                        saveUseWhen();
-                        editing.set(false);
-                      }}
-                      accessibilityLabel={`${tr(d().name)}: ${tr("Use it for")}`}
-                      class={`${FIELD} focus:outline-2 focus:outline-ring`}
-                    />
-                  </If>
-                </Row>
               </If>
+              <Row label="" last>
+                <Button label={tr("Remove Profile…")} size="small" onPress={() => void remove(p().id, name())} />
+              </Row>
             </Group>
           );
         }}
