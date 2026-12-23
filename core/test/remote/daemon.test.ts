@@ -2,7 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testRoot } from "./tmp.ts";
 
@@ -199,7 +199,7 @@ test("the allowlist runs first", async () => {
   assert.ok(!REMOTE_METHODS.has("fs.chooseFolder"));
 });
 
-test("agents.create loses role, dispatcher and scratch, and a folder outside home is forbidden", async () => {
+test("agents.create loses role, dispatcher and scratch; any folder the account can open", async () => {
   const { mgr, connect } = setup();
   const A = connect("d_aaaaaaaa");
   await A.hub.call("agents.create", { provider: "shell", cwd: "~/proj", role: "bot", dispatcher: "x", scratch: true, mode: "bypass" });
@@ -209,12 +209,23 @@ test("agents.create loses role, dispatcher and scratch, and a folder outside hom
   assert.equal(mgr.created[0].scratch, undefined);
   assert.equal(mgr.created[0].cwd, join(home, "proj"));
   assert.equal(mgr.created[0].mode, "bypass", "the app has full control");
-  await assert.rejects(A.hub.call("agents.create", { provider: "shell", cwd: join(scratch, "elsewhere") }), (e: any) => e.kind === "forbidden");
+  // Outside the home folder (a mounted disk, /data, /workspace): allowed.
+  mkdirSync(join(scratch, "elsewhere"), { recursive: true });
+  await A.hub.call("agents.create", { provider: "shell", cwd: join(scratch, "elsewhere") });
+  assert.equal(mgr.created.length, 2);
   await assert.rejects(A.hub.call("agents.create", { provider: "shell", cwd: "relative" }), (e: any) => e.kind === "forbidden");
-  await assert.rejects(A.hub.call("agents.create", { provider: "shell", cwd: "~/proj/../.." }), (e: any) => e.kind === "forbidden");
-  await assert.rejects(A.hub.call("sessions.import", { provider: "claude", sessionId: "s", cwd: "/" }), (e: any) => e.kind === "forbidden");
-  await assert.rejects(A.hub.call("worktrees.branches", { cwd: "/etc" }), (e: any) => e.kind === "forbidden");
-  assert.equal(mgr.created.length, 1);
+  await assert.rejects(A.hub.call("agents.create", { provider: "shell", cwd: join(scratch, "nowhere") }), (e: any) => e.kind === "not_found");
+  // A file is no folder; one the account can't enter is refused (as root, every folder opens).
+  writeFileSync(join(scratch, "a-file"), "x");
+  await assert.rejects(A.hub.call("agents.create", { provider: "shell", cwd: join(scratch, "a-file") }), (e: any) => e.kind === "not_found");
+  if (process.getuid?.() !== 0) {
+    mkdirSync(join(scratch, "locked"), { recursive: true, mode: 0o000 });
+    await assert.rejects(A.hub.call("agents.create", { provider: "shell", cwd: join(scratch, "locked") }), (e: any) => e.kind === "forbidden");
+    chmodSync(join(scratch, "locked"), 0o755);
+  }
+  // The root and /etc too: the account's permissions are the limit.
+  await A.hub.call("worktrees.branches", { cwd: "/" }).catch((e: any) => assert.notEqual(e.kind, "forbidden"));
+  assert.equal(mgr.created.length, 2);
 });
 
 test("cli.dispatch: no shell, no mode, and the hub's device as dispatcher", async () => {

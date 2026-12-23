@@ -7,7 +7,7 @@
 //   - a terminal stream belongs to the session that attached it, and only it hears or types there;
 //   - a device's new session ends its old one at once (a laptop that slept leaves a dead one).
 import { randomBytes } from "node:crypto";
-import { readFileSync, realpathSync, watch, type FSWatcher } from "node:fs";
+import { accessSync, constants as fsConstants, readFileSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { arch, homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import type { WebSocket } from "ws";
@@ -340,15 +340,20 @@ export class Daemon {
     }
   }
 
-  /** A folder a remote caller names: inside the home folder or a project this machine knows. */
+  /** A folder a remote caller names: any folder on this machine this account may enter (a mounted
+   * disk, /data, /workspace): the agents run as this user, so its permissions are the limit. */
   #folder(path: unknown): string {
     const p = expandHome(String(path ?? ""));
     if (!p.startsWith("/")) throw fail("A folder on this machine must be an absolute path or start with ~/.", "forbidden");
     const r = realOr(p);
     if (!r) throw fail(`Folder not found: ${p}`, "not_found");
-    const home = realOr(homedir());
-    const roots = [home, ...this.#mgr.projects().map((x) => realOr(x.path))].filter((x): x is string => !!x);
-    if (!roots.some((root) => within(r, root))) throw fail("That folder is outside the home folder and the known projects.", "forbidden");
+    try {
+      if (!statSync(r).isDirectory()) throw fail(`${p} isn't a folder.`, "not_found");
+      accessSync(r, fsConstants.R_OK | fsConstants.X_OK);
+    } catch (e: any) {
+      if (e?.kind) throw e;
+      throw fail(`This machine's account can't open ${p}.`, "forbidden");
+    }
     return p;
   }
 
