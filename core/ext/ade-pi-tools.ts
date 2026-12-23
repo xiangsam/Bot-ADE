@@ -7,6 +7,7 @@
 // A task's end comes back by itself, as a message that starts Pi's next turn when it rests.
 // Shepherd's chat reads the same calls and messages from Pi's session file (core/src/pi.ts).
 import { execFile, spawn } from "node:child_process";
+import { trustForChild } from "./ade-pi-session.ts";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -274,7 +275,7 @@ export default function (pi: any) {
       const m = ctx?.model;
       const model = p.model || (m?.provider && m?.id ? `${m.provider}/${m.id}` : undefined);
       const thinking = p.thinking || pi.getThinkingLevel?.();
-      const argv = ["env", "ADE_PI_CHILD=1", `ADE_SESSION_HOOK=${childHook}`, "pi", "-e", SESSION_EXT, "--session-id", session];
+      const argv = ["env", "ADE_PI_CHILD=1", `ADE_SESSION_HOOK=${childHook}`, ...trustForChild(cwd), "pi", "-e", SESSION_EXT, "--session-id", session];
       if (model) argv.push("--model", model);
       if (thinking) argv.push("--thinking", thinking);
       argv.push("--", String(p.task));

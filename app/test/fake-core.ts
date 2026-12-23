@@ -266,6 +266,12 @@ async function handle(m: string, p: any): Promise<unknown> {
       }
       return { sent: true };
     }
+    case "agents.unqueue": {
+      const q = state.agents.find((x) => x.id === p.id)?.queued?.find((x) => x.key === p.key) ?? null;
+      state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, queued: x.queued?.filter((y) => y.key !== p.key) } : x));
+      emit("agents", { agents: state.agents, full: true });
+      return q;
+    }
     // Each slow as the core's are, with an update meanwhile that still has the old state.
     case "agents.archive":
       emit("agents", { agents: state.agents, full: true });
@@ -403,7 +409,7 @@ async function handle(m: string, p: any): Promise<unknown> {
     // Going back puts the message in the composer (as Claude's restore, Pi's /tree).
     case "agents.rewind": {
       const it = (CHATS[p.id] ?? []).find((x) => x.id === p.item);
-      if (it?.kind === "user") emit("composer.fill", { id: p.id, text: it.text });
+      if (it?.kind === "user") emit("composer.fill", { id: p.id, text: it.text, ...(it.images ? { images: it.images } : {}) });
       return {};
     }
     default:
@@ -493,6 +499,10 @@ export const play = {
     emit("agents", { agents: state.agents, full: true });
     emit("routines", {});
   },
+  /** Going back to a reply that was only a picture, in the release-notes thread. */
+  wentBack() {
+    emit("composer.fill", { id: "bot-notes", text: "> Drafted the release notes.", images: 1 });
+  },
   /** The release-notes thread asks the user to choose; #app has a message waiting for its turn. */
   decision() {
     const now = new Date().toISOString();
@@ -502,7 +512,7 @@ export const play = {
     ] });
     emit("chat.items", { id: "bot-notes", items: [{ id: "notes-r2", kind: "assistant", text: "Option A: ship the notes today. Option B: wait for the parser fix.", ts: now }] });
     state.agents = [
-      ...state.agents.filter((a) => a.id !== "0fe8e488-1111-2222-3333-444455556666").map((a) => (a.id === "bot-app" ? { ...a, queued: [{ key: "q-app", text: "And the logs", images: [], ms: Date.now() }] } : a)),
+      ...state.agents.filter((a) => a.id !== "0fe8e488-1111-2222-3333-444455556666").map((a) => (a.id === "bot-app" ? { ...a, queued: [{ key: "q-app", text: "> The login fix is merged in app.\n\nAnd the logs", images: [], ms: Date.now() }] } : a)),
       agent({ id: "0fe8e488-1111-2222-3333-444455556666", title: "Fix login", dispatched: true, state: "done" }),
     ];
     emit("agents", { agents: state.agents, full: true });

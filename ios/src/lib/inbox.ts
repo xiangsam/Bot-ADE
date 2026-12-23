@@ -2,6 +2,7 @@
 // lib/workerlinks.ts keep the same rules): every thread's results as bubbles, the replies that need
 // the user's call, and the workers a reply names as links.
 import { splitAttached } from "./attached";
+import { splitQuote } from "./quotes";
 import { isDreamItem, stripFeed } from "./format";
 import type { ChatItem } from "./types";
 
@@ -98,14 +99,10 @@ export function dispatchOf(it: ChatItem): string | undefined {
 
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
-  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[] }
+  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; attached?: number }
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 const fromPrefix = /^\[From (?:the Inbox|“[^”]*”)\]\s*/;
-function splitQuote(text: string): { quote?: string; text: string } {
-  const m = /^> ([^\n]*)\n\n([\s\S]*)$/.exec(text);
-  return m ? { quote: m[1], text: m[2] } : { text };
-}
 
 /** The threads' bubbles in one timeline: each thread's own order kept, across threads by time. */
 export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
@@ -131,12 +128,13 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           tag = /routine/i.test(it.text) ? "Routine" : "Worker update";
           continue;
         }
-        const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""));
+        const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images);
         // The files sent with it: chips, not their paths (see attached.ts).
         const { text, files } = splitAttached(said);
-        if (!text.trim() && !files.length) continue;
+        const attached = it.images ?? 0;
+        if (!text.trim() && !files.length && !attached) continue;
         tag = undefined;
-        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ts: it.ts });
+        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(attached ? { attached } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
         push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) });

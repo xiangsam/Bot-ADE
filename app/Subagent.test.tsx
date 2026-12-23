@@ -13,14 +13,14 @@ test("an Agent row opens its sub-agent's chat in a sheet: header, rows, Show All
   expect(t).toContain("Look at the parser and report what breaks.");
   expect(t).toContain("From the parent agent");
   expect(t).toContain("Also check the lexer");
-  expect(t).toContain("Show Earlier (12 more)");
+  expect(t).toContain("Show Earlier");
   // Read-only: no composer in the sheet.
   expect(app.shows("Message Claude Code")).toBe(false);
   // Its rows open in place, and Show All asks the core with the sheet's key.
   await app.press("Read parse.ts, done");
   await app.press("Show All");
   expect(app.texts().some((x) => x.includes("line 300 of the parser"))).toBe(true);
-  await app.press("Show Earlier (12 more)");
+  await app.press("Show Earlier");
   expect(app.texts()).toContain("An earlier message");
   // A nested sub-agent goes on top, with breadcrumbs back.
   await app.press("Open Sub-agent Check the tests");

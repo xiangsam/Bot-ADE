@@ -11,6 +11,9 @@ import { shownState,
   takeBack,
   answeredIn,
   inboxTarget,
+  markDecision,
+  replyQuoteOf,
+  setReplyQuote,
   setInboxTarget,
   type InboxTarget,
   botThreads,
@@ -78,6 +81,7 @@ import { WHEEL_LINE, dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
+import { splitQuote, withQuote } from "../lib/quotes";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { isLimitNotice, limitReset, windowReset } from "../lib/limits";
@@ -576,18 +580,30 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     const to = targetNow();
     const typed = draft().trim();
     // A reply to a bubble carries what it answers, as a quote above the text.
-    const quoted = to?.quote ? `> ${to.quote}\n\n${typed}` : typed;
-    const { text, images } = withAttachments(quoted, files());
+    const { text, images } = withAttachments(withQuote(to?.quote, typed), files());
     setDraft(id, "");
     const sent = files();
     clearAttachments(id);
     if (to) target.set(null);
     // In the Inbox, an answer clears the decision it answers.
-    if (isInbox()) answeredIn(to?.id ?? id, to?.decision);
+    const inbox = isInbox();
+    if (inbox) answeredIn(to?.id ?? id, to?.decision);
     const r = await sendMessage(to?.id ?? id, text, images);
     if (r !== undefined && to && to.id !== id && !isInbox()) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
     if (r === undefined) {
-      if (to) target.set(to);
+      if (to?.decision) markDecision(to.decision, false);
+      // (Whichever agent shows now: the Inbox's target, or the thread's own.)
+      const newer = inbox ? inboxTarget() : null;
+      if (to && to.id !== id && newer && (newer.id !== to.id || newer.quote !== to.quote)) {
+        // Another reply was begun meanwhile: this one waits in its own thread, not mixed into it.
+        const kept = draftOf(to.id).trim();
+        setReplyQuote(to.id, to.quote);
+        setDraft(to.id, kept ? `${typed}\n${kept}` : typed);
+        restoreAttachments(to.id, sent);
+        return void toast(`Your reply to ${to.title} wasn't sent. It is in that thread's message field.`, "error", { label: "Open", run: () => select(to.id) });
+      }
+      if (to && inbox) setInboxTarget(to);
+      else if (to) setReplyQuote(id, to.quote);
       const now = draftOf(id);
       setDraft(id, now ? `${typed}\n${now}` : typed);
       restoreAttachments(id, sent);
@@ -623,8 +639,13 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const isInbox = () => props.agent.role === "bot" && threadKind(props.agent) === "general";
   const locked = () => isManaged(props.agent.id);
   // Kept in the store: a bubble's Reply in the Inbox sets it too.
-  const target = { set: (t: InboxTarget | null) => setInboxTarget(t) };
-  const targetNow = () => (isInbox() ? inboxTarget() : null);
+  // In a thread's own chat: only a reply taken back to edit, which keeps what it answers.
+  const target = { set: (t: InboxTarget | null) => (isInbox() ? setInboxTarget(t) : setReplyQuote(props.agent.id, t?.quote)) };
+  const targetNow = (): InboxTarget | null => {
+    if (isInbox()) return inboxTarget();
+    const quote = replyQuoteOf(props.agent.id);
+    return quote ? { id: props.agent.id, title: threadKind(props.agent) === "project" ? `#${props.agent.thread?.project ?? props.agent.title}` : threadTitle(props.agent), quote } : null;
+  };
   const threadSuggestions = () => {
     if (!isInbox() || slashHidden() === draft()) return [];
     const m = draft().match(/^[#@]([^\s#@]*)$/);
@@ -686,7 +707,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const caret = signal({ start: 0, end: 0 });
   const recall = signal<{ id: string; at: number } | null>(null);
   // The user's prompts as one string, so a streamed reply leaves the history as it was.
-  const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [i.text] : [])).join("\u0000"));
+  const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [props.agent.role === "bot" ? splitQuote(i.text, !!i.images || !!i.imagePaths?.length).text : i.text] : [])).join("\u0000"));
   const history = computed(() => promptHistory(userTexts().split("\u0000")));
   effect(() => {
     if (!focused() || composing() || suggestions().length || fileSuggestions().length || threadSuggestions().length) return;
@@ -782,14 +803,23 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       <If when={focused() && threadSuggestions().length > 0}>
         <ThreadList items={threadSuggestions()} selected={slashSel()} onPick={completeThread} />
       </If>
-      <If when={targetNow()}>
+      {/* A reply: whose message it answers, and what that said, as its bubble will show it. */}
+      <If when={targetNow()?.quote}>
+        <View class="flex-row items-center gap-2 pl-4 pr-2.5 pt-3">
+          <View class="min-w-0 flex-1 gap-0.5 border-l-2 border-primary/60 pl-2.5" accessible accessibilityLabel={`Replying to ${targetNow()?.title}: ${targetNow()?.quote}`}>
+            <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              Replying to <Text class="text-[12px] font-medium text-primary">{targetNow()?.title ?? ""}</Text>
+            </Text>
+            <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{targetNow()?.quote ?? ""}</Text>
+          </View>
+          <IconButton icon="close" label="Cancel Reply" size="small" tone="muted" onPress={() => (target.set(null), input?.focus())} />
+        </View>
+      </If>
+      <If when={targetNow() && !targetNow()!.quote}>
         <View class="flex-row items-center gap-1.5 px-3.5 pt-2.5">
-          <Text class="text-[12px] text-muted-foreground">{targetNow()!.quote ? "Replying to" : "To"}</Text>
+          <Text class="text-[12px] text-muted-foreground">To</Text>
           <View class="h-[22px] min-w-0 shrink flex-row items-center gap-1 rounded-full bg-selection pl-2.5 pr-1" accessible accessibilityLabel={`Sends to ${targetNow()!.title}`}>
             <Text class="shrink-0 text-[12px] font-medium text-primary" style={{ numberOfLines: 1 }}>{targetNow()!.title}</Text>
-            <If when={targetNow()!.quote}>
-              <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`· ${targetNow()!.quote}`}</Text>
-            </If>
             <IconButton icon="close" label="Send Here Instead" size="small" tone="muted" onPress={() => (target.set(null), input?.focus())} />
           </View>
         </View>

@@ -8,7 +8,8 @@ import { EventEmitter } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, codexOpenRollout, codexRolloutPath, codexSegmentPrefix, discoverCodexRollout } from "./codex.ts";
-import { clip, releaseOutputs, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
+import { piTrustEnv } from "./pitrust.ts";
+import { clip, releaseOutputs, rowsShowing, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HC_MISSING, HC_TOO_OLD, HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
@@ -383,6 +384,8 @@ export class Session {
   /** A rewind call of ours under way (its /rewind still being typed and chosen). */
   rewindCall?: boolean;
   rewinding?: {
+    /** How many images the message had: a reply with only images is its quote alone. */
+    images?: number;
     /** The message (empty while the user's list in the terminal is on none of the chat's). */
     text: string;
     item: string;
@@ -517,6 +520,11 @@ export class Session {
     return true;
   }
 
+  /** How many rows from `at` make `want` as the chat shows them (see rowsShowing). */
+  showing(at: number, dir: -1 | 1, want: number, cap?: number): number {
+    return rowsShowing((i) => this.items.get(this.order[i]), this.order.length, at, dir, want, cap);
+  }
+
   /** `order` was cut (a rewind): the places again. */
   reindex() {
     this.pos = new Map(this.order.map((id, i) => [id, i]));
@@ -570,8 +578,9 @@ export class Session {
   }
 }
 
-/** The items a chat opens with: the latest ones, a screen or two (a long chat stays light: its
- * scroll bar a real one); earlier ones come a page at a time as it is scrolled back. */
+/** The rows a chat opens with, as it shows them (a run of tool calls and thinking is one: see
+ * rowsShowing): the latest ones, a screen or two (a long chat stays light: its scroll bar a real
+ * one); earlier ones come a page at a time as it is scrolled back. */
 export const CHAT_OPEN = 80;
 /** A page of earlier items. */
 export const CHAT_WINDOW = 120;
@@ -1826,7 +1835,7 @@ export class AgentManager extends EventEmitter {
     if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
     if (typeof p.effort === "string" && effortOffered(p.provider, p.effort, labels[L.model])) labels[L.effort] = p.effort;
     if (p.fast === true && p.provider === "codex") labels[L.fast] = "1";
-    const argv = [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))];
+    const argv = await this.withTrust(p.provider, cwd, [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))], fresh);
     let t: HcTerminal;
     try {
       t = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
@@ -2044,11 +2053,17 @@ export class AgentManager extends EventEmitter {
     }
   }
 
+  /** Pi in one of ADE's worktrees: the user's own trust answer for the project (see pitrust.ts). */
+  private async withTrust(provider: ProviderId, cwd: string, argv: string[], fresh = false): Promise<string[]> {
+    if (provider !== "pi" || argv[0] !== "env") return argv;
+    return ["env", ...(await piTrustEnv(this.worktreeAt(cwd), this.state.state.worktrees ?? [], fresh)), ...argv.slice(1)];
+  }
+
   /** Start a CLI in a new terminal with these labels, and adopt it. */
   private async launch(labels: Record<string, string>, base: string[], cwd: string, project: string): Promise<AgentView> {
     const hc = this.needHc();
     const provider = labels[L.provider] as ProviderId;
-    const argv = [...base, ...launchArgs(provider, launchOf(labels))];
+    const argv = await this.withTrust(provider, cwd, [...base, ...launchArgs(provider, launchOf(labels))]);
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     const s = this.adopt({ ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd })!;
     this.touchProject(project);
@@ -2080,10 +2095,10 @@ export class AgentManager extends EventEmitter {
       s.sessionId = undefined;
       s.clearChat();
     }
-    const argv = [
+    const argv = await this.withTrust(s.provider, s.term.cwd, [
       ...(s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id)),
       ...launchArgs(s.provider, launchOf(s.term.labels)),
-    ];
+    ]);
     const labels: Record<string, string> = { ...(s.term.labels ?? {}) };
     if (s.sessionId) labels[L.session] = s.sessionId;
     else delete labels[L.session];
@@ -2450,7 +2465,7 @@ export class AgentManager extends EventEmitter {
       s.rewinding = undefined;
     }
     // Followed as ADE's from the start (not taken for one the user opened in the terminal).
-    s.rewinding = { text: it.text, item, since: Date.now() };
+    s.rewinding = { text: it.text, ...(it.images ? { images: it.images } : {}), item, since: Date.now() };
     s.rewindCall = true;
     try {
       // In turn with what is typed into it: a message never lands in its list (its Enter would pick).
@@ -2489,7 +2504,7 @@ export class AgentManager extends EventEmitter {
       s.lastSendMs = Date.now();
     });
     this.cutBefore(s, item);
-    this.emit("composer.fill", { id: s.id, text: it.text });
+    this.emit("composer.fill", { id: s.id, text: it.text, ...(it.images ? { images: it.images } : {}) });
     return {};
   }
 
@@ -2530,7 +2545,7 @@ export class AgentManager extends EventEmitter {
         await hc.call("terminal.keys", { terminal: s.term.address, keys: Array(down).fill("down") });
         await sleep(150);
       }
-      s.rewinding = { text: it.text, item, since: Date.now() };
+      s.rewinding = { text: it.text, ...(it.images ? { images: it.images } : {}), item, since: Date.now() };
       await hc.call("terminal.keys", { terminal: s.term.address, keys: ["enter"] });
       // Claude's next question (restore the conversation, the code, both; summarize) shows as the
       // card as soon as it is drawn, not after a fixed wait.
@@ -3032,7 +3047,7 @@ export class AgentManager extends EventEmitter {
     const read = async () => (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "";
     const clear = async () => {
       await hc.call("terminal.keys", { terminal: s.term.address, keys: clearKeys(r.text) }).catch(() => {});
-      this.emit("composer.fill", { id: s.id, text: r.text });
+      this.emit("composer.fill", { id: s.id, text: r.text, ...(r.images ? { images: r.images } : {}) });
     };
     if (restores) {
       // Once Claude's dialog has closed (its input then holds the message): a send waits for this.
@@ -3676,7 +3691,7 @@ export class AgentManager extends EventEmitter {
     // The cap is the core's to keep, whatever a caller sends: a bad room is none, a page at most it.
     const cap = Math.min(Number.isFinite(room) ? Math.max(0, room) : 0, CHAT_HELD_LIMIT);
     const want = Number.isFinite(limit) && limit > 0 ? Math.min(limit, cap) : cap;
-    const from = at !== undefined ? Math.max(0, Math.min(to, at - 20)) : Math.max(0, to - want);
+    const from = at !== undefined ? Math.max(0, Math.min(to, at - 20)) : want >= cap ? Math.max(0, to - cap) : to - s.showing(to, -1, want, cap);
     // Further back than the app may hold: not brought in at all.
     if (at !== undefined && to - from > cap) {
       const e: any = new Error("That message is too far back to show here. Copy Conversation as Markdown has it.");
@@ -3696,7 +3711,8 @@ export class AgentManager extends EventEmitter {
     for (const key of s.order) {
       const it = s.items.get(key);
       if (it?.kind !== "user") continue;
-      const line = (it.text ?? "").split("\n").find((l) => l.trim())?.trim() ?? "";
+      // A reply's own words, not the message it quotes ("> …" and an empty line above them).
+      const line = (it.text ?? "").replace(it.images ? /^> [^\n]*(?:\n\n|$)/ : /^> [^\n]*\n\n(?=\s*\S)/, "").split("\n").find((l) => l.trim())?.trim() ?? "";
       users.push({ id: it.id, text: line.length > 120 ? `${line.slice(0, 120)}…` : line, n: users.length + 1, ...(it.images ? { images: it.images } : {}) });
     }
     return { users };
@@ -3709,7 +3725,7 @@ export class AgentManager extends EventEmitter {
     const at = s.pos.get(item);
     if (at === undefined) throw new Error("That message is no longer in the conversation.");
     const from = Math.max(0, at - 20);
-    const to = Math.min(s.order.length, from + CHAT_WINDOW);
+    const to = from + s.showing(from, 1, CHAT_WINDOW);
     this.windowFrom(id, from);
     return { items: s.list(from, to), more: from, later: s.order.length - to };
   }
@@ -3721,7 +3737,7 @@ export class AgentManager extends EventEmitter {
     // Lost its place: live again, rather than a window that holds back everything new.
     if (at === undefined) return { items: [], later: 0 };
     const from = at + 1;
-    const to = Math.min(s.order.length, from + Math.max(1, Math.min(limit, CHAT_WINDOW)));
+    const to = from + s.showing(from, 1, Math.max(1, Math.min(limit, CHAT_WINDOW)));
     return { items: s.list(from, to), later: s.order.length - to };
   }
 
@@ -3743,7 +3759,7 @@ export class AgentManager extends EventEmitter {
   }
 
   private chatWindow(s: Session): { items: ChatItem[]; more: number } {
-    const from = Math.max(0, s.order.length - CHAT_OPEN);
+    const from = s.order.length - s.showing(s.order.length, -1, CHAT_OPEN);
     // Another client may hold it from further back.
     this.openChats.set(s.id, Math.min(from, this.openChats.get(s.id) ?? from));
     return { items: s.list(from), more: from };
@@ -4334,7 +4350,7 @@ export class AgentManager extends EventEmitter {
     if (a.project) labels[L.project] = a.project;
     const fresh = def.presetSession ? randomUUID() : undefined;
     if (!a.sessionId && fresh) labels[L.session] = fresh;
-    const argv = [...(a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id)), ...launchArgs(provider, launchOf(labels))];
+    const argv = await this.withTrust(provider, a.cwd, [...(a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id)), ...launchArgs(provider, launchOf(labels))]);
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: a.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     this.state.state.archived = this.state.state.archived.filter((x) => x.id !== archivedId);
     this.state.state.seenTurn[a.id] = 0;

@@ -90,6 +90,7 @@ Promise.all([
           <Control label="Play select parser" run={() => store.select("buildbox:b1")} />
           <Control label="Play start here" run={startHere} />
           <Control label="Play decision" run={play.decision} />
+          <Control label="Play went back" run={play.wentBack} />
           <Control label="Play show file" run={() => store.showProjectFile("buildbox:b1", "src/parse.ts", 2)} />
           <Control label="Play bare buildbox" run={() => (state.bareBuildbox = true)} />
           <Control label="Play parser row" run={() => emit("chat.items", { id: "buildbox:b1", items: [{ id: "r2", kind: "assistant", text: "Found the bug in the lexer." }] })} />

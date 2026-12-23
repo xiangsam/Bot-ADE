@@ -48,6 +48,37 @@ export type ChatItem =
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
 
+/** A row that folds with its neighbours into one line once they are over ("Ran 4 commands, thought
+ * 2 times"): a tool call or thinking, not a dispatched worker's or a workflow's card (as the app's
+ * foldsOf has it). */
+const isStep = (it: ChatItem | undefined) =>
+  it?.kind === "thinking" || (it?.kind === "tool" && !it.workflow && !/(^|[\s/])ade\s+dispatch\b/.test(it.detail ?? ""));
+/** Steps past the rows asked for: this many rows at most, and this much text. */
+const STEP_ROWS = 1000;
+const STEP_CHARS = 400_000;
+/** How many rows from `at` (backwards, or forwards) make `want` rows as the chat shows them: a run
+ * of steps is one line, so it counts as one and comes whole, and a turn with a hundred commands
+ * doesn't push the messages before it out of the window. Never fewer than `want` rows (when there
+ * are), nor more than `cap`. */
+export function rowsShowing(row: (i: number) => ChatItem | undefined, length: number, at: number, dir: -1 | 1, want: number, cap = Infinity): number {
+  const max = Math.min(cap, dir < 0 ? at : length - at);
+  let n = 0, shown = 0, chars = 0, inSteps = false;
+  while (n < max) {
+    const it = row(dir < 0 ? at - 1 - n : at + n);
+    const step = isStep(it);
+    if (!(step && inSteps) && shown >= want) break;
+    if (n >= want) {
+      if (it?.kind === "tool") chars += (it.result?.length ?? 0) + (it.diff?.length ?? 0) + (it.detail?.length ?? 0);
+      else chars += (it as { text?: string } | undefined)?.text?.length ?? 0;
+      if (n >= want + STEP_ROWS || chars > STEP_CHARS) break;
+    }
+    if (!(step && inSteps)) shown++;
+    inSteps = step;
+    n++;
+  }
+  return n;
+}
+
 /** A sub-agent a row started: "claude:<agentId>" or "codex:<thread id>", what kind it is, and how
  * it is doing (the row's status, kept in step by `syncSub`). */
 export interface SubRef {

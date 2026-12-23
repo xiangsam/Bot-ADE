@@ -4,10 +4,58 @@
 // Claude Code's SessionStart hook: { session_id, transcript_path, source }.
 // Beside it (<hook>.commands.json) it lists Pi's commands for ADE's "/" menu,
 // and it adds /ade-rewind <entry id>, which ADE sends for Go back and Edit.
+// ADE_PI_TRUST ({ path, trusted }) is the user's own trust answer for the worktree Pi starts in
+// (core/src/pitrust.ts): given for that folder only; anywhere else Pi decides as it always does.
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+/** Read once, then gone: what this Pi starts (another Pi among it) doesn't get it. */
+function trustAnswer(): { path: string; trusted: "yes" | "no" } | undefined {
+  const said = process.env.ADE_PI_TRUST;
+  delete process.env.ADE_PI_TRUST;
+  try {
+    const t = JSON.parse(said ?? "null");
+    return typeof t?.path === "string" && (t.trusted === "yes" || t.trusted === "no") ? t : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+/** What this Pi was told of its worktree, and the commit it had then (kept through /reload). */
+const TRUSTED = Symbol.for("ade.pi.trusted");
+
+/** The same answer for a sub-agent started in `cwd`: only in that very worktree, and a "yes" only
+ * on the commit it had with nothing changed since (Pi's settings may name any file in it).
+ * Otherwise that Pi asks. */
+export function trustForChild(cwd: string): string[] {
+  const t = (globalThis as any)[TRUSTED] as { path: string; trusted: "yes" | "no"; head: string } | undefined;
+  try {
+    if (!t || fs.realpathSync(cwd) !== t.path) return [];
+    if (t.trusted === "yes") {
+      if (git(t.path, "rev-parse", "HEAD") !== t.head) return [];
+      if (git(t.path, "status", "--porcelain", "--untracked-files=all")) return [];
+      if (git(t.path, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", ":(icase).pi", ":(icase).agents")) return [];
+    }
+    return [`ADE_PI_TRUST=${JSON.stringify({ path: t.path, trusted: t.trusted })}`];
+  } catch {
+    return [];
+  }
+}
+
 export default function (pi: any) {
+  const trust = trustAnswer();
+  if (trust)
+    pi.on("project_trust", (e: any) => {
+      try {
+        if (fs.realpathSync(String(e?.cwd)) === trust.path) {
+          (globalThis as any)[TRUSTED] = { ...trust, head: trust.trusted === "yes" ? git(trust.path, "rev-parse", "HEAD") : "" };
+          return { trusted: trust.trusted };
+        }
+      } catch {}
+      return { trusted: "undecided" };
+    });
   const out = process.env.ADE_SESSION_HOOK;
   if (!out) return;
   let last = "";

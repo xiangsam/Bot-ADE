@@ -334,6 +334,13 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   first, each with one cue (spinner, orange or red dot, green unread dot, else the time). A
   thread's context menu has Rename… and Archive Thread; the Inbox has none. The sidebar keeps
   one Shepherd row: it opens the thread last opened and shows any thread that needs you.
+- **Reply** on an Inbox bubble answers in its thread. The message is sent as `> quote`, an empty line,
+  then the text, so the bot knows what is answered. The quote (lib/quotes.ts) is the bubble's text
+  without Markdown, on one line, 160 characters at most, "…" where it is cut. It is never shown as
+  typed: a sent, queued or thread bubble has a quote block (2 pt primary bar at 60 %, muted 12/17 pt,
+  two lines) over the text; one longer than 321 characters is the user's own quoting, left as typed. A
+  reply taken back to edit has its quote in the reply bar again. The composer's top edge says "Replying to
+  <thread>" over one line of the quote. The message ruler and ↑ use the user's own words, without the quote.
 
 ## Shepherd's dream
 
@@ -371,7 +378,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **The first message is required** with several agents: Start stays dimmed until there is one, with the tooltip "Type the message they'll all get".
 - **Model and mode** are each CLI's own default, so those fields are hidden while several are chosen.
 - **Everything is read once** before the first agent starts. The agents start one after another, so each worktree's folder and branch are free for the next. Cancel and Escape wait for the run, and a failure names its harness ("Couldn't start Codex"). The first agent is selected at the end, not each one in turn.
-- **A CLI's trust question** ("Quick safety check… do you trust…") has its own card label, "Trust Folder", with the lock glyph. It is no longer called Run Command.
+- **A CLI's trust question** ("Quick safety check… do you trust…") has its own card label, "Trust Folder", with the lock glyph. It is no longer called Run Command. Claude Code and Codex keep the answer for the main repository, so its worktrees have it. Pi keeps its answers by folder, so for a worktree ADE's Pi extension gives it the user's answer for the project (or its other worktrees; core `pitrust.ts`), for that folder only. A "yes" is given only while everything in the worktree is from the user's own checkout; a "no" for the project always holds. Pi asks when there is no answer yet, for a pull request's branch, and when a worker that has changed its worktree is started again.
 
 ## Snooze: idle agents' CLIs stopped
 
@@ -448,7 +455,7 @@ To build it: add a machine with `hc machine add <host>` (one you're happy for te
 
 ## Long and many sessions (v0.16.44–52)
 
-- A chat opens on its latest 300 items ("Show Earlier Messages" above, or scroll to the top). The app holds at most 20,000 items of a chat, and three chats. A jump to a message further back (⌘K, Go to Message) opens a window around it instead, with "Show Later Messages (N more)" below; Jump to Latest, or sending, goes back to the live end.
+- A chat opens on its latest 80 rows as it shows them ("Show Earlier Messages" above, or scroll to the top, brings 120 more): a run of tool calls and thinking, one line once over, counts as one row and comes whole (core `rowsShowing`; at most 1,000 rows or 400,000 characters of steps past the rows asked for). The app holds at most 20,000 items of a chat, and three chats. A jump to a message further back (⌘K, Go to Message) opens a window around it instead, with "Show Later Messages" below; Jump to Latest, or sending, goes back to the live end.
 - Copy Conversation is built by the core and piped to pbcopy as UTF-8, so a long chat never comes into the app whole.
 - Worktree status is cached in the core (10 s at least, then until its agents change state, a minute at most), shared between callers, four git checks at a time; the app asks when a worktree agent changes state, when one is selected, and each minute.
 - Ended agents' transcripts are read in the background one at a time, then rest (no timer, no watcher) until resumed. A missing one is looked for less often the longer it stays missing, and at once after a send.

@@ -41,7 +41,7 @@ export function proposedPlan(items: readonly ChatItem[]): string | undefined {
 
 export function promptKind(question: string, tool?: { name: string }): PromptKind {
   // A CLI's first question in a new folder: whether to trust it (its wording says "execute files").
-  if (/trust this folder|do you trust|quick safety check|trust the (files|contents)/i.test(question)) return "trust";
+  if (/trust this folder|^\s*trust (this repository|project folder)\?|do you trust|quick safety check|trust the (files|contents)/i.test(question)) return "trust";
   // Claude Code's /rewind asks what to restore: a choice, not a permission.
   if (/restore to the point before/i.test(question)) return "question";
   const n = tool?.name ?? "";

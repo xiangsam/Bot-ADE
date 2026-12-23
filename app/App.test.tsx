@@ -462,6 +462,9 @@ test("the Inbox merges the threads' bubbles by time: no steps, workers in their 
   expect((b[1] as any).workers).toEqual(["0fe8e488-aaaa"]);
   expect((b[2] as any).tag).toBe("Worker update");
   expect((b[3] as any).quote).toBe("The fix is in.");
+  // A reply with only a picture the CLI names no file for: its quote, and that a picture came.
+  const pic = inboxBubbles([{ id: "p", title: "#app", general: false, items: [{ id: "u3", kind: "user", text: "> The fix is in.", images: 1 }] }]);
+  expect(pic.map((x: any) => [x.text, x.quote, x.attached])).toEqual([["", "The fix is in.", 1]]);
 });
 
 test("the bot's chat: ADE notes, dispatched workers, and steps that stay in sight", async () => {
@@ -698,6 +701,9 @@ test("file paths in replies: Chinese text and quotes around them, line ranges, #
 test("a prompt says what it asks about", async () => {
   const { promptKind, waitingTool } = await import("./src/lib/promptkind");
   expect(promptKind("Do you want to proceed?", { name: "Bash" })).toBe("command");
+  expect(promptKind("Trust project folder?\n/w/app")).toBe("trust");
+  expect(promptKind("Trust this repository?")).toBe("trust");
+  expect(promptKind("Run echo trust this repository?", { name: "Bash" })).toBe("command");
   expect(promptKind("Do you want to make this edit to a.ts?", { name: "Edit" })).toBe("edit");
   expect(promptKind("Would you like to proceed?", { name: "ExitPlanMode" })).toBe("plan");
   expect(promptKind("Allow this?\n\n$ rm -rf build")).toBe("command");
@@ -968,4 +974,9 @@ test("the sidebar's gear at its bottom left opens Settings", async () => {
   await app.press("label:Settings");
   await app.waitFor("text:Appearance");
   expect(app.texts()).toContain("Notifications");
+});
+
+test("each CLI's trust question is a Trust Folder card", async () => {
+  const { promptKind } = await import("./src/lib/promptkind");
+  for (const q of ["Trust project folder?", "Trust this repository?", "Trust this folder?"]) expect(promptKind(q)).toBe("trust");
 });

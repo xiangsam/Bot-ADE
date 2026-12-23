@@ -380,3 +380,42 @@ test("a long chat left is kept a while (going back shows it at once); past six, 
   assert.ok(mgr.sessions.get("e1").shelved);
   for (const t of mgr.leaving.values()) clearTimeout(t);
 });
+
+test("a run of steps counts as the one line it shows as: messages before it stay in the window", () => {
+  const { mgr } = managerWith(0);
+  const s = (mgr as any).sessions.get("x");
+  const step = (i: number, more: object = {}) => ({ id: `t${i}`, kind: "tool", name: "Bash", title: "ls", status: "done", ...more });
+  let n = 0;
+  // 100 turns: a prompt, 30 steps (a thought every third), a reply. 3 rows each as shown.
+  for (let i = 0; i < 100; i++) {
+    s.upsert(user(i * 2));
+    for (let j = 0; j < 30; j++, n++) s.upsert(j % 3 ? step(n) : { id: `t${n}`, kind: "thinking", text: "hm" });
+    s.upsert(reply(i * 2 + 1));
+  }
+  const shown = (items: any[]) => items.filter((it, i) => !/^t/.test(it.id) || !/^t/.test(items[i - 1]?.id ?? "")).length;
+  const w = (mgr as any).chatWindow(s);
+  assert.equal(shown(w.items), CHAT_OPEN);
+  assert.ok(w.items.filter((it: any) => it.kind === "user").length >= 26, "many turns, not the last two");
+  assert.equal(w.more + w.items.length, 3200);
+  const p = mgr.chatPage("x", undefined, undefined, w.items[0].id);
+  // (40 such turns are past the row limit: as many as it lets in, still three times a raw page's.)
+  assert.equal(p.items.length, CHAT_WINDOW + 1000);
+  assert.ok(shown(p.items) > 100);
+  assert.equal(p.items.at(-1)!.id, s.order[w.more - 1]);
+  // Forward from an old message, the same.
+  const a = mgr.chatAround("x", "u100");
+  assert.equal(mgr.chatLater("x", a.items.at(-1)!.id).items[0].id, s.order[a.more + a.items.length]);
+});
+
+test("steps come whole only up to a size: a giant run can't make opening slow", async () => {
+  const { rowsShowing } = await import("../src/chat.ts");
+  const run = (n: number, result: string): any[] => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, kind: "tool", name: "Bash", title: "x", status: "done", result }));
+  const back = (l: any[], want: number, cap?: number) => rowsShowing((i) => l[i], l.length, l.length, -1, want, cap);
+  assert.equal(back(run(5000, ""), 80), 1080);
+  assert.equal(back(run(5000, "x".repeat(4000)), 80), 180);
+  assert.equal(back(run(5000, ""), 80, 50), 50);
+  assert.equal(back([], 80), 0);
+  // A dispatched worker's card stays in sight, so it is a row of its own.
+  const cards = run(200, "").map((it) => ({ ...it, detail: "ade dispatch --repo ~/app fix" }));
+  assert.equal(back(cards, 80), 80);
+});

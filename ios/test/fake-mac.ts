@@ -197,7 +197,9 @@ export class FakeMac implements MacLink {
         }
         case "agents.send": {
           this.#update(id, { blank: undefined });
-          const items = [{ id: `u${Date.now()}`, kind: "user", text: String(p.text) }];
+          const items: ChatItem[] = [{ id: `u${Date.now()}`, kind: "user", text: String(p.text) }];
+          // Kept: the chat opened again has it.
+          this.chats[id] = [...(this.chats[id] ?? []), ...items];
           setTimeout(() => {
             this.emit("chat.items", { id, items });
             this.stream(id);

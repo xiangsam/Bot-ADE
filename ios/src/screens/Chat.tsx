@@ -10,6 +10,8 @@ import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
 import { FileChips } from "../ui/Files";
+import { QuoteBlock } from "../ui/Quote";
+import { splitQuote, withQuote } from "../lib/quotes";
 import {
   agentOf,
   answeredIn,
@@ -95,6 +97,8 @@ function ToolRow(props: { item: () => Tool }) {
 
 function Item(props: { item: () => ChatItem }) {
   const it = () => props.item();
+  // The user's message, the one it answers apart.
+  const said = () => splitQuote((it() as { text?: string }).text ?? "", !!(it() as { images?: number }).images);
   return (
     <>
       {/* A worker's news the Mac typed into a Shepherd thread: one quiet line. */}
@@ -106,9 +110,14 @@ function Item(props: { item: () => ChatItem }) {
           <If when={splitAttached((it() as { text: string }).text).files.length}>
             <FileChips files={splitAttached((it() as { text: string }).text).files} />
           </If>
-          <If when={splitAttached((it() as { text: string }).text).text}>
-            <View class="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2">
-              <Text class="text-[16px] leading-[22px] text-bubble-foreground">{splitAttached((it() as { text: string }).text).text}</Text>
+          <If when={splitAttached(said().text).text || said().quote}>
+            <View class="max-w-[85%] gap-1 rounded-[18px] bg-bubble px-3.5 py-2">
+              <If when={said().quote}>
+                <QuoteBlock text={said().quote ?? ""} />
+              </If>
+              <If when={splitAttached(said().text).text}>
+                <Text class="text-[16px] leading-[22px] text-bubble-foreground">{splitAttached(said().text).text}</Text>
+              </If>
             </View>
           </If>
         </View>
@@ -241,7 +250,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
     const to = target();
     if (to) inboxTarget.set(null);
     if (props.inbox) answeredIn(to?.id ?? props.agent().id, to?.decision);
-    const ok = await sendMessage(to?.id ?? props.agent().id, to?.quote ? `> ${to.quote}\n\n${t.trim()}` : t);
+    const ok = await sendMessage(to?.id ?? props.agent().id, to?.quote ? withQuote(to.quote, t.trim()) : t);
     if (!ok) {
       text.set(t);
       if (to) inboxTarget.set(to);
@@ -270,11 +279,17 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
         </View>
       </If>
       <If when={target()}>
-        <View class="mb-2 flex-row items-center gap-1.5 rounded-[12px] bg-well py-1 pl-3 pr-1" accessible accessibilityLabel={`Sends to ${target()!.title}`}>
-          <Text class="text-[13px] text-muted-foreground">{target()!.quote ? "Replying to" : "To"}</Text>
-          <Text class="text-[13px] font-semibold text-primary">{target()!.title}</Text>
-          <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{target()!.quote ? `· ${target()!.quote}` : ""}</Text>
-          <IconButton icon="close" label="Send Here Instead" onPress={() => inboxTarget.set(null)} />
+        <View class="mb-2 flex-row items-center gap-2 rounded-[12px] bg-well py-1.5 pl-3 pr-1">
+          <View class="min-w-0 flex-1 gap-0.5 border-l-2 border-primary/60 pl-2.5" accessible accessibilityLabel={target()?.quote ? `Replying to ${target()?.title}: ${target()?.quote}` : `Sends to ${target()?.title}`}>
+            <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {target()?.quote ? "Replying to " : "To "}
+              <Text class="text-[13px] font-semibold text-primary">{target()?.title ?? ""}</Text>
+            </Text>
+            <If when={target()?.quote}>
+              <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{target()?.quote ?? ""}</Text>
+            </If>
+          </View>
+          <IconButton icon="close" label={target()?.quote ? "Cancel Reply" : "Send Here Instead"} onPress={() => inboxTarget.set(null)} />
         </View>
       </If>
       {/* Shepherd's: no field, only Take Over (and Hand Over in the actions locks it again). */}
@@ -410,8 +425,11 @@ export function Chat(props: { id: string; onBack: () => void; onOpen?: (id: stri
         <Each of={sending()[props.id] ?? []} key={(s) => s.key}>
           {(s) => (
             <View class="items-end px-4 py-1.5 opacity-60">
-              <View class="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2">
-                <Text class="text-[16px] leading-[22px] text-bubble-foreground">{s().text}</Text>
+              <View class="max-w-[85%] gap-1 rounded-[18px] bg-bubble px-3.5 py-2">
+                <If when={splitQuote(s().text).quote}>
+                  <QuoteBlock text={splitQuote(s().text).quote ?? ""} />
+                </If>
+                <Text class="text-[16px] leading-[22px] text-bubble-foreground">{splitQuote(s().text).text}</Text>
               </View>
             </View>
           )}
@@ -422,8 +440,13 @@ export function Chat(props: { id: string; onBack: () => void; onOpen?: (id: stri
               {(q) => (
                 <View class="items-end">
                   <Text class="text-[11px] text-faint">Queued</Text>
-                  <View class="max-w-[85%] rounded-[18px] border border-dashed border-line px-3.5 py-2">
-                    <Text class="text-[16px] leading-[22px] text-muted-foreground">{q().text}</Text>
+                  <View class="max-w-[85%] gap-1 rounded-[18px] border border-dashed border-line px-3.5 py-2">
+                    <If when={splitQuote(q().text).quote}>
+                      <QuoteBlock text={splitQuote(q().text).quote ?? ""} />
+                    </If>
+                    <If when={splitQuote(q().text).text}>
+                      <Text class="text-[16px] leading-[22px] text-muted-foreground">{splitQuote(q().text).text}</Text>
+                    </If>
                   </View>
                 </View>
               )}

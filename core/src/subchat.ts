@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
-import { releaseOutputs, syncSub, type ChatItem, type SubRef } from "./chat.ts";
+import { releaseOutputs, rowsShowing, syncSub, type ChatItem, type SubRef } from "./chat.ts";
 import { ClaudeProjector } from "./claude.ts";
 import { CodexProjector, codexRolloutPath } from "./codex.ts";
 import { PiProjector } from "./pi.ts";
@@ -166,9 +166,14 @@ export class SubChat {
 
   /** The latest `limit` items, which that client then holds (another may from further back). */
   window(limit: number): { items: ChatItem[]; more: number } {
-    const from = Math.max(0, this.order.length - Math.max(1, limit));
+    const from = this.order.length - this.showing(this.order.length, Math.max(1, limit));
     this.from = Math.min(this.from, from);
     return { items: this.list(from), more: from };
+  }
+
+  /** How many rows before `to` make `want` as the chat shows them (see rowsShowing). */
+  private showing(to: number, want: number): number {
+    return rowsShowing((i) => this.items.get(this.order[i]), this.order.length, to, -1, want);
   }
 
   /** Up to `limit` items before `before` (or before the window). */
@@ -176,7 +181,7 @@ export class SubChat {
     const held = before !== undefined ? this.pos.get(before) : undefined;
     if (before !== undefined && held === undefined) return { items: [], more: 0 };
     const to = held ?? Math.min(this.from, this.order.length);
-    const from = Math.max(0, to - Math.max(1, limit));
+    const from = to - this.showing(to, Math.max(1, limit));
     this.from = Math.min(this.from, from);
     return { items: this.list(from, to), more: from };
   }

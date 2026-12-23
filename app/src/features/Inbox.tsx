@@ -10,6 +10,7 @@ import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isDecisionRequest } from "../lib/decisions";
 import { splitAttached } from "../lib/attached";
+import { quoteOf, splitQuote } from "../lib/quotes";
 import { linkFolderFiles } from "../lib/filelinks";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
@@ -17,21 +18,16 @@ import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
-import { AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, Thumbnails, WorkerChip } from "./ChatView";
+import { AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip } from "./ChatView";
 import { Presence } from "../ui/Presence";
 
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
-  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[] }
+  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[]; attached?: number }
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
 const fromPrefix = /^\[From (?:the Inbox|“[^”]*”)\]\s*/;
-/** "> quote\n\ntext": a reply to a bubble, its quote apart. */
-function splitQuote(text: string): { quote?: string; text: string } {
-  const m = /^> ([^\n]*)\n\n([\s\S]*)$/.exec(text);
-  return m ? { quote: m[1], text: m[2] } : { text };
-}
 
 /** The threads' bubbles in one timeline. Each thread's own order holds (a row without a time
  * goes with the one before it); across threads, by time. */
@@ -60,12 +56,14 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           tag = /routine/i.test(it.text) ? "Routine" : "Worker update";
           continue;
         }
-        const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""));
+        const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images || !!it.imagePaths?.length);
         const { text, files } = splitAttached(said);
         const images = it.imagePaths ?? [];
-        if (!text.trim() && !files.length && !images.length) continue;
+        // Images the CLI names no files for: said, not shown.
+        const attached = images.length ? 0 : (it.images ?? 0);
+        if (!text.trim() && !files.length && !images.length && !attached) continue;
         tag = undefined;
-        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(images.length ? { images } : {}), ts: it.ts });
+        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(images.length ? { images } : {}), ...(attached ? { attached } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
         push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) });
@@ -143,8 +141,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     if (near) queueMicrotask(() => list?.scrollToEnd({ animated: false }));
   });
   const reply = (b: InboxBubble) => {
-    const quote = b.text.replace(/\s+/g, " ").trim().slice(0, 80);
-    setInboxTarget({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quote || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
+    setInboxTarget({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quoteOf(b.text) || undefined, bubble: b.key, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
     focusComposer();
   };
   return (
@@ -184,9 +181,12 @@ export function InboxView(props: { agentId: string; inset?: number }) {
           <View class={`${COLUMN()} gap-4`}>
           <Each of={queued()} key={(x) => `${x.thread.id}:${x.q.key}`}>
             {(x) => (
-              <View class="max-w-[80%] gap-1 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Inbox" : threadLabel(x().thread)}: ${x().q.text}`}>
+              <View class="max-w-[80%] gap-1.5 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Inbox" : threadLabel(x().thread)}: ${splitQuote(x().q.text).text}`}>
                 <Text class="text-[12px] text-faint">{`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)} · sent when its turn ends`}</Text>
-                <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{x().q.text}</Text>
+                <If when={splitQuote(x().q.text).quote}>
+                  <QuoteBlock text={splitQuote(x().q.text).quote!} />
+                </If>
+                <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{splitQuote(x().q.text).text}</Text>
                 <View class="flex-row justify-end gap-3">
                   <View role="button" focusable onPress={() => void removeQueued(x().thread.id, x().q.key)} accessibilityLabel="Remove" class="rounded-[6px] px-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
                     <Text class="text-[12px] text-muted-foreground">Remove</Text>
@@ -205,12 +205,12 @@ export function InboxView(props: { agentId: string; inset?: number }) {
                 focusable={t().id !== props.agentId}
                 accessibilityLabel={`${t().id === props.agentId ? "Inbox" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : "is working"}${t().id === props.agentId ? "" : ". Open"}`}
                 onPress={() => t().id !== props.agentId && select(t().id)}
-                class="flex-row items-center gap-2 self-start rounded-[8px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+                class="max-w-full flex-row items-center gap-2 self-start rounded-[8px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <If when={t().state === "blocked"} else={<Spinner size={11} role="faint" />}>
                   <View class="h-[7px] w-[7px] rounded-full bg-warning" />
                 </If>
-                <Text class="text-[13px] text-muted-foreground">
+                <Text class="min-w-0 shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
                   {`${t().id === props.agentId ? "Shepherd" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : t().statusMsg || "is working…"}`}
                 </Text>
               </View>
@@ -240,8 +240,8 @@ export function InboxView(props: { agentId: string; inset?: number }) {
 /** A thread's name over a bubble from it: press to open the thread. */
 function ThreadTag(props: { thread: string; title: string }) {
   return (
-    <View role="link" focusable onPress={() => select(props.thread)} accessibilityLabel={`Open ${props.title}`} class="rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
-      <Text class="text-[12px] font-medium text-primary">{props.title}</Text>
+    <View role="link" focusable onPress={() => select(props.thread)} accessibilityLabel={`Open ${props.title}`} class="min-w-0 shrink rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+      <Text class="text-[12px] font-medium text-primary" style={{ numberOfLines: 1 }}>{props.title}</Text>
     </View>
   );
 }
@@ -255,20 +255,21 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
     <If when={props.b.files?.length}>
       <AttachedFiles files={props.b.files!} agent={props.b.thread} full />
     </If>
-    <If when={props.b.text || !props.b.general || props.b.quote}>
-    <View class="gap-1 rounded-[14px] bg-bubble px-4 py-2.5" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
-      <If when={!props.b.general || props.b.quote}>
-        <View class="flex-row items-center gap-1.5">
-          <If when={!props.b.general}>
-            <ThreadTag thread={props.b.thread} title={props.b.title} />
-          </If>
-          <If when={props.b.quote}>
-            <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`↩ ${props.b.quote}`}</Text>
-          </If>
+    <If when={props.b.text || !props.b.general || props.b.quote || props.b.attached}>
+    <View class="gap-1.5 rounded-[14px] bg-bubble px-4 py-2.5" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
+      <If when={!props.b.general}>
+        <View class="max-w-full flex-row">
+          <ThreadTag thread={props.b.thread} title={props.b.title} />
         </View>
+      </If>
+      <If when={props.b.quote}>
+        <QuoteBlock text={props.b.quote!} />
       </If>
       <If when={props.b.text}>
         <Text class={`select-text text-bubble-foreground ${chatTextClass()}`}>{props.b.text}</Text>
+      </If>
+      <If when={props.b.attached}>
+        <Text class="text-[12px] text-muted-foreground">{props.b.attached === 1 ? "1 image attached" : `${props.b.attached} images attached`}</Text>
       </If>
     </View>
     </If>
@@ -277,7 +278,7 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
 }
 
 function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onReply: (b: InboxBubble) => void }) {
-  const replying = () => inboxTarget()?.id === props.b.thread && !!inboxTarget()?.quote && props.b.text.replace(/\s+/g, " ").trim().startsWith(inboxTarget()!.quote!);
+  const replying = () => inboxTarget()?.bubble === props.b.key;
   // The workers it names, as chips that open them.
   const shown = computed(() => linkWorkers(linkFolderFiles(props.b.text, agentFolders().split("\n").filter(Boolean)), workerNames()));
   const onLink = ({ url }: { url: string }) => {

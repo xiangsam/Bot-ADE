@@ -3,6 +3,7 @@
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
 import { fileName, splitAttached } from "../lib/attached";
+import { splitQuote } from "../lib/quotes";
 import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { linkFiles, linkFolderFiles, parseFileLink } from "../lib/filelinks";
@@ -11,7 +12,7 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
+import { agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -81,7 +82,7 @@ function copyMenu(items: Array<[label: string, text: string | undefined | (() =>
 export const COLUMN = () => `w-full ${chatWidthClass()} self-center px-7`;
 
 /** Text with `backtick` spans in mono, the backticks dropped; fenced blocks stay as typed. */
-function InlineCode(props: { text: string; find?: RowFind }) {
+function InlineCode(props: { text: string; find?: RowFind; small?: boolean }) {
   // Pieces of the shown text: code or not, a find match or not (and the current one).
   const pieces = () => {
     const out: { text: string; code: boolean; mark: 0 | 1 | 2 }[] = [];
@@ -108,7 +109,7 @@ function InlineCode(props: { text: string; find?: RowFind }) {
       {(p) => (
         <Text
           class={[
-            p().code ? "font-mono text-[13px]" : "",
+            p().code ? (props.small ? "font-mono text-[11px]" : "font-mono text-[13px]") : "",
             p().mark === 2 ? "rounded-[3px] bg-[#ffd60a] text-black" : p().mark === 1 ? "rounded-[3px] bg-[#ffd60a]/35" : "",
           ].join(" ")}
         >
@@ -118,6 +119,24 @@ function InlineCode(props: { text: string; find?: RowFind }) {
     </Each>
   );
 }
+
+/** What a message answers, above its text: a bar and two lines at most of the quoted message. */
+export function QuoteBlock(props: { text: string; find?: RowFind }) {
+  // A find match in it: all of it shows, as the match may be past the second line.
+  const found = () => !!props.find?.ranges.some((r) => r.start < shownText(props.text).length);
+  return (
+    <View class="border-l-2 border-primary/60 pl-2.5" accessible accessibilityLabel={`In reply to: ${props.text}`} tooltip={tip(props.text)}>
+      <Text class="select-text text-[12px] leading-[17px] text-muted-foreground" style={{ numberOfLines: found() ? undefined : 2 }}>
+        <InlineCode text={props.text} find={props.find} small />
+      </Text>
+    </View>
+  );
+}
+/** Images came with it: a quote may be all its text (see splitQuote). */
+const hasImages = (it: Extract<ChatItem, { kind: "user" }>) => !!it.images || !!it.imagePaths?.length;
+/** A find's ranges for a part of the shown text that starts `by` characters in. */
+const findFrom = (find: RowFind | undefined, by: number): RowFind | undefined =>
+  find && by ? { ...find, ranges: find.ranges.map((r) => ({ start: r.start - by, end: r.end - by })) } : find;
 
 /** A note ADE typed into the bot's terminal ("[ADE] Worker … finished"): ADE speaking, not the user. */
 export const isAdeNote = (text: string | undefined) => !!text && /^\s*\[ADE\]/.test(text);
@@ -199,7 +218,11 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
   };
   const shots = () => props.item().imagePaths ?? [];
   // The files sent with it: chips above the bubble, as the composer showed them, not their paths.
-  const sent = computed(() => splitAttached(props.item().text));
+  // What it answers (a reply from the Inbox) is a quote block, not "> …".
+  const sent = computed(() => {
+    const { quote, text } = splitQuote(props.item().text, hasImages(props.item()));
+    return { quote, ...splitAttached(text) };
+  });
   // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
@@ -215,11 +238,14 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
       <If when={sent().files.length}>
         <AttachedFiles files={sent().files} agent={props.agent} />
       </If>
-      <If when={sent().text || unseen()}>
-        <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" onContextMenu={menu}>
+      <If when={sent().text || sent().quote || unseen()}>
+        <View class={`max-w-[70%] ${sent().quote ? "gap-1.5" : "gap-0.5"} rounded-[12px] bg-bubble px-4 py-2.5`} onContextMenu={menu}>
+          <If when={sent().quote}>
+            <QuoteBlock text={sent().quote ?? ""} find={props.find} />
+          </If>
           <If when={sent().text}>
             <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
-              <InlineCode text={sent().text} find={props.find} />
+              <InlineCode text={sent().text} find={findFrom(props.find, sent().quote ? shownText(sent().quote!).length + 1 : 0)} />
             </Text>
           </If>
           <Images count={unseen()} alone={!props.item().text} />
@@ -453,7 +479,8 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   const n = () => props.item.images.length;
   // Shown before the core has queued it: its actions wait for the core's own key.
   const local = () => props.item.key.startsWith("local:");
-  const text = () => props.item.text;
+  const text = () => splitQuote(props.item.text, n() > 0).text.trim();
+  const quote = () => splitQuote(props.item.text, n() > 0).quote;
   const queuedMenu = () => [
     { label: n() > 0 ? "Edit (not with images attached)" : "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
     { label: `Send to ${props.to}`, onSelect: () => sendQueuedNow(props.agentId, props.item.key) },
@@ -472,11 +499,16 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
           <Thumbnails paths={props.item.images} />
         </View>
       </If>
-      <If when={text()}>
-        <View class="max-w-[70%] rounded-[12px] bg-bubble px-4 py-2.5 opacity-45">
-          <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
-            <InlineCode text={text()} />
-          </Text>
+      <If when={text() || quote()}>
+        <View class="max-w-[70%] gap-1.5 rounded-[12px] bg-bubble px-4 py-2.5 opacity-45">
+          <If when={quote()}>
+            <QuoteBlock text={quote() ?? ""} />
+          </If>
+          <If when={text()}>
+            <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
+              <InlineCode text={text()} />
+            </Text>
+          </If>
         </View>
       </If>
       {/* At a narrow chat the actions wrap under the status, right-aligned, rather than clip. */}
@@ -1266,6 +1298,7 @@ const userSpans = (text: string) =>
   (text.includes("```") ? [{ text, code: false }] : codeSpans(text)).flatMap((p) =>
     p.code ? [p] : mentionSpans(p.text).map((m) => ({ text: m.text, code: m.mention })),
   );
+const shownText = (text: string) => userSpans(text).map((s) => s.text).join("");
 const plainCache = new Map<string, string>();
 /** An assistant reply's text as its TextView lays it out (what `searchMatches` ranges index). */
 function replyPlain(markdown: string): string {
@@ -1428,7 +1461,11 @@ const searchCache = new WeakMap<ChatItem, string>();
 function searchText(it: ChatItem): string {
   let t = searchCache.get(it);
   if (t !== undefined) return t;
-  if (it.kind === "user") t = userSpans(it.text).map((s) => s.text).join("");
+  if (it.kind === "user") {
+    // As its bubble shows it: the quote it answers, then the text.
+    const { quote, text } = splitQuote(it.text, hasImages(it));
+    t = quote ? `${shownText(quote)}\n${shownText(text)}` : shownText(text);
+  }
   else if (it.kind === "assistant") t = replyPlain(it.text);
   else if (it.kind === "tool") t = [it.title, it.detail, it.result].filter(Boolean).join("\n");
   else if (it.kind === "command") t = [it.text, it.output].filter(Boolean).join("\n");
@@ -1504,8 +1541,6 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   );
 }
 
-/** Held past this, a chat at its end goes back to the latest page by itself (see trimToLatest). */
-const TRIM_AT_END = 400;
 /** Where each chat was read to when it was left (the row at the top of the view and how far into
  * it): opened again, it is back there. A chat left at its end isn't here and opens at its end. */
 const readingAt = new Map<string, { item: string; offset: number }>();
@@ -1807,7 +1842,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
           if (gap <= 120) missed.set(false);
           // Scrolled back down to the end after reading far back: a few seconds there and only the
           // latest is kept again, so a long chat stays light (earlier pages come back on scroll).
-          if (gap <= 120 && !laterCount(props.agentId) && chatOf(props.agentId).length > TRIM_AT_END) {
+          if (gap <= 120 && !laterCount(props.agentId) && overgrown(props.agentId)) {
             clearTimeout(trimTimer);
             trimTimer = setTimeout(() => {
               if (!untracked(away)) trimToLatest(props.agentId);
@@ -1891,7 +1926,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
                   onPress={() => void loadLater(props.agentId)}
                   class="rounded-[6px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
                 >
-                  <Text class="text-[12px] text-muted-foreground">{`Show Later Messages (${laterCount(props.agentId).toLocaleString()} more)`}</Text>
+                  <Text class="text-[12px] text-muted-foreground">Show Later Messages</Text>
                 </View>
               </View>
             </If>

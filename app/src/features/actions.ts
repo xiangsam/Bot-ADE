@@ -5,6 +5,7 @@ import { AlertDialog } from "nsh/base";
 import type { Agent, ChatItem, Worktree } from "../lib/core";
 import { core } from "../lib/core";
 import { shortcutOf } from "../lib/commands";
+import { splitQuote } from "../lib/quotes";
 import {
   setViewMode,
   agents,
@@ -271,8 +272,10 @@ export function openInMenu(path: string | undefined, withShortcut = false, open:
 
 /** "Go to Message": your messages' first lines, newest last (at most 25, the latest). */
 /** A message as a menu item: its first line, with "…" only when that line is cut. */
-function firstLineLabel(text: string) {
-  const line = text.split("\n")[0] || "(attachment)";
+function firstLineLabel({ text, images, imagePaths }: Extract<ChatItem, { kind: "user" }>) {
+  // A reply's own words, not the message it quotes.
+  const said = splitQuote(text, !!images || !!imagePaths?.length);
+  const line = said.text.split("\n")[0] || said.quote || "(attachment)";
   return line.length > 60 ? `${line.slice(0, 60)}…` : line;
 }
 
@@ -282,7 +285,7 @@ function goToMenu(a: Agent) {
     label: "Go to Message",
     disabled: users.length === 0,
     submenu: users.map((u) => ({
-      label: firstLineLabel(u.text),
+      label: firstLineLabel(u),
       onSelect: () => goToItem(a.id, u.id),
     })),
   };
@@ -295,7 +298,7 @@ function goBackMenu(a: Agent) {
     label: "Go Back to",
     disabled: users.length === 0 || (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id),
     submenu: users.map((u) => ({
-      label: firstLineLabel(u.text),
+      label: firstLineLabel(u),
       onSelect: () => void rewindTo(a.id, u.id),
     })),
   };

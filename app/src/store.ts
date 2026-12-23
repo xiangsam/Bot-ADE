@@ -5,6 +5,7 @@ import { readFile } from "fs/promises";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime, stripFeed } from "./lib/format";
+import { splitQuote } from "./lib/quotes";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
@@ -332,10 +333,14 @@ function refreshMarks(id: string, ms = 300) {
 /** A chat holding far more than it opened with (read back, then down to the end): its latest
  * page again, so a long conversation doesn't keep every row it was scrolled through. */
 export function trimToLatest(id: string) {
-  if (laterCount(id) || chatOf(id).length <= TRIM_PAST) return;
+  if (laterCount(id) || !overgrown(id)) return;
   void openChat(id);
 }
-const TRIM_PAST = 400;
+/** Held well past what it opened with (rows, folded steps too: a window with a long run of them
+ * opens with many, and mustn't be fetched again for that). */
+export const overgrown = (id: string) => chatOf(id).length > (openedWith.get(id) ?? 0) + TRIM_PAST;
+const openedWith = new Map<string, number>();
+const TRIM_PAST = 320;
 
 /** Back to the end of the chat (Jump to Latest, or a send) from a window around an old message. */
 export async function reopenLatest(id: string) {
@@ -454,6 +459,7 @@ function openChat(id: string): Promise<void> {
     try {
       const r = feedless(await core.call<{ items: ChatItem[]; more?: number; agent: Agent }>("chat.open", { id }));
       newWindow(id);
+      openedWith.set(id, r.items.length);
       batch(() => {
         chats.update((c) => ({ ...c, [id]: r.items }));
         chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
@@ -1607,11 +1613,29 @@ export function followInboxFeeds(ids: readonly string[]) {
 export const leaveInboxFeeds = () => followInboxFeeds([]);
 
 /** Where the Inbox's composer sends: a thread picked with "#", or the one a reply quotes (with
- * its text). Null: the Inbox's own agent. */
-export type InboxTarget = { id: string; title: string; quote?: string; decision?: string };
+ * its text; `bubble` is that bubble's key). Null: the Inbox's own agent. */
+export type InboxTarget = { id: string; title: string; quote?: string; bubble?: string; decision?: string };
 const inboxTargetSig = signal<InboxTarget | null>(null);
 export const inboxTarget = () => inboxTargetSig();
 export const setInboxTarget = (t: InboxTarget | null) => inboxTargetSig.set(t);
+
+/** What the draft in a thread's own chat answers: set when a reply is taken back to edit. */
+const replyQuotes = signal<Record<string, string>>({});
+export const replyQuoteOf = (id: string) => replyQuotes()[id];
+export const setReplyQuote = (id: string, quote: string | undefined) =>
+  replyQuotes.update(({ [id]: _, ...rest }) => (quote ? { ...rest, [id]: quote } : rest));
+/** A sent or queued message's text for its composer: in a Shepherd thread the quote it answers goes
+ * back to the reply bar (unless another is there), and only the user's words into the field. */
+function backToDraft(id: string, text: string, images = false): string {
+  const a = untracked(agentsById)[id];
+  if (a?.role !== "bot") return text;
+  const said = splitQuote(text, images);
+  const inbox = threadKind(a) === "general";
+  if (!said.quote || (inbox ? untracked(inboxTargetSig) : untracked(replyQuotes)[id])) return text;
+  if (inbox) setInboxTarget({ id, title: "Inbox", quote: said.quote });
+  else setReplyQuote(id, said.quote);
+  return said.text;
+}
 
 // ---- the Inbox's decisions: replies asking the user to choose, marked until read ---------------
 // Read by the user (here or on a phone) or by the bot (`ade decisions read`); the core keeps which.
@@ -1900,7 +1924,8 @@ export async function retryUnsent(id: string, key: string, how: "retry" | "edit"
     }
   } else if (how === "edit") {
     const before = draftOf(id).trim();
-    setDraft(id, before ? `${before}\n${p.text}` : p.text);
+    const text = backToDraft(id, p.text, p.paths.length > 0);
+    setDraft(id, before ? `${before}\n${text}` : text);
     focusComposer();
   }
 }
@@ -2012,12 +2037,20 @@ export async function editQueued(id: string, key: string) {
   const m = (agentsById()[id]?.queued ?? []).find((q) => q.key === key);
   if (!m || key.startsWith("local:")) return;
   const before = draftOf(id);
-  const composed = before.trim() ? `${before.trim()}\n${m.text}` : m.text;
+  const quoteBefore = replyQuoteOf(id), targetBefore = untracked(inboxTargetSig);
+  const text = backToDraft(id, m.text);
+  const composed = before.trim() ? `${before.trim()}\n${text}` : text;
   setDraft(id, composed);
   focusComposer();
   const r = await takeQueued(id, key, "Couldn't edit the message", () => core.call<QueuedMessage | null>("agents.unqueue", { id, key }));
   if (r) return;
-  if (draftOf(id) === composed) setDraft(id, before);
+  if (draftOf(id) === composed) {
+    setDraft(id, before);
+    if (text !== m.text) {
+      setReplyQuote(id, quoteBefore);
+      if (untracked(inboxTargetSig)?.id === id) setInboxTarget(targetBefore);
+    }
+  }
   if (r === null) toast("That message was already sent.", "hint");
 }
 export const removeQueued = (id: string, key: string) => takeQueued(id, key, "Couldn't remove the message", () => core.call("agents.unqueue", { id, key }));
@@ -2911,6 +2944,7 @@ export function startStore() {
     batch(() => {
       newWindow(d.id);
       chats.update((c) => ({ ...c, [d.id]: feedless(d).items }));
+      openedWith.set(d.id, d.items.length);
       chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
       chatLaterSig.update((m) => ({ ...m, [d.id]: 0 }));
       // A sub-agent's transcript came after its sheet opened: the header learns it.
@@ -2922,10 +2956,11 @@ export function startStore() {
     prunePending(d.id);
   });
   // A rewound message comes back to the composer, as Claude Code puts it back in its own input.
-  core.on("composer.fill", (d: { id: string; text: string }) => {
+  core.on("composer.fill", (d: { id: string; text: string; images?: number }) => {
     // (Something typed meanwhile stays, after it.)
     const draft = draftOf(d.id).trim();
-    setDraft(d.id, draft ? `${d.text}\n\n${draft}` : d.text);
+    const text = backToDraft(d.id, d.text, !!d.images);
+    setDraft(d.id, draft ? `${text}\n\n${draft}` : text);
     if (selectedId() === d.id) focusComposer();
   });
   // In one batch: a turn's held end let go and the agent's new state are seen together, never the

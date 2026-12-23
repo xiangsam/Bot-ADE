@@ -10,6 +10,8 @@ import type { Agent } from "../lib/types";
 import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxTarget, isDecisionRead, markDecision, openDecisions, threads } from "../store";
 import { Icon } from "../ui/Icon";
 import { FileChips } from "../ui/Files";
+import { QuoteBlock } from "../ui/Quote";
+import { quoteOf, splitQuote } from "../lib/quotes";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -35,8 +37,7 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void 
   const queued = computed(() => threads().flatMap((t) => (agentOf(t.id)?.queued ?? []).map((q) => ({ t, q }))));
   const busy = computed(() => threads().filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
   const reply = (b: InboxBubble) => {
-    const quote = b.text.replace(/\s+/g, " ").trim().slice(0, 80);
-    inboxTarget.set({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quote || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
+    inboxTarget.set({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quoteOf(b.text) || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
   };
   return (
     <List
@@ -60,8 +61,13 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void 
             {(x) => (
               <View class="items-end px-4 py-1.5">
                 <Text class="text-[11px] text-faint">{`Queued for ${x().t.id === props.id ? "Shepherd" : label(x().t, agentOf(x().t.id)?.thread?.project)}`}</Text>
-                <View class="max-w-[85%] rounded-[18px] border border-dashed border-line px-3.5 py-2">
-                  <Text class="text-[16px] leading-[22px] text-muted-foreground">{x().q.text}</Text>
+                <View class="max-w-[85%] gap-1 rounded-[18px] border border-dashed border-line px-3.5 py-2">
+                  <If when={splitQuote(x().q.text).quote}>
+                    <QuoteBlock text={splitQuote(x().q.text).quote ?? ""} />
+                  </If>
+                  <If when={splitQuote(x().q.text).text}>
+                    <Text class="text-[16px] leading-[22px] text-muted-foreground">{splitQuote(x().q.text).text}</Text>
+                  </If>
                 </View>
               </View>
             )}
@@ -72,7 +78,7 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void 
                 <If when={t().state === "blocked"} else={<Spinner size={12} role="info" />}>
                   <View class="h-[8px] w-[8px] rounded-full bg-warning" />
                 </If>
-                <Text class="text-[14px] text-muted-foreground">{`${t().id === props.id ? "Shepherd" : label(t(), agentOf(t().id)?.thread?.project)} ${t().state === "blocked" ? "needs you" : "is working…"}`}</Text>
+                <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`${t().id === props.id ? "Shepherd" : label(t(), agentOf(t().id)?.thread?.project)} ${t().state === "blocked" ? "needs you" : "is working…"}`}</Text>
               </View>
             )}
           </Each>
@@ -86,8 +92,8 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void 
 
 function Tag(props: { thread: string; title: string; onOpen: (id: string) => void }) {
   return (
-    <View role="link" accessibilityLabel={`Open ${props.title}`} onPress={() => props.onOpen(props.thread)}>
-      <Text class="text-[13px] font-semibold text-primary">{props.title}</Text>
+    <View role="link" accessibilityLabel={`Open ${props.title}`} onPress={() => props.onOpen(props.thread)} class="min-w-0 shrink">
+      <Text class="text-[13px] font-semibold text-primary" style={{ numberOfLines: 1 }}>{props.title}</Text>
     </View>
   );
 }
@@ -98,20 +104,21 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: 
       <If when={props.b.files?.length}>
         <FileChips files={props.b.files!} />
       </If>
-      <If when={props.b.text || !props.b.general || props.b.quote}>
-      <View class="max-w-[85%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
-        <If when={!props.b.general || props.b.quote}>
-          <View class="flex-row items-center gap-1.5">
-            <If when={!props.b.general}>
-              <Tag thread={props.b.thread} title={props.b.title} onOpen={props.onOpen} />
-            </If>
-            <If when={props.b.quote}>
-              <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`↩ ${props.b.quote}`}</Text>
-            </If>
+      <If when={props.b.text || !props.b.general || props.b.quote || props.b.attached}>
+      <View class="max-w-[85%] gap-1 rounded-[18px] bg-bubble px-3.5 py-2" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
+        <If when={!props.b.general}>
+          <View class="flex-row">
+            <Tag thread={props.b.thread} title={props.b.title} onOpen={props.onOpen} />
           </View>
+        </If>
+        <If when={props.b.quote}>
+          <QuoteBlock text={props.b.quote ?? ""} />
         </If>
         <If when={props.b.text}>
           <Text class="text-[16px] leading-[22px] text-bubble-foreground">{props.b.text}</Text>
+        </If>
+        <If when={props.b.attached}>
+          <Text class="text-[13px] text-muted-foreground">{props.b.attached === 1 ? "1 image attached" : `${props.b.attached} images attached`}</Text>
         </If>
       </View>
       </If>

@@ -13,6 +13,9 @@ test("chat.users: every message of the user's, held or not, numbered, first line
     { id: "a1", kind: "assistant", text: "done" },
     { id: "u2", kind: "user", text: "", images: 2 },
     { id: "u3", kind: "user", text: "x".repeat(200) },
+    { id: "u4", kind: "user", text: "> The fix is in.\n\nShip it" },
+    { id: "u5", kind: "user", text: "> only a quote" },
+    { id: "u6", kind: "user", text: "> The fix is in.", images: 1 },
   ];
   const s: any = { order: items.map((i) => i.id), items: new Map(items.map((i) => [i.id, i])) };
   const mgr: any = Object.create(AgentManager.prototype);
@@ -23,5 +26,7 @@ test("chat.users: every message of the user's, held or not, numbered, first line
     { id: "u2", text: "", n: 2, images: 2 },
   ]);
   assert.equal(users[2].n, 3);
+  // A reply to a message: its own words, not the quote.
+  assert.deepEqual(users.slice(3).map((u: any) => u.text), ["Ship it", "> only a quote", ""]);
   assert.equal(users[2].text, `${"x".repeat(120)}…`);
 });

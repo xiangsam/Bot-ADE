@@ -133,7 +133,7 @@ export function SubagentSheet() {
             <View>
               <If when={earlierCount(key()) > 0}>
                 <View class={`${COLUMN()} items-center pb-2`}>
-                  <Button label={`Show Earlier (${earlierCount(key()).toLocaleString()} more)`} size="small" onPress={() => void loadEarlierSub(key())} />
+                  <Button label="Show Earlier" size="small" onPress={() => void loadEarlierSub(key())} />
                 </View>
               </If>
             </View>

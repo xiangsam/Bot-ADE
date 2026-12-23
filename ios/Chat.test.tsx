@@ -89,13 +89,19 @@ test("the Inbox: every thread's results as bubbles; a decision marked until read
   expect(app.shows("label:Open Release notes")).toBe(true);
   await app.waitFor("label:Needs your call. Mark as Read");
   await app.press("label:Reply in Release notes");
-  await app.waitFor("label:Sends to Release notes");
+  await app.waitFor("label:/^(Replying|Sends) to Release notes/");
   await app.type("label:Message", "A, today");
   await app.press("label:Send");
   await app.waitUntil(() => readout(app, "send").includes("A, today"));
   expect(JSON.parse(readout(app, "send"))).toMatchObject({ id: "bot3", text: "> Option A: ship the notes today. Option B: wait for the parser fix.\n\nA, today" });
   // Answered: read.
   await app.waitFor("label:Read. Mark as Needing Your Call");
+  // Its bubble shows what it answers as a quote block, in the Inbox and in the thread's own chat.
+  await app.waitFor("label:/^In reply to: Option A/");
+  await app.press("label:Open Release notes >> nth=0");
+  await app.waitFor("text:Release notes >> nth=0");
+  await app.waitFor("label:/^In reply to: Option A/");
+  expect(app.texts().some((t) => t.startsWith("> "))).toBe(false);
 });
 
 test("hand an agent over to Shepherd from its actions: the field locks until Take Over", async () => {
@@ -112,4 +118,10 @@ test("hand an agent over to Shepherd from its actions: the field locks until Tak
   await app.press("label:Take Over");
   await app.waitUntil(() => readout(app, "calls").split(" ").includes("agents.release"));
   await app.waitFor("label:Message");
+});
+
+test("the Inbox keeps a reply that was only a picture: its quote, and that a picture came", async () => {
+  const { inboxBubbles } = await import("./src/lib/inbox");
+  const b = inboxBubbles([{ id: "p", title: "#app", general: false, items: [{ id: "u3", kind: "user", text: "> The fix is in.", images: 1 }] }]);
+  expect(b.map((x: any) => [x.text, x.quote, x.attached])).toEqual([["", "The fix is in.", 1]]);
 });

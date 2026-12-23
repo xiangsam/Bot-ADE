@@ -160,7 +160,7 @@ test("in the Inbox, # lists the other threads; the one picked gets the message, 
   await app.waitFor("label:Send to Release notes");
   expect(app.shows("label:Send to Inbox")).toBe(false);
   await app.keyboard.press("tab");
-  await app.waitFor("label:Sends to Release notes");
+  await app.waitFor("label:/^(Replying|Sends) to Release notes/");
   await app.type("Message", "Add the login fix");
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("sends: ") && t.includes("Add the login fix")));
@@ -185,7 +185,12 @@ test("the Inbox is every thread's results as bubbles; Reply answers in the bubbl
   await app.waitFor("text:Drafted the release notes.");
   expect(app.shows("label:Open Release notes")).toBe(true);
   await app.press("label:Reply in Release notes");
-  await app.waitFor("label:Sends to Release notes");
+  await app.waitFor("label:/^(Replying|Sends) to Release notes/");
+  // Cancelled, then again.
+  await app.press("label:Cancel Reply");
+  expect(app.shows("label:/^(Replying|Sends) to Release notes/")).toBe(false);
+  await app.press("label:Reply in Release notes");
+  await app.waitFor("label:/^(Replying|Sends) to Release notes/");
   await app.type("Message", "Ship it");
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("sends: ") && t.includes("Ship it")));
@@ -193,7 +198,7 @@ test("the Inbox is every thread's results as bubbles; Reply answers in the bubbl
   expect(sends.at(-1)[1]).toBe("> Drafted the release notes.\n\nShip it");
   expect(sends.at(-1)[0]).not.toBe("bot");
   // Shown as the user's bubble with what it answers.
-  await app.waitFor("text:↩ Drafted the release notes.");
+  await app.waitFor("label:In reply to: Drafted the release notes.");
 });
 
 test("the Inbox marks a reply asking the user to decide until it is read; another thread's queue shows under the timeline", async () => {
@@ -220,4 +225,42 @@ test("the Inbox marks a reply asking the user to decide until it is read; anothe
   await app.waitFor("label:Queued for #app: And the logs");
   await app.press("label:Remove");
   await app.waitUntil(() => callList(app).includes("agents.unqueue"));
+});
+
+test("a queued reply taken back to edit: its quote in the reply bar, only the user's words in the field", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("Play decision");
+  await app.waitFor("label:Queued for #app: And the logs");
+  await app.press("label:Open #app >> nth=0");
+  await app.waitFor("label:Queued: And the logs");
+  await app.press("label:Edit >> nth=0");
+  await app.waitFor("label:Replying to #app: The login fix is merged in app.");
+  expect(app.value("Message")).toBe("And the logs");
+});
+
+test("a reply that fails while another is begun waits in its own thread, not in the new one's words", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("label:Reply in Release notes");
+  await app.type("Message", "[lost] Ship it");
+  await app.keyboard.press("enter");
+  await app.press("label:Reply in #app");
+  await app.type("Message", "Thanks");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("wasn't sent")));
+  expect(app.value("Message")).toBe("Thanks");
+  expect(app.shows("label:/^Replying to #app/")).toBe(true);
+  await app.press("label:Open Release notes >> nth=0");
+  await app.waitFor("label:Replying to Release notes: Drafted the release notes.");
+  expect(app.value("Message")).toBe("[lost] Ship it");
+});
+
+test("going back to a reply that was only a picture: its quote in the reply bar, nothing in the field", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.press("label:Release notes, Thread, New reply");
+  await app.waitFor("text:Drafted the release notes.");
+  await app.press("Play went back");
+  await app.waitFor("label:Replying to Release notes: Drafted the release notes.");
+  expect(app.value("Message")).toBe("");
 });
