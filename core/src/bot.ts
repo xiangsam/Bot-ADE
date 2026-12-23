@@ -68,6 +68,9 @@ export interface WorkerProfile {
   effort?: string;
   useWhen?: string;
   enabled?: boolean;
+  /** Another machine's model and effort for it (its CLIs list other models): by the machine's
+   * slug. A machine not here runs the profile's own. */
+  machines?: Record<string, { model?: string; effort?: string }>;
 }
 export const WORKER_PROFILES: { id: WorkerProfileId; name: string; useWhen: string }[] = [
   { id: "quick", name: "Quick look", useWhen: "read-only checks, logs, quick questions, small scripts" },
@@ -98,23 +101,42 @@ export function workerProfiles(prefs: Record<string, unknown>) {
       effort: u.effort || undefined,
       useWhen: (typeof u.useWhen === "string" ? u.useWhen : "").trim() || d?.useWhen || "",
       enabled: u.enabled !== false,
+      machines: machineChoices(u.machines),
     });
   }
   return out;
+}
+
+/** A profile's per-machine choices, kept only as model and effort names. */
+function machineChoices(raw: unknown): Record<string, { model?: string; effort?: string }> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, { model?: string; effort?: string }> = {};
+  for (const [slug, v] of Object.entries(raw as Record<string, any>)) {
+    if (!slug || slug === "local" || !v || typeof v !== "object") continue;
+    out[slug] = { ...(typeof v.model === "string" && v.model ? { model: v.model } : {}), ...(typeof v.effort === "string" && v.effort ? { effort: v.effort } : {}) };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** A dispatch with the user's profile applied: its harness, model and effort unless the bot named
  * a harness (the user asked for one); an effort, mode or fast tier the bot sent is dropped. A
  * profile it didn't name, or one that is off or gone, is the main one (else the first on). */
 export function applyWorkerProfile(p: Record<string, unknown>, prefs: Record<string, unknown>): Record<string, unknown> {
-  const { effort: _e, mode: _m, fast: _f, ...q } = p;
+  const { effort: _e, mode: _m, fast: _f, profileEffort: _pe, ...q } = p;
   const all = workerProfiles(prefs).filter((x) => x.enabled);
   const asked = typeof q.profile === "string" ? q.profile.trim().toLowerCase() : "";
   const prof = all.find((x) => x.id === asked || x.name.toLowerCase() === asked) ?? (q.provider ? undefined : all.find((x) => x.id === "standard") ?? all[0]);
   if (!prof) return q;
   const provider = (q.provider as string | undefined) ?? prof.provider;
   const same = provider === prof.provider;
-  return { ...q, profile: prof.id, provider, ...(q.model ? {} : same && prof.model ? { model: prof.model } : {}), ...(same && prof.effort ? { effort: prof.effort } : {}) };
+  // On another machine, what the user chose for it there (its CLI lists other models), if anything.
+  const slug = typeof q.machine === "string" && q.machine !== "local" ? q.machine : "";
+  const there = slug && prof.machines && Object.hasOwn(prof.machines, slug) ? prof.machines[slug] : undefined;
+  const model = there ? there.model : prof.model;
+  const effort = there ? there.effort : prof.effort;
+  // The effort goes as profileEffort too: a machine's daemon drops any `effort` (the bot's), and
+  // takes the user's from this.
+  return { ...q, profile: prof.id, provider, ...(q.model ? {} : same && model ? { model } : {}), ...(same && effort ? { effort, profileEffort: effort } : {}) };
 }
 
 // ---- decisions: a reply that asks the user to choose or confirm (as the Paseo personal bot reads

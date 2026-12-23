@@ -1767,6 +1767,8 @@ export function ChatView(props: { agentId: string; inset?: number }) {
             });
         }}
         testID="chat-list"
+        // The scroll bar ends above the composer: the ground under it (see AgentView) would cut it.
+        scrollbarInset={{ bottom: props.inset ?? 0 }}
         each={listed()}
         keyExtractor={(it) => it.id}
         estimatedItemSize={56}
@@ -1807,7 +1809,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
             }, 3000);
           }
           // Read back to the top of what is held: the page before it comes in above.
-          if (gap > 120 && e.offset.y < Math.max(400, e.size.height * 1.5) && earlierCount(props.agentId)) void loadEarlier(props.agentId);
+          if (gap > 120 && e.offset.y < 40 && earlierCount(props.agentId)) void loadEarlier(props.agentId);
         }}
         // At the end it follows what comes in; not while a row the user opened or closed settles.
         maintainVisibleContentPosition={reshaping() || restoring() ? {} : { autoscrollToBottomThreshold: 120, animated: true }}

@@ -28,6 +28,7 @@ Promise.all([import("../src/store"), import("../src/features/Settings")]).then((
           <Control label="Play newer core" run={play.newerCore} />
           <Control label="Play pending revoke" run={play.pendingRevoke} />
           <Control label="Play agents pane" run={() => store.setSettingsPane("agents")} />
+          <Control label="Play shepherd pane" run={() => store.setSettingsPane("shepherd")} />
         </View>
         <SettingsView />
         <Text class="absolute bottom-0 left-0 text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>

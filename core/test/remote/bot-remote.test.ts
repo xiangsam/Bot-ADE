@@ -57,6 +57,19 @@ function setup() {
   return { mgr, notes, box, k };
 }
 
+test("dispatch to a machine carries the model and effort the user chose for that machine", async () => {
+  const { mgr, box, k } = setup();
+  try {
+    (mgr as any).state.state.prefs = { workerProfiles: [{ id: "standard", provider: "codex", model: "gpt-5.5", effort: "high", machines: { buildbox: { model: "gpt-5.4", effort: "medium" } } }] };
+    await until(() => state(k, "buildbox") === "online");
+    await k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "fix it" }, "cli");
+    // The daemon drops any effort (the bot's); the user's goes as profileEffort.
+    assert.deepEqual(box.last("cli.dispatch"), { repo: "~/app", task: "fix it", provider: "codex", model: "gpt-5.4", profileEffort: "medium" });
+  } finally {
+    await k.done();
+  }
+});
+
 test("overview fans out; dispatch goes to the machine with only what the bot may say, and is remembered", async () => {
   const { box, k } = setup();
   try {

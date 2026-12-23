@@ -207,3 +207,23 @@ test("Settings ▸ Agents: Snooze idle agents, after 4 hours unless changed; Off
   await app.waitFor("text:Off");
   expect(app.texts()).toContain(`prefs: ${JSON.stringify({ snoozeIdleMinutes: 0 })}`);
 });
+
+test("Settings ▸ Shepherd: a profile runs a model of buildbox's own there; this Mac's stays as it was", async () => {
+  const app = await open("test/MachinesHarness.tsx", OPTS);
+  await app.waitFor("text:buildbox");
+  await app.press("Play shepherd pane");
+  await app.waitFor("label:/^Main work on buildbox: Same as this Mac\\. Change$/");
+  await app.press("label:/^Main work on buildbox: Same as this Mac\\. Change$/");
+  // buildbox's list, with the model only it has.
+  await app.chooseMenuItem("Box Coder");
+  await app.waitFor("label:/^Main work on buildbox: Box Coder\\. Change$/");
+  const prefs = () => JSON.parse(app.texts().find((t) => t.startsWith("prefs: "))!.slice(7));
+  const main = prefs().workerProfiles.find((x: any) => x.id === "standard");
+  expect(main.machines).toEqual({ buildbox: { model: "box-coder" } });
+  expect(main.model).toBe(undefined);
+  // Back to the same as this Mac: nothing kept for buildbox.
+  await app.press("label:/^Main work on buildbox: Box Coder\\. Change$/");
+  await app.chooseMenuItem("Same as this Mac");
+  await app.waitFor("label:/^Main work on buildbox: Same as this Mac\\. Change$/");
+  expect(prefs().workerProfiles.find((x: any) => x.id === "standard").machines).toBe(undefined);
+});

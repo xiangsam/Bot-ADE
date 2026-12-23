@@ -95,13 +95,13 @@ test("worker profiles: the bot says what kind of task, the user's settings say w
   const { applyWorkerProfile, workerProfiles } = await import("../src/bot.ts");
   const prefs = { workerProfiles: { quick: { provider: "codex", model: "gpt-5.5-codex", effort: "low" }, deep: { provider: "claude", model: "opus", effort: "max", enabled: true }, standard: { enabled: false } } };
   // A profile named: its harness, model and effort.
-  assert.deepEqual(applyWorkerProfile({ task: "t", profile: "quick" }, prefs), { task: "t", profile: "quick", provider: "codex", model: "gpt-5.5-codex", effort: "low" });
+  assert.deepEqual(applyWorkerProfile({ task: "t", profile: "quick" }, prefs), { task: "t", profile: "quick", provider: "codex", model: "gpt-5.5-codex", effort: "low", profileEffort: "low" });
   // The bot's own effort, mode or fast tier is dropped.
   assert.equal(applyWorkerProfile({ task: "t", profile: "deep", effort: "low", mode: "yolo", fast: true }, prefs).effort, "max");
   assert.equal(applyWorkerProfile({ task: "t", profile: "deep", mode: "yolo" }, prefs).mode, undefined);
   // A harness named (the user asked for it): kept; the profile's model and effort only for that harness.
   assert.deepEqual(applyWorkerProfile({ task: "t", provider: "pi" }, prefs), { task: "t", provider: "pi" });
-  assert.deepEqual(applyWorkerProfile({ task: "t", provider: "claude", profile: "deep" }, prefs), { task: "t", profile: "deep", provider: "claude", model: "opus", effort: "max" });
+  assert.deepEqual(applyWorkerProfile({ task: "t", provider: "claude", profile: "deep" }, prefs), { task: "t", profile: "deep", provider: "claude", model: "opus", effort: "max", profileEffort: "max" });
   // None named, standard off: the first one on.
   assert.equal(applyWorkerProfile({ task: "t" }, prefs).profile, "quick");
   assert.equal(applyWorkerProfile({ task: "t" }, {}).provider, "claude");
@@ -109,6 +109,24 @@ test("worker profiles: the bot says what kind of task, the user's settings say w
   const { toRequest } = await import("../src/cli.ts");
   assert.equal(toRequest(["dispatch", "--repo", "/r", "--profile", "deep", "go"], {}).p.profile, "deep");
   assert.deepEqual(toRequest(["profiles"]), { m: "cli.profiles", p: {} });
+});
+
+test("worker profiles: another machine runs the model and effort chosen for it there, else the profile's", async () => {
+  const { applyWorkerProfile, workerProfiles } = await import("../src/bot.ts");
+  const prefs = { workerProfiles: [
+    { id: "standard", provider: "codex", model: "gpt-5.5", effort: "high", machines: { buildbox: { model: "gpt-5.4", effort: "medium" }, lab: {}, local: { model: "x" }, bad: "no" } },
+  ] };
+  // Chosen for buildbox: its own model and effort (the effort also as profileEffort, for its daemon).
+  assert.deepEqual(applyWorkerProfile({ task: "t", machine: "buildbox" }, prefs), { task: "t", machine: "buildbox", profile: "standard", provider: "codex", model: "gpt-5.4", effort: "medium", profileEffort: "medium" });
+  // Chosen for lab as nothing: its CLI's defaults there.
+  assert.deepEqual(applyWorkerProfile({ task: "t", machine: "lab" }, prefs), { task: "t", machine: "lab", profile: "standard", provider: "codex" });
+  // A machine not chosen for, and this Mac: the profile's own.
+  assert.equal(applyWorkerProfile({ task: "t", machine: "other" }, prefs).model, "gpt-5.5");
+  assert.equal(applyWorkerProfile({ task: "t" }, prefs).model, "gpt-5.5");
+  // The bot can't send an effort of its own as profileEffort.
+  assert.equal(applyWorkerProfile({ task: "t", machine: "lab", profileEffort: "xhigh" }, prefs).profileEffort, undefined);
+  // Only machines' model and effort names are kept; never "local".
+  assert.deepEqual(workerProfiles(prefs)[0].machines, { buildbox: { model: "gpt-5.4", effort: "medium" }, lab: {} });
 });
 
 test("a Pi worker's level from the user's profile is its thinking level (its mode)", async () => {

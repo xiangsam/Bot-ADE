@@ -1,6 +1,6 @@
 // Settings (⌘,): a window of its own, as System Settings is: a source list of panes on the
 // left, grouped inset forms on the right. Each change is kept at once (no Apply button).
-import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import { AlertDialog, Button as BaseButton, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -18,6 +18,10 @@ import {
   effortsFor,
   fastOffered,
   loadModels,
+  loadMachineLists,
+  machineLists,
+  machineName,
+  machines,
   type WorkerProfile,
   workerProfileList,
   setWorkerProfiles,
@@ -41,7 +45,7 @@ import {
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { PullDown } from "../ui/PullDown";
-import { ModelPicker, modelName } from "./ModelPicker";
+import { ModelPicker, modelItems, modelName } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
 import { language, type Language } from "../lib/i18n";
 import { Toggle } from "../ui/Toggle";
@@ -192,8 +196,21 @@ function PressToEdit(props: { value: string; placeholder?: string; a11y: string;
 function ShepherdPane() {
   loadModels();
   const list = () => workerProfileList();
-  const save = (next: WorkerProfile[]) => setWorkerProfiles(next.map(({ id, name, provider, model, effort, useWhen, enabled }) => ({ id, name, provider, model, effort, useWhen, enabled })));
+  const save = (next: WorkerProfile[]) =>
+    setWorkerProfiles(next.map(({ id, name, provider, model, effort, useWhen, enabled, machines }) => ({ id, name, provider, model, effort, useWhen, enabled, machines: machines && Object.keys(machines).length ? machines : undefined })));
   const set = (id: string, patch: Partial<WorkerProfile>) => save(list().map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  // The other machines: each lists its own models, so a profile can run another one there.
+  const others = () => machines().filter((m) => m.state !== "local");
+  effect(() => {
+    for (const m of others()) if (m.state === "online" && !untracked(() => machineLists(m.slug))) loadMachineLists(m.slug);
+  });
+  /** A profile's choice on a machine: undefined to run its own there (as on this Mac). */
+  const setThere = (p: WorkerProfile & { id: string }, slug: string, v: { model?: string; effort?: string } | undefined) => {
+    const next = { ...(p.machines ?? {}) };
+    if (v) next[slug] = v;
+    else delete next[slug];
+    set(p.id, { machines: next });
+  };
   const add = () => {
     const name = tr("New profile");
     save([...list(), { id: newProfileId("profile", list().map((x) => x.id)), name, provider: "claude", useWhen: "" }]);
@@ -252,7 +269,7 @@ function ShepherdPane() {
                     label={PROVIDER_LABEL[provider()]}
                     a11y={`${name()} harness: ${PROVIDER_LABEL[provider()]}. Change`}
                     // Another harness: its own model and effort, so those start from its defaults.
-                    onPress={(e) => popUp(e, AGENT_CLIS.map((c) => ({ value: c, label: PROVIDER_LABEL[c] })), provider(), (v) => v !== provider() && set(p().id, { provider: v as WorkerProfile["provider"], model: undefined, effort: undefined }))}
+                    onPress={(e) => popUp(e, AGENT_CLIS.map((c) => ({ value: c, label: PROVIDER_LABEL[c] })), provider(), (v) => v !== provider() && set(p().id, { provider: v as WorkerProfile["provider"], model: undefined, effort: undefined, machines: undefined }))}
                   />
                 </Row>
                 <Row label={tr("Model")}>
@@ -269,6 +286,54 @@ function ShepherdPane() {
                     />
                   </Row>
                 </If>
+                {/* Each other machine: what runs this profile there, as its CLI lists models. */}
+                <Each of={others()} key={(m) => m.slug}>
+                  {(m) => {
+                    const slug = () => m().slug;
+                    const there = () => (p().machines && Object.hasOwn(p().machines!, slug()) ? p().machines![slug()] : undefined);
+                    const levels = () =>
+                      provider() === "pi" ? (machineLists(slug())?.modes.pi?.options ?? []).map((o) => ({ id: o.id, label: o.label })) : effortsFor(provider(), there()?.model ?? "", slug());
+                    const modelText = () => (!there() ? tr("Same as this Mac") : there()!.model ? modelName(provider(), there()!.model, slug())! : tr("CLI default"));
+                    const levelText = () => levels().find((o) => o.id === there()?.effort)?.label ?? (there()?.effort || tr("CLI default"));
+                    return (
+                      <Row label={tr("Model on %{name}", { name: machineName(slug()) })} help={tr("Its own CLI's models. Same as this Mac: the model above.")}>
+                        <View class="flex-row items-center gap-2">
+                          <PullDown
+                            flush
+                            label={modelText()}
+                            a11y={`${name()} on ${machineName(slug())}: ${modelText()}. Change`}
+                            onPress={(e) =>
+                              Menu.popup(
+                                [
+                                  { label: tr("Same as this Mac"), checked: !there(), onSelect: () => setThere(p(), slug(), undefined) },
+                                  { type: "separator" },
+                                  ...modelItems(provider(), there()?.model, (v) => setThere(p(), slug(), v ? { model: v } : {}), undefined, slug()).map((it: any) =>
+                                    // "CLI default" is checked only when chosen for this machine.
+                                    it.checked && !there() ? { ...it, checked: false } : it,
+                                  ),
+                                ],
+                                e?.pagePosition,
+                              )
+                            }
+                          />
+                          <If when={there() && levels().length > 0}>
+                            <PullDown
+                              flush
+                              icon="bars"
+                              label={levelText()}
+                              a11y={`${name()} effort on ${machineName(slug())}: ${levelText()}. Change`}
+                              onPress={(e) =>
+                                popUp(e, [{ value: "", label: tr("CLI default") }, ...levels().map((o) => ({ value: o.id, label: o.label }))], there()?.effort ?? "", (v) =>
+                                  setThere(p(), slug(), { ...(there()?.model ? { model: there()!.model } : {}), ...(v ? { effort: v } : {}) }),
+                                )
+                              }
+                            />
+                          </If>
+                        </View>
+                      </Row>
+                    );
+                  }}
+                </Each>
               </If>
               <Row label="" last>
                 <Button label={tr("Remove Profile…")} size="small" onPress={() => void remove(p().id, name())} />

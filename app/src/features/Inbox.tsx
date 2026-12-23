@@ -3,7 +3,7 @@
 // said on the right, Shepherd's replies on the left, a thread's name over the bubbles from it. No
 // tools or thinking (each thread's own chat has them); the workers a reply dispatched sit in its
 // bubble. Reply on a bubble answers in its thread, quoting it.
-import { cleanup, computed, effect, openUrl, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, List, openUrl, signal, Text, untracked, View, type ListRef } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
@@ -82,6 +82,9 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
   return all.map((x) => x.b);
 }
 
+/** How many of the Inbox's bubbles show at first, and how many more each time the top is reached. */
+const INBOX_STEP = 40;
+
 const threadLabel = (a: Agent) => (threadKind(a) === "project" ? `#${a.thread?.project ?? a.title}` : threadTitle(a));
 
 export function InboxView(props: { agentId: string; inset?: number }) {
@@ -105,16 +108,23 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   const queued = computed(() => threads().flatMap((t) => (t.queued ?? []).map((q) => ({ thread: t, q }))));
   // Threads at work or waiting on the user: a line each under the timeline.
   const busy = computed(() => threads().filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
-  let scroll: { scrollToEnd(o?: { animated?: boolean }): void } | undefined;
+  let list: ListRef | undefined;
   let near = true;
   // Shepherd's face stays at the top once its profile has scrolled away.
   const pastProfile = signal(false);
+  // Only the latest bubbles are laid out: the timeline of every thread is long. Reaching the top
+  // shows the step before (all held already, so at once); a list draws only the rows in view.
+  const shown = signal(INBOX_STEP);
+  const visible = computed(() => {
+    const all = bubbles();
+    return all.length > shown() ? all.slice(all.length - shown()) : all;
+  });
   effect(() => {
     bubbles().length;
     busy().length;
     // The composer's room at the end grows too (it is measured after the first layout).
     props.inset;
-    if (near) queueMicrotask(() => scroll?.scrollToEnd({ animated: false }));
+    if (near) queueMicrotask(() => list?.scrollToEnd({ animated: false }));
   });
   const reply = (b: InboxBubble) => {
     const quote = b.text.replace(/\s+/g, " ").trim().slice(0, 80);
@@ -123,22 +133,35 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   };
   return (
     <View class="flex-1">
-    <Scroll wheelLineHeight={WHEEL_LINE}
+    <List
+      ref={(r: ListRef) => (list = r)}
+      wheelLineHeight={WHEEL_LINE}
       class="flex-1"
+      testID="inbox-list"
+      scrollbarInset={{ bottom: props.inset ?? 0 }}
       contentClass="pb-4 pt-2"
-      ref={(r: any) => (scroll = r)}
+      each={visible()}
+      keyExtractor={(b) => b.key}
+      estimatedItemSize={90}
+      initialScrollAtEnd
+      maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120, animated: true }}
       onScroll={(e) => {
         near = e.contentSize.height - (e.offset.y + e.size.height) < 120;
         if (pastProfile() !== e.offset.y > 150) pastProfile.set(e.offset.y > 150);
+        // At the top: the bubbles before come in above (the view stays where it is).
+        if (!near && e.offset.y < 40 && bubbles().length > untracked(shown)) shown.set(untracked(shown) + INBOX_STEP);
       }}
-    >
-      <If when={bubbles().length > 0} else={<BotProfile agentId={props.agentId} empty />}>
-        {/* Shepherd's face over the timeline, as a messenger's chat opens on its contact. */}
-        <BotProfile agentId={props.agentId} />
-        <View class={`${COLUMN()} gap-4`}>
-          <Each of={bubbles()} key={(b) => b.key}>
-            {(b) => (b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />)}
-          </Each>
+      // Shepherd's face over the timeline, as a messenger's chat opens on its contact (once the
+      // first bubble is shown: before, all its history has shown).
+      header={() => (
+        <If when={visible().length >= bubbles().length}>
+          <BotProfile agentId={props.agentId} />
+        </If>
+      )}
+      empty={<BotProfile agentId={props.agentId} empty />}
+      footer={() => (
+        <View>
+          <View class={`${COLUMN()} gap-4`}>
           <Each of={queued()} key={(x) => `${x.thread.id}:${x.q.key}`}>
             {(x) => (
               <View class="max-w-[80%] gap-1 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Inbox" : threadLabel(x().thread)}: ${x().q.text}`}>
@@ -172,11 +195,18 @@ export function InboxView(props: { agentId: string; inset?: number }) {
               </View>
             )}
           </Each>
+          </View>
+          {/* Room for the composer that floats over the end. */}
+          <View style={{ height: props.inset ?? 0 }} />
         </View>
-      </If>
-      {/* Room for the composer that floats over the end. */}
-      <View style={{ height: props.inset ?? 0 }} />
-    </Scroll>
+      )}
+    >
+      {(b) => (
+        <View class={`${COLUMN()} pb-4`}>
+          {b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />}
+        </View>
+      )}
+    </List>
     <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
       <Presence when={pastProfile() && bubbles().length > 0} rise={-6}>
         <BotBar agentId={props.agentId} />

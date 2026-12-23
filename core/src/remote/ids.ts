@@ -308,7 +308,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({
     cli: true,
-    keep: ["repo", "task", "worktree", "branch", "base", "provider", "model", "title"],
+    keep: ["repo", "task", "worktree", "branch", "base", "provider", "model", "title", "profileEffort"],
     reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug } : r),
   }),
   "cli.message": I({ cli: true, prefix: true }),

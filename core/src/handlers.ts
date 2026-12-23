@@ -202,7 +202,13 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       // bot on this Mac: a machine that runs a dispatch for the Mac's bot has no threads.
       const project = c.via === "cli" ? await mgr.dispatchThread(cwd) : undefined;
       // The effort is the user's: looked up from their profile here, whatever the request says.
-      const level = typeof mgr.workerProfiles === "function" ? mgr.workerProfiles().find((x) => x.id === p.profile && x.provider === provider)?.effort : undefined;
+      // On another machine, the Mac's hub sends the user's as profileEffort (its profiles are the Mac's).
+      const level =
+        typeof p.profileEffort === "string" && p.profileEffort
+          ? p.profileEffort
+          : typeof mgr.workerProfiles === "function"
+            ? mgr.workerProfiles().find((x) => x.id === p.profile && x.provider === provider)?.effort
+            : undefined;
       // Pi's level is its thinking level (its mode), one of the levels Pi offers.
       const piLevel = provider === "pi" && level && MODES.pi?.options.some((m) => m.id === level) ? level : undefined;
       const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project, provider === "pi" ? undefined : level, piLevel));

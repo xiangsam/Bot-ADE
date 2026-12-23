@@ -2467,6 +2467,9 @@ export interface WorkerProfile {
   effort?: string;
   useWhen?: string;
   enabled?: boolean;
+  /** Another machine's model and effort for it, by its slug (its CLIs list other models). A
+   * machine not here runs the profile's own; one here with no model, its CLI's default. */
+  machines?: Record<string, { model?: string; effort?: string }>;
 }
 /** Shepherd's kinds of task, as the core's bot.ts names them (its defaults when unset). */
 export const WORKER_PROFILES: { id: WorkerProfileId; name: string; useWhen: string; icon: "bolt" | "tool" | "target" }[] = [
