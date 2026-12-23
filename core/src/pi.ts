@@ -85,6 +85,9 @@ export class PiProjector {
   todos = new Todos();
   /** The thinking level the transcript last set (Pi writes a change as it happens). */
   thinkingLevel?: string;
+  /** The model it runs, whole: "provider/id". A model's own id may hold slashes too
+   * ("magpie" + "kr-magpie/claude/…"), so the id alone reads as another provider's. */
+  modelRef?: string;
   /** Pi's session is a tree: every entry names its parent, and /tree (or Shepherd's Go back) only
    * moves Pi's pointer, so the next entry hangs off an older one. The chat is the path from the
    * root to the latest entry: `path`, the entries on it in order. */
@@ -196,6 +199,7 @@ export class PiProjector {
       this.addCost(o.usage);
     } else if (o.type === "model_change") {
       if (typeof o.modelId === "string" && o.modelId) this.usage = { ...(this.usage ?? { context: 0 }), model: o.modelId };
+      this.noteModel(o.provider, o.modelId);
     } else if (o.type === "thinking_level_change") {
       if (typeof o.thinkingLevel === "string" && o.thinkingLevel) this.thinkingLevel = o.thinkingLevel;
     } else if (o.type === "custom_message" && o.customType === TASK_MESSAGE) {
@@ -229,6 +233,7 @@ export class PiProjector {
       this.turnState = "working";
     } else if (m.role === "assistant") {
       const u = m.usage;
+      this.noteModel(m.provider, m.model);
       if (u) {
         const context = u.totalTokens ?? (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
         const cost = (this.usage?.cost ?? 0) + (Number(u.cost?.total) || 0);
@@ -332,6 +337,11 @@ export class PiProjector {
     else if (t.sub && typeof d.reply === "string") Object.assign(t, toolOutput(this.full, t.id, d.reply));
     else if (t.bg && typeof d.output === "string") Object.assign(t, toolOutput(this.full, t.id, d.output));
     else if (t.bg && typeof d.exit === "number") t.result = `Exited with code ${d.exit}`;
+  }
+
+  private noteModel(provider: unknown, id: unknown) {
+    if (typeof id !== "string" || !id) return;
+    this.modelRef = typeof provider === "string" && provider ? `${provider}/${id}` : id;
   }
 
   private addCost(u: any) {

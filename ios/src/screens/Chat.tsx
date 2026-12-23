@@ -272,7 +272,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
       </If>
       <If when={ended()}>
         <View class="mb-2 flex-row items-center justify-between rounded-[12px] bg-well px-3 py-2">
-          <Text class="text-[14px] text-muted-foreground">This agent has ended.</Text>
+          <Text class="min-w-0 flex-1 text-[14px] text-muted-foreground">{props.agent().exitReason ?? "This agent has ended."}</Text>
           <View role="button" accessibilityLabel="Resume" onPress={() => void resumeAgent(props.agent().id)} class="min-h-[36px] justify-center px-2">
             <Text class="text-[15px] font-semibold text-primary">Resume</Text>
           </View>

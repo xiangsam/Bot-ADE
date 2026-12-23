@@ -12,8 +12,8 @@ import { piTrustEnv } from "./pitrust.ts";
 import { clip, releaseOutputs, rowsShowing, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HC_MISSING, HC_TOO_OLD, HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
-import { bareModel, claudeWindow, codexEfforts, knownModels, listModels } from "./models.ts";
+import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, resumeArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { bareModel, claudeWindow, codexEfforts, knownModels, listModels, wholePiModel } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type KeptTerm, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { piSessionPath, type PiProjector } from "./pi.ts";
@@ -141,6 +141,16 @@ function writeUpload(dir: string, name: string, bytes: Buffer | undefined): stri
   if (bytes) writeFileSync(path, bytes);
   return path;
 }
+/** The model a session runs now, as its transcript says: with its provider for Pi. */
+const modelNow = (s: Session): string | undefined => s.projector?.modelRef ?? s.projector?.usage?.model;
+
+/** What a CLI said as it quit, from its last screen: its error line, else its last one. */
+export function exitLine(screen: string): string | undefined {
+  const lines = screen.split("\n").map((l) => l.trim()).filter((l) => /\p{L}/u.test(l));
+  const line = lines.findLast((l) => /^(\w*error|fatal|panic)\b/i.test(l)) ?? lines.at(-1);
+  return line && (line.length > 300 ? `${line.slice(0, 300)}…` : line);
+}
+
 const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({
   model: labels?.[L.model],
   mode: labels?.[L.mode],
@@ -232,6 +242,8 @@ export interface AgentView {
   activityMs: number;
   sessionId?: string;
   exitCode?: number | null;
+  /** Its CLI quit as it started: what it said ("Error: Unknown provider …"). */
+  exitReason?: string;
   prompt?: PromptCard | null;
   lastText?: string;
   items: number;
@@ -463,6 +475,8 @@ export class Session {
   /** Pi: the thinking level and model its transcript last set, as last applied. */
   piLevelSeen?: string;
   piModelSeen?: string;
+  /** What the CLI said when it quit as it started. */
+  exitReason?: string;
   /** Codex: Plan mode, as its footer last showed it or ADE last set it. */
   planNow?: boolean;
   /** Codex: the effort and Plan mode its footer showed last (a change there wins until the rollout's next). */
@@ -979,7 +993,7 @@ export class AgentManager extends EventEmitter {
     }
     if (s.provider === "codex") this.applyCodexSettings(s);
     // A reply since Codex's or Pi's /model names the model it runs: that is the news now.
-    if (s.modelAsked && s.projector?.usage?.model && s.projector.usage.model !== s.modelAsked.reply) {
+    if (s.modelAsked && modelNow(s) && modelNow(s) !== s.modelAsked.reply) {
       s.modelAsked = undefined;
       this.markDirty(s.id);
     }
@@ -1071,6 +1085,7 @@ export class AgentManager extends EventEmitter {
           s.term.finished_ms = data.finished_ms ?? Date.now();
           s.term.status = null;
           s.prompt = null;
+          if (this.quitAtStart(s)) void this.readExit(s);
         }
         break;
       case "removed":
@@ -1718,6 +1733,7 @@ export class AgentManager extends EventEmitter {
       activityMs: Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs, s.createdMs, s.term.finished_ms ?? 0),
       sessionId: s.sessionId,
       exitCode: s.term.exit_code,
+      exitReason: state === "ended" ? s.exitReason : undefined,
       prompt: state === "blocked" ? s.prompt : null,
       lastText: preview(s.lastText),
       items: s.items.size || s.shelved?.count || 0,
@@ -1831,7 +1847,7 @@ export class AgentManager extends EventEmitter {
     if (p.role === "bot" && p.thread) labels[L.thread] = p.thread.kind;
     if (p.role === "bot" && p.thread?.kind === "project" && p.thread.project) labels[L.project] = p.thread.project;
     if (p.role !== "bot" && p.threadProject) labels[L.project] = p.threadProject;
-    if (p.model?.trim()) labels[L.model] = p.model.trim();
+    if (p.model?.trim()) labels[L.model] = p.provider === "pi" ? wholePiModel(p.model.trim()) : p.model.trim();
     if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
     if (typeof p.effort === "string" && effortOffered(p.provider, p.effort, labels[L.model])) labels[L.effort] = p.effort;
     if (p.fast === true && p.provider === "codex") labels[L.fast] = "1";
@@ -2059,11 +2075,11 @@ export class AgentManager extends EventEmitter {
     return ["env", ...(await piTrustEnv(this.worktreeAt(cwd), this.state.state.worktrees ?? [], fresh)), ...argv.slice(1)];
   }
 
-  /** Start a CLI in a new terminal with these labels, and adopt it. */
+  /** Start a CLI on a session it has (a fork, an import) in a new terminal with these labels, and adopt it. */
   private async launch(labels: Record<string, string>, base: string[], cwd: string, project: string): Promise<AgentView> {
     const hc = this.needHc();
     const provider = labels[L.provider] as ProviderId;
-    const argv = await this.withTrust(provider, cwd, [...base, ...launchArgs(provider, launchOf(labels))]);
+    const argv = await this.withTrust(provider, cwd, [...base, ...resumeArgs(provider, launchOf(labels))]);
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     const s = this.adopt({ ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd })!;
     this.touchProject(project);
@@ -2074,8 +2090,51 @@ export class AgentManager extends EventEmitter {
   /** One at a time per agent: a second Resume (or message) meanwhile gets the same CLI. */
   async resume(id: string): Promise<AgentView> {
     const s = this.need(id);
-    s.resuming ??= this.resumeNow(id).finally(() => (s.resuming = undefined));
+    await this.startAgain(s);
+    await this.staysUp(s);
+    return this.view(s);
+  }
+
+  private startAgain(s: Session): Promise<AgentView> {
+    s.resuming ??= this.resumeNow(s.id).finally(() => (s.resuming = undefined));
     return s.resuming;
+  }
+
+  /** How long a CLI is watched after a start: one that can't start says so within this. */
+  startWatchMs = 2500;
+
+  /** Waits until a CLI just started reports in, or a moment passes. Throws with what it said when it
+   * quits instead: a terminal that opened isn't yet an agent that runs. */
+  private async staysUp(s: Session): Promise<void> {
+    const address = s.term.address;
+    // Codex reports no status: a shorter look, as each start takes all of it.
+    const until = Date.now() + (PROVIDERS[s.provider].reportsStatus ? this.startWatchMs : this.startWatchMs / 2);
+    while (this.sessions.get(s.id) === s && s.term.address === address) {
+      if (s.term.state !== "live") {
+        if (!this.quitAtStart(s)) return;
+        await this.readExit(s);
+        throw new Error(`${PROVIDERS[s.provider].label} couldn't start. ${s.exitReason ?? `It exited with code ${s.term.exit_code}.`}`);
+      }
+      if (s.term.status?.state || Date.now() >= until) return;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  }
+
+  /** It ended with an error within seconds of its start (not stopped: 130, 137, 143; not snoozed). */
+  private quitAtStart(s: Session): boolean {
+    const code = s.term.exit_code;
+    if (s.term.state === "live" || !code || code >= 128 || s.provider === "shell" || this.state.state.asleep?.includes(s.id)) return false;
+    return (s.term.finished_ms ?? Date.now()) - s.createdMs < 15_000;
+  }
+
+  private async readExit(s: Session) {
+    const address = s.term.address;
+    const r = await this.hc?.call("terminal.read", { terminal: address, lines: 60 }).catch(() => null);
+    if (s.term.address !== address) return;
+    const why = exitLine(r?.text ?? "");
+    if (!why || why === s.exitReason) return;
+    s.exitReason = why;
+    this.markDirty(s.id);
   }
 
   private async resumeNow(id: string): Promise<AgentView> {
@@ -2097,7 +2156,7 @@ export class AgentManager extends EventEmitter {
     }
     const argv = await this.withTrust(s.provider, s.term.cwd, [
       ...(s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id)),
-      ...launchArgs(s.provider, launchOf(s.term.labels)),
+      ...(s.sessionId ? resumeArgs : launchArgs)(s.provider, launchOf(s.term.labels)),
     ]);
     const labels: Record<string, string> = { ...(s.term.labels ?? {}) };
     if (s.sessionId) labels[L.session] = s.sessionId;
@@ -2106,6 +2165,7 @@ export class AgentManager extends EventEmitter {
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: s.term.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     s.term = { ...t, labels, cwd: t.cwd ?? s.term.cwd, state: "live" };
     s.createdMs = Date.now();
+    s.exitReason = undefined;
     s.prompt = null;
     s.pid = undefined;
     // A new CLI starts as its labels say.
@@ -2305,7 +2365,8 @@ export class AgentManager extends EventEmitter {
   /** Codex or Pi took "/model <id>": shown at once (Codex's transcript names a model only with the
    * next reply), and Resume, Fork and Restore start on it. */
   private notedModel(s: Session, id: string) {
-    s.modelAsked = { id, reply: s.projector?.usage?.model };
+    if (s.provider === "pi") id = wholePiModel(id);
+    s.modelAsked = { id, reply: modelNow(s) };
     if (s.term.labels?.[L.model] !== id) {
       s.term.labels = { ...(s.term.labels ?? {}), [L.model]: id };
       this.hc?.call("terminal.label", { terminal: s.term.address, labels: { [L.model]: id } }).catch(() => {});
@@ -2326,12 +2387,11 @@ export class AgentManager extends EventEmitter {
         this.labelOnce(s, L.mode, opt.id);
       }
     }
-    const model = s.projector?.usage?.model;
-    if (model && model !== s.piModelSeen) {
+    const model = s.projector?.modelRef;
+    // A label without the provider (typed so, or written by an older ADE) is made whole.
+    if (model && s.term.state === "live" && (model !== s.piModelSeen || model.endsWith(`/${s.term.labels?.[L.model]}`))) {
       s.piModelSeen = model;
-      // The id Pi took with ADE's /model names its provider too: kept while it is the same model.
-      const asked = s.term.labels?.[L.model];
-      if (!asked || (asked !== model && !asked.endsWith(`/${model}`))) this.labelOnce(s, L.model, model);
+      this.labelOnce(s, L.model, model);
     }
   }
 
@@ -2354,12 +2414,24 @@ export class AgentManager extends EventEmitter {
    * (see flushPending): after its first idle, or Codex's composer on screen. A second message sent
    * meanwhile waits in the queue behind it (see `send`). */
   private async wakeWith(s: Session, text: string, images: string[]) {
-    await this.resume(s.id);
-    if (!text.trim() && !images.length) return { started: false };
+    await this.startAgain(s);
+    if (!text.trim() && !images.length) {
+      await this.staysUp(s);
+      return { started: false };
+    }
     this.rememberCommand(s.provider, text);
     if (images.length && s.provider === "codex") s.pendingImages = { text, images };
     this.setPending(s, [text, images.map(pathArg).join(" ")].filter((x) => x.trim()).join("\n"));
     this.markDirty(s.id);
+    try {
+      await this.staysUp(s);
+    } catch (e) {
+      // It never got there: back to whoever sent it, not kept for a later start as well.
+      s.pendingImages = undefined;
+      this.setPending(s, undefined);
+      this.markDirty(s.id);
+      throw e;
+    }
     return { started: true, woke: true };
   }
 
@@ -2873,7 +2945,7 @@ export class AgentManager extends EventEmitter {
       const at = listed?.compactAt ?? (id ? list.compactBy?.[bareModel(id)] : undefined) ?? list.compactAt;
       return { window, compactAt: at && (!window || at < window) ? at : undefined };
     }
-    for (const id of [s.modelAsked?.id, replied, launched]) {
+    for (const id of [s.modelAsked?.id, s.projector?.modelRef, replied, launched]) {
       if (!id) continue;
       // Pi's replies name the model alone ("auto/deepseek-flash"); its list, "provider/model".
       const m = list.models.find((x) => x.id === id) ?? list.models.find((x) => x.id.endsWith(`/${id}`));
@@ -4340,7 +4412,7 @@ export class AgentManager extends EventEmitter {
     if (a.sessionId && !this.canResume(provider, a.cwd, a.sessionId)) a.sessionId = undefined;
     if (a.sessionId) labels[L.session] = a.sessionId;
     if (a.customTitle) labels[L.title] = a.customTitle;
-    if (a.model) labels[L.model] = a.model;
+    if (a.model) labels[L.model] = provider === "pi" ? wholePiModel(a.model) : a.model;
     if (a.mode) labels[L.mode] = a.mode;
     if (a.effort && validEffort(a.effort)) labels[L.effort] = a.effort;
     if (a.fast && provider === "codex") labels[L.fast] = "1";
@@ -4350,7 +4422,7 @@ export class AgentManager extends EventEmitter {
     if (a.project) labels[L.project] = a.project;
     const fresh = def.presetSession ? randomUUID() : undefined;
     if (!a.sessionId && fresh) labels[L.session] = fresh;
-    const argv = await this.withTrust(provider, a.cwd, [...(a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id)), ...launchArgs(provider, launchOf(labels))]);
+    const argv = await this.withTrust(provider, a.cwd, [...(a.sessionId ? def.resumeArgv(a.sessionId, a.id) : def.startArgv(fresh, a.id)), ...(a.sessionId ? resumeArgs : launchArgs)(provider, launchOf(labels))]);
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd: a.cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     this.state.state.archived = this.state.state.archived.filter((x) => x.id !== archivedId);
     this.state.state.seenTurn[a.id] = 0;
@@ -5248,6 +5320,8 @@ export class AgentManager extends EventEmitter {
           worktree: w ? { branch: w.branch, ...w.status } : undefined,
           role: a.role,
           dispatchedByBot: !!a.dispatched,
+          // Its worker now: one the user took over isn't, one they handed over is.
+          yours: this.shepherds(this.need(a.id)),
           waitingFor: a.prompt ? { question: a.prompt.question, options: a.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
           lastReply: a.lastText,
           activity: new Date(a.activityMs).toISOString(),

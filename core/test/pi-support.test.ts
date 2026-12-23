@@ -13,7 +13,7 @@ const { slashCommands } = await import("../src/slash.ts");
 
 const j = (o: unknown) => JSON.stringify(o);
 const user = (id: string, parentId: string | null, text: string) => j({ type: "message", id, parentId, message: { role: "user", content: [{ type: "text", text }] } });
-const reply = (id: string, parentId: string, text: string) => j({ type: "message", id, parentId, message: { role: "assistant", stopReason: "stop", model: "pi-model", content: [{ type: "text", text }], usage: { totalTokens: 10 } } });
+const reply = (id: string, parentId: string, text: string) => j({ type: "message", id, parentId, message: { role: "assistant", stopReason: "stop", provider: "prov", model: "pi-model", content: [{ type: "text", text }], usage: { totalTokens: 10 } } });
 
 function piSession(mgr: any, id = "p") {
   const s: any = new Session(id, "pi", { id, address: `t-${id}`, cwd: "/tmp/p", state: "live", labels: {}, created_ms: 0, status: { state: "idle" } } as any);
@@ -95,7 +95,7 @@ test("Pi: thinking level and model changed in its terminal reach the composer fr
   const v = mgr.view(s);
   assert.equal(v.modeLabel, "Thinking off");
   assert.equal(v.usage?.model, "other-model");
-  assert.deepEqual([s.term.labels["ade-mode"], s.term.labels["ade-model"]], ["off", "other-model"]);
+  assert.deepEqual([s.term.labels["ade-mode"], s.term.labels["ade-model"]], ["off", "other/other-model"]);
 });
 
 test("Pi: a /model ADE sent shows until the transcript writes the change", async () => {
@@ -204,4 +204,87 @@ test("Pi started before Shepherd's extension had /ade-rewind: its extensions loa
   await assert.rejects(mgr.rewind("older", "e3"), /Restart it/);
   assert.deepEqual(sent, ["/reload"]);
   assert.deepEqual(t.order, ["e1", "e2:0", "e3", "e4:0"]);
+});
+
+test("Pi: a model whose id holds slashes keeps its provider; a label that lost it is made whole", () => {
+  const mgr: any = new AgentManager();
+  mgr.hc = { async call() { return {}; } };
+  const s = piSession(mgr);
+  s.term.labels = { "ade-model": "kr-magpie/claude/opus" };
+  const change = j({ type: "model_change", id: "m1", parentId: null, provider: "magpie", modelId: "kr-magpie/claude/opus" });
+  mgr.onLines(s, [change]);
+  assert.equal(s.term.labels["ade-model"], "magpie/kr-magpie/claude/opus");
+  assert.equal(mgr.view(s).usage?.model, "kr-magpie/claude/opus");
+  // The same model from another provider is another model.
+  mgr.onLines(s, [j({ type: "model_change", id: "m2", parentId: "m1", provider: "cpa", modelId: "kr-magpie/claude/opus" })]);
+  assert.equal(s.term.labels["ade-model"], "cpa/kr-magpie/claude/opus");
+  // Read while it slept, put right once it runs again.
+  const z = piSession(mgr, "z");
+  z.term.state = "finished";
+  z.term.labels = { "ade-model": "kr-magpie/claude/opus" };
+  mgr.onLines(z, [change]);
+  z.term.state = "live";
+  mgr.onLines(z, [user("e1", "m1", "hi")]);
+  assert.equal(z.term.labels["ade-model"], "magpie/kr-magpie/claude/opus");
+});
+
+test("Pi: a model named without its provider starts as the listed one", async () => {
+  const { setKnownModels, wholePiModel } = await import("../src/models.ts");
+  const m = (id: string) => ({ id, label: id });
+  setKnownModels({ pi: { models: [m("magpie/kr-magpie/claude/opus"), m("magpie/flash"), m("cpa/flash")] } } as any);
+  try {
+    assert.equal(wholePiModel("kr-magpie/claude/opus"), "magpie/kr-magpie/claude/opus");
+    assert.equal(wholePiModel("cpa/flash"), "cpa/flash");
+    assert.equal(wholePiModel("flash"), "flash", "two have it: Pi decides");
+    assert.equal(wholePiModel("new/one"), "new/one");
+  } finally {
+    setKnownModels(undefined);
+  }
+});
+
+/** An ended Pi agent whose terminal, once started, does what `then` says. */
+function wakeRig(then: (s: any) => void) {
+  const mgr: any = new AgentManager();
+  const runs: string[][] = [];
+  const s = piSession(mgr);
+  mgr.hc = {
+    async call(m: string, p: any) {
+      if (m === "terminal.run") {
+        runs.push(p.argv);
+        setTimeout(() => then(s), 20);
+        return { id: "n", address: "t-new", state: "live", labels: p.labels, cwd: p.cwd };
+      }
+      if (m === "terminal.read") return { text: 'Warning: x\nError: Unknown provider "kr-magpie". Use --list-models to see available providers/models.\n\n' };
+      return {};
+    },
+  };
+  mgr.connected = true;
+  mgr.canResume = () => true;
+  mgr.startTail = () => {};
+  s.term = { ...s.term, state: "finished", labels: { "ade-session": "sess-1", "ade-model": "kr-magpie/claude/opus", "ade-mode": "high" } };
+  return { mgr, s, runs };
+}
+
+test("Pi: a resume leaves the model to Pi's session, and keeps the thinking level", async () => {
+  const r = wakeRig((s) => (s.term.status = { state: "idle" }));
+  const v = await r.mgr.resume("p");
+  assert.notEqual(v.state, "ended");
+  assert.ok(!r.runs[0].includes("--model") && !r.runs[0].includes("--provider"), r.runs[0].join(" "));
+  assert.equal(r.runs[0][r.runs[0].indexOf("--thinking") + 1], "high");
+});
+
+test("a CLI that quits as it is resumed: the error says why, and a message goes back to its sender", async () => {
+  const quit = (s: any) => (s.term = { ...s.term, state: "finished", exit_code: 1, finished_ms: Date.now() });
+  const r = wakeRig(quit);
+  await assert.rejects(r.mgr.resume("p"), /Pi couldn't start\. Error: Unknown provider "kr-magpie"/);
+  const v = r.mgr.view(r.s);
+  assert.equal(v.state, "ended");
+  assert.match(v.exitReason, /^Error: Unknown provider/);
+  await assert.rejects(r.mgr.send("p", "go on"), /couldn't start/);
+  assert.equal(r.s.pendingPrompt, undefined);
+  assert.equal(r.mgr.state.state.pending?.p, undefined);
+  // Stopped by the user meanwhile: no failure.
+  const k = wakeRig((s) => (s.term = { ...s.term, state: "finished", exit_code: 143, finished_ms: Date.now() }));
+  await k.mgr.resume("p");
+  assert.equal(k.mgr.view(k.s).exitReason, undefined);
 });

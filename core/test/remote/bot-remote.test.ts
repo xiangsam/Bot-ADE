@@ -79,6 +79,8 @@ test("overview fans out; dispatch goes to the machine with only what the bot may
     const r: any = await k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "fix it", provider: "codex", mode: "bypass", effort: "high", fast: true, caller: "t5", worktree: true }, "cli");
     assert.equal(r.id, "buildbox:5e6f7a8b-0000");
     assert.deepEqual(box.last("cli.dispatch"), { repo: "~/app", task: "fix it", worktree: true, provider: "codex" });
+    // Whose each is: not the one the user started there; the bot's own until the user takes it over.
+    assert.deepEqual(ov.map((x: any) => x.yours), [undefined, false]);
     const recs = readJson<any[]>(join(k.home, "remote", "machines.json"), []);
     assert.deepEqual(recs[0].botWorkers, ["buildbox:5e6f7a8b-0000"]);
     box.calls = [];
@@ -156,7 +158,7 @@ test("a remote worker's turn ending wakes the bot once, naming the machine", asy
     assert.equal(notes.length, 1);
     const [to, text] = notes[0];
     assert.equal(to, "bot-1");
-    assert.match(text, /^\[ADE\] Worker “Fix tests” \(buildbox:5e6f7a8b, Build Box · app\) finished its turn\. Its last reply: All green\. \(ade inspect buildbox:5e6f7a8b\)$/);
+    assert.match(text, /^\[ADE\] Worker “Fix tests” \(buildbox:5e6f7a8b, Build Box · app\) finished its turn\. Its last reply: All green\. \(ade inspect buildbox:5e6f7a8b; more on this work: ade message buildbox:5e6f7a8b\)$/);
     // Its view carries only a preview of a long reply: the note says there is more.
     box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "idle", turn: 2, lastText: "g".repeat(160) })] });
     await until(() => notes.length === 2);
@@ -218,4 +220,20 @@ test("workerEvent: the rules both the local and the remote path follow; remote i
   assert.equal(workerEvent({ state: "idle", turn: 1 }, "working", 2), "record");
   assert.equal(shortId("0123456789abcdef"), "01234567");
   assert.equal(shortId("buildbox:0123456789abcdef"), "buildbox:01234567");
+});
+
+test("overview says which remote agents are Shepherd's: dispatched by it until taken over, or handed over", async () => {
+  const { mgr, k } = setup();
+  try {
+    await until(() => state(k, "buildbox") === "online");
+    const id = "buildbox:1a2b3c4d-9999";
+    const yours = async () => ((await k.hub.request("bot.overview", {}, "cli")) as any[]).find((x) => x.id === id).yours;
+    const st = (mgr as any).state.state;
+    st.managed = { [id]: { since: 1 } };
+    assert.equal(await yours(), true);
+    st.managed = {};
+    assert.equal(await yours(), false);
+  } finally {
+    await k.done();
+  }
 });

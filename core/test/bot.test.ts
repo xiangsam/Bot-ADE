@@ -24,10 +24,12 @@ test("wakeNote says what happened, where, and how to look", () => {
   const n = wakeNote({ event: "blocked", id: "0123456789abcdef", title: "Fix login", where: "app · ade/login", question: "Run the migration?" });
   assert.equal(n, "[ADE] Worker “Fix login” (01234567, app · ade/login) is waiting for an answer: Run the migration?. (ade inspect 01234567)");
   const f = wakeNote({ event: "finished", id: "0123456789abcdef", title: "T", where: "w", reply: "Done.\n\nAll tests pass." });
-  assert.match(f, /^\[ADE\] Worker .* finished its turn\. Its last reply: Done\. All tests pass\. \(ade inspect 01234567\)$/);
+  assert.match(f, /^\[ADE\] Worker .* finished its turn\. Its last reply: Done\. All tests pass\. \(ade inspect 01234567; more on this work: ade message 01234567\)$/);
+  // Where the next step goes, only for a worker that can take it.
+  for (const event of ["blocked", "failed", "ended"] as const) assert.doesNotMatch(wakeNote({ event, id: "0123456789abcdef", title: "T", where: "w" }), /ade message/);
   // A shortened reply says so, and that inspect has the rest.
   const long = wakeNote({ event: "finished", id: "0123456789abcdef", title: "T", where: "w", reply: "x".repeat(601) });
-  assert.match(long, /Its last reply \(shortened here; inspect gives all of it\): x+ … \[\d+ chars\] … x+ \(ade inspect 01234567\)$/);
+  assert.match(long, /Its last reply \(shortened here; inspect gives all of it\): x+ … \[\d+ chars\] … x+ \(ade inspect 01234567; more/);
   assert.match(wakeNote({ event: "finished", id: "0123456789abcdef", title: "T", where: "w", reply: "Half a sent…", cut: true }), /\(shortened here/);
 });
 

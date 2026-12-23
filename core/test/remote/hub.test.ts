@@ -60,7 +60,7 @@ test("offline: the machine's agents stay, marked; F methods answer from the cach
     const list: any = await k.hub.request("agents.list", {}, "app");
     assert.equal(list[1].machineState, "offline");
     const ov: any = await k.hub.request("bot.overview", {}, "cli");
-    assert.deepEqual(ov, [{ id: "buildbox:a1", title: "x", machine: "buildbox", machineOffline: true }]);
+    assert.deepEqual(ov, [{ id: "buildbox:a1", title: "x", yours: false, machine: "buildbox", machineOffline: true }]);
     await assert.rejects(k.hub.request("agents.send", { id: "buildbox:a1", text: "hi" }, "app"), (e: any) => e.kind === "machine_offline" && /buildbox is offline/.test(e.message));
   } finally {
     await k.done();

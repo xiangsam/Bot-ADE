@@ -63,6 +63,8 @@ export interface Agent {
   activityMs: number;
   sessionId?: string;
   exitCode?: number | null;
+  /** Its CLI quit as it started: what it said. */
+  exitReason?: string;
   prompt?: PromptCard | null;
   lastText?: string;
   items: number;

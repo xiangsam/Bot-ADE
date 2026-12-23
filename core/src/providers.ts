@@ -286,6 +286,13 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
   return out;
 }
 
+/** launchArgs for a CLI that goes on with a session (resume, fork, restore). Pi's session holds its
+ * model, and Pi goes back to it by itself (its virtual models too): naming one here could only be
+ * wrong, and Pi quits on a provider it doesn't know. */
+export function resumeArgs(provider: ProviderId, o: LaunchOptions | undefined): string[] {
+  return launchArgs(provider, provider === "pi" && o ? { ...o, model: undefined } : o);
+}
+
 export interface Projector {
   push(line: string): ProjectionUpdate;
   /** Claude Code: a /rewind restored the conversation to before this message (see ClaudeProjector). */
@@ -306,6 +313,8 @@ export interface Projector {
   effortChoice?: string;
   /** Pi: the thinking level its transcript last set. */
   thinkingLevel?: string;
+  /** Pi: the model it runs, as "provider/id" (`usage.model` is the id alone). */
+  modelRef?: string;
   /** The agent's to-do list as its latest to-do call left it. */
   todos?: Todos;
   /** Codex: what its rollout says it runs with (CodexSettings), and a count of its changes. */

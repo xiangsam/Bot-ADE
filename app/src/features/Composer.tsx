@@ -978,6 +978,13 @@ function offlineInert(offline: boolean, items: any[]): any[] {
   return offline ? items.map((it) => (it && it.type !== "separator" ? { ...it, disabled: true } : it)) : items;
 }
 
+/** The model it runs. Pi's replies name it without its provider, which two providers may share:
+ * the label the core keeps says whose it is. */
+function runsModel(a: Pick<Agent, "model" | "usage" | "provider">): string | undefined {
+  const said = a.usage?.model;
+  return a.provider === "pi" && said && a.model?.endsWith(`/${said}`) ? a.model : (said ?? a.model);
+}
+
 /** The model in the footer: one chosen since the last reply (/model), else what the CLI last
  * answered with, else what it was started with. */
 export function modelText(a: Pick<Agent, "model" | "usage" | "modelChoice" | "machine"> & { provider?: Agent["provider"] }): string {
@@ -986,7 +993,7 @@ export function modelText(a: Pick<Agent, "model" | "usage" | "modelChoice" | "ma
   if (c) return (c.id && modelName(p, c.id, a.machine)) || c.label;
   if (p === "claude") return modelLabel(a.usage?.model) ?? modelLabel(a.model) ?? "Default model";
   // Codex and Pi: the name their model list gives it (Pi's replies name the model without its provider).
-  const id = a.usage?.model ?? a.model;
+  const id = runsModel(a as Agent);
   const listed = id ? modelsOf(p, a.machine).find((m) => m.id === id || m.id.endsWith(`/${id}`)) : undefined;
   return listed?.label ?? modelLabel(id) ?? "Default model";
 }
@@ -1015,7 +1022,7 @@ const without = (r: Record<string, string>, id: string) => {
 
 /** Claude Code switches models by name mid-session (/model); the others pick in their own menu. */
 export function modelMenu(a: Agent) {
-  const current = (a.modelChoice?.id ?? a.usage?.model ?? a.model ?? "").toLowerCase();
+  const current = (a.modelChoice?.id ?? runsModel(a) ?? "").toLowerCase();
   if (a.provider === "claude") {
     // The models Claude Code lists (its aliases, your model picker); the one it runs checked.
     const listed = modelsOf("claude", a.machine);
@@ -1418,8 +1425,8 @@ export function EndedBar(props: { agent: Agent }) {
       <View class="flex-1">
         <Text class="text-[13px] font-medium text-foreground">Session ended</Text>
         <Text class="text-[12px] text-muted-foreground">
-          {props.agent.exitCode != null ? `${props.agent.providerLabel} exited with code ${props.agent.exitCode}.` : `${props.agent.providerLabel} is no longer running.`}
-          {props.agent.sessionId ? " Resume continues the same conversation." : ""}
+          {props.agent.exitReason ? `${props.agent.providerLabel} couldn't start. ${props.agent.exitReason}` : props.agent.exitCode != null ? `${props.agent.providerLabel} exited with code ${props.agent.exitCode}.` : `${props.agent.providerLabel} is no longer running.`}
+          {props.agent.sessionId && !props.agent.exitReason ? " Resume continues the same conversation." : ""}
         </Text>
       </View>
       <Button

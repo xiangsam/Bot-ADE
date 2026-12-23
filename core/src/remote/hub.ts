@@ -570,6 +570,8 @@ export class Hub {
     // The local answer and the machines' together: the slower of them, not the sum.
     const links = [...this.#links.values()].filter((l) => l.state !== "removing");
     const [local, ...parts] = await Promise.all([this.#local(m, { ...p }, via), ...links.map((l) => this.#fanoutOne(l, m, p, spec))]);
+    // Whose a remote agent is, this Mac knows: Shepherd runs here.
+    if (m === "bot.overview") parts.forEach((rows, i) => (parts[i] = rows.map((a: any) => ({ ...a, yours: this.#shepherds(links[i]!, a.id) }))));
     return [...(Array.isArray(local) ? local : []), ...parts.flat()];
   }
 
@@ -730,14 +732,16 @@ export class Hub {
     this.#o.emit(ev, out);
   }
 
+  /** Shepherd's to follow there: handed over, or dispatched by it and not taken over since. */
+  #shepherds(link: Link, id: string): boolean {
+    return !!this.#o.mgr.isManaged?.(id) || (!!link.rec.botWorkers?.includes(id) && !this.#o.mgr.isReleased?.(id));
+  }
+
   /** Wake notes for the bot's workers on this machine (the bot runs here, on the Mac). */
   #followWorkers(link: Link, agents: any[]): void {
-    const mine = new Set(link.rec.botWorkers ?? []);
-    // And the agents there the user handed over to Shepherd.
-    const handed = (id: string) => !!this.#o.mgr.isManaged?.(id);
     if (link.state !== "online") return;
     for (const a of agents) {
-      if ((!mine.has(a.id) || this.#o.mgr.isReleased?.(a.id)) && !handed(a.id)) continue;
+      if (!this.#shepherds(link, a.id)) continue;
       try {
         this.#o.mgr.followRemote(a, link.rec.name, () => this.#rest(link, a));
       } catch (e: any) {

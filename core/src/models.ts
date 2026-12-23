@@ -195,6 +195,14 @@ let last: ModelsByCli | undefined;
 
 /** The lists last read, without reading again (undefined before the first read finishes). */
 export const knownModels = () => last;
+/** A Pi model named without its provider ("kr-magpie/claude/x", "deepseek-flash"), as Pi's list has
+ * it ("magpie/kr-magpie/claude/x"). As given when it is listed so, or when none or several fit. */
+export function wholePiModel(id: string): string {
+  const all = last?.pi?.models ?? [];
+  if (all.some((m) => m.id === id)) return id;
+  const fit = all.filter((m) => m.id.endsWith(`/${id}`));
+  return fit.length === 1 ? fit[0]!.id : id;
+}
 /** Tests: the lists as if just read. */
 export const setKnownModels = (m: ModelsByCli | undefined) => void (last = m);
 

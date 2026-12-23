@@ -316,7 +316,7 @@ export function TerminalPane(props: { agentId: string }) {
           ) : (
             <View class="items-center gap-3">
               <Text class="text-[13px] text-muted-foreground">
-                {status() === "error" ? error() : agent()?.state === "ended" ? "This session has ended." : "Detached from the terminal."}
+                {status() === "error" ? error() : agent()?.state === "ended" ? (agent()?.exitReason ?? "This session has ended.") : "Detached from the terminal."}
               </Text>
               <If when={agent()?.state !== "ended"}>
                 <Button label="Reattach" icon="terminal" onPress={attach} />

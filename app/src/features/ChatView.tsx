@@ -141,9 +141,10 @@ const findFrom = (find: RowFind | undefined, by: number): RowFind | undefined =>
 /** A note ADE typed into the bot's terminal ("[ADE] Worker … finished"): ADE speaking, not the user. */
 export const isAdeNote = (text: string | undefined) => !!text && /^\s*\[ADE\]/.test(text);
 
-/** A note's text as shown: without its "[ADE]" mark and the command hint meant for the bot. */
+/** A note's text as shown: without its "[ADE]" mark and the command hints meant for the bot (an id on
+ * another machine starts with it: "buildbox:1a2b3c4d"). */
 export function noteBody(text: string): string {
-  return text.replace(/^\s*\[ADE\]\s*/, "").replace(/\s*\(ade inspect [0-9a-f-]+\)\.?\s*$/, "");
+  return text.replace(/^\s*\[ADE\]\s*/, "").replace(/\s*\(ade inspect [\w:-]+(?:; more on this work: ade message [\w:-]+)?\)\.?\s*$/, "");
 }
 /** The worker a note is about: the id (or its first characters) in "(0fe8e488, …)". */
 export function noteWorker(text: string, ids: readonly string[]): string | undefined {
