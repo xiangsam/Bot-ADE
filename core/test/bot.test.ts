@@ -155,3 +155,20 @@ test("worker profiles are the user's own list: added, renamed, removed; the bot 
   assert.equal(applyWorkerProfile({ task: "t" }, { workerProfiles: [{ id: "a", enabled: false }, { id: "b", provider: "pi" }] }).profile, "b");
   assert.deepEqual(workerProfiles({ workerProfiles: [] }), []);
 });
+
+test("a Pi worker started on another machine for the Mac's bot gets the user's level (profileEffort), not Pi's default", async () => {
+  const { AgentManager } = await import("../src/agents.ts");
+  const { portableHandlers } = await import("../src/handlers.ts");
+  const mgr = new AgentManager();
+  const made: any[] = [];
+  Object.assign(mgr as any, { create: async (o: any) => (made.push(o), { id: "w1", title: "t", cwd: o.cwd, state: "starting" }) });
+  const h = portableHandlers(mgr, { dispatcher: () => undefined });
+  const repo = mkdtempSync(join(tmpdir(), "ade-pi-"));
+  // As the daemon passes it on: the Mac's hub applied the profile; the effort comes as profileEffort.
+  await h["cli.dispatch"]({ repo, task: "t", provider: "pi", profileEffort: "high" }, { via: "remote" } as any);
+  assert.equal(made[0].provider, "pi");
+  assert.equal(made[0].mode, "high");
+  // Not from the Mac's hub: a profileEffort of the caller's own counts for nothing.
+  await h["cli.dispatch"]({ repo, task: "t", provider: "pi", profileEffort: "xhigh" }, { via: "app" } as any);
+  assert.equal(made[1].mode, undefined);
+});

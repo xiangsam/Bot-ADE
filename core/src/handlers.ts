@@ -192,6 +192,9 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       // The bot runs `ade` without asking, so `ade` must not be a way to a shell: workers are
       // coding agents with their own permission prompts, never a plain terminal.
       // Through the hub, the profile is applied already; a direct call (tests) gets it here.
+      // From the Mac's hub (on another machine): its profile is applied already and the user's
+      // effort comes as profileEffort, which applying this machine's profiles would drop.
+      const macEffort = c.via === "remote" && typeof p.profileEffort === "string" && p.profileEffort ? p.profileEffort : undefined;
       if (!p.profile && typeof mgr.applyWorkerProfile === "function") p = mgr.applyWorkerProfile(p);
       const provider = String(p.provider ?? "claude");
       if (!["claude", "codex", "pi"].includes(provider)) throw new Error(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`);
@@ -204,11 +207,12 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       // The effort is the user's: looked up from their profile here, whatever the request says.
       // On another machine, the Mac's hub sends the user's as profileEffort (its profiles are the Mac's).
       const level =
-        typeof p.profileEffort === "string" && p.profileEffort
+        macEffort ??
+        (typeof p.profileEffort === "string" && p.profileEffort
           ? p.profileEffort
           : typeof mgr.workerProfiles === "function"
             ? mgr.workerProfiles().find((x) => x.id === p.profile && x.provider === provider)?.effort
-            : undefined;
+            : undefined);
       // Pi's level is its thinking level (its mode), one of the levels Pi offers.
       const piLevel = provider === "pi" && level && MODES.pi?.options.some((m) => m.id === level) ? level : undefined;
       const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project, provider === "pi" ? undefined : level, piLevel));
