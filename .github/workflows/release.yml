@@ -58,9 +58,14 @@ jobs:
       # Without it nsh takes its prebuilt runner at once, as local builds do (a few MB larger).
       - name: Build the DMG
         run: |
-          PATH="$(printf %s "$PATH" | tr : '\n' | grep -v '/\.cargo/bin' | paste -sd: -)"
+          # Rust comes from ~/.cargo/bin and Homebrew's rustup: both left out, and a rustc and cargo
+          # that fail ahead of anything else that might be found.
+          shim="$RUNNER_TEMP/no-rust/bin"
+          mkdir -p "$shim"
+          for t in rustc cargo rustup rust-lld; do printf '#!/bin/sh\nexit 1\n' > "$shim/$t"; chmod +x "$shim/$t"; done
+          PATH="$shim:$(printf %s "$PATH" | tr : '\n' | grep -vE '/\.cargo/bin|rustup' | paste -sd: -)"
           export PATH RUSTUP_HOME="$RUNNER_TEMP/no-rust" CARGO_HOME="$RUNNER_TEMP/no-rust"
-          ! command -v rustc >/dev/null || echo "::warning::rustc is still on PATH: $(command -v rustc)"
+          echo "rustc: $(command -v rustc)"
           scripts/build-dmg.sh dist
 
       # For Linux machines and the relay (README ▸ Other machines): fixed names, so
