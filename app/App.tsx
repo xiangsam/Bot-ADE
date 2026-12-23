@@ -8,6 +8,7 @@ import { AgentView } from "./src/features/AgentView";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
 import { lastProvider, NewWorkspaceDialog, newScratch, startHere } from "./src/features/NewMenu";
+import { ResumeSessionDialog } from "./src/features/ResumeSession";
 import { recordingKey, shortcutOf } from "./src/lib/commands";
 import { SettingsView } from "./src/features/Settings";
 import { CommandPalette, EmptyState, Toasts } from "./src/features/Shell";
@@ -19,6 +20,7 @@ import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
   isNewWorkspaceOpen,
+  isResumeOpen,
   isPaletteOpen,
   isSidebarShown,
   isChangesShown,
@@ -282,6 +284,9 @@ function App() {
       <Toasts />
       <If when={isNewWorkspaceOpen()}>
         <NewWorkspaceDialog />
+      </If>
+      <If when={isResumeOpen()}>
+        <ResumeSessionDialog />
       </If>
       <CommandPalette />
       <ArchiveDialog />

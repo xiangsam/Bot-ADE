@@ -166,15 +166,15 @@ const CACHED = new Set(["agents.list", "worktrees.list", "archive.list", "bot.ov
 const QUICK = new Set(["archive.list", "archived.search", "agents.search", "worktrees.list"]);
 /** Forwarded calls that do real work on the machine (git, a CLI starting, uploads): given longer. */
 const SLOW = new Set([
-  "agents.create", "agents.put", "agents.putChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "scripts.run", "cli.dispatch",
+  "agents.create", "agents.put", "agents.putChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "sessions.resume", "scripts.run", "cli.dispatch",
   "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff",
   "git.commit", "git.push", "git.pr", "git.createPr", "git.discard", "turns.restore", "term.attach", "chat.output",
 ]);
 /** Forwarded calls that answer with an agent: it joins the machine's cached list at once (its
  * `agents` event may come after the reply, and agents.list answers from that list). */
-const REMOTE_AGENT = new Set(["agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
+const REMOTE_AGENT = new Set(["agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "sessions.resume", "scripts.run"]);
 /** Agent-shaped replies of local calls, which gain machine:"local". */
-const LOCAL_AGENT = new Set(["threads.create", "agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "scripts.run"]);
+const LOCAL_AGENT = new Set(["threads.create", "agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "sessions.resume", "scripts.run"]);
 
 const err = (message: string, kind: string) => new RemoteError(kind, message);
 const str = (x: unknown): x is string => typeof x === "string";

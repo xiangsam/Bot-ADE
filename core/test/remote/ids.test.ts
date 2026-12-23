@@ -77,6 +77,7 @@ const REPLIES: Record<string, unknown> = {
   "agents.fork": AGENT,
   "archive.restore": AGENT,
   "sessions.import": AGENT,
+  "sessions.resume": AGENT,
   "scripts.run": AGENT,
   "agents.search": [{ id: "a1", title: "x", item: "i1", kind: "user", snippet: "s" }],
   "agents.inspect": { id: "a1", title: "x", items: [{ kind: "user", text: "x" }], worktree: { branch: "b", repo: "/r" } },

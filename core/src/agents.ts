@@ -3,6 +3,7 @@
 // the terminal view attaches to the same terminal.
 import { conversationMarkdown, toClipboard } from "./markdown.ts";
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -24,7 +25,7 @@ import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
 import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
-import { listSessions, said, saidStream, type CliSession } from "./sessions.ts";
+import { findSession, listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
@@ -573,6 +574,10 @@ export const SNOOZE_IDLE_DEFAULT = 240;
  * user's shorter limit; never when auto-snooze is off). */
 export const SNOOZE_SHEPHERD_DONE = 10;
 const SHELVE_MIN = 2_000;
+/** A long chat just left is kept this long, so going back to it shows it at once (not read again). */
+export const SHELVE_AFTER_MS = 15 * 60_000;
+/** At most this many long chats are kept so after being left; past it, the one left longest goes. */
+export const SHELVE_KEEP = 6;
 /** The most a jump brings into the app at once (it holds at most 20,000 items of a chat). */
 const CHAT_HELD_LIMIT = 19_000;
 
@@ -1848,6 +1853,21 @@ export class AgentManager extends EventEmitter {
     const wt = this.worktreeAt(p.cwd);
     if (wt) labels[L.worktree] = wt.id;
     return this.launch(labels, PROVIDERS[p.provider].resumeArgv(p.sessionId, id), p.cwd, wt ? wt.repo : p.cwd);
+  }
+
+  /** Resume a CLI session by its id: a new agent that goes on with it. The CLI and the folder are
+   * found from the session's transcript unless given (a folder given wins: the session is resumed
+   * there, as the CLI's own --resume would be). */
+  async resumeSession(p: { sessionId: string; provider?: string; cwd?: string }): Promise<AgentView> {
+    const sid = String(p.sessionId ?? "").trim();
+    if (!/^[\w.-]{8,}$/.test(sid)) throw new Error("Paste the session's id (at least its first 8 characters).");
+    const provider = p.provider && p.provider !== "auto" ? p.provider : undefined;
+    if (provider && (!isProvider(provider) || provider === "shell")) throw new Error(`unknown provider ${provider}`);
+    const hit = findSession(sid, provider as ProviderId | undefined);
+    const cwd = p.cwd?.trim() ? p.cwd.trim().replace(/^~(?=\/|$)/, homedir()) : hit?.cwd;
+    const which = (provider ?? hit?.provider) as ProviderId | undefined;
+    if (!hit && !(provider && cwd)) throw Object.assign(new Error(`No ${provider ? PROVIDERS[provider as ProviderId].label + " " : ""}session ${sid} on this machine.`), { kind: "not_found" });
+    return this.importSession({ provider: which!, sessionId: hit?.sessionId ?? sid, cwd: cwd! });
   }
 
   /** A new agent whose conversation starts as a copy of this one's (the CLI's own fork), in the same
@@ -3531,6 +3551,9 @@ export class AgentManager extends EventEmitter {
 
   /** The chat's latest items and how many came before them (see `chatPage`). */
   openChat(id: string): { items: ChatItem[]; more: number; agent: AgentView } {
+    // Back before it was put away: still whole, nothing read again.
+    clearTimeout(this.leaving.get(id));
+    this.leaving.delete(id);
     const s = this.need(id);
     this.unshelve(s);
     // Opened before its background read: settled here, as that read would have.
@@ -3655,7 +3678,30 @@ export class AgentManager extends EventEmitter {
     this.openChats.delete(id);
     this.chatEnd.delete(id);
     const s = this.sessions.get(id);
-    if (s) this.shelve(s);
+    if (s) this.shelveLater(s);
+  }
+
+  /** Long chats left lately, kept a while before they are put away (oldest first). */
+  private leaving = new Map<string, NodeJS.Timeout>();
+  private shelveLater(s: Session, now = SHELVE_AFTER_MS) {
+    const was = this.leaving.get(s.id);
+    if (was) clearTimeout(was);
+    this.leaving.delete(s.id);
+    if (s.shelved || s.term.state === "live" || s.items.size < SHELVE_MIN) return;
+    const t = setTimeout(() => {
+      this.leaving.delete(s.id);
+      if (this.sessions.get(s.id) === s && !this.openChats.has(s.id)) this.shelve(s);
+    }, now);
+    t.unref?.();
+    this.leaving.set(s.id, t);
+    // Too many kept: the one left longest ago goes now.
+    while (this.leaving.size > SHELVE_KEEP) {
+      const [oldId, oldT] = this.leaving.entries().next().value as [string, NodeJS.Timeout];
+      clearTimeout(oldT);
+      this.leaving.delete(oldId);
+      const o = this.sessions.get(oldId);
+      if (o && !this.openChats.has(oldId)) this.shelve(o);
+    }
   }
 
   // ---- sub-agent chats ----------------------------------------------------

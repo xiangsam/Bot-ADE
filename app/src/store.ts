@@ -559,6 +559,23 @@ export async function importCliSession(s: CliSession) {
   select(a.id);
 }
 
+/** Resume Session…: a CLI session by its id, as a new agent on this Mac or another machine. */
+const resumeOpenSig = signal(false);
+export const isResumeOpen = () => resumeOpenSig();
+export const setResumeOpen = (open: boolean) => resumeOpenSig.set(open);
+/** Resume a CLI session by id. The CLI and folder are found from its transcript unless given. */
+export async function resumeSessionById(p: { sessionId: string; provider?: ProviderId; cwd?: string; machine?: string }): Promise<Agent | undefined> {
+  const q: Record<string, unknown> = { sessionId: p.sessionId.trim() };
+  if (p.provider) q.provider = p.provider;
+  if (p.cwd?.trim()) q.cwd = p.cwd.trim();
+  if (!isLocalSlug(p.machine)) q.machine = p.machine;
+  const a = await run("Couldn't resume the session", () => core.call<Agent>("sessions.resume", q));
+  if (!a) return undefined;
+  putAgent(a);
+  select(a.id);
+  return a;
+}
+
 // ---- a project's files (for @-mentions and the palette) ---------------------
 
 const projectFileLists = signal<Record<string, string[]>>({});

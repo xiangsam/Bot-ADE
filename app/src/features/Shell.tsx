@@ -5,7 +5,7 @@ import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from 
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { installedOn, lastProvider, newScratch, startHere } from "./NewMenu";
-import { setNewWorkspaceOpen } from "../store";
+import { setNewWorkspaceOpen, setResumeOpen } from "../store";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { keyLabel, shortcutOf } from "../lib/commands";
@@ -395,6 +395,7 @@ export function CommandPalette() {
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
       { id: "new", label: "New Agent", group: "Actions", shortcut: shortcutOf("newAgent") },
       { id: "workspace", label: "New Workspace…", group: "Actions", keywords: ["folder", "project", "machine", "remote"] },
+      { id: "resume", label: "Resume Session…", group: "Actions", keywords: ["session", "id", "resume", "continue"] },
       { id: "scratch", label: "New Scratch Agent", group: "Actions", shortcut: shortcutOf("newScratch"), keywords: ["no project", "scratch", "temporary"] },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: shortcutOf("archived") },
       { id: "usage", label: "Usage", group: "Actions", shortcut: shortcutOf("usage"), keywords: ["tokens", "cost", "limits"] },
@@ -438,6 +439,7 @@ export function CommandPalette() {
     if (id === "new") startHere();
     else if (id === "scratch") newScratch();
     else if (id === "workspace") setNewWorkspaceOpen(true);
+    else if (id === "resume") setResumeOpen(true);
     else if (id === "archived") setArchiveOpen(true, "archived");
     else if (id === "sessions") setArchiveOpen(true, "cli");
     else if (id === "usage") openUsage();

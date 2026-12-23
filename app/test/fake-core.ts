@@ -245,6 +245,13 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents.push(a);
       return a;
     }
+    // As the core does: the session's CLI and folder from its transcript (here: Codex in /work/app).
+    case "sessions.resume": {
+      if (!String(p.sessionId).startsWith("01a2807a")) throw fail("not_found", `No session ${p.sessionId} on this machine.`);
+      const a = agent({ id: p.machine ? `${p.machine}:r${state.agents.length}` : `r${state.agents.length}`, title: "Resumed session", provider: "codex", providerLabel: "Codex", cwd: p.cwd ?? "/work/app", machine: p.machine ?? "local" } as any);
+      state.agents.push(a);
+      return a;
+    }
     // As the core does: a snapshot of the files, the CLI, then its transcript has the message.
     case "agents.send": {
       await new Promise((r) => setTimeout(r, 500));

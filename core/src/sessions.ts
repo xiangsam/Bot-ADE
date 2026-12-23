@@ -154,6 +154,49 @@ export function listSessions(o: { perProvider?: number; days?: number } = {}): C
   return found.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
+/** A CLI session by its id (or the first 8 characters of it, or more), from any time: each CLI's
+ * transcript file is named by it (Claude `<id>.jsonl`, Codex `rollout-…-<id>.jsonl`, Pi
+ * `…_<id>.jsonl`). With `provider`, only that CLI's. Throws when two sessions match. */
+export function findSession(id: string, provider?: ProviderId): { provider: ProviderId; sessionId: string; cwd: string; title: string } | null {
+  const want = id.trim().toLowerCase();
+  if (want.length < 8 || !/^[\w.-]+$/.test(want)) return null;
+  const hits: { provider: ProviderId; path: string }[] = [];
+  const ends = (f: string) => {
+    if (!f.endsWith(".jsonl")) return false;
+    const base = f.slice(0, -6).toLowerCase();
+    // The id is the name's end (after "-" or "_"), or the whole name; a prefix of it matches too.
+    const tail = base.match(/([0-9a-f]{8}-[0-9a-f-]{27,})$/)?.[1] ?? base;
+    return tail === want || tail.startsWith(want);
+  };
+  const add = (p: ProviderId, path: string) => hits.push({ provider: p, path });
+  if (!provider || provider === "claude") {
+    const cdir = claudeProjectsDir();
+    for (const d of list(cdir)) for (const f of list(join(cdir, d))) if (ends(f)) add("claude", join(cdir, d, f));
+  }
+  if (!provider || provider === "codex") {
+    const xdir = codexSessionsDir();
+    for (const y of list(xdir)) for (const m of list(join(xdir, y))) for (const d of list(join(xdir, y, m))) for (const f of list(join(xdir, y, m, d))) if (ends(f)) add("codex", join(xdir, y, m, d, f));
+  }
+  if (!provider || provider === "pi") {
+    const pdir = piSessionsDir();
+    for (const d of list(pdir)) for (const f of list(join(pdir, d))) if (ends(f)) add("pi", join(pdir, d, f));
+  }
+  const found = hits
+    .map((h) => {
+      try {
+        const s = readSession(h.provider, h.path, statSync(h.path).mtimeMs);
+        return s && s.cwd ? s : null;
+      } catch {
+        return null;
+      }
+    })
+    .filter((x): x is CliSession => !!x);
+  const ids = new Set(found.map((f) => `${f.provider}:${f.sessionId}`));
+  if (ids.size > 1) throw Object.assign(new Error(`More than one session starts with ${id}: give more of its id.`), { kind: "ambiguous" });
+  const f = found[0];
+  return f ? { provider: f.provider, sessionId: f.sessionId, cwd: f.cwd, title: f.title } : null;
+}
+
 // ---- searching what archived agents said --------------------------------------------------------
 
 type Said = { id: string; kind: "user" | "assistant"; text: string; ts?: string };

@@ -260,6 +260,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "archived.search": F({ reply: idEntries }),
   "sessions.list": M(),
   "sessions.import": M({ reply: agentReply }),
+  "sessions.resume": M({ reply: agentReply }),
   "commands.forget": M(),
   "providers.models": M(),
   "providers.efforts": M(),

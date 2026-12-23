@@ -875,3 +875,23 @@ test("Shepherd's workers fold together, and what last moved over a week ago fold
   s.setFoldOpen("shepherd", false);
   s.setFoldOpen("earlier", false);
 });
+
+test("Resume Session…: a session id becomes an agent, on this Mac or another machine; an unknown one says so", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("label:New Agent");
+  await app.press("text:Resume Session…");
+  await app.waitFor("label:Session ID");
+  expect(app.enabled("Resume")).toBe(false);
+  await app.type("label:Session ID", "deadbeef-1");
+  await app.press("Resume");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("toasts: ") && t.includes("No session deadbeef-1")));
+  await app.clear("label:Session ID");
+  await app.type("label:Session ID", "01a2807a");
+  await app.press("label:/^Machine: .*Change$/");
+  await app.chooseMenuItem("buildbox");
+  await app.press("Resume");
+  await app.waitFor("label:Session ID", { state: "gone" });
+  await app.waitFor("text:Resumed session");
+  expect(callList(app)).toContain("sessions.resume");
+});

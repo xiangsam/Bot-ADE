@@ -30,6 +30,7 @@ import {
   selected,
   selectedWorkspace,
   setNewWorkspaceOpen,
+  setResumeOpen,
   startNewAgent,
   toast,
   worktreeKey,
@@ -169,6 +170,7 @@ export function newMenuItems(): PickItem[] {
       : []),
     { type: "separator" as const },
     { label: "New Workspace…", icon: "plus" as const, onSelect: () => setNewWorkspaceOpen(true) },
+    { label: "Resume Session…", icon: "refresh" as const, onSelect: () => setResumeOpen(true) },
   ];
 }
 

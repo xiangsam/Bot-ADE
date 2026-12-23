@@ -167,6 +167,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "archive.restore": (p) => mgr.restoreArchived(p.id),
     "sessions.list": () => mgr.cliSessions(),
     "archived.search": (p) => searchArchived(mgr.state.state.archived, String(p.q ?? "")),
+    "sessions.resume": (p) => mgr.resumeSession({ sessionId: String(p?.sessionId ?? ""), provider: p?.provider ? String(p.provider) : undefined, cwd: p?.cwd ? String(p.cwd) : undefined }),
     "sessions.import": (p) => mgr.importSession({ provider: String(p.provider), sessionId: String(p.sessionId), cwd: String(p.cwd) }),
     "agents.fork": (p) => mgr.fork(String(p.id)),
     "fs.isDir": (p) => {

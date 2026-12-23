@@ -31,7 +31,7 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "projects.promote", "scripts.list", "scripts.run", "clis.installed", "worktrees.list", "worktrees.branches", "worktrees.cleanup",
   "worktrees.pullRequest", "worktrees.diff", "worktrees.merge", "worktrees.setup", "worktrees.remove", "changes.diff", "turns.list",
   "turns.restore", "git.state", "git.commit", "git.push", "git.discard", "git.pr", "git.createPr", "archive.list", "archive.restore",
-  "archived.search", "sessions.list", "sessions.import", "commands.forget", "providers.models", "providers.efforts", "providers.modes",
+  "archived.search", "sessions.list", "sessions.import", "sessions.resume", "commands.forget", "providers.models", "providers.efforts", "providers.modes",
   "fs.isDir", "fs.listDirs", "images.get", "bot.overview", "cli.dispatch", "cli.message", "cli.archive",
   "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf", "tunnel.upkeep",
 ]);
@@ -321,6 +321,10 @@ export class Daemon {
         break;
       case "sessions.import":
         p.cwd = this.#folder(p.cwd);
+        break;
+      case "sessions.resume":
+        // The folder is optional: found from the session's transcript there.
+        if (p.cwd) p.cwd = this.#folder(p.cwd);
         break;
       case "projects.promote":
         p.path = this.#folder(p.path);

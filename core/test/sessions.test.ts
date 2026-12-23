@@ -74,3 +74,45 @@ test("a Codex fork's chat starts with its parent's conversation up to the fork",
     else process.env.CODEX_HOME = prev;
   }
 });
+
+test("findSession: a CLI's session by its id or the start of it, from any CLI or one named", async () => {
+  const { mkdirSync, rmSync } = await import("node:fs");
+  const { findSession } = await import("../src/sessions.ts");
+  const root = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "ade-find-"));
+  const env = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
+  process.env.CLAUDE_CONFIG_DIR = join(root, "claude");
+  process.env.CODEX_HOME = join(root, "codex");
+  process.env.PI_CODING_AGENT_DIR = join(root, "pi");
+  const put = (dir: string, name: string, lines: object[]) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), lines.map(j).join("\n") + "\n");
+  };
+  try {
+    const cid = "5b1e2c3d-1111-4222-8333-944455556666";
+    put(join(root, "claude", "projects", "-work-app"), `${cid}.jsonl`, [{ type: "user", uuid: "u1", cwd: "/work/app", message: { role: "user", content: "fix it" } }]);
+    const xid = "01a2807a-adb3-7661-9c7f-e424dcd1d20a";
+    put(join(root, "codex", "sessions", "2025", "01", "02"), `rollout-2025-01-02T05-10-53-${xid}.jsonl`, [
+      { type: "session_meta", payload: { id: xid, cwd: "/work/cx", thread_source: "user" } },
+      { type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "u1", content: [{ type: "text", text: "add tests" }] } } },
+    ]);
+    const pid = "5b1e2c3d-9999-4aaa-8bbb-cccccccccccc";
+    put(join(root, "pi", "sessions", "--work-pi--"), `2026-12-17T00-00-00-000Z_${pid}.jsonl`, [
+      { type: "session", version: 3, id: pid, cwd: "/work/pi" },
+      { type: "message", id: "1", message: { role: "user", content: [{ type: "text", text: "draw a cat" }] } },
+    ]);
+    // A year old, and found all the same.
+    assert.deepEqual(findSession(xid), { provider: "codex", sessionId: xid, cwd: "/work/cx", title: "add tests" });
+    assert.equal(findSession(cid)?.cwd, "/work/app");
+    assert.equal(findSession(pid.toUpperCase())?.provider, "pi");
+    // The start of an id; one that two sessions share needs more, or its CLI.
+    assert.equal(findSession("01a2807a")?.sessionId, xid);
+    assert.throws(() => findSession("5b1e2c3d"), /More than one session/);
+    assert.equal(findSession("5b1e2c3d", "pi")?.sessionId, pid);
+    assert.equal(findSession(xid, "claude"), null);
+    assert.equal(findSession("deadbeef-0000"), null);
+    assert.equal(findSession("short"), null);
+  } finally {
+    for (const [k, v] of Object.entries(env)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

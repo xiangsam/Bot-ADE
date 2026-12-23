@@ -334,3 +334,27 @@ test("an ended agent's long chat is put away while closed, keeps what the sideba
   assert.ok(s.items.has("a1499:0"));
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("a long chat left is kept a while (going back shows it at once); past six, the one left longest is put away", async () => {
+  const { SHELVE_KEEP } = await import("../src/agents.ts");
+  const mgr: any = new AgentManager();
+  const ids = Array.from({ length: SHELVE_KEEP + 1 }, (_, i) => `e${i}`);
+  for (const id of ids) {
+    const s = new Session(id, "claude", { id, address: `t-${id}`, cwd: "/tmp", state: "exited", labels: {} } as any);
+    for (let i = 0; i < 2100; i++) s.upsert(i % 2 ? reply(i) : user(i));
+    mgr.sessions.set(id, s);
+  }
+  mgr.closeChat("e0");
+  assert.equal(mgr.sessions.get("e0").shelved, undefined, "kept, not read again on return");
+  // Back to it: nothing pending for it any more.
+  mgr.openChat("e0");
+  assert.equal(mgr.leaving.has("e0"), false);
+  for (const id of ids) mgr.closeChat(id);
+  assert.ok(mgr.sessions.get("e0").shelved, "the one left longest ago is put away");
+  for (const id of ids.slice(1)) assert.equal(mgr.sessions.get(id).shelved, undefined);
+  // In time, the rest go too.
+  mgr.shelveLater(mgr.sessions.get("e1"), 5);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(mgr.sessions.get("e1").shelved);
+  for (const t of mgr.leaving.values()) clearTimeout(t);
+});

@@ -266,3 +266,36 @@ test("a terminal on a machine added to herdr-core (machine/t7) isn't this machin
   assert.equal(r.mgr.sessions.has("old"), false);
   assert.equal(r.mgr.state.state.kept.old, undefined);
 });
+
+test("resumeSession: a session id alone finds its CLI and folder, and starts a new agent that resumes it", async () => {
+  const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const root = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "ade-resume-"));
+  const was = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = join(root, "codex");
+  try {
+    const work = join(root, "work");
+    mkdirSync(work, { recursive: true });
+    const xid = "01a2807a-adb3-7661-9c7f-e424dcd1d20a";
+    const day = join(root, "codex", "sessions", "2025", "01", "02");
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, `rollout-2025-01-02T05-10-53-${xid}.jsonl`), [
+      { type: "session_meta", payload: { id: xid, cwd: work, thread_source: "user" } },
+      { type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "u1", content: [{ type: "text", text: "add tests" }] } } },
+    ].map((o) => JSON.stringify(o)).join("\n") + "\n");
+    const r = rig();
+    const v = await r.mgr.resumeSession({ sessionId: "01a2807a" });
+    const run = r.calls.find(([m]) => m === "terminal.run")![1];
+    assert.equal(run.cwd, work);
+    assert.equal(run.labels["ade-provider"], "codex");
+    assert.equal(run.labels["ade-session"], xid);
+    assert.ok(run.argv.includes(xid), JSON.stringify(run.argv));
+    assert.ok(v.id);
+    // Once ADE has it, the same id opens that agent instead of a second one.
+    assert.equal((await r.mgr.resumeSession({ sessionId: xid })).id, v.id);
+    await assert.rejects(r.mgr.resumeSession({ sessionId: "deadbeef-0000" }), (e: any) => e.kind === "not_found");
+    await assert.rejects(r.mgr.resumeSession({ sessionId: "x" }), /first 8 characters/);
+  } finally {
+    was === undefined ? delete process.env.CODEX_HOME : (process.env.CODEX_HOME = was);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
