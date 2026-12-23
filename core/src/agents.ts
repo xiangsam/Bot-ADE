@@ -375,6 +375,11 @@ export class Session {
   typedMs?: number;
   /** The last thing being typed into it (see `inOrder`). */
   typing?: Promise<void>;
+  /** Its CLI being resumed, and a message waking it (until that message waits for the CLI). */
+  resuming?: Promise<AgentView>;
+  waking?: Promise<unknown>;
+  /** An answer to its prompt going in: the next one waits for it. */
+  answering?: Promise<unknown>;
   /** A rewind call of ours under way (its /rewind still being typed and chosen). */
   rewindCall?: boolean;
   rewinding?: {
@@ -594,12 +599,12 @@ interface TermStream {
 export class AgentManager extends EventEmitter {
   hc?: HcClient;
   private sessions = new Map<string, Session>();
-  /** Open chats, and where the app's window of each begins (a place in its session's `order`). */
+  /** Open chats, and the earliest place (in the session's `order`) any client's window of it begins.
+   * Each client (the app, a phone, another Mac) has a window of its own: `chat.items` says where its
+   * rows are, and a client passes over those it doesn't hold. */
   private openChats = new Map<string, number>();
   /** Codex command rows made so far (their ids). */
   private commandRows = 0;
-  /** Where a window opened around an old message ends (absent: it runs to the end, live). */
-  private chatEnd = new Map<string, number>();
   /** Worktrees whose branch is being renamed from their agent's title. */
   private naming = new Set<string>();
   private streams = new Map<string, TermStream>();
@@ -640,6 +645,8 @@ export class AgentManager extends EventEmitter {
     const hc = new HcClient();
     hc.on("log", (s) => this.emit("log", `hc: ${s}`));
     hc.on("exit", (err) => {
+      // An older connection's end says nothing about the one that replaced it.
+      if (this.hc && this.hc !== hc && !this.hc.closed) return;
       this.connected = false;
       this.emit("connection", { connected: false, error: String(err?.message ?? err) });
       for (const s of this.streams.values()) this.emit("term.closed", { stream: s.stream, reason: "disconnected" });
@@ -686,6 +693,8 @@ export class AgentManager extends EventEmitter {
         this.emit("agent.removed", { id: s.id });
       }
     }
+    // It went away meanwhile (the calls above allow for a failed answer): tried again, not "connected".
+    if (hc.closed) throw new HcError("herdr-core went away while connecting.", "disconnected");
     this.connected = true;
     this.hcProblem = undefined;
     this.emit("connection", { connected: true, version: hc.version });
@@ -735,8 +744,12 @@ export class AgentManager extends EventEmitter {
     if (s) {
       // A resumed agent moves to a new terminal; keep the newest live one.
       if (s.term.address !== t.address && s.term.state === "live" && t.state !== "live") return s;
+      const was = s.term.state;
       s.term = { ...s.term, ...t };
       if (labels[L.session]) s.sessionId = labels[L.session];
+      // Ended or back while its events were missed: its transcript is followed only while it runs.
+      if (was === "live" && s.term.state !== "live") s.tail?.rest();
+      else if (was !== "live" && s.term.state === "live") s.tail?.wake();
       return s;
     }
     s = new Session(id, provider, t);
@@ -916,7 +929,7 @@ export class AgentManager extends EventEmitter {
         if (t > latest) latest = t;
         if (it.kind === "user") it = withTextImages(stripFeed(it));
         // Claude's command rows, but not old ones replayed from transcripts at start.
-        if (it.kind === "command" && !s.items.has(it.id) && it.ts && Date.parse(it.ts) > this.startedMs) this.noteCommand(s.provider, it.text.split(" ")[0]);
+        if (it.kind === "command" && !s.items.has(it.id) && it.ts && Date.parse(it.ts) > this.startedMs) this.rememberCommand(s.provider, it.text.split(" ")[0]);
         // The projector knows nothing of sub-agent progress: keep what the row had.
         const prev = it.kind === "tool" && (!it.progress || it.workflow) ? s.items.get(it.id) : undefined;
         if (it.kind === "tool" && prev?.kind === "tool") {
@@ -1040,7 +1053,11 @@ export class AgentManager extends EventEmitter {
         if (s) {
           s.term.state = type === "finished" ? "finished" : s.term.state;
           // Nothing more will be written: one last read, then no polling until a resume.
-          if (s.term.state !== "live") s.tail?.rest();
+          if (s.term.state !== "live") {
+            s.tail?.rest();
+            // Nobody has its chat open: a long one is put away, as when its chat is left.
+            if (!this.openChats.has(s.id)) this.shelveLater(s);
+          }
           s.term.exit_code = data.exit_code;
           s.term.finished_ms = data.finished_ms ?? Date.now();
           s.term.status = null;
@@ -1741,6 +1758,8 @@ export class AgentManager extends EventEmitter {
     prompt?: string;
     /** Files for the first message: staged ones (`stageFile`) move into the agent's folder. */
     images?: string[];
+    /** The files its text names by path: staged ones move too, and the text follows them. */
+    files?: string[];
     title?: string;
     model?: string;
     mode?: string;
@@ -1819,7 +1838,7 @@ export class AgentManager extends EventEmitter {
     const full: HcTerminal = { ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd };
     const s = this.adopt(full)!;
     const images = this.claimStaged(id, p.images);
-    const first = p.prompt?.trim() ?? "";
+    const first = this.claimNamed(id, p.prompt?.trim() ?? "", p.files);
     // Codex attaches an image only as a paste: kept for the first send. The saved text names the
     // files too, so a restart before it goes still sends them, as paths.
     if (images.length && s.provider === "codex") s.pendingImages = { text: first, images };
@@ -1976,8 +1995,9 @@ export class AgentManager extends EventEmitter {
     for (const [id, list] of Object.entries(q)) {
       const s = this.sessions.get(id);
       if (!s || s.term.state !== "live") {
-        // Gone or ended: its queue goes with it only when it is archived; an ended one keeps it.
-        if (!s) delete q[id];
+        // Gone or ended: its queue goes with it only when it is archived; an ended one keeps it, and
+        // so does one still on record (herdr-core's list didn't come, so it isn't back yet).
+        if (!s && !this.state.state.kept?.[id]) delete q[id];
         continue;
       }
       const st = this.viewState(s);
@@ -2036,7 +2056,14 @@ export class AgentManager extends EventEmitter {
     return this.view(s);
   }
 
+  /** One at a time per agent: a second Resume (or message) meanwhile gets the same CLI. */
   async resume(id: string): Promise<AgentView> {
+    const s = this.need(id);
+    s.resuming ??= this.resumeNow(id).finally(() => (s.resuming = undefined));
+    return s.resuming;
+  }
+
+  private async resumeNow(id: string): Promise<AgentView> {
     const shelvedOne = this.sessions.get(id);
     if (shelvedOne) this.unshelve(shelvedOne);
     const hc = this.needHc();
@@ -2109,7 +2136,7 @@ export class AgentManager extends EventEmitter {
 
   /** Remember a slash command sent to a CLI. Only a bare "/name" counts (a message that merely
    * starts with a slash, "/tmp is full", does not), and only one sent or recorded from now on. */
-  private noteCommand(provider: ProviderId, text: string) {
+  private rememberCommand(provider: ProviderId, text: string) {
     const name = /^\/([A-Za-z0-9][\w:.-]{0,63})$/.exec(text.trim())?.[1];
     if (!name) return;
     const all = { ...(this.state.state.usedCommands ?? {}) };
@@ -2123,8 +2150,17 @@ export class AgentManager extends EventEmitter {
   async send(id: string, text: string, images: string[] = []) {
     const s = this.need(id);
     s.written = true;
+    // Another message is waking it: this one goes after it.
+    if (s.waking) {
+      await s.waking.catch(() => {});
+      return this.send(id, text, images);
+    }
     // Snoozed (or ended with a session to go back to): the message wakes it.
-    if (s.term.state !== "live" && this.wakes(s)) return this.wakeWith(s, text, images);
+    if (s.term.state !== "live" && this.wakes(s)) {
+      const waking = this.wakeWith(s, text, images).finally(() => (s.waking = undefined));
+      s.waking = waking;
+      return waking;
+    }
     // Its first message (or the one that woke it) still waits for the CLI: this one goes after it.
     if (s.term.state === "live" && s.pendingPrompt && !text.startsWith("/") && (text.trim() || images.length)) {
       this.queueMessage(s.id, text, images);
@@ -2305,7 +2341,7 @@ export class AgentManager extends EventEmitter {
   private async wakeWith(s: Session, text: string, images: string[]) {
     await this.resume(s.id);
     if (!text.trim() && !images.length) return { started: false };
-    this.noteCommand(s.provider, text);
+    this.rememberCommand(s.provider, text);
     if (images.length && s.provider === "codex") s.pendingImages = { text, images };
     this.setPending(s, [text, images.map(pathArg).join(" ")].filter((x) => x.trim()).join("\n"));
     this.markDirty(s.id);
@@ -2345,7 +2381,7 @@ export class AgentManager extends EventEmitter {
 
   private async sendNow(s: Session, text: string, images: string[] = []) {
     const hc = this.needHc();
-    this.noteCommand(s.provider, text);
+    this.rememberCommand(s.provider, text);
     if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
     if (s.restoreClear) await s.restoreClear;
     // A message that starts a turn: the files as they are now, before the agent touches them.
@@ -3161,7 +3197,44 @@ export class AgentManager extends EventEmitter {
     s.rewinding = r;
   }
 
+  /** Answer the prompt on screen (`option`), or press keys. Answers go in one at a time, each only
+   * into the question it was given for: a second press must not answer the one that comes next. */
   async keys(id: string, keys: string[], option?: string, text?: string) {
+    const s = this.need(id);
+    if (!option || s.rewinding) return this.keysNow(id, keys, option, text);
+    const before = s.answering;
+    const mine = (async () => {
+      await before?.catch(() => {});
+      return this.keysNow(id, await this.keysFor(s, option), option, text);
+    })();
+    s.answering = mine;
+    try {
+      return await mine;
+    } finally {
+      if (s.answering === mine) s.answering = undefined;
+    }
+  }
+
+  /** The keys for `option` as the screen stands now (the terminal may have moved the selection).
+   * Refused when the question is no longer there. */
+  private async keysFor(s: Session, option: string): Promise<string[]> {
+    const hc = this.needHc();
+    const card = s.prompt;
+    const find = (c: PromptCard | null) => (c?.submit?.label === option ? c.submit : c?.options.find((o) => o.label === option));
+    for (let tries = 0; card && tries < 3; tries++) {
+      // A screen caught mid-redraw is looked at again.
+      if (tries) await new Promise((r) => setTimeout(r, 150));
+      const screen = await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null);
+      // It can't be read: the card as it was last seen.
+      const now = screen ? parsePrompt(screen.text ?? "") : card;
+      const o = now && sameQuestion(now.question, card.question) ? find(now) : undefined;
+      if (o) return o.keys;
+    }
+    void this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus);
+    throw new HcError("That question is no longer on screen.", "stale_prompt");
+  }
+
+  private async keysNow(id: string, keys: string[], option?: string, text?: string) {
     const hc = this.needHc();
     const s = this.need(id);
     // The rewind's last step, answered on ADE's card.
@@ -3173,7 +3246,8 @@ export class AgentManager extends EventEmitter {
     }
     // Arrow menus: the selection may have moved in the terminal since the card was drawn;
     // re-read the screen and use the keys for the option as it stands now.
-    if (option && keys.some((k) => k === "up" || k === "down")) {
+    // (Any other prompt's answer had this done by keysFor.)
+    if (rewinding && option && keys.some((k) => k === "up" || k === "down")) {
       const screen = await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null);
       const card = parsePrompt(screen?.text ?? "");
       const fresh = card?.submit?.label === option ? card.submit : card?.options.find((o) => o.label === option);
@@ -3321,6 +3395,8 @@ export class AgentManager extends EventEmitter {
     const v = this.view(s);
     if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address }).catch(() => {});
     await hc.call("terminal.rm", { terminal: s.term.address }).catch(() => {});
+    // Archived meanwhile, by a second request.
+    if (this.sessions.get(id) !== s) return;
     if (!o.forget) this.state.state.archived.unshift({
       id,
       provider: s.provider,
@@ -3461,7 +3537,8 @@ export class AgentManager extends EventEmitter {
   /** The resumes that came due: sent, or queued behind a turn or a prompt. */
   private async tickResumes(now: number) {
     const all = this.state.state.resumeAt;
-    if (!all) return;
+    // Without herdr-core nothing can be sent: they wait for it.
+    if (!all || !this.connected) return;
     let changed = false;
     for (const [id, r] of Object.entries(all)) {
       const due = resumeDue(r.at, now);
@@ -3476,7 +3553,10 @@ export class AgentManager extends EventEmitter {
         if (state === "working" || state === "blocked" || state === "starting") this.queueMessage(id, r.text);
         // Ended: a snoozed or resumable one is woken by it, as a message the user sent would.
         else if (state !== "ended" || this.wakes(s)) await this.send(id, r.text);
-      } catch {}
+      } catch (e) {
+        this.emit("log", `continue ${id}: ${(e as Error)?.message ?? e}`);
+        this.emit("notice", { text: `Couldn't send “${clip(r.text, 40)}” to ${this.view(s).title}: ${(e as Error)?.message ?? e}`, tone: "error" });
+      }
       this.markDirty(id);
     }
     if (!changed) return;
@@ -3515,6 +3595,12 @@ export class AgentManager extends EventEmitter {
   stageFile(name: string, base64: string): { path: string } {
     const bytes = Buffer.from(String(base64), "base64");
     if (bytes.length > STAGE_MAX_BYTES) throw new Error("That file is over 25 MiB.");
+    this.sweepStaged();
+    return { path: writeUpload(join(adeHome(), "files", "new"), name, bytes) };
+  }
+
+  /** Staged files no agent took in a day are let go. */
+  sweepStaged() {
     const dir = join(adeHome(), "files", "new");
     try {
       for (const f of readdirSync(dir)) {
@@ -3522,7 +3608,18 @@ export class AgentManager extends EventEmitter {
         if (Date.now() - statSync(p).mtimeMs > 86_400_000) rmSync(p, { force: true });
       }
     } catch {}
-    return { path: writeUpload(dir, name, bytes) };
+  }
+
+  /** Staged files a first message names by path move as well; the text with their new paths. */
+  private claimNamed(id: string, text: string, files: unknown): string {
+    const named = (Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && !!f);
+    // The longest first: "a.ts" is also the start of "a.tsx".
+    for (const f of named.sort((a, b) => b.length - a.length)) {
+      if (!text.includes(f)) continue;
+      const [to] = this.claimStaged(id, [f]);
+      if (to && to !== f) text = text.split(f).join(to);
+    }
+    return text;
   }
 
   /** The first message's files: staged ones move into the agent's own folder, others stay as given. */
@@ -3586,7 +3683,7 @@ export class AgentManager extends EventEmitter {
       e.kind = "too_far";
       throw e;
     }
-    if (this.openChats.has(id)) this.openChats.set(id, Math.min(from, this.openChats.get(id)!));
+    this.windowFrom(id, from);
     return { items: s.list(from, to), more: from };
   }
 
@@ -3613,9 +3710,7 @@ export class AgentManager extends EventEmitter {
     if (at === undefined) throw new Error("That message is no longer in the conversation.");
     const from = Math.max(0, at - 20);
     const to = Math.min(s.order.length, from + CHAT_WINDOW);
-    this.openChats.set(id, from);
-    if (to < s.order.length) this.chatEnd.set(id, to);
-    else this.chatEnd.delete(id);
+    this.windowFrom(id, from);
     return { items: s.list(from, to), more: from, later: s.order.length - to };
   }
 
@@ -3623,16 +3718,10 @@ export class AgentManager extends EventEmitter {
   chatLater(id: string, after: string, limit = CHAT_WINDOW): { items: ChatItem[]; later: number } {
     const s = this.need(id);
     const at = s.pos.get(after);
-    if (at === undefined) {
-      // Lost its place: live again, rather than a window that holds back everything new.
-      this.chatEnd.delete(id);
-      return { items: [], later: 0 };
-    }
+    // Lost its place: live again, rather than a window that holds back everything new.
+    if (at === undefined) return { items: [], later: 0 };
     const from = at + 1;
     const to = Math.min(s.order.length, from + Math.max(1, Math.min(limit, CHAT_WINDOW)));
-    // Reached the end: the window is the live one again, new items come as they are written.
-    if (to < s.order.length) this.chatEnd.set(id, to);
-    else this.chatEnd.delete(id);
     return { items: s.list(from, to), later: s.order.length - to };
   }
 
@@ -3655,31 +3744,35 @@ export class AgentManager extends EventEmitter {
 
   private chatWindow(s: Session): { items: ChatItem[]; more: number } {
     const from = Math.max(0, s.order.length - CHAT_OPEN);
-    this.openChats.set(s.id, from);
-    this.chatEnd.delete(s.id);
+    // Another client may hold it from further back.
+    this.openChats.set(s.id, Math.min(from, this.openChats.get(s.id) ?? from));
     return { items: s.list(from), more: from };
   }
 
-  /** The chat changed past patching (a rewind, a new session): the app gets its window again. */
-  private resetChat(s: Session) {
-    if (this.openChats.has(s.id)) this.emit("chat.reset", { id: s.id, ...this.chatWindow(s) });
+  /** An open chat's rows are wanted from `from` on, by one client at least. */
+  private windowFrom(id: string, from: number) {
+    const now = this.openChats.get(id);
+    if (now !== undefined && from < now) this.openChats.set(id, from);
   }
 
-  /** Changed items the app holds, or new ones; an old row outside its window waits for its page. */
+  /** The chat changed past patching (a rewind, a new session): every client gets its window again. */
+  private resetChat(s: Session) {
+    if (!this.openChats.has(s.id)) return;
+    this.openChats.set(s.id, Infinity);
+    this.emit("chat.reset", { id: s.id, ...this.chatWindow(s) });
+  }
+
+  /** Changed items, each with its place in the chat (`at`): a client holding rows `more` to
+   * `more + length` updates those, adds what comes after, and leaves the rest for its page. Rows
+   * older than any client's window aren't sent at all. */
   private emitItems(s: Session, changed: ChatItem[]) {
     const from = this.openChats.get(s.id) ?? 0;
-    // A window opened around an old message ends where it ends: what comes after waits its page.
-    const end = this.chatEnd.get(s.id) ?? Infinity;
-    const shown = from || end < Infinity ? changed.filter((it) => {
-      const p = s.pos.get(it.id) ?? Infinity;
-      return p >= from && (p < end || end === Infinity);
-    }) : changed;
-    if (shown.length) this.emit("chat.items", { id: s.id, items: shown });
+    const items = changed.filter((it) => (s.pos.get(it.id) ?? -1) >= from);
+    if (items.length) this.emit("chat.items", { id: s.id, items, at: items.map((it) => s.pos.get(it.id)!) });
   }
 
   closeChat(id: string) {
     this.openChats.delete(id);
-    this.chatEnd.delete(id);
     const s = this.sessions.get(id);
     if (s) this.shelveLater(s);
   }
@@ -3724,8 +3817,11 @@ export class AgentManager extends EventEmitter {
       const chat = c;
       chat.onChange = (changed, reset) => {
         if (this.subChats.get(key) !== chat) return;
-        if (reset) this.emit("chat.reset", { id: key, ...chat.window(CHAT_WINDOW), sub: chat.header });
-        else if (changed.length) this.emit("chat.items", { id: key, items: changed });
+        if (reset) {
+          chat.from = Infinity;
+          this.emit("chat.reset", { id: key, ...chat.window(CHAT_WINDOW), sub: chat.header });
+        }
+        else if (changed.length) this.emit("chat.items", { id: key, items: changed, at: changed.map((it) => chat.pos.get(it.id) ?? -1) });
       };
       this.subChats.set(key, c);
     }
@@ -3971,8 +4067,8 @@ export class AgentManager extends EventEmitter {
   private async cleanupFacts(w: Worktree, prefs: CleanupPrefs): Promise<CleanupFacts> {
     const sessions = this.inWorktree(w.id).map((s) => this.view(s));
     const archived = this.state.state.archived.filter((a) => a.worktree?.path === w.path).map((a) => a.archivedMs ?? 0);
-    let st = await worktreeStatus(w);
-    // Git can't read it (its repo moved, a broken .git file): as if it weren't there.
+    // Git can't read it (its repo moved, a broken .git file or index): as if it weren't there.
+    let st: WorktreeStatus = await worktreeStatus(w).catch(() => ({ dirty: 0, ahead: 0, merged: false, exists: false, detached: false }));
     if (st.exists && !(await git(w.path, ["rev-parse", "--git-dir"]).then(() => true, () => false))) st = { ...st, exists: false };
     // Kept whatever else holds (gone, changed, detached): the rest of git isn't asked.
     if (!st.exists || st.dirty > 0 || st.detached)
@@ -4147,6 +4243,7 @@ export class AgentManager extends EventEmitter {
       for (const it of s.items.values()) for (const p of it.imagePaths ?? []) used.add(p);
       for (const p of s.shelved?.images ?? []) used.add(p);
     }
+    for (const c of this.subChats.values()) for (const it of c.items.values()) for (const p of (it as { imagePaths?: string[] }).imagePaths ?? []) used.add(p);
     return used;
   }
 
@@ -4172,9 +4269,19 @@ export class AgentManager extends EventEmitter {
     return this.state.state.archived;
   }
 
+  private restoring = new Map<string, Promise<AgentView>>();
+  /** One at a time per agent: pressed twice, it still gets one CLI. */
   async restoreArchived(archivedId: string): Promise<AgentView> {
-    const a = this.state.state.archived.find((x) => x.id === archivedId);
-    if (!a) throw new Error("Not found in archive");
+    let r = this.restoring.get(archivedId);
+    if (!r) this.restoring.set(archivedId, (r = this.restoreNow(archivedId).finally(() => this.restoring.delete(archivedId))));
+    return r;
+  }
+
+  private async restoreNow(archivedId: string): Promise<AgentView> {
+    const found = this.state.state.archived.find((x) => x.id === archivedId);
+    if (!found) throw new Error("Not found in archive");
+    // A copy: a restore that fails leaves the archive's record as it was.
+    const a = { ...found };
     const hc = this.needHc();
     const provider = a.provider as ProviderId;
     const def = PROVIDERS[provider];
@@ -4409,7 +4516,8 @@ export class AgentManager extends EventEmitter {
    * goes. With uncommitted changes it refuses (kind "dirty") unless `force`. */
   async removeWorktree(id: string, force = false, o: { auto?: boolean } = {}): Promise<{ branchDeleted: boolean }> {
     const w = this.needWorktree(id);
-    if (!force) {
+    // (A repo that is gone: git can't say, and the folder stays anyway, see below.)
+    if (!force && existsSync(w.repo)) {
       const st = await worktreeStatus(w);
       if (st.dirty) {
         const e: any = new Error(`${w.branch} has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"}.`);
@@ -4952,7 +5060,8 @@ export class AgentManager extends EventEmitter {
   private dreaming = false;
 
   private dreamState(): DreamSetting {
-    const d = dreamSetting(this.state.state.dream);
+    // The same object each time: a dream under way writes to the one it holds.
+    const d = Object.assign(this.state.state.dream ?? {}, dreamSetting(this.state.state.dream)) as DreamSetting;
     this.state.state.dream = d;
     return d;
   }
@@ -5460,6 +5569,12 @@ export class AgentManager extends EventEmitter {
 
 /** A terminal on a machine added to this herdr-core (its address is `machine/t7`), not this one's. */
 export const onOtherMachine = (address: string | undefined) => !!address && address.includes("/");
+
+/** The same question, read twice: a status line caught above it may have ticked ("✻ Working (12s)"). */
+export function sameQuestion(a: string, b: string): boolean {
+  const still = (q: string) => q.replace(/^[^\p{L}\p{N}$]+/gmu, "").replace(/\b\d+(\.\d+)?\s?(ms|s|m|h)\b/g, "#");
+  return still(a) === still(b);
+}
 
 /** A planned resume: not yet, send now, or too long past to send (over 12 hours: ADE was closed). */
 export function resumeDue(at: number, now: number): "wait" | "send" | "stale" {

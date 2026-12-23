@@ -53,6 +53,23 @@ test("an update to a row the app doesn't hold waits for its page; new and held r
   assert.deepEqual(sent, ["a999", "u1000"]);
 });
 
+test("two clients on one chat: one paging back or jumping far doesn't stop the rows the other needs", () => {
+  const { mgr, s } = managerWith(1000);
+  (mgr as any).chatWindow(s); // the app
+  mgr.chatPage("x", undefined, undefined, `u${1000 - CHAT_OPEN}`); // …pages back
+  (mgr as any).chatWindow(s); // a phone opens it on its latest
+  const sent: [string, number][] = [];
+  mgr.on("chat.items", (d: any) => d.items.forEach((it: any, i: number) => sent.push([it.id, d.at[i]])));
+  const old = 1000 - CHAT_OPEN - 2;
+  s.upsert({ ...reply(old + 1), text: "edited" });
+  (mgr as any).emitItems(s, [s.items.get(`a${old + 1}`)]);
+  assert.deepEqual(sent, [[`a${old + 1}`, old + 1]], "the app's older row still updates");
+  mgr.chatAround("x", "u10"); // the app jumps far back
+  s.upsert(user(1000));
+  (mgr as any).emitItems(s, [s.items.get("u1000")]);
+  assert.deepEqual(sent.at(-1), ["u1000", 1000], "the phone still hears the new message");
+});
+
 test("a session finds its first and latest message of the user's without walking the chat each time", () => {
   const s = new Session("y", "codex", { id: "t", state: "live", labels: {} } as any);
   assert.equal(s.firstUser(), undefined);
@@ -264,13 +281,16 @@ test("a jump far back opens a window around the message; later pages run to the 
   assert.equal(w.more, 0);
   assert.equal(w.items.length, CHAT_WINDOW);
   assert.equal(w.later, 1000 - CHAT_WINDOW);
-  // New items past the window wait for their page; one inside it still updates.
+  // Rows say where they are: another client's live chat gets the new ones, and the one holding this
+  // window tells them from its own (more to more + length) by their place.
   const sent: string[] = [];
-  mgr.on("chat.items", (d: any) => sent.push(...d.items.map((it: any) => it.id)));
+  const at: number[] = [];
+  mgr.on("chat.items", (d: any) => (sent.push(...d.items.map((it: any) => it.id)), at.push(...d.at)));
   s.upsert(user(1000));
   s.upsert({ ...reply(11), text: "edited" });
   (mgr as any).emitItems(s, [s.items.get("u1000"), s.items.get("a11")]);
-  assert.deepEqual(sent, ["a11"]);
+  assert.deepEqual(sent, ["u1000", "a11"]);
+  assert.deepEqual(at, [1000, 11]);
   // Paging forward to the end makes it live: new items go out again.
   let after = w.items.at(-1)!.id;
   for (;;) {
@@ -282,7 +302,7 @@ test("a jump far back opens a window around the message; later pages run to the 
   assert.equal(after, "u1000");
   s.upsert(reply(1001));
   (mgr as any).emitItems(s, [s.items.get("a1001")]);
-  assert.deepEqual(sent, ["a11", "a1001"]);
+  assert.deepEqual(sent, ["u1000", "a11", "a1001"]);
 });
 
 test("an ended agent's long chat is put away while closed, keeps what the sidebar shows, and comes back whole", async () => {

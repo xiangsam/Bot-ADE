@@ -143,18 +143,21 @@ export class Updater {
       const total = Number(r.headers.get("content-length")) || 0;
       const hash = createHash("sha256");
       const file = createWriteStream(dmg);
+      // A full disk ends the download, rather than leave it waiting for a drain that never comes.
+      const failed = new Promise<never>((_, rej) => file.once("error", rej));
+      failed.catch(() => {});
       let got = 0;
       let shown = 0;
       for await (const chunk of r.body as any as AsyncIterable<Uint8Array>) {
         hash.update(chunk);
         got += chunk.length;
-        if (!file.write(chunk)) await new Promise((res) => file.once("drain", res));
+        if (!file.write(chunk)) await Promise.race([new Promise((res) => file.once("drain", res)), failed]);
         if (total && got / total - shown >= 0.02) {
           shown = got / total;
           this.set({ progress: Math.min(0.99, shown) });
         }
       }
-      await new Promise<void>((res, rej) => file.end((e?: Error | null) => (e ? rej(e) : res())));
+      await Promise.race([new Promise<void>((res, rej) => file.end((e?: Error | null) => (e ? rej(e) : res()))), failed]);
       if (hash.digest("hex") !== want) throw new Error("The download doesn't match its checksum.");
       // The app out of the image, its signature checked, and that it is the version expected.
       rmSync(stage, { recursive: true, force: true });

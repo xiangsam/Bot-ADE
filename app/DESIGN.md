@@ -165,7 +165,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **Sessions dialog** (⇧⌘A, File menu, ⌘K, New Agent's "Open Existing Session…"): two tabs.
   *From the CLIs* lists Claude Code, Codex and Pi sessions of the last 30 days that ADE doesn't
   hold, newest first, as "Provider · when · N messages · folder" (the folder last, as it is what
-  a narrow row cuts). Open resumes it in a new agent in its own folder; a session written in the
+  a narrow row cuts). Every online machine's are in the list, its name first. Open resumes it in a new agent in its own folder; a session written in the
   last two minutes asks first, as its CLI may still run in a terminal. *Archived* is as before.
 - **Fork** (agent menu, ⌘K): a new agent "<title> (fork)" from the CLI's own fork, in the same
   folder; it shows the source conversation until its own transcript is written.
@@ -188,8 +188,9 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **File links in replies**: a project path in prose or a code span (`src/app.ts`, `a.txt:12`)
   becomes a link in the link colour; code keeps its well but takes the link's colour. Clicking
   opens it in the first installed editor at that line (VS Code, Cursor, Windsurf, Zed, Xcode,
-  Sublime), else with `open`. Web links open in the browser. Fenced code and existing links are
-  left alone.
+  Sublime), else with `open`. Web links open in the browser. Fenced code is
+  left alone. A link the reply wrote itself (`[a.ts](src/a.ts:42)`) opens the file too, or says it
+  isn't one of the project's. In Shepherd's replies, full paths inside its agents' folders are links.
 - **Prompt cards say what they ask**: a small icon and label above the title — Permission,
   Question, Plan. A plan from Claude Code's ExitPlanMode reads as Markdown in a scrolling well.
 - **Jumping**: ⌃⌘↑ / ⌃⌘↓ move between your own messages; the agent menu's Go to Message lists them.

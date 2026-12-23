@@ -1,5 +1,5 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { Routine } from "./routines.ts";
 import type { DreamSetting } from "./dream.ts";
 import { homedir } from "node:os";
@@ -156,12 +156,18 @@ export class StateStore {
     const tmp = `${this.path}.${process.pid}.tmp`;
     const fd = openSync(tmp, "w");
     try {
-      writeSync(fd, JSON.stringify(this.state, null, 2));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      try {
+        // All of it or a throw (writeSync may write only a part, on a disk that is nearly full).
+        writeFileSync(fd, JSON.stringify(this.state, null, 2));
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, this.path);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      throw e;
     }
-    renameSync(tmp, this.path);
   }
 
   touchProject(path: string) {

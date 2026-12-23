@@ -24,7 +24,7 @@ import { EVENTS, METHODS, ns, remoteItem, split, SLUG_RE, type MethodSpec, type 
 import { cleanName, decodeLink } from "./pairing.ts";
 import { connectMachine, type ConnectOptions, type MachineTarget } from "./relay-client-link.ts";
 import { backoffMs } from "./relay-server-link.ts";
-import { readJson, remoteDir, writeJson0600 } from "./store.ts";
+import { readJson, readJsonToWrite, remoteDir, writeJson0600 } from "./store.ts";
 import { checkHello, MIN_PROTO, PROTO, RemoteError, type HelloReply, type Tunnel, type TunnelOptions } from "./tunnel.ts";
 
 export type MachineState = "local" | "connecting" | "online" | "offline" | "revoked" | "incompatible" | "removing";
@@ -166,7 +166,9 @@ const CACHED = new Set(["agents.list", "worktrees.list", "archive.list", "bot.ov
 const QUICK = new Set(["archive.list", "archived.search", "agents.search", "worktrees.list"]);
 /** Forwarded calls that do real work on the machine (git, a CLI starting, uploads): given longer. */
 const SLOW = new Set([
-  "agents.create", "agents.put", "agents.putChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "sessions.resume", "scripts.run", "cli.dispatch",
+  // (A message waits its turn at the terminal, up to 45 s: failed sooner, a Retry sends it twice.)
+  "agents.send", "agents.sendQueued", "cli.message",
+  "agents.create", "agents.put", "agents.putChunk", "files.stageChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "sessions.resume", "scripts.run", "cli.dispatch",
   "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff",
   "git.commit", "git.push", "git.pr", "git.createPr", "git.discard", "turns.restore", "term.attach", "chat.output",
 ]);
@@ -260,6 +262,8 @@ export class Hub {
   #revokes: PendingRevoke[];
   #revokesPath: string;
 
+  #keepFile = false;
+
   constructor(o: HubOptions) {
     this.#o = o;
     this.#t = { ...DEFAULT_TIMING, ...o.timing };
@@ -272,7 +276,14 @@ export class Hub {
     const pend = readJson<unknown>(this.#revokesPath, []);
     this.#revokes = (Array.isArray(pend) ? pend : []).filter((r): r is PendingRevoke => !!r && str(r.name) && str(r.device) && str(r.command));
     this.#macName = cleanName(o.macName ?? hostname().replace(/\.local$/, "")) || "Mac";
-    const recs = readJson<unknown>(this.#path, []);
+    let recs: unknown = [];
+    try {
+      recs = readJsonToWrite<unknown>(this.#path, []);
+    } catch (e: any) {
+      // There, but unreadable: left alone, never written over with an empty list.
+      this.#keepFile = true;
+      o.log(`machines.json: ${e?.message ?? e}`);
+    }
     for (const r of Array.isArray(recs) ? recs : []) {
       if (validRecord(r) && !this.#links.has(r.slug)) this.#links.set(r.slug, new Link(r, this.#now()));
     }
@@ -504,7 +515,7 @@ export class Hub {
     if (link.state !== "online" || !link.tunnel) throw this.#offline(link);
     const t = link.tunnel;
     if (m === "agents.put" && String(p.data ?? "").length > PUT_MAX_B64) throw err("That file is over 4 MiB; attach it again to upload it in parts.", "too_large");
-    if (m === "agents.putChunk" && String(p.data ?? "").length > CHUNK_MAX_B64) throw err("A part of an upload is at most 1 MiB.", "too_large");
+    if ((m === "agents.putChunk" || m === "files.stageChunk") && String(p.data ?? "").length > CHUNK_MAX_B64) throw err("A part of an upload is at most 1 MiB.", "too_large");
     if (m === "cli.dispatch") {
       const provider = String(p.provider ?? "claude");
       if (!["claude", "codex", "pi"].includes(provider)) throw err(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`, "refused");
@@ -513,6 +524,8 @@ export class Hub {
     if (m === "cli.message") botText(p.text);
     const q = this.#strip(link, spec, p);
     if (m === "term.attach") return this.#attach(link, String(p.id), q);
+    // Its app places rows by their `at` (see the daemon's chat.open).
+    if (m === "chat.open") q.at = true;
     if (m === "chat.output" && q.offset == null && q.limit == null) return this.#output(link, t, q);
     const r = await this.#call(link, t, m, q);
     const chat = m === "chat.subagent" ? ns(slug, `${q.id}/sub/${q.ref}`) : m === "chat.subagent.page" ? String(p.key) : str(p.id) ? p.id : "";
@@ -835,7 +848,8 @@ export class Hub {
           for (const w of f.waiters.values()) {
             if (!f.link.chats.has(w.chat) && !f.link.subs.has(w.chat)) continue;
             const it = remoteItem(w.item, this.#rewrite(f.link, w.chat));
-            this.#o.emit("chat.items", { id: w.chat, items: [it] });
+            // (-1: a row to update where it is held, never a new one.)
+            this.#o.emit("chat.items", { id: w.chat, items: [it], at: [-1] });
           }
           this.#pump();
         },
@@ -1059,7 +1073,7 @@ export class Hub {
     };
     const chat = async (id: string) => {
       try {
-        const r: any = await t.call("chat.open", { id: split(id)!.id });
+        const r: any = await t.call("chat.open", { id: split(id)!.id, at: true });
         // Closed while it reopened: the close may have reached the daemon first, so close it again.
         if (!link.chats.has(id)) {
           if (link.tunnel === t) await t.call("chat.close", { id: split(id)!.id }).catch(() => {});
@@ -1501,6 +1515,7 @@ export class Hub {
   }
 
   #save(): void {
+    if (this.#keepFile) return;
     try {
       writeJson0600(this.#path, [...this.#links.values()].map((l) => l.rec));
     } catch (e: any) {

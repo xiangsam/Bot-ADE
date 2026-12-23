@@ -20,11 +20,13 @@ const DIFF = `@@ -8,6 +8,8 @@ export function load(path: string) {
 const OTHER = `@@ -0,0 +1,10 @@\n${Array.from({ length: 10 }, (_, i) => `+line ${i + 1}`).join("\n")}`;
 const added = signal<string[]>([]);
 const other = signal(false);
+const agent = signal("a1");
 mount(() => (
   <Window id="main" defaultSize={{ width: 380, height: 560 }}>
     <View class="flex-1 gap-2 bg-sidebar p-3">
       <Button onPress={() => other.set(!other())} accessibilityLabel="Play other file"><Text>Other file</Text></Button>
-      <ReviewDiff diff={other() ? OTHER : DIFF} path={other() ? "src/other.ts" : "src/load.ts"} onComment={(t) => added.update((l) => [...l, t])} />
+      <Button onPress={() => agent.set(agent() === "a1" ? "a2" : "a1")} accessibilityLabel="Play other agent"><Text>Other agent</Text></Button>
+      <ReviewDiff id={agent()} diff={other() ? OTHER : DIFF} path={other() ? "src/other.ts" : "src/load.ts"} onComment={(t) => added.update((l) => [...l, t])} />
       <Text class="font-mono text-[11px] text-foreground">{added().join("\n") || "(nothing added)"}</Text>
     </View>
   </Window>

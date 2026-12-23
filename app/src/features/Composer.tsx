@@ -131,7 +131,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   let lastKey = props.card ? JSON.stringify(props.card) : "";
   effect(() => {
     const key = props.card ? JSON.stringify(props.card) : "";
-    const fresh = !!key && (!hadCard || key !== answeredKey);
+    // The same card sent again (any update of the agent) keeps an answer being typed.
+    const fresh = !!key && (!hadCard || (key !== lastKey && key !== answeredKey));
     // Agent updates re-send an unchanged card; only a different card resets what was scrolled.
     if (key && (!hadCard || key !== lastKey)) readToEnd.set({});
     hadCard = !!key;
@@ -900,10 +901,11 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         <If when={!props.agent.role && props.agent.provider !== "shell"}>
           <View
             role="button"
+            focusable
             accessibilityLabel="Hand Over to Shepherd"
             tooltip={tip("Shepherd follows it as one of its workers and reports in the Inbox; the field locks until you take over")}
             onPress={() => void handOver(props.agent.id)}
-            class="h-[24px] flex-row items-center gap-1 rounded-full px-2 hover:bg-hover active:bg-pressed"
+            class="h-[24px] flex-row items-center gap-1 rounded-full px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >
             <ShepherdAvatar size={15} quiet />
             <Text class="text-[12px] text-muted-foreground">Hand Over</Text>
@@ -1125,6 +1127,9 @@ const goalShown = (a: Agent) => !!a.goal && !(a.goal.status === "achieved" && hi
 /** One line, as the core sends it on. */
 const goalLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** A goal that couldn't be set, for the field that opens again (another one: the first closed). */
+let goalRetry: { id: string; text: string } | undefined;
+
 /** On the composer's top edge: the agent's goal and what to do with it, or a field to set one. */
 function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; onClose: () => void }) {
   const goal = () => (goalShown(props.agent) ? props.agent.goal : undefined);
@@ -1136,8 +1141,10 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
   // live goal to edit, else empty. Never a goal left from another agent.
   effect(() => {
     if (!props.editing) return;
-    props.agent.id;
-    untracked(() => text.set(live() ? goal()!.text : ""));
+    const id = props.agent.id;
+    const again = goalRetry?.id === id ? goalRetry.text : undefined;
+    if (again !== undefined) goalRetry = undefined;
+    untracked(() => text.set(again ?? (live() ? goal()!.text : "")));
     setTimeout(() => field?.focus(), 0);
   });
   effect(() => {
@@ -1150,11 +1157,12 @@ function GoalStrip(props: { agent: Agent; editing: boolean; onEdit: () => void; 
   const submit = async () => {
     if (!ready()) return;
     const typed = goalLine(text());
+    const id = props.agent.id;
     props.onClose();
     // undefined: it failed (null: another change was still going, nothing to redo).
-    if ((await setGoal(props.agent.id, "set", typed)) !== undefined) return;
+    if ((await setGoal(id, "set", typed)) !== undefined) return;
+    goalRetry = { id, text: typed };
     props.onEdit();
-    setTimeout(() => text.set(typed), 0);
   };
   // A question waits in the CLI: /goal would be typed into it. Or its machine is away.
   const asking = () => !!props.agent.prompt || agentOffline(props.agent);

@@ -109,9 +109,9 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `hello` | | `{version, core, connected, hc, machines: Machine[], device}` |
 | `agents.list` | | `Agent[]` (as `app/src/lib/core.ts` declares it) |
 | `agents.create` | `{provider: "claude"\|"codex"\|"pi", cwd?, prompt?, title?, model?, mode?, effort?, fast?, worktree?: {branch?, base?, name?}, scratch?, machine?}` | `Agent`. `machine` is a machine's slug (absent or `"local"`: this Mac); `cwd` is a path there. `scratch: true` needs no `cwd`. Modes and efforts are those `providers.modes` / `providers.efforts` list. |
-| `agents.send` | `{id, text}` | `null` |
+| `agents.send` | `{id, text, mid?}` | `null`. `mid`: the message's own id (8–64 of `\w-`): sent again under it, it goes only if it hadn't. |
 | `agents.keys` | `{id, keys: string[], option?: number, text?}` | `null`: answers the agent's `prompt` card, with an option's `keys` (and `text` for an input row). |
-| `agents.queue` | `{id, text}` | |
+| `agents.queue` | `{id, text, mid?}` | |
 | `agents.unqueue` | `{id, key}` | |
 | `agents.sendQueued` | `{id, key}` | |
 | `agents.interrupt` | `{id}` | |
@@ -145,7 +145,7 @@ Error kinds the phone should know: `phone_refused` (not a phone's to call), `for
 | `agents` | `{agents: Agent[], full?: true}` | Always. With `full`, it is the whole list; without, the agents that changed. Threads change through it too (agents with `role: "bot"`). |
 | `agent.removed` | `{id}` | Always. |
 | `machines` | `{machines: Machine[]}` | Always. |
-| `chat.items` | `{id, items: ChatItem[]}` | For a chat this phone has open: rows that changed and new rows. A row the phone doesn't hold that someone else paged in isn't sent. |
+| `chat.items` | `{id, items: ChatItem[]}` | For a chat this phone has open: rows that changed and new rows. An old row from outside the phone's own window isn't sent: the Mac app and each phone hold their own part of the chat. |
 | `chat.reset` | `{id, items, more}` | For a chat this phone has open: replace what it holds. |
 
 Image paths in chat rows (`imagePaths`) are files on the Mac: the phone gets `""` for each, so it can count them but not fetch them.

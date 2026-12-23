@@ -299,3 +299,70 @@ test("resumeSession: a session id alone finds its CLI and folder, and starts a n
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("two messages to a snoozed agent: one CLI, both kept, in order", async () => {
+  const r = rig();
+  const s = r.add("a", { live: false });
+  r.mgr.state.state.asleep = ["a"];
+  await Promise.all([r.mgr.send("a", "first"), r.mgr.send("a", "second")]);
+  assert.equal(r.calls.filter(([m]) => m === "terminal.run").length, 1);
+  assert.equal(s.pendingPrompt, "first");
+  assert.deepEqual(r.mgr.state.state.queue.a.map((m: any) => m.text), ["second"]);
+});
+
+test("Restore pressed twice starts one CLI; one that fails keeps the archive's record", async () => {
+  const r = rig();
+  const rec = { id: "z", provider: "claude", cwd: tmpdir(), sessionId: "sid-z", archivedMs: now };
+  r.mgr.state.state.archived = [rec];
+  await Promise.all([r.mgr.restoreArchived("z"), r.mgr.restoreArchived("z")]);
+  assert.equal(r.calls.filter(([m]) => m === "terminal.run").length, 1);
+  r.mgr.state.state.archived = [{ ...rec, id: "y" }];
+  r.mgr.canResume = () => false;
+  r.mgr.hc = { call: async () => Promise.reject(new Error("no")) };
+  await assert.rejects(r.mgr.restoreArchived("y"));
+  assert.equal(r.mgr.state.state.archived[0].sessionId, "sid-z");
+});
+
+test("Continue at waits for herdr-core; an ended agent's queue outlives a list that didn't come", async () => {
+  const r = rig();
+  r.add("a");
+  r.mgr.state.state.resumeAt = { a: { at: now - 1000, text: "continue" } };
+  r.mgr.connected = false;
+  await r.mgr.tickResumes(now);
+  assert.ok(r.mgr.state.state.resumeAt.a);
+  r.mgr.state.state.queue = { kept: [{ key: "k", text: "x", images: [], ms: now }], gone: [{ key: "k", text: "x", images: [], ms: now }] };
+  r.mgr.state.state.kept = { kept: { address: "t", cwd: "/w", labels: {} } };
+  r.mgr.followQueues();
+  assert.deepEqual(Object.keys(r.mgr.state.state.queue), ["kept"]);
+});
+
+test("an answer pressed twice goes in once, and never into the question that came next", async () => {
+  const r = rig();
+  const s = r.add("a", { state: "blocked" });
+  const screen = (q: string) => `${q}\n\n❯ 1. Yes\n  2. No\n\nEsc to cancel`;
+  const { parsePrompt } = await import("../src/prompt.ts");
+  let text = screen("Run ls?");
+  const pressed: string[][] = [];
+  r.mgr.hc = {
+    async call(m: string, p: any) {
+      if (m === "terminal.read") return { text };
+      if (m === "terminal.keys") {
+        pressed.push(p.keys);
+        text = screen("Run rm -rf build?");
+      }
+      return {};
+    },
+  };
+  s.prompt = parsePrompt(text);
+  const both = await Promise.allSettled([r.mgr.keys("a", ["1"], "Yes"), r.mgr.keys("a", ["1"], "Yes")]);
+  assert.deepEqual(both.map((x) => x.status), ["fulfilled", "rejected"]);
+  assert.deepEqual(pressed, [["1"]]);
+  // The card held is of a question that is gone.
+  s.prompt = parsePrompt(screen("Run ls?"));
+  await assert.rejects(r.mgr.keys("a", ["1"], "Yes"), /no longer on screen/);
+  assert.equal(pressed.length, 1);
+  // A timer above the question that ticked meanwhile: still the same question.
+  const { sameQuestion } = await import("../src/agents.ts");
+  assert.ok(sameQuestion("✻ Working (12s)\n\nRun ls?", "✽ Working (14s)\n\nRun ls?"));
+  assert.ok(!sameQuestion("$ rm 1\n\nProceed?", "$ rm 2\n\nProceed?"));
+});

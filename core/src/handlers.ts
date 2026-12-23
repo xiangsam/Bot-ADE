@@ -15,6 +15,7 @@ import { EFFORTS, MODES, piCommandsFile } from "./providers.ts";
 import { searchArchived } from "./sessions.ts";
 import { slashCommands } from "./slash.ts";
 import { adeHome } from "./state.ts";
+import { SendOnce } from "./once.ts";
 import { Uploads } from "./uploads.ts";
 
 export type Via = "app" | "cli" | "remote";
@@ -54,6 +55,7 @@ const strings = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string =>
  * images.get, chat.markdown, agents.putChunk, and paged chat.output. */
 export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: CallCtx): string | undefined }): Record<string, Handler> {
   const uploads = new Uploads();
+  const sends = new SendOnce();
   /** The user did something (not the bot's \`ade\`): Shepherd's dream waits until they're away. */
   const user = (c: CallCtx) => {
     if (c?.via !== "cli") mgr.noteUserActivity?.();
@@ -62,7 +64,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.list": () => mgr.list(),
     "agents.create": (p, c) => (user(c), mgr.create(p)),
     // The user's message to Shepherd's General thread takes the other threads' latest with it.
-    "agents.send": (p, c) => (user(c), mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images))),
+    "agents.send": (p, c) => (user(c), sends.run(String(p.id), p.mid, () => mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images)))),
     "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined)),
     "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
     "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
@@ -84,7 +86,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "files.list": (p) => listFiles(mgr.cwdOf(String(p.id)), p ?? {}),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
-    "agents.queue": (p, c) => (user(c), mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" })),
+    "agents.queue": (p, c) => (user(c), sends.run(String(p.id), p.mid, () => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" }))),
     "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
     "agents.sendQueued": (p, c) => (user(c), mgr.sendQueuedNow(String(p.id), String(p.key))),
     "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
@@ -95,6 +97,11 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.putChunk": (p) => {
       mgr.cwdOf(String(p.id)); // not_found for an unknown agent
       return uploads.put(String(p.id), p);
+    },
+    // The same for the first message's files, before there is an agent: staged as files.stage does.
+    "files.stageChunk": (p) => {
+      if (Number(p.seq) === 0) mgr.sweepStaged?.();
+      return uploads.put("new", p);
     },
     "agents.screen": (p) => mgr.readScreen(p.id),
     "chat.open": (p) => mgr.openChat(p.id),
@@ -178,7 +185,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     // same account a paired Mac's terminals already run as).
     "fs.listDirs": (p) => listDirs(String(p?.path ?? "~"), !!p?.all),
     // An image or attachment a chat row names, a page at a time; only what ADE itself wrote.
-    "images.get": (p) => imagePage(String(p?.path ?? ""), p?.offset, p?.limit),
+    "images.get": (p) => imagePage(String(p?.path ?? ""), p?.offset, p?.limit, () => mgr.imagesInUse()),
     // What "/" offers in an agent's composer: the CLI's built-ins, skills and custom commands.
     "agents.commands": (p) => {
       const a = mgr.list().find((x) => x.id === p.id);
@@ -263,12 +270,18 @@ export function listDirs(path: string, all = false): { path: string; dirs: strin
   return { path: at, dirs, truncated };
 }
 
-/** A page of a file under $ADE_HOME/images or $ADE_HOME/files, as base64. */
-export function imagePage(path: string, offset?: unknown, limit?: unknown): { data: string; total: number; ext: string } {
+/** The image files a chat may show from outside Shepherd's own folders. */
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/i;
+
+/** A page of an image, as base64: a file under $ADE_HOME/images or $ADE_HOME/files, or an image a
+ * chat here shows (`shown`: a screenshot the user dropped in from their own folders). */
+export function imagePage(path: string, offset?: unknown, limit?: unknown, shown?: () => ReadonlySet<string>): { data: string; total: number; ext: string } {
   const at = path.startsWith("/") ? real(path) : null;
   const home = real(adeHome());
   const roots = home ? [join(home, "images"), join(home, "files")].map(real).filter((r): r is string => !!r) : [];
-  if (!at || !roots.some((r) => within(at, r) && at !== r)) throw err("Only images Shepherd keeps can be fetched.", "forbidden");
+  const kept = !!at && roots.some((r) => within(at, r) && at !== r);
+  // (Both names: a link called .png doesn't make its target an image.)
+  if (!at || (!kept && !(IMAGE_FILE.test(path) && IMAGE_FILE.test(at) && shown?.().has(path)))) throw err("Only images in Shepherd's chats can be fetched.", "forbidden");
   const st = statSync(at);
   if (!st.isFile()) throw err("That isn't a file.", "not_found");
   const from = Math.max(0, Math.floor(Number(offset) || 0));

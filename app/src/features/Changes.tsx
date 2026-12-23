@@ -1,14 +1,14 @@
 // The changes inspector (⌥⌘0): what an agent changed, as files and their diffs. In a worktree,
 // the whole branch against where it started; anywhere, what isn't committed yet. Plain git, run by
 // the core in the agent's folder: the CLI is never involved.
-import { batch, cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { AlertDialog, Input } from "nsh/base";
 import { commentRange, commentText, numberDiff, type DiffRow } from "../lib/diff";
-import { agentById, agentOffline, errorText, isRemote, machineName, capsOf, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
+import { agentById, agentOffline, errorText, gitDraftOf, keepGitDraft, isRemote, machineName, capsOf, changeScopeOf, discardChanges, draftOf, focusComposer, setDraft, loadChanges, openFile, refreshGit, revealInFinder, setChangeScope, toast, toggleChanges, turnsOf, turnTick, undoTurn, type ChangeScope } from "../store";
 import { Button } from "../ui/Button";
 import { GitBar } from "./Git";
 import { IconButton } from "../ui/Button";
@@ -378,7 +378,7 @@ export function ChangesPanel(props: { id: string }) {
               when={!file()!.binary && hunks()}
               else={<Text class="text-[12px] text-muted-foreground">{file()!.binary ? "A binary file: no text to compare." : "Only its mode changed."}</Text>}
             >
-              <ReviewDiff diff={hunks()} path={file()!.path} onComment={(text) => addComment(props.id, text)} />
+              <ReviewDiff id={props.id} diff={hunks()} path={file()!.path} onComment={(text) => addComment(props.id, text)} />
             </If>
             <If when={cut()}>
               <Text class="text-[11px] text-muted-foreground">{`Showing the first ${MAX_LINES.toLocaleString()} lines.`}</Text>
@@ -403,8 +403,9 @@ function addComment(id: string, text: string) {
 }
 
 /** The changes' diff, numbered, with comments: + on a line (⇧ to take in more) opens a note under
- * the lines chosen; Add to Message puts "path:12-15 — note" in the agent's message. */
-export function ReviewDiff(props: { diff: string; path: string; onComment: (text: string) => void }) {
+ * the lines chosen; Add to Message puts "path:12-15 — note" in the agent's message. A note not
+ * added yet is kept per agent (`id`) and file. */
+export function ReviewDiff(props: { id: string; diff: string; path: string; onComment: (text: string) => void }) {
   const rows = computed(() => numberDiff(props.diff));
   // The rows a note is about (indices), and the note.
   const sel = signal<{ from: number; to: number } | null>(null);
@@ -412,19 +413,53 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   const note = signal("");
   // Lines chosen from the keyboard (⇧↑/⇧↓) before their note opens with Return.
   const marked = signal<{ from: number; to: number } | null>(null);
-  // Another file, or the diff changed: the note's lines may be gone. A reload that brings the same
-  // diff (each turn end reloads) keeps the note being written.
+  /** The note being written, kept (or, empty or gone, let go). */
+  const keep = () => {
+    const r = sel();
+    const { [props.path]: _, ...rest } = gitDraftOf(props.id).notes ?? {};
+    keepGitDraft(props.id, { notes: r && note().trim() ? { ...rest, [props.path]: { at: r.from, lines: chosen().map((x) => x.text), note: note() } } : rest });
+  };
+  // The note left on this file, on its lines: where they were, or the nearest place they are now.
+  const restore = () => {
+    const was = gitDraftOf(props.id).notes?.[props.path];
+    if (!was) return;
+    const list = rows();
+    const here = (i: number) => was.lines.every((t, n) => list[i + n]?.text === t);
+    const at = list.map((_, i) => i).filter(here).sort((a, b) => Math.abs(a - was.at) - Math.abs(b - was.at))[0];
+    if (at === undefined) return;
+    restored = true;
+    anchor.set(at);
+    sel.set({ from: at, to: at + was.lines.length - 1 });
+    note.set(was.note);
+  };
+  /** The note's field has the keyboard. */
+  const noteFocus = signal(false);
+  // (A note brought back doesn't take the keyboard from where it is.)
+  let restored = false;
+  // Another agent or file, or the diff changed: the note's lines may be gone. A reload that brings
+  // the same diff (each turn end reloads) keeps the note being written.
   let shown = "";
+  let shownFile = "";
   effect(() => {
-    const now = `${props.path}\0${props.diff}`;
+    const file = `${props.id}\0${props.path}`;
+    const now = `${file}\0${props.diff}`;
     if (now !== shown) {
-      if (shown) {
+      if (!shown) untracked(restore);
+      else {
+        // The agent changed this file while a note on it is typed: the typing goes on.
+        const typing = file === shownFile && untracked(() => !!sel() && noteFocus());
         sel.set(null);
         marked.set(null);
         // The cursor's line may be past this diff's end: start again from the top.
         cursor.set(-1);
-        scroller?.scrollTo?.({ y: 0, animated: false });
+        if (!typing) scroller?.scrollTo?.({ y: 0, animated: false });
+        untracked(restore);
+        // (A field that goes while it has the keyboard reports no blur.)
+        if (!typing || !untracked(sel)) noteFocus.set(false);
+        if (typing && untracked(sel)) restored = false;
+        else if (typing && untracked(() => gitDraftOf(props.id).notes?.[props.path])) toast("The lines your note is about changed. It comes back if they do.", "hint");
       }
+      shownFile = file;
       shown = now;
     }
   });
@@ -438,7 +473,9 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
     if (extend && sel()) {
       const a = anchor();
       sel.set({ from: Math.min(a, i), to: Math.max(a, i) });
+      keep();
     } else {
+      restored = false;
       anchor.set(i);
       sel.set({ from: i, to: i });
       note.set("");
@@ -446,7 +483,9 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   };
   let box: any;
   const cancel = () => {
+    noteFocus.set(false);
     sel.set(null);
+    keep();
     marked.set(null);
     // Back to the diff, where the keyboard was before the note.
     box?.focus?.();
@@ -488,6 +527,7 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
       const r = marked();
       if (r) {
         marked.set(null);
+        restored = false;
         sel.set(r);
         note.set("");
       } else pick(at, m.shift);
@@ -503,13 +543,16 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
   const add = () => {
     const r = range();
     if (!r) return;
+    noteFocus.set(false);
     props.onComment(commentText(props.path, r, note()));
     sel.set(null);
     note.set("");
+    keep();
   };
-  // Escape is taken only while a note is open: otherwise it stays the find bar's, a menu's…
+  // Escape is taken only while a note is open and the keyboard is in it or on the diff: otherwise
+  // it stays the find bar's, a menu's… (a note brought back stays when Escape is for something else).
   effect(() => {
-    if (sel()) return keymap.bind({ escape: cancel }, { when: "always" });
+    if (sel() && (noteFocus() || keyFocus())) return keymap.bind({ escape: cancel }, { when: "always" });
   });
   const label = () => {
     const r = range();
@@ -553,11 +596,13 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
                   <Text class="text-[11px] font-medium text-muted-foreground">{label()}</Text>
                   <Input
                     value={note()}
-                    onChange={({ value }) => note.set(value)}
+                    onChange={({ value }) => (note.set(value), keep())}
                     onSubmit={add}
+                    onFocus={() => noteFocus.set(true)}
+                    onBlur={() => noteFocus.set(false)}
                     submitBehavior="submit"
                     multiline
-                    autoFocus
+                    autoFocus={!restored}
                     placeholder="What should the agent change here?"
                     accessibilityLabel={label().replace(/^Comment on/, "Note on")}
                     class="max-h-[120px] min-h-[44px] rounded-[6px] border border-input bg-background px-2 py-1.5 text-[12px] leading-[17px] text-foreground focus:outline-2 focus:outline-ring"

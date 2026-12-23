@@ -229,3 +229,19 @@ test("checks roll up as GitHub shows them", () => {
   assert.equal(rollup([{ status: "IN_PROGRESS", conclusion: "" }, { status: "COMPLETED", conclusion: "SUCCESS" }]), "pending");
   assert.equal(rollup([{ status: "IN_PROGRESS" }, { status: "COMPLETED", conclusion: "FAILURE" }]), "fail");
 });
+
+test("discard and commit take [id].tsx as that file, not as a pattern", async () => {
+  const r = repo();
+  writeFileSync(join(r, "[id].tsx"), "one\n");
+  writeFileSync(join(r, "i.tsx"), "one\n");
+  git(r, "add", ".");
+  git(r, "commit", "-qm", "both");
+  writeFileSync(join(r, "[id].tsx"), "two\n");
+  writeFileSync(join(r, "i.tsx"), "two\n");
+  await discardFile(r, "[id].tsx");
+  assert.equal(readFileSync(join(r, "[id].tsx"), "utf8"), "one\n");
+  assert.equal(readFileSync(join(r, "i.tsx"), "utf8"), "two\n");
+  writeFileSync(join(r, "[id].tsx"), "three\n");
+  await commitFiles(r, ["[id].tsx"], "one file");
+  assert.equal(git(r, "show", "--name-only", "--format=", "HEAD"), "[id].tsx");
+});

@@ -32,7 +32,10 @@ test("send a message: shown at once, then the reply streams in", async () => {
   await app.type("label:Message", "Now add a test");
   await app.press("label:Send");
   await app.waitFor("text:Now add a test");
-  expect(JSON.parse(readout(app, "send"))).toEqual({ id: "a1", text: "Now add a test", images: [] });
+  const { mid, ...sent } = JSON.parse(readout(app, "send"));
+  expect(sent).toEqual({ id: "a1", text: "Now add a test", images: [] });
+  // Its own id: sent again after a lost answer, it goes once.
+  expect(/^[0-9a-f]{16}$/.test(mid)).toBe(true);
   await app.waitFor("text:Streaming the first half");
   expect(app.texts()).toContain("Claude Code · Studio · Working");
   await app.waitFor("text:Streaming the first half, then the rest.");

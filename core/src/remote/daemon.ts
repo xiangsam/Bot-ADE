@@ -25,7 +25,7 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "agents.list", "agents.create", "agents.send", "agents.keys", "agents.cycleMode", "agents.setMode", "agents.setEffort", "agents.goal",
   "agents.setPlan", "agents.stopShells", "agents.rewind", "agents.interrupt", "agents.stop", "agents.resume", "agents.archive", "agents.discard", "agents.rename", "agents.seen", "agents.rest",
   "agents.unread", "agents.pin", "agents.resumeAt", "agents.queue", "agents.unqueue", "agents.sendQueued", "agents.put",
-  "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read",
+  "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read", "files.stageChunk",
   "chat.open", "chat.page", "chat.around", "chat.users", "chat.later", "chat.close", "chat.output", "chat.markdown", "chat.subagent", "chat.subagent.page",
   "chat.subagent.close", "term.attach", "term.input", "term.resize", "term.focus", "term.detach", "projects.list", "projects.recent",
   "projects.promote", "scripts.list", "scripts.run", "clis.installed", "worktrees.list", "worktrees.branches", "worktrees.cleanup",
@@ -76,6 +76,27 @@ const realOr = (p: string) => {
   }
 };
 
+/** The rows of a `chat.items` one client is sent: those it has (`known`, which gains the rest), and
+ * those from where its chat ended (`end`) on. Without places (an older core), those nobody has
+ * `seen`. */
+export function rowsFor(d: any, known: Set<string>, end: number, seen: Set<string>): { items: any[]; at?: number[]; end: number } {
+  const items: any[] = Array.isArray(d?.items) ? d.items : [];
+  const at: number[] | undefined = Array.isArray(d?.at) && d.at.length === items.length ? d.at : undefined;
+  const out: any[] = [];
+  const places: number[] = [];
+  let last = end;
+  items.forEach((it, i) => {
+    if (!known.has(it?.id) && (at ? at[i] < end : seen.has(it?.id))) return;
+    out.push(it);
+    known.add(it?.id);
+    if (at) {
+      places.push(at[i]);
+      last = Math.max(last, at[i] + 1);
+    }
+  });
+  return { items: out, ...(at ? { at: places } : {}), end: last };
+}
+
 /** One authenticated tunnel. */
 export interface Session {
   id: number;
@@ -86,6 +107,8 @@ export interface Session {
   subs: Set<string>;
   streams: Set<string>;
   known: Map<string, Set<string>>;
+  /** Where the chat ended for this session: a row from there on is new to it. */
+  end: Map<string, number>;
   relayToken?: string;
   ended: boolean;
 }
@@ -142,6 +165,7 @@ export class Daemon {
       subs: new Set(),
       streams: new Set(),
       known: new Map(),
+      end: new Map(),
       relayToken,
       ended: false,
     };
@@ -176,6 +200,7 @@ export class Daemon {
     s.chats.clear();
     s.subs.clear();
     s.known.clear();
+    s.end.clear();
     this.onSeen(s.device, this.#now());
     this.#log(`remote ${s.device} disconnected`);
     this.onChange();
@@ -230,17 +255,18 @@ export class Daemon {
     switch (m) {
       case "chat.open": {
         const r: any = await h(m)(p, ctx);
+        // (A Mac whose app knows rows by their places; an older one would put the old rows at the end.)
+        const again = p.at === true && s.chats.has(String(p.id));
         this.#hold(s, String(p.id), false);
-        s.known.set(String(p.id), new Set(ids(r?.items)));
-        this.#see(String(p.id), ids(r?.items));
+        this.#has(s, String(p.id), r, again);
         return r;
       }
       case "chat.subagent": {
         const r: any = await h(m)(p, ctx);
         const key = String(r?.key ?? `${p.id}/sub/${p.ref}`);
+        const again = s.subs.has(key);
         this.#hold(s, key, true);
-        s.known.set(key, new Set(ids(r?.items)));
-        this.#see(key, ids(r?.items));
+        this.#has(s, key, r, again);
         return r;
       }
       case "chat.page":
@@ -393,9 +419,21 @@ export class Daemon {
     (sub ? s.subs : s.chats).add(id);
   }
 
+  /** The rows a session was given (its whole window, or a reset). Opened `again` it keeps what it
+   * had: a Mac's app and its phones share one session, each with its own window of the chat. */
+  #has(s: Session, id: string, r: any, again: boolean): void {
+    const got = ids(r?.items);
+    const k = again ? (s.known.get(id) ?? new Set<string>()) : new Set<string>();
+    for (const x of got) k.add(x);
+    s.known.set(id, k);
+    s.end.set(id, (Number(r?.more) || 0) + got.length);
+    this.#see(id, got);
+  }
+
   /** The session lets go of a chat; the manager closes it when nobody holds it. */
   #release(s: Session, id: string, sub: boolean): void {
     s.known.delete(id);
+    s.end.delete(id);
     const set = this.#open.get(id);
     if (!set) return;
     set.delete(s);
@@ -442,7 +480,8 @@ export class Daemon {
     for (const s of this.sessions.values()) s.tunnel.emit(ev, d);
   }
 
-  /** Rows a session knows, and rows nobody has seen; an old row another session paged in waits. */
+  /** Rows a session knows, and those after where its chat ended; an old row outside its window
+   * waits for its page. */
   #items(d: any): void {
     const id = String(d?.id);
     const holders = this.#open.get(id);
@@ -452,9 +491,9 @@ export class Daemon {
     for (const s of holders) {
       let k = s.known.get(id);
       if (!k) s.known.set(id, (k = new Set()));
-      const out = items.filter((it) => k!.has(it?.id) || !seen.has(it?.id));
-      for (const it of out) k.add(it?.id);
-      if (out.length) s.tunnel.emit("chat.items", { ...d, items: out });
+      const out = rowsFor(d, k, s.end.get(id) ?? 0, seen);
+      s.end.set(id, out.end);
+      if (out.items.length) s.tunnel.emit("chat.items", { ...d, items: out.items, ...(out.at ? { at: out.at } : {}) });
     }
     this.#see(id, ids(items));
   }
@@ -463,12 +502,10 @@ export class Daemon {
     const id = String(d?.id);
     const holders = this.#open.get(id);
     if (!holders?.size) return;
-    const got = ids(d?.items);
     for (const s of holders) {
-      s.known.set(id, new Set(got));
+      this.#has(s, id, d, false);
       s.tunnel.emit("chat.reset", d);
     }
-    this.#see(id, got);
   }
 
   /** The hub fell a megabyte behind on a stream: its screen instead of what it missed. */

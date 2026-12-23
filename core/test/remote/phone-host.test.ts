@@ -243,6 +243,10 @@ test("pair a phone over the relay, drive agents as the user, be refused the rest
   hub.localEvent("chat.items", { id: "a1", items: [{ id: "i0", kind: "assistant", text: "older, edited" }, { id: "i1", kind: "user", text: "hi (edited)" }] });
   await until(() => events.filter((e) => e.ev === "chat.items").length === 2, 3_000);
   assert.deepEqual(events.at(-1)!.d.items.map((it: any) => it.id), ["i1"]);
+  // With places: a row from before the phone's window that nobody was given isn't new; one after is.
+  hub.localEvent("chat.items", { id: "a1", items: [{ id: "h9", kind: "assistant", text: "very old" }, { id: "i3", kind: "assistant", text: "new" }], at: [-1, 50] });
+  await until(() => events.filter((e) => e.ev === "chat.items").length === 3, 3_000);
+  assert.deepEqual(events.at(-1)!.d.items.map((it: any) => it.id), ["i3"]);
   await phone.call("chat.close", { id: "a1" });
   assert.ok(!calls.some((c) => c.m === "chat.close"), "the app still holds it");
   await share.request("app", "chat.close", { id: "a1" }, "app");

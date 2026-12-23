@@ -187,6 +187,7 @@ test("images: \"\" at first, then a chat.items with the cached copy; a failed fe
     const fills = k.of("chat.items");
     assert.equal(fills.length, 1, "only the one that arrived");
     assert.equal(fills[0].id, "buildbox:a1");
+    assert.deepEqual(fills[0].at, [-1], "only for a client that holds the row");
     const path = fills[0].items[0].imagePaths[0];
     assert.match(path, /\/remote\/cache\/buildbox\/[0-9a-f]{64}\.png$/);
     assert.ok(path.startsWith(k.home));

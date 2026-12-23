@@ -176,6 +176,8 @@ export class HcClient extends EventEmitter {
     this.proc = spawn(this.bin, ["connect"], { stdio: ["pipe", "pipe", "pipe"] });
     this.proc.on("exit", (code) => this.shutdown(new HcError(`hc connect exited (${code})`, "disconnected")));
     this.proc.on("error", (e) => this.shutdown(e));
+    // A write to an hc that just went away: its exit says so.
+    this.proc.stdin.on("error", () => {});
     this.proc.stderr.on("data", (d) => this.emit("log", String(d)));
     this.proc.stdout.on("data", (chunk: Buffer) => this.onBytes(chunk));
     let hello: any;
@@ -187,6 +189,8 @@ export class HcClient extends EventEmitter {
       });
     } catch (e: any) {
       if (e?.code === "ENOENT") throw new HcError("herdr-core isn't installed.", HC_MISSING, "Install herdr-core to run agents.");
+      // One that never said hello isn't left running.
+      this.close();
       throw e;
     }
     this.features = hello.features ?? [];

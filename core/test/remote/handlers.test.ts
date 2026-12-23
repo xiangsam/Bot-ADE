@@ -30,7 +30,7 @@ worktrees.remove archive.list archive.restore sessions.list archived.search sess
 fs.isDir fs.reveal agents.commands bot.ensure bot.overview agents.inspect agents.answer cli.dispatch cli.message cli.archive
 commands.forget providers.models providers.efforts providers.modes fs.openAt app.info images.clear fs.apps fs.openIn prefs.get prefs.set`.split(/\s+/);
 const MAC_ONLY = ["fs.chooseFolder", "fs.chooseFiles", "fs.reveal", "fs.openIn", "fs.openAt", "fs.apps", "prefs.get", "prefs.set", "app.info", "images.clear", "bot.ensure", "routines.list", "routines.save", "routines.remove", "routines.run", "chat.copy", "hello"];
-const NEW = ["fs.listDirs", "images.get", "chat.markdown", "agents.putChunk", "files.read", "chat.users", "agents.stopShells", "agents.discard", "agents.rest", "sessions.resume"];
+const NEW = ["fs.listDirs", "images.get", "chat.markdown", "agents.putChunk", "files.read", "chat.users", "agents.stopShells", "agents.discard", "agents.rest", "sessions.resume", "files.stageChunk"];
 
 const stubMgr: any = {
   toolOutput: (_id: string, _item: string) => ({ text: "abcdefghij", kept: true }),
@@ -115,6 +115,24 @@ test("images.get serves only files under images/ and files/, a page at a time", 
   assert.throws(() => imagePage(join(ade, "images", "sneaky.png")), (e: any) => e.kind === "forbidden");
   assert.throws(() => imagePage("images/x.PNG"), (e: any) => e.kind === "forbidden");
   assert.throws(() => imagePage(join(ade, "images")), (e: any) => e.kind === "forbidden");
+});
+
+test("images.get serves an image a chat shows from anywhere, and nothing else out there", () => {
+  mkdirSync(join(home, "shots"), { recursive: true });
+  const shot = join(home, "shots", "screen.png");
+  writeFileSync(shot, "png");
+  writeFileSync(join(home, "shots", "key.pem"), "secret");
+  symlinkSync(join(home, "shots", "key.pem"), join(home, "shots", "key.png"));
+  const shown = () => new Set([shot, join(home, "shots", "key.pem"), join(home, "shots", "key.png")]);
+  assert.equal(Buffer.from(imagePage(shot, 0, 10, shown).data, "base64").toString(), "png");
+  for (const p of ["key.pem", "key.png"]) assert.throws(() => imagePage(join(home, "shots", p), 0, 10, shown), (e: any) => e.kind === "forbidden", p);
+  assert.throws(() => imagePage(shot, 0, 10, () => new Set()), (e: any) => e.kind === "forbidden");
+  assert.throws(() => imagePage(shot), (e: any) => e.kind === "forbidden");
+});
+
+test("stageChunk: a first message's file waits in files/new, where create takes it from", async () => {
+  const r: any = await H["files.stageChunk"]({ upload: "00112233445566aa", seq: 0, name: "../shot.png", data: Buffer.from("x").toString("base64"), final: true }, { via: "remote" });
+  assert.equal(r.path, join(ade, "files", "new", "shot.png"));
 });
 
 const b64 = (n: number, fill = 1) => Buffer.alloc(n, fill).toString("base64");

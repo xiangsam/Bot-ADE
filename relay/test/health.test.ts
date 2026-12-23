@@ -206,3 +206,18 @@ test("a half-sent upgrade is dropped after the timeout; an open socket is not", 
     await relay.close();
   }
 });
+
+test("an upgrade whose path doesn't parse gets a 400; the relay goes on", async () => {
+  const h = await start();
+  try {
+    const answer = await new Promise<string>((res, rej) => {
+      const s = connect(h.port, "127.0.0.1", () => s.write("GET // HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
+      s.once("data", (d) => (res(String(d)), s.destroy()));
+      s.once("error", rej);
+    });
+    assert.match(answer, /^HTTP\/1\.1 400/);
+    assert.equal((await fetch(`http://127.0.0.1:${h.port}/ready`)).status, 200);
+  } finally {
+    await h.close();
+  }
+});

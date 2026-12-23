@@ -5,13 +5,13 @@ import { mentionSpans } from "../lib/mentions";
 import { fileName, splitAttached } from "../lib/attached";
 import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
-import { linkFiles, parseFileLink } from "../lib/filelinks";
+import { linkFiles, linkFolderFiles, parseFileLink } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans } from "./Composer";
-import { shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
+import { agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -503,7 +503,8 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   const files = computed(() => fileSetOf(owner()));
   // Shepherd's replies: the workers they name as chips that open them.
   const bot = computed(() => agentById(owner())?.role === "bot");
-  const shown = computed(() => (props.find?.ranges.length ? props.item().text : bot() ? linkWorkers(props.item().text, workerNames()) : linkFiles(props.item().text, cwd(), files())));
+  const folders = computed(() => (bot() ? agentFolders() : ""));
+  const shown = computed(() => (props.find?.ranges.length ? props.item().text : bot() ? linkWorkers(linkFolderFiles(props.item().text, folders().split("\n").filter(Boolean)), workerNames()) : linkFiles(props.item().text, cwd(), files())));
   const onLink = ({ url }: { url: string }) => {
     const w = workerOfLink(url);
     if (w) return void (agentById(w) && select(w));
@@ -513,7 +514,9 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     if (/^https?:/i.test(url) && remoteLoopback(url, owner())) {
       return void Clipboard.writeText(url).then(() => toast(`Copied ${url} (it is on ${machineName(agentById(owner())?.machine)})`), () => {});
     }
-    if (/^(https?|mailto):/i.test(url)) void openUrl(url);
+    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
+    // A link the reply wrote itself, to a file: `[a.ts](src/a.ts:42)`.
+    openLinkedFile(owner(), url);
   };
   return (
     <View class={`${COLUMN()} group py-2`}>
@@ -1716,6 +1719,8 @@ export function ChatView(props: { agentId: string; inset?: number }) {
       lastQuery = q;
       show(m.length - 1);
     } else if (current() >= m.length) current.set(m.length - 1);
+    // The same query, its first matches come only now (Find opened again, a chat just loaded).
+    else if (current() < 0 && m.length) show(m.length - 1);
   });
   let lastStep = findRequests();
   effect(() => {

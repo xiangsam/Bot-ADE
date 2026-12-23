@@ -271,6 +271,8 @@ export const METHODS: Record<string, MethodSpec> = table({
   "fs.chooseFiles": LOCAL,
   // The start page's attachments, before there is an agent; it starts agents on this Mac only.
   "files.stage": LOCAL,
+  // The first message's files for an agent about to start on a machine.
+  "files.stageChunk": M(),
   "fs.apps": LOCAL,
   "fs.fonts": LOCAL,
   "fs.reveal": { route: "X", params: { id: "A", worktree: "W" } },
@@ -353,7 +355,14 @@ export const EVENTS: Record<string, EventFn | null> = table<EventFn | null>({
   turns: idEvent,
   "agent.removed": idEvent,
   "composer.fill": idEvent,
-  "chat.items": (d, slug, _name, x) => (obj(d) && str(d.id) ? { ...d, id: ns(slug, d.id), items: items(d.items, x) } : undefined),
+  "chat.items": (d, slug, _name, x) => {
+    if (!obj(d) || !str(d.id)) return undefined;
+    const rows = items(d.items, x);
+    // Each row's place (an older machine sends none): only as long as they are the rows' own.
+    const { at, ...rest } = d;
+    const placed = Array.isArray(at) && at.length === rows.length && at.every((n) => Number.isInteger(n));
+    return { ...rest, id: ns(slug, d.id), items: rows, ...(placed ? { at } : {}) };
+  },
   "chat.reset": (d, slug, _name, x) => (obj(d) && str(d.id) ? { ...d, id: ns(slug, d.id), items: items(d.items, x) } : undefined),
   "term.data": streamEvent,
   "term.closed": streamEvent,

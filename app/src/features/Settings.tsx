@@ -226,11 +226,22 @@ function ShepherdPane() {
     });
     if (r.action === "remove") save(list().filter((x) => x.id !== id));
   };
+  const restoreDefaults = async () => {
+    const r = await AlertDialog.show({
+      title: tr("Restore the default profiles?"),
+      description: tr("Profiles you added are removed, and your changes to the others are undone."),
+      actions: [
+        { id: "cancel", label: tr("Cancel"), role: "cancel" },
+        { id: "restore", label: tr("Restore Defaults"), role: "destructive" },
+      ],
+    });
+    if (r.action === "restore") setSetting("workerProfiles", undefined);
+  };
   return (
     <>
       <PaneHeader title="Shepherd">
         <View class="flex-row gap-2">
-          <Button label={tr("Restore Defaults")} size="small" onPress={() => setSetting("workerProfiles", undefined)} />
+          <Button label={tr("Restore Defaults")} size="small" onPress={() => void restoreDefaults()} />
           <Button label={tr("Add Profile")} size="small" onPress={add} />
         </View>
       </PaneHeader>

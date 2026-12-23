@@ -17,6 +17,8 @@ import {
   sessionsTabOf,
   setArchiveOpen,
   setSessionsTab,
+  sessionsAsking,
+  sessionsMissing,
   type SessionsTab,
 } from "../store";
 import { Button } from "../ui/Button";
@@ -117,18 +119,18 @@ export function ArchiveDialog() {
     said.set({});
   });
   cleanup(() => clearTimeout(saidTimer));
-  // Another machine's archived agent says which (the same folder can be on two).
+  // Another machine's session or archived agent says which (the same folder can be on two).
   const where = (a: { machine?: string }) => (a.machine ? machineName(a.machine) : "");
   const entries = (): Entry[] =>
     tab() === "cli"
       ? (cliSessions() ?? [])
-          .filter((s) => match(`${s.title} ${s.cwd} ${s.provider}`))
+          .filter((s) => match(`${s.title} ${s.cwd} ${s.provider} ${where(s)}`))
           .map((s) => ({
-            key: s.sessionId,
+            key: `${s.machine ?? ""}:${s.sessionId}`,
             provider: s.provider,
             title: s.title || `${label(s.provider)} session`,
             // The folder last: it is what a narrow row cuts.
-            detail: `${label(s.provider)} · ${relativeTime(s.mtimeMs)} · ${s.messages} message${s.messages === 1 ? "" : "s"} · ${shortPath(s.cwd)}`,
+            detail: `${where(s) ? `${where(s)} · ` : ""}${label(s.provider)} · ${relativeTime(s.mtimeMs)} · ${s.messages} message${s.messages === 1 ? "" : "s"} · ${shortPath(s.cwd)}`,
             open: () => importCliSession(s),
           }))
       : archived()
@@ -144,6 +146,10 @@ export function ArchiveDialog() {
             const hit = snippet ? query().trim().replace(/^"(.+)"$/, "$1") : undefined;
             return { key: a.id, provider: a.provider, title, detail, hit, open: () => restoreArchived(a.id) };
           });
+  // The row Return opens stays the one shown first, as other machines' newer ones come in over it.
+  effect(() => {
+    if (isArchiveOpen() && tab() === "cli" && chosen() === null && entries().length) chosen.set(entries()[0].key);
+  });
   const current = () => entries().find((e) => e.key === chosen()) ?? entries()[0];
   const open = async (e = current()) => {
     if (!e || busy()) return;
@@ -158,7 +164,7 @@ export function ArchiveDialog() {
     chosen.set(list[Math.max(0, Math.min(list.length - 1, i + d))].key);
   };
   const empty = () =>
-    query() ? "No matches" : tab() === "cli" ? (cliSessions() === null ? "Looking for sessions…" : "No other sessions in the last 30 days") : "Nothing archived";
+    query() ? "No matches" : tab() === "cli" ? (sessionsAsking() ? "Looking for sessions…" : cliSessions() === null ? "No sessions could be read" : "No other sessions in the last 30 days") : "Nothing archived";
   return (
     <Dialog
       open={isArchiveOpen()}
@@ -189,6 +195,9 @@ export function ArchiveDialog() {
       </View>
       <If when={tab() === "cli"}>
         <Text class="text-[12px] text-muted-foreground">Sessions started outside Shepherd. Opening one resumes it here.</Text>
+        <If when={sessionsMissing().length > 0}>
+          <Text class="text-[12px] text-muted-foreground">{`Couldn't read the sessions on ${sessionsMissing().join(", ")}.`}</Text>
+        </If>
       </If>
       <View class="h-[28px] flex-row items-center gap-1.5 rounded-[6px] bg-well px-2 focus-within:outline-2 focus-within:outline-ring">
         <Icon name="search" size={13} tint={tint("muted-foreground")} />

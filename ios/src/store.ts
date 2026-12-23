@@ -305,6 +305,7 @@ async function openFeed(id: string) {
       chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
       if (r.agent) agentsById.update((m) => ({ ...m, [id]: r.agent }));
     });
+    forgetArrived(id);
   } catch {
     // A thread the Mac can't open now: the Inbox goes on without it.
   }
@@ -381,6 +382,7 @@ export async function openChat(id: string) {
       chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
       if (r.agent) agentsById.update((m) => ({ ...m, [id]: r.agent }));
     });
+    forgetArrived(id);
     void api.seen(id).catch(() => {});
   } catch (e) {
     toast(`Couldn't open the chat: ${errorText(e)}`, "error");
@@ -433,6 +435,7 @@ function onItems(d: { id: string; items: ChatItem[] }) {
     }
     return { ...c, [d.id]: list };
   });
+  forgetArrived(d.id);
   if (arrived) sending.update((m) => (m[d.id]?.length ? { ...m, [d.id]: m[d.id].slice(arrived) } : m));
 }
 
@@ -442,11 +445,28 @@ function onReset(d: { id: string; items: ChatItem[]; more?: number }) {
     chats.update((c) => ({ ...c, [d.id]: feedless(d.items ?? []) }));
     chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
   });
+  forgetArrived(d.id);
 }
 
 /** Messages shown at once, until the transcript's own row comes. */
 export const sending = signal<Record<string, { key: number; text: string }[]>>({});
 let sendKeys = 0;
+
+/** The last message that failed with no answer: the same one sent again soon keeps its id, so the
+ * Mac doesn't send it twice (the link gave out after it got there). */
+let lost: { id: string; text: string; mid: string; ms: number; sentMs: number; after?: string } | undefined;
+const words = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 80);
+/** Its row is in the chat: it got there, and the same words again are a new message. */
+function forgetArrived(id: string) {
+  const l = lost;
+  if (!l || l.id !== id) return;
+  const items = untracked(chats)[id] ?? [];
+  const at = l.after ? items.findIndex((it) => it.id === l.after) + 1 : 0;
+  // Its place isn't held: the latest rows, by when they were written (clocks a minute apart).
+  const since = at > 0 ? items.slice(at) : items.slice(-12).filter((it) => !(Date.parse(it.ts ?? "") < l.sentMs - 60_000));
+  if (since.some((it) => it.kind === "user" && words(it.text).startsWith(words(l.text)))) lost = undefined;
+}
+const newMid = () => Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 
 /** Send, or queue while it works (the Mac sends it when the turn ends). */
 export async function sendMessage(id: string, text: string): Promise<boolean> {
@@ -455,18 +475,31 @@ export async function sendMessage(id: string, text: string): Promise<boolean> {
   written.add(id);
   // Writing to an agent takes it back from Shepherd.
   takeBack(id);
+  const again = lost && lost.id === id && lost.text === t && Date.now() - lost.ms < 5 * 60_000 ? lost : undefined;
+  const mid = again?.mid ?? newMid();
+  const sentMs = again?.sentMs ?? Date.now();
+  const after = again ? again.after : untracked(chats)[id]?.at(-1)?.id;
+  lost = undefined;
+  // (Not a command or a shell line: no row says it got there, and a second one is meant.)
+  const failed = () => {
+    if (/^[/!]/.test(t)) return;
+    lost = { id, text: t, mid, ms: Date.now(), sentMs, after };
+    forgetArrived(id);
+  };
   const a = untracked(agentsById)[id];
   if (a && (a.state === "working" || a.state === "starting" || (a.queued?.length ?? 0) > 0)) {
-    const r = await run("Couldn't queue the message", () => api!.queue(id, t));
+    const r = await run("Couldn't queue the message", () => api!.queue(id, t, mid));
+    if (r === undefined) failed();
     if (r !== undefined) toast("Queued: it goes when the turn ends.");
     return r !== undefined;
   }
   const key = ++sendKeys;
   sending.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text: t }] }));
-  const r = await run("Couldn't send", () => api!.send(id, t));
+  const r = await run("Couldn't send", () => api!.send(id, t, mid));
   // Shown until the transcript's own row comes (onItems), or at most 15 s; at once if it failed.
   const drop = () => sending.update((m) => ({ ...m, [id]: (m[id] ?? []).filter((x) => x.key !== key) }));
   if (r === undefined) {
+    failed();
     drop();
     return false;
   }

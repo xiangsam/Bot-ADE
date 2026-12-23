@@ -16,6 +16,7 @@ import { InstallSheet } from "./src/features/Welcome";
 import { DreamSheet, RoutineSheet } from "./src/features/BotHub";
 import { toggleUsage, UsageSheet } from "./src/features/Usage";
 import { FileSheet } from "./src/features/Files";
+import { isInboxAgent } from "./src/features/Inbox";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
@@ -86,6 +87,8 @@ function applicationMenu() {
     if (a?.worktree) worktreeList();
     const mode = a ? viewModeOf(a.id) : "chat";
     const noChat = !a || a.provider === "shell";
+    // (The Inbox has no find bar.)
+    const noFind = noChat || isInboxAgent(a);
     Menu.setApplicationMenu([
       // The first menu is macOS's app menu, titled with the app's name.
       {
@@ -127,9 +130,9 @@ function applicationMenu() {
           { role: "paste" },
           { role: "selectAll" },
           { type: "separator" },
-          { label: "Find…", shortcut: shortcutOf("find"), disabled: noChat || mode !== "chat", onSelect: openFind },
-          { label: "Find Next", shortcut: shortcutOf("findNext"), disabled: noChat || mode !== "chat", onSelect: () => findStep(1) },
-          { label: "Find Previous", shortcut: shortcutOf("findPrev"), disabled: noChat || mode !== "chat", onSelect: () => findStep(-1) },
+          { label: "Find…", shortcut: shortcutOf("find"), disabled: noFind || mode !== "chat", onSelect: openFind },
+          { label: "Find Next", shortcut: shortcutOf("findNext"), disabled: noFind || mode !== "chat", onSelect: () => findStep(1) },
+          { label: "Find Previous", shortcut: shortcutOf("findPrev"), disabled: noFind || mode !== "chat", onSelect: () => findStep(-1) },
         ],
       },
       {

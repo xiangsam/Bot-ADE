@@ -77,9 +77,10 @@ export class MacApi {
   /** Drops a new agent left with no message (the Mac keeps it if one came in). */
   discard = (id: string) => this.link.call("agents.discard", { id });
 
-  send = (id: string, text: string) => this.link.call("agents.send", { id, text, images: [] });
+  /** `mid`: the message's own id; sent again under it, the Mac sends it only if it hadn't yet. */
+  send = (id: string, text: string, mid?: string) => this.link.call("agents.send", { id, text, images: [], mid });
   /** While it works: into the Mac's queue, sent when the turn ends. */
-  queue = (id: string, text: string) => this.link.call<{ key?: string } | null>("agents.queue", { id, text, images: [] });
+  queue = (id: string, text: string, mid?: string) => this.link.call<{ key?: string } | null>("agents.queue", { id, text, images: [], mid });
   interrupt = (id: string) => this.link.call("agents.interrupt", { id });
   /** A prompt card's option (permission prompts and questions alike): its keys, and the label so
    * the core re-reads an arrow menu before moving; `text` for a row that takes a typed answer. */

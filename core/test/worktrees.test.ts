@@ -310,3 +310,13 @@ test("a branch prefix of the user's", async () => {
   const typed = await createWorktree({ repo: r, name: "x", branch: "sam/typed", prefix: "sam/" });
   assert.ok(typed.path.endsWith("/typed"));
 });
+
+test("a worktree git can't check is never taken for clean: it isn't removed", async () => {
+  const r = repo();
+  const w = await createWorktree({ repo: r, name: "Broken index" });
+  writeFileSync(join(w.path, "work.txt"), "not committed\n");
+  writeFileSync(join(git(w.path, "rev-parse", "--absolute-git-dir"), "index"), "garbage");
+  await assert.rejects(worktreeStatus(w), /Couldn't check/);
+  await assert.rejects(removeWorktree(w, false), /Couldn't check/);
+  assert.ok(existsSync(join(w.path, "work.txt")));
+});

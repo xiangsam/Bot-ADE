@@ -6,6 +6,7 @@ import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime, stripFeed } from "./lib/format";
 import { tr } from "./lib/i18n";
+import { folderOf, linkedFile } from "./lib/filelinks";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
 
 export type ViewMode = "chat" | "terminal";
@@ -171,7 +172,7 @@ function holdChat(id: string) {
   chatsHeld = [...chatsHeld.filter((x) => x !== id), id];
   const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD)).filter((g) => !inboxFeeds.has(g));
   if (!gone.length) return;
-  chatsHeld = chatsHeld.slice(gone.length);
+  chatsHeld = chatsHeld.filter((x) => !gone.includes(x));
   for (const g of gone) {
     if (keptOpen.delete(g) && g !== untracked(selectedId)) core.call("chat.close", { id: g }).catch(() => {});
   }
@@ -528,13 +529,36 @@ export interface CliSession {
   title: string;
   mtimeMs: number;
   messages: number;
+  /** The machine it is on (absent: this Mac). */
+  machine?: string;
 }
 const cliSessionList = signal<CliSession[] | null>(null);
 export const cliSessions = () => cliSessionList();
 
+let sessionsAsked = 0;
+/** Machines still being asked, and those that didn't answer (named in the dialog, not a toast each). */
+export const sessionsAsking = signal(true);
+export const sessionsMissing = signal<string[]>([]);
+/** This Mac's and each online machine's, newest first: each shows as it comes, what was listed
+ * before staying until its machine answers. */
 export async function refreshCliSessions() {
-  const list = await run("Couldn't read the CLIs' sessions", () => core.call<CliSession[]>("sessions.list"));
-  if (list) cliSessionList.set(list);
+  const my = ++sessionsAsked;
+  const slugs = ["local", ...untracked(machinesSig).filter((m) => m.state === "online" && !isLocalSlug(m.slug)).map((m) => m.slug)];
+  sessionsAsking.set(true);
+  sessionsMissing.set([]);
+  const ask = async (slug: string) => {
+    const machine = slug === "local" ? undefined : slug;
+    try {
+      const list = await core.call<CliSession[]>("sessions.list", machine ? { machine } : {});
+      if (my !== sessionsAsked) return;
+      const others = (untracked(cliSessionList) ?? []).filter((x) => (x.machine ?? "local") !== slug && slugs.includes(x.machine ?? "local"));
+      cliSessionList.set([...others, ...(machine ? list.map((x) => ({ ...x, machine })) : list)].sort((x, y) => y.mtimeMs - x.mtimeMs));
+    } catch {
+      if (my === sessionsAsked) sessionsMissing.update((l) => [...l, machineName(slug)]);
+    }
+  };
+  await Promise.all(slugs.map(ask));
+  if (my === sessionsAsked) sessionsAsking.set(false);
 }
 
 /** Pick up a CLI's session in ADE: it resumes there, in its own folder. */
@@ -551,9 +575,9 @@ export async function importCliSession(s: CliSession) {
     });
     if (r.action !== "open") return;
   }
-  const a = await run("Couldn't open the session", () => core.call<Agent>("sessions.import", { provider: s.provider, sessionId: s.sessionId, cwd: s.cwd }));
+  const a = await run("Couldn't open the session", () => core.call<Agent>("sessions.import", { provider: s.provider, sessionId: s.sessionId, cwd: s.cwd, ...(s.machine ? { machine: s.machine } : {}) }), undefined, s.machine);
   if (!a) return;
-  cliSessionList.update((l) => l?.filter((x) => x.sessionId !== s.sessionId) ?? null);
+  cliSessionList.update((l) => l?.filter((x) => x.sessionId !== s.sessionId || x.machine !== s.machine) ?? null);
   putAgent(a);
   setArchiveOpen(false);
   select(a.id);
@@ -569,7 +593,7 @@ export async function resumeSessionById(p: { sessionId: string; provider?: Provi
   if (p.provider) q.provider = p.provider;
   if (p.cwd?.trim()) q.cwd = p.cwd.trim();
   if (!isLocalSlug(p.machine)) q.machine = p.machine;
-  const a = await run("Couldn't resume the session", () => core.call<Agent>("sessions.resume", q));
+  const a = await run("Couldn't resume the session", () => core.call<Agent>("sessions.resume", q), undefined, p.machine);
   if (!a) return undefined;
   putAgent(a);
   select(a.id);
@@ -589,10 +613,10 @@ const FILES_REMOTE_MS = 10 * 60_000;
 /** Why an agent's files couldn't be listed last time (cleared when they are). */
 const filesErrors = signal<Record<string, string>>({});
 export const filesError = (id: string): string | undefined => filesErrors()[id];
-function askFiles(id: string, fresh?: true) {
+function askFiles(id: string, fresh?: true): Promise<void> {
   filesAsked[id] = Date.now();
   const hash = untracked(projectFileLists)[id] ? filesHashes[id] : undefined;
-  core
+  return core
     .call<string[] | { files?: string[]; same?: true; hash?: string }>("files.list", { id, ...(fresh ? { fresh } : {}), hash: hash ?? "" })
     .then((r) => {
       // An older core (or machine) sends the list alone.
@@ -637,9 +661,43 @@ export function fileSetOf(id: string): Set<string> {
  * files, read through the core, so it is the same for a remote agent's. */
 const fileSheetSig = signal<{ id: string; path: string; line?: number } | null>(null);
 export const fileSheet = () => fileSheetSig();
-export function showProjectFile(id: string, rel: string, line?: number) {
-  if (!agentsById()[id] || !fileSetOf(id).has(rel)) return toast("That isn't one of this project's files.", "error");
-  fileSheetSig.set({ id, path: rel, line });
+export const showProjectFile = (id: string, rel: string, line?: number) => void showFileOf([id], rel, line);
+/** The file from the first of these agents that has it. Not on the lists held, it may be new since,
+ * or a list not here yet: each is asked again before it is refused. */
+async function showFileOf(ids: string[], rel: string, line?: number) {
+  const holds = (id: string) => untracked(() => !!agentsById()[id] && fileSetOf(id).has(rel));
+  const open = (id: string) => fileSheetSig.set({ id, path: rel, line });
+  const now = ids.find(holds);
+  if (now) return open(now);
+  for (const id of ids) {
+    if (!untracked(agentsById)[id]) continue;
+    await askFiles(id, true);
+    if (holds(id)) return open(id);
+  }
+  toast(untracked(() => ids.map(filesError).find(Boolean)) ?? "That isn't one of this project's files.", "error");
+}
+/** The folders agents work in (not Shepherd's own), one per line: where its replies' paths point. */
+export const agentFolders = computed(() => [...new Set(agents().filter((a) => a.role !== "bot" && a.cwd).map((a) => a.cwd))].sort().join("\n"));
+/** A file link written in `id`'s reply, opened: from its own folder, or, when Shepherd wrote it,
+ * from the folder of the agent that holds it. False when the link names no file. */
+export function openLinkedFile(id: string, url: string): boolean {
+  const f = linkedFile(url);
+  if (!f) return false;
+  const a = agentsById()[id];
+  let ids = [id];
+  let path = f.path.replace(/^\.\//, "");
+  if (a && path.startsWith("/")) {
+    const own = folderOf(path, [a.cwd]);
+    const at = own ?? (a.role === "bot" ? folderOf(path, agentFolders().split("\n").filter(Boolean)) : null);
+    if (at) path = at.rel;
+    if (at && !own) {
+      // The same folder may be on several machines: one agent of each, this Mac's first.
+      const there = agents().filter((x) => x.role !== "bot" && x.cwd === at.folder).sort((x, y) => Number(isRemote(x)) - Number(isRemote(y)));
+      ids = there.filter((x, i) => there.findIndex((y) => (y.machine ?? "local") === (x.machine ?? "local")) === i).map((x) => x.id);
+    }
+  }
+  void showFileOf(ids, path, f.line);
+  return true;
 }
 export const closeFileSheet = () => fileSheetSig.set(null);
 
@@ -656,6 +714,7 @@ let jumpN = 0;
 export const jumpRequest = () => jumps();
 /** Scroll an agent's chat to one of its items. */
 export async function goToItem(agent: string, item: string) {
+  closeSettings();
   if (selectedId() !== agent) select(agent);
   // Seen in the chat: from the terminal, the chat comes back first.
   if (viewModeOf(agent) !== "chat") setViewMode(agent, "chat");
@@ -683,7 +742,10 @@ export async function searchMessages(q: string): Promise<MessageHit[]> {
 
 /** Open an agent with the find bar on `q`, at its latest match. */
 export async function openAtMatch(id: string, q: string, item?: string) {
+  closeSettings();
   select(id);
+  // Found in the chat: from the terminal, the chat comes back first.
+  if (viewModeOf(id) !== "chat") setViewMode(id, "chat");
   if (item) {
     await chatOpening.get(id);
     await loadUntil(id, item);
@@ -735,7 +797,7 @@ export async function rewindTo(id: string, item: string) {
   if (viewModeOf(id) !== "chat") setViewMode(id, "chat");
   rewindingSig.update((m) => ({ ...m, [id]: item }));
   try {
-    await run("Couldn't go back", () => core.call("agents.rewind", { id, item }));
+    await run("Couldn't go back", () => core.call("agents.rewind", { id, item }), id);
   } finally {
     rewindingSig.update(({ [id]: _, ...rest }) => rest);
   }
@@ -745,7 +807,7 @@ export async function rewindTo(id: string, item: string) {
 export async function forkAgent(id: string) {
   return once(`fork:${id}`, async () => {
     toast("Forking…", "hint");
-    const a = await run("Couldn't fork", () => core.call<Agent>("agents.fork", { id }));
+    const a = await run("Couldn't fork", () => core.call<Agent>("agents.fork", { id }), id);
     if (!a) return;
     putAgent(a);
     select(a.id);
@@ -774,7 +836,7 @@ export async function restoreArchived(id: string) {
     toast(row?.title ? `Restoring “${row.title}”…` : "Restoring…", "hint");
     // Undone before the archive had gone through: once it has.
     if (archiveCalls.has(id)) await archiveCalls.get(id);
-    const a = await run("Couldn't restore", () => core.call<Agent>("archive.restore", { id }));
+    const a = await run("Couldn't restore", () => core.call<Agent>("archive.restore", { id }), id);
     if (!a) {
       if (row) archivedList.update((l) => (l.some((x) => x.id === id) ? l : [row, ...l]));
       return;
@@ -800,6 +862,7 @@ export function startNewAgent(place?: StartPlace) {
   paletteOpen.set(false);
   archiveOpen.set(false);
   newWorkspaceOpen.set(false);
+  closeSettings();
   select(null);
   refreshProjects();
   startFocus.set(startFocus() + 1);
@@ -902,7 +965,7 @@ function noteRunEnded(a: Agent) {
   // A server, a run the user stopped, or one with no exit status (killed): nothing to report.
   // 130 / 143: ended by Ctrl-C or a kill (a Stop from the sidebar), not a failure.
   if (w.service || w.stopped || a.exitCode == null || a.exitCode === 130 || a.exitCode === 143) return;
-  const show = { label: "Show Output", run: () => select(a.id) };
+  const show = { label: "Show Output", run: () => (closeSettings(), select(a.id)) };
   if (a.exitCode !== 0) toast(`“${w.name}” failed (exit ${a.exitCode})`, "error", show);
   else toast(`“${w.name}” finished`, "info", show);
   if (selectedId() !== a.id) void core.call("agents.unread", { id: a.id }).catch(() => {});
@@ -927,7 +990,7 @@ export async function runScript(id: string, name: string) {
   // A quick script may have ended before the call came back.
   const now = agentsById()[a.id];
   if (now) noteRunEnded(now);
-  toast(`Running “${name}”`, "info", { label: "Show", run: () => select(a.id) });
+  toast(`Running “${name}”`, "info", { label: "Show", run: () => (closeSettings(), select(a.id)) });
   setTimeout(() => void refreshScripts(id), 800);
 }
 
@@ -1134,7 +1197,12 @@ export const unreachableError = (e: unknown) => {
  * `machine`: the machine asked, when there is no agent (New Agent's folder picker). */
 export function errorText(e: unknown, id?: string, machine?: string): string {
   const err = e as { message?: string; kind?: string };
-  const name = () => machineName(id ? agentById(ownerOf(id))?.machine : machine);
+  // (A worktree's or an archived agent's id says its machine itself: "<machine>:<id>".)
+  const slug = () => {
+    const own = ownerOf(id!);
+    return agentById(own)?.machine ?? (own.includes(":") ? own.slice(0, own.indexOf(":")) : machine);
+  };
+  const name = () => machineName(id ? slug() : machine);
   if (err.kind === "machine_offline") return `${name()} is offline`;
   if (err.kind === "timeout") return `${name()} didn't answer in time`;
   if (err.kind === "unknown_method") return `Update Shepherd on ${name()}`;
@@ -1612,7 +1680,9 @@ export function agentNumberOf(id: string): number {
 /** ⌘n: the sidebar's nth agent. */
 export function selectNumber(n: number) {
   const a = sidebarOrder()[n - 1];
-  if (a) select(a.id);
+  if (!a) return;
+  closeSettings();
+  select(a.id);
 }
 
 /** Moves the selection to the next or previous agent in sidebar order. */
@@ -1622,17 +1692,18 @@ export function selectAdjacent(delta: 1 | -1) {
   const i = order.findIndex((a) => a.id === selectedId());
   // From a selection the list doesn't show, ↓ starts at the top and ↑ at the bottom.
   const next = i < 0 ? order[delta > 0 ? 0 : order.length - 1] : order[(i + delta + order.length) % order.length];
+  closeSettings();
   select(next.id);
 }
 
 // ---- commands ------------------------------------------------------------
 
 /** `id`: the agent it was for, so an offline machine is named in the toast. */
-async function run<T>(what: string, fn: () => Promise<T>, id?: string): Promise<T | undefined> {
+async function run<T>(what: string, fn: () => Promise<T>, id?: string, machine?: string): Promise<T | undefined> {
   try {
     return await fn();
   } catch (e) {
-    toast(`${what}: ${errorText(e, id)}`, "error");
+    toast(`${what}: ${errorText(e, id, machine)}`, "error");
     return undefined;
   }
 }
@@ -1653,8 +1724,10 @@ export async function createAgent(p: {
   machine?: string;
   /** Files attached on the start page, as paths: the first message carries them. */
   images?: string[];
+  /** And the ones its text names by path. */
+  files?: string[];
 }, o: { select?: boolean; failure?: string } = {}) {
-  const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", isLocalSlug(p.machine) ? { ...p, machine: undefined } : p));
+  const a = await run(o.failure ?? "Couldn't start the agent", () => core.call<Agent>("agents.create", isLocalSlug(p.machine) ? { ...p, machine: undefined } : p), undefined, p.machine);
   if (!a) return undefined;
   putAgent(a);
   if (o.select !== false) select(a.id);
@@ -1678,7 +1751,7 @@ export const queuedOf = (id: string) => agentsById()[id]?.queued ?? [];
 /** `after`: the chat's last item when it was sent ("" for an empty chat; undefined when the chat
  * showed a window around an old message, where its row is found by its text instead). */
 /** A message shown as on its way; `failed`: it never reached the CLI (why), kept with Retry. */
-export type PendingSend = { key: string; text: string; images: number; paths: string[]; after?: string; ms: number; failed?: string };
+export type PendingSend = { key: string; text: string; images: number; paths: string[]; after?: string; ms: number; failed?: string; mid?: string; answered?: boolean };
 const pendingSends = signal<Record<string, PendingSend[]>>({});
 export const pendingSendsOf = (id: string) => pendingSends()[id] ?? [];
 /** Those still on their way (not the ones that failed). */
@@ -1695,6 +1768,42 @@ const bumpSending = (id: string, by: 1 | -1) =>
 /** A Stop pressed while a send was on its way: it goes once the core has sent it. */
 const stopAfterSend = new Set<string>();
 let pendingKeys = 0;
+/** A message's own id (`mid`): sent again under it (Retry, or Send once more after a failure), the
+ * core sends it only if the first one never reached it, as when a slow link gave out before the
+ * answer came. `after`, `ms`: where and when it was first sent, to find its row by. */
+interface FirstSend { mid: string; after?: string; ms: number }
+const hex16 = () => Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+/** Sends that failed with no answer, by agent and content: the same message sent again soon is that one. */
+const lostSends = new Map<string, FirstSend & { lostMs: number }>();
+const LOST_FOR_MS = 5 * 60_000;
+const lostKey = (id: string, text: string, paths: string[]) => JSON.stringify([id, text, paths]);
+function takeLost(id: string, text: string, paths: string[]): FirstSend | undefined {
+  const k = lostKey(id, text, paths);
+  const l = lostSends.get(k);
+  lostSends.delete(k);
+  return l && Date.now() - l.lostMs < LOST_FOR_MS ? l : undefined;
+}
+/** Remembers one that failed, unless its row is in the chat (it got there). Not a command or a
+ * shell line: they have no row to say so, and a second /compact is meant. */
+function noteLost(id: string, text: string, paths: string[], first: FirstSend) {
+  if (/^[/!]/.test(text)) return;
+  lostSends.set(lostKey(id, text, paths), { ...first, lostMs: Date.now() });
+  forgetArrived(id);
+}
+/** Failed sends whose row the chat now shows are over: the same words again are a new message. */
+function forgetArrived(id: string) {
+  if (!lostSends.size) return;
+  const items = untracked(chats)[id] ?? [];
+  for (const [k, l] of lostSends) {
+    const [agent, text, paths] = JSON.parse(k) as [string, string, string[]];
+    if (agent !== id) continue;
+    const at = l.after === "" ? 0 : l.after === undefined ? 0 : items.findIndex((it) => it.id === l.after) + 1;
+    // Its place isn't held: the latest rows, by when they were written (clocks a minute apart).
+    const since = at > 0 || l.after === "" ? items.slice(at) : items.slice(-12).filter((it) => !(Date.parse(it.ts ?? "") < l.ms - 60_000));
+    const words = sentKey(text);
+    if (since.some((it) => it.kind === "user" && (words ? sentKey(it.text).startsWith(words) : (it.images ?? 0) >= paths.length))) lostSends.delete(k);
+  }
+}
 
 /** The start of a message as its transcript row shows it, for matching the two. */
 const sentKey = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 80);
@@ -1739,17 +1848,21 @@ function dropPending(id: string, keys: Set<string> | string) {
 }
 /** Pending sends the chat now shows, let go (after each update of its rows). */
 function prunePending(id: string) {
+  forgetArrived(id);
   const l = untracked(pendingSends)[id];
   if (!l?.length) return;
   const { done } = matchSends(l, untracked(chats)[id] ?? []);
-  if (done.size) dropPending(id, done);
+  if (!done.size) return;
+  // It got there after all: the same words again are a new message.
+  for (const p of l) if (done.has(p.key)) lostSends.delete(lostKey(id, p.text, p.paths));
+  dropPending(id, done);
 }
 /** A message shown in the chat as on its way (sent, or handed on from the queue). */
-function addPending(id: string, text: string, paths: string[]) {
+function addPending(id: string, text: string, paths: string[], first?: FirstSend) {
   const key = `send:${++pendingKeys}`;
   const items = untracked(chats)[id] ?? [];
   const after = laterCount(id) > 0 ? undefined : items.length ? items[items.length - 1].id : "";
-  pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text, images: paths.length, paths, after, ms: Date.now() }] }));
+  pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text, images: paths.length, paths, after, ms: Date.now(), ...first }] }));
   // Never gone unseen: if the transcript doesn't show it in a minute, it stays, marked as not sent.
   setTimeout(() => failPending(id, key, "It didn't show up in the conversation."), 60_000);
   return key;
@@ -1772,12 +1885,20 @@ function checkDelivered(id: string, key: string, hold: string) {
   }, 12_000);
 }
 /** Retry, Edit or Remove a message that didn't get through. */
-export function retryUnsent(id: string, key: string, how: "retry" | "edit" | "remove") {
+export async function retryUnsent(id: string, key: string, how: "retry" | "edit" | "remove") {
   const p = pendingSendsOf(id).find((x) => x.key === key);
   if (!p) return;
   dropPending(id, key);
-  if (how === "retry") void sendMessage(id, p.text, p.paths);
-  else if (how === "edit") {
+  // One the core did send, that the CLI didn't take, is a new message; else it is the same one.
+  if (how === "retry") {
+    if (!p.answered && p.mid) lostSends.set(lostKey(id, p.text, p.paths), { mid: p.mid, after: p.after, ms: p.ms, lostMs: Date.now() });
+    const r = await sendMessage(id, p.text, p.paths);
+    // Not even queued (the agent had started working): its bubble again, unless its row came.
+    if (r === undefined && !untracked(pendingSends)[id]?.some((x) => x.failed && x.text === p.text)) {
+      pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), p] }));
+      prunePending(id);
+    }
+  } else if (how === "edit") {
     const before = draftOf(id).trim();
     setDraft(id, before ? `${before}\n${p.text}` : p.text);
     focusComposer();
@@ -1791,16 +1912,20 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   // while the agent works, behind messages already waiting, or behind one still on its way.
   const a = agentsById()[id];
   const command = text.startsWith("/");
+  const again = takeLost(id, text, images);
   if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0 || isSending(id)) && !command) {
     void reopenLatest(id);
-    return queueMessage(id, text, images);
+    return queueMessage(id, text, images, again);
   }
+  const mid = again?.mid ?? hex16();
   // Shown at once: not a command (its row is kept quiet), nor Claude Code's or Pi's !shell line
   // (their transcripts keep it as a command or a shell row of its own).
   let key: string | undefined;
   const hold = holdName("state");
   if (!command && !((a?.provider === "claude" || a?.provider === "pi") && text.startsWith("!")) && (text.trim() || images.length)) {
-    key = addPending(id, text, images);
+    // (Sent once already: a failed bubble of the same message gives way to this one.)
+    if (again) dropPending(id, new Set((untracked(pendingSends)[id] ?? []).filter((p) => p.mid === mid).map((p) => p.key)));
+    key = addPending(id, text, images, again ? { mid, after: again.after, ms: again.ms } : ({ mid } as FirstSend));
     const turn = a?.turn;
     holdPick(id, hold, { state: "working" }, (x) => (x.state !== "idle" && x.state !== "done" ? true : x.turn !== turn), 15_000);
   }
@@ -1810,17 +1935,25 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   try {
     // Sent from a window around an old message: back to the end, where the reply will come.
     void reopenLatest(id);
-    const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images }), id);
+    const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images, mid }), id);
     if (r === undefined) {
+      const p = key ? untracked(pendingSends)[id]?.find((x) => x.key === key) : undefined;
+      // (No bubble any more: its row came meanwhile, so it did get there.)
+      if (p) noteLost(id, text, images, { mid, after: p.after, ms: p.ms });
       // Kept, marked as not sent (the error is in the toast): a message is never just gone.
       if (key) failPending(id, key, "Couldn't send it.");
       dropPick(id, hold);
       stopAfterSend.delete(id);
-    } else if ((r as { queued?: boolean } | null)?.queued) {
+    } else if ((r as { queued?: boolean; key?: string } | null)?.queued || (r as { key?: string } | null)?.key) {
       // The core queued it behind a message still waiting for the CLI (one that woke it): its queue shows it.
       if (key) dropPending(id, key);
       dropPick(id, hold);
-    } else if (key) checkDelivered(id, key, hold);
+    } else if (key) {
+      pendingSends.update((m) => (m[id] ? { ...m, [id]: m[id].map((p) => (p.key === key ? { ...p, answered: true } : p)) } : m));
+      // The first one had got there: its row may be in the chat already.
+      if ((r as { already?: boolean } | null)?.already) prunePending(id);
+      checkDelivered(id, key, hold);
+    }
     return r;
   } finally {
     clearTimeout(slow);
@@ -1837,13 +1970,18 @@ export async function sendMessage(id: string, text: string, images: string[] = [
  * gives it its own; that row's actions wait for that key. */
 /** Queues `text` behind the turn under way (Codex's and Pi's /model, which they refuse mid-turn). */
 export const queueText = (id: string, text: string) => queueMessage(id, text, []);
-async function queueMessage(id: string, text: string, images: string[]) {
+async function queueMessage(id: string, text: string, images: string[], again?: FirstSend) {
+  const mid = again?.mid ?? hex16();
+  const after = again ? again.after : laterCount(id) > 0 ? undefined : (untracked(chats)[id]?.at(-1)?.id ?? "");
   const temp: QueuedMessage = { key: `local:${++pendingKeys}`, text, images, ms: Date.now() };
   const local = holdName(`queue:${temp.key}`);
   const add = (entry: QueuedMessage) => (x: Agent) => ({ queued: (x.queued ?? []).some((q) => q.key === entry.key) ? x.queued : [...(x.queued ?? []), entry] });
   holdPick(id, local, add(temp), () => false, 15_000);
-  const r = await run("Couldn't queue the message", () => core.call<{ key?: string } | null>("agents.queue", { id, text, images }), id);
+  const r = await run("Couldn't queue the message", () => core.call<{ key?: string; already?: boolean } | null>("agents.queue", { id, text, images, mid }), id);
   dropPick(id, local);
+  if (r === undefined) noteLost(id, text, images, { mid, after, ms: again?.ms ?? temp.ms });
+  // It had got there the first time (sent, or queued and perhaps sent on since): the chat has it.
+  if (r?.already) return r;
   if (r?.key) {
     const real = { ...temp, key: r.key };
     holdPick(id, holdName(`queue:${r.key}`), add(real), (x) => (x.queued ?? []).some((q) => q.key === r.key));
@@ -1929,7 +2067,7 @@ export async function cycleMode(id: string) {
   const guess = at >= 0 && cycle.length >= 2 && (seen?.size ?? 0) >= (RUNNING_MODES[a!.provider]?.length ?? 99) ? cycle[(at + 1) % cycle.length] : undefined;
   const hold = holdName("mode");
   if (guess) holdPick(id, hold, { modeLabel: guess }, (x) => x.modeLabel === guess);
-  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string }>("agents.cycleMode", { id })));
+  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string }>("agents.cycleMode", { id }), id));
   if (!r) return dropPick(id, hold);
   if (r.mode && r.mode !== guess) {
     dropPick(id, hold);
@@ -1943,7 +2081,7 @@ export async function cycleMode(id: string) {
 export async function setMode(id: string, mode: string) {
   const hold = holdName("mode");
   holdPick(id, hold, { modeLabel: mode }, (a) => a.modeLabel === mode, 20_000);
-  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string; queued?: boolean; confirming?: boolean }>("agents.setMode", { id, mode })));
+  const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string; queued?: boolean; confirming?: boolean }>("agents.setMode", { id, mode }), id));
   // Codex's "Enable full access?" comes up as its card: the button shows the level once it's taken.
   if (r?.confirming) {
     dropPick(id, hold);
@@ -2040,7 +2178,7 @@ export async function pickModel(id: string, model: string, label: string) {
 export async function setEffort(id: string, effort: string) {
   const hold = holdName("effort");
   holdPick(id, hold, { effort }, (a) => a.effort === effort);
-  const r = await run("Couldn't change the effort", () => core.call<{ effort?: string; queued?: boolean } | null>("agents.setEffort", { id, effort }));
+  const r = await run("Couldn't change the effort", () => core.call<{ effort?: string; queued?: boolean } | null>("agents.setEffort", { id, effort }), id);
   if (r === undefined) {
     dropPick(id, hold);
     return;
@@ -2072,7 +2210,7 @@ export async function setGoal(id: string, action: "set" | "clear" | "pause" | "r
   holdPick(id, hold, { goal: next }, (a) => same(a.goal), 15_000);
   goalBusy.add(id);
   try {
-    const r = await run("Couldn't change the goal", () => core.call<{ goal?: Agent["goal"] | null }>("agents.goal", { id, action, text }));
+    const r = await run("Couldn't change the goal", () => core.call<{ goal?: Agent["goal"] | null }>("agents.goal", { id, action, text }), id);
     if (!r) {
       dropPick(id, hold);
       return undefined;
@@ -2088,14 +2226,14 @@ export async function setGoal(id: string, action: "set" | "clear" | "pause" | "r
 }
 /** Codex's /stop: its background terminals end, now or once its turn is over. */
 export async function stopShells(id: string) {
-  const r = await run("Couldn't stop the background terminals", () => core.call<{ queued?: boolean }>("agents.stopShells", { id }));
+  const r = await run("Couldn't stop the background terminals", () => core.call<{ queued?: boolean }>("agents.stopShells", { id }), id);
   if (r?.queued) toast("Stops the background terminals after this turn");
 }
 /** Codex's Plan mode, on or off. */
 export async function setPlan(id: string, on: boolean) {
   const hold = holdName("plan");
   holdPick(id, hold, { plan: on }, (a) => !!a.plan === on, 12_000);
-  const r = await run("Couldn't change Plan mode", () => core.call<{ plan?: boolean }>("agents.setPlan", { id, on }));
+  const r = await run("Couldn't change Plan mode", () => core.call<{ plan?: boolean }>("agents.setPlan", { id, on }), id);
   if (!r || !!r.plan !== on) {
     dropPick(id, hold);
     if (r) patchAgent(id, { plan: !!r.plan });
@@ -2113,12 +2251,12 @@ export const cyclesMode = (a: { provider: string; state: string }) => (a.provide
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
 /** Presses a prompt option's keys; `text`, for a row that takes a typed answer, follows with Return. */
 export const pressKeys = (id: string, keys: string[], option?: string, text?: string) =>
-  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text }));
+  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text }), id);
 // ---- whole tool outputs (a chat row carries the first 4,000 characters) -------
 const fullOutputs = signal<Record<string, string>>({});
 export const fullOutputOf = (agent: string, item: string): string | undefined => fullOutputs()[`${agent}\n${item}`];
 export async function loadFullOutput(agent: string, item: string): Promise<string | undefined> {
-  const r = await run("Couldn't load the output", () => core.call<{ text: string; kept: boolean }>("chat.output", { id: agent, item }));
+  const r = await run("Couldn't load the output", () => core.call<{ text: string; kept: boolean }>("chat.output", { id: agent, item }), agent);
   if (r && !r.kept) {
     toast("This output is too old to keep in full. The terminal view still has it.", "error");
     return undefined;
@@ -2150,7 +2288,7 @@ export async function openSubagent(from: string, ref: string) {
   if (subOpening.has(key)) return;
   subOpening.add(key);
   try {
-    const r = await run("Couldn't open the sub-agent", () => core.call<{ key: string; items: ChatItem[]; more: number; title: string; sub: SubHeader }>("chat.subagent", { id: agent, ref }));
+    const r = await run("Couldn't open the sub-agent", () => core.call<{ key: string; items: ChatItem[]; more: number; title: string; sub: SubHeader }>("chat.subagent", { id: agent, ref }), agent);
     if (!r) return;
     // The user moved to another agent while it opened: its sheet would land over the wrong chat.
     if (selectedId() !== agent) {
@@ -2202,7 +2340,7 @@ export async function loadEarlierSub(key: string): Promise<void> {
   loadingEarlier.add(key);
   try {
     const before = chatOf(key)[0]?.id;
-    const r = await run("Couldn't load earlier messages", () => core.call<{ items: ChatItem[]; more: number }>("chat.subagent.page", { key, before }));
+    const r = await run("Couldn't load earlier messages", () => core.call<{ items: ChatItem[]; more: number }>("chat.subagent.page", { key, before }), key);
     if (!r) return;
     batch(() => {
       chats.update((c) => ({ ...c, [key]: [...r.items, ...(c[key] ?? [])] }));
@@ -2570,7 +2708,13 @@ const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false
 export type SettingsPane = "general" | "agents" | "shepherd" | "machines" | "phone" | "notifications" | "appearance" | "shortcuts" | "advanced";
 export const settingsWindow = () => settingsOpen();
 export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
-export const closeSettings = () => settingsOpen.update((s) => ({ ...s, open: false }));
+export function closeSettings() {
+  if (!untracked(settingsOpen).open) return;
+  settingsOpen.update((s) => ({ ...s, open: false }));
+  // Its news came while Settings covered it: seen now.
+  const sel = untracked(selectedId);
+  if (sel && sel !== keptUnread && untracked(agentsById)[sel]?.unread) core.call("agents.seen", { id: sel }).catch(() => {});
+}
 export const setSettingsPane = (pane: SettingsPane) => settingsOpen.update((s) => ({ ...s, pane }));
 export const coreInfo = () => coreState();
 /** Open an agent's folder (or a file in it) in an app; the core checks the path as `revealInFinder`. */
@@ -2612,6 +2756,8 @@ const messageFocus = signal(false);
 export const setMessageFocus = (on: boolean) => messageFocus.set(on);
 export const isMessageFocused = () => messageFocus();
 export const emptyDraft = signal("");
+/** Its agent is starting (its files may still be on their way to a machine), wherever the user is. */
+export const startingNew = signal(false);
 /** ⌘Z undoes the archive from a message field only while it is empty: typed text keeps its own undo. */
 export const undoArchiveInField = () => {
   if (!canUndoArchive() || !messageFocus()) return false;
@@ -2702,8 +2848,20 @@ async function refreshAll() {
   } catch {}
 }
 
+/** Commit and pull request texts written and not sent yet, and a note on lines of the changes, kept
+ * per agent: switching to another one and back finds them as they were. */
+export interface GitDraft {
+  commit?: string;
+  pr?: { title: string; body: string; draft: boolean };
+  /** By file. `lines`: the texts of the lines it is about, found again when the diff has moved. */
+  notes?: Record<string, { at: number; lines: string[]; note: string }>;
+}
+const gitDrafts = new Map<string, GitDraft>();
+export const gitDraftOf = (id: string): GitDraft => gitDrafts.get(id) ?? {};
+export const keepGitDraft = (id: string, patch: Partial<GitDraft>) => void gitDrafts.set(id, { ...gitDrafts.get(id), ...patch });
+
 /** A removed agent's entries in the per-agent caches: they'd stay for the life of the app. Its
- * draft, attachments and view stay: an archive undone brings the same agent back. */
+ * drafts, attachments and view stay: an archive undone brings the same agent back. */
 function pruneAgent(id: string) {
   const drop = <T>(m: Record<string, T>) => {
     if (!(id in m)) return m;
@@ -2747,7 +2905,9 @@ export function startStore() {
       if (sel) openChat(sel);
     }
   });
-  core.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number; sub?: SubHeader }) =>
+  core.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number; sub?: SubHeader }) => {
+    // A chat only a phone has open.
+    if (!untracked(chats)[d.id] && !chatOpening.has(d.id)) return;
     batch(() => {
       newWindow(d.id);
       chats.update((c) => ({ ...c, [d.id]: feedless(d).items }));
@@ -2758,8 +2918,9 @@ export function startStore() {
       if (d.sub && s?.stack.some((e) => e.key === d.id)) subSheet.set({ ...s, stack: s.stack.map((e) => (e.key === d.id ? { ...e, sub: d.sub! } : e)) });
       // Rewound, or a new session: its messages are others now.
       refreshMarks(d.id);
-    }),
-  );
+    });
+    prunePending(d.id);
+  });
   // A rewound message comes back to the composer, as Claude Code puts it back in its own input.
   core.on("composer.fill", (d: { id: string; text: string }) => {
     // (Something typed meanwhile stays, after it.)
@@ -2776,7 +2937,11 @@ export function startStore() {
     const moved = d.agents.filter((a) => a.worktree && before[a.id]?.state !== a.state);
     if (d.full) for (const k of Object.keys(coreAgents)) if (!d.agents.some((a) => a.id === k)) delete coreAgents[k];
     for (const a of d.agents) {
-      if (isRemote(a) && isBusy(coreAgents[a.id]?.state) && !isBusy(a.state)) filesMayHaveChanged(a.id);
+      if (isBusy(coreAgents[a.id]?.state) && !isBusy(a.state)) {
+        if (isRemote(a)) filesMayHaveChanged(a.id);
+        // Here, at once: its reply may name a file it just made, and nothing else would ask again.
+        else if (filesAsked[a.id]) refreshFiles(a.id);
+      }
       noteBusy(a.id, coreAgents[a.id]?.state, a.state);
       notePassedOn(a.id, coreAgents[a.id]?.queued, a.queued);
       coreAgents[a.id] = a;
@@ -2795,7 +2960,7 @@ export function startStore() {
       return changed ? next : m;
     });
     const sel = selectedId();
-    if (sel && sel !== keptUnread && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
+    if (sel && sel !== keptUnread && !untracked(settingsOpen).open && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
     for (const a of d.agents) if (a.role === "script") noteRunEnded(a);
     for (const a of moved) refreshWorktreesSoon(a.machine);
   }));
@@ -2857,9 +3022,10 @@ export function startStore() {
     dropChats([d.id]);
     pruneAgent(d.id);
   });
-  core.on("chat.items", (d: { id: string; items: ChatItem[] }) => {
-    // A sub-agent sheet closed meanwhile: its late rows have nowhere to go.
-    if (d.id.includes("/sub/") && !untracked(() => chats()[d.id])) return;
+  core.on("chat.items", (d: { id: string; items: ChatItem[]; at?: number[] }) => {
+    // A sub-agent sheet closed meanwhile, or a chat only a phone has open: nowhere for its rows.
+    if ((d.at || d.id.includes("/sub/")) && !untracked(() => chats()[d.id])) return;
+    let gap = false;
     chats.update((c) => {
       const held = c[d.id] ?? [];
       const list = [...held];
@@ -2869,10 +3035,15 @@ export function startStore() {
       // In a window around an old message nothing new comes (the core holds it back): an unknown
       // row is one trimmed from the top, not one to add at the bottom.
       const detached = laterCount(d.id) > 0;
-      for (const it of feedless(d).items) {
+      // The same for a row before where the chat held here ends (`at`, its place in the whole
+      // chat): a phone or another Mac paged back to it, and it comes here with its own page.
+      const first = untracked(chatMore)[d.id] ?? 0;
+      for (const [n, it] of feedless(d).items.entries()) {
         const i = index.get(it.id);
-        if (i === undefined && detached) continue;
+        if (i === undefined && (detached || (d.at && d.at[n] < first + list.length))) continue;
         if (i === undefined) {
+          // Rows between were missed (they came just as the chat was opening).
+          if (d.at && d.at[n] > first + list.length) gap = true;
           index.set(it.id, list.length);
           list.push(it);
         } else list[i] = it;
@@ -2887,6 +3058,8 @@ export function startStore() {
       return { ...c, [d.id]: list };
     });
     prunePending(d.id);
+    // (A chat closed here and held as it was is read again when it is next opened.)
+    if (gap && !d.id.includes("/sub/") && !chatOpening.has(d.id) && (d.id === untracked(selectedId) || keptOpen.has(d.id) || inboxFeeds.has(d.id))) void openChat(d.id);
     if (d.items.some((it) => it.kind === "user" && !userMarksOf(d.id).some((u) => u.id === it.id))) refreshMarks(d.id);
   });
   core.start();
@@ -2963,43 +3136,94 @@ const CHUNKS_IN_FLIGHT = 3;
  * The daemon takes the parts in order: the first opens the upload, then the rest go a few at a
  * time (sent in order, they arrive in order), and the last waits for all before it. */
 async function uploadChunks(id: string, key: number, name: string, bytes: Uint8Array) {
+  // A few files at a time (the daemon takes 4 open uploads per agent): the rest wait their turn.
+  while ((uploadsOpen[id] ?? 0) >= UPLOADS_AT_ONCE) await new Promise<void>((r) => (uploadsWaiting[id] ??= []).push(r));
+  uploadsOpen[id] = (uploadsOpen[id] ?? 0) + 1;
+  try {
+    await uploadFile(id, key, name, bytes);
+  } finally {
+    uploadsOpen[id]!--;
+    uploadsWaiting[id]?.shift()?.();
+  }
+}
+const UPLOADS_AT_ONCE = 3;
+const uploadsOpen: Record<string, number> = {};
+const uploadsWaiting: Record<string, (() => void)[]> = {};
+async function uploadFile(id: string, key: number, name: string, bytes: Uint8Array) {
   const gone = () => !attachmentsOf(id).some((a) => a.key === key);
   if (bytes.length > UPLOAD_MAX_BYTES) {
     toast(`${name} is too large to send to another machine (25 MB at most)`, "error");
     return removeAttachment(id, key);
   }
-  const upload = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-  const total = Math.max(1, Math.ceil(bytes.length / CHUNK_BYTES));
   const big = bytes.length > CHUNK_BYTES;
   const set = (patch: Partial<Attachment>) => setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, ...patch } : a)));
   if (big) set({ progress: 0 });
   try {
-    let done = 0;
-    const put = async (seq: number) => {
-      const data = toBase64(bytes.subarray(seq * CHUNK_BYTES, (seq + 1) * CHUNK_BYTES));
-      const r = await core.call<{ ok?: true; path?: string }>("agents.putChunk", { id, upload, seq, name, data, final: seq === total - 1 });
-      done++;
-      if (big) set({ progress: done / total });
-      return r;
-    };
-    const inFlight: Promise<unknown>[] = [];
-    for (let seq = 0; seq < total - 1; seq++) {
-      // Removed from the composer meanwhile: the rest isn't sent (the daemon drops the part).
-      if (gone()) return;
-      const sent = put(seq);
-      sent.catch(() => {}); // awaited in turn below; a part that fails meanwhile isn't "unhandled"
-      inFlight.push(sent);
-      if (seq === 0 || inFlight.length >= CHUNKS_IN_FLIGHT) await inFlight.shift();
-    }
-    await Promise.all(inFlight);
-    if (gone()) return;
-    const r = await put(total - 1);
-    if (!r?.path) throw new Error("no path came back");
-    set({ path: r.path, progress: undefined });
+    const path = await sendChunks("agents.putChunk", { id }, name, bytes, gone, (part) => big && set({ progress: part }));
+    if (path) set({ path, progress: undefined });
   } catch (e) {
     toast(`Couldn't attach ${name}: ${errorText(e, id)}`, "error");
     removeAttachment(id, key);
   }
+}
+/** The chunks themselves; the path the machine gave the file, or undefined when `gone` meanwhile. */
+async function sendChunks(method: string, to: Record<string, unknown>, name: string, bytes: Uint8Array, gone: () => boolean, onProgress: (part: number) => void): Promise<string | undefined> {
+  const upload = hex16();
+  const total = Math.max(1, Math.ceil(bytes.length / CHUNK_BYTES));
+  let done = 0;
+  const put = async (seq: number) => {
+    const data = toBase64(bytes.subarray(seq * CHUNK_BYTES, (seq + 1) * CHUNK_BYTES));
+    const r = await core.call<{ ok?: true; path?: string }>(method, { ...to, upload, seq, name, data, final: seq === total - 1 });
+    done++;
+    onProgress(done / total);
+    return r;
+  };
+  const inFlight: Promise<unknown>[] = [];
+  for (let seq = 0; seq < total - 1; seq++) {
+    // Removed from the composer meanwhile: the rest isn't sent (the daemon drops the part).
+    if (gone()) return undefined;
+    const sent = put(seq);
+    sent.catch(() => {}); // awaited in turn below; a part that fails meanwhile isn't "unhandled"
+    inFlight.push(sent);
+    if (seq === 0 || inFlight.length >= CHUNKS_IN_FLIGHT) await inFlight.shift();
+  }
+  await Promise.all(inFlight);
+  if (gone()) return undefined;
+  const r = await put(total - 1);
+  if (!r?.path) throw new Error("no path came back");
+  return r.path;
+}
+
+/** This Mac's files, read (a test puts its own here). */
+export const disk = { read: (path: string): Promise<Uint8Array> => readFile(path) };
+
+/** The start page's files, for an agent about to start on another machine: uploaded to its staging
+ * folder, where `agents.create` takes them from; each chip shows how far it is. The list with
+ * their paths there, without those taken off meanwhile; undefined when one failed (a toast says
+ * which and why). */
+export async function stageOn(machine: string, list: Attachment[]): Promise<Attachment[] | undefined> {
+  const out: Attachment[] = [];
+  const gone = (key: number) => !untracked(attachments)[NEW_DRAFT]?.some((x) => x.key === key);
+  const progress = (key: number, p: number | undefined) => setAttachments(NEW_DRAFT, (l) => l.map((x) => (x.key === key ? { ...x, progress: p } : x)));
+  const done = () => list.forEach((x) => progress(x.key, undefined));
+  for (const a of list) {
+    if (!a.path || gone(a.key)) continue;
+    progress(a.key, 0);
+    try {
+      const bytes = await disk.read(a.path);
+      if (bytes.length > UPLOAD_MAX_BYTES) throw new Error("it is over 25 MB, the most another machine takes");
+      const path = await sendChunks("files.stageChunk", { machine }, a.name, bytes, () => gone(a.key), (p) => progress(a.key, p));
+      if (path) out.push({ ...a, path });
+    } catch (e) {
+      const old = (e as { kind?: string })?.kind === "unknown_method";
+      toast(`Couldn't send ${a.name} to ${machineName(machine)}: ${old ? "its Shepherd is an older version. Update it, or attach the file once the agent has started." : errorText(e, undefined, machine)}`, "error");
+      done();
+      return undefined;
+    }
+  }
+  const kept = out.filter((x) => !gone(x.key));
+  done();
+  return kept;
 }
 
 export const removeAttachment = (id: string, key: number) => setAttachments(id, (l) => l.filter((a) => a.key !== key));
@@ -3061,7 +3285,7 @@ export const branchesOf = (cwd: string, machine?: string) =>
 /** Remove a worktree with its agents. Without `force`, uncommitted changes refuse it ("dirty"). */
 /** Worktrees on their way out: off the list at once, and kept off it until the core is done. */
 const removingWorktrees = new Set<string>();
-export async function removeWorktree(id: string, force: boolean): Promise<boolean> {
+async function removeWorktreeNow(id: string, force: boolean, unchecked: () => void): Promise<boolean> {
   const w = worktreeById(id);
   if (removingWorktrees.has(id)) return false;
   removingWorktrees.add(id);
@@ -3071,16 +3295,33 @@ export async function removeWorktree(id: string, force: boolean): Promise<boolea
     toast(w ? `Removed ${w.branch}${r.branchDeleted ? " and its merged branch" : ""}` : "Worktree removed");
     return true;
   } catch (e) {
-    toast(`Couldn't remove the worktree: ${(e as Error).message}`, "error");
+    if ((e as { kind?: string }).kind === "unchecked") unchecked();
+    else toast(`Couldn't remove the worktree: ${(e as Error).message}`, "error");
     if (w) worktreesSig.update((l) => (l.some((x) => x.id === id) ? l : [...l, w]));
     return false;
   } finally {
     removingWorktrees.delete(id);
   }
 }
+/** Git can't say what is uncommitted there (a damaged index): only if the user says so anyway. */
+export async function removeWorktree(id: string, force: boolean): Promise<boolean> {
+  const branch = worktreeById(id)?.branch ?? "it";
+  let ask = false;
+  if (await removeWorktreeNow(id, force, () => (ask = true))) return true;
+  if (!ask) return false;
+  const r = await AlertDialog.show({
+    title: `Remove “${branch}” without checking it?`,
+    description: "Git couldn't read the worktree, so there is no telling whether it has uncommitted changes. Any it has are deleted with its folder.",
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "remove", label: "Remove Anyway", role: "destructive" },
+    ],
+  });
+  return r.action === "remove" && removeWorktreeNow(id, true, () => {});
+}
 /** A worktree's setup run again, after it failed or was stopped. */
 export async function rerunSetup(id: string) {
-  await run("Couldn't run the setup", () => core.call("worktrees.setup", { id }));
+  await run("Couldn't run the setup", () => core.call("worktrees.setup", { id }), id);
 }
 const merging = new Set<string>();
 export async function mergeWorktree(id: string) {
@@ -3089,7 +3330,7 @@ export async function mergeWorktree(id: string) {
   const w = worktreeById(id);
   toast(`Merging ${w?.branch ?? "the branch"}${w?.baseBranch ? ` into ${w.baseBranch}` : ""}…`, "hint");
   try {
-    const r = await run("Couldn't merge", () => core.call<{ into: string }>("worktrees.merge", { id }));
+    const r = await run("Couldn't merge", () => core.call<{ into: string }>("worktrees.merge", { id }), id);
     if (r) toast(`Merged ${w?.branch ?? "the branch"} into ${r.into}`);
     refreshWorktrees();
     return r;
@@ -3199,10 +3440,10 @@ export async function refreshGit(id: string, fresh = false) {
 }
 
 export async function commitChanges(id: string, paths: string[], message: string, andPush: boolean) {
-  const r = await run("Couldn't commit", () => core.call<{ sha: string }>("git.commit", { id, paths, message }));
+  const r = await run("Couldn't commit", () => core.call<{ sha: string }>("git.commit", { id, paths, message }), id);
   if (!r) return false;
   if (andPush) {
-    const p = await run("Committed, but couldn't push", () => core.call<{ upstream: string }>("git.push", { id }));
+    const p = await run("Committed, but couldn't push", () => core.call<{ upstream: string }>("git.push", { id }), id);
     toast(p ? `Committed ${r.sha} and pushed to ${p.upstream}` : `Committed ${r.sha}`);
   } else toast(`Committed ${r.sha}`);
   bumpTurns(id);
@@ -3211,13 +3452,13 @@ export async function commitChanges(id: string, paths: string[], message: string
 }
 
 export async function pushBranch(id: string) {
-  const p = await run("Couldn't push", () => core.call<{ upstream: string }>("git.push", { id }));
+  const p = await run("Couldn't push", () => core.call<{ upstream: string }>("git.push", { id }), id);
   if (p) toast(`Pushed to ${p.upstream}`);
   void refreshGit(id, true);
 }
 
 export async function createPullRequest(id: string, title: string, body: string, draft: boolean) {
-  const r = await run("Couldn't open the pull request", () => core.call<{ url: string }>("git.createPr", { id, title, body, draft }));
+  const r = await run("Couldn't open the pull request", () => core.call<{ url: string }>("git.createPr", { id, title, body, draft }), id);
   if (r) {
     toast("Pull request opened");
     void refreshGit(id, true);
@@ -3226,13 +3467,13 @@ export async function createPullRequest(id: string, title: string, body: string,
 }
 
 export async function discardChanges(id: string, path: string) {
-  await run("Couldn't discard", () => core.call("git.discard", { id, path }).then(() => true));
+  await run("Couldn't discard", () => core.call("git.discard", { id, path }).then(() => true), id);
   // Read again either way: a failed discard's file comes back on the list.
   bumpTurns(id);
 }
 
 export async function undoTurn(id: string, n: number) {
-  const r = await run("Couldn't undo the turn", () => core.call<{ restored: number; removed: number; skipped?: string[] }>("turns.restore", { id, n }));
+  const r = await run("Couldn't undo the turn", () => core.call<{ restored: number; removed: number; skipped?: string[] }>("turns.restore", { id, n }), id);
   if (r)
     toast(
       `Undid turn ${n}: ${r.restored} file${r.restored === 1 ? "" : "s"} put back${r.removed ? `, ${r.removed} removed` : ""}` +

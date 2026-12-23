@@ -331,7 +331,9 @@ const SAME_MAX = 8 * 1024 * 1024;
  * same as the repo's own (a copied-in .env is), and each ignored folder that isn't one builds
  * make again (node_modules/, dist/ …; a secrets/ folder counts). */
 export async function ignoredWork(w: Worktree): Promise<number> {
-  const out = await git(w.path, ["status", "--porcelain", "--ignored=matching", "--untracked-files=all"]).catch(() => "");
+  const out = await git(w.path, ["status", "--porcelain", "--ignored=matching", "--untracked-files=all"]).catch(() => null);
+  // Unknown isn't nothing: cleanup keeps it.
+  if (out === null) return 1;
   let n = 0;
   for (const line of out.split("\n")) {
     if (!line.startsWith("!! ")) continue;
@@ -361,12 +363,15 @@ export async function ignoredWork(w: Worktree): Promise<number> {
   return n;
 }
 
+/** Rejects when git can't tell what is uncommitted (a corrupt index): that is never "clean". */
 export async function worktreeStatus(w: Worktree): Promise<WorktreeStatus> {
   if (!existsSync(w.path)) return { dirty: 0, ahead: 0, merged: false, exists: false, detached: false };
   const base = await baseOf(w);
   const [porcelain, ahead, merged, detached] = await Promise.all([
     // Every untracked file, whatever the user's status.showUntrackedFiles says: what would be lost.
-    git(w.path, ["status", "--porcelain", "--untracked-files=all"]).catch(() => ""),
+    git(w.path, ["status", "--porcelain", "--untracked-files=all"]).catch((e) => {
+      throw Object.assign(new Error(`Couldn't check ${w.branch} for uncommitted changes: ${(e as Error).message}`), { kind: "unchecked" });
+    }),
     git(w.path, ["rev-list", "--count", `${base}..HEAD`]).catch(() => "0"),
     w.baseBranch
       ? git(w.repo, ["merge-base", "--is-ancestor", w.branch, w.baseBranch]).then(

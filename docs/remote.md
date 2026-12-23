@@ -49,7 +49,7 @@ A link works once. Anyone who has the link before it is used can pair with it, s
 ## Using a remote machine
 
 - **New Agent** has a machine picker. On a remote machine, you choose the folder from that machine's projects and recent folders, a path field, or **Browse…**. The providers, models, modes and efforts all come from that machine.
-- **Files you attach** are uploaded to the machine, up to 25 MiB each, and the agent gets the path there.
+- **Files you attach** are uploaded to the machine, up to 25 MiB each, and the agent gets the path there. Files attached on the start screen go there before the agent starts.
 - **Things that only make sense on the Mac are hidden for remote agents:** Reveal in Finder, Open In, and the file picker. Drag and paste still work. Copy Conversation copies Markdown fetched from the machine.
 - **Links:** a link from a remote agent opens only when it is `http` or `https`. An address on the machine itself, such as `http://localhost:5173`, is copied instead of opened (a script's menu shows **Copy URL**), because opening it would reach your Mac's own port.
 - **If the machine goes offline,** its agents stay in the sidebar, dimmed, with "offline since …", and Send is disabled. Shepherd reconnects by itself, with backoff, and at once after your Mac wakes from sleep. Open chats and terminals pick up where they were, and a terminal redraws its screen.

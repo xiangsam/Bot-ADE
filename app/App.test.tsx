@@ -676,6 +676,24 @@ test("file paths in replies become links; code blocks and links stay", async () 
   expect(linkFiles("/private/tmp/w/README.md", "/tmp/w", files)).toBe("[/private/tmp/w/README.md](ade-file:README.md)");
 });
 
+test("file paths in replies: Chinese text and quotes around them, line ranges, #L, parentheses", async () => {
+  const { linkFiles, linkedFile, linkFolderFiles } = await import("./src/lib/filelinks");
+  const files = new Set(["src/app.ts", "src/a(b.ts"]);
+  const link = (s: string) => linkFiles(s, "/w", files);
+  expect(link("修改了src/app.ts，见（src/app.ts:3）。")).toBe("修改了[src/app.ts](ade-file:src%2Fapp.ts)，见（[src/app.ts:3](ade-file:src%2Fapp.ts#L3)）。");
+  expect(link('see "src/app.ts"')).toBe('see "[src/app.ts](ade-file:src%2Fapp.ts)"');
+  expect(link("`src/app.ts:42-50` src/app.ts#L7-L9")).toBe("[`src/app.ts:42-50`](ade-file:src%2Fapp.ts#L42) [src/app.ts#L7-L9](ade-file:src%2Fapp.ts#L7)");
+  expect(link("`src/a(b.ts`")).toBe("[`src/a(b.ts`](ade-file:src%2Fa%28b.ts)");
+  // A link the reply wrote itself.
+  expect(linkedFile("src/app.ts:42")).toEqual({ path: "src/app.ts", line: 42 });
+  expect(linkedFile("app.ts:42:7")).toEqual({ path: "app.ts", line: 42 });
+  expect(linkedFile("file:///w/a%20b.ts#L3")).toEqual({ path: "/w/a b.ts", line: 3 });
+  expect(linkedFile("100%-done.md")).toEqual({ path: "100%-done.md" });
+  for (const u of ["https://a.b", "mailto:a@b.c", "javascript:x", "#top", ""]) expect(linkedFile(u)).toBe(null);
+  // Shepherd's replies: full paths in its agents' folders, not folders or files elsewhere.
+  expect(linkFolderFiles("Wrote /w/src/new.ts:4, not /w/src or /etc/hosts.txt", ["/w"])).toBe("Wrote [/w/src/new.ts:4](file:///w/src/new.ts#L4), not /w/src or /etc/hosts.txt");
+});
+
 test("a prompt says what it asks about", async () => {
   const { promptKind, waitingTool } = await import("./src/lib/promptkind");
   expect(promptKind("Do you want to proceed?", { name: "Bash" })).toBe("command");

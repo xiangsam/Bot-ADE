@@ -35,4 +35,12 @@ test("the start page's files: staged before there is an agent, moved into its fo
   assert.equal(readFileSync(got[1], "utf8"), "y");
   assert.ok(!existsSync(a.path), "moved, not copied");
   assert.deepEqual(mgr.claimStaged("ag1", "not a list"), []);
+  // One the message names by path moves too, and the message follows it; one elsewhere stays.
+  const doc = mgr.stageFile("spec.pdf", Buffer.from("p").toString("base64"));
+  assert.equal(mgr.claimNamed("ag1", `Read\n${doc.path} ${other}`, [doc.path, other]), `Read\n${join(home, "files", "ag1", "spec.pdf")} ${other}`);
+  assert.ok(!existsSync(doc.path));
+  assert.equal(mgr.claimNamed("ag1", "hi", undefined), "hi");
+  const [ts, tsx] = ["a.ts", "a.tsx"].map((n) => mgr.stageFile(n, Buffer.from(n).toString("base64")).path);
+  assert.equal(mgr.claimNamed("ag2", `${ts} ${tsx}`, [ts, tsx]), `${join(home, "files", "ag2", "a.ts")} ${join(home, "files", "ag2", "a.tsx")}`);
+  assert.equal(readFileSync(join(home, "files", "ag2", "a.tsx"), "utf8"), "a.tsx");
 });

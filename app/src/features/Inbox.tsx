@@ -10,8 +10,9 @@ import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isDecisionRequest } from "../lib/decisions";
 import { splitAttached } from "../lib/attached";
+import { linkFolderFiles } from "../lib/filelinks";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
+import { agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
@@ -119,6 +120,21 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     const all = bubbles();
     return all.length > shown() ? all.slice(all.length - shown()) : all;
   });
+  // The threads hold only their latest items: with fewer bubbles than the step shown, the pages
+  // before them come in too, until there are enough or no thread has more.
+  const earlier = () => threads().filter((t) => earlierCount(t.id) > 0 && !chatFull(t.id));
+  const pages = signal(0);
+  let paging = false;
+  effect(() => {
+    pages();
+    const more = earlier();
+    if (paging || !more.length || bubbles().length >= shown()) return;
+    paging = true;
+    void Promise.all(more.map((t) => loadEarlier(t.id))).then((got) => {
+      paging = false;
+      if (got.some(Boolean)) pages.set(untracked(pages) + 1);
+    });
+  });
   effect(() => {
     bubbles().length;
     busy().length;
@@ -149,12 +165,16 @@ export function InboxView(props: { agentId: string; inset?: number }) {
         near = e.contentSize.height - (e.offset.y + e.size.height) < 120;
         if (pastProfile() !== e.offset.y > 150) pastProfile.set(e.offset.y > 150);
         // At the top: the bubbles before come in above (the view stays where it is).
-        if (!near && e.offset.y < 40 && bubbles().length > untracked(shown)) shown.set(untracked(shown) + INBOX_STEP);
+        if (!near && e.offset.y < 40 && !paging) {
+          const all = untracked(bubbles).length;
+          if (all > untracked(shown) || (all === untracked(shown) && untracked(earlier).length)) shown.set(untracked(shown) + INBOX_STEP);
+          else if (untracked(earlier).length) pages.set(untracked(pages) + 1);
+        }
       }}
       // Shepherd's face over the timeline, as a messenger's chat opens on its contact (once the
       // first bubble is shown: before, all its history has shown).
       header={() => (
-        <If when={visible().length >= bubbles().length}>
+        <If when={visible().length >= bubbles().length && !earlier().length}>
           <BotProfile agentId={props.agentId} />
         </If>
       )}
@@ -168,10 +188,10 @@ export function InboxView(props: { agentId: string; inset?: number }) {
                 <Text class="text-[12px] text-faint">{`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)} · sent when its turn ends`}</Text>
                 <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{x().q.text}</Text>
                 <View class="flex-row justify-end gap-3">
-                  <View role="button" onPress={() => void removeQueued(x().thread.id, x().q.key)} accessibilityLabel="Remove" class="rounded-[6px] px-1 hover:bg-hover">
+                  <View role="button" focusable onPress={() => void removeQueued(x().thread.id, x().q.key)} accessibilityLabel="Remove" class="rounded-[6px] px-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
                     <Text class="text-[12px] text-muted-foreground">Remove</Text>
                   </View>
-                  <View role="button" onPress={() => void sendQueuedNow(x().thread.id, x().q.key)} accessibilityLabel="Send Now" class="rounded-[6px] px-1 hover:bg-hover">
+                  <View role="button" focusable onPress={() => void sendQueuedNow(x().thread.id, x().q.key)} accessibilityLabel="Send Now" class="rounded-[6px] px-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
                     <Text class="text-[12px] font-medium text-primary">Send Now</Text>
                   </View>
                 </View>
@@ -181,10 +201,11 @@ export function InboxView(props: { agentId: string; inset?: number }) {
           <Each of={busy()} key={(t) => t.id}>
             {(t) => (
               <View
-                role="button"
-                accessibilityLabel={`${t().id === props.agentId ? "Inbox" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : "is working"}. Open`}
+                role={t().id === props.agentId ? undefined : "button"}
+                focusable={t().id !== props.agentId}
+                accessibilityLabel={`${t().id === props.agentId ? "Inbox" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : "is working"}${t().id === props.agentId ? "" : ". Open"}`}
                 onPress={() => t().id !== props.agentId && select(t().id)}
-                class="flex-row items-center gap-2 self-start rounded-[8px] px-2 py-1 hover:bg-hover"
+                class="flex-row items-center gap-2 self-start rounded-[8px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <If when={t().state === "blocked"} else={<Spinner size={11} role="faint" />}>
                   <View class="h-[7px] w-[7px] rounded-full bg-warning" />
@@ -219,7 +240,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
 /** A thread's name over a bubble from it: press to open the thread. */
 function ThreadTag(props: { thread: string; title: string }) {
   return (
-    <View role="link" onPress={() => select(props.thread)} accessibilityLabel={`Open ${props.title}`} class="rounded-[4px] hover:bg-hover">
+    <View role="link" focusable onPress={() => select(props.thread)} accessibilityLabel={`Open ${props.title}`} class="rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
       <Text class="text-[12px] font-medium text-primary">{props.title}</Text>
     </View>
   );
@@ -258,11 +279,12 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
 function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onReply: (b: InboxBubble) => void }) {
   const replying = () => inboxTarget()?.id === props.b.thread && !!inboxTarget()?.quote && props.b.text.replace(/\s+/g, " ").trim().startsWith(inboxTarget()!.quote!);
   // The workers it names, as chips that open them.
-  const shown = computed(() => linkWorkers(props.b.text, workerNames()));
+  const shown = computed(() => linkWorkers(linkFolderFiles(props.b.text, agentFolders().split("\n").filter(Boolean)), workerNames()));
   const onLink = ({ url }: { url: string }) => {
     const w = workerOfLink(url);
     if (w) return agentById(w) && select(w);
-    if (/^(https?|mailto):/i.test(url)) void openUrl(url);
+    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
+    openLinkedFile(props.b.thread, url);
   };
   return (
     <View class={`max-w-[92%] gap-2 self-start rounded-[14px] border px-4 py-3 ${replying() ? "border-primary" : "border-border"} bg-card`}>
@@ -301,9 +323,10 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
             <If when={props.b.decision}>
               <View
                 role="button"
+                focusable
                 accessibilityLabel={isDecisionRead(props.b.key) ? "Read. Mark as Needing Your Call" : "Needs your call. Mark as Read"}
                 onPress={() => markDecision(props.b.key, !isDecisionRead(props.b.key))}
-                class="flex-row items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed"
+                class="flex-row items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <If when={isDecisionRead(props.b.key)} else={<View class="h-[7px] w-[7px] rounded-full bg-warning" />}>
                   <Icon name="check" size={11} tint={tint("faint")} />
@@ -313,7 +336,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
             </If>
             <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.b.ts) ?? ""}</Text>
           </View>
-          <View role="button" accessibilityLabel={`Reply${props.b.general ? "" : ` in ${props.b.title}`}`} onPress={() => props.onReply(props.b)} class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed">
+          <View role="button" focusable accessibilityLabel={`Reply${props.b.general ? "" : ` in ${props.b.title}`}`} onPress={() => props.onReply(props.b)} class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring">
             <Icon name="chat" size={12} tint={tint("muted-foreground")} />
             <Text class="text-[12px] text-muted-foreground">Reply</Text>
           </View>
@@ -336,10 +359,11 @@ function WorkerLine(props: { id: string }) {
   };
   return (
     <View
-      role="button"
-      accessibilityLabel={`Worker ${a()?.title ?? ""}, ${st().word}. Open`}
+      role={a() ? "button" : undefined}
+      focusable={!!a()}
+      accessibilityLabel={`Worker ${a()?.title ?? ""}, ${st().word}${a() ? ". Open" : ""}`}
       onPress={() => a() && select(props.id)}
-      class="-mx-1.5 h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed"
+      class="-mx-1.5 h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
     >
       <View class={`h-[6px] w-[6px] rounded-full ${st().dot}`} />
       <Text class={`text-[12px] font-medium ${st().text}`}>{st().word}</Text>

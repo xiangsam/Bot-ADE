@@ -29,9 +29,12 @@ jobs:
       - name: Install nsh
         run: brew install longbridge/tap/nsh && nsh --version
 
+      # (The remote tests run a real relay and tunnel: they need both packages' dependencies.)
       - name: Core tests
-        working-directory: core
-        run: node --test test/*.test.ts
+        run: |
+          npm ci --prefix relay
+          npm ci --prefix core
+          cd core && node --test test/*.test.ts test/remote/*.test.ts
 
       - name: App tests
         working-directory: app

@@ -127,6 +127,32 @@ test("chat rows: each session gets what it knows plus rows nobody has seen", asy
   assert.equal(A.events.length, 3);
 });
 
+test("chat rows with their places: each session's window is its own, and new rows reach them all", async () => {
+  const { mgr, connect } = setup();
+  mgr.openChat = (id: string) => ({ items: [{ id: "i10" }, { id: "i11" }], more: 10, agent: { id } }) as any;
+  mgr.chatPage = () => ({ items: [{ id: "i8" }, { id: "i9" }], more: 8 }) as any;
+  const A = connect("d_aaaaaaaa");
+  const B = connect("d_bbbbbbbb");
+  await A.hub.call("chat.open", { id: "a1" });
+  await B.hub.call("chat.open", { id: "a1" });
+  await A.hub.call("chat.page", { id: "a1" });
+  // i3 nobody was ever given (it used to be taken for a new one), i8 only A has.
+  mgr.emit("chat.items", { id: "a1", items: [{ id: "i3" }, { id: "i8" }, { id: "i11" }, { id: "i12" }], at: [3, 8, 11, 12] });
+  await until(() => A.events.length === 1 && B.events.length === 1);
+  assert.deepEqual(A.events[0][1], { id: "a1", items: [{ id: "i8" }, { id: "i11" }, { id: "i12" }], at: [8, 11, 12] });
+  assert.deepEqual(B.events[0][1], { id: "a1", items: [{ id: "i11" }, { id: "i12" }], at: [11, 12] });
+  // The Mac's phone opens the chat its app has paged back in (one session): the app's rows still come.
+  await A.hub.call("chat.open", { id: "a1", at: true });
+  mgr.emit("chat.items", { id: "a1", items: [{ id: "i8" }], at: [8] });
+  await until(() => A.events.length === 2);
+  assert.deepEqual(A.events[1][1].at, [8]);
+  // An older Mac's app takes any row it doesn't hold for a new one: reopened, only its window's.
+  await A.hub.call("chat.open", { id: "a1" });
+  mgr.emit("chat.items", { id: "a1", items: [{ id: "i8" }, { id: "i11" }], at: [8, 11] });
+  await until(() => A.events.length === 3);
+  assert.deepEqual(A.events[2][1].at, [11]);
+});
+
 test("chats are reference-counted: closed in the manager when the last session lets go", async () => {
   const { mgr, connect } = setup();
   const A = connect("d_aaaaaaaa");
@@ -412,6 +438,7 @@ test("the daemon runs the upkeep the Mac does: a due Continue at is sent, worktr
   let cleanups = 0;
   mgr.start = async () => {};
   mgr.list = () => [];
+  mgr.connected = true;
   mgr.sessions.set("a1", {});
   mgr.viewState = () => "idle";
   mgr.markDirty = () => {};

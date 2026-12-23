@@ -6,7 +6,7 @@ import { WHEEL_LINE } from "../ui/motion";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
-import { agentOffline, agentById, machineName, worktreeById } from "../store";
+import { agentOffline, agentById, gitDraftOf, keepGitDraft, machineName, worktreeById } from "../store";
 import { commitChanges, createPullRequest, gitStateOf, loadChanges, openWebUrl, pullRequestOf, pushBranch, showChanges, type PullRequest, type RepoState } from "../store";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -167,7 +167,7 @@ function CheckRow(props: { on: boolean; mixed?: boolean; label: string; detail?:
 }
 
 /** Commit the chosen files, as git does: whatever else is staged stays staged. */
-function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; canPush: boolean }) {
+export function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; canPush: boolean }) {
   // What isn't committed, whatever the inspector shows: loaded as the sheet opens.
   const files = signal<FileChange[]>([]);
   const picked = signal<Set<string>>(new Set());
@@ -176,14 +176,12 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
   // The files still on their way: no count or checklist yet.
   const loading = signal(false);
   let lastOpen = false;
-  let lastAgent: string | undefined;
   let seq = 0;
   const sync = () => {
-    // Each opening: every file chosen, the message from the agent's title (another agent's draft
-    // isn't kept), and none of the last opening's files while its own load.
+    // Each opening: every file chosen, the message this agent was left with (else its title), and
+    // none of the last opening's files while its own load.
     if (props.open && !lastOpen) {
-      if (props.agent.id !== lastAgent || !message()) message.set(props.agent.title);
-      lastAgent = props.agent.id;
+      message.set(gitDraftOf(props.agent.id).commit || props.agent.title);
       files.set([]);
       picked.set(new Set());
       loading.set(true);
@@ -215,10 +213,11 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
   const go = async (andPush: boolean) => {
     if (busy()) return;
     busy.set(true);
-    const ok = await commitChanges(props.agent.id, [...picked()], message(), andPush);
+    const id = props.agent.id;
+    const ok = await commitChanges(id, [...picked()], message(), andPush);
     busy.set(false);
     if (ok) {
-      message.set("");
+      keepGitDraft(id, { commit: undefined });
       props.onClose();
     }
   };
@@ -271,7 +270,10 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
       <Text class="-mb-2 text-[11px] font-medium text-muted-foreground">Message</Text>
       <Input
         value={message()}
-        onChange={({ value }) => message.set(value)}
+        onChange={({ value }) => {
+          message.set(value);
+          keepGitDraft(props.agent.id, { commit: value });
+        }}
         multiline
         submitBehavior="newline"
         placeholder="What this commit does"
@@ -290,34 +292,32 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
 }
 
 /** Open a pull request for the branch: pushed first if it needs to be. */
-function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
+export function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
   const title = signal("");
   const body = signal("");
   const draft = signal(false);
   const busy = signal(false);
   let lastOpen = false;
-  let lastAgent: string | undefined;
   const sync = () => {
-    // Another agent's draft isn't kept: its own title, and no description.
+    // What this agent was left with, else its title and no description.
     if (props.open && !lastOpen) {
-      if (props.agent.id !== lastAgent) {
-        title.set(props.agent.title);
-        body.set("");
-        draft.set(false);
-      } else if (!title()) title.set(props.agent.title);
-      lastAgent = props.agent.id;
+      const was = gitDraftOf(props.agent.id).pr;
+      title.set(was?.title || props.agent.title);
+      body.set(was?.body ?? "");
+      draft.set(was?.draft ?? false);
     }
     lastOpen = props.open;
     return props.open;
   };
+  const keep = () => keepGitDraft(props.agent.id, { pr: { title: title(), body: body(), draft: draft() } });
   const go = async () => {
     if (busy()) return;
     busy.set(true);
-    const r = await createPullRequest(props.agent.id, title(), body(), draft());
+    const id = props.agent.id;
+    const r = await createPullRequest(id, title(), body(), draft());
     busy.set(false);
     if (r) {
-      title.set("");
-      body.set("");
+      keepGitDraft(id, { pr: undefined });
       props.onClose();
       openWebUrl(r.url);
     }
@@ -341,21 +341,21 @@ function PrSheet(props: { open: boolean; onClose: () => void; agent: Agent }) {
       </View>
       <Input
         value={title()}
-        onChange={({ value }) => title.set(value)}
+        onChange={({ value }) => (title.set(value), keep())}
         placeholder="Title"
         accessibilityLabel="Pull request title"
         class="h-[30px] rounded-[7px] border border-input bg-field px-2.5 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
       />
       <Input
         value={body()}
-        onChange={({ value }) => body.set(value)}
+        onChange={({ value }) => (body.set(value), keep())}
         multiline
         submitBehavior="newline"
         placeholder="Description (optional)"
         accessibilityLabel="Pull request description"
         class="min-h-[96px] max-h-[200px] rounded-[8px] border border-input bg-field px-3 py-2 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
       />
-      <CheckRow on={draft()} label="Draft" detail="Not ready for review yet" onToggle={() => draft.set(!draft())} />
+      <CheckRow on={draft()} label="Draft" detail="Not ready for review yet" onToggle={() => (draft.set(!draft()), keep())} />
       <View class="flex-row items-center justify-end gap-2">
         <Button label="Cancel" disabled={busy()} onPress={props.onClose} />
         <Button label={busy() ? "Opening…" : "Create"} variant="prominent" disabled={busy() || !title().trim()} onPress={go} />

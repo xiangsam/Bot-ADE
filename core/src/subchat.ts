@@ -87,8 +87,8 @@ export class SubChat {
   items = new Map<string, ChatItem>();
   order: string[] = [];
   pos = new Map<string, number>();
-  /** The first item the app holds: changes before it wait for their page. */
-  from = 0;
+  /** The first item any client holds: changes before it wait for their page. */
+  from = Infinity;
   /** Changed items, or `reset` when the chat changed past patching (lines after a missing file). */
   onChange?: (changed: ChatItem[], reset: boolean) => void;
   private tail?: JsonlTail;
@@ -115,6 +115,8 @@ export class SubChat {
       const p = this.src.resolve?.();
       return p && !p.endsWith(".zst") ? p : fallback;
     });
+    // Read whole first, so the sheet opens on its latest page rather than every row as it is read.
+    this.tail.poll();
     this.tail.start(intervalMs);
   }
 
@@ -162,17 +164,18 @@ export class SubChat {
     return out;
   }
 
-  /** The latest `limit` items, which the app then holds. */
+  /** The latest `limit` items, which that client then holds (another may from further back). */
   window(limit: number): { items: ChatItem[]; more: number } {
-    this.from = Math.max(0, this.order.length - Math.max(1, limit));
-    return { items: this.list(this.from), more: this.from };
+    const from = Math.max(0, this.order.length - Math.max(1, limit));
+    this.from = Math.min(this.from, from);
+    return { items: this.list(from), more: from };
   }
 
   /** Up to `limit` items before `before` (or before the window). */
   page(before: string | undefined, limit: number): { items: ChatItem[]; more: number } {
     const held = before !== undefined ? this.pos.get(before) : undefined;
     if (before !== undefined && held === undefined) return { items: [], more: 0 };
-    const to = held ?? this.from;
+    const to = held ?? Math.min(this.from, this.order.length);
     const from = Math.max(0, to - Math.max(1, limit));
     this.from = Math.min(this.from, from);
     return { items: this.list(from, to), more: from };

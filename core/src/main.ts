@@ -146,10 +146,18 @@ rl.on("close", () => {
   try {
     if (sockIno && statSync(socketPath()).ino === sockIno) rmSync(socketPath(), { force: true });
   } catch {}
-  mgr.state.flush();
-  void phones?.stop();
-  void hub.stop();
-  process.exit(0);
+  // A state that can't be saved (a full disk) must not keep the core running without its app.
+  try {
+    mgr.state.flush();
+  } catch (e: any) {
+    log("state not saved", e?.message);
+  }
+  try {
+    void phones?.stop();
+    void hub.stop();
+  } finally {
+    process.exit(0);
+  }
 });
 process.on("uncaughtException", (e) => log("uncaught", e.stack ?? String(e)));
 process.on("unhandledRejection", (e: any) => log("unhandled", e?.stack ?? String(e)));

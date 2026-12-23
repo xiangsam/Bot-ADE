@@ -1,6 +1,6 @@
 // Empty state, command palette and toasts.
 import { openUsage } from "./Usage";
-import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -53,7 +53,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, providerModes, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
+  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -68,10 +68,11 @@ export function EmptyState() {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
   if (!reduced()) m.play({ keyframes: { opacity: [0, 1], translateY: [8, 0] }, duration: dur.slower, easing: settle });
   refreshProjects();
-  const text = signal("");
-  effect(() => emptyDraft.set(text()));
+  // In the store, as its attachments are: still here after a look at Settings or an agent.
+  const text = emptyDraft;
   cleanup(() => setMessageFocus(false));
-  const busy = signal(false);
+  // (In the store too: leaving and coming back while it starts doesn't start another.)
+  const busy = startingNew;
   // The place picked here; else the one New Agent opened the screen for; else the latest project.
   const chosen = signal<StartPlace | null>(null);
   // Picking a recent folder puts the cursor back in the field.
@@ -105,7 +106,11 @@ export function EmptyState() {
   const model = () => launchModelOf(provider());
   // The CLI's lists on the machine it starts on.
   const mode = () => launchModeOf(provider());
-  const modes = () => providerModes()[provider()];
+  effect(() => {
+    const m = machine();
+    if (m) untracked(() => machineLists(m) ?? loadMachineLists(m));
+  });
+  const modes = () => modesOn(machine(), provider());
   // Effort and Codex's fast tier, for the model chosen (or the CLI's default one).
   const effort = () => launchEffortOf(provider(), model(), machine());
   const efforts = () => effortsFor(provider(), model(), machine());
@@ -144,30 +149,41 @@ export function EmptyState() {
       chosen.set({ path: r.path });
     }
     busy.set(true);
-    // A terminal takes no first message: what was typed is kept, to paste or send later.
-    const shell = provider() === "shell";
-    // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
-    const tree = !shell && inRepo() && lastWhere() === "worktree";
-    // A terminal keeps them too: they stay here for the next agent.
-    const sent = shell ? [] : files();
-    const first = withAttachments(prompt, sent);
-    if (!shell) clearAttachments(NEW_DRAFT);
-    const a = await createAgent({
-      provider: provider(),
-      cwd: scratch() ? "" : folder(),
-      scratch: scratch() || undefined,
-      machine: machine(),
-      prompt: shell ? undefined : first.text || undefined,
-      images: first.images.length ? first.images : undefined,
-      model: shell ? undefined : model().trim() || undefined,
-      mode: shell ? undefined : mode() || undefined,
-      effort: shell ? undefined : effort() || undefined,
-      fast: shell ? undefined : fast() || undefined,
-      worktree: tree ? {} : undefined,
-    });
-    busy.set(false);
-    if (a && !shell) text.set("");
-    else if (!a) restoreAttachments(NEW_DRAFT, sent);
+    try {
+      // A terminal takes no first message: what was typed is kept, to paste or send later.
+      const shell = provider() === "shell";
+      // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
+      const tree = !shell && inRepo() && lastWhere() === "worktree";
+      // A terminal keeps them too: they stay here for the next agent.
+      const sent = shell ? [] : files();
+      // As chosen now: the row can change while the files are on their way.
+      const p = {
+        provider: provider(),
+        cwd: scratch() ? "" : folder(),
+        scratch: scratch() || undefined,
+        machine: machine(),
+        model: shell ? undefined : model().trim() || undefined,
+        mode: shell ? undefined : mode() || undefined,
+        effort: shell ? undefined : effort() || undefined,
+        fast: shell ? undefined : fast() || undefined,
+        worktree: tree ? {} : undefined,
+      };
+      // On another machine: the files, which are on this Mac, go there first.
+      const there = p.machine && sent.length ? await stageOn(p.machine, sent) : sent;
+      if (!there || (!shell && !prompt && !there.length)) return;
+      const first = withAttachments(prompt, there);
+      const went = sent.filter((f) => files().some((x) => x.key === f.key));
+      for (const f of sent) removeAttachment(NEW_DRAFT, f.key);
+      const a = await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
+      // Gone to another agent while it started: they stay there.
+      if (a && !selectedAgentId()) select(a.id);
+      else if (a) toast(`Started ${a.title || label()}`, "info", { label: "Open", run: () => (closeSettings(), select(a.id)) });
+      // (Typed on meanwhile: that stays.)
+      if (a && !shell) text.set(text().trim().startsWith(prompt) ? text().trim().slice(prompt.length).trim() : text());
+      else if (!a) restoreAttachments(NEW_DRAFT, went);
+    } finally {
+      busy.set(false);
+    }
   };
   // Whether the folder is in a git repository: only then can it start in a new worktree.
   const inRepo = signal(false);
@@ -298,7 +314,7 @@ export function EmptyState() {
             </If>
             {/* The model and mode right here, as the agent's own composer has them. */}
             <If when={provider() !== "shell"}>
-              <PickDown label={modelPickLabel(provider(), model() || undefined)} a11y={`Model: ${modelPickLabel(provider(), model() || undefined)}. Change`} items={launchModelItems} searchLabel="Filter models" />
+              <PickDown label={modelPickLabel(provider(), model() || undefined, machine())} a11y={`Model: ${modelPickLabel(provider(), model() || undefined, machine())}. Change`} items={launchModelItems} searchLabel="Filter models" />
             </If>
             <If when={provider() !== "shell" && modes()}>
               <PickDown
@@ -414,7 +430,8 @@ export function CommandPalette() {
       if (!away && !a.scratch && a.role !== "bot") list.push({ id: "changes", label: "Show Changes", group: "Actions", shortcut: shortcutOf("changes"), keywords: ["diff", "git"] });
       const step = away ? undefined : gitStep(a);
       if (step) list.push({ id: "git", label: step.label, group: "Actions", keywords: ["git", "commit", "push", "pull request"] });
-      if (a.provider !== "shell") list.push({ id: "find", label: "Find in Conversation…", group: "Actions", shortcut: shortcutOf("find"), keywords: ["search"] });
+      // (The Inbox has no find bar.)
+      if (a.provider !== "shell" && !isInbox(a)) list.push({ id: "find", label: "Find in Conversation…", group: "Actions", shortcut: shortcutOf("find"), keywords: ["search"] });
       if (!away && !a.role) {
         list.push({ id: "pin", label: a.pinned ? `Unpin “${a.title}”` : `Pin “${a.title}”`, group: "Actions", shortcut: shortcutOf("pin") });
       }
@@ -451,10 +468,16 @@ export function CommandPalette() {
     else if (id === "shortcuts") setShortcutsOpen(true);
     else if (id === "changes" && a) showChanges(a.id);
     else if (id === "git" && a) gitStep(a)?.onSelect();
-    else if (id === "find" && a) openFind();
+    else if (id === "find" && a) {
+      if (viewModeOf(a.id) !== "chat") setViewMode(a.id, "chat");
+      openFind();
+    }
     else if (id === "pin" && a) void pinAgent(a.id, !a.pinned);
     else if (id === "archive" && a) confirmArchive(a.id, a.title, a.state !== "ended");
-    else if (id.startsWith("go:")) select(id.slice(3));
+    else if (id.startsWith("go:")) {
+      closeSettings();
+      select(id.slice(3));
+    }
     else if (id.startsWith("file:") && a) showProjectFile(a.id, id.slice(5));
     else if (id.startsWith("msg:")) {
       const h = hits()[Number(id.slice(4))];

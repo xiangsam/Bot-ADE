@@ -14,13 +14,51 @@ function known(path: string, cwd: string, files: ReadonlySet<string>): string | 
   return files.has(p) ? p : null;
 }
 
-/** "src/a.ts:42:7" → its path and line. */
+/** "src/a.ts:42:7", "src/a.ts:42-50", "src/a.ts#L42-L50" → its path and (first) line. */
 function split(token: string): { path: string; line?: number } {
-  const m = token.match(/^(.*?)(?::(\d+))?(?::\d+)?$/);
-  return m && m[2] ? { path: m[1], line: Number(m[2]) } : { path: token };
+  const m = token.match(/^(.+?)(?::(\d+)(?:[-–]\d+|:\d+)?|#L(\d+)(?:-L?\d+)?)$/);
+  return m ? { path: m[1], line: Number(m[2] ?? m[3]) } : { path: token };
 }
 
-const href = (rel: string, line?: number) => `${FILE_SCHEME}${encodeURIComponent(rel)}${line ? `#L${line}` : ""}`;
+// (encodeURIComponent leaves parentheses, which would end the Markdown link early.)
+const encode = (path: string) => encodeURIComponent(path).replace(/[()]/g, (c) => (c === "(" ? "%28" : "%29"));
+const href = (rel: string, line?: number) => `${FILE_SCHEME}${encode(rel)}${line ? `#L${line}` : ""}`;
+
+/** The file (and line) a link written in a reply names: "src/a.ts", "/w/a.ts:42", "a.ts#L42",
+ * "file:///w/a.ts". Null for a web link, another scheme, or a "#heading". */
+export function linkedFile(url: string): { path: string; line?: number } | null {
+  let u = url.trim().replace(/^file:\/\/(localhost)?(?=\/)/i, "");
+  // ("a.ts:42" isn't a scheme.)
+  if (!u || u.startsWith("#") || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(u)) return null;
+  try {
+    u = decodeURIComponent(u);
+  } catch {
+    // A literal "%": as written.
+  }
+  return split(u);
+}
+
+/** Of `folders`, the one an absolute path is in (the deepest), and the path from there. */
+export function folderOf(path: string, folders: readonly string[]): { folder: string; rel: string } | null {
+  let best: { folder: string; rel: string } | null = null;
+  for (const folder of folders) {
+    if (best && folder.length <= best.folder.length) continue;
+    for (const root of [folder, folder.startsWith("/private/") ? folder.slice(8) : `/private${folder}`])
+      if (path.startsWith(`${root}/`)) best = { folder, rel: path.slice(root.length + 1) };
+  }
+  return best;
+}
+
+/** Shepherd's replies name its workers' files in full: an absolute path of a file in one of
+ * `folders` (the agents') becomes a file:// link, looked up when it is pressed. */
+export function linkFolderFiles(markdown: string, folders: readonly string[]): string {
+  if (!folders.length || !markdown.includes("/")) return markdown;
+  return linkPaths(markdown, (path, line) => {
+    // With an extension: a folder isn't opened.
+    if (!path.startsWith("/") || !/\.[A-Za-z0-9]+$/.test(path) || !folderOf(path, folders)) return null;
+    return `file://${path.split("/").map(encode).join("/")}${line ? `#L${line}` : ""}`;
+  });
+}
 
 /** The link's file and line. */
 export function parseFileLink(url: string): { path: string; line?: number } | null {
@@ -30,9 +68,22 @@ export function parseFileLink(url: string): { path: string; line?: number } | nu
   return { path: decodeURIComponent(p), line: line || undefined };
 }
 
+/** A path in prose, after and before a space, punctuation or quotes, Chinese, Japanese and Korean
+ * text (which has no spaces) included. */
+const WIDE = "\\u2014\\u2018-\\u201D\\u2026\\u2E80-\\u9FFF\\uAC00-\\uD7AF\\uF900-\\uFAFF\\uFF00-\\uFFEF";
+const PROSE_PATH = new RegExp(`(^|[\\s(*"'${WIDE}])((?:\\.?\\/?[\\w@.-]+\\/)*[\\w@.-]+\\.[A-Za-z0-9]+(?::\\d+(?:[-–]\\d+|:\\d+)?|#L\\d+(?:-L?\\d+)?)?)(?=$|[\\s),.;:!?*"'${WIDE}])`, "g");
+
 /** The markdown with known file paths made links; code blocks and existing links stay as they are. */
 export function linkFiles(markdown: string, cwd: string, files: ReadonlySet<string>): string {
   if (!files.size) return markdown;
+  return linkPaths(markdown, (path, line) => {
+    const rel = known(path, cwd, files);
+    return rel ? href(rel, line) : null;
+  });
+}
+
+/** Each path in prose or a code span that `target` gives a link for, as that link. */
+function linkPaths(markdown: string, target: (path: string, line?: number) => string | null): string {
   const out: string[] = [];
   let fenced = false;
   let blank = true; // the line before was blank (or there was none)
@@ -68,14 +119,14 @@ export function linkFiles(markdown: string, cwd: string, files: ReadonlySet<stri
           if (i % 2 === 1) {
             if (!part.startsWith("`")) return part;
             const { path, line: n } = split(part.slice(1, -1).trim());
-            const rel = known(path, cwd, files);
-            return rel ? `[${part}](${href(rel, n)})` : part;
+            const to = target(path, n);
+            return to ? `[${part}](${to})` : part;
           }
           // Prose: path-like words (with a "/" or a known extension), checked against the files.
-          return part.replace(/(^|[\s(*])((?:\.?\/?[\w@.-]+\/)*[\w@.-]+\.[A-Za-z0-9]+(?::\d+){0,2})(?=$|[\s),.;:!?*])/g, (all, pre: string, token: string) => {
+          return part.replace(PROSE_PATH, (all, pre: string, token: string) => {
             const { path, line: n } = split(token);
-            const rel = known(path, cwd, files);
-            return rel ? `${pre}[${token}](${href(rel, n)})` : all;
+            const to = target(path, n);
+            return to ? `${pre}[${token}](${to})` : all;
           });
         })
         .join(""),

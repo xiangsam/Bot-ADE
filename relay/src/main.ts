@@ -166,7 +166,13 @@ export async function startRelay(
       log.log({ ev: "deny", role, route, code: status, reason, ip });
       refuse(socket, status);
     };
-    const url = new URL(req.url ?? "/", "http://relay.invalid");
+    // "//" and the like don't parse, and a throw here would end the relay for everyone.
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://relay.invalid");
+    } catch {
+      return deny(400, "bad-request");
+    }
     if (url.pathname !== "/ws") return deny(404, "path");
     const q = url.searchParams;
     const roleQ = q.get("role");

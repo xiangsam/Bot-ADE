@@ -188,6 +188,8 @@ const ZH: Record<string, string> = {
   Agent: "智能体",
   Chat: "聊天",
   "Restore Defaults": "恢复默认",
+  "Restore the default profiles?": "恢复默认预设？",
+  "Profiles you added are removed, and your changes to the others are undone.": "你添加的预设会被移除，对其他预设的更改也会撤销。",
   "Restore Default": "恢复默认",
   "Type shortcut…": "键入快捷键…",
   "type the new shortcut": "键入新的快捷键",

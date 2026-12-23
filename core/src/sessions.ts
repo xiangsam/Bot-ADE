@@ -8,7 +8,7 @@ import { claudeProjectsDir } from "./claude.ts";
 import { codexIdFromPath, codexSessionsDir } from "./codex.ts";
 import { piSessionsDir } from "./pi.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
-import { firstLine } from "./chat.ts";
+import { firstLine, releaseOutputs } from "./chat.ts";
 
 export interface CliSession {
   provider: ProviderId;
@@ -243,6 +243,7 @@ export async function said(provider: ProviderId, cwd: string, sessionId: string)
   const items = new Map<string, Said>();
   if (projector)
     // Streamed, line by line: neither the core's other calls nor its memory wait on a whole file.
+    // (Its tool outputs are let go at each line: kept, they would push out live agents' own.)
     for await (const line of createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity })) {
       if (!line) continue;
       try {
@@ -251,6 +252,7 @@ export async function said(provider: ProviderId, cwd: string, sessionId: string)
       } catch {
         // a line the projector can't read
       }
+      if (projector.full?.size) releaseOutputs(projector.full);
     }
   const out = [...items.values()];
   keepSaid(path, st.mtimeMs, out);
@@ -269,6 +271,7 @@ export async function* saidStream(provider: ProviderId, cwd: string, sessionId: 
     try {
       for (const it of projector.push(line).upserts) if ((it.kind === "user" || it.kind === "assistant") && it.text) yield { id: it.id, kind: it.kind, text: it.text, ts: it.ts };
     } catch {}
+    if (projector.full?.size) releaseOutputs(projector.full);
   }
 }
 

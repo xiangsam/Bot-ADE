@@ -55,6 +55,8 @@ export function connectMachine(m: MachineTarget, o: ConnectOptions = {}): Promis
         perMessageDeflate: false,
         handshakeTimeout: timeoutMs,
         maxPayload: 2 << 20,
+        // One frame a turn: a reply is taken before the events that came right behind it.
+        allowSynchronousEvents: false,
       });
     } catch (e) {
       return reject(fail("relay_unreachable", `Bad relay address: ${(e as Error).message}`));

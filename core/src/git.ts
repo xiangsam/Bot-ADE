@@ -136,8 +136,9 @@ export async function commitFiles(cwd: string, chosen: string[], message: string
   }))];
   // The chosen files are staged as they are; a rename's old path is already staged as gone, so it
   // only joins the commit.
-  await git(top, ["add", "-A", "--", ...chosen.map((p) => inside(top, p))]);
-  await git(top, ["commit", "-q", "-m", message.trim(), "--", ...paths], 120_000);
+  // Literally: "[id].tsx" is that file, not a pattern that takes "i.tsx" too.
+  await git(top, ["--literal-pathspecs", "add", "-A", "--", ...chosen.map((p) => inside(top, p))]);
+  await git(top, ["--literal-pathspecs", "commit", "-q", "-m", message.trim(), "--", ...paths], 120_000);
   return { sha: (await git(top, ["rev-parse", "--short", "HEAD"])).trim() };
 }
 
@@ -212,11 +213,12 @@ export async function discardFile(cwd: string, chosen: string): Promise<void> {
   if (old) await discardOne(top, inside(top, old));
 }
 async function discardOne(top: string, path: string): Promise<void> {
-  const tracked = await git(top, ["ls-files", "--error-unmatch", "--", path]).then(() => true, () => false);
+  // Literally, as in commitFiles.
+  const tracked = await git(top, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", path]).then(() => true, () => false);
   const inHead = await git(top, ["cat-file", "-e", `HEAD:${path}`]).then(() => true, () => false);
-  if (inHead) await git(top, ["restore", "--source=HEAD", "--staged", "--worktree", "--", path]);
+  if (inHead) await git(top, ["--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", path]);
   else {
-    if (tracked) await git(top, ["rm", "-q", "--cached", "-f", "--", path]);
+    if (tracked) await git(top, ["--literal-pathspecs", "rm", "-q", "--cached", "-f", "--", path]);
     rmSync(join(top, path), { force: true, recursive: false });
   }
 }

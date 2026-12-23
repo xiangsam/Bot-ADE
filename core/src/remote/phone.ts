@@ -16,7 +16,7 @@ import { join } from "node:path";
 import type { WebSocket } from "ws";
 import { expandHome, within } from "../handlers.ts";
 import { b64url, CLOSE, fingerprint, fromB64url, generateKeypair, respond, routeId, wsSocket, type ClientAuth, type FrameChannel, type Keypair } from "./channel.ts";
-import { CORE_VERSION, MAX_HANDSHAKES } from "./daemon.ts";
+import { CORE_VERSION, MAX_HANDSHAKES, rowsFor } from "./daemon.ts";
 import { DEFAULT_TTL_MS, MAX_TTL_MS, cleanName, createPairing, deviceByKey, encodeLink, enrollDevice, ensurePairingDir, openPairings, readDevices, redeem, revokeDevice } from "./pairing.ts";
 import { isTerminalAgent, PHONE_EVENTS, PHONE_METHODS, PHONE_PROVIDERS, phoneParams, phoneRefused } from "./phone-api.ts";
 import { RelayServerLink, type RelayLinkTiming, type RelayState } from "./relay-server-link.ts";
@@ -40,8 +40,9 @@ const realOr = (p: string) => {
 // ---- chats shared by the app and the phones -------------------------------------------
 
 /** The manager keeps one copy of each open chat. The app and each phone hold it open apart: it is
- * closed only when the last of them lets go. Every row any of them has been given is "seen", so a
- * phone isn't sent an old row someone else paged in (its place in the phone's chat is unknown). */
+ * closed only when the last of them lets go. Each has a window of its own (rowsFor). A machine on an
+ * older core doesn't say where its rows are: there, every row any of them was given is "seen", so
+ * a phone isn't sent an old row someone else paged in. */
 export class ChatShare {
   #call: Call;
   #holders = new Map<string, Set<string>>();
@@ -170,6 +171,8 @@ interface Session {
   tunnel: Tunnel;
   chats: Set<string>;
   known: Map<string, Set<string>>;
+  /** Where the chat ended for this phone: a row from there on is new to it. */
+  end: Map<string, number>;
   relayToken?: string;
   ended: boolean;
 }
@@ -355,14 +358,15 @@ export class PhoneHost {
         if (!s.chats.has(id)) continue;
         if (ev === "chat.reset") {
           s.known.set(id, new Set(ids(items)));
+          s.end.set(id, (Number(d.more) || 0) + items.length);
           s.tunnel.emit(ev, { ...d, items: phoneItems(items) });
           continue;
         }
         let k = s.known.get(id);
         if (!k) s.known.set(id, (k = new Set()));
-        const out = items.filter((it) => k!.has(it?.id) || !seen.has(it?.id));
-        for (const it of out) k.add(it?.id);
-        if (out.length) s.tunnel.emit(ev, { ...d, items: phoneItems(out) });
+        const out = rowsFor(d, k, s.end.get(id) ?? 0, seen);
+        s.end.set(id, out.end);
+        if (out.items.length) s.tunnel.emit(ev, { id, items: phoneItems(out.items) });
       }
     }
     if (chat) share.see(d.id, ids(d.items));
@@ -388,6 +392,7 @@ export class PhoneHost {
       if (m === "chat.close") {
         s.chats.delete(id);
         s.known.delete(id);
+        s.end.delete(id);
         return this.#o.share.request(s.holder, m, q, "app");
       }
       const r: any = await this.#o.share.request(s.holder, m, q, "app");
@@ -398,6 +403,7 @@ export class PhoneHost {
       if (m === "chat.open") {
         s.chats.add(id);
         s.known.set(id, new Set(ids(r?.items)));
+        s.end.set(id, (Number(r?.more) || 0) + ids(r?.items).length);
       } else if (m !== "chat.users") {
         let k = s.known.get(id);
         if (!k) s.known.set(id, (k = new Set()));
@@ -478,7 +484,7 @@ export class PhoneHost {
   #addSession(ch: FrameChannel, device: string, relayToken?: string): Session {
     for (const old of [...this.#sessions.values()]) if (old.device === device) this.#endSession(old, CLOSE.WAKE, "replaced");
     const id = this.#nextId++;
-    const s: Session = { id, device, holder: `phone:${id}`, tunnel: new Tunnel(ch, { ...this.#o.tunnel, role: "daemon" }), chats: new Set(), known: new Map(), relayToken, ended: false };
+    const s: Session = { id, device, holder: `phone:${id}`, tunnel: new Tunnel(ch, { ...this.#o.tunnel, role: "daemon" }), chats: new Set(), known: new Map(), end: new Map(), relayToken, ended: false };
     this.#sessions.set(id, s);
     s.tunnel.onRequest((m, p) => this.#call(s, m, p));
     s.tunnel.onNotify((m, p) => {
@@ -498,6 +504,7 @@ export class PhoneHost {
     this.#o.share.releaseAll(s.holder);
     s.chats.clear();
     s.known.clear();
+    s.end.clear();
     this.#seen[s.device] = this.#now();
     try {
       writeJson0600(join(this.#dir, "seen.json"), this.#seen);

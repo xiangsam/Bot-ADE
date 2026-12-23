@@ -2,7 +2,7 @@
 // tmp file and renamed, and an O_EXCL lockfile around every read-modify-write that two
 // processes (the daemon and `serve devices rm`) may do at once.
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { adeHome } from "../state.ts";
 import { commandLine, pidAlive } from "./platform.ts";
@@ -23,6 +23,26 @@ export function readJson<T>(path: string, fallback: T): T {
   }
 }
 
+/** As readJson, for a file about to be written back: only a missing one is empty. One that doesn't
+ * parse is moved aside (as state.json is); one that can't be read throws, rather than be lost. */
+export function readJsonToWrite<T>(path: string, fallback: T): T {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+    throw e;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch (e) {
+    const aside = `${path}.corrupt-${Date.now()}`;
+    renameSync(path, aside);
+    process.stderr.write(`${path} could not be read (${(e as Error)?.message ?? e}); moved to ${aside}\n`);
+    return fallback;
+  }
+}
+
 /** Whole or not at all: a reader never sees half a file. */
 export function writeJson0600(path: string, value: unknown): void {
   const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -38,6 +58,14 @@ export function writeJson0600(path: string, value: unknown): void {
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms: number) => Atomics.wait(sleeper, 0, 0, ms);
+
+const lockAge = (path: string) => {
+  try {
+    return Date.now() - statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
 
 /** Runs `f` holding the lockfile. A lock older than `staleMs`, or whose pid is gone, is taken over. */
 export function withLock<T>(lockPath: string, f: () => T, o: { staleMs?: number; waitMs?: number } = {}): T {
@@ -56,7 +84,9 @@ export function withLock<T>(lockPath: string, f: () => T, o: { staleMs?: number;
     }
     const held = readJson<{ pid?: number; ms?: number } | null>(lockPath, null);
     // An unreadable lock is one being written this instant: wait for it like a held one.
-    if (held && (!pidAlive(Number(held.pid)) || Date.now() - Number(held.ms) > staleMs)) {
+    // One still unreadable long after was left by a crash: its file's own time says so.
+    const stale = held ? !pidAlive(Number(held.pid)) || Date.now() - Number(held.ms) > staleMs : lockAge(lockPath) > staleMs;
+    if (stale) {
       rmSync(lockPath, { force: true });
       continue;
     }

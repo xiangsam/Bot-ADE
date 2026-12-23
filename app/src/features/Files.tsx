@@ -6,7 +6,7 @@ import { WHEEL_LINE } from "../ui/motion";
 import { Dialog, Input, TextView } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
+import { openLinkedFile, agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -405,8 +405,11 @@ export function FileSheet() {
   const onMarkdownLink = ({ url }: { url: string }) => {
     if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
     const at = f();
-    const to = at && linkedPath(at.path, url);
-    if (at && to && (filesOf(at.id) ?? []).includes(to)) showProjectFile(at.id, to);
+    if (!at || url.startsWith("#")) return;
+    // From the file's own folder, or, written in full (or with a line), as a reply's links are.
+    const to = linkedPath(at.path, url);
+    if (to && (filesOf(at.id) ?? []).includes(to)) showProjectFile(at.id, to, Number(/#L(\d+)/.exec(url)?.[1]) || undefined);
+    else openLinkedFile(at.id, url);
   };
   const more = (e?: { pagePosition?: { x: number; y: number } }) => {
     const at = f();

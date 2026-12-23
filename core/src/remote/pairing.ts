@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { b64url, fromB64url, tokenHash } from "./channel.ts";
-import { readJson, withLock, writeJson0600 } from "./store.ts";
+import { readJson, readJsonToWrite, withLock, writeJson0600 } from "./store.ts";
 
 export interface PairLink { v: 1; name: string; sid: string; dk: string; relay: { endpoint: string; useTls: boolean }; pt: string; ct: string; exp: number }
 
@@ -131,8 +131,8 @@ export function openPairings(dir: string, now = Date.now()): string[] {
   return out.sort();
 }
 
-export function readDevices(dir: string): Device[] {
-  const d = readJson<unknown>(devicesPath(dir), []);
+export function readDevices(dir: string, read: typeof readJson = readJson): Device[] {
+  const d = read<unknown>(devicesPath(dir), []);
   return Array.isArray(d) ? (d as Device[]) : [];
 }
 
@@ -146,7 +146,7 @@ const newDeviceId = (taken: Set<string>) => {
 /** Adds a device; the caller gives it `relayToken` inside the tunnel. */
 export function enrollDevice(dir: string, o: { pub: Uint8Array; name: string; pairedBy: string; relayToken: string; now?: number }): Device {
   return withLock(devicesLock(dir), () => {
-    const all = readDevices(dir);
+    const all = readDevices(dir, readJsonToWrite);
     const d: Device = {
       id: newDeviceId(new Set(all.map((x) => x.id))),
       pub: b64url(o.pub),
@@ -163,7 +163,7 @@ export function enrollDevice(dir: string, o: { pub: Uint8Array; name: string; pa
 /** Marks a device revoked; null when there's no such device. Already revoked stays as it was. */
 export function revokeDevice(dir: string, id: string, now = Date.now()): Device | null {
   return withLock(devicesLock(dir), () => {
-    const all = readDevices(dir);
+    const all = readDevices(dir, readJsonToWrite);
     const d = all.find((x) => x.id === id);
     if (!d) return null;
     if (!d.revokedMs) {

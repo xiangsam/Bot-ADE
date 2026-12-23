@@ -3,7 +3,7 @@
 import { effect, Notifications } from "nsh";
 import type { WindowRef } from "nsh/desktop";
 import type { Agent, AgentState } from "../lib/core";
-import { agents, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId } from "../store";
+import { agents, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId, closeSettings, settingsWindow } from "../store";
 
 export interface AttentionNote {
   id: string;
@@ -62,7 +62,8 @@ export function startAttention(win: WindowRef) {
       .catch(() => "unavailable");
     return permission;
   };
-  const looking = (id: string) => !!win.state()?.focused && selectedAgentId() === id;
+  // (Settings covers the agent: its news isn't seen there.)
+  const looking = (id: string) => !!win.state()?.focused && selectedAgentId() === id && !settingsWindow().open;
 
   effect(() => {
     const list = agents();
@@ -93,6 +94,7 @@ export function startAttention(win: WindowRef) {
       if (!id.startsWith("agent:")) return;
       win.show();
       win.focus();
+      closeSettings();
       select(id.slice("agent:".length));
     });
   } catch {
