@@ -413,8 +413,8 @@ function WorktreeRow(props: { tree: () => Worktree; repo?: boolean }) {
   );
 }
 
-/** `squeeze`: the one chip that gives up width when the row is short (the older repo). */
-function Chip(props: { k: string | null; name: string; attention?: number; squeeze?: boolean; machine?: string }) {
+/** One workspace as a tag: its name (and machine, faint), a dot while one of its agents needs you. */
+function Chip(props: { k: string | null; name: string; attention?: number; machine?: string }) {
   const on = () => selectedWorkspace() === props.k;
   return (
     <View
@@ -424,13 +424,13 @@ function Chip(props: { k: string | null; name: string; attention?: number; squee
       accessibilityState={{ checked: on() }}
       tooltip={tip(props.k ? (props.machine ? `${machineName(props.machine)}: ${props.k.slice(props.machine.length + 1)}` : shortPath(props.k)) : undefined)}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
-      class={`h-[22px] ${props.squeeze ? "min-w-[44px] shrink" : "shrink-0"} ${props.k ? "max-w-[96px]" : ""} flex-row items-center gap-1 overflow-hidden rounded-[6px] px-2 transition-colors duration-150 ${on() ? "bg-card shadow-sm" : "hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`h-[24px] max-w-[168px] shrink-0 flex-row items-center gap-1 overflow-hidden rounded-full border px-2.5 transition-colors duration-150 ${on() ? "border-transparent bg-primary" : "border-line hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
-      <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+      <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.name}
-        {/* The same folder on two machines: the machine tells the chips apart. */}
+        {/* The same folder on two machines: the machine tells the tags apart. */}
         <If when={props.machine}>
-          <Text class="text-faint">{` · ${machineName(props.machine)}`}</Text>
+          <Text class={on() ? "text-primary-foreground/70" : "text-faint"}>{` · ${machineName(props.machine)}`}</Text>
         </If>
       </Text>
       <If when={(props.attention ?? 0) > 0}>
@@ -440,37 +440,26 @@ function Chip(props: { k: string | null; name: string; attention?: number; squee
   );
 }
 
-/** Workspace chips on one line: All and the two latest repos, the rest in a "More" menu. */
+/** How many workspace tags show before "+N" (the most recent; the one chosen always shows). */
+const WORKSPACE_TAGS = 8;
+/** Workspaces as tags that wrap: All, then the latest, then "+N" for the rest. */
 function Workspaces() {
   const shown = () => {
     const all = workspaces();
-    // Two fit beside All and More in the sidebar's width; the rest are in More.
-    const top = all.slice(0, 2);
+    const top = all.slice(0, WORKSPACE_TAGS);
     const sel = selectedWorkspace();
-    // The chosen repo stays visible even when it is no longer among the latest.
     const chosen = sel && !top.some((w) => w.key === sel) ? all.find((w) => w.key === sel) : undefined;
-    return chosen ? [top[0], chosen] : top;
+    return chosen ? [...top, chosen] : top;
   };
   const more = () => workspaces().filter((w) => !shown().some((s) => s.key === w.key));
-  // The chip that gives way when the row is short: the last repo shown, unless it is the chosen
-  // one (a chosen name always shows whole); then the other. With More too, both give way, so
-  // More stays in the track at the sidebar's narrowest.
-  const squeezed = (key: string) => more().length > 0 || key === squeezedKey();
-  const squeezedKey = () => {
-    const list = shown();
-    if (list.length < 2) return undefined;
-    const last = list[list.length - 1];
-    return last.key === selectedWorkspace() ? list[0].key : last.key;
-  };
   return (
     <If when={workspaces().length > 1 || !!selectedWorkspace()}>
       <View class="pb-1">
         <SectionTitle title="Workspaces" />
-        {/* A segmented control's track, as macOS draws one: the chips read as choices to press. */}
-        <View class="mx-2 flex-row items-center gap-0.5 overflow-hidden rounded-[8px] bg-selection/60 p-[2px]" role="radiogroup" accessibilityLabel="Workspaces">
+        <View class="mx-2 flex-row flex-wrap items-center gap-1.5 px-1" role="radiogroup" accessibilityLabel="Workspaces">
           <Chip k={null} name="All" />
           <Each of={shown()} key={(w) => w.key}>
-            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} squeeze={squeezed(w().key)} machine={w().machine} />}
+            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} machine={w().machine} />}
           </Each>
           <If when={more().length > 0}>
             <View
@@ -483,10 +472,9 @@ function Workspaces() {
                   e?.pagePosition,
                 )
               }
-              class="h-[24px] shrink-0 flex-row items-center gap-0.5 rounded-[7px] px-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+              class="h-[24px] shrink-0 flex-row items-center rounded-full border border-dashed border-line px-2.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
             >
-              <Text class="text-[12px] text-muted-foreground">More</Text>
-              <Icon name="chevron-down" size={9} tint={tint("faint")} />
+              <Text class="text-[12px] text-muted-foreground">{`+${more().length}`}</Text>
             </View>
           </If>
         </View>
