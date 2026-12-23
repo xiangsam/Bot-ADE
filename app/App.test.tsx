@@ -406,6 +406,18 @@ test("a worker note in a thread is one line; its place and last reply are the de
   expect(noteParts("[ADE] Worker “X” (1a2b3c4d, p) ended. (ade inspect 1a2b3c4d)")).toEqual({ head: "Worker “X” ended.", rest: "1a2b3c4d, p" });
 });
 
+test("a message's attached files: the last line of paths, as chips; anything else stays text", async () => {
+  const { splitAttached, fileName } = await import("./src/lib/attached");
+  expect(splitAttached("Set this up\n/Users/me/Downloads/handoff.md")).toEqual({ text: "Set this up", files: ["/Users/me/Downloads/handoff.md"] });
+  expect(splitAttached('Look\n/tmp/a/b.png "/tmp/my dir/c d.txt"')).toEqual({ text: "Look", files: ["/tmp/a/b.png", "/tmp/my dir/c d.txt"] });
+  expect(splitAttached("/home/ade/.ade/files/x/report.pdf")).toEqual({ text: "", files: ["/home/ade/.ade/files/x/report.pdf"] });
+  // A command, a path inside a sentence, a line with words: text.
+  expect(splitAttached("/compact").files).toEqual([]);
+  expect(splitAttached("Read /tmp/a/b.md please").files).toEqual([]);
+  expect(splitAttached("one\nsee /tmp/a/b.md").files).toEqual([]);
+  expect(fileName("/tmp/a/b.md")).toBe("b.md");
+});
+
 test("a Shepherd reply's worker ids become chips; code and links stay", async () => {
   const { linkWorkers, workerOfLink } = await import("./src/lib/workerlinks");
   const w = [{ id: "0fe8e488-1111-2222-3333-444455556666", title: "Fix login" }, { id: "buildbox:9abc1234-0000", title: "Port [lexer]" }];

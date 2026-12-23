@@ -8,6 +8,8 @@ import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
+import { splitAttached } from "../lib/attached";
+import { FileChips } from "../ui/Files";
 import {
   agentOf,
   answeredIn,
@@ -100,10 +102,15 @@ function Item(props: { item: () => ChatItem }) {
         <Text class="px-5 py-1 text-[13px] text-faint" style={{ numberOfLines: 1 }}>{`⚡ ${noteHead((it() as { text: string }).text)}`}</Text>
       </If>
       <If when={it().kind === "user" && !isDreamItem(it() as any) && !isAdeNote((it() as { text: string }).text)}>
-        <View class="items-end px-4 py-1.5">
-          <View class="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2">
-            <Text class="text-[16px] leading-[22px] text-bubble-foreground">{(it() as { text: string }).text}</Text>
-          </View>
+        <View class="items-end gap-1 px-4 py-1.5">
+          <If when={splitAttached((it() as { text: string }).text).files.length}>
+            <FileChips files={splitAttached((it() as { text: string }).text).files} />
+          </If>
+          <If when={splitAttached((it() as { text: string }).text).text}>
+            <View class="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2">
+              <Text class="text-[16px] leading-[22px] text-bubble-foreground">{splitAttached((it() as { text: string }).text).text}</Text>
+            </View>
+          </If>
         </View>
       </If>
       <If when={it().kind === "user" && isDreamItem(it() as any)}>

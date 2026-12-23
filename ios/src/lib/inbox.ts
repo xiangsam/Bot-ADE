@@ -1,6 +1,7 @@
 // Shepherd's Inbox on the phone, as the Mac app's (app/src/features/Inbox.tsx, lib/decisions.ts and
 // lib/workerlinks.ts keep the same rules): every thread's results as bubbles, the replies that need
 // the user's call, and the workers a reply names as links.
+import { splitAttached } from "./attached";
 import { isDreamItem, stripFeed } from "./format";
 import type { ChatItem } from "./types";
 
@@ -97,7 +98,7 @@ export function dispatchOf(it: ChatItem): string | undefined {
 
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
-  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string }
+  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[] }
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 const fromPrefix = /^\[From (?:the Inbox|“[^”]*”)\]\s*/;
@@ -130,10 +131,12 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           tag = /routine/i.test(it.text) ? "Routine" : "Worker update";
           continue;
         }
-        const { quote, text } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""));
-        if (!text.trim()) continue;
+        const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""));
+        // The files sent with it: chips, not their paths (see attached.ts).
+        const { text, files } = splitAttached(said);
+        if (!text.trim() && !files.length) continue;
         tag = undefined;
-        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ts: it.ts });
+        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
         push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) });

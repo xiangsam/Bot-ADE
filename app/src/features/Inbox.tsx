@@ -8,18 +8,19 @@ import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isDecisionRequest } from "../lib/decisions";
+import { splitAttached } from "../lib/attached";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
-import { BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, WorkerChip } from "./ChatView";
+import { AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, Thumbnails, WorkerChip } from "./ChatView";
 import { Presence } from "../ui/Presence";
 
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
-  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string }
+  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[] }
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
@@ -57,10 +58,12 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           tag = /routine/i.test(it.text) ? "Routine" : "Worker update";
           continue;
         }
-        const { quote, text } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""));
-        if (!text.trim()) continue;
+        const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""));
+        const { text, files } = splitAttached(said);
+        const images = it.imagePaths ?? [];
+        if (!text.trim() && !files.length && !images.length) continue;
         tag = undefined;
-        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ts: it.ts });
+        push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(images.length ? { images } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
         push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) });
@@ -193,7 +196,15 @@ function ThreadTag(props: { thread: string; title: string }) {
 
 function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
   return (
-    <View class="max-w-[80%] gap-1 self-end rounded-[14px] bg-bubble px-4 py-2.5" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
+    <View class="max-w-[80%] items-end gap-1 self-end">
+    <If when={props.b.images?.length}>
+      <Thumbnails paths={props.b.images!} agent={props.b.thread} />
+    </If>
+    <If when={props.b.files?.length}>
+      <AttachedFiles files={props.b.files!} agent={props.b.thread} full />
+    </If>
+    <If when={props.b.text || !props.b.general || props.b.quote}>
+    <View class="gap-1 rounded-[14px] bg-bubble px-4 py-2.5" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
       <If when={!props.b.general || props.b.quote}>
         <View class="flex-row items-center gap-1.5">
           <If when={!props.b.general}>
@@ -204,7 +215,11 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
           </If>
         </View>
       </If>
-      <Text class={`select-text text-bubble-foreground ${chatTextClass()}`}>{props.b.text}</Text>
+      <If when={props.b.text}>
+        <Text class={`select-text text-bubble-foreground ${chatTextClass()}`}>{props.b.text}</Text>
+      </If>
+    </View>
+    </If>
     </View>
   );
 }

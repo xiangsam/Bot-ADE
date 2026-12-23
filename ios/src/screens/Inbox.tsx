@@ -9,6 +9,7 @@ import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBu
 import type { Agent } from "../lib/types";
 import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxTarget, isDecisionRead, markDecision, openDecisions, threads } from "../store";
 import { Icon } from "../ui/Icon";
+import { FileChips } from "../ui/Files";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -93,7 +94,11 @@ function Tag(props: { thread: string; title: string; onOpen: (id: string) => voi
 
 function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: (id: string) => void }) {
   return (
-    <View class="items-end px-4 py-1.5">
+    <View class="items-end gap-1 px-4 py-1.5">
+      <If when={props.b.files?.length}>
+        <FileChips files={props.b.files!} />
+      </If>
+      <If when={props.b.text || !props.b.general || props.b.quote}>
       <View class="max-w-[85%] gap-0.5 rounded-[18px] bg-bubble px-3.5 py-2" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
         <If when={!props.b.general || props.b.quote}>
           <View class="flex-row items-center gap-1.5">
@@ -105,8 +110,11 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: 
             </If>
           </View>
         </If>
-        <Text class="text-[16px] leading-[22px] text-bubble-foreground">{props.b.text}</Text>
+        <If when={props.b.text}>
+          <Text class="text-[16px] leading-[22px] text-bubble-foreground">{props.b.text}</Text>
+        </If>
       </View>
+      </If>
     </View>
   );
 }

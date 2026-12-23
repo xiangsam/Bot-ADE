@@ -2,6 +2,7 @@
 // and notes, newest at the bottom.
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
+import { fileName, splitAttached } from "../lib/attached";
 import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { linkFiles, parseFileLink } from "../lib/filelinks";
@@ -197,6 +198,8 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
     Menu.popup(items, e.pagePosition);
   };
   const shots = () => props.item().imagePaths ?? [];
+  // The files sent with it: chips above the bubble, as the composer showed them, not their paths.
+  const sent = computed(() => splitAttached(props.item().text));
   // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
@@ -209,11 +212,14 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
       <If when={shots().length}>
         <Thumbnails paths={shots()} agent={props.agent} />
       </If>
-      <If when={props.item().text || unseen()}>
+      <If when={sent().files.length}>
+        <AttachedFiles files={sent().files} agent={props.agent} />
+      </If>
+      <If when={sent().text || unseen()}>
         <View class="max-w-[70%] gap-0.5 rounded-[12px] bg-bubble px-4 py-2.5" onContextMenu={menu}>
-          <If when={props.item().text}>
+          <If when={sent().text}>
             <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
-              <InlineCode text={props.item().text} find={props.find} />
+              <InlineCode text={sent().text} find={props.find} />
             </Text>
           </If>
           <Images count={unseen()} alone={!props.item().text} />
@@ -240,12 +246,60 @@ function DreamNote(props: { ts?: string }) {
   );
 }
 
+/** Files a message carried, as the composer's chips: the name, the whole path on hover. A file of
+ * the agent's project opens in the viewer; any path can be copied. On another machine it is that
+ * machine's path. */
+export function AttachedFiles(props: { files: string[]; agent?: string; start?: boolean; full?: boolean }) {
+  const project = (p: string) => {
+    const a = props.agent ? agentById(ownerOf(props.agent)) : undefined;
+    const root = (a?.worktree?.path ?? a?.cwd ?? "").replace(/\/+$/, "");
+    return a && root && p.startsWith(root + "/") ? { id: a.id, rel: p.slice(root.length + 1) } : undefined;
+  };
+  const menu = (p: string, at: { x: number; y: number }) => {
+    const f = project(p);
+    Menu.popup(
+      [
+        ...(f ? [{ label: "View File", onSelect: () => showProjectFile(f.id, f.rel) }] : []),
+        { label: "Copy Path", onSelect: () => copy(p, "Path") },
+        { label: "Copy Name", onSelect: () => copy(fileName(p), "Name") },
+      ],
+      at,
+    );
+  };
+  return (
+    <View class={`${props.full ? "" : "max-w-[70%]"} flex-row flex-wrap ${props.start ? "justify-start" : "justify-end"} gap-1.5`}>
+      <Each of={props.files} key="index">
+        {(p) => (
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={`File ${fileName(p())}`}
+            tooltip={tip(p())}
+            onPress={(e: { pagePosition: { x: number; y: number } }) => {
+              const f = project(p());
+              if (f) showProjectFile(f.id, f.rel);
+              else menu(p(), e.pagePosition);
+            }}
+            onContextMenu={(e: { pagePosition: { x: number; y: number } }) => menu(p(), e.pagePosition)}
+            class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-selection px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Icon name="doc" size={13} tint={tint("muted-foreground")} />
+            <Text class="max-w-[220px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+              {fileName(p())}
+            </Text>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
 const THUMBS = 4;
 const fileUrl = (path: string) => "file://" + path.split("/").map(encodeURIComponent).join("/");
 
 /** A message's images as Messages shows them: rounded tiles above the bubble, the fourth saying
  * how many more there are. A press opens the image in Preview. */
-function Thumbnails(props: { paths: string[]; agent?: string; start?: boolean }) {
+export function Thumbnails(props: { paths: string[]; agent?: string; start?: boolean }) {
   const shown = () => props.paths.slice(0, THUMBS);
   const more = () => props.paths.length - THUMBS;
   return (
