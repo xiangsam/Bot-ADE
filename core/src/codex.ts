@@ -5,7 +5,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, r
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clip, firstLine, forgetOutput, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, firstLine, forgetOutput, ranFor, toolOutput, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 import { Todos, todoItem, todoItems } from "./todos.ts";
 import type { Goal } from "./providers.ts";
 
@@ -590,6 +590,7 @@ export class CodexProjector {
             detail: cmd,
             status: !done ? "running" : failed ? "error" : "done",
             ...(it.aggregated_output ? toolOutput(this.full, rowId, String(it.aggregated_output)) : {}),
+            ...(done && p.completed_at_ms >= p.started_at_ms ? { ms: p.completed_at_ms - p.started_at_ms } : {}),
             ts,
           });
         } else if (it.type === "FileChange") {
@@ -765,7 +766,7 @@ export class CodexProjector {
             t.todos = undefined;
             this.todos.drop([t.id]);
           }
-          Object.assign(t, toolOutput(this.full, t.id, String(out)));
+          Object.assign(t, toolOutput(this.full, t.id, String(out)), ranFor(t.ts, ts, t.name));
           this.shellState(t, String(out), upserts);
           upserts.push({ ...t });
         }

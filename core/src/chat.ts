@@ -43,6 +43,8 @@ export type ChatItem =
       /** Image files it showed or made (Codex's view_image and image generation), as thumbnails. */
       imagePaths?: string[];
       ts?: string;
+      /** How long it ran, in milliseconds, once it ended (when the transcript dates both ends). */
+      ms?: number;
     }
   /** tone "recap": Claude Code's recap of the session (its away summary), shown as a card. */
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
@@ -282,6 +284,14 @@ function capDiff(lines: string[]): string | undefined {
   if (!lines.length) return undefined;
   if (lines.length <= DIFF_MAX_LINES) return lines.join("\n");
   return [...lines.slice(0, DIFF_MAX_LINES), `@@ ${lines.length - DIFF_MAX_LINES} more lines`].join("\n");
+}
+
+/** `ms` for a step that ended at `end`: nothing when either end isn't dated, nor for one that asks
+ * the user (its time is theirs). */
+export function ranFor(start: string | undefined, end: string | undefined, name = ""): { ms?: number } {
+  if (/question|^ask|ExitPlanMode|request_user_input/i.test(name)) return {};
+  const ms = start && end ? Date.parse(end) - Date.parse(start) : NaN;
+  return ms >= 0 ? { ms } : {};
 }
 
 /** A Codex apply_patch body as diff lines: file headers become "@@ path" lines. */

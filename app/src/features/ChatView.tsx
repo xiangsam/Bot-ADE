@@ -3,7 +3,9 @@
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
 import { fileName, splitAttached } from "../lib/attached";
-import { splitQuote } from "../lib/quotes";
+import { quotedIn, splitQuote } from "../lib/quotes";
+import { autoTranslate, engineSet, languageLabel, noteSent, originalOf, shownText as readText, toggleTranslation, translationOf, turnTranslation } from "../translate";
+import { fileEdits, folderIn, lineCount, type FileEdit } from "../lib/edits";
 import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { linkFiles, linkFolderFiles, parseFileLink } from "../lib/filelinks";
@@ -11,8 +13,8 @@ import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
-import { codeSpans } from "./Composer";
-import { agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
+import { codeSpans, effortText, modelText } from "./Composer";
+import { selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -121,17 +123,85 @@ function InlineCode(props: { text: string; find?: RowFind; small?: boolean }) {
 }
 
 /** What a message answers, above its text: a bar and two lines at most of the quoted message. */
-export function QuoteBlock(props: { text: string; find?: RowFind }) {
+export function QuoteBlock(props: { text: string; find?: RowFind; onOpen?: () => void }) {
   // A find match in it: all of it shows, as the match may be past the second line.
   const found = () => !!props.find?.ranges.some((r) => r.start < shownText(props.text).length);
   return (
-    <View class="border-l-2 border-primary/60 pl-2.5" accessible accessibilityLabel={`In reply to: ${props.text}`} tooltip={tip(props.text)}>
-      <Text class="select-text text-[12px] leading-[17px] text-muted-foreground" style={{ numberOfLines: found() ? undefined : 2 }}>
+    <View
+      class={`border-l-2 border-primary/60 pl-2.5 ${props.onOpen ? "rounded-r-[4px] hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring" : ""}`}
+      accessible
+      role={props.onOpen ? "button" : undefined}
+      focusable={!!props.onOpen}
+      onPress={props.onOpen}
+      accessibilityLabel={`In reply to: ${props.text}`}
+      accessibilityHint={props.onOpen ? "Shows the message it answers" : undefined}
+      tooltip={tip(props.text)}
+    >
+      <Text class="text-[12px] leading-[17px] text-muted-foreground" style={{ numberOfLines: found() ? undefined : 2 }}>
         <InlineCode text={props.text} find={props.find} small />
       </Text>
     </View>
   );
 }
+/** The message a quote was pressed to find, tinted once as the chat gets there. */
+const flashed = signal<{ key: string; n: number } | undefined>(undefined);
+let flashN = 0;
+export const flash = (key: string) => flashed.set({ key, n: ++flashN });
+export function Flash(props: { id: string; column?: boolean }) {
+  const m = createMotion({ initial: { opacity: 0 } });
+  let seen = untracked(flashed)?.n ?? 0;
+  effect(() => {
+    const f = flashed();
+    if (!f || f.key !== props.id || f.n === seen) return;
+    seen = f.n;
+    // (No movement: with Reduce Motion it tints and clears all the same.)
+    m.play({ keyframes: { opacity: [0, 1, 1, 0] }, duration: 1400, easing: "easeInOut" });
+  });
+  // Over the message itself: a bubble, or the text's column.
+  return (
+    <View class={`absolute inset-0 ${props.column ? "" : "rounded-[14px] bg-primary/15"}`} style={[m.style, { pointerEvents: "none" }]} accessibilityElementsHidden>
+      <If when={props.column}>
+        <View class={`${COLUMN()} flex-1`}>
+          <View class="-mx-2.5 flex-1 rounded-[10px] bg-primary/10" />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+let quoteJump = 0;
+/** Tells that a press is being worked on, once it takes a moment; call the result when it's done. */
+export function lookingFor(): () => void {
+  const t = setTimeout(() => toast("Looking for the message…", "hint"), 600);
+  return () => clearTimeout(t);
+}
+/** To the message a quote came from, a few pages back at most; says so when it isn't found. */
+async function openQuoted(agent: string, quote: string, from: string) {
+  const n = ++quoteJump;
+  const at0 = untracked(selectedAgentId);
+  // Gone to another chat, or after another quote, meanwhile: not pulled back.
+  const over = () => n !== quoteJump || untracked(selectedAgentId) !== at0;
+  const found = lookingFor();
+  try {
+    for (let page = 0; page < 8; page++) {
+      const items = untracked(() => chatOf(agent));
+      const at = items.findIndex((it) => it.id === from);
+      const id = quotedIn(items, quote, at < 0 ? undefined : at);
+      if (id) {
+        await goToItem(agent, id);
+        setTimeout(() => flash(id), reduced() ? 60 : 350);
+        return;
+      }
+      const more = await loadEarlier(agent);
+      if (over()) return;
+      if (!more) break;
+    }
+  } finally {
+    found();
+  }
+  toast("Couldn't find the message it answers.", "hint");
+}
+
 /** Images came with it: a quote may be all its text (see splitQuote). */
 const hasImages = (it: Extract<ChatItem, { kind: "user" }>) => !!it.images || !!it.imagePaths?.length;
 /** A find's ranges for a part of the shown text that starts `by` characters in. */
@@ -207,12 +277,13 @@ function NoteRow(props: { text: string }) {
   );
 }
 
-export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
+/** `to`: the agent it is on its way to, before the chat has its row. */
+export function UserRow(props: { agent?: string; to?: string; item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
   // Claude Code can go back to before a message (its /rewind, which then asks what to restore), and
   // Pi (its /tree: the conversation only); the others can't.
   const menu = (e: { pagePosition: { x: number; y: number } }) => {
     const a = props.agent ? agentById(props.agent) : undefined;
-    const items: MenuItem[] = [{ label: "Copy Message", onSelect: () => copy(props.item().text, "Message") }];
+    const items: MenuItem[] = [{ label: "Copy Message", onSelect: () => copy(own() ? said() : props.item().text, "Message") }];
     if ((a?.provider === "claude" || a?.provider === "pi") && a.state !== "ended")
       items.push({ type: "separator" }, { label: a.provider === "pi" ? "Go Back to Before This Message" : "Go Back to Before This Message…", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id) || agentOffline(a), onSelect: () => void rewindTo(a.id, props.item().id) });
     Menu.popup(items, e.pagePosition);
@@ -224,6 +295,10 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
     const { quote, text } = splitQuote(props.item().text, hasImages(props.item()));
     return { quote, ...splitAttached(text) };
   });
+  // Sent translated: the bubble keeps the user's words, and what was sent is a press away.
+  const own = computed(() => originalOf(props.agent ?? props.to, props.item().id, props.item().text));
+  const asSent = () => !!expanded()[`sent:${props.item().id}`];
+  const said = () => (own() && !asSent() && !props.find?.ranges.length ? own()!.original : sent().text);
   // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
@@ -242,18 +317,21 @@ export function UserRow(props: { agent?: string; item: () => Extract<ChatItem, {
       <If when={sent().text || sent().quote || unseen()}>
         <View class={`max-w-[70%] ${sent().quote ? "gap-1.5" : "gap-0.5"} rounded-[12px] bg-bubble px-4 py-2.5`} onContextMenu={menu}>
           <If when={sent().quote}>
-            <QuoteBlock text={sent().quote ?? ""} find={props.find} />
+            <QuoteBlock text={sent().quote ?? ""} find={props.find} onOpen={props.agent ? () => void openQuoted(props.agent!, sent().quote!, props.item().id) : undefined} />
           </If>
           <If when={sent().text}>
             <Text class={`select-text ${chatTextClass()} text-bubble-foreground`}>
-              <InlineCode text={sent().text} find={findFrom(props.find, sent().quote ? shownText(sent().quote!).length + 1 : 0)} />
+              <InlineCode text={said()} find={findFrom(props.find, sent().quote ? shownText(sent().quote!).length + 1 : 0)} />
             </Text>
           </If>
           <Images count={unseen()} alone={!props.item().text} />
         </View>
       </If>
+      <If when={own()}>
+        <TextAction label={asSent() ? "Show What I Wrote" : `Sent in ${languageLabel(own()!.to)}`} onPress={() => toggle(`sent:${props.item().id}`)} />
+      </If>
       <If when={props.agent && !props.agent.includes("/")}>
-        <UserActions agent={props.agent!} item={props.item} />
+        <UserActions agent={props.agent!} item={props.item} copied={own() ? said() : undefined} />
       </If>
     </View>
     </If>
@@ -480,7 +558,8 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   const n = () => props.item.images.length;
   // Shown before the core has queued it: its actions wait for the core's own key.
   const local = () => props.item.key.startsWith("local:");
-  const text = () => splitQuote(props.item.text, n() > 0).text.trim();
+  const body = () => splitQuote(props.item.text, n() > 0).text.trim();
+  const text = () => originalOf(props.agentId, props.item.key)?.original ?? body();
   const quote = () => splitQuote(props.item.text, n() > 0).quote;
   const queuedMenu = () => [
     { label: n() > 0 ? "Edit (not with images attached)" : "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
@@ -537,7 +616,15 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   // Shepherd's replies: the workers they name as chips that open them.
   const bot = computed(() => agentById(owner())?.role === "bot");
   const folders = computed(() => (bot() ? agentFolders() : ""));
-  const shown = computed(() => (props.find?.ranges.length ? props.item().text : bot() ? linkWorkers(linkFolderFiles(props.item().text, folders().split("\n").filter(Boolean)), workerNames()) : linkFiles(props.item().text, cwd(), files())));
+  // (Find looks in the original, so a match shows there.)
+  const said = computed(() => readText(`${props.agent}:${props.item().id}`, props.item().text));
+  const shown = computed(() => (props.find?.ranges.length ? props.item().text : bot() ? linkWorkers(linkFolderFiles(said(), folders().split("\n").filter(Boolean)), workerNames()) : linkFiles(said(), cwd(), files())));
+  effect(() => {
+    const r = props.reply;
+    // (Not while it waits for the user mid-turn: more of it may come.)
+    const st = agentById(props.agent)?.state;
+    if (r && st !== "working" && st !== "starting" && st !== "blocked") autoTranslate(replyParts(props.agent, r), r.ts);
+  });
   const onLink = ({ url }: { url: string }) => {
     const w = workerOfLink(url);
     if (w) return void (agentById(w) && select(w));
@@ -555,7 +642,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     <View class={`${COLUMN()} group py-2`}>
       <View class="min-w-0" onContextMenu={(e) =>
           // Built when the menu opens: scanning for code blocks on every streamed chunk costs a reply's length each time.
-          copyMenu([["Copy Message", props.item().text, "Message"], ...codeBlocks(props.item().text).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])(e)
+          copyMenu([["Copy Message", said(), "Message"], ...codeBlocks(said()).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])(e)
         }>
         <TextView
           markdown={shown()}
@@ -574,8 +661,82 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
           }}
         />
       </View>
+      <If when={props.reply?.files.length}>
+        <EditedFiles id={props.reply!.prompt?.id ?? props.reply!.parts[0]?.id ?? props.item().id} files={props.reply!.files} cwd={cwd()} />
+      </If>
       <If when={props.reply}>
         <ReplyActions agent={props.agent} reply={props.reply!} />
+      </If>
+    </View>
+  );
+}
+
+/** Under a reply: the files its steps edited, one closed line; opened, a row a file, and a file's own
+ * edits under it. */
+function EditedFiles(props: { id: string; files: readonly FileEdit[]; cwd: string }) {
+  const key = () => `files:${props.id}`;
+  const open = () => !!expanded()[key()];
+  const total = () => props.files.reduce((t, f) => ({ added: t.added + f.added, removed: t.removed + f.removed, cut: t.cut || !!f.cut }), { added: 0, removed: 0, cut: false });
+  const title = () => (props.files.length === 1 ? `Edited ${fileName(props.files[0]!.path)}` : `Edited ${props.files.length} files`);
+  const row = "-ml-1.5 max-w-full flex-row items-center gap-1.5 self-start rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring";
+  return (
+    <View class="mt-1.5">
+      <View role="button" focusable accessibilityLabel={`${title()}, ${countWords(total())}`} accessibilityState={{ expanded: open() }} onPress={() => toggle(key())} class={row}>
+        <Icon name="pencil" size={13} tint={tint("faint")} />
+        <Text class="shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{title()}</Text>
+        <Counts {...total()} />
+        <Chevron open={open()} />
+      </View>
+      <If when={open()}>
+        <View class="ml-[6px] border-l border-line pl-3">
+          <Each of={props.files} key={(f) => f.path}>
+            {(f) => {
+              const fkey = () => `${key()}:${f().path}`;
+              const shown = () => !!expanded()[fkey()];
+              return (
+                <View>
+                  <View
+                    role="button"
+                    focusable
+                    accessibilityLabel={`${fileName(f().path)}, ${countWords(f())}`}
+                    accessibilityState={{ expanded: shown() }}
+                    tooltip={tip(f().path)}
+                    onPress={() => toggle(fkey())}
+                    onContextMenu={copyMenu([["Copy Path", f().path, "Path"], ["Copy Diff", f().diff, "Diff"]])}
+                    class={row}
+                  >
+                    <Text class="shrink-0 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>{fileName(f().path)}</Text>
+                    <Text class="min-w-0 shrink text-[12px] text-faint" style={{ numberOfLines: 1 }}>{folderIn(f().path, props.cwd)}</Text>
+                    <Counts added={f().added} removed={f().removed} cut={f().cut} />
+                    <Chevron open={shown()} />
+                  </View>
+                  <If when={shown()}>
+                    <View class="my-1">
+                      <DiffView diff={f().diff} />
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** Counts for VoiceOver: "3 lines added, 1 removed", "at least …" when the step kept only a start. */
+const countWords = (c: { added: number; removed: number; cut?: boolean }) =>
+  `${c.cut ? "at least " : ""}${c.added} ${c.added === 1 ? "line" : "lines"} added, ${c.removed} removed`;
+
+function Counts(props: { added: number; removed: number; cut?: boolean }) {
+  return (
+    <View class="shrink-0 flex-row items-center gap-1.5">
+      <If when={props.added}>
+        <Text class="font-mono text-[11px] text-success">{lineCount("+", props.added, props.cut)}</Text>
+      </If>
+      <If when={props.removed}>
+        <Text class="font-mono text-[11px] text-destructive">{lineCount("−", props.removed, props.cut)}</Text>
       </If>
     </View>
   );
@@ -590,10 +751,13 @@ export function thoughtLabel(start: string | undefined, end: string | undefined)
   return sec < 60 ? `Thought for ${sec}s` : `Thought for ${Math.floor(sec / 60)}m ${sec % 60}s`;
 }
 
-function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }>; endTs?: string }) {
+function ThinkingRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "thinking" }>; endTs?: string }) {
+  const parts = () => [{ key: `${props.agent}:${props.item().id}`, text: props.item().text }];
+  const translated = () => translationOf(parts());
   const open = () => !!expanded()[props.item().id];
   return (
     <View class={`${COLUMN()} py-[2px]`}>
+      <View class="flex-row items-center gap-1">
       <View
         role="button"
         focusable
@@ -608,10 +772,17 @@ function ThinkingRow(props: { item: () => Extract<ChatItem, { kind: "thinking" }
         </Text>
         <Chevron open={open()} />
       </View>
+      {/* Only on an opened thought: closed ones stay one line. */}
+      <If when={open() && (engineSet() || translated() === "translated")}>
+        <If when={translated() !== "busy"} else={<View accessible accessibilityLabel="Translating"><Spinner size={10} role="faint" /></View>}>
+          <TextAction label={translated() === "translated" ? "Show Original" : translated() === "original" ? "Show Translation" : "Translate"} onPress={() => void toggleTranslation(parts())} />
+        </If>
+      </If>
+      </View>
       <If when={open()}>
         <Text class="select-text mt-1 border-l-2 border-line pl-3 text-[13px] leading-[20px] text-muted-foreground">
           {/* Its blank lines at either end would show as space under the bar, more than above it. */}
-          {props.item().text.trim()}
+          {readText(parts()[0]!.key, props.item().text).trim()}
         </Text>
       </If>
     </View>
@@ -830,7 +1001,7 @@ function OpenSub(props: { label: string; onPress: () => void | Promise<unknown> 
 /** What a sub-agent's Open button says to VoiceOver and tests: "Open Sub-agent Review the parser". */
 export const openSubLabel = (title: string) => `Open Sub-agent ${title.replace(/^Agent · /, "")}`;
 
-export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind }) {
+export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "tool" }>; find?: RowFind; timed?: boolean }) {
   const open = () => !!expanded()[props.item().id];
   const sub = computed(() => props.item().sub?.ref);
   const status = computed(() => (props.item().status === "running" ? "running" : props.item().status === "error" ? "error" : "done"));
@@ -852,7 +1023,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
       <View
         role="button"
         focusable={hasMore()}
-        accessibilityLabel={`${props.item().title}, ${props.item().status === "running" ? "running" : props.item().status === "error" ? "failed" : "done"}`}
+        accessibilityLabel={`${props.item().title}, ${props.item().status === "running" ? "running" : props.item().status === "error" ? "failed" : "done"}${props.item().diff ? `, ${countWords(stats())}` : ""}${props.timed && (props.item().ms ?? 0) >= 1000 ? `, took ${shortDuration(props.item().ms!)}` : ""}`}
         accessibilityState={hasMore() ? { expanded: open() } : undefined}
         onPress={() => hasMore() && toggle(props.item().id)}
         onContextMenu={copyMenu([
@@ -882,8 +1053,13 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
           {props.item().title}
         </Text>
         <If when={props.item().diff}>
-          <Text class="font-mono text-[11px] text-success">{`+${stats().added}`}</Text>
-          <Text class="font-mono text-[11px] text-destructive">{`−${stats().removed}`}</Text>
+          <Counts added={stats().added} removed={stats().removed} />
+        </If>
+        {/* In an opened group: how long each step took. */}
+        <If when={props.timed && (props.item().ms ?? 0) >= 1000}>
+          <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+            {shortDuration(props.item().ms!)}
+          </Text>
         </If>
         <If when={hasMore()}>
           <Chevron open={open()} />
@@ -1249,6 +1425,14 @@ export function WorkerChip(props: { id: string }) {
   );
 }
 
+/** What a working agent does now: what its CLI reports, else its latest step. */
+export const doingNow = (a: Agent | undefined): string | undefined =>
+  a?.statusMsg && !/^(working|thinking)?[.…]*$/i.test(a.statusMsg.trim()) ? a.statusMsg : a?.step;
+
+/** The model and effort an agent runs, as its CLI says: "Opus 5.6 · High". Nothing it hasn't said. */
+export const runsWith = (a: Agent | undefined): string =>
+  !a || a.provider === "shell" ? "" : [a.usage?.model || a.model || a.modelChoice ? modelText(a) : "", a.effort ? effortText(a) : ""].filter(Boolean).join(" · ");
+
 /** A worker the bot dispatched, live: what it is, where it works, how it is doing; press to open it. */
 export function DispatchCard(props: { id: string }) {
   const a = () => agentById(props.id);
@@ -1257,7 +1441,7 @@ export function DispatchCard(props: { id: string }) {
     if (!x) return "Archived";
     if (x.state === "blocked") return "Needs you";
     if (x.state === "error") return "Failed";
-    if (x.state === "working" || x.state === "starting") return x.statusMsg || "Working";
+    if (x.state === "working" || x.state === "starting") return doingNow(x) || "Working";
     return x.state === "ended" ? "Ended" : "Done";
   };
   return (
@@ -1274,7 +1458,7 @@ export function DispatchCard(props: { id: string }) {
           {a()?.title ?? "Worker"}
         </Text>
         <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {a() ? (a()!.worktree ? `${a()!.worktree!.repoName} · ${a()!.worktree!.branch}` : `${a()!.providerLabel} · ${a()!.project}`) : props.id.slice(0, 8)}
+          {a() ? [a()!.worktree ? `${a()!.worktree!.repoName} · ${a()!.worktree!.branch}` : `${a()!.providerLabel} · ${a()!.project}`, runsWith(a())].filter(Boolean).join(" · ") : props.id.slice(0, 8)}
         </Text>
       </View>
       <If when={a()?.state === "working" || a()?.state === "starting"}>
@@ -1284,7 +1468,7 @@ export function DispatchCard(props: { id: string }) {
         <View class="h-[6px] w-[6px] rounded-full bg-success" />
       </If>
       <Text
-        class={`text-[12px] ${a()?.state === "blocked" ? "text-warning" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`}
+        class={`max-w-[45%] shrink-0 text-[12px] ${a()?.state === "blocked" ? "text-warning" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`}
         style={{ numberOfLines: 1 }}
       >
         {state()}
@@ -1346,7 +1530,9 @@ export function foldSummary(steps: readonly ChatItem[]): string {
 function spanText(steps: readonly ChatItem[]): string {
   const ts = steps.map((s) => (s.ts ? Date.parse(s.ts) : NaN)).filter((x) => !Number.isNaN(x));
   if (ts.length < 2) return "";
-  const sec = Math.round((Math.max(...ts) - Math.min(...ts)) / 1000);
+  // To the end of the step that ended last, when they say how long they ran.
+  const ends = steps.map((s) => (s.ts && s.kind === "tool" && s.ms ? Date.parse(s.ts) + s.ms : NaN)).filter((x) => !Number.isNaN(x));
+  const sec = Math.round((Math.max(...ts, ...ends) - Math.min(...ts)) / 1000);
   if (sec < 1) return "";
   return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
 }
@@ -1511,9 +1697,9 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
             ) : kind() === "assistant" ? (
               <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={reply()} />
             ) : kind() === "thinking" ? (
-              <ThinkingRow item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
+              <ThinkingRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
             ) : kind() === "tool" ? (
-              <ToolRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} />
+              <ToolRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "tool" }>} find={props.find} timed={!!fold()?.open} />
             ) : kind() === "command" ? (
               <CommandRow item={props.item as () => Extract<ChatItem, { kind: "command" }>} find={props.find} first={props.first} />
             ) : (
@@ -1532,10 +1718,11 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
             {/* Under a fold's summary, as in Alma: indented, on a line from its icon. */}
             <If when={fold()} else={body()}>
               <View class={COLUMN()}>
-                <View class="-mr-7 ml-[6px] border-l border-border">{body()}</View>
+                <View class="-mr-7 ml-[6px] border-l border-line">{body()}</View>
               </View>
             </If>
           </If>
+          <Flash id={id()} column />
         </View>
       </Enter>
     </If>
@@ -1733,7 +1920,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // Find: matches follow the items and the query; the current one is scrolled to and tinted.
   const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));
   // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
-  const replies = computed(() => replyEnds(items(), agentState() === "working" || agentState() === "starting"));
+  const replies = computed(() => replyEnds(items(), agentState() === "working" || agentState() === "starting", agent()?.cwd));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();
@@ -1915,7 +2102,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
           <View>
             <If when={firstPending()}>
               <Enter id={`first:${props.agentId}`}>
-                <UserRow item={() => ({ id: `first:${props.agentId}`, kind: "user", text: firstPending()! })} />
+                <UserRow to={props.agentId} item={() => ({ id: `first:${props.agentId}`, kind: "user", text: firstPending()! })} />
               </Enter>
             </If>
             <If when={laterCount(props.agentId) > 0}>
@@ -1934,7 +2121,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
             <Each of={sending()} key={(p) => p.key}>
               {(p) => (
                 <Enter id={p().key}>
-                  <UserRow item={() => ({ id: p().key, kind: "user", text: p().text, images: p().images || undefined })} />
+                  <UserRow to={props.agentId} item={() => ({ id: p().key, kind: "user", text: p().text, images: p().images || undefined })} />
                   <If when={p().failed}>
                     <UnsentNote agentId={props.agentId} item={p()} />
                   </If>
@@ -2091,6 +2278,10 @@ export interface Reply {
   prompt?: Extract<ChatItem, { kind: "user" }>;
   ts?: string;
   latest: boolean;
+  /** The files its steps edited. */
+  files: readonly FileEdit[];
+  /** Its messages, for its translation. */
+  parts: readonly { id: string; text: string }[];
 }
 
 /** Each reply's last assistant message, by index: the one the reply's actions go under. A reply
@@ -2099,7 +2290,7 @@ export interface Reply {
  * are the same objects, so a streamed chunk neither joins every reply's text again nor gives every
  * reply's actions a new one to draw. */
 const replyCache = new WeakMap<ChatItem, { span: readonly ChatItem[]; reply: Reply }>();
-export function replyEnds(items: readonly ChatItem[], working: boolean): Map<number, Reply> {
+export function replyEnds(items: readonly ChatItem[], working: boolean, cwd = ""): Map<number, Reply> {
   const out = new Map<number, Reply>();
   let start = 0;
   let last = -1;
@@ -2114,11 +2305,11 @@ export function replyEnds(items: readonly ChatItem[], working: boolean): Map<num
       return;
     }
     const span = items.slice(start, last + 1);
-    const text = span
-      .filter((it): it is Extract<ChatItem, { kind: "assistant" }> => it.kind === "assistant")
-      .map((it) => it.text)
-      .join("\n\n");
-    const reply = { text, prompt, ts: items[last].ts, latest };
+    const parts = span.filter((it): it is Extract<ChatItem, { kind: "assistant" }> => it.kind === "assistant").map((it) => ({ id: it.id, text: it.text }));
+    const text = parts.map((p) => p.text).join("\n\n");
+    // (Read only for the replies in view.)
+    let files: readonly FileEdit[] | undefined;
+    const reply: Reply = { text, prompt, ts: items[last].ts, latest, parts, get files() { return (files ??= fileEdits(span, cwd)); } };
     replyCache.set(items[last], { span, reply });
     out.set(last, reply);
   };
@@ -2137,6 +2328,43 @@ export function replyEnds(items: readonly ChatItem[], working: boolean): Map<num
  * so nothing moves when they appear. */
 const HOVER_ONLY = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";
 
+const replyParts = (agent: string, r: Reply) => r.parts.map((p) => ({ key: `${agent}:${p.id}`, text: p.text }));
+type Parts = readonly { key: string; text: string }[];
+/** Translates what it is given, and turns between the translation and the original. */
+export function TranslateButton(props: { parts: Parts }) {
+  const st = () => translationOf(props.parts);
+  // (Without an engine there is nothing to press: the chat stays as it was.)
+  return (
+    <If when={engineSet()}>
+    <If
+      when={st() !== "busy"}
+      else={
+        <View class="h-[24px] w-[24px] items-center justify-center" accessibilityLabel="Translating">
+          <Spinner size={11} />
+        </View>
+      }
+    >
+      <IconButton icon="translate" label={st() === "translated" ? "Show Original" : st() === "original" ? "Show Translation" : st() === "partial" ? "Translate the Rest" : "Translate"} size="small" tone={st() === "translated" ? "accent" : "muted"} onPress={() => void toggleTranslation(props.parts)} />
+    </If>
+    </If>
+  );
+}
+/** Beside a translated text's time: the way back. */
+export function ShowOriginal(props: { parts: Parts }) {
+  return (
+    <If when={translationOf(props.parts) === "translated" || translationOf(props.parts) === "partial"}>
+      <TextAction label="Show Original" onPress={() => turnTranslation(props.parts, true)} />
+    </If>
+  );
+}
+export function TextAction(props: { label: string; onPress: () => void }) {
+  return (
+    <View role="button" focusable accessibilityLabel={props.label} onPress={props.onPress} class="group/act rounded-[4px] px-[3px] hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring">
+      <Text class="text-[11px] text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
 /** Under a reply: Copy, Retry (the latest, while the agent rests) and More, then when it ended and
  * how long the turn took. More has the other copies and the conversation's actions. */
 function ReplyActions(props: { agent: string; reply: Reply }) {
@@ -2147,12 +2375,16 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
   const wholePrompt = () => (props.reply.prompt?.images ?? 0) <= shots().length && shots().every(Boolean) && !(shots().length && isRemote(a()));
   const canRetry = () => props.reply.latest && !!props.reply.prompt?.text && wholePrompt() && resting() && !agentOffline(a());
   const took = () => workedFor(props.reply.prompt?.ts, props.reply.ts);
+  const parts = () => replyParts(props.agent, props.reply);
+  const translated = () => translationOf(parts());
+  // Copy takes what is shown.
+  const shown = () => (translated() === "translated" || translated() === "partial" ? parts().map((p) => readText(p.key, p.text)).join("\n\n") : props.reply.text);
   const more = (e?: { pagePosition?: { x: number; y: number } }) =>
     Menu.popup(
       [
         ...(fullTime(props.reply.ts) ? [{ label: fullTime(props.reply.ts)!, disabled: true }, { type: "separator" as const }] : []),
-        { label: "Copy as Markdown", symbol: "doc.on.doc", onSelect: () => copy(props.reply.text, "Reply") },
-        { label: "Copy as Plain Text", symbol: "doc.plaintext", onSelect: () => copy(replyPlain(props.reply.text), "Reply") },
+        { label: "Copy as Markdown", symbol: "doc.on.doc", onSelect: () => copy(shown(), "Reply") },
+        { label: "Copy as Plain Text", symbol: "doc.plaintext", onSelect: () => copy(replyPlain(shown()), "Reply") },
         { type: "separator" as const },
         ...(props.reply.latest && a()?.sessionId && !a()?.role
           ? [{ label: "Fork Conversation", symbol: "arrow.triangle.branch", onSelect: () => void forkAgent(props.agent) }]
@@ -2163,7 +2395,8 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
     );
   return (
     <View class={`-ml-1.5 mt-1 h-[26px] flex-row items-center gap-0.5 ${props.reply.latest ? "" : HOVER_ONLY}`}>
-      <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.reply.text, "Reply")} />
+      <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(shown(), "Reply")} />
+      <TranslateButton parts={parts()} />
       <If when={canRetry()}>
         <IconButton
           icon="refresh"
@@ -2173,20 +2406,27 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
           tone="muted"
           // Once: while it goes (and the turn it starts runs), a second press would send it twice.
           disabled={isSending(props.agent) || agentById(props.agent)?.state === "working"}
-          onPress={() => !isSending(props.agent) && void sendMessage(props.agent, props.reply.prompt!.text, shots())}
+          onPress={() => {
+            if (isSending(props.agent)) return;
+            const { id, text } = props.reply.prompt!;
+            const was = originalOf(props.agent, id);
+            noteSent(props.agent, text, was?.original, was?.to);
+            void sendMessage(props.agent, text, shots());
+          }}
         />
       </If>
       <IconButton icon="more" label="More" size="small" tone="muted" onPress={more} />
       <Text class="pl-1.5 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={tip(fullTime(props.reply.ts))}>
         {[clockTime(props.reply.ts), took()].filter(Boolean).join(" · ")}
       </Text>
+      <ShowOriginal parts={parts()} />
     </View>
   );
 }
 
 /** Under one of your messages, on hover: when you sent it, Copy, and in Claude Code and Pi Edit (it
  * goes back to before the message and puts it in the composer, as Claude's /rewind does). */
-function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kind: "user" }> }) {
+function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kind: "user" }>; copied?: string }) {
   const a = () => agentById(props.agent);
   const canEdit = () => (a()?.provider === "claude" || a()?.provider === "pi") && a()?.state !== "ended";
   const resting = () => (a()?.state === "idle" || a()?.state === "done") && !agentOffline(a());
@@ -2196,7 +2436,7 @@ function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kin
         {clockTime(props.item().ts) ?? ""}
       </Text>
       <If when={props.item().text}>
-        <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.item().text, "Message")} />
+        <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(props.copied ?? props.item().text, "Message")} />
       </If>
       <If when={canEdit()}>
         <If

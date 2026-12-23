@@ -13,6 +13,7 @@ import { pruneImages } from "./images.ts";
 import { projectPath } from "./projectfiles.ts";
 import { adeHome } from "./state.ts";
 import type { Updater } from "./update.ts";
+import { Translator, type TranslatePrefs } from "./translate.ts";
 
 type Exec = (bin: string, args: string[]) => Promise<void>;
 const run: Exec = (bin, args) => new Promise((res) => execFile(bin, args, () => res()));
@@ -84,8 +85,10 @@ const appName = (a: unknown) => {
   return s;
 };
 
-export function macHandlers(mgr: AgentManager, o: { version: string; logDir: string; exec?: Exec; updater?: Updater }): Record<string, Handler> {
+export function macHandlers(mgr: AgentManager, o: { version: string; logDir: string; exec?: Exec; updater?: Updater; atEnd?: (f: () => void) => void }): Record<string, Handler> {
   const exec = o.exec ?? run;
+  const translator = new Translator(() => (mgr.state.state.prefs.translate ?? {}) as TranslatePrefs);
+  o.atEnd?.(() => translator.close());
   return {
     hello: () => ({ version: o.version, connected: mgr.connected, hc: mgr.hc?.version, hcProblem: mgr.hcProblem, home: homedir(), logs: o.logDir }),
     // This Mac's herdr-core, missing or too old: install the version Shepherd needs (herdr-core's
@@ -159,6 +162,12 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
       if (!o.updater) throw new Error("Updates aren't available here.");
       return o.updater.apply();
     },
+    // Translation of what the chats say (translate.ts), wherever the agent works.
+    "translate.text": (p) => translator.text({ text: String(p?.text ?? ""), to: String(p?.to ?? ""), sent: p?.sent === true, auto: p?.auto === true }),
+    "translate.sent": (p) => translator.sent(p ?? {}),
+    "translate.state": () => translator.state(),
+    "translate.setKey": (p) => translator.setKey(String(p?.engine ?? ""), String(p?.key ?? "")),
+    "translate.models": () => translator.models(),
     "prefs.get": () => mgr.state.state.prefs,
     "prefs.set": (p) => {
       Object.assign(mgr.state.state.prefs, p);

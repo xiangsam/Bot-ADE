@@ -45,9 +45,11 @@ setTimeout(() => pruneImages(30, mgr.imagesInUse()), 60_000).unref();
 const updater = new Updater(CORE_VERSION, { autoCheck: () => mgr.state.state.prefs.autoUpdate !== false });
 updater.onChange = (st) => mgr.emit("update", st);
 updater.start();
+/** What is still to be written when the core ends. */
+const ending: (() => void)[] = [];
 const handlers = {
   ...portableHandlers(mgr, { dispatcher: (p) => mgr.agentOfTerminal(p.caller) }),
-  ...macHandlers(mgr, { version: VERSION, logDir, updater }),
+  ...macHandlers(mgr, { version: VERSION, logDir, updater, atEnd: (f) => ending.push(f) }),
 };
 // Paired phones hear what the app hears, filtered (remote/phone.ts); `phones` is made just below.
 let phones: PhoneHost | undefined;
@@ -147,11 +149,12 @@ rl.on("close", () => {
     if (sockIno && statSync(socketPath()).ino === sockIno) rmSync(socketPath(), { force: true });
   } catch {}
   // A state that can't be saved (a full disk) must not keep the core running without its app.
-  try {
-    mgr.state.flush();
-  } catch (e: any) {
-    log("state not saved", e?.message);
-  }
+  for (const f of [() => mgr.state.flush(), ...ending])
+    try {
+      f();
+    } catch (e: any) {
+      log("state not saved", e?.message);
+    }
   try {
     void phones?.stop();
     void hub.stop();

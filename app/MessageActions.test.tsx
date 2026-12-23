@@ -16,7 +16,7 @@ test("a reply ends at its last message before the next prompt; one still being w
   ];
   const done = replyEnds(items, false);
   expect([...done.keys()]).toEqual([3, 5]);
-  expect(done.get(3)).toEqual({ text: "Looking.\n\nFixed.", prompt: items[0], ts: items[3].ts, latest: false });
+  expect(done.get(3)).toEqual({ text: "Looking.\n\nFixed.", prompt: items[0], ts: items[3].ts, latest: false, files: [], parts: [{ id: "a1", text: "Looking." }, { id: "a2", text: "Fixed." }] });
   expect(done.get(5)?.latest).toBe(true);
   // While the agent works, the last reply may go on: no actions under it yet.
   expect([...replyEnds(items, true).keys()]).toEqual([3]);

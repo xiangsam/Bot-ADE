@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type TodoItem, type Usage } from "./chat.ts";
+import { clip, ranFor, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type TodoItem, type Usage } from "./chat.ts";
 import { TODO_MAX, Todos, todoItem, todoItems, todoTitle } from "./todos.ts";
 import { inlineImage } from "./images.ts";
 import { isTaskNotification, parseTaskNotification } from "./notifications.ts";
@@ -284,7 +284,7 @@ export class ClaudeProjector {
                   continue;
                 }
                 t.status = b.is_error ? "error" : "done";
-                Object.assign(t, toolOutput(this.full, t.id, text));
+                Object.assign(t, toolOutput(this.full, t.id, text), ranFor(t.ts, ts, t.name));
                 upserts.push({ ...t });
               }
             } else if (b?.type === "text") texts.push(b.text);

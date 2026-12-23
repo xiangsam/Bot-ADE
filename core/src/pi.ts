@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clip, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
+import { clip, ranFor, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type Usage } from "./chat.ts";
 import { inlineImage } from "./images.ts";
 import { Todos, todoItem, todoItems, todoTitle } from "./todos.ts";
 
@@ -307,7 +307,7 @@ export class PiProjector {
           t.title = todoTitle(t.title, t.todos, m.details.params?.id != null ? String(m.details.params.id) : undefined);
           this.todos.set(t.id, t.todos);
         }
-        Object.assign(t, toolOutput(this.full, t.id, resultText(m.content)));
+        Object.assign(t, toolOutput(this.full, t.id, resultText(m.content)), ranFor(t.ts, ts, t.name));
         upserts.push({ ...t });
       }
     } else if (m.role === "bashExecution") {

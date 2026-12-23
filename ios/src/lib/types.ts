@@ -51,6 +51,8 @@ export interface Agent {
   statusMsg?: string;
   /** What the CLI's status line says it is doing now ("Unraveling…", "Planning the fix"). */
   activity?: string;
+  /** While it works: its latest step this turn. */
+  step?: string;
   turn: number;
   unread: boolean;
   pinned?: boolean;

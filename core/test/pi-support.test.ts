@@ -288,3 +288,20 @@ test("a CLI that quits as it is resumed: the error says why, and a message goes 
   await k.mgr.resume("p");
   assert.equal(k.mgr.view(k.s).exitReason, undefined);
 });
+
+test("a CLI that ends without an error before it got the message: its sender is told, nothing is kept", async () => {
+  for (const exit_code of [0, 137, 143]) {
+    const r = wakeRig((s) => (s.term = { ...s.term, state: "finished", exit_code, finished_ms: Date.now() }));
+    await assert.rejects(r.mgr.send("p", "go on"), /Pi ended before it got the message/);
+    assert.equal(r.mgr.state.state.pending?.p, undefined);
+  }
+});
+
+test("Pi: a session without a model label gets it from the transcript, also when it was read before", () => {
+  const r = wakeRig(() => {});
+  r.s.term = { ...r.s.term, state: "live", labels: { "ade-session": "sess-1" } };
+  r.s.projector = { modelRef: "acme/x/big" };
+  r.s.piModelSeen = "acme/x/big";
+  r.mgr.piFromTranscript(r.s);
+  assert.equal(r.s.term.labels["ade-model"], "acme/x/big");
+});

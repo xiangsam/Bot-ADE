@@ -588,3 +588,12 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   - happy: smiling ∩ eyes and a bob.
   - sad: ears down, worried brows, smaller eyes, and a downturned muzzle.
   - sleep: closed eyes, relaxed ears, and "z z".
+
+## Translation and the answer line (v0.18.108)
+
+- **Nothing until it is set up:** without an engine in Settings ▸ Translation the chat has no translate control at all.
+- **Reading:** one muted icon beside Copy, only under a finished reply (and in an Inbox bubble's footer). The translation takes the text's place; the icon turns accent and "Show Original" stands after the time. No "Translated" label. An opened thought has the same as a small text action; a closed one stays one line.
+- **Sending:** the bubble keeps the user's words, with "Sent in English" under it. While a message is translated it stays in the locked field, under a line with Cancel and Send Original. One that fails isn't sent.
+- **A composer's footer, narrow (itself under 680 pt):** the language and Hand Over are glyphs alone; under 600 pt the mode too. What is on the left gives way; the context meter and Send never move.
+- **A quote** leads to its message, which is tinted once: in the Inbox the bubble, or the text's column; in a chat the column.
+- **Files under a reply:** one closed line with its counts; opened, a row a file.

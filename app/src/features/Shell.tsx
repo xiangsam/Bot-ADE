@@ -13,6 +13,8 @@ import { modelItems, modelPickLabel } from "./ModelPicker";
 import { gitStep } from "./Git";
 import { setShortcutsOpen } from "./Shortcuts";
 import { AttachmentChips } from "./Composer";
+import { cancelOut, clearOut, noteSent, translateOut, translatesOut, translatingOut } from "../translate";
+import { SendingNote, SendsIn } from "./Translation";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { steady,
   agentById,
@@ -22,6 +24,7 @@ import { steady,
   agents,
   chooseFolder,
   attachData,
+  failedAttachments,
   attachmentsOf,
   attachPaths,
   chooseFiles,
@@ -136,8 +139,18 @@ export function EmptyState() {
         { label: "Default", icon: modeIcon(provider(), "default"), checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
         ...(modes()?.options ?? []).map((o) => ({ label: o.label, icon: modeIcon(provider(), o.id), checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
       ];
+  // While its message is translated, Escape takes it back: it stays in the field.
+  const focused = signal(false);
+  const translating = () => !!translatingOut(NEW_DRAFT);
+  effect(() => {
+    if (!focused() || !translating()) return;
+    return keymap.bind({ escape: () => cancelOut(NEW_DRAFT) }, { when: "always" });
+  });
+  const footerWidth = signal(1000);
+  const modeName = () => modes()?.options.find((o) => o.id === mode())?.label ?? `Default ${(modes()?.label ?? "mode").toLowerCase()}`;
   const missing = () => (machine() ? !installedOn(provider(), machine()) : cliMissing(provider()));
-  const start = async () => {
+  /** `original`: the first message as typed (its translation failed). */
+  const start = async (original = false) => {
     const prompt = text().trim();
     if (busy() || !ready()) return;
     if (uploading()) return toast("Wait for the files to finish attaching", "info");
@@ -152,10 +165,22 @@ export function EmptyState() {
     try {
       // A terminal takes no first message: what was typed is kept, to paste or send later.
       const shell = provider() === "shell";
+      // Its message stays in the field until its translation is here; one that fails starts nothing.
+      // First of all: the files and choices below are then taken as they show when it goes.
+      const lostFiles = failedAttachments(NEW_DRAFT);
+      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !uploading());
+      if (!said) return;
+      if (failedAttachments(NEW_DRAFT) !== lostFiles) {
+        clearOut(NEW_DRAFT);
+        return void toast("Not started: a file couldn't be attached. Your message is still in the field.", "error");
+      }
+      // A terminal was picked meanwhile: it takes no message, so nothing starts by itself.
+      if (!shell && provider() === "shell") return;
+      clearOut(NEW_DRAFT);
       // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
       const tree = !shell && inRepo() && lastWhere() === "worktree";
       // A terminal keeps them too: they stay here for the next agent.
-      const sent = shell ? [] : files();
+      const sent = shell ? [] : files().filter((f) => f.path);
       // As chosen now: the row can change while the files are on their way.
       const p = {
         provider: provider(),
@@ -171,10 +196,12 @@ export function EmptyState() {
       // On another machine: the files, which are on this Mac, go there first.
       const there = p.machine && sent.length ? await stageOn(p.machine, sent) : sent;
       if (!there || (!shell && !prompt && !there.length)) return;
-      const first = withAttachments(prompt, there);
+      const first = withAttachments(said.text, there);
       const went = sent.filter((f) => files().some((x) => x.key === f.key));
       for (const f of sent) removeAttachment(NEW_DRAFT, f.key);
+      const at = Date.now();
       const a = await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
+      if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
       // Gone to another agent while it started: they stay there.
       if (a && !selectedAgentId()) select(a.id);
       else if (a) toast(`Started ${a.title || label()}`, "info", { label: "Open", run: () => (closeSettings(), select(a.id)) });
@@ -256,16 +283,22 @@ export function EmptyState() {
           </Text>
         </View>
         <View class="w-[680px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
+          <SendingNote id={NEW_DRAFT} draft={text()} onOriginal={() => {
+            if (uploading()) return toast("Wait for the files to finish attaching", "info");
+            cancelOut(NEW_DRAFT);
+            setTimeout(() => void start(true), 0);
+          }} />
           <AttachmentChips id={NEW_DRAFT} />
           <Input
+            readonly={translating()}
             value={text()}
             onChange={({ value }) => text.set(value)}
-            onSubmit={start}
+            onSubmit={() => void start()}
             multiline
             submitBehavior="submit"
             autoFocus
-            onFocus={() => setMessageFocus(true)}
-            onBlur={() => setMessageFocus(false)}
+            onFocus={() => (focused.set(true), setMessageFocus(true))}
+            onBlur={() => (focused.set(false), setMessageFocus(false))}
             ref={(r: any) => (field = r)}
             pasteBehavior="report"
             onPaste={(e) => {
@@ -290,7 +323,7 @@ export function EmptyState() {
             accessibilityLabel={`First message for ${label()}`}
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
           />
-          <View class="h-[36px] flex-row items-center gap-1 pl-1.5 pr-1.5">
+          <View class="h-[36px] flex-row items-center gap-1 pl-1.5 pr-1.5" onLayout={(e) => footerWidth.set(Math.round(e.bounds.size.width))}>
             {/* The harness and where by their glyphs alone (named above, in the field and the
                 tooltips): the row keeps its width for the project, model, mode and effort. */}
             {/* The harness New Agent was opened for: its mark, not a choice here. */}
@@ -319,13 +352,17 @@ export function EmptyState() {
             <If when={provider() !== "shell" && modes()}>
               <PickDown
                 icon={modeIcon(provider(), mode() || "default")}
-                label={modes()?.options.find((o) => o.id === mode())?.label ?? `Default ${(modes()?.label ?? "mode").toLowerCase()}`}
+                label={footerWidth() < 600 ? "" : modeName()}
+                tooltip={footerWidth() < 600 ? modeName() : undefined}
                 a11y={`${modes()?.label ?? "Mode"}: ${modes()?.options.find((o) => o.id === mode())?.label ?? "Default"}. Change`}
                 items={modeItems}
               />
             </If>
             <If when={provider() !== "shell" && efforts().length > 0}>
               <PickDown icon="bars" label={effortText()} a11y={`Effort: ${effortText() || "Default"}. Change`} tooltip={effortText() ? undefined : "Effort: Default"} items={effortItems} />
+            </If>
+            <If when={provider() !== "shell"}>
+              <SendsIn short={footerWidth() < 680} />
             </If>
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}
@@ -344,13 +381,13 @@ export function EmptyState() {
               />
             </If>
             <BaseButton
-              onPress={start}
+              onPress={() => void start()}
               disabled={busy() || !ready()}
               accessibilityLabel={missing() ? `${label()} isn't installed` : `Start ${label()}`}
               tooltip={tip(missing() ? `${label()} isn't installed` : undefined)}
-              class={`h-[26px] w-[26px] items-center justify-center rounded-full ${ready() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
+              class={`h-[26px] w-[26px] items-center justify-center rounded-full ${ready() && !translating() ? "bg-foreground" : "bg-selection"} focus-visible:outline-2 focus-visible:outline-ring`}
             >
-              <Icon name="send" size={13} weight={2.2} tint={ready() ? tint("background") : tint("faint")} />
+              <Icon name="send" size={13} weight={2.2} tint={ready() && !translating() ? tint("background") : tint("faint")} />
             </BaseButton>
             </View>
           </View>

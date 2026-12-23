@@ -43,6 +43,7 @@ export type IconName =
   | "doc"
   | "image"
   | "globe"
+  | "translate"
   | "list"
   | "clock"
   | "circle"
@@ -383,6 +384,21 @@ const glyphs: Record<IconName, Draw> = {
     c.arc(10, 10, 6.4, -Math.PI / 2, Math.PI / 2);
     c.closePath();
     c.fill();
+  },
+  // Two overlapping letters: 文 behind, A in front.
+  translate: (c) => {
+    line(c, [2.6, 5.4, 10.8, 5.4]);
+    line(c, [6.7, 3.4, 6.7, 5.4]);
+    c.beginPath();
+    c.moveTo(9.2, 5.4);
+    c.quadraticCurveTo(8, 9.6, 3, 11.8);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(4.4, 5.4);
+    c.quadraticCurveTo(5.4, 8.6, 8.8, 10.6);
+    c.stroke();
+    line(c, [9.4, 16.8, 13.2, 8.2, 17, 16.8]);
+    line(c, [10.7, 13.9, 15.7, 13.9]);
   },
   globe: (c) => {
     c.beginPath();

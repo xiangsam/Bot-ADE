@@ -10,10 +10,15 @@ import { shownState,
   isManaged,
   takeBack,
   answeredIn,
+  failedAttachments,
+  pendingSendsOf,
+  asWritten,
   inboxTarget,
   markDecision,
   replyQuoteOf,
   setReplyQuote,
+  isDecisionRead,
+  openDecisions,
   setInboxTarget,
   type InboxTarget,
   botThreads,
@@ -35,7 +40,6 @@ import { shownState,
   toast,
   forgetCommand,
   attachPaths,
-  clearAttachments,
   composerFocusRequests,
   focusComposer,
   isListActive,
@@ -82,6 +86,9 @@ import { tint } from "../ui/theme";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { splitQuote, withQuote } from "../lib/quotes";
+import { recommendedAnswer } from "../lib/decisions";
+import { cancelOut, clearOut, noteSent, originalOf, translateOut, translatesOut, translatingOut } from "../translate";
+import { SendingNote, SendsIn } from "./Translation";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { isLimitNotice, limitReset, windowReset } from "../lib/limits";
@@ -569,25 +576,62 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   // Its machine is out of reach: nothing can be sent until it is back (the draft waits).
   const offline = () => agentOffline(props.agent);
   const hasContent = () => draft().trim().length > 0 || files().length > 0;
-  const canSend = () => hasContent() && !uploading() && !offline();
+  const footerWidth = signal(1000);
+  /** No room for every label: the ones a glyph says are glyphs alone. */
+  const narrow = () => footerWidth() < 680;
+  const translating = () => !!translatingOut(props.agent.id);
+  const canSend = () => hasContent() && !uploading() && !offline() && !translating();
   // Stop only while nothing waits to be sent: an upload in progress keeps it a (disabled) Send.
   const showStop = () => busy() && !hasContent() && !offline();
-  const send = async () => {
+  /** The message being translated stays: Shepherd took the agent, or its machine went. */
+  const tellHeld = (a: Agent) =>
+    void toast(isManaged(a.id) ? `Not sent to ${a.title}: Shepherd has it now. Take over to send your message.` : `Not sent to ${a.title}: its machine is offline. Your message is still in its field.`, "info");
+  /** `original`: as typed, whatever Settings ▸ Translation says (its translation failed). */
+  const send = async (original = false) => {
     if (!canSend()) return;
     // The composer stays mounted across agents: a failed send goes back to the agent it was for.
     const id = props.agent.id;
-    // Picked with "#" in a Shepherd thread: the message goes to that thread, as typed there.
-    const to = targetNow();
     const typed = draft().trim();
-    // A reply to a bubble carries what it answers, as a quote above the text.
-    const { text, images } = withAttachments(withQuote(to?.quote, typed), files());
-    setDraft(id, "");
-    const sent = files();
-    clearAttachments(id);
-    if (to) target.set(null);
-    // In the Inbox, an answer clears the decision it answers.
     const inbox = isInbox();
+    const asked = targetOf(id, inbox);
+    const offs = targetOffs, lostFiles = failedAttachments(id);
+    const title = agentById(id)?.title || "the agent";
+    let words = typed;
+    let sentIn: string | undefined;
+    if (!original && props.agent.provider !== "shell" && translatesOut(typed)) {
+      // It waits in the field, locked, until its translation is here; one that fails stays there.
+      const said = await translateOut(id, typed, () => attachmentsOf(id).every((f) => f.path));
+      // (Cancelled, failed, or the draft was taken away meanwhile: nothing to send.)
+      if (!said || draftOf(id).trim() !== typed) return;
+      // The agent isn't the one it was: the message stays where it is, and the user is told.
+      const now = agentById(id);
+      if (!now) return void toast(`Not sent to ${title}: it was archived. Undo the archive to get your message back.`, "info");
+      if (isManaged(id) || agentOffline(now)) return tellHeld(now);
+      if (failedAttachments(id) !== lostFiles) return void toast("Not sent: a file couldn't be attached. Your message is still in the field.", "error");
+      if (asked && targetOffs === offs && !agentById(asked.id)) {
+        if (inbox) setInboxTarget(null);
+        return void toast(`Not sent: ${asked.title} was archived. Your message is still in the field.`, "info");
+      }
+      words = said.text;
+      sentIn = said.to;
+    }
+    // Its files as they show now: they can be changed while it is translated. Whom it answers is who
+    // it was written for (picked with "#" in a Shepherd thread: that thread), unless the user took
+    // that off meanwhile: then as it shows now. One only picked meanwhile is for the next message.
+    const after = targetOf(id, inbox);
+    const to = targetOffs !== offs ? after : after && asked;
+    const another = !!after && (after.id !== to?.id || after.quote !== to?.quote || after.bubble !== to?.bubble);
+    const sent = attachmentsOf(id).filter((f) => f.path);
+    clearOut(id);
+    // A reply to a bubble carries what it answers, as a quote above the text.
+    const { text, images } = withAttachments(withQuote(to?.quote, words), sent);
+    setDraft(id, "");
+    for (const f of sent) removeAttachment(id, f.key);
+    if (to && !another && inbox) setInboxTarget(null);
+    else if (to && !another) setReplyQuote(id, undefined);
+    // In the Inbox, an answer clears the decision it answers.
     if (inbox) answeredIn(to?.id ?? id, to?.decision);
+    noteSent(to?.id ?? id, words, sentIn ? typed : undefined, sentIn);
     const r = await sendMessage(to?.id ?? id, text, images);
     if (r !== undefined && to && to.id !== id && !isInbox()) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
     if (r === undefined) {
@@ -602,7 +646,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         restoreAttachments(to.id, sent);
         return void toast(`Your reply to ${to.title} wasn't sent. It is in that thread's message field.`, "error", { label: "Open", run: () => select(to.id) });
       }
-      if (to && inbox) setInboxTarget(to);
+      // To the Inbox itself, and a reply was begun since: its bubble keeps this one, with Retry.
+      if (!to && newer && pendingSendsOf(id).some((p) => p.failed && p.text === text)) return;
+      if (inbox) setInboxTarget(to);
       else if (to) setReplyQuote(id, to.quote);
       const now = draftOf(id);
       setDraft(id, now ? `${typed}\n${now}` : typed);
@@ -640,12 +686,29 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const locked = () => isManaged(props.agent.id);
   // Kept in the store: a bubble's Reply in the Inbox sets it too.
   // In a thread's own chat: only a reply taken back to edit, which keeps what it answers.
-  const target = { set: (t: InboxTarget | null) => (isInbox() ? setInboxTarget(t) : setReplyQuote(props.agent.id, t?.quote)) };
-  const targetNow = (): InboxTarget | null => {
-    if (isInbox()) return inboxTarget();
-    const quote = replyQuoteOf(props.agent.id);
-    return quote ? { id: props.agent.id, title: threadKind(props.agent) === "project" ? `#${props.agent.thread?.project ?? props.agent.title}` : threadTitle(props.agent), quote } : null;
+  let targetOffs = 0;
+  const target = { set: (t: InboxTarget | null) => (t || targetOffs++, isInbox() ? setInboxTarget(t) : setReplyQuote(props.agent.id, t?.quote)) };
+  const targetOf = (id: string, inbox: boolean): InboxTarget | null => {
+    if (inbox) return inboxTarget();
+    const quote = replyQuoteOf(id);
+    const a = agentById(id);
+    return quote && a ? { id, title: threadKind(a) === "project" ? `#${a.thread?.project ?? a.title}` : threadTitle(a), quote } : null;
   };
+  const targetNow = () => targetOf(props.agent.id, isInbox());
+  // While its message is translated, Escape takes it back: it stays in the field, not sent.
+  effect(() => {
+    if (!focused() || !translating()) return;
+    return keymap.bind({ escape: () => cancelOut(props.agent.id) }, { when: "always" });
+  });
+  // Handed to Shepherd, or its machine gone, while it is translated: it stays in the field.
+  effect(() => {
+    const id = props.agent.id;
+    if (!translating() || !(locked() || offline())) return;
+    untracked(() => {
+      cancelOut(id);
+      tellHeld(props.agent);
+    });
+  });
   const threadSuggestions = () => {
     if (!isInbox() || slashHidden() === draft()) return [];
     const m = draft().match(/^[#@]([^\s#@]*)$/);
@@ -682,6 +745,33 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     setDraft(props.agent.id, `${draft().slice(0, m.start)}${mentionText(props.agent.provider, f)} `);
     input?.focus();
   };
+  // The answer the last message itself recommends ("Option A"), offered in the empty field: Tab
+  // puts it there, and nothing goes until Return.
+  const offered = () => (draft() || offline() || shownBusy() || locked() || attachmentsOf(props.agent.id).length ? undefined : advice()?.split("\n")[1]);
+  /** The message and its answer ("<thread>:<item>\nOption A"). */
+  const advice = computed(() => {
+    const t = targetNow();
+    // A reply to one of the Inbox's bubbles answers that one ("<thread>:<item>").
+    const id = t?.id ?? props.agent.id;
+    const items = chatOf(id);
+    const item = t?.bubble ? items.find((it) => `${t.id}:${it.id}` === t.bubble) : t && !t.quote ? undefined : items.at(-1);
+    if (item?.kind !== "assistant" || isDecisionRead(`${id}:${item.id}`)) return undefined;
+    // In the Inbox, another thread may wait for an answer as well: then only a reply says to which.
+    if (!t && isInbox() && Object.entries(openDecisions()).some(([k, v]) => k !== id && v.length)) return undefined;
+    const answer = recommendedAnswer(item.text);
+    return answer && `${id}:${item.id}\n${answer}`;
+  });
+  // (One that only just came isn't the one Tab was pressed for.)
+  let advisedAt = 0;
+  effect(() => {
+    advice();
+    advisedAt = Date.now();
+  });
+  effect(() => {
+    const answer = offered();
+    if (!focused() || composing() || !answer) return;
+    return keymap.bind({ tab: () => Date.now() - advisedAt > 350 && (setDraft(props.agent.id, answer), input?.focus()) }, { when: "always" });
+  });
   // Only while this composer has the focus and no input method composes.
   effect(() => {
     if (!focused() || composing()) return;
@@ -707,10 +797,10 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const caret = signal({ start: 0, end: 0 });
   const recall = signal<{ id: string; at: number } | null>(null);
   // The user's prompts as one string, so a streamed reply leaves the history as it was.
-  const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [props.agent.role === "bot" ? splitQuote(i.text, !!i.images || !!i.imagePaths?.length).text : i.text] : [])).join("\u0000"));
+  const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [asWritten(props.agent.role === "bot" ? splitQuote(i.text, !!i.images || !!i.imagePaths?.length).text : i.text, originalOf(props.agent.id, i.id))] : [])).join("\u0000"));
   const history = computed(() => promptHistory(userTexts().split("\u0000")));
   effect(() => {
-    if (!focused() || composing() || suggestions().length || fileSuggestions().length || threadSuggestions().length) return;
+    if (!focused() || composing() || translating() || suggestions().length || fileSuggestions().length || threadSuggestions().length) return;
     const d = draft();
     const r = recall();
     if (d !== "" && !(r && r.id === props.agent.id)) return;
@@ -824,8 +914,14 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           </View>
         </View>
       </If>
+      <SendingNote id={props.agent.id} draft={draft()} onOriginal={() => {
+          if (uploading()) return toast("Wait for the files to finish attaching", "info");
+          cancelOut(props.agent.id);
+          void send(true);
+        }} />
       <AttachmentChips id={props.agent.id} />
       <Input
+          readonly={translating()}
           ref={(r) => (input = r)}
           value={draft()}
           onChange={({ value }) => setDraft(props.agent.id, value)}
@@ -866,7 +962,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={offline() ? offlineText(props.agent) : targetNow() ? `Message ${targetNow()!.title}` : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : isInbox() ? "Message Shepherd · # sends to a thread" : `Message ${props.agent.providerLabel}`}
+          placeholder={offline() ? offlineText(props.agent) : offered() ? `${offered()} · Tab to use it` : targetNow() ? `Message ${targetNow()!.title}` : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : isInbox() ? "Message Shepherd · # sends to a thread" : `Message ${props.agent.providerLabel}`}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
@@ -874,7 +970,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         <Text class="px-3.5 pb-0.5 text-[12px] leading-[16px] text-muted-foreground">{`Switches to ${modelAfter()[props.agent.id]} after this turn`}</Text>
       </If>
       {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
-      <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5">
+      <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5" onLayout={(e) => footerWidth.set(Math.round(e.bounds.size.width))}>
+        {/* What runs it gives way in a narrow window; the meter and Send keep their place. */}
+        <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden">
         {/* The Open panel picks this Mac's files: a remote agent takes them dropped or pasted. */}
         <If when={capsOf(props.agent.id).pickers}>
           <IconButton
@@ -922,10 +1020,16 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         <If when={props.agent.provider !== "shell" && modesOn(props.agent.machine, props.agent.provider)}>
           <PickDown
             icon={modeIcon(props.agent.provider, props.agent.modeLabel)}
-            label={modeText(props.agent)}
+            // (No room for a word of it: its glyph says it.)
+            label={footerWidth() < 600 ? "" : modeText(props.agent)}
+            tooltip={footerWidth() < 600 ? modeText(props.agent) : undefined}
             a11y={`${modeText(props.agent)}. Change`}
             items={() => offlineInert(offline(), modeMenu(props.agent))}
           />
+        </If>
+        {/* What it is sent in, while messages are translated. */}
+        <If when={props.agent.provider !== "shell"}>
+          <SendsIn short={narrow()} />
         </If>
         {/* Hand it over to Shepherd ("托管"), or see that it is: writing to it takes it back. */}
         <If when={!props.agent.role && props.agent.provider !== "shell"}>
@@ -938,19 +1042,23 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             class="h-[24px] flex-row items-center gap-1 rounded-full px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >
             <ShepherdAvatar size={15} quiet />
-            <Text class="text-[12px] text-muted-foreground">Hand Over</Text>
+            <If when={!narrow()}>
+              <Text class="text-[12px] text-muted-foreground">Hand Over</Text>
+            </If>
           </View>
         </If>
-        <View class="flex-1" />
+        </View>
         <If when={props.agent.usage}>
-          <ContextMeter usage={props.agent.usage!} />
+          <View class="shrink-0">
+            <ContextMeter usage={props.agent.usage!} />
+          </View>
         </If>
         <BaseButton
           onPress={() => (showStop() ? interrupt(props.agent.id) : send())}
           disabled={!showStop() && !canSend()}
           accessibilityLabel={offline() ? "Send: machine offline" : showStop() ? (isStopping(props.agent.id) ? "Stopping" : "Stop") : hasContent() && uploading() ? "Uploading attachments…" : "Send"}
           tooltip={tip(offline() ? offlineText(props.agent) : undefined)}
-          class={`h-[26px] w-[26px] items-center justify-center rounded-full ${showStop() || canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
+          class={`h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full ${showStop() || canSend() ? "bg-foreground" : "bg-selection"} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <View style={glyph.style}>
             <If
@@ -1074,7 +1182,7 @@ const hasEffort = (a: Agent) => a.provider === "claude" || a.provider === "codex
 const hasGoals = hasEffort;
 
 /** The effort in the footer: the level its screen or launch names, else "Effort". */
-function effortText(a: Agent): string {
+export function effortText(a: Agent): string {
   if (!a.effort) return "Default effort";
   return effortsFor(a.provider, "", a.machine).find((o) => o.id === a.effort)?.label ?? effortLabel(a.effort);
 }

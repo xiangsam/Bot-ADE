@@ -53,6 +53,8 @@ export interface Agent {
   statusMsg?: string;
   /** What the CLI's status line says it is doing now ("Unraveling…", "Planning the fix"). */
   activity?: string;
+  /** While it works: its latest step this turn. */
+  step?: string;
   turn: number;
   unread: boolean;
   pinned?: boolean;
@@ -263,7 +265,7 @@ export type ChatItem =
   | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
-  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; bg?: "shell"; imagePaths?: string[]; ts?: string }
+  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; bg?: "shell"; imagePaths?: string[]; ts?: string; ms?: number }
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
 

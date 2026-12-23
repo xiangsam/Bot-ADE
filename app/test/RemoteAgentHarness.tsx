@@ -45,6 +45,7 @@ Promise.all([
           <Text class="text-[1px] opacity-0">{`sends: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").map((c) => [c.p.id, c.p.text]))}`}</Text>
           <Text class="text-[1px] opacity-0">{`toasts: ${store.toastList().map((t) => t.title).join(" | ")}`}</Text>
           <Text class="text-[1px] opacity-0">{`draft a1: ${store.draftOf("a1")}`}</Text>
+          <Text class="text-[1px] opacity-0">{`draft bot: ${store.draftOf("bot")}`}</Text>
           <Text class="text-[9px] text-faint">{`resets: ${resets()}`}</Text>
           <Text class="text-[9px] text-faint">{`strips: ${strips()}`}</Text>
           <Text class="text-[9px] text-faint">{`enters: ${enters()}`}</Text>
@@ -90,6 +91,7 @@ Promise.all([
           <Control label="Play select parser" run={() => store.select("buildbox:b1")} />
           <Control label="Play start here" run={startHere} />
           <Control label="Play decision" run={play.decision} />
+          <Control label="Play round" run={() => (play.round(), setTimeout(() => store.select("bot"), 50))} />
           <Control label="Play went back" run={play.wentBack} />
           <Control label="Play show file" run={() => store.showProjectFile("buildbox:b1", "src/parse.ts", 2)} />
           <Control label="Play bare buildbox" run={() => (state.bareBuildbox = true)} />

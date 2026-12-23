@@ -184,6 +184,8 @@ function Choice(props: { item: PickItem; lead: boolean; width: number }) {
 }
 
 /** A pull-down of the composer's footer that opens a drawn menu of `items` (made on each opening). */
+/** Rows drawn at once: a list of hundreds is typed into, not scrolled. */
+const MOST = 100;
 export function PickDown(props: {
   label: string;
   a11y: string;
@@ -259,7 +261,10 @@ export function PickDown(props: {
         {/* A long list scrolls under the field, which stays put. */}
         <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[340px]">
           <If when={choices(shown()).length > 0} else={<Text class="px-2 py-2 text-[12px] text-muted-foreground">No matches</Text>}>
-            <Rows items={shown()} width={width()} />
+            <Rows items={shown().length > MOST ? shown().slice(0, MOST) : shown()} width={width()} />
+          </If>
+          <If when={shown().length > MOST}>
+            <Text class="px-2 py-1.5 text-[11px] text-faint">{`${choices(shown()).length - choices(shown().slice(0, MOST)).length} more: type to find one`}</Text>
           </If>
         </Scroll>
       </If>

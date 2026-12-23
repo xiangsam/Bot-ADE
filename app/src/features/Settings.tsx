@@ -58,6 +58,8 @@ import { MachinesPane } from "./Machines";
 import { PhonePane } from "./Phone";
 import { TerminalFontRows } from "./TerminalFont";
 import { tip } from "../ui/Tip";
+import { PressToEdit } from "../ui/PressToEdit";
+import { TranslationPane } from "./Translation";
 
 const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
@@ -67,6 +69,7 @@ const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "phone", label: "Phone", icon: "phone" },
   { id: "notifications", label: "Notifications", icon: "bell" },
   { id: "appearance", label: "Appearance", icon: "contrast" },
+  { id: "translation", label: "Translation", icon: "translate" },
   { id: "shortcuts", label: "Shortcuts", icon: "command" },
   { id: "advanced", label: "Advanced", icon: "tool" },
 ];
@@ -128,6 +131,9 @@ export function SettingsView() {
         <If when={pane() === "appearance"}>
           <Appearance />
         </If>
+        <If when={pane() === "translation"}>
+          <TranslationPane />
+        </If>
         <If when={pane() === "shortcuts"}>
           <ShortcutsPane />
         </If>
@@ -143,56 +149,6 @@ export function SettingsView() {
 
 /** Shepherd's workers: for each kind of task it dispatches, the harness, model and effort the user
  * wants (as the Paseo personal bot's worker profiles). Shepherd only says which kind a task is. */
-const FIELD = "h-[24px] w-[280px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground";
-
-/** A text that is a field when pressed: a native field scrolled into view draws its text late, so
- * until pressed it is a label. Saved a moment after typing stops, on Return or on leaving it. */
-function PressToEdit(props: { value: string; placeholder?: string; a11y: string; onSave: (v: string) => void }) {
-  const draft = signal<string | null>(null);
-  const editing = signal(false);
-  const text = () => draft() ?? props.value;
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const save = () => {
-    clearTimeout(t);
-    const v = draft();
-    if (v === null) return;
-    draft.set(null);
-    props.onSave(v);
-  };
-  cleanup(save);
-  const done = () => {
-    save();
-    editing.set(false);
-  };
-  return (
-    <If
-      when={editing()}
-      else={
-        <View role="button" focusable onPress={() => editing.set(true)} accessibilityLabel={props.a11y} accessibilityValue={{ text: text() }} class={`${FIELD} justify-center focus-visible:outline-2 focus-visible:outline-ring`}>
-          <Text class={`text-[12px] ${text() ? "text-foreground" : "text-faint"}`} style={{ numberOfLines: 1 }}>
-            {text() || props.placeholder || ""}
-          </Text>
-        </View>
-      }
-    >
-      <Input
-        value={text()}
-        autoFocus
-        placeholder={props.placeholder}
-        onChange={({ value }) => {
-          draft.set(value);
-          clearTimeout(t);
-          t = setTimeout(save, 600);
-        }}
-        onBlur={done}
-        onSubmit={done}
-        accessibilityLabel={props.a11y}
-        class={`${FIELD} focus:outline-2 focus:outline-ring`}
-      />
-    </If>
-  );
-}
-
 function ShepherdPane() {
   loadModels();
   const list = () => workerProfileList();
@@ -245,7 +201,7 @@ function ShepherdPane() {
           <Button label={tr("Add Profile")} size="small" onPress={add} />
         </View>
       </PaneHeader>
-      <Text class="-mt-2 mb-4 max-w-[560px] text-[12px] leading-[18px] text-muted-foreground">
+      <Text class="-mt-2 mb-4 max-w-[560px] px-1 text-[12px] leading-[18px] text-muted-foreground">
         {tr("When Shepherd dispatches a worker, it picks the profile whose use fits the task; what runs it is set here. Add your own for the kinds of work you hand it. A harness you name in your message wins.")}
       </Text>
       <If when={list().length === 0}>

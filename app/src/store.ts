@@ -1,4 +1,5 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
+import { loadTranslate, originalOf, type TranslateSettings } from "./translate";
 import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
 import { Application } from "nsh/desktop";
 import { readFile } from "fs/promises";
@@ -6,6 +7,8 @@ import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
 import { relativeTime, stripFeed } from "./lib/format";
 import { splitQuote } from "./lib/quotes";
+import { splitAttached } from "./lib/attached";
+import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
@@ -205,7 +208,16 @@ function dropChats(ids: string[]) {
 }
 const loadingEarlier = new Set<string>();
 /** The page of items before those held: false when there is none (or one is on its way). */
-export async function loadEarlier(id: string, item?: string): Promise<boolean> {
+/** Pages on their way: a second asker waits for the same one. */
+const pagesComing = new Map<string, Promise<boolean>>();
+export function loadEarlier(id: string, item?: string): Promise<boolean> {
+  const coming = pagesComing.get(id);
+  if (coming) return coming;
+  const p = loadPage(id, item).finally(() => pagesComing.delete(id));
+  pagesComing.set(id, p);
+  return p;
+}
+async function loadPage(id: string, item?: string): Promise<boolean> {
   if (!earlierCount(id) || loadingEarlier.has(id) || chatFull(id)) return false;
   loadingEarlier.add(id);
   try {
@@ -491,6 +503,8 @@ function openChat(id: string): Promise<void> {
  * empty. */
 const chatLoadingSig = signal<Record<string, true>>({});
 export const chatLoading = (id: string) => !!chatLoadingSig()[id];
+/** Its messages are here (it may still have none). */
+export const chatHeld = (id: string) => !chatLoading(id) && !!chatMap[id];
 
 export function setViewMode(id: string, mode: ViewMode) {
   viewModes.update((m) => ({ ...m, [id]: mode }));
@@ -798,12 +812,20 @@ export async function markUnread(id: string) {
  * seconds): its Edit shows a spinner, and no other rewind starts meanwhile. */
 const rewindingSig = signal<Record<string, string>>({});
 export const rewindingTo = (id: string) => rewindingSig()[id];
+/** What the user wrote in the message being gone back to, when it was sent translated. */
+const goneBack = new Map<string, { original: string; text: string }>();
 export async function rewindTo(id: string, item: string) {
   if (untracked(rewindingSig)[id]) return;
   if (viewModeOf(id) !== "chat") setViewMode(id, "chat");
   rewindingSig.update((m) => ({ ...m, [id]: item }));
+  // (Its row is gone by the time its text comes back.)
+  const was = untracked(() => originalOf(id, item));
+  if (was) goneBack.set(id, was);
+  else goneBack.delete(id);
   try {
-    await run("Couldn't go back", () => core.call("agents.rewind", { id, item }), id);
+    const r = await run("Couldn't go back", () => core.call("agents.rewind", { id, item }), id);
+    // (It didn't: what comes back later is another message.)
+    if (r === undefined) goneBack.delete(id);
   } finally {
     rewindingSig.update(({ [id]: _, ...rest }) => rest);
   }
@@ -1626,15 +1648,23 @@ export const setReplyQuote = (id: string, quote: string | undefined) =>
   replyQuotes.update(({ [id]: _, ...rest }) => (quote ? { ...rest, [id]: quote } : rest));
 /** A sent or queued message's text for its composer: in a Shepherd thread the quote it answers goes
  * back to the reply bar (unless another is there), and only the user's words into the field. */
-function backToDraft(id: string, text: string, images = false): string {
+/** `text` as the user wrote it, when it was sent translated: their words, with its files' paths. */
+export function asWritten(text: string, was?: { original: string }): string {
+  if (!was) return text;
+  const said = splitAttached(text).text;
+  return was.original + (text.startsWith(said) ? text.slice(said.length) : "");
+}
+function backToDraft(id: string, text: string, images = false, was?: { original: string }): string {
   const a = untracked(agentsById)[id];
-  if (a?.role !== "bot") return text;
+  // Sent translated: the user's own words come back, not the translation.
+  const own = (t: string) => asWritten(t, was);
+  if (a?.role !== "bot") return own(text);
   const said = splitQuote(text, images);
   const inbox = threadKind(a) === "general";
-  if (!said.quote || (inbox ? untracked(inboxTargetSig) : untracked(replyQuotes)[id])) return text;
+  if (!said.quote || (inbox ? untracked(inboxTargetSig) : untracked(replyQuotes)[id])) return own(text);
   if (inbox) setInboxTarget({ id, title: "Inbox", quote: said.quote });
   else setReplyQuote(id, said.quote);
-  return said.text;
+  return own(said.text);
 }
 
 // ---- the Inbox's decisions: replies asking the user to choose, marked until read ---------------
@@ -1763,7 +1793,8 @@ export async function createAgent(p: {
 // restart), shown dimmed as "Queued" with Edit, Send Now and Remove. The core sends each one when
 // the agent rests.
 
-export const queuedOf = (id: string) => agentsById()[id]?.queued ?? [];
+const NO_QUEUE: QueuedMessage[] = [];
+export const queuedOf = (id: string) => agentsById()[id]?.queued ?? NO_QUEUE;
 
 // ---- messages on their way ------------------------------------------------------------------
 // A message shows in the chat the moment it is sent, as a bubble of its own, and the agent shows as
@@ -1777,7 +1808,9 @@ export const queuedOf = (id: string) => agentsById()[id]?.queued ?? [];
 /** A message shown as on its way; `failed`: it never reached the CLI (why), kept with Retry. */
 export type PendingSend = { key: string; text: string; images: number; paths: string[]; after?: string; ms: number; failed?: string; mid?: string; answered?: boolean };
 const pendingSends = signal<Record<string, PendingSend[]>>({});
-export const pendingSendsOf = (id: string) => pendingSends()[id] ?? [];
+// (One empty list: who keeps what they made of it sees that nothing changed.)
+const NO_SENDS: PendingSend[] = [];
+export const pendingSendsOf = (id: string) => pendingSends()[id] ?? NO_SENDS;
 /** Those still on their way (not the ones that failed). */
 export const inFlightSendsOf = (id: string) => pendingSendsOf(id).filter((p) => !p.failed);
 /** Sends still on their way to the core, per agent: another message waits behind them. */
@@ -1912,6 +1945,7 @@ function checkDelivered(id: string, key: string, hold: string) {
 export async function retryUnsent(id: string, key: string, how: "retry" | "edit" | "remove") {
   const p = pendingSendsOf(id).find((x) => x.key === key);
   if (!p) return;
+  const was = untracked(() => originalOf(id, key));
   dropPending(id, key);
   // One the core did send, that the CLI didn't take, is a new message; else it is the same one.
   if (how === "retry") {
@@ -1924,7 +1958,7 @@ export async function retryUnsent(id: string, key: string, how: "retry" | "edit"
     }
   } else if (how === "edit") {
     const before = draftOf(id).trim();
-    const text = backToDraft(id, p.text, p.paths.length > 0);
+    const text = backToDraft(id, p.text, p.paths.length > 0, was);
     setDraft(id, before ? `${before}\n${text}` : text);
     focusComposer();
   }
@@ -2038,7 +2072,7 @@ export async function editQueued(id: string, key: string) {
   if (!m || key.startsWith("local:")) return;
   const before = draftOf(id);
   const quoteBefore = replyQuoteOf(id), targetBefore = untracked(inboxTargetSig);
-  const text = backToDraft(id, m.text);
+  const text = backToDraft(id, m.text, false, untracked(() => originalOf(id, key)));
   const composed = before.trim() ? `${before.trim()}\n${text}` : text;
   setDraft(id, composed);
   focusComposer();
@@ -2700,8 +2734,10 @@ export interface Settings {
   snoozeIdleMinutes?: number;
   /** The app's language (lib/i18n.ts); unset is English. */
   language?: "en" | "zh";
+  /** Translation in the chats (translate.ts); its key is the core's, never here. */
+  translate?: TranslateSettings;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -2738,7 +2774,7 @@ export const monoFonts = signal<string[]>([]);
 export const refreshMonoFonts = () => core.call<string[]>("fs.fonts").then((f) => monoFonts.set(Array.isArray(f) ? f : []), () => {});
 
 const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
-export type SettingsPane = "general" | "agents" | "shepherd" | "machines" | "phone" | "notifications" | "appearance" | "shortcuts" | "advanced";
+export type SettingsPane = "general" | "agents" | "shepherd" | "machines" | "phone" | "notifications" | "appearance" | "translation" | "shortcuts" | "advanced";
 export const settingsWindow = () => settingsOpen();
 export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
 export function closeSettings() {
@@ -2866,6 +2902,7 @@ async function refreshAll() {
     core.call("providers.modes").then((m) => providerModes.set(m), () => {});
     core.call("providers.efforts").then((e) => providerEfforts.set(e ?? {}), () => {});
     loadModels(true);
+    void loadTranslate();
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
       for (const k of ["changes", "files"] as const)
@@ -2959,7 +2996,10 @@ export function startStore() {
   core.on("composer.fill", (d: { id: string; text: string; images?: number }) => {
     // (Something typed meanwhile stays, after it.)
     const draft = draftOf(d.id).trim();
-    const text = backToDraft(d.id, d.text, !!d.images);
+    const back = goneBack.get(d.id);
+    goneBack.delete(d.id);
+    const was = back && sentBody(back.text) === sentBody(d.text, !!d.images) ? back : undefined;
+    const text = backToDraft(d.id, d.text, !!d.images, was);
     setDraft(d.id, draft ? `${text}\n\n${draft}` : text);
     if (selectedId() === d.id) focusComposer();
   });
@@ -3148,6 +3188,15 @@ export function attachData(id: string, file: File, label?: string): number {
  * and move into the agent's own folder when it starts (`agents.create` `images`). */
 export const NEW_DRAFT = "__new__";
 
+/** Files that couldn't be attached, so far: a message that waited for one doesn't go without it. */
+const failedFiles = new Map<string, number>();
+export const failedAttachments = (id: string) => failedFiles.get(id) ?? 0;
+function dropFailed(id: string, key: number) {
+  // (Taken off by the user meanwhile: not missed.)
+  if (attachmentsOf(id).some((a) => a.key === key)) failedFiles.set(id, failedAttachments(id) + 1);
+  removeAttachment(id, key);
+}
+
 async function upload(id: string, key: number, name: string, file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (isRemote(agentsById()[id])) return uploadChunks(id, key, name, bytes);
@@ -3157,7 +3206,7 @@ async function upload(id: string, key: number, name: string, file: File) {
       ? await run("Couldn't attach the file", () => core.call<{ path: string }>("files.stage", { name, data }))
       : await putFile(id, name, data);
   if (r?.path) setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, path: r.path } : a)));
-  else setAttachments(id, (l) => l.filter((a) => a.key !== key));
+  else dropFailed(id, key);
 }
 
 /** What one `agents.putChunk` carries (raw bytes; the daemon takes up to 1 MiB), and the most one
@@ -3188,7 +3237,7 @@ async function uploadFile(id: string, key: number, name: string, bytes: Uint8Arr
   const gone = () => !attachmentsOf(id).some((a) => a.key === key);
   if (bytes.length > UPLOAD_MAX_BYTES) {
     toast(`${name} is too large to send to another machine (25 MB at most)`, "error");
-    return removeAttachment(id, key);
+    return dropFailed(id, key);
   }
   const big = bytes.length > CHUNK_BYTES;
   const set = (patch: Partial<Attachment>) => setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, ...patch } : a)));
@@ -3198,7 +3247,7 @@ async function uploadFile(id: string, key: number, name: string, bytes: Uint8Arr
     if (path) set({ path, progress: undefined });
   } catch (e) {
     toast(`Couldn't attach ${name}: ${errorText(e, id)}`, "error");
-    removeAttachment(id, key);
+    dropFailed(id, key);
   }
 }
 /** The chunks themselves; the path the machine gave the file, or undefined when `gone` meanwhile. */

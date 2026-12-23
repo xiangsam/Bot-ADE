@@ -353,7 +353,8 @@ latest replies, context only (the user didn't write it, so don't quote it back).
 When the user has answered a decision (in any thread, in their own words or by acting on it), or it
 no longer applies, run \`${bin} decisions read\` for it. With several open in a thread, mark only the
 one they answered. When you ask the user to decide, say so plainly ("需要你拍板", "Option A / Option
-B") so the Inbox marks it.
+B") so the Inbox marks it, and mark the option you'd take "(recommended)", if you have one: the
+message field offers it.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 

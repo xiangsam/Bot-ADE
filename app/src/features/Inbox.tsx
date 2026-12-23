@@ -4,22 +4,23 @@
 // tools or thinking (each thread's own chat has them); the workers a reply dispatched sit in its
 // bubble. Reply on a bubble answers in its thread, quoting it.
 import { cleanup, computed, effect, List, openUrl, signal, Text, untracked, View, type ListRef } from "nsh";
-import { WHEEL_LINE } from "../ui/motion";
+import { reduced, WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isDecisionRequest } from "../lib/decisions";
 import { splitAttached } from "../lib/attached";
-import { quoteOf, splitQuote } from "../lib/quotes";
+import { quotedIn, quoteOf, splitQuote } from "../lib/quotes";
 import { linkFolderFiles } from "../lib/filelinks";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, focusComposer } from "../store";
+import { agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
-import { AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip } from "./ChatView";
+import { AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
 import { Presence } from "../ui/Presence";
+import { autoTranslate, languageLabel, originalOf, shownText as readText } from "../translate";
 
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
@@ -140,6 +141,43 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     props.inset;
     if (near) queueMicrotask(() => list?.scrollToEnd({ animated: false }));
   });
+  /** To the bubble a quote answers: its own thread's, further back than what shows if need be. */
+  let jump = 0;
+  const toQuoted = async (b: Extract<InboxBubble, { kind: "user" }>) => {
+    const n = ++jump;
+    const found = lookingFor();
+    try {
+      if (await findQuoted(b, () => n !== jump)) return;
+    } finally {
+      found();
+    }
+    toast("Couldn't find the message it answers.", "hint");
+  };
+  cleanup(() => jump++);
+  /** False when it isn't there; true too when something else was pressed meanwhile (`over`). */
+  const findQuoted = async (b: Extract<InboxBubble, { kind: "user" }>, over: () => boolean): Promise<boolean> => {
+    for (let page = 0; page < 8; page++) {
+      const all = untracked(bubbles);
+      const from = all.findIndex((x) => x.key === b.key);
+      const same = all.slice(0, from < 0 ? undefined : from).filter((x) => x.thread === b.thread);
+      const key = quotedIn(same.map((x) => ({ id: x.key, kind: x.kind === "reply" ? "assistant" : "user", text: x.text })), b.quote!);
+      if (key) {
+        const back = all.length - all.findIndex((x) => x.key === key);
+        if (back > untracked(shown)) shown.set(back + 5);
+        near = false;
+        setTimeout(() => {
+          const index = untracked(visible).findIndex((x) => x.key === key);
+          if (index >= 0) list?.scrollToIndex({ index, animated: !reduced(), viewPosition: 0.2 });
+          setTimeout(() => flash(key), reduced() ? 60 : 350);
+        }, 50);
+        return true;
+      }
+      const more = await loadEarlier(b.thread);
+      if (over()) return true;
+      if (!more) break;
+    }
+    return false;
+  };
   const reply = (b: InboxBubble) => {
     setInboxTarget({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quoteOf(b.text) || undefined, bubble: b.key, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
     focusComposer();
@@ -186,7 +224,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
                 <If when={splitQuote(x().q.text).quote}>
                   <QuoteBlock text={splitQuote(x().q.text).quote!} />
                 </If>
-                <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{splitQuote(x().q.text).text}</Text>
+                <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{originalOf(x().thread.id, x().q.key)?.original ?? splitQuote(x().q.text).text}</Text>
                 <View class="flex-row justify-end gap-3">
                   <View role="button" focusable onPress={() => void removeQueued(x().thread.id, x().q.key)} accessibilityLabel="Remove" class="rounded-[6px] px-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
                     <Text class="text-[12px] text-muted-foreground">Remove</Text>
@@ -211,7 +249,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
                   <View class="h-[7px] w-[7px] rounded-full bg-warning" />
                 </If>
                 <Text class="min-w-0 shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                  {`${t().id === props.agentId ? "Shepherd" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : t().statusMsg || "is working…"}`}
+                  {`${t().id === props.agentId ? "Shepherd" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : doingNow(t()) ? `· ${doingNow(t())}` : "is working…"}`}
                 </Text>
               </View>
             )}
@@ -224,7 +262,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     >
       {(b) => (
         <View class={`${COLUMN()} pb-4`}>
-          {b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />}
+          {b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onQuote={toQuoted} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />}
         </View>
       )}
     </List>
@@ -246,7 +284,9 @@ function ThreadTag(props: { thread: string; title: string }) {
   );
 }
 
-function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
+function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onQuote: (b: Extract<InboxBubble, { kind: "user" }>) => void }) {
+  const own = () => originalOf(props.b.thread, props.b.key.slice(props.b.thread.length + 1));
+  const asSent = signal(false);
   return (
     <View class="max-w-[80%] items-end gap-1 self-end">
     <If when={props.b.images?.length}>
@@ -256,22 +296,26 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
       <AttachedFiles files={props.b.files!} agent={props.b.thread} full />
     </If>
     <If when={props.b.text || !props.b.general || props.b.quote || props.b.attached}>
-    <View class="gap-1.5 rounded-[14px] bg-bubble px-4 py-2.5" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${props.b.text}`}>
+    <View class="gap-1.5 rounded-[14px] bg-bubble px-4 py-2.5" accessibilityLabel={`You${props.b.general ? "" : ` to ${props.b.title}`}: ${own() && !asSent() ? own()!.original : props.b.text}`}>
+      <Flash id={props.b.key} />
       <If when={!props.b.general}>
         <View class="max-w-full flex-row">
           <ThreadTag thread={props.b.thread} title={props.b.title} />
         </View>
       </If>
       <If when={props.b.quote}>
-        <QuoteBlock text={props.b.quote!} />
+        <QuoteBlock text={props.b.quote!} onOpen={() => props.onQuote(props.b)} />
       </If>
       <If when={props.b.text}>
-        <Text class={`select-text text-bubble-foreground ${chatTextClass()}`}>{props.b.text}</Text>
+        <Text class={`select-text text-bubble-foreground ${chatTextClass()}`}>{own() && !asSent() ? own()!.original : props.b.text}</Text>
       </If>
       <If when={props.b.attached}>
         <Text class="text-[12px] text-muted-foreground">{props.b.attached === 1 ? "1 image attached" : `${props.b.attached} images attached`}</Text>
       </If>
     </View>
+    </If>
+    <If when={own()}>
+      <TextAction label={asSent() ? "Show What I Wrote" : `Sent in ${languageLabel(own()!.to)}`} onPress={() => asSent.set(!asSent())} />
     </If>
     </View>
   );
@@ -279,8 +323,13 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
 
 function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onReply: (b: InboxBubble) => void }) {
   const replying = () => inboxTarget()?.bubble === props.b.key;
+  // (Not while its thread works: the text may still grow.)
+  effect(() => {
+    const st = agentById(props.b.thread)?.state;
+    if (props.b.text && st !== "working" && st !== "starting" && st !== "blocked") autoTranslate([{ key: props.b.key, text: props.b.text }], props.b.ts);
+  });
   // The workers it names, as chips that open them.
-  const shown = computed(() => linkWorkers(linkFolderFiles(props.b.text, agentFolders().split("\n").filter(Boolean)), workerNames()));
+  const shown = computed(() => linkWorkers(linkFolderFiles(readText(props.b.key, props.b.text), agentFolders().split("\n").filter(Boolean)), workerNames()));
   const onLink = ({ url }: { url: string }) => {
     const w = workerOfLink(url);
     if (w) return agentById(w) && select(w);
@@ -289,6 +338,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
   };
   return (
     <View class={`max-w-[92%] gap-2 self-start rounded-[14px] border px-4 py-3 ${replying() ? "border-primary" : "border-border"} bg-card`}>
+      <Flash id={props.b.key} />
       <If when={!props.b.general || props.b.tag}>
         <View class="flex-row items-center gap-1.5">
           <If when={!props.b.general}>
@@ -335,11 +385,17 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
                 <Text class={`text-[12px] ${isDecisionRead(props.b.key) ? "text-faint" : "font-medium text-warning-text"}`}>{isDecisionRead(props.b.key) ? "Read" : "Needs your call"}</Text>
               </View>
             </If>
-            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.b.ts) ?? ""}</Text>
+            <View class="flex-row items-center gap-1">
+              <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.b.ts) ?? ""}</Text>
+              <ShowOriginal parts={[{ key: props.b.key, text: props.b.text }]} />
+            </View>
           </View>
+          <View class="flex-row items-center">
+          <TranslateButton parts={[{ key: props.b.key, text: props.b.text }]} />
           <View role="button" focusable accessibilityLabel={`Reply${props.b.general ? "" : ` in ${props.b.title}`}`} onPress={() => props.onReply(props.b)} class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring">
             <Icon name="chat" size={12} tint={tint("muted-foreground")} />
             <Text class="text-[12px] text-muted-foreground">Reply</Text>
+          </View>
           </View>
         </View>
       </If>
@@ -368,7 +424,10 @@ function WorkerLine(props: { id: string }) {
     >
       <View class={`h-[6px] w-[6px] rounded-full ${st().dot}`} />
       <Text class={`text-[12px] font-medium ${st().text}`}>{st().word}</Text>
-      <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{a()?.title ?? props.id.slice(0, 8)}</Text>
+      <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{[a()?.title ?? props.id.slice(0, 8), a()?.state === "working" ? doingNow(a()) : undefined].filter(Boolean).join(" · ")}</Text>
+      <If when={runsWith(a())}>
+        <Text class="max-w-[35%] shrink-0 text-[11px] text-faint" style={{ numberOfLines: 1 }}>{runsWith(a())}</Text>
+      </If>
       <Icon name="reveal" size={11} tint={tint("faint")} />
     </View>
   );

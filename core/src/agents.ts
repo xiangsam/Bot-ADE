@@ -144,6 +144,16 @@ function writeUpload(dir: string, name: string, bytes: Buffer | undefined): stri
 /** The model a session runs now, as its transcript says: with its provider for Pi. */
 const modelNow = (s: Session): string | undefined => s.projector?.modelRef ?? s.projector?.usage?.model;
 
+/** The latest step of the turn going on, none before its first. */
+function stepOf(s: Session): string | undefined {
+  for (let i = s.order.length - 1; i >= 0 && i >= s.order.length - 60; i--) {
+    const it = s.items.get(s.order[i]!);
+    if (it?.kind === "user") return undefined;
+    if (it?.kind === "tool" && it.title) return it.title.length > 120 ? `${it.title.slice(0, 120)}…` : it.title;
+  }
+  return undefined;
+}
+
 /** What a CLI said as it quit, from its last screen: its error line, else its last one. */
 export function exitLine(screen: string): string | undefined {
   const lines = screen.split("\n").map((l) => l.trim()).filter((l) => /\p{L}/u.test(l));
@@ -227,6 +237,8 @@ export interface AgentView {
   statusMsg?: string;
   /** What the CLI's status line says it is doing now (its chat open, while it works). */
   activity?: string;
+  /** While it works: its latest step this turn ("Edit login.tsx"), as its row says it. */
+  step?: string;
   turn: number;
   unread: boolean;
   pinned?: boolean;
@@ -1720,6 +1732,7 @@ export class AgentManager extends EventEmitter {
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
       statusMsg: s.term.status?.msg ?? s.prompt?.question.split("\n")[0],
       activity: s.activityNow,
+      step: working ? stepOf(s) : undefined,
       turn,
       // Shepherd's workers (dispatched, or handed over) report to it: their turns aren't news for
       // the user, only a Mark as Unread is.
@@ -2111,7 +2124,11 @@ export class AgentManager extends EventEmitter {
     const until = Date.now() + (PROVIDERS[s.provider].reportsStatus ? this.startWatchMs : this.startWatchMs / 2);
     while (this.sessions.get(s.id) === s && s.term.address === address) {
       if (s.term.state !== "live") {
-        if (!this.quitAtStart(s)) return;
+        if (!this.quitAtStart(s)) {
+          // Stopped, or it left without an error: fine for a Resume, not for a message it never got.
+          if (s.pendingPrompt) throw new Error(`${PROVIDERS[s.provider].label} ended before it got the message.`);
+          return;
+        }
         await this.readExit(s);
         throw new Error(`${PROVIDERS[s.provider].label} couldn't start. ${s.exitReason ?? `It exited with code ${s.term.exit_code}.`}`);
       }
@@ -2388,8 +2405,9 @@ export class AgentManager extends EventEmitter {
       }
     }
     const model = s.projector?.modelRef;
-    // A label without the provider (typed so, or written by an older ADE) is made whole.
-    if (model && s.term.state === "live" && (model !== s.piModelSeen || model.endsWith(`/${s.term.labels?.[L.model]}`))) {
+    // No label yet (an imported session), or one without the provider (typed so, or written by an
+    // older ADE): it is made whole.
+    if (model && s.term.state === "live" && (model !== s.piModelSeen || !s.term.labels?.[L.model] || model.endsWith(`/${s.term.labels?.[L.model]}`))) {
       s.piModelSeen = model;
       this.labelOnce(s, L.model, model);
     }

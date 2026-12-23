@@ -517,6 +517,42 @@ export const play = {
     ];
     emit("agents", { agents: state.agents, full: true });
   },
+  /** A round of work in the Inbox and in the login agent: a worker at its current step, a reply that
+   * recommends an answer, a reply that quotes an earlier one, and steps with their times and edits. */
+  round() {
+    const at = (s: number) => new Date(Date.now() - 3_600_000 + s * 1000).toISOString();
+    const worker = "0fe8e488-1111-2222-3333-444455556666";
+    CHATS.bot = [
+      { id: "bot-u1", kind: "user", text: "Fix the login form on Safari", ts: at(0) },
+      { id: "bot-d1", kind: "tool", name: "Bash", title: "dispatch", detail: "ade dispatch --repo ~/app 'Fix login'", result: `{"id": "${worker}"}`, status: "done", ts: at(4) },
+      { id: "bot-r1", kind: "assistant", text: "A worker has the **login form**; it works in `ade/login`.", ts: at(9) },
+      ...Array.from({ length: 12 }, (_, i) => [
+        { id: `bot-m${i}`, kind: "user" as const, text: `Note ${i}`, ts: at(20 + i * 10) },
+        { id: `bot-n${i}`, kind: "assistant" as const, text: `Noted, number ${i}.`, ts: at(24 + i * 10) },
+      ]).flat(),
+      { id: "bot-u2", kind: "user", text: "> A worker has the login form; it works in ade/login.\n\nTell me when it's in", ts: at(200) },
+      { id: "bot-r2", kind: "assistant", text: "Two ways to ship it. Needs your call:\n\n- **Option A** (recommended): merge today.\n- **Option B**: wait for the parser fix.", ts: at(210) },
+    ];
+    const diff = "@@\n-  color: red;\n+  color: var(--error);\n+  display: block;";
+    CHATS.a1 = [
+      { id: "a1-u1", kind: "user", text: "Fix the login form on Safari", ts: at(0) },
+      { id: "a1-t1", kind: "tool", name: "Read", title: "Read login.tsx", detail: "/home/ade/app/src/login.tsx", result: "…", status: "done", ts: at(2), ms: 400 },
+      { id: "a1-t2", kind: "tool", name: "Edit", title: "Edit login.tsx", detail: "/home/ade/app/src/login.tsx", diff, status: "done", ts: at(6), ms: 1200 },
+      { id: "a1-t3", kind: "tool", name: "Edit", title: "Edit session.ts", detail: "/home/ade/app/src/lib/auth/session.ts", diff: "@@\n+  sameSite: 'lax',", status: "done", ts: at(9), ms: 900 },
+      { id: "a1-t4", kind: "tool", name: "Bash", title: "Run the login tests", detail: "npm test login", result: "ok", status: "done", ts: at(12), ms: 74_000 },
+      { id: "a1-r1", kind: "assistant", text: "Fixed. The session cookie had no SameSite setting, so Safari dropped it.", ts: at(90) },
+      { id: "a1-u2", kind: "user", text: "> Fixed. The session cookie had no SameSite setting\n\nGood, add a test", ts: at(100) },
+      { id: "a1-r2", kind: "assistant", text: "Added one.", ts: at(110) },
+    ];
+    state.agents = [
+      ...state.agents.filter((a) => a.role !== "bot" && a.id !== worker).map((a) => (a.id === "a1" ? { ...a, cwd: "/home/ade/app", items: 8 } : a)),
+      agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "general" }, state: "done" }),
+      agent({ id: "bot-app", title: "app", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "project", project: "app" }, state: "working", step: "Read the parser's tests" }),
+      agent({ id: worker, title: "Fix login", dispatched: true, state: "working", step: "Run the login tests", model: "claude-opus-5-6", effort: "high" }),
+    ];
+    CHATS["bot-app"] = [];
+    emit("agents", { agents: state.agents, full: true });
+  },
   /** #app stops on a question: the sidebar's one Shepherd row says it needs you. */
   threadBlocked() {
     state.agents = state.agents.map((a) => (a.id === "bot-app" ? { ...a, state: "blocked" as const } : a));

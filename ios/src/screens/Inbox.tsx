@@ -78,7 +78,7 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void 
                 <If when={t().state === "blocked"} else={<Spinner size={12} role="info" />}>
                   <View class="h-[8px] w-[8px] rounded-full bg-warning" />
                 </If>
-                <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`${t().id === props.id ? "Shepherd" : label(t(), agentOf(t().id)?.thread?.project)} ${t().state === "blocked" ? "needs you" : "is working…"}`}</Text>
+                <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`${t().id === props.id ? "Shepherd" : label(t(), agentOf(t().id)?.thread?.project)} ${t().state === "blocked" ? "needs you" : agentOf(t().id)?.step ? `· ${agentOf(t().id)!.step}` : "is working…"}`}</Text>
               </View>
             )}
           </Each>
