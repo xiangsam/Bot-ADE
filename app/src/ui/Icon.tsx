@@ -20,6 +20,7 @@ export type IconName =
   | "check"
   | "close"
   | "chevron-right"
+  | "chevron-left"
   | "chevron-down"
   | "chevron-up"
   | "arrow-down"
@@ -174,6 +175,7 @@ const glyphs: Record<IconName, Draw> = {
     line(c, [14.5, 5.5, 5.5, 14.5]);
   },
   "chevron-right": (c) => line(c, [8, 5, 13, 10, 8, 15]),
+  "chevron-left": (c) => line(c, [12, 5, 7, 10, 12, 15]),
   "chevron-down": (c) => line(c, [5, 8, 10, 13, 15, 8]),
   "chevron-up": (c) => line(c, [5, 12, 10, 7, 15, 12]),
   "arrow-down": (c) => {

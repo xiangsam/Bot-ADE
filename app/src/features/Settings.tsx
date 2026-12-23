@@ -30,6 +30,7 @@ import {
   setSettingsPane,
   settings,
   settingsWindow,
+  closeSettings,
   toast,
   type ChatTextSize, type ChatWidth,
   type SettingsPane,
@@ -66,10 +67,21 @@ const AGENT_CLIS: ProviderId[] = ["claude", "codex", "pi"];
 
 export function SettingsView() {
   const pane = () => settingsWindow().pane;
+  // A page of the main window: Esc goes back to where you were.
+  effect(() => keymap.bind("escape", () => closeSettings(), { when: "notEditing" }));
   return (
     <View class="flex-1 flex-row bg-background">
-      {/* The source list. */}
-      <View class="w-[180px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[46px]" role="tablist" accessibilityLabel={tr("Settings")}>
+      {/* The source list, under the window's buttons, with the way back first. */}
+      <View class="w-[220px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[52px]">
+        <BaseButton
+          onPress={() => closeSettings()}
+          accessibilityLabel={tr("Back")}
+          class="mb-2 h-[28px] flex-row items-center gap-1.5 self-start rounded-[6px] px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Icon name="chevron-left" size={12} tint={tint("muted-foreground")} />
+          <Text class="text-[13px] text-muted-foreground">{tr("Back")}</Text>
+        </BaseButton>
+        <View class="gap-[2px]" role="tablist" accessibilityLabel={tr("Settings")}>
         <Each of={PANES} key={(p) => p.id}>
           {(p) => (
             <BaseButton
@@ -84,9 +96,10 @@ export function SettingsView() {
             </BaseButton>
           )}
         </Each>
+        </View>
       </View>
-      {/* Each pane opens with its own header (title, main action) in the title bar's row, then groups. */}
-      <Scroll class="flex-1" contentClass="gap-5 px-7 pt-[12px] pb-7">
+      {/* Each pane: its header (title, main action), then its groups, in a column of reading width. */}
+      <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[760px] gap-5 px-8 pt-[52px] pb-10">
         <If when={pane() === "general"}>
           <General />
         </If>
@@ -115,10 +128,8 @@ export function SettingsView() {
           <Advanced />
         </If>
       </Scroll>
-      {/* The hidden title bar's strip moves the window over the source list; each pane's header
-          does over the form (its button stays pressable). */}
-      <View class="absolute left-0 top-0 h-[40px] w-[180px]" desktop={{ windowDrag: true }} />
-      <View class="absolute left-[180px] right-0 top-0 h-[12px]" desktop={{ windowDrag: true }} />
+      {/* The hidden title bar's strip moves the window. */}
+      <View class="absolute left-0 right-0 top-0 h-[44px]" desktop={{ windowDrag: true }} />
     </View>
   );
 }

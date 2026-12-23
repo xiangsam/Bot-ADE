@@ -277,10 +277,20 @@ function App() {
       onKeyDown={(e) => (e.key !== "Meta" ? setCmdDown(false) : !e.repeat && setCmdDown(true))}
       onKeyUp={() => setCmdDown(false)}
     >
-      <SidebarSlot />
-      <View class="flex-1 bg-background" onFocusIn={deactivateSidebar}>
-        {selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
-      </View>
+      {/* Settings is a page of the window, over the sidebar and the agent; Back or Esc leaves it. */}
+      <If
+        when={settingsWindow().open}
+        else={
+          <>
+            <SidebarSlot />
+            <View class="flex-1 bg-background" onFocusIn={deactivateSidebar}>
+              {selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
+            </View>
+          </>
+        }
+      >
+        <SettingsView />
+      </If>
       <Toasts />
       <If when={isNewWorkspaceOpen()}>
         <NewWorkspaceDialog />
@@ -296,22 +306,6 @@ function App() {
       <DreamSheet />
       <UsageSheet />
       <FileSheet />
-      <Window
-        id="settings"
-        open={settingsWindow().open}
-        onOpenChange={(e) => !e.open && closeSettings()}
-        title="Settings"
-        defaultSize={{ width: 700, height: 520 }}
-        defaultPosition="center"
-        resizable={false}
-        minimizable={false}
-        maximizable={false}
-        closeOnEscape
-        titleBar={{ style: "hidden", height: 40 }}
-        restoreBounds
-      >
-        {() => <SettingsView />}
-      </Window>
     </View>
   );
 }
