@@ -249,3 +249,20 @@ test("a task row upserted unchanged is no change; running tasks show past the la
   assert.equal(tasks[0].id, "t0");
   assert.equal(tasks.at(-1).id, "t13");
 });
+
+test("a terminal on a machine added to herdr-core (machine/t7) isn't this machine's agent", async () => {
+  const { onOtherMachine } = await import("../src/agents.ts");
+  assert.equal(onOtherMachine("t7"), false);
+  assert.equal(onOtherMachine("vm-8/t7"), true);
+  const r = rig();
+  const labels = { "ade-kind": "agent", "ade-id": "mirror", "ade-provider": "claude", "ade-session": "s" };
+  assert.equal(r.mgr.adopt({ address: "vm-8/t7", cwd: "/root/app", state: "live", labels }), undefined);
+  assert.equal(r.mgr.sessions.has("mirror"), false);
+  assert.ok(r.mgr.adopt({ address: "t7", cwd: "/w/app", state: "live", labels }));
+  // One kept from before is dropped, not brought back.
+  r.mgr.sessions.clear();
+  r.mgr.state.state.kept = { old: { address: "vm-8/t9", cwd: "/root/app", labels: { ...labels, "ade-id": "old" }, created_ms: 1 } };
+  r.mgr.restoreKept();
+  assert.equal(r.mgr.sessions.has("old"), false);
+  assert.equal(r.mgr.state.state.kept.old, undefined);
+});

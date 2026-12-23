@@ -716,6 +716,9 @@ export class AgentManager extends EventEmitter {
   }
 
   private adopt(t: HcTerminal): Session | undefined {
+    // herdr-core lists the terminals of machines added to it too (`machine/t7`): those are that
+    // machine's, which its own daemon reports (with its name); here they would show twice.
+    if (onOtherMachine(t.address)) return undefined;
     const labels = t.labels ?? {};
     const id = labels[L.id];
     const provider = labels[L.provider];
@@ -1101,6 +1104,11 @@ export class AgentManager extends EventEmitter {
         continue;
       }
       const provider = k.labels?.[L.provider];
+      // Kept before ADE knew to leave another machine's terminals alone: dropped.
+      if (onOtherMachine(k.address)) {
+        delete this.state.state.kept![id];
+        continue;
+      }
       if (!isProvider(provider)) continue;
       const s = new Session(id, provider, { address: k.address, cwd: k.cwd, labels: k.labels, state: "finished", created_ms: k.created_ms, finished_ms: k.finished_ms ?? Date.now(), exit_code: k.exit_code ?? null });
       this.sessions.set(id, s);
@@ -5400,6 +5408,9 @@ export class AgentManager extends EventEmitter {
     await discardFile(s.term.cwd, path);
   }
 }
+
+/** A terminal on a machine added to this herdr-core (its address is `machine/t7`), not this one's. */
+export const onOtherMachine = (address: string | undefined) => !!address && address.includes("/");
 
 /** A planned resume: not yet, send now, or too long past to send (over 12 hours: ADE was closed). */
 export function resumeDue(at: number, now: number): "wait" | "send" | "stale" {
