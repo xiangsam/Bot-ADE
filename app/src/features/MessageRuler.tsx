@@ -1,4 +1,5 @@
 import { cleanup, computed, effect, Scroll, signal, Text, View, type MouseEvent, type ScrollRef } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import type { UserMark } from "../store";
 import { Presence } from "../ui/Presence";
 
@@ -118,7 +119,7 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
         </View>
         <Presence when={open()} rise={0}>
           <View class="w-[300px] rounded-[12px] border border-border bg-popover-glass p-1 shadow-xl" macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}>
-            <Scroll ref={(r: ScrollRef) => void (scroll = r)} style={{ maxHeight: ROW * ROWS }} onScroll={(e) => void (top = e.offset.y)}>
+            <Scroll wheelLineHeight={WHEEL_LINE} ref={(r: ScrollRef) => void (scroll = r)} style={{ maxHeight: ROW * ROWS }} onScroll={(e) => void (top = e.offset.y)}>
               <Each of={props.marks} key={(m) => m.id}>
                 {(m, i) => {
                   // Only the rows that become or stop being the pointed-at one are restyled.

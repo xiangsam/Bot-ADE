@@ -1,5 +1,6 @@
 // Help ▸ Keyboard Shortcuts: every shortcut ADE has, grouped the way the menus are.
 import { keymap, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Dialog } from "nsh/base";
 import { Button, Kbd } from "../ui/Button";
 import { keyLabel } from "../lib/commands";
@@ -120,7 +121,7 @@ export function ShortcutsDialog() {
           <Text class="text-[12px] text-primary">Settings ▸ Shortcuts</Text>
         </View>
       </View>
-      <Scroll class="min-h-0 shrink" contentClass="gap-4 pb-1">
+      <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 shrink" contentClass="gap-4 pb-1">
         <Each of={groups()} key="index">
           {(g) => <Group item={g} />}
         </Each>

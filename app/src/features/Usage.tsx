@@ -1,6 +1,7 @@
 // Usage (⌘U): the tokens each open agent's session has used, read from its transcript, as T3's
 // usage view shows them. Cost only where the CLI records it (Pi); ADE keeps no price list.
 import { keymap, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Dialog } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -97,7 +98,7 @@ export function UsageSheet() {
             <Text class="w-[56px] text-right text-[11px] font-medium text-faint">Cost</Text>
           </If>
         </View>
-        <Scroll class="min-h-0 max-h-[300px] shrink" contentClass="gap-[1px]" role="list" accessibilityLabel="Usage by agent">
+        <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 max-h-[300px] shrink" contentClass="gap-[1px]" role="list" accessibilityLabel="Usage by agent">
           <Each of={sum().rows} key={(r) => r.agent.id}>
             {(r) => (
               <View

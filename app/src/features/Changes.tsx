@@ -2,6 +2,7 @@
 // the whole branch against where it started; anywhere, what isn't committed yet. Plain git, run by
 // the core in the agent's folder: the CLI is never involved.
 import { batch, cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -352,7 +353,7 @@ export function ChangesPanel(props: { id: string }) {
           </View>
         }
       >
-        <Scroll class="max-h-[38%] shrink-0 border-b border-line" contentClass="py-1.5" role="listbox" accessibilityLabel="Changed files">
+        <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[38%] shrink-0 border-b border-line" contentClass="py-1.5" role="listbox" accessibilityLabel="Changed files">
           <Each of={files() ?? []} key={(f) => f.path}>
             {(f) => (
               <FileRow
@@ -533,7 +534,7 @@ export function ReviewDiff(props: { diff: string; path: string; onComment: (text
       // Focus shows on the cursor's row, as a Mac list shows it: no ring around the panel.
       class="min-h-0 shrink overflow-hidden rounded-[8px] border border-line bg-code"
     >
-      <Scroll ref={(r: any) => (scroller = r)} class="min-h-0 shrink" contentClass="py-1">
+      <Scroll wheelLineHeight={WHEEL_LINE} ref={(r: any) => (scroller = r)} class="min-h-0 shrink" contentClass="py-1">
         <Each of={rows()} key="index">
           {(row, i) => (
             <>

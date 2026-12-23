@@ -1,6 +1,7 @@
 // Sessions to pick up: the CLIs' own (started in a terminal, or before ADE) and the archived ones.
 // A Mac list: choose a row, then Open (or double-click it, or press Return).
 import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { core, PROVIDER_LABEL } from "../lib/core";
@@ -215,7 +216,7 @@ export function ArchiveDialog() {
         }
       >
         {/* Up to 380 pt, less when the window is short (the dialog's height is capped to it). */}
-        <Scroll class="min-h-0 max-h-[380px] shrink" contentClass="gap-[1px]" onLayout={(e) => viewportH.set(e.bounds.size.height)}>
+        <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 max-h-[380px] shrink" contentClass="gap-[1px]" onLayout={(e) => viewportH.set(e.bounds.size.height)}>
           <View class="gap-[1px]" onLayout={(e) => contentH.set(e.bounds.size.height)}>
           <Each of={entries()} key={(e) => e.key}>
             {(e) => <Row entry={e()} chosen={current()?.key === e().key} onChoose={() => chosen.set(e().key)} onOpen={() => open(e())} />}

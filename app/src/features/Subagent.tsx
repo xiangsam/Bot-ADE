@@ -1,6 +1,7 @@
 // A sub-agent's own chat, in a sheet at the right of the window: the same rows as the agent's chat,
 // read-only (its parent talks to it, not the user), with breadcrumbs back from nested sub-agents.
 import { computed, List, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { AgentTask, ChatItem, SubHeader } from "../lib/core";
@@ -120,7 +121,7 @@ export function SubagentSheet() {
         {/* Made again for each sub-agent: each opens at its own end, not where the last was scrolled. */}
         <Each of={[key()]} key={(k) => k}>
         {() => (
-        <List
+        <List wheelLineHeight={WHEEL_LINE}
           each={items()}
           keyExtractor={(it) => it.id}
           estimatedItemSize={56}

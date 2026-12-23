@@ -57,7 +57,7 @@ import { steady,
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
-import { dur, reduced, settle } from "../ui/motion";
+import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { archiveAsks, confirmArchive, isInbox } from "./actions";
 import { modeIcon } from "../lib/modeicons";
@@ -230,7 +230,7 @@ export function EmptyState() {
         </If>
       </View>
       {/* Scrolls when the window is short, or the draft or Welcome's cards are tall. */}
-      <Scroll class="flex-1" contentClass="grow">
+      <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="grow">
       <View class="grow items-center justify-center gap-6 px-8 pb-20" style={m.style}>
         <HarnessHero provider={provider()} size={64} engaged={typed()} />
         <View class="items-center gap-2">

@@ -16,7 +16,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
-import { dur, reduced, settle } from "../ui/motion";
+import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
 import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
@@ -726,7 +726,7 @@ export function DiffView(props: { diff: string; fill?: boolean }) {
   };
   return (
     <View class={`overflow-hidden rounded-[8px] border border-line bg-code ${props.fill ? "min-h-0 shrink" : ""}`}>
-      <Scroll class={props.fill ? "min-h-0 shrink" : "max-h-[320px]"} contentClass="py-1">
+      <Scroll wheelLineHeight={WHEEL_LINE} class={props.fill ? "min-h-0 shrink" : "max-h-[320px]"} contentClass="py-1">
         <Each of={lines()} key="index">
           {(line) => {
             const kind = () => (line().startsWith("@@") ? "head" : line()[0] === "+" ? "add" : line()[0] === "-" ? "del" : "ctx");
@@ -880,7 +880,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         <View class={props.item().diff ? "mt-1.5 gap-1.5" : "mt-1.5 gap-2 rounded-[8px] border border-line bg-code px-3 py-2.5"}>
           <If when={props.item().diff} else={
             <If when={props.item().detail}>
-              <Scroll class="max-h-[206px]">
+              <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[206px]">
                 <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground">{props.item().detail}</Text>
               </Scroll>
             </If>
@@ -929,7 +929,7 @@ function ToolOutput(props: { agent: string; item: () => Extract<ChatItem, { kind
   };
   return (
     <View class="gap-2">
-      <Scroll class="max-h-[388px]">
+      <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[388px]">
         <Text class={`select-text font-mono text-[11px] leading-[16px] ${props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
           {output()}
         </Text>
@@ -1503,6 +1503,14 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
 
 /** Held past this, a chat at its end goes back to the latest page by itself (see trimToLatest). */
 const TRIM_AT_END = 400;
+/** Where each chat was read to when it was left (the row at the top of the view and how far into
+ * it): opened again, it is back there. A chat left at its end isn't here and opens at its end. */
+const readingAt = new Map<string, { item: string; offset: number }>();
+/** Opened at the end, the end is held while the chat settles (rows measuring, the window coming in,
+ * from another machine perhaps seconds later): until nothing has changed for this long... */
+const HOLD_END_MS = 1500;
+/** ...or this long after opening at most; the user's own scroll lets go at once. */
+const HOLD_END_MAX_MS = 15_000;
 export function ChatView(props: { agentId: string; inset?: number }) {
   const agent = () => agentById(props.agentId);
   const items = () => chatOf(props.agentId);
@@ -1512,6 +1520,44 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // Mark the rows present when the view opens as entered: only new ones animate.
   for (const it of items()) entered.add(it.id);
   let list: ListRef | undefined;
+  // Back where it was read to, if it was left scrolled up and that row is still held.
+  const saved = readingAt.get(props.agentId);
+  const savedIndex = saved ? items().findIndex((it) => it.id === saved.item) : -1;
+  if (saved && savedIndex < 0) readingAt.delete(props.agentId);
+  // Opened at the end: held there while it settles (rows measuring, the window replaced), so it
+  // doesn't open a little above its end; the user's own scroll lets go at once.
+  const openedAt = Date.now();
+  let holdEnd = savedIndex < 0 ? openedAt + HOLD_END_MS : 0;
+  const letGo = () => (holdEnd = 0);
+  effect(() => {
+    items();
+    const now = Date.now();
+    if (holdEnd && now < holdEnd) {
+      holdEnd = Math.min(openedAt + HOLD_END_MAX_MS, now + HOLD_END_MS);
+      // Rows that came in and grew below the view may not scroll it: back to the end once laid out.
+      setTimeout(() => holdEnd && Date.now() < holdEnd && list?.scrollToEnd({ animated: false }), 0);
+    }
+  });
+  // Until the saved place is back, scroll events are the list settling, not the user reading.
+  // (Its rows still at their estimates, a place near the end would look like the end and be
+  // followed there: not followed until it is back.)
+  const restoring = signal(savedIndex >= 0);
+  // Measured as it scrolls, one measure at a time (the last scroll before leaving counts too).
+  let measuring = false;
+  let measureAgain = false;
+  const remember = () => {
+    if (measuring) return void (measureAgain = true);
+    measuring = true;
+    void list?.measureScrollPosition().then((at) => {
+      const it = at ? untracked(items)[at.index] : undefined;
+      if (it && untracked(away)) readingAt.set(props.agentId, { item: it.id, offset: at!.offset });
+      measuring = false;
+      if (measureAgain) {
+        measureAgain = false;
+        remember();
+      }
+    }, () => (measuring = false));
+  };
   // The first message, shown as soon as the agent is made: the CLI takes a moment or two to start
   // and only then writes it to its transcript. Held a little after the core sends it, until the
   // transcript's own row comes (which then takes its place without playing its entrance again).
@@ -1558,6 +1604,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   cleanup(() => clearTimeout(trimTimer));
   const toLatest = async () => {
     clearTimeout(trimTimer);
+    readingAt.delete(props.agentId);
     atId = undefined;
     // In a window opened around an old message: the latest first, then to its end.
     if (laterCount(props.agentId)) await reopenLatest(props.agentId);
@@ -1606,6 +1653,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     atId = items()[index]?.id;
     // Its own scroll, which doesn't count as the user's.
     stepping = Date.now() + 800;
+    letGo();
     list?.scrollToIndex({ index, animated: !reduced(), viewPosition: 0.1 });
   };
   keymap.bind(
@@ -1656,6 +1704,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     // A hit in a step's output, not its title: the step opens, so what matched is seen.
     const it = items()[m[i].index];
     if (it?.kind === "tool" && m[i].start === undefined && !untracked(expanded)[it.id] && !it.title.toLowerCase().includes(findText().trim().toLowerCase())) toggle(it.id);
+    letGo();
     list?.scrollToIndex({ index: m[i].index, animated: !reduced(), viewPosition: 0.3 });
   };
   // A new query starts from the latest match, as chats are read from the end.
@@ -1698,18 +1747,33 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     return foldsOf(items(), live, expanded(), new Set(rowFinds().keys()));
   });
   return (
-    <View class="flex-1" onLayout={(e) => width.set(e.bounds.size.width)}>
+    // (The wheel or the touchpad over the chat is the user's scroll: the end held since opening lets go.)
+    <View class="flex-1" onLayout={(e) => width.set(e.bounds.size.width)} onWheel={letGo}>
       <If when={isFindOpen()}>
         <FindBar count={matches().length} current={current()} agentId={props.agentId} />
       </If>
-      <List
-        ref={(r: ListRef) => (list = r)}
+      <List wheelLineHeight={WHEEL_LINE}
+        ref={(r: ListRef) => {
+          list = r;
+          if (saved && untracked(restoring))
+            queueMicrotask(() => {
+              const i = untracked(items).findIndex((it) => it.id === saved.item);
+              if (i >= 0) list?.scrollToIndex({ index: i, viewOffset: -saved.offset, animated: false });
+              // Back up the chat: the way to the latest shows, as after scrolling there.
+              setTimeout(() => {
+                restoring.set(false);
+                away.set(true);
+              }, 300);
+            });
+        }}
         testID="chat-list"
         each={listed()}
         keyExtractor={(it) => it.id}
         estimatedItemSize={56}
-        initialScrollAtEnd
+        initialScrollAtEnd={savedIndex < 0}
+        initialScrollIndex={savedIndex >= 0 ? savedIndex : undefined}
         scrollEventThrottle={50}
+        onScrollDragStart={letGo}
         onViewableItemsChange={(v) => {
           const first = v.viewableItems.reduce((a, t) => Math.min(a, t.index), Infinity);
           firstSeen.set(Number.isFinite(first) ? first : -1);
@@ -1718,7 +1782,17 @@ export function ChatView(props: { agentId: string; inset?: number }) {
           setScrolled(props.agentId, e.offset.y > 4);
           if (pastProfile() !== e.offset.y > 150) pastProfile.set(e.offset.y > 150);
           const gap = e.contentSize.height - (e.offset.y + e.size.height);
+          // Just opened at the end and moved off it by the list itself (rows measured, the window
+          // came in): back to the end, where it opened.
+          if (holdEnd && Date.now() < holdEnd && gap > 1) return list?.scrollToEnd({ animated: false });
+          if (untracked(restoring)) return;
           if (away() !== gap > 120) away.set(gap > 120);
+          // Where it is read to, kept for when it is opened again; at the end, nothing to keep.
+          if (gap > 120) remember();
+          else {
+            measureAgain = false;
+            readingAt.delete(props.agentId);
+          }
           // Back up before Jump to Latest's trim: the rows being read stay.
           if (gap > 120) clearTimeout(trimTimer);
           // Scrolled by the user: ⌃⌘↑ ↓ step from what shows now.
@@ -1733,10 +1807,10 @@ export function ChatView(props: { agentId: string; inset?: number }) {
             }, 3000);
           }
           // Read back to the top of what is held: the page before it comes in above.
-          if (gap > 120 && e.offset.y < 400 && earlierCount(props.agentId)) void loadEarlier(props.agentId);
+          if (gap > 120 && e.offset.y < Math.max(400, e.size.height * 1.5) && earlierCount(props.agentId)) void loadEarlier(props.agentId);
         }}
         // At the end it follows what comes in; not while a row the user opened or closed settles.
-        maintainVisibleContentPosition={reshaping() ? {} : { autoscrollToBottomThreshold: 120, animated: true }}
+        maintainVisibleContentPosition={reshaping() || restoring() ? {} : { autoscrollToBottomThreshold: 120, animated: true }}
         class="flex-1"
         contentClass="pt-4 pb-6"
         empty={

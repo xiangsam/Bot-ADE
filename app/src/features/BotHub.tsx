@@ -3,6 +3,7 @@
 // built-in nightly dream, then prompts the bot gets on a schedule, as Reminders lists them. The
 // chat is the bot's ordinary chat.
 import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import { markdownClasses } from "../ui/markdown";
 import { Segmented } from "../ui/Segmented";
@@ -105,7 +106,7 @@ export function TodayView() {
     setBotTab("chat");
   };
   return (
-    <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-6 px-6 pb-10 pt-6">
+    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-6 px-6 pb-10 pt-6">
       <View class="flex-row items-center gap-3 px-1" accessibilityLabel={herd().line}>
         <ShepherdAvatar size={56} mood={herd().mood} />
         <Text class="flex-1 text-[14px] leading-[20px] text-foreground">{herd().line}</Text>
@@ -272,7 +273,7 @@ export function RoutinesView() {
   });
   const list = () => routines() ?? [];
   return (
-    <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-3 px-6 pb-10 pt-6">
+    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-3 px-6 pb-10 pt-6">
       <View class="flex-row items-center px-1">
         <Text class="flex-1 text-[12px] text-muted-foreground">The bot gets each prompt at its time, while Shepherd is open.</Text>
         <Button label="New Routine" size="small" onPress={() => editRoutine({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
@@ -635,7 +636,7 @@ export function BotDocsView() {
   });
   const shown = () => (text()?.doc === doc() ? text() : null);
   return (
-    <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[720px] gap-3 px-6 pb-10 pt-6">
+    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[720px] gap-3 px-6 pb-10 pt-6">
       <View class="flex-row items-center gap-2 px-1">
         <Segmented<BotDoc> label="Shepherd's notes" value={doc()} onChange={(v) => botDocSig.set(v)} options={BOT_DOCS.map((d) => ({ value: d.value, label: d.label }))} />
         <Text class="flex-1 text-[12px] text-faint" style={{ numberOfLines: 1 }}>

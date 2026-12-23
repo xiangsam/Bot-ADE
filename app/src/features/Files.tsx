@@ -2,6 +2,7 @@
 // not), and one file at a time, read-only. The core reads them where the agent runs, so an agent on
 // another machine shows that machine's files.
 import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Dialog, Input, TextView } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
@@ -255,7 +256,7 @@ export function FilesPanel(props: { id: string }) {
           </View>
         }
       >
-        <Scroll class={`${chosen() ? "max-h-[42%]" : "flex-1"} shrink-0 border-b border-line`} contentClass="py-1.5" role="tree" accessibilityLabel="Project files">
+        <Scroll wheelLineHeight={WHEEL_LINE} class={`${chosen() ? "max-h-[42%]" : "flex-1"} shrink-0 border-b border-line`} contentClass="py-1.5" role="tree" accessibilityLabel="Project files">
           <If when={rows().length > 0} else={<Text class="px-4 py-3 text-[12px] text-muted-foreground">{query().trim() ? "No files match." : "No files."}</Text>}>
             <Each of={rows()} key={rowKey}>
               {(r) => (
@@ -324,7 +325,7 @@ export function FilesPanel(props: { id: string }) {
               }
             >
               <If when={rendered()}>
-                <Scroll class="min-h-0 flex-1" contentClass="px-4 pb-4 pt-2">
+                <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-4 pb-4 pt-2">
                   <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} classes={markdownClasses("text-[13px] leading-[20px]", { compact: true })} />
                   <If when={shown()?.truncated}>
                     <Text class="pt-3 text-[11px] text-muted-foreground">{`Showing the first ${sizeText(shown()!.text!.length)}.`}</Text>
@@ -332,12 +333,12 @@ export function FilesPanel(props: { id: string }) {
                 </Scroll>
               </If>
               <If when={!rendered()}>
-                <Scroll class="min-h-0 flex-1" contentClass="pb-3">
+                <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="pb-3">
                   <View class="flex-row">
                     <Text class="w-[44px] shrink-0 select-none pr-2 text-right font-mono text-[11px] leading-[17px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
                       {numbers()}
                     </Text>
-                    <Scroll horizontal class="min-w-0 flex-1" contentClass="pr-3">
+                    <Scroll wheelLineHeight={WHEEL_LINE} horizontal class="min-w-0 flex-1" contentClass="pr-3">
                       <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground">{body().join("\n")}</Text>
                     </Scroll>
                   </View>
@@ -470,17 +471,17 @@ export function FileSheet() {
         }
       >
         <If when={rendered()}>
-          <Scroll class="min-h-0 flex-1" contentClass="px-6 pb-6 pt-3">
+          <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-6 pb-6 pt-3">
             <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} classes={markdownClasses("text-[14px] leading-[22px]")} />
           </Scroll>
         </If>
         <If when={!rendered()}>
-          <Scroll class="min-h-0 flex-1" contentClass="pb-4 pt-2" ref={(r: any) => (scroll = r)}>
+          <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="pb-4 pt-2" ref={(r: any) => (scroll = r)}>
             <View class="flex-row">
               <Text class="w-[52px] shrink-0 select-none pr-3 text-right font-mono text-[11px] text-faint" style={{ lineHeight: LINE_H, fontVariant: ["tabular-nums"] }}>
                 {numbers()}
               </Text>
-              <Scroll horizontal class="min-w-0 flex-1" contentClass="pr-4">
+              <Scroll wheelLineHeight={WHEEL_LINE} horizontal class="min-w-0 flex-1" contentClass="pr-4">
                 <Text class="select-text font-mono text-[12px] text-foreground" style={{ lineHeight: LINE_H }}>{body().join("\n")}</Text>
               </Scroll>
             </View>

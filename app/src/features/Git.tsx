@@ -2,6 +2,7 @@
 // state (Commit… / Push / Create Pull Request / the pull request itself), the commit sheet with a
 // file checklist, the pull request sheet, and the pull request's pill in the header.
 import { effect, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -254,7 +255,7 @@ function CommitSheet(props: { open: boolean; onClose: () => void; agent: Agent; 
             onToggle={() => picked.set(picked().size === files().length ? new Set() : new Set(files().map((f) => f.path)))}
           />
         </View>
-        <Scroll class="max-h-[190px]">
+        <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[190px]">
           <Each of={files()} key={(f) => f.path}>
             {(f) => (
               <CheckRow

@@ -60,7 +60,7 @@ import { IconButton } from "../ui/Button";
 import { PickDown } from "../ui/PickMenu";
 import { newMenuItems } from "./NewMenu";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
-import { dur, reduced, settle } from "../ui/motion";
+import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
 import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { tip } from "../ui/Tip";
@@ -653,7 +653,7 @@ export function Sidebar() {
           }
         />
       </View>
-      <Scroll class="flex-1" contentClass="pb-3">
+      <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="pb-3">
         {/* Shepherd's row is an option too (first in ↑ ↓ order), in its own list above the chips. */}
         <View role="listbox" accessibilityLabel="Shepherd" onFocusIn={() => setListActive(true)}>
           <BotRow />

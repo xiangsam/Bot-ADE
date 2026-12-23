@@ -2,6 +2,7 @@
 // projects and recent folders, a path typed and checked there (fs.isDir), and a small browser of
 // its folders (fs.listDirs).
 import { effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Button as BaseButton, Input } from "nsh/base";
 import { errorText, isDirOn, listDirsOn, machineName, projectsOn, recentOn } from "../store";
 import { Button } from "../ui/Button";
@@ -189,7 +190,7 @@ export function RemoteBrowser(props: { machine: string; start: string; onPick: (
         </Text>
         <Button label="Use This Folder" size="small" variant="prominent" disabled={!at() || loading()} onPress={() => at() && !loading() && props.onPick(at()!.path)} />
       </View>
-      <Scroll class="max-h-[168px]">
+      <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[168px]">
         <If when={loading()}>
           <View class="h-[26px] flex-row items-center gap-2 px-3">
             <Spinner size={11} />

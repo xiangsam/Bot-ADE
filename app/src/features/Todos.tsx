@@ -1,5 +1,6 @@
 // An agent's to-do list: as a checklist on its tool rows, and pinned on the composer's top edge.
 import { Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { Button as BaseButton } from "nsh/base";
 import type { Agent, TodoItem } from "../lib/core";
 import { goToItem } from "../store";
@@ -106,7 +107,7 @@ export function TodoStrip(props: { agent: Agent }) {
       </BaseButton>
       <If when={open()}>
         <View class="pb-1.5 pl-3.5 pr-2">
-          <Scroll class="max-h-[124px]">
+          <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[124px]">
             <TodoChecklist items={todos().items} />
           </Scroll>
           <View class="flex-row justify-end">

@@ -1,6 +1,7 @@
 // Settings (⌘,): a window of its own, as System Settings is: a source list of panes on the
 // left, grouped inset forms on the right. Each change is kept at once (no Apply button).
 import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { AlertDialog, Button as BaseButton, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
@@ -101,7 +102,7 @@ export function SettingsView() {
         </View>
       </View>
       {/* Each pane: its header (title, main action), then its groups, in a column of reading width. */}
-      <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[760px] gap-5 px-8 pt-[52px] pb-10">
+      <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[760px] gap-5 px-8 pt-[52px] pb-10">
         <If when={pane() === "general"}>
           <General />
         </If>

@@ -3,6 +3,7 @@
 // threads, each its own Claude Code conversation in the bot's folder. Choosing one shows its chat;
 // New Thread lists the workspaces (one thread each) and a topic thread. Folded, the pane is one line: the thread in view and a cue.
 import { Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { AlertDialog } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -166,7 +167,7 @@ export function ThreadPane(props: { room: () => number }) {
         <IconButton icon="plus" label="New Thread" size="small" tone="muted" onPress={(e) => newThreadMenu(e)} />
       </View>
       <If when={open()}>
-        <Scroll class="max-h-[320px]" contentClass="gap-[1px] pb-1.5">
+        <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[320px]" contentClass="gap-[1px] pb-1.5">
           <View role="listbox" accessibilityLabel="Shepherd's threads" class="gap-[1px]">
             <Each of={botThreads()} key={(a) => a.id}>
               {(a) => <ThreadRow agent={a} />}

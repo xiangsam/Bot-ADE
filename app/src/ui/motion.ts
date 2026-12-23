@@ -22,3 +22,8 @@ export const reduced = () => reduceMotion();
 /** Classes for the layered press feedback on any pressable view. */
 export const pressClass = "transition-transform duration-[120ms] ease-out active:scale-[0.97] motion-reduce:active:scale-100";
 export const iconPressClass = "transition-transform duration-[120ms] ease-out active:scale-[0.94] motion-reduce:active:scale-100";
+
+/** How far a mouse wheel's line scrolls, in points, in every list and scroll view: macOS's own is
+ * 10, so a notch barely moved a chat; 40 is what browsers and Chromium apps scroll on a Mac.
+ * (A touchpad scrolls by its own distances.) */
+export const WHEEL_LINE = 40;

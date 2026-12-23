@@ -3,6 +3,7 @@
 // the end explains the setting. The items are given as the system menus take them (separators,
 // checked, disabled, submenu), so the same lists serve both.
 import { Scroll, signal, Text, View, type JSX } from "nsh";
+import { WHEEL_LINE } from "./motion";
 import { Input, Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import type { ProviderId } from "../lib/core";
 import { Icon, ProviderGlyph, type IconName } from "./Icon";
@@ -256,7 +257,7 @@ export function PickDown(props: {
           />
         </View>
         {/* A long list scrolls under the field, which stays put. */}
-        <Scroll class="max-h-[340px]">
+        <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[340px]">
           <If when={choices(shown()).length > 0} else={<Text class="px-2 py-2 text-[12px] text-muted-foreground">No matches</Text>}>
             <Rows items={shown()} width={width()} />
           </If>

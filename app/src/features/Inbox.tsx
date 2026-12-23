@@ -4,6 +4,7 @@
 // tools or thinking (each thread's own chat has them); the workers a reply dispatched sit in its
 // bubble. Reply on a bubble answers in its thread, quoting it.
 import { cleanup, computed, effect, openUrl, Scroll, signal, Text, View } from "nsh";
+import { WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
@@ -122,7 +123,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   };
   return (
     <View class="flex-1">
-    <Scroll
+    <Scroll wheelLineHeight={WHEEL_LINE}
       class="flex-1"
       contentClass="pb-4 pt-2"
       ref={(r: any) => (scroll = r)}

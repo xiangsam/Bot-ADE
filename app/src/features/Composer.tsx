@@ -74,7 +74,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
 import { TodoStrip, todoStripShown } from "./Todos";
-import { dur, iconPressClass, reduced, settle } from "../ui/motion";
+import { WHEEL_LINE, dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
@@ -250,7 +250,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       </View>
       {/* A proposed plan reads as a document, in a well that scrolls. */}
       <If when={plan()}>
-        <Scroll class="ml-2.5 max-h-[240px] rounded-[8px] border border-line bg-well" contentClass="px-3.5 py-3">
+        <Scroll wheelLineHeight={WHEEL_LINE} class="ml-2.5 max-h-[240px] rounded-[8px] border border-line bg-well" contentClass="px-3.5 py-3">
           <TextView
             markdown={plan() ?? ""}
             selectable
@@ -264,7 +264,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
         {(line, index) => {
           return (
             <View class="gap-1">
-              <Scroll
+              <Scroll wheelLineHeight={WHEEL_LINE}
                 testID={`prompt-command-${index()}`}
                 class="ml-2.5 rounded-[6px] bg-foreground/5"
                 style={{ maxHeight: commandBlockHeight() }}
