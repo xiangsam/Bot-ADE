@@ -64,3 +64,16 @@ test("Claude Code compacts at its autoCompactWindow: the model's own (modelSetti
   assert.equal(agent("claude", "agy/tiny", {}).compactAt, undefined);
   setKnownModels(undefined);
 });
+
+test("Claude Code's picker models are grouped by their source, as Codex's are", () => {
+  const m = claudeModels({ modelPicker: { options: [
+    { model: "a", label: "DeepSeek V4 Pro · routing group" },
+    { model: "b", label: "Claude Opus 5.6 · Claude Code · kr-magpie" },
+    { model: "c", label: "Plain" },
+  ] } }, {});
+  assert.deepEqual(m.models.slice(0, 3).map((x) => [x.label, x.group]), [
+    ["DeepSeek V4 Pro", "routing group"],
+    ["Claude Opus 5.6", "kr-magpie › Claude Code"],
+    ["Plain", "Your models"],
+  ]);
+});

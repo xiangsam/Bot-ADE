@@ -85,7 +85,10 @@ export function claudeModels(settings: any, env: Record<string, string | undefin
     if (!id || seen.has(id)) continue;
     seen.add(id);
     const w = claudeWindow(id);
-    models.push({ id, label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : id, group: "Your models", ...(w ? { window: w } : {}) });
+    // "DeepSeek V4 Pro · DeepSeek · kr-magpie": the name, under its source (as Codex's catalog).
+    const [name, ...rest] = (typeof o.label === "string" && o.label.trim() ? o.label.trim() : id).split(" · ");
+    // Its source said from the outside in, as Codex names them: "kr-magpie › DeepSeek".
+    models.push({ id, label: name!, group: rest.length ? rest.reverse().join(" › ") : "Your models", ...(w ? { window: w } : {}) });
   }
   const max = Number(str("CLAUDE_CODE_MAX_CONTEXT_TOKENS"));
   // Where it compacts: modelSettings.<model>.autoCompactWindow, else the top-level one ("auto": none).
