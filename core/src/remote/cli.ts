@@ -1,6 +1,6 @@
 // `ade-core serve …`: set up this machine, pair Macs with it, list and revoke them, and run the
 // daemon. The CLI never talks to a running daemon: it writes files the daemon watches.
-import { CORE_VERSION_TEXT } from "../version.ts";
+import { CORE_VERSION_TEXT, readVersion, versionText } from "../version.ts";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -488,12 +488,34 @@ async function run(io: ServeIo): Promise<number> {
   process.on("uncaughtException", (e) => log(`uncaught ${e.stack ?? e}`));
   process.on("unhandledRejection", (e: any) => log(`unhandled ${e?.stack ?? e}`));
   const d = await startDaemon({ home: io.home, log });
-  log(`serve: started (pid ${process.pid})`);
-  await new Promise<void>((res) => {
-    process.once("SIGTERM", res);
-    process.once("SIGINT", res);
+  log(`serve: started (pid ${process.pid}), core ${CORE_VERSION_TEXT}`);
+  // Under systemd, a core installed over this one (ade-core update, by any account) is run at
+  // once: this one exits and the unit starts the new one (Restart=on-failure).
+  const replaced = await new Promise<string | undefined>((res) => {
+    process.once("SIGTERM", () => res(undefined));
+    process.once("SIGINT", () => res(undefined));
+    if (!process.env.INVOCATION_ID) return;
+    const t = setInterval(() => {
+      const now = installedVersion();
+      if (now && now !== CORE_VERSION_TEXT) {
+        clearInterval(t);
+        res(now);
+      }
+    }, 15_000);
+    t.unref();
   });
-  log("serve: stopping");
+  log(replaced ? `serve: core ${replaced} was installed over ${CORE_VERSION_TEXT}; restarting on it` : "serve: stopping");
   await d.stop();
+  if (replaced) process.exit(RESTART_EXIT);
   return 0;
+}
+
+/** The exit code that has systemd start the daemon again on the core installed over it. */
+export const RESTART_EXIT = 75;
+const CORE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+/** The core installed where this one was started from (its version.json), when it is a packed one. */
+export function installedVersion(root = CORE_ROOT): string | undefined {
+  if (!existsSync(join(root, "version.json"))) return undefined;
+  const v = readVersion(root);
+  return v.version === "0.0.0" ? undefined : versionText(v);
 }

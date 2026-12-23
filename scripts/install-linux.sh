@@ -214,17 +214,32 @@ ln -sfn "$L/share/ade-core/bin/ade-core" "$L/bin/ade-core"
 export PATH="$L/bin:$L/opt/node/bin:$PATH"
 step hc server start >/dev/null
 
+ADE_DIR="${ADE_HOME:-$HOME/.ade}/remote"
+# A daemon holding the lock that the service doesn't run (one started by hand, in a terminal or
+# tmux): the service's new one couldn't start beside it, and the old core would go on serving.
+stop_stray_daemon() { # $1: the service's own pid (0: none)
+  pid="$(sed -n 's/.*"pid" *: *\([0-9][0-9]*\).*/\1/p' "$ADE_DIR/daemon.lock" 2>/dev/null | head -1)"
+  [ -n "$pid" ] && [ "$pid" != "${1:-0}" ] && kill -0 "$pid" 2>/dev/null || return 0
+  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -Eq 'serve\.ts|ade-core serve' || return 0
+  echo "Stopping the daemon started outside the service (pid $pid), on the old core"
+  kill "$pid" 2>/dev/null || { echo "Couldn't stop pid $pid: stop it yourself, then run this again." >&2; exit 1; }
+  i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+  kill -9 "$pid" 2>/dev/null || true
+}
 # The daemon as a service, (re)started on this core: a system one as root, else this user's own.
 start_daemon() {
   if [ "$(id -u)" = 0 ]; then
     command -v systemctl >/dev/null || { echo "Needs systemd to run as a service; run \`ade-core serve\` yourself." >&2; exit 1; }
+    stop_stray_daemon "$(systemctl show ade-core -p MainPID --value 2>/dev/null)"
     ade-core serve install-unit --system
     return
   fi
   if [ -f /etc/systemd/system/ade-core.service ]; then
-    echo "The daemon is a system service: restart it as root (sudo systemctl restart ade-core)."
+    # Root's service: it notices the new core and starts again on it by itself (see check_daemon).
+    stop_stray_daemon "$(systemctl show ade-core -p MainPID --value 2>/dev/null)"
     return
   fi
+  stop_stray_daemon "$(systemctl --user show ade-core -p MainPID --value 2>/dev/null)"
   ade-core serve install-unit
   # Already running (an update): start it again on the new core.
   systemctl --user restart ade-core
@@ -235,6 +250,26 @@ start_daemon() {
   fi
 }
 
+# The daemon that runs now is on the core just installed (it can take a few seconds to restart,
+# and a minute for root's service seen from another account): said plainly when it isn't.
+check_daemon() {
+  want="$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$L/share/ade-core/version.json" | head -1)"
+  i=0
+  while [ $i -lt 45 ]; do
+    pid="$(sed -n 's/.*"pid" *: *\([0-9][0-9]*\).*/\1/p' "$ADE_DIR/daemon.lock" 2>/dev/null | head -1)"
+    got="$(sed -n 's/.*"version" *: *"\([0-9][^ "]*\).*/\1/p' "$ADE_DIR/status.json" 2>/dev/null | head -1)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$got" = "$want" ]; then return 0; fi
+    sleep 2; i=$((i + 1))
+  done
+  echo >&2
+  echo "The daemon isn't running core $want yet (it reports ${got:-nothing})." >&2
+  if [ -f /etc/systemd/system/ade-core.service ]; then
+    echo "Restart it as root: sudo systemctl restart ade-core   (logs: journalctl -u ade-core -n 30)" >&2
+  else
+    echo "Restart it: systemctl --user restart ade-core   (logs: journalctl --user -u ade-core -n 30)" >&2
+  fi
+  exit 1
+}
 if [ -n "$RELAY" ]; then
   echo "== The daemon"
   set -- --relay "$RELAY" --relay-token-file -
@@ -255,6 +290,7 @@ elif [ -f "${ADE_HOME:-$HOME/.ade}/remote/daemon.json" ]; then
   [ -z "${ADE_SYSTEM_UNIT:-}" ] || exit 0
   # An update: the daemon starts again on the new core.
   start_daemon
+  check_daemon
   echo
   echo "Updated. The daemon runs the new core; your pairings are kept."
 else

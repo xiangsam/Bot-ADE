@@ -49,3 +49,19 @@ test("no version.json and no git: 0.0.0", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the daemon sees a core installed over it: version.json's, none in a checkout", async () => {
+  const { installedVersion, RESTART_EXIT } = await import("../src/remote/cli.ts");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "installed-"));
+  try {
+    assert.equal(installedVersion(dir), undefined);
+    writeFileSync(join(dir, "version.json"), JSON.stringify({ version: "0.18.88", commit: "465df36" }));
+    assert.equal(installedVersion(dir), "0.18.88 (465df36)");
+    assert.equal(RESTART_EXIT, 75);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
