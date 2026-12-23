@@ -413,7 +413,8 @@ function WorktreeRow(props: { tree: () => Worktree; repo?: boolean }) {
   );
 }
 
-/** One workspace as a tag: its name (and machine, faint), a dot while one of its agents needs you. */
+/** One workspace as a tag: its name, a dot while one of its agents needs you. Its machine is the
+ * line above its group, so a long machine name is written once, not on every tag. */
 function Chip(props: { k: string | null; name: string; attention?: number; machine?: string }) {
   const on = () => selectedWorkspace() === props.k;
   return (
@@ -424,14 +425,10 @@ function Chip(props: { k: string | null; name: string; attention?: number; machi
       accessibilityState={{ checked: on() }}
       tooltip={tip(props.k ? (props.machine ? `${machineName(props.machine)}: ${props.k.slice(props.machine.length + 1)}` : shortPath(props.k)) : undefined)}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
-      class={`h-[24px] max-w-[168px] shrink-0 flex-row items-center gap-1 overflow-hidden rounded-full border px-2.5 transition-colors duration-150 ${on() ? "border-transparent bg-primary" : "border-line hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`h-[22px] max-w-[150px] shrink-0 flex-row items-center gap-1.5 overflow-hidden rounded-[6px] px-2 transition-colors duration-150 ${on() ? "bg-selection" : "bg-hover/60 hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
-      <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+      <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
         {props.name}
-        {/* The same folder on two machines: the machine tells the tags apart. */}
-        <If when={props.machine}>
-          <Text class={on() ? "text-primary-foreground/70" : "text-faint"}>{` · ${machineName(props.machine)}`}</Text>
-        </If>
       </Text>
       <If when={(props.attention ?? 0) > 0}>
         <View class="h-[6px] w-[6px] rounded-full bg-warning" />
@@ -440,9 +437,23 @@ function Chip(props: { k: string | null; name: string; attention?: number; machi
   );
 }
 
+type WorkspaceTag = ReturnType<typeof workspaces>[number];
+/** The tags that show, grouped by machine: this Mac's first (with All), then each other machine's
+ * in the order its latest workspace comes. */
+function groupByMachine(list: WorkspaceTag[]) {
+  const groups: { machine?: string; tags: WorkspaceTag[] }[] = [{ tags: [] }];
+  for (const w of list) {
+    let g = groups.find((x) => x.machine === w.machine);
+    if (!g) groups.push((g = { machine: w.machine, tags: [] }));
+    g.tags.push(w);
+  }
+  return groups;
+}
+
 /** How many workspace tags show before "+N" (the most recent; the one chosen always shows). */
 const WORKSPACE_TAGS = 8;
-/** Workspaces as tags that wrap: All, then the latest, then "+N" for the rest. */
+/** Workspaces as quiet tags that wrap, a group per machine under its name: All, then the latest,
+ * then "+N" for the rest. */
 function Workspaces() {
   const shown = () => {
     const all = workspaces();
@@ -451,33 +462,51 @@ function Workspaces() {
     const chosen = sel && !top.some((w) => w.key === sel) ? all.find((w) => w.key === sel) : undefined;
     return chosen ? [...top, chosen] : top;
   };
+  const groups = () => groupByMachine(shown());
   const more = () => workspaces().filter((w) => !shown().some((s) => s.key === w.key));
+  const isLast = (machine?: string) => groups()[groups().length - 1].machine === machine;
   return (
     <If when={workspaces().length > 1 || !!selectedWorkspace()}>
-      <View class="pb-1">
+      <View class="gap-1.5 pb-1" role="radiogroup" accessibilityLabel="Workspaces">
         <SectionTitle title="Workspaces" />
-        <View class="mx-2 flex-row flex-wrap items-center gap-1.5 px-1" role="radiogroup" accessibilityLabel="Workspaces">
-          <Chip k={null} name="All" />
-          <Each of={shown()} key={(w) => w.key}>
-            {(w) => <Chip k={w().key} name={w().name} attention={w().attention} machine={w().machine} />}
-          </Each>
-          <If when={more().length > 0}>
-            <View
-              role="button"
-              focusable
-              accessibilityLabel={`${more().length} more workspaces`}
-              onPress={(e) =>
-                Menu.popup(
-                  more().map((w) => ({ label: `${w.name}${w.machine ? ` · ${machineName(w.machine)}` : ""}${w.attention ? " ●" : ""}`, onSelect: () => setWorkspace(w.key) })),
-                  e?.pagePosition,
-                )
-              }
-              class="h-[24px] shrink-0 flex-row items-center rounded-full border border-dashed border-line px-2.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Text class="text-[12px] text-muted-foreground">{`+${more().length}`}</Text>
+        <Each of={groups()} key={(g) => g.machine ?? "local"}>
+          {(g) => (
+            <View class="mx-2 gap-1 px-1">
+              <If when={g().machine}>
+                <View class="flex-row items-center gap-1 pt-0.5" tooltip={tip(machineName(g().machine))}>
+                  <Icon name="laptop" size={11} tint={tint("faint")} />
+                  <Text class="min-w-0 shrink text-[11px] text-faint" style={{ numberOfLines: 1 }}>
+                    {machineName(g().machine)}
+                  </Text>
+                </View>
+              </If>
+              <View class="flex-row flex-wrap items-center gap-1">
+                <If when={!g().machine}>
+                  <Chip k={null} name="All" />
+                </If>
+                <Each of={g().tags} key={(w) => w.key}>
+                  {(w) => <Chip k={w().key} name={w().name} attention={w().attention} machine={w().machine} />}
+                </Each>
+                <If when={isLast(g().machine) && more().length > 0}>
+                  <View
+                    role="button"
+                    focusable
+                    accessibilityLabel={`${more().length} more workspaces`}
+                    onPress={(e) =>
+                      Menu.popup(
+                        more().map((w) => ({ label: `${w.name}${w.machine ? ` · ${machineName(w.machine)}` : ""}${w.attention ? " ●" : ""}`, onSelect: () => setWorkspace(w.key) })),
+                        e?.pagePosition,
+                      )
+                    }
+                    class="h-[22px] shrink-0 flex-row items-center rounded-[6px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    <Text class="text-[12px] text-faint">{`+${more().length}`}</Text>
+                  </View>
+                </If>
+              </View>
             </View>
-          </If>
-        </View>
+          )}
+        </Each>
       </View>
     </If>
   );

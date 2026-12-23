@@ -155,15 +155,16 @@ test("an agent on a revoked or out-of-date machine says so, without a spinner or
   expect(app.shows("label:Reconnecting to buildbox")).toBe(false);
 });
 
-test("the sidebar: a machine with nothing listed has no header; the same folder's chips name their machine", async () => {
+test("the sidebar: a machine with nothing listed has no header; the same folder's tags sit under their machine's name", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
   await app.press("Play pair lab");
   await app.waitFor("text:Port the parser");
   // lab has no agents: no header under All.
   expect(app.texts()).not.toContain("lab");
-  // The chips: the remote one says where.
-  expect(app.texts()).toContain("app · buildbox");
+  // The tags: the remote one sits under its machine's name, written once.
+  const t = app.texts();
+  expect(t.slice(t.indexOf("Workspaces"), t.indexOf("Today"))).toEqual(["Workspaces", "All", "app", "buildbox", "app"]);
   // In buildbox's workspace, only its agents.
   await app.press("label:Workspace app on buildbox");
   await app.waitFor("text:Fix the login form", { state: "gone" });
@@ -208,9 +209,9 @@ test("New Agent is a short menu: the workspace in view, then each CLI; nothing r
   expect(callList(app)).not.toContain("agents.create");
   // Another workspace, on buildbox.
   await app.press("label:/^Project /");
-  // The pull-down lists the workspaces (the sidebar's chip is the first "app · buildbox").
+  // The pull-down lists the workspaces.
   await app.waitFor("text:No Project");
-  await app.press("text:app · buildbox >> nth=1");
+  await app.press("text:app · buildbox");
   await app.waitFor("label:/on buildbox\\. Change$/");
   await app.type("label:First message for Claude Code", "Port the lexer");
   await app.press("label:Start Claude Code");
