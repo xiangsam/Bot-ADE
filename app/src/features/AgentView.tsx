@@ -23,7 +23,7 @@ import { Composer, EndedBar, PromptCard } from "./Composer";
 import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 import { Segmented } from "../ui/Segmented";
-import { RoutinesView, TodayView } from "./BotHub";
+import { BotDocsView, RoutinesView, TodayView } from "./BotHub";
 import { TasksButton } from "./Tasks";
 import { ThreadPane } from "./Threads";
 import { Toasts } from "./Shell";
@@ -158,6 +158,7 @@ function Toolbar(props: { id: string }) {
             { value: "chat", label: "Chat" },
             { value: "today", label: "Today" },
             { value: "routines", label: "Routines" },
+            { value: "memory", label: "Memory" },
           ]}
         />
       </If>
@@ -252,7 +253,7 @@ function scriptsMenu(id: string, list: ProjectScript[]) {
 function Body(props: { id: string }) {
   const m = createMotion();
   const isBot = computed(() => agentById(props.id)?.role === "bot");
-  const view = computed(() => (isBot() && botTab() === "today" ? "today" : isBot() && botTab() === "routines" ? "routines" : viewModeOf(props.id)));
+  const view = computed(() => (isBot() && botTab() !== "chat" ? botTab() : viewModeOf(props.id)));
   const chatMade = signal(false);
   effect(() => {
     if (view() === "chat") chatMade.set(true);
@@ -283,6 +284,9 @@ function Body(props: { id: string }) {
       </If>
       <If when={view() === "routines"}>
         <RoutinesView />
+      </If>
+      <If when={view() === "memory"}>
+        <BotDocsView />
       </If>
     </View>
   );

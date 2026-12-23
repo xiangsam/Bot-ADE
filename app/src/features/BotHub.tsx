@@ -3,6 +3,9 @@
 // built-in nightly dream, then prompts the bot gets on a schedule, as Reminders lists them. The
 // chat is the bot's ordinary chat.
 import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { TextView } from "nsh/base";
+import { markdownClasses } from "../ui/markdown";
+import { Segmented } from "../ui/Segmented";
 import { AlertDialog, Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
@@ -10,6 +13,7 @@ import { listTime } from "../lib/format";
 import {
   agents,
   botAgent,
+  readProjectFile,
   dream,
   dreamNow,
   refreshDream,
@@ -591,5 +595,66 @@ export function RoutineSheet() {
         </View>
       </If>
     </Dialog>
+  );
+}
+
+/** Shepherd's own notes, as it keeps them in its folder: PROJECTS.md (what is in flight) and
+ * MEMORY.md (what it remembers, tidied by the nightly dream). Read again when shown, when its turn
+ * ends, and on Reload. */
+const BOT_DOCS = [
+  { value: "PROJECTS.md", label: "Projects" },
+  { value: "MEMORY.md", label: "Memory" },
+] as const;
+type BotDoc = (typeof BOT_DOCS)[number]["value"];
+const botDocSig = signal<BotDoc>("PROJECTS.md");
+export function BotDocsView() {
+  const doc = () => botDocSig();
+  const text = signal<{ doc: BotDoc; text?: string; missing?: boolean; error?: string } | null>(null);
+  const loading = signal(false);
+  const load = async () => {
+    const id = botAgent()?.id;
+    const want = doc();
+    if (!id) return text.set({ doc: want, error: "Start Shepherd to see its notes." });
+    loading.set(true);
+    try {
+      const r = await readProjectFile(id, want);
+      if (doc() === want) text.set({ doc: want, text: r.text ?? "" });
+    } catch (e) {
+      const kind = (e as { kind?: string })?.kind;
+      if (doc() === want) text.set(kind === "not_found" || /not found|no such/i.test(String((e as Error)?.message)) ? { doc: want, missing: true } : { doc: want, error: (e as Error).message });
+    } finally {
+      loading.set(false);
+    }
+  };
+  // Shown, another document chosen, or the bot's turn over (it may have written them): read again.
+  effect(() => {
+    doc();
+    botAgent()?.turn;
+    botAgent()?.state === "working";
+    void load();
+  });
+  const shown = () => (text()?.doc === doc() ? text() : null);
+  return (
+    <Scroll class="flex-1" contentClass="mx-auto w-full max-w-[720px] gap-3 px-6 pb-10 pt-6">
+      <View class="flex-row items-center gap-2 px-1">
+        <Segmented<BotDoc> label="Shepherd's notes" value={doc()} onChange={(v) => botDocSig.set(v)} options={BOT_DOCS.map((d) => ({ value: d.value, label: d.label }))} />
+        <Text class="flex-1 text-[12px] text-faint" style={{ numberOfLines: 1 }}>
+          {doc() === "MEMORY.md" ? "What Shepherd remembers; the nightly dream tidies it." : "What Shepherd has in flight and what is done."}
+        </Text>
+        <Button label={loading() ? "Reading…" : "Reload"} size="small" disabled={loading()} onPress={() => void load()} />
+      </View>
+      <View class="rounded-[10px] border border-line bg-card px-5 py-4" accessibilityLabel={doc()}>
+        <If
+          when={shown()?.text}
+          else={
+            <Text class="text-[13px] text-muted-foreground">
+              {!shown() ? "Reading…" : shown()!.error ?? (shown()!.missing ? `Shepherd hasn't written ${doc()} yet.` : `${doc()} is empty.`)}
+            </Text>
+          }
+        >
+          <TextView markdown={shown()!.text!} selectable classes={markdownClasses("text-[14px] leading-[22px]")} />
+        </If>
+      </View>
+    </Scroll>
   );
 }

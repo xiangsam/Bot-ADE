@@ -340,6 +340,7 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "files.read":
       if (p.path === "assets/logo.png") return { path: p.path, size: 2048, binary: true };
       if (p.path === "README.md") return { path: p.path, size: README.length, text: README };
+      if (p.id === "bot" && p.path === "PROJECTS.md") return { path: p.path, size: 60, text: "# Projects\n\n## In flight\n\n- **app**: login fix, worker 1a2b3c4d\n" };
       if (p.path === "src/parse.ts") return { path: p.path, size: 58, text: "export function parse(src: string) {\n  return lex(src);\n}\n" };
       throw Object.assign(new Error("That isn't one of this project's files."), { kind: "not_found" });
     case "changes.diff":

@@ -932,7 +932,7 @@ export async function runScript(id: string, name: string) {
 }
 
 // ---- the bot's hub: Chat · Today · Routines -------------------------------------------------
-export type BotTab = "chat" | "today" | "routines";
+export type BotTab = "chat" | "today" | "routines" | "memory";
 const botTabSig = signal<BotTab>("chat");
 export const botTab = () => botTabSig();
 export const setBotTab = (t: BotTab) => botTabSig.set(t);
