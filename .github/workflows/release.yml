@@ -15,13 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  dmg:
+  # The tests and the build run side by side; the release is published only when both pass.
+  test:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0 # the version and build number come from tags and history
 
       - uses: actions/setup-node@v5
         with:
@@ -40,8 +39,29 @@ jobs:
           nsh check
           for t in *.test.tsx; do nsh test "$t"; done
 
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the version and build number come from tags and history
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install nsh
+        run: brew install longbridge/tap/nsh && nsh --version
+
+      # The runner image has Rust, so nsh would build a trimmed runner with fat LTO (ten minutes).
+      # Without it nsh takes its prebuilt runner at once, as local builds do (a few MB larger).
       - name: Build the DMG
-        run: scripts/build-dmg.sh dist
+        run: |
+          PATH="$(printf %s "$PATH" | tr : '\n' | grep -v '/\.cargo/bin' | paste -sd: -)"
+          export PATH RUSTUP_HOME="$RUNNER_TEMP/no-rust" CARGO_HOME="$RUNNER_TEMP/no-rust"
+          ! command -v rustc >/dev/null || echo "::warning::rustc is still on PATH: $(command -v rustc)"
+          scripts/build-dmg.sh dist
 
       # For Linux machines and the relay (README ▸ Other machines): fixed names, so
       # releases/latest/download/<name> is always the newest, and their checksums (the DMG's too).
@@ -62,14 +82,35 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux
+          path: dist/linux/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, dmg]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: Shepherd-dmg
+          path: dist
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: linux
+          path: dist/linux
+
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.dmg dist/linux/* --clobber
           else
-            gh release create "$TAG" dist/*.dmg dist/linux/* --title "Shepherd ${TAG#v}" --generate-notes
+            gh release create "$TAG" dist/*.dmg dist/linux/* --title "Shepherd ${TAG#v}" --generate-notes --target "$GITHUB_SHA"
           fi
