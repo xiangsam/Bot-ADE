@@ -155,6 +155,10 @@ const LOCAL: MethodSpec = { route: "L" };
 const HUB = (cli = false): MethodSpec => ({ route: "H", ...(cli ? { cli } : {}) });
 const CONTROL: MethodSpec = { route: "control", daemon: true };
 
+/** Said with what an older core's `inspect` gives: it cuts every message, and says nothing of it. */
+const OLD_INSPECT =
+  "This machine runs an older Shepherd core: messages over 2,000 characters are cut, and --full does nothing there. Tell the user to update Shepherd's core on it. If you need the missing part now, ask the worker for just that part, in messages under 2,000 characters.";
+
 /** No prototype: a name like "constructor" or "__proto__" is no row (deny by default). */
 const table = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null), o);
 
@@ -192,7 +196,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "agents.commands": I(),
   "agents.search": F({ reply: idEntries }),
   "agents.answer": I({ cli: true, prefix: true }),
-  "agents.inspect": I({ cli: true, prefix: true, reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug } : r) }),
+  "agents.inspect": I({ cli: true, prefix: true, reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug, ...("shortened" in r ? {} : { shortened: OLD_INSPECT }) } : r) }),
   "files.list": I(),
   "files.read": I(),
   "chat.open": I({

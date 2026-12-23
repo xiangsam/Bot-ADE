@@ -402,6 +402,7 @@ test("a worker note in a thread is one line; its place and last reply are the de
     head: "Worker “Fix login” finished its turn.",
     rest: "0fe8e488, app · ade/login\nMerged it.",
   });
+  expect(noteParts("[ADE] Worker “Fix login” (0fe8e488, app) finished its turn. Its last reply (shortened here; inspect gives all of it): Merged… (ade inspect 0fe8e488)").rest).toBe("0fe8e488, app\nMerged…");
   expect(noteParts("[ADE] Worker “Deploy” (1a2b3c4d, site) is waiting for an answer: Run this?. (ade inspect 1a2b3c4d)").head).toBe("Worker “Deploy” is waiting for an answer.");
   expect(noteParts("[ADE] Worker “X” (1a2b3c4d, p) ended. (ade inspect 1a2b3c4d)")).toEqual({ head: "Worker “X” ended.", rest: "1a2b3c4d, p" });
 });

@@ -4,7 +4,6 @@
 //       | threads | thread read | thread send | thread route | decisions [read]
 // Ids of agents on another machine start with it ("buildbox:1a2b3c4d").
 import { connect } from "node:net";
-import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { socketPath } from "./bot.ts";
@@ -12,7 +11,7 @@ import { socketPath } from "./bot.ts";
 const USAGE = `usage:
   ade overview
   ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
-  ade inspect <id> [--items 20]
+  ade inspect <id> [--items 20] [--full]
   ade message <id> "<text>"
   ade answer <id> <option number>
   ade archive <id>
@@ -20,7 +19,7 @@ const USAGE = `usage:
   ade projects [--machine <slug>]
   ade machines
   ade threads
-  ade thread read <thread> [--items 10]
+  ade thread read <thread> [--items 10] [--full]
   ade thread send <thread> "<note>"
   ade thread route --project <name> "<note>"
   ade decisions
@@ -31,7 +30,7 @@ const USAGE = `usage:
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
   const flags: Record<string, string | true> = {};
   const rest: string[] = [];
-  const bool = new Set(["worktree"]);
+  const bool = new Set(["worktree", "full"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--") && a.length > 2) {
@@ -79,7 +78,7 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       };
     }
     case "inspect":
-      return { m: "agents.inspect", p: { id: need(rest[0], "the id"), items: Number(flags.items) || 20 } };
+      return { m: "agents.inspect", p: { id: need(rest[0], "the id"), items: Number(flags.items) || 20, ...(flags.full ? { full: true } : {}) } };
     case "message":
       return { m: "cli.message", p: { id: need(rest[0], "the id"), text: need(rest.slice(1).join(" ").trim(), "the text") } };
     case "answer":
@@ -102,7 +101,7 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       throw new Error(USAGE);
     case "thread": {
       const [sub, ...words] = rest;
-      if (sub === "read") return { m: "cli.threadRead", p: { thread: need(words.join(" ").trim(), "the thread"), items: Number(flags.items) || 10 } };
+      if (sub === "read") return { m: "cli.threadRead", p: { thread: need(words.join(" ").trim(), "the thread"), items: Number(flags.items) || 10, ...(flags.full ? { full: true } : {}) } };
       // Any thread, by what \`ade threads\` calls it: the first word is the thread, the rest the note.
       if (sub === "send")
         return { m: "cli.threadSend", p: { thread: need(words[0], "the thread"), note: need(words.slice(1).join(" ").trim(), "the note"), caller: env.HC_TERMINAL_ID } };
@@ -124,12 +123,18 @@ function call(m: string, p: Record<string, unknown>): Promise<unknown> {
       sock.destroy();
       reject(new Error("ADE didn't answer in time."));
     });
-    sock.once("connect", () => sock.write(JSON.stringify({ id: 1, m, p }) + "\n"));
-    const lines = createInterface({ input: sock });
-    lines.on("error", () => {}); // the socket's own error handler says what went wrong
+    sock.once("connect", () => sock.write(JSON.stringify({ id: 1, m, p }).replace(/[\u2028\u2029]/g, (c) => (c === "\u2028" ? "\\u2028" : "\\u2029")) + "\n"));
     let answered = false;
-    lines.once("line", (line) => {
+    // One line, ended by "\n" only: readline also ends one at U+2028 and U+2029, which a reply may hold.
+    const chunks: string[] = [];
+    sock.setEncoding("utf8");
+    sock.on("data", (d: string) => {
+      if (answered) return;
+      const end = d.indexOf("\n");
+      chunks.push(end < 0 ? d : d.slice(0, end));
+      if (end < 0) return;
       answered = true;
+      const line = chunks.join("");
       sock.end();
       let msg: any;
       try {

@@ -297,7 +297,9 @@ Run it with Bash. Every call prints JSON.
   own branch in its own checkout (use this for code changes in a git repo, so workers never step on
   each other or on the user). Prints the new worker's id.
 - \`${bin} profiles\` — the worker profiles: what each kind of task is, and what the user set it to run.
-- \`${bin} inspect <id> [--items 20]\` — a worker's state and its latest messages and steps.
+- \`${bin} inspect <id> [--items 20] [--full]\` — a worker's state and its latest messages and steps.
+  What it said since its last prompt is whole; older messages and step output are shortened
+  (\`… [N chars] …\`) unless you add \`--full\`.
 - \`${bin} message <id> "<text>"\` — say something to a worker (it queues while the worker works).
 - \`${bin} answer <id> <option number>\` — answer the question a worker is blocked on (see
   \`inspect\`: \`prompt.options\`). When the question is a permission prompt (run this command, edit
@@ -310,7 +312,8 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} machines\` — the user's other machines ADE is paired with, and whether they're online.
 - \`${bin} threads\` — your threads: id, title, kind (general, project, custom), project, state, last
   activity.
-- \`${bin} thread read <thread> [--items 10]\` — another thread's latest user and assistant messages.
+- \`${bin} thread read <thread> [--items 10] [--full]\` — another thread's latest user and assistant
+  messages, long ones shortened unless you add \`--full\`.
   \`<thread>\` is its id, \`inbox\`, a project key (\`app\`), or its title or part of it.
 - \`${bin} thread send <thread> "<note>"\` — hand something to another thread: \`<thread>\` as in
   \`thread read\` (a project key, \`inbox\`, a title or an id; quote a title with spaces). A known project
@@ -380,6 +383,10 @@ Messages that start with \`[ADE]\` come from ADE, not the user: a worker you dis
 failed, ended or needs an answer. Look (\`inspect\`), then tell the user in a sentence or two what
 happened and what, if anything, they need to do. Don't repeat the whole worker reply.
 
+A note, and \`overview\`, give only the gist of a long reply. The worker did write all of it: read it
+with \`inspect\` (\`--full\` for older messages). Never message a worker to repeat, resend or finish a
+reply that only looks cut off, unless \`inspect\`'s \`shortened\` says its machine runs an older core.
+
 ## How to work
 
 - Plan briefly, then dispatch. Don't write project code yourself; workers do that.
@@ -439,8 +446,13 @@ export function shortId(id: string): string {
   return m ? `${m[1]}:${m[2].slice(0, 8)}` : id.slice(0, 8);
 }
 
-/** The note the bot gets: one line it can act on, the reply's gist, where to look. */
-export function wakeNote(e: { event: WorkerEvent; id: string; title: string; where: string; question?: string; reply?: string }): string {
+/** An agent's last reply as lists show it: its start, marked when there is more. */
+export const PREVIEW_MAX = 160;
+export const preview = (text: string | undefined) => (text && text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX)}…` : text || undefined);
+
+/** The note the bot gets: one line it can act on, the reply's gist, where to look. A gist says it is
+ * one (`cut`: it was shortened before it got here), so the bot reads the rest instead of asking. */
+export function wakeNote(e: { event: WorkerEvent; id: string; title: string; where: string; question?: string; reply?: string; cut?: boolean }): string {
   const who = `“${e.title}” (${shortId(e.id)}, ${e.where})`;
   const head =
     e.event === "finished"
@@ -450,6 +462,8 @@ export function wakeNote(e: { event: WorkerEvent; id: string; title: string; whe
         : e.event === "failed"
           ? `[ADE] Worker ${who} stopped with an error.`
           : `[ADE] Worker ${who} ended.`;
-  const reply = e.reply ? ` Its last reply: ${snippet(e.reply).replace(/\s*\n\s*/g, " ")}` : "";
+  const gist = snippet(e.reply);
+  const short = e.cut || gist !== (e.reply ?? "").trim();
+  const reply = gist ? ` Its last reply${short ? " (shortened here; inspect gives all of it)" : ""}: ${gist.replace(/\s*\n\s*/g, " ")}` : "";
   return `${head}${reply} (ade inspect ${shortId(e.id)})`;
 }

@@ -97,8 +97,13 @@ test("ids: slug:prefix forwards the prefix; a bare prefix finds a unique remote 
     await tick(10);
     await k.hub.request("cli.message", { id: "buildbox:1a2b", text: "hi" }, "cli");
     assert.deepEqual(box.last("cli.message"), { id: "1a2b", text: "hi" });
-    const r: any = await k.hub.request("agents.inspect", { id: "1a2b3c", items: 5 }, "cli");
+    const r: any = await k.hub.request("agents.inspect", { id: "1a2b3c", items: 5, full: true }, "cli");
     assert.equal(box.last("agents.inspect").id, "1a2b3c4d-9999");
+    assert.equal(box.last("agents.inspect").full, true);
+    // An older core there cuts without saying so: the bot hears it.
+    assert.match(r.shortened, /older Shepherd core/);
+    box.methods["agents.inspect"] = (p: any) => ({ id: p.id, title: "Fix tests", shortened: false });
+    assert.equal(((await k.hub.request("agents.inspect", { id: "1a2b3c" }, "cli")) as any).shortened, false);
     assert.equal(r.id, "buildbox:1a2b3c4d-9999");
     await assert.rejects(k.hub.request("cli.message", { id: "1a2b", text: "!ls" }, "cli"), (e: any) => e.kind === "refused");
     // Nothing anywhere: this Mac's own answer.
@@ -152,6 +157,10 @@ test("a remote worker's turn ending wakes the bot once, naming the machine", asy
     const [to, text] = notes[0];
     assert.equal(to, "bot-1");
     assert.match(text, /^\[ADE\] Worker “Fix tests” \(buildbox:5e6f7a8b, Build Box · app\) finished its turn\. Its last reply: All green\. \(ade inspect buildbox:5e6f7a8b\)$/);
+    // Its view carries only a preview of a long reply: the note says there is more.
+    box.emit("agents", { agents: [worker({ id: "5e6f7a8b-0000", state: "idle", turn: 2, lastText: "g".repeat(160) })] });
+    await until(() => notes.length === 2);
+    assert.match(notes[1][1], /Its last reply \(shortened here; inspect gives all of it\): g+ \(ade inspect/);
   } finally {
     await k.done();
   }

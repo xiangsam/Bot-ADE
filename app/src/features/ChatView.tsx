@@ -139,7 +139,7 @@ export function noteParts(text: string): { head: string; rest: string } {
   const m = /^(Worker “[^”]*”) \(([^)]*)\) (finished its turn\.|stopped with an error\.|ended\.|is waiting for an answer: )([\s\S]*)$/.exec(body);
   if (!m) return { head: body.split("\n")[0], rest: body.includes("\n") ? body.slice(body.indexOf("\n") + 1) : "" };
   const waiting = m[3].startsWith("is waiting");
-  const tail = m[4].trim().replace(/^Its last reply:\s*/, "");
+  const tail = m[4].trim().replace(/^Its last reply(?: \([^)]*\))?:\s*/, "");
   return { head: `${m[1]} ${waiting ? "is waiting for an answer." : m[3]}`, rest: [m[2], waiting ? tail.replace(/^/, "Asks: ") : tail].filter(Boolean).join("\n") };
 }
 

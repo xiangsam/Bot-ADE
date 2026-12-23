@@ -115,6 +115,7 @@ test("each thread is told which one it is, on Claude Code's command line; the in
 test("ade threads, thread read and thread route become core requests", () => {
   assert.deepEqual(toRequest(["threads"]), { m: "cli.threads", p: {} });
   assert.deepEqual(toRequest(["thread", "read", "app", "--items", "5"]), { m: "cli.threadRead", p: { thread: "app", items: 5 } });
+  assert.deepEqual(toRequest(["thread", "read", "app", "--full"]), { m: "cli.threadRead", p: { thread: "app", items: 10, full: true } });
   assert.deepEqual(toRequest(["thread", "read", "release", "notes"]), { m: "cli.threadRead", p: { thread: "release notes", items: 10 } });
   assert.deepEqual(toRequest(["thread", "route", "--project", "app", "Look", "at", "CI"], { HC_TERMINAL_ID: "t9" }), {
     m: "cli.threadRoute",

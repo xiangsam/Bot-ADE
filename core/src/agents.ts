@@ -29,7 +29,7 @@ import { findSession, listSessions, said, saidStream, type CliSession } from "./
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { applyWorkerProfile, workerProfiles, botAllow, botDir, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { applyWorkerProfile, workerProfiles, botAllow, botDir, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -1710,7 +1710,7 @@ export class AgentManager extends EventEmitter {
       sessionId: s.sessionId,
       exitCode: s.term.exit_code,
       prompt: state === "blocked" ? s.prompt : null,
-      lastText: s.lastText ? s.lastText.slice(0, 160) : undefined,
+      lastText: preview(s.lastText),
       items: s.items.size || s.shelved?.count || 0,
       // Its first message waits (for a worktree's setup), or some message has gone to the CLI.
       firstWaiting: s.pendingPrompt ? true : undefined,
@@ -4828,7 +4828,7 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Another thread's latest messages, for the bot: what the user and it said. */
-  readThread(query: string, n = 10) {
+  readThread(query: string, n = 10, full = false) {
     const t = matchThread(query, this.threadRefs());
     if (!t) throw new HcError(`No thread “${query}”. \`ade threads\` lists them.`, "not_found");
     this.unshelve(t.s);
@@ -4837,7 +4837,7 @@ export class AgentManager extends EventEmitter {
       .list()
       .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
       .slice(-Math.max(1, Math.min(50, n)))
-      .map((it) => ({ role: it.kind, text: it.kind === "user" && (it.dream || isDreamText(it.text)) ? "(ADE's nightly dream: a digest of the day, then the rewrite of MEMORY.md and PROJECTS.md)" : snippet(it.kind === "user" ? stripInboxFeed(it.text) : it.text, 2000), ts: it.ts }));
+      .map((it) => ({ role: it.kind, text: it.kind === "user" && (it.dream || isDreamText(it.text)) ? "(ADE's nightly dream: a digest of the day, then the rewrite of MEMORY.md and PROJECTS.md)" : snippet(it.kind === "user" ? stripInboxFeed(it.text) : it.text, full ? Infinity : 2000), ts: it.ts }));
     return { id: t.id, title: t.kind === "general" ? "Inbox" : v.title, kind: t.kind, project: t.project, state: v.state, messages };
   }
 
@@ -5239,21 +5239,34 @@ export class AgentManager extends EventEmitter {
       });
   }
 
-  /** One agent's state and its latest chat rows, shortened. */
-  inspect(id: string, n = 20) {
+  /** One agent's state and its latest chat rows. What it said since its last prompt is whole: the
+   * bot reads a worker's reply here, and would ask the worker for whatever is missing. The rest is
+   * shortened, unless `full` (a step's output stays bounded: it can be megabytes). `shortened` is
+   * always there: a reply without it is from an older core (see ids.ts). */
+  inspect(id: string, n = 20, full = false) {
     const s = this.need(this.resolve(id));
     this.unshelve(s);
     const v = this.view(s);
-    const items = s
-      .list()
-      .slice(-Math.max(1, Math.min(200, n)))
-      .map((it: ChatItem) =>
-        it.kind === "tool"
-          ? { kind: "step", title: it.title, status: it.status, output: it.result ? snippet(it.result, 400) : undefined }
-          : it.kind === "user" || it.kind === "assistant"
-            ? { kind: it.kind, text: snippet(it.text, 2000) }
-            : { kind: it.kind, text: snippet((it as any).text ?? "", 300) },
-      );
+    const all: ChatItem[] = s.list();
+    const prompted = all.findLastIndex((it) => it.kind === "user");
+    const from = Math.max(0, all.length - Math.max(1, Math.min(200, n)));
+    let cut = false;
+    const short = (text: string, max: number) => {
+      const t = snippet(text, max);
+      if (t !== text.trim()) cut = true;
+      return t;
+    };
+    const row = (it: ChatItem, i: number) => {
+      if (it.kind === "tool") {
+        // Kept only in part by the transcript's reader already.
+        if ((it.resultChars ?? 0) > (it.result?.length ?? 0)) cut = true;
+        return { kind: "step", title: it.title, status: it.status, output: it.result ? short(it.result, full ? 20_000 : 400) : undefined };
+      }
+      if (it.kind === "user" || it.kind === "assistant") return { kind: it.kind, text: short(it.text, full || (it.kind === "assistant" && i > prompted) ? Infinity : 2000) };
+      return { kind: it.kind, text: short((it as any).text ?? "", full ? Infinity : 300) };
+    };
+    // The latest rows, and before them whatever else it said this turn (findings, then many steps).
+    const items = all.flatMap((it, i) => (i >= from || (it.kind === "assistant" && i > prompted) ? [row(it, i)] : []));
     return {
       id: v.id,
       title: v.title,
@@ -5262,6 +5275,7 @@ export class AgentManager extends EventEmitter {
       folder: v.cwd,
       worktree: v.worktree ? { branch: v.worktree.branch, repo: v.worktree.repo } : undefined,
       prompt: s.prompt ? { question: s.prompt.question, options: s.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
+      shortened: cut ? (full ? "Long step output is shortened." : "Text with “… [N chars] …” is shortened here; add --full for all of it.") : false,
       items,
     };
   }
@@ -5325,6 +5339,8 @@ export class AgentManager extends EventEmitter {
       where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,
       question: view.prompt?.question.split("\n")[0],
       reply: event === "blocked" ? undefined : view.lastText,
+      // A view carries only a preview (an older core on that machine cuts it without a mark).
+      cut: (view.lastText?.length ?? 0) >= PREVIEW_MAX,
     }), heard);
   }
 
@@ -5335,7 +5351,7 @@ export class AgentManager extends EventEmitter {
     return t ? { s: t.s, listening: !!t.listening } : undefined;
   }
 
-  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string }, heard?: () => void) {
+  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string; cut?: boolean }, heard?: () => void) {
     const listening = !!to?.listening;
     const seen = (this.state.state.botSeen ??= {});
     const was = seen[id];

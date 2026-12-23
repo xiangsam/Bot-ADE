@@ -193,7 +193,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     },
     // The personal bot, and what its `ade` command calls (see bot.ts and cli.ts).
     "bot.overview": () => mgr.overview(),
-    "agents.inspect": (p) => mgr.inspect(String(p.id), Number(p.items) || 20),
+    "agents.inspect": (p) => mgr.inspect(String(p.id), Number(p.items) || 20, p.full === true),
     "agents.answer": (p) => mgr.answer(String(p.id), Number(p.option)),
     "cli.dispatch": async (p, c) => {
       // The bot runs `ade` without asking, so `ade` must not be a way to a shell: workers are

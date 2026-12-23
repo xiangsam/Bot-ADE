@@ -25,6 +25,49 @@ test("wakeNote says what happened, where, and how to look", () => {
   assert.equal(n, "[ADE] Worker “Fix login” (01234567, app · ade/login) is waiting for an answer: Run the migration?. (ade inspect 01234567)");
   const f = wakeNote({ event: "finished", id: "0123456789abcdef", title: "T", where: "w", reply: "Done.\n\nAll tests pass." });
   assert.match(f, /^\[ADE\] Worker .* finished its turn\. Its last reply: Done\. All tests pass\. \(ade inspect 01234567\)$/);
+  // A shortened reply says so, and that inspect has the rest.
+  const long = wakeNote({ event: "finished", id: "0123456789abcdef", title: "T", where: "w", reply: "x".repeat(601) });
+  assert.match(long, /Its last reply \(shortened here; inspect gives all of it\): x+ … \[\d+ chars\] … x+ \(ade inspect 01234567\)$/);
+  assert.match(wakeNote({ event: "finished", id: "0123456789abcdef", title: "T", where: "w", reply: "Half a sent…", cut: true }), /\(shortened here/);
+});
+
+test("inspect gives a worker's current reply whole; older text is shortened unless --full", async () => {
+  const { AgentManager } = await import("../src/agents.ts");
+  const mgr: any = Object.create(AgentManager.prototype);
+  const old = "o".repeat(5000), first = "f".repeat(9000), last = `START ${"r".repeat(30_000)} END`, out = "t".repeat(1000);
+  const rows: any[] = [
+    { kind: "assistant", text: old },
+    { kind: "user", text: "Review it" },
+    { kind: "assistant", text: first },
+    { kind: "tool", title: "Run tests", status: "done", result: out },
+    { kind: "assistant", text: last },
+  ];
+  mgr.resolve = (id: string) => id;
+  mgr.need = () => ({ list: () => rows });
+  mgr.unshelve = () => {};
+  mgr.view = () => ({ id: "w1", title: "T" });
+  const r = mgr.inspect("w1");
+  assert.equal(r.items[2].text, first);
+  assert.equal(r.items[4].text, last);
+  assert.ok(r.items[0].text.length < 2100 && r.items[3].output.length < 500);
+  assert.match(r.shortened, /--full/);
+  // The window's start doesn't matter to what is current.
+  const one = mgr.inspect("w1", 1);
+  // One row asked for: what else it said this turn comes too, not only its last words.
+  assert.deepEqual(one.items.map((x: any) => x.text), [first, last]);
+  assert.equal(one.shortened, false);
+  const all = mgr.inspect("w1", 20, true);
+  assert.deepEqual([all.items[0].text, all.items[3].output, all.shortened], [old, out, false]);
+  // A step whose output the transcript's reader kept only in part is never passed off as whole.
+  rows[3].resultChars = 50_000;
+  assert.match(mgr.inspect("w1", 20, true).shortened, /step output/);
+});
+
+test("a last reply's preview marks what it leaves out", async () => {
+  const { preview } = await import("../src/bot.ts");
+  assert.equal(preview("Done."), "Done.");
+  assert.equal(preview(""), undefined);
+  assert.equal(preview("x".repeat(161)), `${"x".repeat(160)}…`);
 });
 
 test("prepareBotFolder writes instructions and keeps the bot's notes; ade is allowed on the command line", async () => {
@@ -59,6 +102,7 @@ test("ade's arguments become core requests", () => {
   assert.deepEqual(toRequest(["answer", "abcd1234", "2"]), { m: "agents.answer", p: { id: "abcd1234", option: 2 } });
   assert.deepEqual(toRequest(["message", "abcd", "go", "on"]), { m: "cli.message", p: { id: "abcd", text: "go on" } });
   assert.deepEqual(toRequest(["inspect", "abcd", "--items", "5"]), { m: "agents.inspect", p: { id: "abcd", items: 5 } });
+  assert.deepEqual(toRequest(["inspect", "--full", "abcd"]), { m: "agents.inspect", p: { id: "abcd", items: 20, full: true } });
   assert.throws(() => toRequest(["dispatch", "do it"]), /--repo is missing/);
   // A relative repo is where \`ade\` runs from, and ~ is home.
   assert.equal(toRequest(["dispatch", "--repo", "../x", "t"], {}).p.repo, join(process.cwd(), "..", "x"));
@@ -171,4 +215,33 @@ test("a Pi worker started on another machine for the Mac's bot gets the user's l
   // Not from the Mac's hub: a profileEffort of the caller's own counts for nothing.
   await h["cli.dispatch"]({ repo, task: "t", provider: "pi", profileEffort: "xhigh" }, { via: "app" } as any);
   assert.equal(made[1].mode, undefined);
+});
+
+test("ade reads and sends text with U+2028 and U+2029 whole", async () => {
+  const { createServer } = await import("node:net");
+  const { createInterface } = await import("node:readline");
+  const { execFile } = await import("node:child_process");
+  const { mkdirSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  const { socketPath } = await import("../src/bot.ts");
+  const text = `one\u2028two\u2029${"é".repeat(100_000)}`;
+  let got: any;
+  const server = createServer((c) => {
+    // The core reads requests this way.
+    createInterface({ input: c }).once("line", (l) => {
+      got = JSON.parse(l);
+      c.write(JSON.stringify({ id: 1, r: { text } }) + "\n");
+    });
+  });
+  mkdirSync(dirname(socketPath()), { recursive: true });
+  await new Promise<void>((ok) => server.listen(socketPath(), ok));
+  try {
+    const out = await new Promise<string>((ok, no) =>
+      execFile(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/cli.ts"), "message", "abcd", "a\u2028b\u2029c"], { env: { ...process.env, ADE_HOME: home }, maxBuffer: 1 << 24 }, (e, o) => (e ? no(e) : ok(o))),
+    );
+    assert.equal(JSON.parse(out).text, text);
+    assert.equal(got.p.text, "a\u2028b\u2029c");
+  } finally {
+    server.close();
+  }
 });
