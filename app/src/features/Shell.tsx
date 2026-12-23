@@ -618,13 +618,20 @@ function ToastView(props: { id: number; title: string; tone: ToastTone; leaving?
 
 /** The toasts: `docked` just above a chat's composer, centred on it (see `dockToasts`); else over
  * the window, when no chat is in view. */
-export function Toasts(props: { docked?: boolean }) {
-  if (props.docked) cleanup(dockToasts());
+export function Toasts(props: { docked?: boolean; strip?: boolean }) {
+  if (props.docked || props.strip) cleanup(dockToasts());
   const list = (
     <Each of={toastList()} key={(t) => t.id}>
       {(t) => <ToastView id={t().id} title={t().title} tone={t().tone} leaving={t().leaving} action={t().action} />}
     </Each>
   );
+  // Under a terminal: in a strip of their own, as nothing can be drawn over the terminal's view.
+  if (props.strip)
+    return (
+      <If when={toastList().length > 0}>
+        <View class="items-center gap-2 bg-background py-2">{list}</View>
+      </If>
+    );
   return props.docked ? (
     <View class="absolute left-0 right-0 z-20 items-center gap-2 pb-3" style={{ bottom: "100%", pointerEvents: "box-none" }}>
       {list}

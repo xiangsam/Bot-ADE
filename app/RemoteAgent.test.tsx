@@ -9,19 +9,19 @@ const opened = async (app: App, title: string) => {
   await app.press(`text:${title} >> nth=0`);
 };
 
-test("the sidebar groups agents by machine: this Mac first, then buildbox, each with its dot", async () => {
+test("the sidebar is one list for every machine: a remote row names its machine; a machine that is fine has no header", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
-  expect(app.shows("label:Machine Studio, This Mac")).toBe(true);
-  expect(app.shows("label:Machine buildbox, Online")).toBe(true);
+  expect(app.shows("label:Machine Studio, This Mac")).toBe(false);
+  expect(app.shows("label:Machine buildbox, Online")).toBe(false);
+  expect(app.shows("label:/^Port the parser, on buildbox, /")).toBe(true);
   // The same folder on two machines is two workspaces.
   expect(app.shows("label:Workspace app")).toBe(true);
   expect(app.shows("label:Workspace app on buildbox")).toBe(true);
-  // In the grouped list no row needs a badge; a search lists them flat, a remote row naming its machine.
+  // The remote row's machine follows its title; this Mac's row names none.
   const texts = app.texts();
-  expect(texts.indexOf("Studio")).toBeLessThan(texts.indexOf("Fix the login form"));
-  expect(texts.indexOf("buildbox")).toBeLessThan(texts.indexOf("Port the parser"));
-  expect(texts.indexOf("Fix the login form")).toBeLessThan(texts.indexOf("buildbox"));
+  expect(texts[texts.indexOf("Port the parser") + 1]).toBe("buildbox");
+  expect(texts[texts.indexOf("Fix the login form") + 1]).not.toBe("Studio");
 });
 
 test("an offline machine's agents are dimmed, say since when, and can't be sent to", async () => {
@@ -29,7 +29,7 @@ test("an offline machine's agents are dimmed, say since when, and can't be sent 
   await app.waitFor("text:Port the parser");
   await app.press("Play offline");
   await app.waitFor("label:Port the parser, on buildbox, buildbox offline since 14:02, Claude Code · app, Idle");
-  // The machine's header says where it stands.
+  // A line over the list says where the machine stands.
   // Short beside the name; since when in its label and tooltip.
   expect(app.texts()).toContain("Offline");
   const { listTime } = await import("./src/lib/format");
@@ -164,10 +164,10 @@ test("the sidebar: a machine with nothing listed has no header; the same folder'
   expect(app.texts()).not.toContain("lab");
   // The chips: the remote one says where.
   expect(app.texts()).toContain("app · buildbox");
-  // In buildbox's workspace, Studio has nothing: no header for it either.
+  // In buildbox's workspace, only its agents.
   await app.press("label:Workspace app on buildbox");
-  await app.waitFor("label:Machine Studio, This Mac", { state: "gone" });
-  expect(app.shows("label:Machine buildbox, Online")).toBe(true);
+  await app.waitFor("text:Fix the login form", { state: "gone" });
+  expect(app.shows("text:Port the parser")).toBe(true);
   await app.press("label:Workspace app on buildbox");
 });
 
@@ -306,11 +306,12 @@ test("store: ⌘1–9 follow the machines' order, keys tell machines apart, erro
   ]);
   const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0 } as const;
   const now = Date.now();
-  // The remote one moved last, yet this Mac's come first.
+  // One list, by when each moved, whatever machine it is on.
   s.setAgentFixture({ ...base, id: "a1", title: "Local", activityMs: now - 5000, machine: "local" });
   s.setAgentFixture({ ...base, id: "buildbox:b1", title: "Remote", activityMs: now, machine: "buildbox" });
-  expect(s.sidebarOrder().map((a) => a.id)).toEqual(["a1", "buildbox:b1"]);
-  expect(s.machineGroups()!.map((g) => [g.slug, g.state])).toEqual([["local", "local"], ["buildbox", "offline"]]);
+  expect(s.sidebarOrder().map((a) => a.id)).toEqual(["buildbox:b1", "a1"]);
+  // buildbox is offline with an agent listed: a note over the list.
+  expect(s.machineNotes().map((g) => [g.slug, g.state])).toEqual([["buildbox", "offline"]]);
   expect(s.repoKey(s.agentById("a1")!)).toBe("/work/app");
   expect(s.repoKey(s.agentById("buildbox:b1")!)).toBe("buildbox:/work/app");
   expect(s.capsOf("a1").reveal).toBe(true);
@@ -318,13 +319,9 @@ test("store: ⌘1–9 follow the machines' order, keys tell machines apart, erro
   expect(s.agentOffline(s.agentById("buildbox:b1"))).toBe(true);
   expect(s.agentOffline(s.agentById("a1"))).toBe(false);
   expect(s.errorText(Object.assign(new Error("x"), { kind: "machine_offline" }), "buildbox:b1")).toBe("buildbox is offline");
-  // A search lists them flat (a remote row then carries its machine's badge).
-  s.setFilter("re");
-  expect(s.machineGroups()).toBe(null);
-  s.setFilter("");
 });
 
-test("store: an empty machine has no group (but one that needs you does, under All); a stuck machine's words", async () => {
+test("store: a machine gets a note when offline with agents, revoked or out of date; a stuck machine's words", async () => {
   const s = await import("./src/store");
   const caps = { reveal: false, openIn: false, pickers: false, clipboard: false };
   const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0 } as const;
@@ -335,10 +332,8 @@ test("store: an empty machine has no group (but one that needs you does, under A
     { slug: "old", name: "old", state: "revoked", caps },
   ]);
   s.setAgentFixture({ ...base, id: "buildbox:b1", title: "Remote", activityMs: Date.now(), machine: "buildbox" });
-  const slugs = s.machineGroups()!.map((g) => g.slug);
-  expect(slugs).toContain("buildbox");
-  expect(slugs).toContain("old");
-  expect(slugs).not.toContain("lab");
+  const slugs = s.machineNotes().map((g) => g.slug);
+  expect(slugs).toEqual(["old"]);
   expect(s.machineStuckText("old")).toBe("old revoked this Mac");
   expect(s.machineStuckText("lab")).toBe(undefined);
   s.setMachinesFixture([{ slug: "local", name: "Studio", state: "local", caps }, { slug: "buildbox", name: "buildbox", state: "incompatible", caps }]);
@@ -858,4 +853,25 @@ test("Shepherd's workers finish quietly: no done notification for one dispatched
   expect(attentionNotes(prev as any, [a({ dispatched: true })] as any, () => false)).toEqual([]);
   // Needing the user still says so.
   expect(attentionNotes(prev as any, [a({ dispatched: true, state: "blocked" })] as any, () => false).map((n) => n.kind)).toEqual(["needs"]);
+});
+
+test("Shepherd's workers fold together, and what last moved over a week ago folds as Earlier; the one selected still shows", async () => {
+  const s = await import("./src/store");
+  const caps = { reveal: true, openIn: true, pickers: true, clipboard: true };
+  s.setMachinesFixture([{ slug: "local", name: "Studio", state: "local", caps }]);
+  const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0, machine: "local" } as const;
+  const now = Date.now();
+  s.setAgentFixture({ ...base, id: "mine", title: "Mine", activityMs: now });
+  s.setAgentFixture({ ...base, id: "w1", title: "Worker", activityMs: now, dispatched: true, state: "working" } as any);
+  s.setAgentFixture({ ...base, id: "old1", title: "Old", activityMs: now - 30 * 86_400_000 });
+  expect(s.timeSections().shepherd.map((a) => a.id)).toContain("w1");
+  expect(s.timeSections().today.map((a) => a.id)).toContain("mine");
+  expect(s.timeSections().today.map((a) => a.id)).not.toContain("w1");
+  const ours = () => s.sidebarOrder().map((a) => a.id).filter((id) => ["mine", "w1", "old1"].includes(id));
+  expect(ours()).toEqual(["mine"]);
+  s.setFoldOpen("shepherd", true);
+  s.setFoldOpen("earlier", true);
+  expect(ours()).toEqual(["mine", "old1", "w1"]);
+  s.setFoldOpen("shepherd", false);
+  s.setFoldOpen("earlier", false);
 });

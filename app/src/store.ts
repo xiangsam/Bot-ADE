@@ -1305,7 +1305,7 @@ setInterval(() => {
   if (agents().some((a) => a.state === "working" || a.state === "starting")) clockNow.set(Date.now());
 }, 1000);
 
-export type TimeKey = "needs" | "pinned" | "working" | "today" | "yesterday" | "week" | "older";
+export type TimeKey = "needs" | "pinned" | "working" | "today" | "yesterday" | "week" | "older" | "shepherd";
 export const TIME_TITLES: Record<TimeKey, string> = {
   needs: "Needs You",
   pinned: "Pinned",
@@ -1314,8 +1314,11 @@ export const TIME_TITLES: Record<TimeKey, string> = {
   yesterday: "Yesterday",
   week: "Previous 7 Days",
   older: "Older",
+  shepherd: "Shepherd's Workers",
 };
-export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday", "week", "older"];
+export const TIME_ORDER: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday", "week", "older", "shepherd"];
+/** The sections shown open; the rest are folded (see FoldKey). */
+export const OPEN_SECTIONS: TimeKey[] = ["needs", "pinned", "working", "today", "yesterday"];
 
 /** The agents the sidebar lists: the chosen workspace's, matching the search. */
 const listedAgents = computed(() => {
@@ -1334,43 +1337,42 @@ function unlisted(a: Agent, sel: string | null) {
 /** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
 export const timeSections = computed(() => bySection(listedAgents()));
 
-/** One machine's agents in the sidebar, under its header. */
-export interface MachineGroup {
+/** A paired machine the sidebar has to say something about (offline with agents listed, revoked,
+ * out of date, its herdr-core down): one quiet line each over the list. A machine that is fine
+ * says nothing; its agents carry its name instead. */
+export interface MachineNote {
   slug: string;
   name: string;
   state: Machine["state"];
   lastSeenMs?: number;
-  sections: Record<TimeKey, Agent[]>;
 }
-/** With another machine paired, the sidebar lists each machine's agents under its own header,
- * this Mac first; a search lists them flat (each remote row with a badge). null: one flat list.
- * A machine with nothing listed has no header, except, under All, one that needs you (it revoked
- * this Mac, or needs an update). */
-export const machineGroups = computed<MachineGroup[] | null>(() => {
-  if (!remoteMachines().length || filter().trim()) return null;
-  const by = new Map<string, Agent[]>();
-  for (const a of listedAgents()) {
-    const slug = isRemote(a) ? a.machine! : "local";
-    by.set(slug, [...(by.get(slug) ?? []), a]);
-  }
-  const known = machines().map((m) => m.slug);
-  // Agents of a machine the list doesn't have (yet): their own group, after the others.
-  const slugs = ["local", ...known.filter((s) => s !== "local"), ...[...by.keys()].filter((s) => s !== "local" && !known.includes(s))];
-  const all = !selectedWorkspace();
-  return slugs
-    .map((slug) => {
-      const m = machineBySlug(slug);
-      return { slug, name: machineName(slug), state: m?.state ?? (slug === "local" ? "local" : "offline"), lastSeenMs: m?.lastSeenMs, sections: bySection(by.get(slug) ?? []) };
-    })
-    .filter((g) => by.has(g.slug) || (all && (g.state === "revoked" || g.state === "incompatible")));
+export const machineNotes = computed<MachineNote[]>(() => {
+  const listed = new Set(listedAgents().filter(isRemote).map((a) => a.machine!));
+  return machines()
+    .filter((m) => m.slug !== "local")
+    .filter((m) => m.state === "revoked" || m.state === "incompatible" || (listed.has(m.slug) && (m.state !== "online" || m.hcConnected === false)))
+    .map((m) => ({ slug: m.slug, name: machineName(m.slug), state: m.state, lastSeenMs: m.lastSeenMs }));
 });
+
+/** The folded groups at the list's end: Shepherd's workers, and what last moved over a week ago. */
+export type FoldKey = "shepherd" | "earlier";
+const foldOpenSig = signal<Record<FoldKey, boolean>>({ shepherd: false, earlier: false });
+export const foldOpen = (k: FoldKey) => foldOpenSig()[k];
+export const setFoldOpen = (k: FoldKey, open: boolean) => foldOpenSig.update((m) => ({ ...m, [k]: open }));
+/** What a folded group shows: all of it open; folded, only the agent selected. */
+export const foldShown = (k: FoldKey, list: Agent[]) => (foldOpen(k) ? list : list.filter((a) => a.id === selectedId()));
 
 function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   const t0 = today();
   const day = 86_400_000;
-  const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [] };
+  const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [], shepherd: [] };
   for (const a of list) {
     const s = sectionOf(a);
+    // Shepherd's own (dispatched, or handed over): its business, folded together, unless pinned.
+    if (isManagedAgent(a) && !a.pinned) {
+      out.shepherd.push(a);
+      continue;
+    }
     // A worktree's setup and servers are terminals, not agents at work: they sort by time,
     // except a setup that failed, which needs you.
     if ((s === "needs" || s === "working") && (!a.role || (s === "needs" && a.role === "setup"))) {
@@ -1388,6 +1390,7 @@ function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   const steady = (a: Agent) => (a.workingSinceMs != null && sectionOf(a) === "working" ? a.workingSinceMs : a.activityMs);
   out.working.sort((a, b) => steady(b) - steady(a));
   out.pinned.sort((a, b) => steady(b) - steady(a));
+  out.shepherd.sort((a, b) => steady(b) - steady(a));
   return out;
 }
 
@@ -1400,10 +1403,9 @@ export const workspaceWorktrees = computed(() => {
 /** The agents in the order the sidebar shows them. */
 export function sidebarOrder(): Agent[] {
   const bot = botRowAgent();
-  const listed = (s: Record<TimeKey, Agent[]>) => TIME_ORDER.flatMap((k) => s[k]);
-  // Machine by machine when the sidebar groups them, so ⌘1–9 follow what it shows.
-  const groups = machineGroups();
-  return [...(bot ? [bot] : []), ...(groups ? groups.flatMap((g) => listed(g.sections)) : listed(timeSections()))];
+  const s = timeSections();
+  // As it shows: the open sections, then what of each folded group shows.
+  return [...(bot ? [bot] : []), ...OPEN_SECTIONS.flatMap((k) => s[k]), ...foldShown("earlier", [...s.week, ...s.older]), ...foldShown("shepherd", s.shepherd)];
 }
 
 // ---- the personal bot -----------------------------------------------------

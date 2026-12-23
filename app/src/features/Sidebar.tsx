@@ -42,12 +42,17 @@ import { steady, stopAgent,
   workspaceWorktrees,
   agentOffline,
   isRemote,
-  machineGroups,
+  machineNotes,
+  foldOpen,
+  foldShown,
+  setFoldOpen,
+  OPEN_SECTIONS,
   machineName,
   offlineText,
   offlineCue,
   machineBySlug,
-  type MachineGroup,
+  type MachineNote,
+  type FoldKey,
   type TimeKey,
 } from "../store";
 import { machineDotClass, machineStateText } from "./Machines";
@@ -179,8 +184,8 @@ function AgentRow(props: { agent: () => Agent }) {
   const active = () => selected() || a().unread || a().state === "working" || a().state === "blocked";
   // Its machine out of reach: dimmed, and the tooltip says since when.
   const offline = () => agentOffline(a());
-  // A flat list (a search) with other machines paired: a remote row names its machine.
-  const badge = () => isRemote(a()) && !machineGroups();
+  // One list for every machine: a remote row names its machine, small, after its title.
+  const badge = () => isRemote(a());
   const hovered = signal(false);
   return (
     <View
@@ -214,7 +219,7 @@ function AgentRow(props: { agent: () => Agent }) {
         {a().title}
       </Text>
       <If when={badge()}>
-        <Text class="max-w-[72px] shrink-0 rounded-[4px] bg-hover px-1 text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        <Text class="max-w-[64px] shrink-0 text-[10px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(`On ${machineName(a().machine)}`)}>
           {machineName(a().machine)}
         </Text>
       </If>
@@ -256,42 +261,82 @@ function Section(props: { k: TimeKey; list: () => Agent[] }) {
   );
 }
 
-/** One list's sections: what needs you, what works, then by when it last moved. */
+/** The list: what needs you, what works, today and yesterday; then, folded, what last moved
+ * earlier and Shepherd's workers. */
 function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
   return (
     <View>
-      <Each of={TIME_ORDER} key={(k) => k}>
+      <Each of={OPEN_SECTIONS} key={(k) => k}>
         {(k) => <Section k={k()} list={() => props.of()[k()]} />}
       </Each>
+      <Fold k="earlier" title="Earlier" list={() => [...props.of().week, ...props.of().older]} />
+      <Fold k="shepherd" title={TIME_TITLES.shepherd} list={() => props.of().shepherd} />
     </View>
   );
 }
 
-/** A machine's header, when other machines are paired: its dot, its name, and where it stands
- * unless all is well. This Mac comes first, under its own name. */
-function MachineHeader(props: { group: MachineGroup }) {
-  const g = () => props.group;
-  // Online but its herdr-core is down: its terminals won't attach, so it says so.
-  const noHc = () => g().state === "online" && machineBySlug(g().slug)?.hcConnected === false;
-  const quiet = () => (g().state === "online" && !noHc()) || g().state === "local";
-  const stateText = () => (noHc() ? (machineBySlug(g().slug)?.hcProblem ?? "herdr-core not running") : machineStateText(g()));
+/** A folded group: its title with how many, and (Shepherd's) how many work or wait; opened, its
+ * rows. The agent selected shows even folded. */
+function Fold(props: { k: FoldKey; title: string; list: () => Agent[] }) {
+  const list = () => props.list();
+  const open = () => foldOpen(props.k);
+  const working = () => list().filter((a) => a.state === "working" || a.state === "starting").length;
+  const waiting = () => list().filter((a) => a.state === "blocked").length;
+  return (
+    <If when={list().length > 0}>
+      <View class="gap-[1px]">
+        <View
+          role="button"
+          focusable
+          onPress={() => setFoldOpen(props.k, !open())}
+          accessibilityLabel={`${props.title}, ${list().length}${working() ? `, ${working()} working` : ""}${waiting() ? `, ${waiting()} waiting` : ""}. ${open() ? "Hide" : "Show"}`}
+          accessibilityState={{ expanded: open() }}
+          class="mx-2 flex-row items-center gap-1 rounded-[6px] px-2 pb-1 pt-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Text class="text-[11px] font-medium text-faint">{props.title}</Text>
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={9} tint={tint("faint")} />
+          <View class="flex-1" />
+          <If when={!open() && waiting()}>
+            <View class="h-[6px] w-[6px] rounded-full bg-warning" />
+          </If>
+          <If when={!open() && working()}>
+            <Spinner size={9} role="faint" />
+          </If>
+          <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+            {String(list().length)}
+          </Text>
+        </View>
+        <Each of={foldShown(props.k, list())} key={(a) => a.id}>
+          {(a) => <AgentRow agent={a} />}
+        </Each>
+      </View>
+    </If>
+  );
+}
+
+/** A machine that needs a word (offline, revoked, out of date, its herdr-core down): one quiet line
+ * over the list. A press opens Settings ▸ Machines. */
+function MachineNoteRow(props: { note: MachineNote }) {
+  const n = () => props.note;
+  const m = () => machineBySlug(n().slug);
+  const noHc = () => n().state === "online" && m()?.hcConnected === false;
+  const stateText = () => (noHc() ? (m()?.hcProblem ?? "herdr-core not running") : machineStateText(n()));
   return (
     <View
-      class="mx-2 flex-row items-center gap-1.5 px-2 pb-0.5 pt-3.5"
-      role="header"
-      accessible
-      accessibilityLabel={`Machine ${g().name}, ${stateText()}`}
+      role="button"
+      focusable
+      onPress={() => openSettings("machines")}
+      accessibilityLabel={`Machine ${n().name}, ${stateText()}`}
+      tooltip={tip(stateText())}
+      class="mx-2 flex-row items-center gap-1.5 rounded-[6px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <View class={`h-[6px] w-[6px] rounded-full ${machineDotClass(g().state)}`} />
-      <Text class="min-w-0 flex-1 text-[12px] font-semibold text-muted-foreground" style={{ numberOfLines: 1 }}>
-        {g().name}
+      <View class={`h-[6px] w-[6px] rounded-full ${machineDotClass(noHc() ? "connecting" : n().state)}`} />
+      <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        {n().name}
       </Text>
-      {/* Short beside the name ("Offline"), the time it was last seen in the tooltip: the name keeps the room. */}
-      <If when={!quiet()}>
-        <Text class="shrink-0 text-[11px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(stateText())}>
-          {g().state === "offline" ? "Offline" : stateText()}
-        </Text>
-      </If>
+      <Text class="min-w-0 flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }}>
+        {n().state === "offline" ? "Offline" : stateText()}
+      </Text>
     </View>
   );
 }
@@ -546,7 +591,7 @@ function Footer() {
 
 export function Sidebar() {
   // A machine that revoked this Mac or needs an update keeps its header with no agents listed.
-  const empty = () => TIME_ORDER.every((k) => timeSections()[k].length === 0) && !machineGroups()?.length;
+  const empty = () => TIME_ORDER.every((k) => timeSections()[k].length === 0) && !machineNotes().length;
   effect(() => {
     if (primed) return;
     if (TIME_ORDER.some((k) => timeSections()[k].length)) primed = true;
@@ -620,16 +665,14 @@ export function Sidebar() {
             </If>
           }
         >
-          <If when={machineGroups()} else={<Sections of={timeSections} />}>
-            <Each of={machineGroups() ?? []} key={(g) => g.slug}>
-              {(g) => (
-                <View>
-                  <MachineHeader group={g()} />
-                  <Sections of={() => g().sections} />
-                </View>
-              )}
-            </Each>
+          <If when={machineNotes().length}>
+            <View class="pt-2">
+              <Each of={machineNotes()} key={(n) => n.slug}>
+                {(n) => <MachineNoteRow note={n()} />}
+              </Each>
+            </View>
           </If>
+          <Sections of={timeSections} />
         </If>
         </View>
         <WorktreesSection />

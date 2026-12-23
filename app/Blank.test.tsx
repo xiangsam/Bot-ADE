@@ -8,12 +8,12 @@ async function until(f: () => boolean) {
 
 test("a new session shows only while open until its first message; left blank, it goes", async () => {
   const app = await open("test/BlankHarness.tsx");
-  await app.waitFor("text:listed: a1,buildbox:b1,buildbox:s1");
+  await app.waitFor("text:listed: buildbox:b1,a1,buildbox:s1");
   await app.press("New");
   await until(() => line(app, "listed: ").includes("n3"));
   await app.press("Back");
   await app.waitFor("text:calls: agents.discard");
-  await app.waitFor("text:listed: a1,buildbox:b1,buildbox:s1");
+  await app.waitFor("text:listed: buildbox:b1,a1,buildbox:s1");
   // One written to stays after you leave it.
   await app.press("New");
   await until(() => line(app, "listed: ").includes("n3"));

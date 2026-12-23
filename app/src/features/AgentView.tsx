@@ -276,6 +276,7 @@ function Body(props: { id: string }) {
           terminal, which reattached and repainted, as often as the agent changed). */}
       <If when={view() === "terminal"}>
         <TerminalPane agentId={props.id} />
+        <Toasts strip />
       </If>
       <If when={view() === "today"}>
         <TodayView />
