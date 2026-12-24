@@ -11,7 +11,8 @@ import { aged, causedBy, changedFiles, check, findMap, cli as archCli, importsOf
 
 const dir = mkdtempSync(join(tmpdir(), "ade-arch-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
-const sh = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8" }).trim();
+// (No upkeep after a commit: it leaves a lock among the objects for a moment, and they are counted.)
+const sh = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false", ...a], { cwd, encoding: "utf8" }).trim();
 const put = (root: string, files: Record<string, string>) => {
   for (const [f, t] of Object.entries(files)) {
     mkdirSync(dirname(join(root, f)), { recursive: true });

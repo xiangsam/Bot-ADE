@@ -333,6 +333,52 @@ test("claude: a background shell runs until its notification, through an interru
   assert.deepEqual([row.status, row.result], ["error", 'Background command "Run tests" completed (exit code 1)']);
 });
 
+test("claude: a task ended by TaskStop, or from /tasks while Claude rests, is stopped at once", () => {
+  const p = new ClaudeProjector();
+  let n = 0;
+  const use = (id: string, name: string, input: unknown) => p.push(j({ type: "assistant", uuid: `a${++n}`, message: { content: [{ type: "tool_use", id, name, input }] } }));
+  const result = (id: string, content: string, toolUseResult?: unknown, is_error = false) => p.push(j({ type: "user", uuid: `u${++n}`, toolUseResult, message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error }] } }));
+  const shell = (id: string, task: string) => (use(id, "Bash", { command: "sleep 9", run_in_background: true }), result(id, `Command running in background with ID: ${task}. Output is being written to: /tmp/x`, { backgroundTaskId: task }));
+  const row = (r: any, id: string) => { const t = r.upserts.find((u: any) => u.id === id); return t && [t.status, t.result]; };
+  const stopped = (task: string, type: string) => JSON.stringify({ message: `Successfully stopped task: ${task} (sleep 9)`, task_id: task, task_type: type });
+  shell("s1", "b1");
+  shell("s2", "b2");
+  shell("s3", "b3");
+  use("w", "Workflow", { script: "x" });
+  result("w", "Workflow launched", { status: "async_launched", taskId: "w1", runId: "r" });
+  // A shell and a workflow get no notification; a sub-agent transcript has only the result's text.
+  use("t1", "TaskStop", { task_id: "b1" });
+  const r = result("t1", stopped("b1", "local_bash"), JSON.parse(stopped("b1", "local_bash")));
+  assert.deepEqual([row(r, "s1"), row(r, "s2"), row(r, "t1")![0]], [["error", "Stopped"], undefined, "done"]);
+  use("t2", "TaskStop", { task_id: "b2" });
+  assert.deepEqual(row(result("t2", stopped("b2", "local_bash")), "s2"), ["error", "Stopped"]);
+  use("t3", "TaskStop", { task_id: "w1" });
+  const w = result("t3", stopped("w1", "local_workflow")).upserts.find((u: any) => u.id === "w") as any;
+  assert.deepEqual([w.status, w.workflow.status], ["error", "killed"]);
+  // One that failed, or that names nothing here, stops nothing.
+  use("t4", "TaskStop", { task_id: "b3" });
+  assert.equal(row(result("t4", "No task found with ID: b3", undefined, true), "s3"), undefined);
+  use("t5", "TaskStop", { task_id: "zz" });
+  assert.equal(result("t5", stopped("zz", "local_bash")).upserts.length, 1);
+  // Stopped from Claude's own /tasks: queued, and delivered only with the next message.
+  const note = "<task-notification>\n<task-id>b3</task-id>\n<tool-use-id>s3</tool-use-id>\n<status>killed</status>\n<summary>Task \"x\" was stopped by the user</summary>\n</task-notification>";
+  assert.deepEqual(row(p.push(j({ type: "queue-operation", operation: "enqueue", content: note })), "s3"), ["error", 'Task "x" was stopped by the user']);
+  // What the user queues is no notification.
+  assert.equal(p.push(j({ type: "queue-operation", operation: "enqueue", content: "go on" })).upserts.length, 0);
+});
+
+test("codex: a background shell Codex no longer knows has ended", () => {
+  const p = new CodexProjector();
+  const out = (id: string, output: string) => p.push(j({ type: "response_item", payload: { type: "function_call_output", call_id: id, output } }));
+  p.push(cx.call("e1", "exec_command", { cmd: "npm run dev" }));
+  out("e1", "Process running with session ID 7\nOutput:\n");
+  p.push(cx.call("w0", "write_stdin", { session_id: 8, chars: "" }));
+  assert.ok(!out("w0", "write_stdin failed: Unknown process id 8").upserts.some((u) => u.id === "e1"));
+  p.push(cx.call("w1", "write_stdin", { session_id: 7, chars: "" }));
+  const e = out("w1", "write_stdin failed: Unknown process id 7").upserts.find((u) => u.id === "e1") as any;
+  assert.equal(e.status, "error");
+});
+
 test("codex: an exec_command left running is a background shell until write_stdin reads its end", () => {
   const p = new CodexProjector();
   const call = (id: string, name: string, args: unknown) => j({ type: "response_item", payload: { type: "function_call", call_id: id, name, arguments: JSON.stringify(args) } });

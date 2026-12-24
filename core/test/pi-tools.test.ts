@@ -180,4 +180,11 @@ test("Pi's chat: a sub-agent is an Agent row that runs until its reply; a backgr
   entry({ type: "message", message: { role: "assistant", stopReason: "toolUse", content: [call("c3", "subagent_message", { id: "reviewer", message: "Fix them" })] } });
   const again = entry({ type: "message", message: { role: "toolResult", toolCallId: "c3", toolName: "subagent_message", content: [{ type: "text", text: "Sent" }], details: { call: "c1" } } });
   assert.deepEqual(again.map((r) => [r.id, r.status]), [["c3", "done"], ["c1", "running"]]);
+  // Stopped by Pi: at once, not when the message comes after the turn. One that had ended stays as it was.
+  const stop = (id: string, name: string, call: string) => {
+    entry({ type: "message", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id, name, arguments: { id: "x" } }] } });
+    return entry({ type: "message", message: { role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: "Stopping x." }], details: { id: "x", call } } }).map((r) => [r.id, r.status]);
+  };
+  assert.deepEqual(stop("c4", "subagent_stop", "c1"), [["c4", "done"], ["c1", "error"]]);
+  assert.deepEqual(stop("c5", "background_stop", "c2"), [["c5", "done"]]);
 });

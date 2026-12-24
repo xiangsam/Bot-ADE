@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { clip, ranFor, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type TodoItem, type Usage } from "./chat.ts";
 import { TODO_MAX, Todos, todoItem, todoItems, todoTitle } from "./todos.ts";
 import { inlineImage } from "./images.ts";
-import { isTaskNotification, parseTaskNotification } from "./notifications.ts";
+import { isTaskNotification, parseTaskNotification, type TaskNotification } from "./notifications.ts";
 import { nameFromScriptPath, parseWorkflowMeta } from "./workflows.ts";
 import type { Goal } from "./providers.ts";
 
@@ -91,6 +91,9 @@ const TODO_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate"]);
 /** A launch note's "Label: value" line. */
 const noteLine = (text: string, label: string) => text.match(new RegExp(`^${label}: (.+)$`, "m"))?.[1]?.trim();
 
+/** Ends a background task (KillShell, KillBash: its older names). */
+const STOP_TOOLS = new Set(["TaskStop", "KillShell", "KillBash"]);
+
 export class ClaudeProjector {
   full = new Map<string, string>();
   /** It projects a sub-agent's own transcript (every line `isSidechain`), not a session's. */
@@ -104,6 +107,8 @@ export class ClaudeProjector {
   private agentTypes = new Map<string, string>();
   /** Agent calls whose sub-agent runs in the background: the core settles their rows. */
   background = new Set<string>();
+  /** Background tasks by Claude's id for them → the row that started each. */
+  private taskRows = new Map<string, string>();
   /** Workflow rows the core settled from the run's own final file: a later notification changes nothing. */
   finalized = new Set<string>();
   /** How full the context is after the latest reply. */
@@ -249,7 +254,6 @@ export class ClaudeProjector {
                 if (t.workflow && !b.is_error && (r?.status === "async_launched" || /^Workflow launched/.test(text))) {
                   // The run goes on in the background: the core follows its folder, and the
                   // launch note is not output.
-                  this.background.add(t.id);
                   const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
                   t.workflow = {
                     ...t.workflow,
@@ -261,6 +265,7 @@ export class ClaudeProjector {
                     status: "running",
                     startMs: ts ? Date.parse(ts) || undefined : undefined,
                   };
+                  this.runsOn(t.id, t.workflow.taskId);
                   upserts.push({ ...t });
                   continue;
                 }
@@ -270,8 +275,8 @@ export class ClaudeProjector {
                 if (agentId) t.sub = { ...t.sub, ref: `claude:${agentId}`, type: t.sub?.type ?? this.agentTypes.get(t.id) };
                 if (t.name === "Bash" && !b.is_error && (typeof r?.backgroundTaskId === "string" || /^Command running in background with ID/.test(text))) {
                   // A background shell (asked for, or a long command moved there): the row runs
-                  // until its task notification.
-                  this.background.add(t.id);
+                  // until its task notification, or the TaskStop that ends it.
+                  this.runsOn(t.id, typeof r?.backgroundTaskId === "string" ? r.backgroundTaskId : text.match(/with ID: (\w+)/)?.[1]);
                   t.bg = "shell";
                   upserts.push({ ...t });
                   continue;
@@ -279,13 +284,14 @@ export class ClaudeProjector {
                 if (!b.is_error && /^Async agent launched/.test(text)) {
                   // A background sub-agent: the row runs on (the core follows the sub-agent's own
                   // transcript) and its internal launch note is not output.
-                  this.background.add(t.id);
+                  this.runsOn(t.id, agentId);
                   if (agentId) upserts.push({ ...t });
                   continue;
                 }
                 t.status = b.is_error ? "error" : "done";
                 Object.assign(t, toolOutput(this.full, t.id, text), ranFor(t.ts, ts, t.name));
                 upserts.push({ ...t });
+                if (STOP_TOOLS.has(t.name) && !b.is_error) this.taskStopped(r?.task_id ?? r?.shell_id ?? text.match(/"(?:task|shell)_id":\s*"([^"]+)"/)?.[1], upserts);
               }
             } else if (b?.type === "text") texts.push(b.text);
             else if (b?.type === "image") {
@@ -298,6 +304,11 @@ export class ClaudeProjector {
         }
         break;
       }
+      case "queue-operation":
+        // A task's end is noted here at once; its message comes only with the next turn (a shell
+        // stopped from Claude's own /tasks while it rests waits for the user's next message).
+        if (o.operation === "enqueue" && typeof o.content === "string" && isTaskNotification(o.content)) this.notified(o.content, upserts);
+        break;
       case "attachment": {
         const at = o.attachment;
         // /goal's state: set (not met, a sentinel), achieved (met, with the hook's reason), or
@@ -442,15 +453,33 @@ export class ClaudeProjector {
     this.todos.set(t.id, t.todos);
   }
 
+  /** The row goes on in the background, as the task `task`. */
+  private runsOn(row: string, task: string | undefined) {
+    this.background.add(row);
+    if (task) this.taskRows.set(task, row);
+  }
+
+  /** TaskStop ended a task: Claude sends no notification for a shell or a workflow stopped so. */
+  private taskStopped(task: unknown, out: ChatItem[]) {
+    const t = this.tools.get(this.taskRows.get(String(task ?? "")) ?? "");
+    if (t?.status === "running") this.settle(t, { status: "killed" }, out);
+  }
+
   /** A background task's end: its row (Workflow, Agent) settles, with the task's result. */
   private notified(text: string, out: ChatItem[]) {
     const n = parseTaskNotification(text);
     const t = n?.toolUseId ? this.tools.get(n.toolUseId) : undefined;
-    if (!n || !t || this.finalized.has(t.id)) return;
+    if (n && t) this.settle(t, n, out);
+  }
+
+  private settle(t: Extract<ChatItem, { kind: "tool" }>, n: TaskNotification, out: ChatItem[]) {
+    if (this.finalized.has(t.id)) return;
+    // ("stopped": what a resumed Claude says of a task its last run left.)
+    const killed = n.status === "killed" || n.status === "stopped";
     if (t.bg === "shell") {
       // "Background command "Run tests" completed (exit code 1)": no result, the summary says it.
       t.status = n.status === "completed" && !/exit code [1-9]/.test(n.summary ?? "") ? "done" : "error";
-      Object.assign(t, toolOutput(this.full, t.id, n.summary ?? (n.status === "killed" ? "Stopped" : n.status)));
+      Object.assign(t, toolOutput(this.full, t.id, n.summary ?? (killed ? "Stopped" : n.status)));
       out.push({ ...t });
       return;
     }
@@ -464,7 +493,7 @@ export class ClaudeProjector {
       const u = n.usage;
       t.workflow = {
         ...t.workflow,
-        status: ok ? "completed" : n.status === "killed" ? "killed" : "failed",
+        status: ok ? "completed" : killed ? "killed" : "failed",
         durationMs: u?.durationMs ?? t.workflow.durationMs,
         tokens: u?.tokens ?? t.workflow.tokens,
         toolCalls: u?.toolUses ?? t.workflow.toolCalls,

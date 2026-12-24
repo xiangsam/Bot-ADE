@@ -165,8 +165,8 @@ export function resolver(files: Iterable<string>, names: Names = {}, blockOf: (f
   }
   const folders = new Set<string>(["."]);
   for (const f of all) for (let d = posix.dirname(f); !folders.has(d); d = posix.dirname(d)) folders.add(d);
-  const js = (base: string) => {
-    const p = posix.normalize(base);
+  /** `p`: as posix.join gives it, so already normal. */
+  const js = (p: string) => {
     if (p.startsWith("../") || !folders.has(posix.dirname(p))) return undefined;
     const bare = p.replace(/\.[mc]?jsx?$/, "");
     for (const x of [p, ...["ts", "tsx", "js", "jsx", "mts", "mjs", "vue", "svelte"].flatMap((e) => [`${p}.${e}`, `${bare}.${e}`]), ...["ts", "tsx", "js", "jsx"].map((e) => `${p}/index.${e}`)]) if (all.has(x)) return x;

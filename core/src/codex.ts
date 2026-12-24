@@ -973,9 +973,12 @@ export class CodexProjector {
     this.stdinCalls.delete(t.id);
     const code = head.match(/Process exited with code (-?\d+)/)?.[1];
     const row = this.tools.get(this.shells.get(session) ?? "");
-    if (code === undefined || !row || row.status !== "running") return;
+    // Codex no longer has it: it ended without a word (Codex was quit and resumed since).
+    const gone = /unknown process id/i.test(head);
+    if ((code === undefined && !gone) || !row || row.status !== "running") return;
     this.shells.delete(session);
     row.status = code === "0" ? "done" : "error";
+    if (gone) row.result ||= "Stopped";
     upserts.push({ ...row });
   }
 

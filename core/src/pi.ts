@@ -296,6 +296,12 @@ export class PiProjector {
           row.status = "running";
           upserts.push({ ...row });
         }
+        // Stopped: the message of its end comes only once this turn is over.
+        const ended = t.name === "background_stop" || t.name === "subagent_stop" ? this.tools.get(String(d.call ?? "")) : undefined;
+        if (ended?.status === "running") {
+          this.taskEnded(ended, { status: "stopped" });
+          upserts.push({ ...ended });
+        }
       }
     } else if (m.role === "toolResult") {
       const t = this.tools.get(m.toolCallId);

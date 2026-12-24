@@ -1406,6 +1406,7 @@ export class AgentManager extends EventEmitter {
         }
         continue;
       }
+      if (s.tasks.size && s.term.created_ms) this.settleShells(s, s.term.created_ms);
       const def = PROVIDERS[s.provider];
       if (!def.reportsStatus && s.provider !== "shell") {
         // Codex: look for a menu on screen when the transcript is quiet.
@@ -2540,7 +2541,14 @@ export class AgentManager extends EventEmitter {
       const hc = this.needHc();
       for (const tid of s.tasks) {
         const it = s.items.get(tid);
-        if (it?.kind === "tool" && it.bg === "shell" && it.status === "running" && it.term) await hc.call("terminal.kill", { terminal: it.term }).catch(() => {});
+        if (it?.kind !== "tool" || it.bg !== "shell" || it.status !== "running" || !it.term) continue;
+        const killed = await hc.call("terminal.kill", { terminal: it.term }).then(() => true, () => false);
+        // (Its message comes only once Pi's turn is over; it may have settled the row meanwhile.)
+        const now = s.items.get(tid);
+        if (!killed || now?.kind !== "tool" || now.status !== "running") continue;
+        const next: ChatItem = { ...now, status: "error", result: "Stopped", resultChars: undefined };
+        if (s.upsert(next) && this.openChats.has(s.id)) this.emitItems(s, [next]);
+        this.markDirty(s.id);
       }
       return {};
     }
@@ -3094,12 +3102,14 @@ export class AgentManager extends EventEmitter {
     return out.filter((t) => kept.has(t));
   }
 
-  /** The CLI ended: its background shells ended with it. */
-  private settleShells(s: Session) {
+  /** The CLI ended: its background shells ended with it. `before`: only those started before the
+   * CLI that runs now (one resumed or forked), whose transcript may never say they ended. */
+  private settleShells(s: Session, before = Infinity) {
     const changed: ChatItem[] = [];
     for (const id of s.tasks) {
       const it = s.items.get(id);
       if (it?.kind !== "tool" || it.bg !== "shell" || it.status !== "running") continue;
+      if (before !== Infinity && !(Date.parse(it.ts ?? "") < before)) continue;
       const next: ChatItem = { ...it, status: "error", result: "The CLI ended before its command finished", resultChars: undefined };
       if (s.upsert(next)) changed.push(next);
     }

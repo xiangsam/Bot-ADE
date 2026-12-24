@@ -68,3 +68,25 @@ test("a foreground tool still running, or nothing in the background, keeps the m
   q.flush();
   assert.deepEqual(q.sent, []);
 });
+
+test("a resumed CLI's transcript that never says a shell ended: it ended with the CLI before it", () => {
+  const r = rig();
+  const started = Date.parse("2026-12-24T10:00:00Z");
+  r.s.term.created_ms = started;
+  const shell = (id: string, ms: number) => r.s.upsert({ id, kind: "tool", name: "exec_command", title: id, status: "running", bg: "shell", ts: new Date(ms).toISOString() });
+  shell("old", started - 60_000);
+  shell("new", started + 60_000);
+  r.mgr.housekeeping();
+  assert.deepEqual([r.s.items.get("old").status, r.s.items.get("new").status], ["error", "running"]);
+});
+
+test("Stop Background Terminals on a Pi that works: the rows of what ended stop at once", async () => {
+  const r = rig();
+  r.s.provider = "pi";
+  r.mgr.hc = { async call(_m: string, p: any) { if (p.terminal === "t2") throw new Error("no"); return {}; } };
+  const shell = (id: string, term: string) => r.s.upsert({ id, kind: "tool", name: "background_run", title: id, status: "running", bg: "shell", term });
+  shell("one", "t1");
+  shell("two", "t2");
+  await r.mgr.stopShells("a");
+  assert.deepEqual([r.s.items.get("one").status, r.s.items.get("one").result, r.s.items.get("two").status], ["error", "Stopped", "running"]);
+});
