@@ -60,6 +60,8 @@ test("a permission prompt is answered with a tap", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("text:Connected to Studio");
   await app.press("label:Deploy the site, Needs you");
+  // A swarm's posts are a card, not the user's bubble.
+  await app.waitFor("text:From the board");
   await app.waitFor("label:The agent asks");
   expect(app.texts()).toContain("RUN COMMAND");
   expect(app.texts()).toContain("Run this command?");

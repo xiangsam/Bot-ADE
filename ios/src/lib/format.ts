@@ -123,3 +123,8 @@ export const stripFeed = (text: string): string => (text.includes("<shepherd-fee
  * starts with its block). Shown as a quiet note, never as the user's bubble. */
 export const isDreamItem = (it: { kind: string; text?: string; dream?: string }): boolean =>
   it.kind === "user" && (!!it.dream || /^\s*<shepherd-dream\b/.test(it.text ?? ""));
+
+/** How an agent stands on this phone: a coordinator whose swarm asks the user something needs them. */
+export const standing = <S extends string>(a: { state: S; swarm?: { ask?: string } }): S | "blocked" => (a.swarm?.ask ? "blocked" : a.state);
+/** What a swarm's board (or its coordinator) wrote into a member's chat: not the user's words. */
+export const isBoardItem = (it: { kind: string; swarm?: { kind: string } }): boolean => it.kind === "user" && !!it.swarm && it.swarm.kind !== "start";

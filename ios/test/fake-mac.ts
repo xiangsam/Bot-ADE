@@ -61,6 +61,7 @@ function initialAgents(): Agent[] {
     agent({ id: "bot3", title: "Release notes", role: "bot", thread: { kind: "custom" }, unread: true, activityMs: now - 30_000 }),
     agent({ id: "a1", title: "Fix the login form", model: "Opus", modeLabel: "Manual", effort: "high" }),
     agent({ id: "a2", title: "Deploy the site", state: "blocked", prompt: PROMPT, statusMsg: "Run this command?", activityMs: now - 5_000 }),
+    agent({ id: "a3", title: "Port the docs", swarm: { id: "sw1", name: "coordinator", ask: "parser: Keep the old anchors?" }, activityMs: now - 60_000 }),
     agent({ id: "buildbox:b1", title: "Port the parser", machine: "buildbox", provider: "codex", providerLabel: "Codex", state: "working", activity: "Reading the lexer", activityMs: now - 15_000 }),
     agent({ id: "buildbox:s1", title: "Remote shell", machine: "buildbox", provider: "shell", providerLabel: "Terminal" }),
   ];
@@ -74,6 +75,7 @@ const CHATS: Record<string, ChatItem[]> = {
   ],
   a2: [
     { id: "u1", kind: "user", text: "Deploy the site" },
+    { id: "sw1", kind: "user", text: "@parser: Lexer done.", swarm: { kind: "posts", posts: [{ seq: 3, from: "parser", text: "Lexer **done**." }] } },
     { id: "t1", kind: "tool", name: "Bash", title: "npm test", detail: "npm test", status: "running" },
   ],
   bot1: [

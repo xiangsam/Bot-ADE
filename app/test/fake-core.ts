@@ -2,7 +2,7 @@
 // with namespaced agents, playing the hub's methods and events in process (no core runs). A
 // harness installs it before it imports the app, then drives it with its own buttons ("Play …").
 import { signal } from "nsh";
-import { core, type Agent, type ChatItem, type Machine, type PhoneSettings } from "../src/lib/core";
+import { core, type Agent, type ChatItem, type Machine, type PhoneSettings, type Swarm, type SwarmPost } from "../src/lib/core";
 
 const NO_CAPS = { reveal: false, openIn: false, pickers: false, clipboard: false };
 const ALL_CAPS = { reveal: true, openIn: true, pickers: true, clipboard: true };
@@ -120,6 +120,12 @@ export const state = {
   fail: {} as Record<string, string>,
   /** The machine drops 500 ms after the next folder check is answered (fs.isDir). */
   offlineAfterCheck: false,
+  /** The swarms and their boards (test/SwarmHarness.tsx fills them). */
+  swarms: [] as Swarm[],
+  /** Reading a board fails. */
+  loseBoards: false,
+  boards: {} as Record<string, SwarmPost[]>,
+  chats: CHATS,
   /** Shepherd's nightly dream, as dream.get gives it. */
   dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
 };
@@ -379,6 +385,47 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents.push(t);
       emit("agents", { agents: state.agents, full: true });
       return t;
+    }
+    case "swarms.list":
+      return state.swarms;
+    case "swarm.board": {
+      if (state.loseBoards) throw fail("lost", "The connection was lost.");
+      const posts = state.boards[p.id] ?? [];
+      return { id: p.id, seq: posts.at(-1)?.seq ?? 0, posts: posts.filter((x) => x.seq > (p.since || 0)) };
+    }
+    case "swarm.start": {
+      if (String(p.task).includes("[refused]")) throw fail("refused", "It already coordinates a swarm.");
+      const a = p.agent ? state.agents.find((x) => x.id === p.agent)! : agent({ id: `n${state.agents.length}`, title: p.task, cwd: p.create.cwd, items: 0 });
+      const s: Swarm = { id: `sw${state.swarms.length + 1}`, title: String(p.task).slice(0, 40), goal: p.task, status: "active", createdMs: Date.now(), updatedMs: Date.now(), coordinator: a.id, seq: 0, members: [{ name: "coordinator", agent: a.id }], tasks: [], links: [] };
+      state.swarms = [s, ...state.swarms];
+      const led = { ...a, state: "working" as const, turn: a.turn + 1, workingSinceMs: Date.now(), swarm: { id: s.id, name: "coordinator" } };
+      state.agents = p.agent ? state.agents.map((x) => (x.id === a.id ? led : x)) : [...state.agents, led];
+      emit("swarms", { swarms: state.swarms });
+      emit("agents", { agents: state.agents, full: true });
+      emit("chat.items", { id: a.id, items: [{ id: `start-${s.id}`, kind: "user", text: p.task, ts: new Date().toISOString(), swarm: { kind: "start" } }] });
+      return { swarm: s, agent: led };
+    }
+    case "swarm.post":
+      if (m === "swarm.post" && p.ask && state.swarms.find((s) => s.id === p.id)?.ask?.seq !== p.ask) throw fail("refused", "The question you were answering is closed.");
+    case "swarm.dismiss":
+    case "swarm.pause":
+    case "swarm.resume":
+    case "swarm.end":
+    case "swarm.remove": {
+      const verb = m.slice(6);
+      state.swarms = state.swarms.map((s) => {
+        if (s.id !== p.id) return s;
+        if (verb === "post") {
+          const posts = state.boards[s.id] ?? [];
+          state.boards[s.id] = [...posts, { seq: s.seq + 1, from: "you", to: ["coordinator"], text: p.text, ms: Date.now() }];
+          return { ...s, seq: s.seq + 1, ask: undefined };
+        }
+        if (verb === "dismiss") return { ...s, ask: undefined, stalled: undefined };
+        if (verb === "remove") return { ...s, members: s.members.map((x) => (x.name === p.name ? { ...x, removed: true } : x)) };
+        return { ...s, status: verb === "pause" ? ("paused" as const) : verb === "resume" ? ("active" as const) : ("done" as const), ...(verb === "end" ? { endedMs: Date.now() } : {}) };
+      });
+      emit("swarms", { swarms: state.swarms });
+      return null;
     }
     case "threads.archive":
       if (state.agents.find((a) => a.id === p.id)?.thread?.kind === "general") throw fail("refused", "The Inbox can't be archived.");

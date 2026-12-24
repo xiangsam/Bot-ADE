@@ -597,3 +597,31 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - **A composer's footer, narrow (itself under 680 pt):** the language and Hand Over are glyphs alone; under 600 pt the mode too. What is on the left gives way; the context meter and Send never move.
 - **A quote** leads to its message, which is tinted once: in the Inbox the bubble, or the text's column; in a chat the column.
 - **Files under a reply:** one closed line with its counts; opened, a row a file.
+
+## Swarms (v0.18.109)
+
+- **What it is:** several agents on one task, talking on one board. It stands beside Shepherd, not under it: the bot
+  runs the user's work across projects; a swarm is one task's team, started by the user, seen on its own board.
+- **Starting:** `/swarm <task>` in any coding agent's chat (first in the slash list), New Swarm… (the + menu, File, ⌘K),
+  or the swarm button on the start screen. That agent coordinates; the task is the user's bubble, "Started a swarm" over it.
+- **Sidebar:** workers sit under their coordinator on tree lines, by their name in the swarm. The coordinator's row
+  stands where the swarm does (a question or a blocked worker: Needs You; anyone at work: Working). Its chevron, ← and →
+  fold it; a finished swarm folds itself. Folded, the selected worker and those that need the user show.
+- **Strip:** one 38 pt card over the composer of every member's chat: dots that take turns while someone works, the title,
+  "1 working · 2 waiting", "profiler needs you" (orange, opens that chat), "waiting for your reply" (orange, with the question under it, "1 of 2" when more wait, Reply and Dismiss), a ring of tasks done.
+  A press opens the pane. Finished, it can be closed, and goes by itself after an hour.
+- **Pane** (380 pt, one side pane at a time): **Board** (sender, chevron, whom it names, the time; names in the accent open
+  that chat; a post over 700 characters or 14 lines folds; "New" after what was read; the field answers the question shown, else
+  goes to the coordinator; a name no one has is refused, and the text stays; "profiler gets it when its turn ends" under
+  a post of the user's that waits), **Members** (state, model, tasks, last words), **Map** (the coordinator over two columns of workers;
+  an arrow's weight is how many posts went that way).
+- **In a chat** the board's posts and a worker's brief are a card, never the user's bubble: ↑, the ruler, Go Back and Copy
+  leave them out.
+- **Quiet:** a turn the board began isn't news. The user is told when a member asks (`@you`), when one is blocked, when all
+  went quiet with the task unfinished, when the coordinator's CLI ended, and when it is finished.
+- **The user's words always arrive:** `done` is refused over a post of theirs no one was given; a post wakes a stopped
+  coordinator and continues a paused swarm; an answer written in the coordinator's chat takes the open questions along.
+- **An answer goes to the question it was begun for**, never to the next one: closed meanwhile, it is refused and the text
+  stays. In little room the strip gives up, in order: the counts and Coordinator, "name in", "waiting for your reply" beside
+  "profiler needs you", then the ring; under 340 pt the question's buttons go under it.
+- **iPhone:** no board; a question stands on the coordinator ("Needs you") and over its field.

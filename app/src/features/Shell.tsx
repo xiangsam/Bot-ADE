@@ -5,7 +5,8 @@ import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from 
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { installedOn, lastProvider, newScratch, startHere } from "./NewMenu";
-import { setNewWorkspaceOpen, setResumeOpen } from "../store";
+import { createSwarm, newAsSwarm, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm } from "../store";
+import { swarmTask } from "../lib/swarms";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { keyLabel, shortcutOf } from "../lib/commands";
@@ -149,10 +150,24 @@ export function EmptyState() {
   const footerWidth = signal(1000);
   const modeName = () => modes()?.options.find((o) => o.id === mode())?.label ?? `Default ${(modes()?.label ?? "mode").toLowerCase()}`;
   const missing = () => (machine() ? !installedOn(provider(), machine()) : cliMissing(provider()));
+  // As a swarm: the button (or New Swarm…) turned it on, or the message begins with /swarm.
+  const canSwarm = () => provider() !== "shell" && !machine();
+  const swarming = () => canSwarm() && (newAsSwarm() || swarmTask(text()) !== undefined);
+  // New Swarm… after a terminal, or a CLI that isn't here: one that can coordinate.
+  effect(() => {
+    if (!newAsSwarm() || (provider() !== "shell" && !cliMissing(provider()))) return;
+    const can = (["claude", "codex", "pi"] as const).find((p) => !cliMissing(p));
+    if (can) lastProvider.set(can);
+  });
   /** `original`: the first message as typed (its translation failed). */
   const start = async (original = false) => {
-    const prompt = text().trim();
+    const typedText = text().trim();
     if (busy() || !ready()) return;
+    const asked = swarmTask(typedText);
+    if (asked !== undefined && machine() && provider() !== "shell") return toast("A swarm runs on this Mac: choose a project here.", "info");
+    const swarm = swarming();
+    const prompt = swarm ? asked ?? typedText : typedText;
+    if (swarm && !prompt) return toast("Say what the swarm should do", "info");
     if (uploading()) return toast("Wait for the files to finish attaching", "info");
     if (missing()) return machine() ? toast(`${label()} isn't installed on ${machineName(machine()!)}`, "info") : showInstall(provider() as "claude" | "codex" | "pi");
     // Without a folder (a first run), the folder picker asks for one right here; what was typed stays.
@@ -162,14 +177,18 @@ export function EmptyState() {
       chosen.set({ path: r.path });
     }
     busy.set(true);
+    // New Swarm… opened again while this one starts: that screen is the next one's.
+    const opened = startFocusRequest();
+    const again = () => startFocusRequest() !== opened && newAsSwarm();
     try {
       // A terminal takes no first message: what was typed is kept, to paste or send later.
       const shell = provider() === "shell";
       // Its message stays in the field until its translation is here; one that fails starts nothing.
       // First of all: the files and choices below are then taken as they show when it goes.
       const lostFiles = failedAttachments(NEW_DRAFT);
-      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !uploading());
+      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !uploading(), typedText);
       if (!said) return;
+      if (swarm && machine()) return void toast("A swarm runs on this Mac: choose a project here.", "info");
       if (failedAttachments(NEW_DRAFT) !== lostFiles) {
         clearOut(NEW_DRAFT);
         return void toast("Not started: a file couldn't be attached. Your message is still in the field.", "error");
@@ -200,13 +219,15 @@ export function EmptyState() {
       const went = sent.filter((f) => files().some((x) => x.key === f.key));
       for (const f of sent) removeAttachment(NEW_DRAFT, f.key);
       const at = Date.now();
-      const a = await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
+      const extra = { images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) };
+      const a = swarm ? await createSwarm({ ...p, ...extra }, first.text) : await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
       if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
       // Gone to another agent while it started: they stay there.
-      if (a && !selectedAgentId()) select(a.id);
+      if (a && !selectedAgentId() && !again()) select(a.id);
       else if (a) toast(`Started ${a.title || label()}`, "info", { label: "Open", run: () => (closeSettings(), select(a.id)) });
       // (Typed on meanwhile: that stays.)
-      if (a && !shell) text.set(text().trim().startsWith(prompt) ? text().trim().slice(prompt.length).trim() : text());
+      if (a && !shell) text.set(text().trim().startsWith(typedText) ? text().trim().slice(typedText.length).trim() : text());
+      if (a && swarm) again() || setNewAsSwarm(false);
       else if (!a) restoreAttachments(NEW_DRAFT, went);
     } finally {
       busy.set(false);
@@ -279,7 +300,7 @@ export function EmptyState() {
         <View class="items-center gap-2">
           <Text class="text-[26px] font-semibold text-foreground">What should we work on?</Text>
           <Text class="max-w-[460px] text-center text-[14px] leading-[20px] text-muted-foreground">
-            {`${label()} runs as the real CLI, as a chat or in its terminal.`}
+            {swarming() ? `${label()} coordinates: it splits the task, adds workers and brings their results together.` : `${label()} runs as the real CLI, as a chat or in its terminal.`}
           </Text>
         </View>
         <View class="w-[680px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
@@ -319,7 +340,7 @@ export function EmptyState() {
                 });
               } else field?.insertText(e.text);
             }}
-            placeholder={missing() ? `${label()} isn't installed on ${machine() ? machineName(machine()!) : "this Mac"}` : provider() === "shell" ? "Return opens a terminal" : `Message ${label()}`}
+            placeholder={missing() ? `${label()} isn't installed on ${machine() ? machineName(machine()!) : "this Mac"}` : provider() === "shell" ? "Return opens a terminal" : swarming() ? "What should the swarm do?" : `Message ${label()}`}
             accessibilityLabel={`First message for ${label()}`}
             class="max-h-[200px] min-h-[52px] px-3.5 pb-1 pt-3 text-[15px] leading-[22px] text-foreground"
           />
@@ -367,6 +388,22 @@ export function EmptyState() {
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}
             <View class="shrink-0 flex-row items-center gap-1">
+            <If when={canSwarm()}>
+              <IconButton
+                icon="swarm"
+                label={swarming() ? "Starts a Swarm" : "Start a Swarm"}
+                tone={swarming() ? "accent" : "muted"}
+                size="small"
+                selected={swarming()}
+                onPress={() => {
+                  // Typed as a command: turning it off takes the command away, not the task.
+                  const task = swarmTask(text());
+                  if (task !== undefined) text.set(task);
+                  setNewAsSwarm(task !== undefined ? false : !newAsSwarm());
+                  field?.focus();
+                }}
+              />
+            </If>
             <If when={provider() !== "shell"}>
               <IconButton
                 icon="paperclip"
@@ -447,6 +484,7 @@ export function CommandPalette() {
     const a = selected();
     const list: { id: string; label: string; group: string; shortcut?: string; keywords?: string[] }[] = [
       { id: "new", label: "New Agent", group: "Actions", shortcut: shortcutOf("newAgent") },
+      { id: "swarm", label: "New Swarm…", group: "Actions", keywords: ["team", "agents", "parallel", "collaborate"] },
       { id: "workspace", label: "New Workspace…", group: "Actions", keywords: ["folder", "project", "machine", "remote"] },
       { id: "resume", label: "Resume Session…", group: "Actions", keywords: ["session", "id", "resume", "continue"] },
       { id: "scratch", label: "New Scratch Agent", group: "Actions", shortcut: shortcutOf("newScratch"), keywords: ["no project", "scratch", "temporary"] },
@@ -492,6 +530,7 @@ export function CommandPalette() {
     const a = selected();
     if (id === "new") startHere();
     else if (id === "scratch") newScratch();
+    else if (id === "swarm") startNewSwarm();
     else if (id === "workspace") setNewWorkspaceOpen(true);
     else if (id === "resume") setResumeOpen(true);
     else if (id === "archived") setArchiveOpen(true, "archived");

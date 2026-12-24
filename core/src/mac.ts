@@ -107,6 +107,18 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "dream.get": () => mgr.dream(),
     "dream.set": (p) => mgr.setDream(p ?? {}),
     "dream.run": () => mgr.runDream(Date.now(), { force: true }),
+    // Swarms: teams of agents on one task, with a board the app shows (swarm.ts). This Mac's agents only.
+    "swarms.list": () => mgr.swarms.views(),
+    "swarm.start": (p) => (mgr.noteUserActivity(), mgr.startSwarm(p)),
+    "swarm.board": (p) => mgr.swarms.board(String(p.id), Number(p.since) || 0),
+    "swarm.post": (p) => (mgr.noteUserActivity(), mgr.swarms.userPost(String(p.id), String(p.text ?? ""), typeof p.ask === "number" ? p.ask : undefined)),
+    "swarm.dismiss": (p) => mgr.swarms.dismiss(String(p.id), Number(p.ask) || undefined),
+    "swarm.pause": (p) => mgr.swarms.pause(String(p.id)),
+    "swarm.resume": (p) => mgr.swarms.resume(String(p.id)),
+    "swarm.end": (p) => mgr.swarms.stop(String(p.id)),
+    "swarm.remove": (p) => mgr.swarms.remove(mgr.swarms.need(String(p.id)), String(p.name)),
+    // `ade swarm …`, from a member's terminal.
+    "cli.swarm": (p) => mgr.swarms.command(mgr.agentOfTerminal(typeof p.caller === "string" ? p.caller : undefined), p),
     "fs.chooseFolder": (p) => chooseFolder(p?.prompt),
     "fs.chooseFiles": (p) => chooseFiles(p?.prompt),
     // The start page's pasted files, kept until the agent they go to starts (agents.create images).

@@ -30,7 +30,8 @@ import { findSession, listSessions, said, saidStream, type CliSession } from "./
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { applyWorkerProfile, workerProfiles, botAllow, botDir, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look } from "./swarm.ts";
+import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -80,6 +81,8 @@ export const L = {
   /** The script's name (the row's title can be renamed). */
   script: "ade-script",
   port: "ade-port",
+  /** A swarm's worker: the swarm's id and its name there ("sw_1/parser"). */
+  swarm: "ade-swarm",
 } as const;
 
 /** A worktree as the app shows it. */
@@ -116,8 +119,10 @@ export function mergeWorkflow(prev: WorkflowRun, next: WorkflowRun): WorkflowRun
 export function stripFeed(it: Extract<ChatItem, { kind: "user" }>): Extract<ChatItem, { kind: "user" }> {
   if (isDreamText(it.text)) return { ...it, text: "Nightly dream", dream: dreamDate(it.text) || "dream" };
   const text = stripInboxFeed(it.text);
-  return text === it.text ? it : { ...it, text };
+  return swarmItem(text === it.text ? it : { ...it, text });
 }
+/** The user's words in a message read from a transcript, without what ADE put before them. */
+const ownWords = (text: string) => swarmText(stripInboxFeed(text));
 
 function withTextImages(it: Extract<ChatItem, { kind: "user" }>): ChatItem {
   if (!/\.(png|jpe?g|gif|webp|heic|tiff?|bmp)\b/i.test(it.text)) return it;
@@ -166,8 +171,9 @@ const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => 
   mode: labels?.[L.mode],
   effort: labels?.[L.effort],
   fast: labels?.[L.fast] === "1",
-  // The bot runs `ade` without asking each time, and each thread is told which one it is.
-  allow: labels?.[L.role] === "bot" ? botAllow() : undefined,
+  // The bot runs `ade` without asking each time, and each thread is told which one it is. Any other
+  // Claude Code runs only `ade swarm` so: the core refuses it to an agent that isn't in a swarm.
+  allow: labels?.[L.role] === "bot" ? botAllow() : labels?.[L.provider] === "claude" && existsSync(cliPath()) ? [`Bash(${cliPath()} swarm:*)`, `Bash(${cliPath()} swarm *)`] : undefined,
   systemPrompt: labels?.[L.role] === "bot" ? threadPrompt(threadKindOf(labels), labels[L.project], labels[L.title]) : undefined,
 });
 
@@ -232,6 +238,9 @@ export interface AgentView {
   blank?: boolean;
   /** Shepherd's: handed over to it, or dispatched by it and not taken over. */
   managed?: boolean;
+  /** The swarm it is in and its name there ("coordinator", or a worker's); `quiet`: its latest turn was
+   * the board's, not the user's, so its end isn't news. */
+  swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   state: AgentState;
   statusKind?: string | null;
   statusMsg?: string;
@@ -611,11 +620,15 @@ export const CHAT_OPEN = 80;
 /** A page of earlier items. */
 export const CHAT_WINDOW = 120;
 /** An ended agent's chat this long is put away while it isn't open (see `shelve`). */
+/** A bot thread rests this long before it is restarted for new instructions. */
+const GUIDE_REST_MS = 20_000;
 /** Auto-snooze's default: an agent idle four hours has its CLI stopped. */
 export const SNOOZE_IDLE_DEFAULT = 240;
 /** A worker of Shepherd's whose result the bot already heard rests after ten idle minutes (or the
  * user's shorter limit; never when auto-snooze is off). */
 export const SNOOZE_SHEPHERD_DONE = 10;
+/** A CLI that hasn't reported in this long after its start is typed into anyway. */
+const START_SLOW_MS = 30_000;
 const SHELVE_MIN = 2_000;
 /** A long chat just left is kept this long, so going back to it shows it at once (not read again). */
 export const SHELVE_AFTER_MS = 15 * 60_000;
@@ -648,6 +661,122 @@ export class AgentManager extends EventEmitter {
   private reconnecting = false;
   state = new StateStore();
   connected = false;
+  /** Teams of agents on one task (swarm.ts). */
+  swarms = new Swarms({
+    bin: cliPath(),
+    look: (id) => this.swarmLook(id),
+    create: (p) => this.create(p as Parameters<AgentManager["create"]>[0]),
+    send: (id, text) => this.send(id, text),
+    archive: (id) => this.archive(id),
+    interrupt: (id) => this.interrupt(id),
+    find: (key) => [...this.sessions.values()].find((s) => s.term.labels?.[L.swarm] === key)?.id,
+    dropPending: (id) => {
+      const s = this.sessions.get(id);
+      if (!s?.pendingPrompt) return;
+      s.pendingImages = undefined;
+      this.setPending(s, undefined);
+      this.markDirty(id);
+    },
+    rename: (id, title) => this.rename(id, title),
+    changed: () => this.swarmsChanged(),
+    log: (s) => this.emit("log", s),
+  });
+  private swarmTimer?: NodeJS.Timeout;
+  private swarmsChanged() {
+    this.swarmTimer ??= setTimeout(() => {
+      this.swarmTimer = undefined;
+      // What an agent's row says of its swarm may have changed with it.
+      for (const sw of this.swarms.list) if (sw.status !== "done" || Date.now() - sw.updatedMs < 5000) for (const m of sw.members) if (m.agent && this.sessions.has(m.agent)) this.markDirty(m.agent);
+      this.emit("swarms", { swarms: this.swarms.views() });
+    }, 80);
+  }
+  private swarmLook(id: string): Look | undefined {
+    const s = this.sessions.get(id);
+    if (!s) return undefined;
+    const state = this.viewState(s);
+    const labels = s.term.labels ?? {};
+    const asleep = state === "ended" && !!this.state.state.asleep?.includes(id);
+    return {
+      state,
+      // (A message just typed takes a moment to show as a turn; Codex's shows only in its transcript.)
+      resting: (state === "idle" || state === "done") && !s.prompt && !s.pendingPrompt && !s.waking && !s.flushingQueue && !this.state.state.queue?.[id]?.length && Date.now() - (s.lastSendMs ?? 0) > 5000,
+      pending: !!s.pendingPrompt,
+      background: s.bgWaiting,
+      asleep,
+      turn: s.term.turn ?? 0,
+      reply: () => {
+        this.unshelve(s);
+        const all: ChatItem[] = s.list();
+        return all
+          .slice(all.findLastIndex((it) => it.kind === "user") + 1)
+          .flatMap((it) => (it.kind === "assistant" ? [it.text] : []))
+          .at(-1);
+      },
+      fresh: () => {
+        if (s.pendingPrompt || (s.term.turn ?? 0) > 0) return false;
+        this.unshelve(s);
+        return !(s.list() as ChatItem[]).some((it) => it.kind === "user");
+      },
+      why: state === "ended" ? s.exitReason : state === "error" ? s.term.status?.msg ?? undefined : undefined,
+      endedMs: s.term.finished_ms ?? undefined,
+      named: s.customTitle,
+      cwd: s.term.cwd,
+      provider: s.provider,
+      // As it runs now: a change made since its start is on its labels, or in its mode's name.
+      model: s.modelAsked?.id ?? labels[L.model],
+      mode: MODES[s.provider]?.options.find((o) => o.label === s.modeNow)?.id ?? labels[L.mode],
+      effort: s.effortNow ?? labels[L.effort],
+      branch: this.worktreeOf(s)?.branch,
+    };
+  }
+
+  /** Whether a member of a swarm under way is a Codex kept off the socket by its sandbox. */
+  private inSandbox(id: string | undefined): boolean {
+    const s = id ? this.sessions.get(id) : undefined;
+    return s?.provider === "codex" && s.term.state === "live" && this.swarmLook(id!)?.mode !== "full-access";
+  }
+  swarmMailOpen(): boolean {
+    // (Once a swarm is finished only a turn under way may still need it: the coordinator given more to do.)
+    return this.swarms.list.some((sw) => sw.members.some((m) => !m.removedMs && this.inSandbox(m.agent) && (sw.status !== "done" || this.swarmLook(m.agent!)?.state === "working")));
+  }
+  /** `ade swarm …` left as a file: only from such a Codex. */
+  async swarmMail(p: Record<string, unknown>): Promise<unknown> {
+    const caller = this.agentOfTerminal(typeof p?.caller === "string" ? p.caller : undefined);
+    if (!this.inSandbox(caller)) throw new HcError("Shepherd isn't running, or this agent isn't in a swarm.", "refused");
+    return this.swarms.command(caller, p);
+  }
+
+  /** The user starts a swarm: this agent (or a new one) coordinates it. */
+  async startSwarm(p: { agent?: string; create?: Parameters<AgentManager["create"]>[0]; task: string; images?: string[] }) {
+    const task = String(p.task ?? "").trim();
+    if (!task) throw new HcError("Say what the swarm should do: /swarm <task>.", "refused");
+    if (!existsSync(cliPath())) throw new HcError("Shepherd's `ade` command isn't installed here, and a swarm's members talk through it. Restart Shepherd, then try again.", "refused");
+    const message = openingMessage(cliPath(), task);
+    if (p.create) {
+      if (!["claude", "codex", "pi"].includes(p.create.provider)) throw new HcError("Claude Code, Codex or Pi can coordinate a swarm.", "refused");
+      // (Named for the task at once: the CLIs would name it after the guide.)
+      const agent = await this.create({ ...p.create, title: swarmTitle(task), prompt: message, role: undefined, dispatcher: undefined });
+      const swarm = this.swarms.begin(agent.id, task, { ownsChat: true });
+      return { swarm: this.swarms.view(swarm), agent: this.view(this.need(agent.id)) };
+    }
+    const id = String(p.agent ?? "");
+    const s = this.sessions.get(id);
+    if (!s) throw new HcError("A swarm runs on this Mac: start it from an agent here.", "not_found");
+    if (!["claude", "codex", "pi"].includes(s.provider) || s.term.labels?.[L.role]) throw new HcError("Start a swarm from a Claude Code, Codex or Pi chat.", "refused");
+    if (s.pendingPrompt) throw new HcError("It hasn't got its last message yet. Try again in a moment.", "refused");
+    if (this.viewState(s) === "blocked") throw new HcError("Answer its question first.", "refused");
+    // (An empty chat has no name of its own yet.)
+    const blank = this.isBlank(s);
+    const swarm = this.swarms.begin(id, task, { ownsChat: blank });
+    try {
+      if (blank) await this.rename(id, swarm.title);
+      await this.send(id, message, p.images ?? []);
+    } catch (e) {
+      this.swarms.drop(swarm.id);
+      throw e;
+    }
+    return { swarm: this.swarms.view(swarm), agent: this.view(s) };
+  }
 
   async start() {
     // Housekeeping runs whether or not the first connection succeeds.
@@ -1249,6 +1378,7 @@ export class AgentManager extends EventEmitter {
     this.followForks();
     this.followBackgroundWaits();
     this.followQueues();
+    this.swarms.tick();
     for (const s of this.sessions.values()) {
       if (s.term.state !== "live") {
         if (!s.shellsSettled) {
@@ -1376,10 +1506,16 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Send the first message once the CLI is ready for input. */
+  /** A CLI just started that hasn't said it is there: what is typed now can lose its Enter. (One
+   * that never says so is taken as ready after half a minute.) */
+  private notReady(s: Session): boolean {
+    return PROVIDERS[s.provider].reportsStatus && !s.term.status?.state && Date.now() - s.createdMs < START_SLOW_MS;
+  }
+
   private async maybeFlush(s: Session) {
     if (s.flushing) return;
     if (PROVIDERS[s.provider].reportsStatus) {
-      if (this.viewState(s) === "idle") this.flushPending(s);
+      if (this.viewState(s) === "idle" && !this.notReady(s)) this.flushPending(s);
       return;
     }
     // Codex reports no status: wait for its composer on screen, never send into a menu.
@@ -1624,6 +1760,8 @@ export class AgentManager extends EventEmitter {
     if (!text || !this.hc) return;
     // In a new worktree the first message waits for its setup (installs and the like) to end.
     if (this.setupRunning(this.worktreeOf(s)?.id)) return;
+    // Its swarm is paused: so does the message.
+    if (this.swarms.holds(s.id)) return;
     s.pendingPrompt = undefined;
     const withImages = s.pendingImages;
     const hc = this.hc;
@@ -1685,6 +1823,7 @@ export class AgentManager extends EventEmitter {
     const wt = this.worktreeOf(s);
     const turn = s.term.turn ?? 0;
     const seen = this.state.state.seenTurn[s.id] ?? 0;
+    const swarm = this.swarms.tag(s.id, turn);
     const firstUser = (s.firstUser() ?? s.shelved?.firstUser) as any;
     const working = state === "working" || state === "starting";
     if (!working) s.workingSince = undefined;
@@ -1728,6 +1867,7 @@ export class AgentManager extends EventEmitter {
       title,
       blank: this.isBlank(s, firstUser) || undefined,
       managed: this.shepherds(s) || undefined,
+      swarm,
       state,
       statusKind: s.term.status?.kind ?? (s.prompt ? "permission" : null),
       statusMsg: s.term.status?.msg ?? s.prompt?.question.split("\n")[0],
@@ -1736,7 +1876,7 @@ export class AgentManager extends EventEmitter {
       turn,
       // Shepherd's workers (dispatched, or handed over) report to it: their turns aren't news for
       // the user, only a Mark as Unread is.
-      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s)) || !!this.state.state.markedUnread?.includes(s.id),
+      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s) && !swarm?.quiet) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
       asleep: (state === "ended" && this.state.state.asleep?.includes(s.id)) || undefined,
       resumeAtMs: this.state.state.resumeAt?.[s.id]?.at,
@@ -1753,7 +1893,7 @@ export class AgentManager extends EventEmitter {
       // Its first message waits (for a worktree's setup), or some message has gone to the CLI.
       firstWaiting: s.pendingPrompt ? true : undefined,
       // Its text, so the chat shows the message at once, before the CLI has it.
-      firstText: s.pendingPrompt && !s.sentAny ? s.pendingPrompt.slice(0, 4000) : undefined,
+      firstText: s.pendingPrompt && !s.sentAny ? swarmText(s.pendingPrompt).slice(0, 4000) : undefined,
       sentAny: s.sentAny || !!s.firstUser() || !!s.shelved?.firstUser ? true : undefined,
     };
   }
@@ -1811,6 +1951,8 @@ export class AgentManager extends EventEmitter {
     role?: "bot";
     /** The agent that dispatched it (the bot), told when it finishes or needs the user. */
     dispatcher?: string;
+    /** A swarm's worker: its place there (see `L.swarm`). */
+    swarm?: string;
     /** A bot's thread: its kind and a project thread's key. */
     thread?: { kind: ThreadKind; project?: string };
     /** A worker: the key of the project thread its news goes to. */
@@ -1819,10 +1961,12 @@ export class AgentManager extends EventEmitter {
     scratch?: boolean;
   }): Promise<AgentView> {
     const hc = this.needHc();
+    // What the user asked, for the names of folders and branches.
+    const words = p.prompt ? swarmText(p.prompt).trim() : "";
     if (!isProvider(p.provider)) throw new Error(`unknown provider ${p.provider}`);
     if (p.scratch) {
       if (p.worktree) throw new Error("A scratch agent has no repository to make a worktree of.");
-      p = { ...p, cwd: await newScratch(p.title || p.prompt) };
+      p = { ...p, cwd: await newScratch(p.title || words) };
     }
     if (!p.cwd || !existsSync(p.cwd) || !statSync(p.cwd).isDirectory()) throw new Error(`Folder not found: ${p.cwd}`);
     if (p.model?.trim() && !validModel(p.model.trim())) throw new Error(`“${p.model.trim()}” isn't a model name.`);
@@ -1836,9 +1980,9 @@ export class AgentManager extends EventEmitter {
     const joined = repo ? this.state.state.worktrees?.find((w) => w.repo === repo && w.branch === p.worktree!.branch!.trim() && existsSync(w.path)) : undefined;
     if (joined) wt = joined;
     else if (p.worktree) {
-      const name = p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim().split("\n")[0] || "work";
+      const name = p.worktree.name?.trim() || p.title?.trim() || words.split("\n")[0] || "work";
       const reserved = this.state.state.archived.flatMap((x) => (x.worktree ? [x.cwd] : []));
-      const named = !!(p.worktree.branch?.trim() || p.worktree.name?.trim() || p.title?.trim() || p.prompt?.trim());
+      const named = !!(p.worktree.branch?.trim() || p.worktree.name?.trim() || p.title?.trim() || words);
       wt = await createWorktree({ repo: p.cwd, name, branch: p.worktree.branch, base: p.worktree.base, reserved, provisional: !named, prefix: this.branchPrefix() });
       copyIncluded(wt.repo, wt.path, readConfig(wt.repo).include);
       wt.agentId = id;
@@ -1854,6 +1998,7 @@ export class AgentManager extends EventEmitter {
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: p.provider };
     if (sid) labels[L.session] = sid;
     if (p.title) labels[L.title] = p.title;
+    if (p.swarm) labels[L.swarm] = p.swarm;
     if (wt) labels[L.worktree] = wt.id;
     if (p.role) labels[L.role] = p.role;
     if (p.dispatcher) labels[L.dispatcher] = p.dispatcher;
@@ -2253,8 +2398,15 @@ export class AgentManager extends EventEmitter {
       s.waking = waking;
       return waking;
     }
+    // Its CLI is still starting (a thread resumed for its new instructions, on a slow start): the
+    // message goes once it says it is ready.
+    if (s.term.state === "live" && s.provider !== "shell" && !s.pendingPrompt && this.notReady(s) && (text.trim() || images.length)) {
+      this.setPending(s, [text, images.map(pathArg).join(" ")].filter((x) => x.trim()).join("\n"));
+      this.markDirty(s.id);
+      return { started: true };
+    }
     // Its first message (or the one that woke it) still waits for the CLI: this one goes after it.
-    if (s.term.state === "live" && s.pendingPrompt && !text.startsWith("/") && (text.trim() || images.length)) {
+    if (s.term.state === "live" && s.pendingPrompt && (!text.startsWith("/") || this.notReady(s)) && (text.trim() || images.length)) {
       this.queueMessage(s.id, text, images);
       return { started: false, queued: true };
     }
@@ -2432,7 +2584,22 @@ export class AgentManager extends EventEmitter {
    * (see flushPending): after its first idle, or Codex's composer on screen. A second message sent
    * meanwhile waits in the queue behind it (see `send`). */
   private async wakeWith(s: Session, text: string, images: string[]) {
+    // One it never got, as its CLI ended while it still started: that one first, this one after it.
+    const held = s.pendingPrompt;
     await this.startAgain(s);
+    if (held) {
+      this.setPending(s, held);
+      const next = text.trim() || images.length ? this.queueMessage(s.id, text, images).key : undefined;
+      this.markDirty(s.id);
+      try {
+        await this.staysUp(s);
+      } catch (e) {
+        // This one goes back to its sender; the held one, said to be on its way, still waits.
+        if (next) this.unqueue(s.id, next);
+        throw e;
+      }
+      return { started: true, woke: true };
+    }
     if (!text.trim() && !images.length) {
       await this.staysUp(s);
       return { started: false };
@@ -3389,6 +3556,11 @@ export class AgentManager extends EventEmitter {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address });
+    // A message it hadn't got yet is stopped with it: never sent before the next one.
+    if (s.pendingPrompt) {
+      s.pendingImages = undefined;
+      this.setPending(s, undefined);
+    }
     // Stopped by the user: ended as they asked, not snoozed.
     this.wake(id);
     this.markDirty(id);
@@ -3420,13 +3592,18 @@ export class AgentManager extends EventEmitter {
    * on it, idle since before `cutoff`, and a session its CLI can resume. */
   private maySnooze(s: Session, cutoff: number): boolean {
     if (s.provider !== "claude" && s.provider !== "codex" && s.provider !== "pi") return false;
-    if (s.term.labels?.[L.role]) return false;
+    if (s.term.labels?.[L.role] || this.openChats.has(s.id)) return false;
+    return this.mayStop(s, cutoff);
+  }
+
+  /** Whether its CLI can be stopped now and resumed later with nothing lost. */
+  private mayStop(s: Session, cutoff: number): boolean {
     if (s.term.state !== "live") return false;
     const st = this.viewState(s);
     if (st !== "idle" && st !== "done") return false;
     if (s.prompt || s.pendingPrompt || s.rewinding || s.typing || s.flushingQueue) return false;
     if (this.state.state.queue?.[s.id]?.length || this.state.state.resumeAt?.[s.id]) return false;
-    if (this.openChats.has(s.id) || [...this.streams.values()].some((t) => t.agentId === s.id)) return false;
+    if ([...this.streams.values()].some((t) => t.agentId === s.id)) return false;
     if (this.turnJobs.has(s.id) || this.busyEarly.has(s.id)) return false;
     // Its background sub-agents and shells would end with the CLI.
     for (const id of s.tasks) if (s.items.get(id)?.kind === "tool" && (s.items.get(id) as { status: string }).status === "running") return false;
@@ -3472,7 +3649,7 @@ export class AgentManager extends EventEmitter {
     const done: string[] = [];
     try {
       for (const s of [...this.sessions.values()]) {
-        const wait = this.shepherdDone(s) ? Math.min(mins, SNOOZE_SHEPHERD_DONE) : mins;
+        const wait = this.shepherdDone(s) || this.swarms.finished(s.id) ? Math.min(mins, SNOOZE_SHEPHERD_DONE) : mins;
         if (!this.maySnooze(s, now - wait * 60_000)) continue;
         // Marked first, so the end the kill brings shows as a snooze, not an exit.
         this.state.state.asleep = [...(this.state.state.asleep ?? []).filter((x) => x !== s.id), s.id];
@@ -3496,6 +3673,9 @@ export class AgentManager extends EventEmitter {
   /** Stop an agent and keep it in the archive; with `forget` (a worktree's own terminals), it just goes. */
   async archive(id: string, o: { forget?: boolean } = {}) {
     const hc = this.needHc();
+    this.need(id);
+    // A swarm's workers go with its coordinator.
+    for (const w of this.swarms.archiving(id)) await this.archive(w).catch((e) => this.emit("log", `archive ${w}: ${e.message}`));
     const s = this.need(id);
     const v = this.view(s);
     if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address }).catch(() => {});
@@ -3552,6 +3732,7 @@ export class AgentManager extends EventEmitter {
     this.closeSubagents(id);
     this.sessions.delete(id);
     this.openChats.delete(id);
+    if (this.swarms.of(id)) this.swarmsChanged();
     this.emit("agent.removed", { id });
   }
 
@@ -3596,7 +3777,7 @@ export class AgentManager extends EventEmitter {
         if ((it.kind !== "user" && it.kind !== "assistant") || !it.text) continue;
         // A transcript read here still has the General thread's feed before the user's words.
         if (it.kind === "user" && ((it as { dream?: string }).dream || isDreamText(it.text))) continue;
-        const text = it.kind === "user" ? stripInboxFeed(it.text) : it.text;
+        const text = it.kind === "user" ? ownWords(it.text) : it.text;
         const at = exact ? text.indexOf(needle) : text.toLowerCase().indexOf(needle);
         if (at < 0) continue;
         const from = Math.max(0, at - 40);
@@ -3800,7 +3981,8 @@ export class AgentManager extends EventEmitter {
     const users: { id: string; text: string; n: number; images?: number }[] = [];
     for (const key of s.order) {
       const it = s.items.get(key);
-      if (it?.kind !== "user") continue;
+      // (A swarm's posts and briefs aren't the user's messages.)
+      if (it?.kind !== "user" || (it.swarm && it.swarm.kind !== "start")) continue;
       // A reply's own words, not the message it quotes ("> …" and an empty line above them).
       const line = (it.text ?? "").replace(it.images ? /^> [^\n]*(?:\n\n|$)/ : /^> [^\n]*\n\n(?=\s*\S)/, "").split("\n").find((l) => l.trim())?.trim() ?? "";
       users.push({ id: it.id, text: line.length > 120 ? `${line.slice(0, 120)}…` : line, n: users.length + 1, ...(it.images ? { images: it.images } : {}) });
@@ -4446,6 +4628,9 @@ export class AgentManager extends EventEmitter {
     this.state.state.seenTurn[a.id] = 0;
     this.state.save();
     const s = this.adopt({ ...t, labels, cwd: t.cwd ?? a.cwd })!;
+    // Its swarm's workers come back with it.
+    for (const w of this.swarms.restoring(a.id)) this.restoreArchived(w).catch((e) => this.emit("log", `restore ${w}: ${e.message}`));
+    if (this.swarms.of(a.id)) this.swarmsChanged();
     return this.view(s);
   }
 
@@ -4943,7 +5128,7 @@ export class AgentManager extends EventEmitter {
       .list()
       .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
       .slice(-Math.max(1, Math.min(50, n)))
-      .map((it) => ({ role: it.kind, text: it.kind === "user" && (it.dream || isDreamText(it.text)) ? "(ADE's nightly dream: a digest of the day, then the rewrite of MEMORY.md and PROJECTS.md)" : snippet(it.kind === "user" ? stripInboxFeed(it.text) : it.text, full ? Infinity : 2000), ts: it.ts }));
+      .map((it) => ({ role: it.kind, text: it.kind === "user" && (it.dream || isDreamText(it.text)) ? "(ADE's nightly dream: a digest of the day, then the rewrite of MEMORY.md and PROJECTS.md)" : snippet(it.kind === "user" ? ownWords(it.text) : it.text, full ? Infinity : 2000), ts: it.ts }));
     return { id: t.id, title: t.kind === "general" ? "Inbox" : v.title, kind: t.kind, project: t.project, state: v.state, messages };
   }
 
@@ -5030,13 +5215,74 @@ export class AgentManager extends EventEmitter {
     return feed ? `${feed}\n\n${text}` : text;
   }
 
+  // ---- the bot's instructions after an update -----------------------------------------------
+
+  private guideWritten = false;
+  private guiding = false;
+  /** After an update the bot's instructions are written anew, and each of its threads whose CLI
+   * started before they last changed is stopped and resumed once it rests: Claude Code reads them as
+   * a session starts, and its conversation goes on. One that is busy, or whose terminal is open, is
+   * looked at again on the next tick. */
+  async tickGuides(now = Date.now()): Promise<string[]> {
+    if (!this.hc || !this.connected || this.guiding || !this.botSessions().length) return [];
+    this.guiding = true;
+    const done: string[] = [];
+    try {
+      if (!this.guideWritten) prepareBotFolder();
+      this.guideWritten = true;
+      const since = guideMs();
+      for (const s of this.botSessions()) {
+        if (s.createdMs >= since || s.waking || s.resuming || !this.mayStop(s, now - GUIDE_REST_MS)) continue;
+        // (The dream counts its turns, which start again with the CLI.)
+        if (this.dreaming || this.dreamState().pending?.id === s.id) continue;
+        // A message sent meanwhile waits for it (see `send`).
+        const again = this.restartIdle(s);
+        s.waking = again.finally(() => (s.waking = undefined));
+        try {
+          await s.waking;
+          done.push(s.id);
+          this.emit("log", `new instructions for ${s.id}`);
+        } catch (e) {
+          this.emit("log", `new instructions for ${s.id}: ${(e as Error).message}`);
+        }
+      }
+    } finally {
+      this.guiding = false;
+    }
+    return done;
+  }
+
+  /** Stop its CLI and resume the same conversation. If it doesn't come back, a message wakes it. */
+  private async restartIdle(s: Session) {
+    const unread = this.view(s).unread;
+    const address = s.term.address;
+    // Marked first, so the end the kill brings shows as a snooze, not an exit.
+    this.state.state.asleep = [...(this.state.state.asleep ?? []).filter((x) => x !== s.id), s.id];
+    this.state.save();
+    try {
+      await this.needHc().call("terminal.kill", { terminal: address });
+      for (const until = Date.now() + 5000; s.term.state === "live"; await new Promise((r) => setTimeout(r, 40)))
+        if (Date.now() > until) throw new Error("its CLI didn't stop");
+    } catch (e) {
+      this.wake(s.id);
+      throw e;
+    }
+    await this.startAgain(s);
+    // The new CLI counts turns from zero: what wasn't read yet stays so.
+    if (unread) this.markUnread(s.id);
+    await this.staysUp(s);
+    for (const until = Date.now() + 5000; this.viewState(s) === "starting" && Date.now() < until; ) await new Promise((r) => setTimeout(r, 40));
+  }
+
   // ---- the bot's routines ---------------------------------------------------
 
   private routineTimer?: ReturnType<typeof setInterval>;
   /** Look for due routines every 30 s while the core runs (the Mac's core only). */
   startRoutines() {
     if (this.routineTimer) return;
-    this.routineTimer = setInterval(() => void this.tickRoutines(), 30_000);
+    const guides = () => void this.tickGuides().catch((e) => this.emit("log", `instructions: ${e.message}`));
+    this.routineTimer = setInterval(() => (void this.tickRoutines(), guides()), 30_000);
+    setTimeout(guides, 8_000).unref?.();
     this.routineTimer.unref?.();
     setTimeout(() => void this.tickRoutines(), 5_000).unref?.();
     // The routines' tick sends the resumes too.
@@ -5222,7 +5468,7 @@ export class AgentManager extends EventEmitter {
         title: t.kind === "general" ? "Inbox" : (t.title ?? v.title),
         key: t.kind === "general" ? "inbox" : (t.project ?? t.title ?? t.id.slice(0, 8)),
         activityMs: v.activityMs,
-        messages: after.slice(-4).map((it) => ({ role: it.kind, text: it.kind === "user" ? stripInboxFeed(it.text) : it.text })),
+        messages: after.slice(-4).map((it) => ({ role: it.kind, text: it.kind === "user" ? ownWords(it.text) : it.text })),
       });
     }
     const workers: DigestWorker[] = [];
@@ -5340,6 +5586,8 @@ export class AgentManager extends EventEmitter {
           dispatchedByBot: !!a.dispatched,
           // Its worker now: one the user took over isn't, one they handed over is.
           yours: this.shepherds(this.need(a.id)),
+          // In a team of its own (the user's swarm), which its coordinator runs.
+          swarm: a.swarm ? `@${a.swarm.name} in “${this.swarms.need(a.swarm.id).title}”` : undefined,
           waitingFor: a.prompt ? { question: a.prompt.question, options: a.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
           lastReply: a.lastText,
           activity: new Date(a.activityMs).toISOString(),

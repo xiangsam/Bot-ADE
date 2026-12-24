@@ -46,3 +46,11 @@ test("offline: the banner says so with Try Again, Send is off; back online on re
   await app.press("Try Again");
   await app.waitFor("text:Connected to Studio");
 });
+
+test("a coordinator whose swarm asks something needs you: the question in the list and over the field", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Port the docs, Needs you");
+  expect(app.texts()).toContain("parser: Keep the old anchors?");
+  await app.press("label:Port the docs, Needs you");
+  await app.waitFor("label:The swarm asks: parser: Keep the old anchors?");
+});

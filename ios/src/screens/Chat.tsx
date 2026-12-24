@@ -3,7 +3,7 @@
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
 import { cleanup, computed, effect, keyboardFrame, List, safeArea, signal, Text, View } from "nsh";
 import { AlertDialog, Input, TextView } from "nsh/base";
-import { firstLine, isDreamItem } from "../lib/format";
+import { standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
 import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
@@ -95,6 +95,8 @@ function ToolRow(props: { item: () => Tool }) {
   );
 }
 
+const boardOf = (it: ChatItem) => (it.kind === "user" ? it.swarm?.posts : undefined);
+
 function Item(props: { item: () => ChatItem }) {
   const it = () => props.item();
   // The user's message, the one it answers apart.
@@ -105,8 +107,29 @@ function Item(props: { item: () => ChatItem }) {
       <If when={it().kind === "user" && isAdeNote((it() as { text: string }).text)}>
         <Text class="px-5 py-1 text-[13px] text-faint" style={{ numberOfLines: 1 }}>{`⚡ ${noteHead((it() as { text: string }).text)}`}</Text>
       </If>
-      <If when={it().kind === "user" && !isDreamItem(it() as any) && !isAdeNote((it() as { text: string }).text)}>
+      {/* A swarm's posts, or a worker's brief: a card, not the user's bubble. */}
+      <If when={isBoardItem(it() as any)}>
+        <View class="px-4 py-1.5">
+          <View class="gap-1.5 rounded-[14px] border border-line bg-card px-3.5 py-2.5">
+            <Text class="text-[13px] font-medium text-muted-foreground">{boardOf(it()) ? "From the board" : "Brief from the coordinator"}</Text>
+            <Each of={boardOf(it()) ?? [{ seq: 0, from: "", text: (it() as { text: string }).text }]} key={(p) => p.seq}>
+              {(p) => (
+                <View class="gap-0.5">
+                  <If when={p().from}>
+                    <Text class="text-[14px] font-semibold text-foreground">{p().from === "you" ? "You" : p().from === "monitor" ? "Shepherd" : p().from}</Text>
+                  </If>
+                  <TextView markdown={p().text} links="report" classes={markdownClasses("text-[15px] leading-[21px]")} />
+                </View>
+              )}
+            </Each>
+          </View>
+        </View>
+      </If>
+      <If when={it().kind === "user" && !isBoardItem(it() as any) && !isDreamItem(it() as any) && !isAdeNote((it() as { text: string }).text)}>
         <View class="items-end gap-1 px-4 py-1.5">
+          <If when={(it() as { swarm?: unknown }).swarm}>
+            <Text class="text-[13px] text-faint">Started a swarm</Text>
+          </If>
           <If when={splitAttached((it() as { text: string }).text).files.length}>
             <FileChips files={splitAttached((it() as { text: string }).text).files} />
           </If>
@@ -376,7 +399,7 @@ export function Chat(props: { id: string; onBack: () => void; onOpen?: (id: stri
     const a = agent();
     if (!a) return undefined;
     const where = a.role === "bot" ? "Shepherd" : `${a.providerLabel} · ${machineName(a.machine)}`;
-    return `${where} · ${stateLabel(a.state, a.unread)}`;
+    return `${where} · ${stateLabel(standing(a), a.unread)}`;
   };
   const offline = () => status().state !== "online" || agent()?.machineState === "offline";
   return (
@@ -467,6 +490,12 @@ export function Chat(props: { id: string; onBack: () => void; onOpen?: (id: stri
       </If>
       <If when={agent()?.prompt}>
         <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} />
+      </If>
+      {/* What a worker of its swarm asks: an answer sent here reaches it through the coordinator. */}
+      <If when={agent()?.swarm?.ask}>
+        <View class="border-t border-line bg-warning-tint px-4 py-2" accessible accessibilityLabel={`The swarm asks: ${agent()?.swarm?.ask ?? ""}`}>
+          <Text class="text-[14px] leading-[20px] text-foreground" style={{ numberOfLines: 5 }}>{agent()?.swarm?.ask ?? ""}</Text>
+        </View>
       </If>
       <If when={agent()}>
         <Composer agent={() => agent()!} inbox={inbox()} />

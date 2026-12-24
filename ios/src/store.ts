@@ -7,7 +7,7 @@ import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote
 import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
 import type { Agent, ChatItem, Machine } from "./lib/types.ts";
-import { stripFeed } from "./lib/format.ts";
+import { isBoardItem, standing, stripFeed } from "./lib/format.ts";
 
 export const DEVICE_NAME = "iPhone";
 
@@ -248,7 +248,7 @@ export const threads = computed((): ThreadRow[] => {
 });
 
 const HIDDEN_ROLES = new Set(["bot", "setup", "service", "script"]);
-const needs = (a: Agent) => a.state === "blocked";
+const needs = (a: Agent) => standing(a) === "blocked";
 const busy = (a: Agent) => a.state === "working" || a.state === "starting";
 /** Sent to from this phone: not blank, whatever the Mac's list still says. */
 const written = new Set<string>();
@@ -430,7 +430,7 @@ function onItems(d: { id: string; items: ChatItem[] }) {
       if (i === undefined) {
         index.set(it.id, list.length);
         list.push(it);
-        if (it.kind === "user") arrived++;
+        if (it.kind === "user" && !isBoardItem(it)) arrived++;
       } else list[i] = it;
     }
     return { ...c, [d.id]: list };
@@ -464,7 +464,7 @@ function forgetArrived(id: string) {
   const at = l.after ? items.findIndex((it) => it.id === l.after) + 1 : 0;
   // Its place isn't held: the latest rows, by when they were written (clocks a minute apart).
   const since = at > 0 ? items.slice(at) : items.slice(-12).filter((it) => !(Date.parse(it.ts ?? "") < l.sentMs - 60_000));
-  if (since.some((it) => it.kind === "user" && words(it.text).startsWith(words(l.text)))) lost = undefined;
+  if (since.some((it) => it.kind === "user" && !isBoardItem(it) && words(it.text).startsWith(words(l.text)))) lost = undefined;
 }
 const newMid = () => Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 

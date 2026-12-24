@@ -3,7 +3,7 @@
 // Pull to refresh fetches everything again, or reconnects at once while offline.
 import { Scroll, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
-import { firstLine, listTime } from "../lib/format";
+import { firstLine, listTime, standing } from "../lib/format";
 import type { Agent } from "../lib/types";
 import { agentGroups, createThread, macName, reconnect, refreshing, status, threads, type ThreadRow } from "../store";
 import { Icon, ProviderGlyph, ShepherdAvatar, moodOf, type IconName } from "../ui/Icon";
@@ -129,11 +129,11 @@ function ThreadItem(props: { t: () => ThreadRow; nav: Nav; last: boolean }) {
 
 function AgentItem(props: { a: () => Agent; nav: Nav; dim: boolean; last: boolean }) {
   const a = () => props.a();
-  const sub = () => (a().state === "blocked" ? "Needs you" : a().activity || firstLine(a().lastText ?? "", 90) || a().project);
+  const sub = () => (standing(a()) === "blocked" ? (a().swarm?.ask ?? "Needs you") : a().activity || firstLine(a().lastText ?? "", 90) || a().project);
   return (
     <View
       role="button"
-      accessibilityLabel={`${a().title}, ${stateLabel(a().state, a().unread)}`}
+      accessibilityLabel={`${a().title}, ${stateLabel(standing(a()), a().unread)}`}
       onPress={() => props.nav.chat(a().id)}
       class={`min-h-[60px] flex-row items-center gap-3 pl-4 pr-3 active:bg-pressed ${props.dim ? "opacity-50" : ""} ${props.last ? "" : "border-b border-line"}`}
     >
@@ -147,11 +147,11 @@ function AgentItem(props: { a: () => Agent; nav: Nav; dim: boolean; last: boolea
             {a().title}
           </Text>
         </View>
-        <Text class={`text-[13px] ${a().state === "blocked" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+        <Text class={`text-[13px] ${standing(a()) === "blocked" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
           {sub()}
         </Text>
       </View>
-      <Cue state={a().state} unread={a().unread} activityMs={a().activityMs} />
+      <Cue state={standing(a())} unread={a().unread} activityMs={a().activityMs} />
     </View>
   );
 }

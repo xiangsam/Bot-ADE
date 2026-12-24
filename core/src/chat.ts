@@ -13,6 +13,8 @@ export type ChatItem =
       from?: "parent";
       /** Shepherd's nightly dream (the night's date): ADE sent it, not the user; shown as a note. */
       dream?: string;
+      /** The core wrote it for a swarm (swarm.ts): its start, a worker's brief, or posts from the board. */
+      swarm?: { kind: "start" | "brief" | "posts"; posts?: { seq: number; from: string; text: string }[] };
     }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }

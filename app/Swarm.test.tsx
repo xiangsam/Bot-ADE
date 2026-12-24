@@ -1,0 +1,285 @@
+// The swarm in the app: the sidebar's rows, the strip, the pane, and starting one.
+import { expect, open, test, type App } from "nsh/test";
+import { arrow, boardRows, clipPost, linkMentions, mapNodes, leave } from "./src/features/Swarm";
+import { swarmTask } from "./src/lib/swarms";
+
+const OPTS = { platform: "macos", width: 1280, height: 800 } as const;
+const start = async () => {
+  const app = await open("test/SwarmHarness.tsx", OPTS);
+  await app.waitFor("label:/^Swarm Speed up the test suite/");
+  return app;
+};
+const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
+const swarmCalls = (app: App): [string, any][] => JSON.parse(readout(app, "calls"));
+const show = async (app: App) => {
+  await app.press("label:Show Swarm >> nth=0");
+  await app.waitFor("label:Message the swarm");
+};
+
+test("/swarm is read as a command with its task", () => {
+  expect(swarmTask("/swarm fix it\nall")).toBe("fix it\nall");
+  expect(swarmTask("/swarm")).toBe("");
+  expect(swarmTask("/swarming")).toBe(undefined);
+  expect(swarmTask("say /swarm x")).toBe(undefined);
+});
+
+test("names are links outside code, and only members' names", () => {
+  expect(linkMentions("@fixer do `@fixer` a@fixer.com @who @you", ["fixer"])).toBe("[@fixer](swarm:fixer) do `@fixer` a@fixer.com @who **@you**");
+  expect(linkMentions("```\n@fixer\n```\n@fixer", ["fixer"])).toBe("```\n@fixer\n```\n[@fixer](swarm:fixer)");
+});
+
+test("a long post is folded, a code block cut open is closed", () => {
+  expect(clipPost("short").cut).toBe(false);
+  const c = clipPost("```\n" + "x\n".repeat(40) + "```");
+  expect(c.cut).toBe(true);
+  expect((c.text.match(/```/g) ?? []).length).toBe(2);
+});
+
+test("posts run under one name, and the New line comes once", () => {
+  const p = (seq: number, from: string, to: string[] = []) => ({ seq, from, to, text: "x", ms: seq * 1000 });
+  const rows = boardRows([p(1, "a"), p(2, "a"), p(3, "b"), p(4, "b")], undefined, 3);
+  expect(rows.map((r) => r.head)).toEqual([true, false, true, true]);
+  expect(rows.map((r) => r.fresh)).toEqual([false, false, false, true]);
+  expect(boardRows([p(1, "a"), p(2, "b", ["a"]), p(3, "c")], "a", undefined).length).toBe(2);
+});
+
+test("the map keeps every member inside and apart, the coordinator over its workers", () => {
+  const members = ["coordinator", "a-very-long-worker-name", ...Array.from({ length: 11 }, (_, i) => `m${i}`)].map((name) => ({ name }));
+  for (const [w, h] of [[300, 420], [380, 600], [700, 900]]) {
+    const nodes = mapNodes({ members, links: [{ from: "m1", to: "you", n: 1 }] }, w, h);
+    expect(nodes.length).toBe(14);
+    for (const n of nodes) expect(n.x - n.w / 2 >= 0 && n.x + n.w / 2 <= w && n.y >= 14 && n.y <= h - 14).toBe(true);
+    for (const a of nodes) for (const b of nodes) if (a !== b) expect(Math.abs(a.y - b.y) >= 28 || Math.abs(a.x - b.x) >= (a.w + b.w) / 2).toBe(true);
+  }
+  expect(leave({ name: "a", x: 0, y: 0, w: 92 }, { x: 200, y: 0 })).toEqual([49, 0]);
+  const nodes = mapNodes({ members, links: [{ from: "m1", to: "you", n: 1 }] }, 380, 600);
+  const [lead, you, ...rest] = nodes;
+  // Two in one column are joined through the middle.
+  expect(arrow(rest[0], rest[2], nodes, 380).bend.x).toBe(184);
+  // Each arrow of the coordinator's has a place of its own on its edge.
+  expect(new Set(rest.map((n) => Math.round(arrow(n, lead, nodes, 380).to[0]))).size).toBe(rest.length);
+  // One to the user keeps clear of the coordinator.
+  const up = arrow(rest[1], you, nodes, 380);
+  expect(up.bend.x > lead.x + lead.w / 2).toBe(true);
+});
+
+test("workers sit under their coordinator, which stands where its swarm does", async () => {
+  const app = await start();
+  // The coordinator rests; a worker works: the swarm is in In progress, once.
+  await app.waitUntil(() => readout(app, "needs").includes("working: a1 "));
+  expect(readout(app, "needs")).toContain("order: a1,w1,w2,x1");
+  await app.press("label:Hide Speed up the test suite's workers");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,x1"));
+  await app.press("label:Show Speed up the test suite's workers");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,w1,w2,x1"));
+  // A question of the swarm's: it needs you.
+  await app.press("label:Play ask");
+  await app.waitUntil(() => readout(app, "needs").startsWith("a1 "));
+});
+
+test("← folds a swarm and goes from a worker to its coordinator, → unfolds it", async () => {
+  const app = await start();
+  await app.press("label:/^profiler, /");
+  await app.waitUntil(() => readout(app, "selected") === "w1");
+  await app.keyboard.press("ArrowLeft");
+  await app.waitUntil(() => readout(app, "selected") === "a1");
+  await app.keyboard.press("ArrowLeft");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,x1"));
+  await app.keyboard.press("ArrowRight");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,w1,w2,x1"));
+});
+
+test("the strip says how the swarm stands and what it asks; Dismiss clears it", async () => {
+  const app = await start();
+  expect(app.texts()).toContain("1 working · 2 waiting");
+  expect(app.texts()).toContain("1/2");
+  await app.press("label:Play ask");
+  await app.waitFor("text:waiting for your reply");
+  await app.press("label:Dismiss what the swarm asked");
+  await app.waitFor("text:waiting for your reply", { state: "gone" });
+  expect(swarmCalls(app).at(-1)).toEqual(["swarm.dismiss", { id: "sw0", ask: 7 }]);
+  await app.press("label:Play stalled");
+  await app.waitFor("text:waiting for your reply");
+});
+
+test("the board shows the posts, loads only what is new, and takes a message", async () => {
+  const app = await start();
+  await show(app);
+  await app.waitUntil(() => readout(app, "boards") === "[0]");
+  await app.press("label:Play post");
+  await app.waitUntil(() => readout(app, "boards") === "[0,6]");
+  await app.type("label:Message the swarm", "Keep Node 22");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.post" && p.text === "Keep Node 22"));
+  await app.waitFor("text:Keep Node 22");
+});
+
+test("what came while the pane was closed is under a New line", async () => {
+  const app = await start();
+  await show(app);
+  await app.waitUntil(() => readout(app, "boards") === "[0]");
+  await app.press("label:Hide Swarm >> nth=0");
+  await app.waitFor("label:Message the swarm", { state: "gone" });
+  await app.press("label:Play post");
+  await show(app);
+  await app.waitFor("label:New posts");
+  // Read now: closed and opened again, nothing is new.
+  await app.press("label:Hide Swarm >> nth=0");
+  await app.waitFor("label:Message the swarm", { state: "gone" });
+  await show(app);
+  await app.wait(200);
+  expect(app.shows("label:New posts")).toBe(false);
+});
+
+test("members and map list everyone; a member opens its chat", async () => {
+  const app = await start();
+  await show(app);
+  await app.press("label:Members");
+  await app.waitFor("label:/^verifier, Starts when needed/");
+  await app.press("label:Map");
+  await app.waitFor("label:/^profiler: wrote 7/");
+  await app.press("label:/^profiler: wrote 7/");
+  await app.waitUntil(() => readout(app, "selected") === "w1");
+  // The worker's own chat: its brief isn't a bubble of the user's, and the strip leads back.
+  await app.waitFor("text:Brief from the coordinator");
+  await app.press("label:Go to the coordinator's chat");
+  await app.waitUntil(() => readout(app, "selected") === "a1");
+});
+
+test("pause, continue and a finished swarm", async () => {
+  const app = await start();
+  await show(app);
+  await app.press("label:Pause Swarm");
+  await app.waitFor("label:Continue the swarm");
+  await app.press("label:Continue the swarm");
+  await app.waitFor("label:Pause Swarm");
+  await app.press("label:Play done");
+  await app.waitFor("label:Close the finished swarm's strip");
+  // Finished: its workers fold away.
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,x1"));
+  await app.press("label:Close the finished swarm's strip");
+  await app.waitFor("label:Close the finished swarm's strip", { state: "gone" });
+});
+
+test("/swarm in a chat starts one; refused, the message comes back", async () => {
+  const app = await start();
+  await app.press("label:Play select other");
+  await app.waitUntil(() => readout(app, "selected") === "x1");
+  await app.type("label:Message", "/swarm [refused] x");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => readout(app, "toasts").includes("It already coordinates a swarm."));
+  await app.waitUntil(() => readout(app, "draft") === "/swarm [refused] x");
+  for (let i = 0; i < 18; i++) await app.keyboard.press("Backspace");
+  await app.type("label:Message", "/swarm list the changes");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.start" && p.agent === "x1" && p.task === "list the changes"));
+  await app.waitFor("text:Started a swarm");
+  // Never sent to the CLI as its own command.
+  expect(readout(app, "sends")).toBe("[]");
+});
+
+test("New Swarm: the start screen starts one with what is typed", async () => {
+  const app = await start();
+  await app.press("label:Play new");
+  await app.waitFor("label:Starts a Swarm");
+  await app.type("label:/^First message/", "Port the parser");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.start" && p.task === "Port the parser" && p.create?.provider === "claude"));
+  await app.waitUntil(() => readout(app, "selected").startsWith("n"));
+});
+
+test("a coordinator's archive takes its workers from the list", async () => {
+  const app = await start();
+  await app.press("label:Play archive lead");
+  await app.waitUntil(() => readout(app, "needs").includes("order: x1"));
+});
+
+test("Reply opens the board with the cursor in its field, and the answer names the question", async () => {
+  const app = await start();
+  // One question after another: the name goes with its words.
+  await app.press("label:Play ask");
+  await app.waitFor("label:Reply to profiler");
+  await app.press("label:Play two asks");
+  await app.waitFor("text:1 of 2");
+  await app.press("label:Reply to fixtures");
+  await app.waitFor("label:Message the swarm");
+  await app.wait(100);
+  for (const k of "yes") await app.keyboard.press(k);
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.post" && p.text === "yes" && p.ask === 6));
+});
+
+test("a worker stopped at a prompt: named on the strip, a press goes there, and folding keeps its row", async () => {
+  const app = await start();
+  await app.press("label:Play blocked");
+  await app.waitFor("text:profiler needs you");
+  await app.press("label:Hide Speed up the test suite's workers");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,w1,x1"));
+  await app.press("label:profiler needs you. Open its chat");
+  await app.waitUntil(() => readout(app, "selected") === "w1");
+  await app.waitFor("text:profiler needs you", { state: "gone" });
+});
+
+test("a coordinator that stopped is the user's to look at", async () => {
+  const app = await start();
+  await app.press("label:Play stopped");
+  await app.waitFor("text:/^The coordinator stopped/");
+  await app.waitUntil(() => readout(app, "needs").startsWith("a1 "));
+  expect(app.shows("label:Dismiss what the swarm asked")).toBe(false);
+  // Its own chat has Resume, not a field to reply in; a worker's chat leads to the board.
+  expect(app.shows("label:Reply to the coordinator")).toBe(false);
+  await app.press("label:/^profiler, /");
+  await app.waitFor("label:Reply to the coordinator");
+});
+
+test("a board that can't be read says so, with Try Again", async () => {
+  const app = await start();
+  await app.press("label:Play lose boards");
+  await show(app).catch(() => {});
+  await app.waitFor("text:Couldn't load the board.", { timeout: 6000 });
+  await app.press("label:Play find boards");
+  await app.press("label:Try Again");
+  await app.waitFor("text:Couldn't load the board.", { state: "gone" });
+  await app.waitFor("text:/6 posts/");
+});
+
+test("New Swarm after a terminal starts with a coding agent", async () => {
+  const app = await start();
+  await app.press("label:Play terminal");
+  await app.press("label:Play new");
+  await app.waitFor("label:Starts a Swarm");
+  await app.type("label:/^First message/", "Port it");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.start" && p.create?.provider === "claude"));
+});
+
+test("a question that comes while a message is typed isn't what it answers", async () => {
+  const app = await start();
+  await show(app);
+  await app.type("label:Message the swarm", "go on");
+  await app.press("label:Play ask");
+  await app.waitFor("label:Reply to profiler");
+  await app.press("label:Post");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.post" && p.text === "go on" && p.ask === 0));
+});
+
+test("an answer to a question that closed comes back, and Return alone never gives it to the next one", async () => {
+  const app = await start();
+  await show(app);
+  await app.press("label:Play ask");
+  await app.waitFor("label:Reply to profiler");
+  await app.type("label:Message the swarm", "yes");
+  await app.press("label:Play two asks");
+  await app.waitFor("label:Reply to fixtures");
+  const asked = () => swarmCalls(app).filter(([m]) => m === "swarm.post").map(([, p]) => p.ask);
+  await app.press("label:Post");
+  await app.waitUntil(() => asked().length === 1 && readout(app, "toasts").includes("closed"));
+  await app.wait(100);
+  await app.press("label:Post");
+  await app.waitUntil(() => asked().length === 2);
+  await app.wait(100);
+  await app.press("label:Reply to fixtures");
+  await app.press("label:Post");
+  await app.waitUntil(() => asked().length === 3);
+  expect(asked()).toEqual([7, 7, 6]);
+});

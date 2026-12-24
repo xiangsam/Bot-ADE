@@ -63,7 +63,8 @@ export type IconName =
   | "history"
   | "moon"
   | "phone"
-  | "info";
+  | "info"
+  | "swarm";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -92,6 +93,17 @@ const glyphs: Record<IconName, Draw> = {
   plus: (c) => {
     line(c, [10, 4, 10, 16]);
     line(c, [4, 10, 16, 10]);
+  },
+  swarm: (c) => {
+    // One that leads and two that work, joined.
+    line(c, [8.7, 7.6, 6.3, 12]);
+    line(c, [11.3, 7.6, 13.7, 12]);
+    line(c, [7.6, 14.2, 12.4, 14.2]);
+    for (const [x, y] of [[10, 5.4], [5.2, 14.2], [14.8, 14.2]]) {
+      c.beginPath();
+      c.arc(x, y, 2.4, 0, Math.PI * 2);
+      c.stroke();
+    }
   },
   compose: (c) => {
     // An open-cornered square with a pencil resting in the gap (square.and.pencil).

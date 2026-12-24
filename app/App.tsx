@@ -39,6 +39,7 @@ import {
   SIDEBAR_MIN,
   sidebarWidth,
   setNewWorkspaceOpen,
+  startNewSwarm,
   setCmdDown,
   sidebarOrder,
   selectNumber,
@@ -110,6 +111,7 @@ function applicationMenu() {
         submenu: [
           { label: "New Agent", shortcut: shortcutOf("newAgent"), onSelect: startHere },
           { label: "New Scratch Agent", shortcut: shortcutOf("newScratch"), onSelect: newScratch },
+          { label: "New Swarm…", onSelect: () => startNewSwarm() },
           { label: "New Workspace…", onSelect: () => setNewWorkspaceOpen(true) },
           { label: "Command Palette…", shortcut: shortcutOf("palette"), onSelect: () => setPaletteOpen(!isPaletteOpen()) },
           { type: "separator" },

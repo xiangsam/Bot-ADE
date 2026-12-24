@@ -71,10 +71,12 @@ import { shownState,
   setMessageFocus,
   setDraft,
   slashCommandsOf,
+  startSwarmFrom,
   type SlashCommand,
   setViewMode,
   withAttachments,
 } from "../store";
+import { isBoardItem, leadsSwarm, swarmOf, swarmTask } from "../lib/swarms";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, ShepherdAvatar } from "../ui/Icon";
 import { Checkbox } from "../ui/Checkbox";
@@ -557,6 +559,8 @@ function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c:
   );
 }
 
+const SWARM_COMMAND: SlashCommand = { name: "swarm", description: "Several agents on one task, talking on a shared board", kind: "builtin" };
+
 export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   let input: InputRef | undefined;
   const draft = () => draftOf(props.agent.id);
@@ -586,12 +590,44 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   /** The message being translated stays: Shepherd took the agent, or its machine went. */
   const tellHeld = (a: Agent) =>
     void toast(isManaged(a.id) ? `Not sent to ${a.title}: Shepherd has it now. Take over to send your message.` : `Not sent to ${a.title}: its machine is offline. Your message is still in its field.`, "info");
+  /** "/swarm <task>": this agent coordinates a swarm on it. Until it has started, the message stays. */
+  const sendSwarm = async (id: string, typed: string, task: string, original: boolean) => {
+    const a = agentById(id);
+    if (!a) return;
+    if (a.role) return void toast("Start a swarm from a coding agent's chat, or with New Swarm…", "info");
+    if (isRemote(a)) return void toast("A swarm runs on this Mac: start it from an agent here.", "info");
+    if (!task) return void toast("Say what the swarm should do: /swarm <task>", "info");
+    if (busy()) return void toast("Wait until this turn ends, then start the swarm.", "info");
+    let words = task, sentIn: string | undefined;
+    if (!original && translatesOut(task)) {
+      const said = await translateOut(id, task, () => attachmentsOf(id).every((f) => f.path), typed);
+      const now = agentById(id);
+      if (!said || draftOf(id).trim() !== typed || !now) return;
+      // As the message then goes: it may be at work, Shepherd's, or away by now.
+      if (isManaged(id) || agentOffline(now)) return tellHeld(now);
+      if (now.state === "working" || now.state === "blocked") return void toast("Not started: it works again. Start the swarm when this turn ends.", "info");
+      words = said.text;
+      sentIn = said.to;
+    }
+    const sent = attachmentsOf(id).filter((f) => f.path);
+    clearOut(id);
+    const { text, images } = withAttachments(words, sent);
+    setDraft(id, "");
+    for (const f of sent) removeAttachment(id, f.key);
+    noteSent(id, words, sentIn ? task : undefined, sentIn);
+    if ((await startSwarmFrom(id, text, images)) !== undefined) return;
+    const now = draftOf(id);
+    setDraft(id, now ? `${typed}\n${now}` : typed);
+    restoreAttachments(id, sent);
+  };
   /** `original`: as typed, whatever Settings ▸ Translation says (its translation failed). */
   const send = async (original = false) => {
     if (!canSend()) return;
     // The composer stays mounted across agents: a failed send goes back to the agent it was for.
     const id = props.agent.id;
     const typed = draft().trim();
+    const task = props.agent.provider === "shell" ? undefined : swarmTask(typed);
+    if (task !== undefined) return void sendSwarm(id, typed, task, original);
     const inbox = isInbox();
     const asked = targetOf(id, inbox);
     const offs = targetOffs, lostFiles = failedAttachments(id);
@@ -672,9 +708,16 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   // While an input method composes (pinyin, kana), ↑ ↓ choose its candidates: hands off.
   const composing = signal(false);
   // Slash commands: suggestions while "/name" is typed; ↑↓ move, Tab or Return complete, Esc hides.
+  // Shepherd's own command first, where a swarm can start.
+  // (Not where one is refused: a worker's chat, or a coordinator's before its swarm is finished.)
+  const inSwarm = () => !!props.agent.swarm && (!leadsSwarm(props.agent) || swarmOf(props.agent)?.status !== "done");
+  const commands = () => {
+    const own = slashCommandsOf(props.agent.id);
+    return props.agent.role || props.agent.provider === "shell" || isRemote(props.agent) || inSwarm() ? own : [SWARM_COMMAND, ...own.filter((c) => c.name !== SWARM_COMMAND.name)];
+  };
   const slashSel = signal(0);
   const slashHidden = signal<string | null>(null);
-  const suggestions = () => (slashHidden() === draft() ? [] : matchSlash(draft(), draft().startsWith("/") ? slashCommandsOf(props.agent.id) : []));
+  const suggestions = () => (slashHidden() === draft() ? [] : matchSlash(draft(), draft().startsWith("/") ? commands() : []));
   effect(() => {
     suggestions().length;
     draft();
@@ -797,7 +840,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const caret = signal({ start: 0, end: 0 });
   const recall = signal<{ id: string; at: number } | null>(null);
   // The user's prompts as one string, so a streamed reply leaves the history as it was.
-  const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" ? [asWritten(props.agent.role === "bot" ? splitQuote(i.text, !!i.images || !!i.imagePaths?.length).text : i.text, originalOf(props.agent.id, i.id))] : [])).join("\u0000"));
+  const userTexts = computed(() => chatOf(props.agent.id).flatMap((i) => (i.kind === "user" && !isBoardItem(i) ? [asWritten(props.agent.role === "bot" ? splitQuote(i.text, !!i.images || !!i.imagePaths?.length).text : i.text, originalOf(props.agent.id, i.id))] : [])).join("\u0000"));
   const history = computed(() => promptHistory(userTexts().split("\u0000")));
   effect(() => {
     if (!focused() || composing() || translating() || suggestions().length || fileSuggestions().length || threadSuggestions().length) return;

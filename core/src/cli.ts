@@ -6,7 +6,9 @@
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
+import { readFileSync } from "node:fs";
 import { socketPath } from "./bot.ts";
+import { mailCall } from "./swarm.ts";
 
 const USAGE = `usage:
   ade overview
@@ -24,13 +26,25 @@ const USAGE = `usage:
   ade thread route --project <name> "<note>"
   ade decisions
   ade decisions read <key|thread>
-  ade profiles`;
+  ade profiles
+  ade swarm …   (in a swarm: see \`ade swarm\`)`;
+
+const SWARM_USAGE = `usage (for the agents of a swarm; the user starts one with “/swarm <task>” in Shepherd):
+  ade swarm status
+  ade swarm read [--all]
+  ade swarm post [--task "<a few words>"] "<text with @name>"
+  ade swarm done "<summary>"
+the coordinator also:
+  ade swarm title "<short title>"
+  ade swarm add <name> [--task "<a few words>"] [--n <count>] [--later] [--worktree] [--provider claude|codex|pi] [--model <m>] "<brief>"
+  ade swarm remove <name>
+A text of - is read from stdin.`;
 
 /** Flags (--name value, or --name alone for true) and the words left over. */
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
   const flags: Record<string, string | true> = {};
   const rest: string[] = [];
-  const bool = new Set(["worktree", "full"]);
+  const bool = new Set(["worktree", "full", "all", "later"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--") && a.length > 2) {
@@ -110,15 +124,51 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
         return { m: "cli.threadRoute", p: { project: need(flags.project, "--project"), note: need(words.join(" ").trim(), "the note"), caller: env.HC_TERMINAL_ID } };
       throw new Error(USAGE);
     }
+    case "swarm": {
+      const [verb, ...words] = rest;
+      const p: Record<string, unknown> = { verb, caller: env.HC_TERMINAL_ID };
+      const say = (v: unknown, what: string) => {
+        if (v === undefined || v === "" || v === true) throw new Error(`swarm ${verb}: ${what} is missing.\n${SWARM_USAGE}`);
+        return v;
+      };
+      const text = (from: number, what: string) => say(words.slice(from).join(" ").trim(), what);
+      if (flags.task === true) say(undefined, "what --task says");
+      if (verb === "status") return { m: "cli.swarm", p };
+      if (verb === "read") return { m: "cli.swarm", p: { ...p, ...(flags.all ? { all: true } : {}) } };
+      if (verb === "title" || verb === "done") return { m: "cli.swarm", p: { ...p, text: text(0, verb === "title" ? "the title" : "the summary") } };
+      if (verb === "post") return { m: "cli.swarm", p: { ...p, text: text(0, "the text"), ...(flags.task ? { task: flags.task } : {}) } };
+      if (verb === "remove") return { m: "cli.swarm", p: { ...p, name: say(words[0], "the name") } };
+      if (verb === "add") {
+        const name = say(words[0], "the name");
+        for (const k of ["n", "provider", "model"]) if (flags[k] === true) say(undefined, `--${k}'s value`);
+        return {
+          m: "cli.swarm",
+          p: {
+            ...p,
+            name,
+            text: text(1, "the brief"),
+            ...(flags.task ? { task: flags.task } : {}),
+            ...(flags.n ? { n: Number(flags.n) } : {}),
+            ...(flags.later ? { later: true } : {}),
+            ...(flags.worktree ? { worktree: true } : {}),
+            ...(flags.provider ? { provider: flags.provider } : {}),
+            ...(flags.model ? { model: flags.model } : {}),
+          },
+        };
+      }
+      throw new Error(SWARM_USAGE);
+    }
     default:
       throw new Error(USAGE);
   }
 }
 
+class NoSocket extends Error {}
+
 function call(m: string, p: Record<string, unknown>): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const sock = connect(socketPath());
-    sock.once("error", () => reject(new Error("ADE isn't running (no core socket). Open ADE first.")));
+    sock.once("error", () => reject(new NoSocket("ADE isn't running (no core socket). Open ADE first.")));
     sock.setTimeout(120_000, () => {
       sock.destroy();
       reject(new Error("ADE didn't answer in time."));
@@ -152,7 +202,12 @@ function call(m: string, p: Record<string, unknown>): Promise<unknown> {
 if (import.meta.main) {
   try {
     const { m, p } = toRequest(process.argv.slice(2));
-    const r = await call(m, p);
+    if (m === "cli.swarm" && p.text === "-") p.text = readFileSync(0, "utf8");
+    // A sandbox (Codex's) that keeps `ade` off the socket still lets a swarm's member leave a file.
+    const r = await call(m, p).catch((e) => {
+      if (m === "cli.swarm" && e instanceof NoSocket) return mailCall(p);
+      throw e;
+    });
     process.stdout.write(JSON.stringify(r, null, 2) + "\n");
   } catch (e: any) {
     process.stderr.write(`${e.message}\n`);

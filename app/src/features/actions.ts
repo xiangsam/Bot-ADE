@@ -38,7 +38,9 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText, handOver, isManaged, takeBack } from "../store";
+  worktreeList, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText, handOver, isManaged, takeBack, swarmWorkers } from "../store";
+import { isBoardItem, leadsSwarm, swarmOf } from "../lib/swarms";
+import { swarmMenu } from "./Swarm";
 import { startInWorktreeItems } from "./NewMenu";
 import { gitStep } from "./Git";
 import { tr } from "../lib/i18n";
@@ -198,12 +200,18 @@ export async function cleanUpNow(days: number) {
 const lastInTree = (a: Agent | undefined) =>
   a?.worktree && !a.role && workersIn(a.worktree.id).length === 1 ? worktreeList().find((w) => w.id === a.worktree!.id) : undefined;
 
+/** What goes with a coordinator whose swarm is still on: its workers. */
+function teamText(a: Agent | undefined): string {
+  const n = a && swarmOf(a)?.status !== "done" ? swarmWorkers(a).length : 0;
+  return n ? `Its swarm stops, and ${n === 1 ? "its worker is" : `its ${n} workers are`} archived with it. ` : "";
+}
+
 /** Whether archiving asks first: mid-turn, a shell or bot whose process would stop, or the last agent
  * in a worktree. A resting agent goes at once: ⌘Z (or the toast's Undo) brings it back. */
 export function archiveAsks(a: Agent): boolean {
   const busy = a.state === "working" || a.state === "starting" || a.state === "blocked";
   const process = a.state !== "ended" && (a.provider === "shell" || !!a.role);
-  return busy || process || !!lastInTree(a);
+  return busy || process || !!lastInTree(a) || !!teamText(a);
 }
 
 /** Shepherd's General thread, which is never archived. */
@@ -223,7 +231,7 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
     const w = worktreeById(tree.id) ?? tree;
     const r = await AlertDialog.show({
       title: `Archive “${title}”?`,
-      description: `${live ? "The CLI is still running; archiving stops it. " : ""}It works in the worktree “${w.branch}”. Keep it to come back to it: it stays under Worktrees in the sidebar, and restoring this agent from Archived Sessions reopens it there. Or remove it. ${stakeText(w)}`.trim(),
+      description: `${teamText(a)}${live ? "The CLI is still running; archiving stops it. " : ""}It works in the worktree “${w.branch}”. Keep it to come back to it: it stays under Worktrees in the sidebar, and restoring this agent from Archived Sessions reopens it there. Or remove it. ${stakeText(w)}`.trim(),
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "remove", label: "Remove Worktree", role: "destructive" },
@@ -236,7 +244,7 @@ export async function confirmArchive(id: string, title: string, live: boolean) {
   }
   const r = await AlertDialog.show({
     title: `Archive “${title}”?`,
-    description: a?.provider === "shell" && live
+    description: teamText(a) ? `${teamText(a)}Restoring it from the archive brings them back.` : a?.provider === "shell" && live
       ? "The shell is still running. Archiving stops it and whatever it runs."
       : a && (a.state === "working" || a.state === "starting")
         ? `${a.providerLabel} is in the middle of a turn. Archiving stops it; you can resume the conversation later from the archive.`
@@ -280,7 +288,7 @@ function firstLineLabel({ text, images, imagePaths }: Extract<ChatItem, { kind: 
 }
 
 function goToMenu(a: Agent) {
-  const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user").slice(-25);
+  const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user" && !isBoardItem(it)).slice(-25);
   return {
     label: "Go to Message",
     disabled: users.length === 0,
@@ -293,7 +301,7 @@ function goToMenu(a: Agent) {
 
 /** Claude Code: go back to before one of your messages (newest first, as its own /rewind lists them). */
 function goBackMenu(a: Agent) {
-  const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user").slice(-25).reverse();
+  const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user" && !isBoardItem(it)).slice(-25).reverse();
   return {
     label: "Go Back to",
     disabled: users.length === 0 || (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id),
@@ -347,6 +355,7 @@ export function agentMenu(a: Agent, bar = false) {
       ...(step ? [{ ...step, symbol: gitSymbol(step.label) }] : []),
       ...(w ? [{ label: `Worktree “${w.branch}”`, symbol: "arrow.triangle.branch", submenu: worktreeMenu(w) }] : []),
     ],
+    leadsSwarm(a) && swarmOf(a) ? swarmMenu(swarmOf(a)!) : [],
     // The menu bar keeps the conversation's actions, for the keyboard and for finding them.
     bar
       ? [

@@ -14,6 +14,8 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans, effortText, modelText } from "./Composer";
+import { isBoardItem } from "../lib/swarms";
+import { BoardNote } from "./Swarm";
 import { selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
@@ -304,7 +306,14 @@ export function UserRow(props: { agent?: string; to?: string; item: () => Extrac
   return (
     <If when={!isDreamItem(props.item())} else={<DreamNote ts={props.item().ts} />}>
     <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
+    <If when={!isBoardItem(props.item())} else={<View class={`${COLUMN()} py-2`}><BoardNote agent={props.agent} item={props.item} /></View>}>
     <View class={`${COLUMN()} group items-end gap-1 py-2`}>
+      <If when={props.item().swarm?.kind === "start"}>
+        <View class="flex-row items-center gap-1">
+          <Icon name="swarm" size={11} tint={tint("faint")} />
+          <Text class="text-[11px] text-faint">Started a swarm</Text>
+        </View>
+      </If>
       <If when={props.item().from === "parent"}>
         <Text class="text-[11px] text-faint">From the parent agent</Text>
       </If>
@@ -334,6 +343,7 @@ export function UserRow(props: { agent?: string; to?: string; item: () => Extrac
         <UserActions agent={props.agent!} item={props.item} copied={own() ? said() : undefined} />
       </If>
     </View>
+    </If>
     </If>
     </If>
   );
@@ -1859,8 +1869,8 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     // (In a window around an old message the latest isn't held: what shows is always back.)
     if (f < 0 || !l.length || !(away() || laterCount(props.agentId) > 0)) return -1;
     let id: string | undefined;
-    for (let i = Math.min(f, l.length - 1); i >= 0 && !id; i--) if (l[i].kind === "user") id = l[i].id;
-    for (let i = f; i < l.length && !id; i++) if (l[i].kind === "user") id = l[i].id;
+    for (let i = Math.min(f, l.length - 1); i >= 0 && !id; i--) if (l[i].kind === "user" && !isBoardItem(l[i])) id = l[i].id;
+    for (let i = f; i < l.length && !id; i++) if (l[i].kind === "user" && !isBoardItem(l[i])) id = l[i].id;
     return id ? marks().findIndex((m) => m.id === id) : -1;
   });
   keymap.bind({ "mod+down": toLatest }, { when: "notEditing" });
@@ -1868,7 +1878,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // The message last stepped to, by id (pages coming in above move every index); once scrolled
   // away from it, from what the view shows instead.
   let atId: string | undefined;
-  const userIndices = () => items().flatMap((it, i) => (it.kind === "user" ? [i] : []));
+  const userIndices = () => items().flatMap((it, i) => (it.kind === "user" && !isBoardItem(it) ? [i] : []));
   let stepping = 0;
   const stepFrom = () => {
     const i = atId ? items().findIndex((it) => it.id === atId) : -1;
@@ -2298,7 +2308,7 @@ export function replyEnds(items: readonly ChatItem[], working: boolean, cwd = ""
     if (last < 0) return;
     const before = start > 0 ? items[start - 1] : undefined;
     // An [ADE] note is Shepherd speaking, not a prompt to send again.
-    const prompt = before?.kind === "user" && !isAdeNote(before.text) && !isDreamItem(before) ? before : undefined;
+    const prompt = before?.kind === "user" && !isAdeNote(before.text) && !isDreamItem(before) && !before.swarm ? before : undefined;
     const hit = replyCache.get(items[last]);
     if (hit && hit.reply.prompt === prompt && hit.reply.latest === latest && hit.span.length === last + 1 - start && hit.span.every((x, k) => x === items[start + k])) {
       out.set(last, hit.reply);

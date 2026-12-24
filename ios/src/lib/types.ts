@@ -42,6 +42,8 @@ export interface Agent {
   /** Works in a scratch folder (~/.ade/scratch), not a project. */
   scratch?: boolean;
   title: string;
+  /** The swarm it is in; `ask`: on its coordinator, what a member asks the user. */
+  swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   /** No one has written to it yet: listed only while its chat is open. */
   blank?: boolean;
   /** Shepherd's: handed over to it, or a worker it dispatched not taken over. */
@@ -210,7 +212,7 @@ export interface SubHeader extends SubRef {
 export type ChatItem =
   // A remote agent's image path is "" until the hub has fetched it; a later chat.items fills it in.
   // `dream`: Shepherd's nightly dream (its night), which ADE sent: a quiet note, not a bubble.
-  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string }
+  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string; swarm?: { kind: "start" | "brief" | "posts"; posts?: { seq: number; from: string; text: string }[] } }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
   | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; ts?: string }

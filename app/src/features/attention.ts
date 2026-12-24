@@ -2,8 +2,9 @@
 // needs them, finishes or fails, and the count of agents waiting on the Dock icon.
 import { effect, Notifications } from "nsh";
 import type { WindowRef } from "nsh/desktop";
-import type { Agent, AgentState } from "../lib/core";
-import { agents, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId, closeSettings, settingsWindow } from "../store";
+import type { Agent, AgentState, Swarm } from "../lib/core";
+import { leadsSwarm, swarmAsks, swarmOf, swarms, workerIn } from "../lib/swarms";
+import { agents, needsUser, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId, closeSettings, settingsWindow } from "../store";
 
 export interface AttentionNote {
   id: string;
@@ -35,13 +36,13 @@ export function attentionNotes(
     if (!was || was === a.state || looking(a.id)) continue;
     const id = `agent:${a.id}`;
     // Another machine's agent says where it runs: "buildbox · Fix tests needs you".
-    const title = isRemote(a) ? `${machineName(a.machine)} · ${a.title}` : a.title;
+    const title = isRemote(a) ? `${machineName(a.machine)} · ${a.title}` : workerIn(a) ? `${workerIn(a)!.title} · ${a.swarm!.name}` : a.title;
     if (a.state === "blocked") {
       const q = a.prompt?.question.split("\n")[0] || a.statusMsg;
       out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
     } else if (a.state === "error") {
       out.push({ id, title: `${title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
-    } else if (a.state === "done" && (was === "working" || was === "blocked") && !isManagedAgent(a)) {
+    } else if (a.state === "done" && (was === "working" || was === "blocked") && !isManagedAgent(a) && !a.swarm?.quiet) {
       // Shepherd's workers (dispatched, or handed over) finish quietly: it reports them in the Inbox.
       out.push({ id, title: `${title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
     }
@@ -49,12 +50,27 @@ export function attentionNotes(
   return out;
 }
 
+/** A swarm that has come to need the user: a member asks something, or everyone went quiet. `prev`
+ * holds what each had asked at the last look; one seen for the first time is old news. */
+export function swarmNotes(prev: Map<string, string>, next: readonly Swarm[], looking: (id: string) => boolean): AttentionNote[] {
+  const out: AttentionNote[] = [];
+  for (const s of next) {
+    const was = prev.get(s.id);
+    const now = swarmAsks(s) ? (s.ask ? `ask:${s.ask.seq}` : s.stopped ? "stopped" : "stalled") : "";
+    prev.set(s.id, now);
+    if (was === undefined || !now || now === was || looking(s.coordinator)) continue;
+    out.push({ id: `agent:${s.coordinator}`, title: s.ask ? `${s.title} waits for your reply` : s.stopped ? `${s.title} stopped` : `${s.title} has gone quiet`, body: clipLine(s.ask?.text) || (s.stopped ? "Its coordinator's CLI ended. Open its chat to resume it." : "Its members stopped with the task unfinished."), urgent: true, kind: "needs" });
+  }
+  return out;
+}
+
 /** The Dock badge: agents waiting on the user, plus finished work not yet looked at. */
-export const badgeCount = (list: readonly Agent[]) => list.filter((a) => sectionOf(a) === "needs" || sectionOf(a) === "review").length;
+export const badgeCount = (list: readonly Agent[]) => list.filter((a) => needsUser(a) || sectionOf(a) === "review").length;
 
 /** Starts notifications and the Dock badge for `win`. Call once, while the root renders. */
 export function startAttention(win: WindowRef) {
   const prev = new Map<string, AgentState>();
+  const asked = new Map<string, string>();
   let permission: Promise<string> | null = null;
   const allowed = () => {
     permission ??= Notifications.permission()
@@ -67,7 +83,7 @@ export function startAttention(win: WindowRef) {
 
   effect(() => {
     const list = agents();
-    const notes = attentionNotes(prev, list, looking);
+    const notes = [...attentionNotes(prev, list, looking), ...swarmNotes(asked, swarms(), looking)];
     prev.clear();
     for (const a of list) prev.set(a.id, a.state);
     if (!notes.length) return;

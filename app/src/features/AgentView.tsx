@@ -5,7 +5,7 @@ import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import type { Agent } from "../lib/core";
 import { modelLabel } from "../ui/Meter";
-import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
@@ -28,6 +28,8 @@ import { TasksButton } from "./Tasks";
 import { ThreadPane } from "./Threads";
 import { Toasts } from "./Shell";
 import { tip } from "../ui/Tip";
+import { swarmOf } from "../lib/swarms";
+import { SwarmPanel, SwarmStrip } from "./Swarm";
 
 /** A remote agent's machine out of reach, in a word or two for the header. */
 function machineCue(a: Agent | undefined): { text: string; stuck: boolean } | null {
@@ -182,6 +184,9 @@ function Toolbar(props: { id: string }) {
       </If>
       <If when={a()?.tasks?.length}>
         <TasksButton agent={a()!} />
+      </If>
+      <If when={swarmOf(a())}>
+        <IconButton icon="swarm" label={isSwarmShown() ? "Hide Swarm" : "Show Swarm"} tone="muted" selected={isSwarmShown()} onPress={() => toggleSwarm()} />
       </If>
       <If when={a()?.role !== "bot" && a()?.cwd}>
         <IconButton
@@ -386,6 +391,9 @@ function ChatBody(props: { id: string; shown: boolean }) {
           <Toasts docked />
         </If>
         <SetupNote id={props.id} />
+        <If when={a()?.swarm}>
+          <SwarmStrip agent={a()!} />
+        </If>
         <Presence when={held()}>
           <PromptCard agent={a()!} card={a()?.prompt} leaving={!blocked()} />
         </Presence>
@@ -410,6 +418,9 @@ export function AgentView(props: { id: string }) {
         {/* Shepherd's threads, a pane at the top right of its chat: not over its terminal, Today or Routines. */}
         <If when={agentById(props.id)?.role === "bot" && botTab() === "chat" && viewModeOf(props.id) === "chat"}>
           <ThreadPane room={room} />
+        </If>
+        <If when={isSwarmShown() && swarmOf(agentById(props.id))}>
+          <SwarmPanel swarm={swarmOf(agentById(props.id))!} />
         </If>
         <If when={isChangesShown() && agentById(props.id)?.role !== "bot"}>
           <ChangesPanel id={props.id} />

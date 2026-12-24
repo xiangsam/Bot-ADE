@@ -45,6 +45,9 @@ import { steady, stopAgent,
   machineNotes,
   foldOpen,
   foldShown,
+  nestedShown,
+  swarmWorkers,
+  agentById,
   setFoldOpen,
   OPEN_SECTIONS,
   machineName,
@@ -55,6 +58,7 @@ import { steady, stopAgent,
   type FoldKey,
   type TimeKey,
 } from "../store";
+import { countsText, leadsSwarm, setSwarmUnfolded, swarmAsks, swarmCounts, swarmOf, swarmUnfolded, workerIn } from "../lib/swarms";
 import { machineDotClass, machineStateText } from "./Machines";
 import { IconButton } from "../ui/Button";
 import { PickDown } from "../ui/PickMenu";
@@ -108,9 +112,15 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
   // needs the machine is offered on hover.
   const away = () => agentOffline(a());
   const busy = () => a().state === "working" || a().state === "starting";
+  // A coordinator that rests while its swarm goes on: its row says how the swarm stands.
+  const swarm = () => (leadsSwarm(a()) && !busy() && a().state !== "blocked" && a().state !== "error" ? swarmOf(a()) : undefined);
+  const asks = () => swarmAsks(swarm()) || (swarm()?.status === "active" && swarmWorkers(a()).some((w) => w.state === "blocked" || w.state === "error"));
+  const teamBusy = () => (swarm() && swarm()!.status !== "done" && !asks() ? swarmWorkers(a()).filter((w) => w.state === "working" || w.state === "starting") : []);
+  const since = () => Math.min(...teamBusy().map((w) => w.workingSinceMs ?? clock()));
+  const own = () => !asks() && !teamBusy().length;
   return (
     <View class="flex-row items-center gap-1.5">
-      <If when={coding()}>
+      <If when={coding() && (props.hovered || !leadsSwarm(a()) || !swarmWorkers(a()).length)}>
         <ModeMark agent={a()} selected={props.selected} />
       </If>
       <If when={a().worktree && !a().role}>
@@ -125,7 +135,16 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
         </View>
       </If>
       <If when={!props.hovered || a().role === "bot" || away()}>
-      <If when={asleep() && quiet()}>
+      <If when={asks()}>
+        <View class="h-[7px] w-[7px] rounded-full bg-warning" />
+      </If>
+      <If when={teamBusy().length}>
+        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+          {elapsed(clock() - since())}
+        </Text>
+        <Spinner size={11} role="faint" />
+      </If>
+      <If when={own() && asleep() && quiet()}>
         <View
           tooltip={tip(a().asleep ? "Snoozed: its CLI was stopped to save memory. Send a message to wake it." : "Stopped: its CLI isn't running. Open it and press Resume to go on.")}
           accessible
@@ -157,10 +176,10 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       <If when={a().state === "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-destructive" />
       </If>
-      <If when={a().unread && !busy() && a().state !== "blocked" && a().state !== "error"}>
+      <If when={own() && a().unread && !busy() && a().state !== "blocked" && a().state !== "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
-      <If when={quiet() && a().role !== "service"}>
+      <If when={own() && quiet() && a().role !== "service"}>
         <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
           {listTime(a().activityMs)}
         </Text>
@@ -170,7 +189,33 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
   );
 }
 
-function AgentRow(props: { agent: () => Agent }) {
+/** An agent's row, and under a coordinator's the rows of its swarm's workers. */
+function AgentRows(props: { agent: () => Agent }) {
+  const team = () => nestedShown(props.agent());
+  return (
+    <View class="gap-[1px]">
+      <AgentRow agent={props.agent} />
+      <Each of={team()} key={(w) => w.id}>
+        {(w, i) => <AgentRow agent={w} nested={() => (i() === team().length - 1 ? "last" : "more")} />}
+      </Each>
+    </View>
+  );
+}
+
+/** From the coordinator's glyph down to a worker's row, as Finder's outlines: a rounded elbow on the
+ * last one, a line that goes on past the others. */
+function TreeLine(props: { last: boolean }) {
+  return (
+    <View class="h-[30px] w-[13px] shrink-0" style={{ pointerEvents: "none" }} accessibilityElementsHidden>
+      <View class={`absolute left-[6px] top-[-1px] h-[16px] w-[8px] border-b border-l border-border ${props.last ? "rounded-bl-[5px]" : ""}`} />
+      <If when={!props.last}>
+        <View class="absolute bottom-0 left-[6px] top-[15px] border-l border-border" />
+      </If>
+    </View>
+  );
+}
+
+function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" }) {
   const selected = () => selectedAgentId() === props.agent().id;
   const fresh = primed && !seen.has(props.agent().id);
   seen.add(props.agent().id);
@@ -187,15 +232,26 @@ function AgentRow(props: { agent: () => Agent }) {
   // One list for every machine: a remote row names its machine, small, after its title.
   const badge = () => isRemote(a());
   const hovered = signal(false);
+  // In a swarm: a worker goes by its name there; the coordinator's row folds and unfolds them.
+  const title = () => (props.nested ? (a().swarm?.name ?? a().title) : a().title);
+  const team = () => (props.nested ? undefined : leadsSwarm(a()) && swarmWorkers(a()).length ? swarmOf(a()) : undefined);
+  const open = () => !!team() && swarmUnfolded(team()!);
+  const swarmWords = () => {
+    const s = props.nested ? undefined : team();
+    if (s) return `${s.status === "done" ? "Swarm finished" : s.status === "paused" ? "Swarm paused" : swarmAsks(s) ? "Swarm waits for your reply" : "Swarm"}${s.status !== "done" && countsText(swarmCounts(s, agentById)) ? `, ${countsText(swarmCounts(s, agentById))}` : ""}`;
+    const w = workerIn(a());
+    return w ? `in the swarm “${w.title}”` : "";
+  };
+  const says = () => [detail(a()), swarmWords()].filter(Boolean).join(" · ");
   return (
     <View
       ref={(r: ViewRef) => (ref = r)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       role="option"
-      accessibilityLabel={`${a().title}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${detail(a())}, ${offline() && (a().state === "working" || a().state === "starting") ? "Was working" : stateLabel(a().state, a().unread)}`}
-      accessibilityState={{ selected: selected() }}
-      tooltip={tip(offline() ? offlineCue(a()) : detail(a()))}
+      accessibilityLabel={`${title()}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${says()}, ${offline() && (a().state === "working" || a().state === "starting") ? "Was working" : stateLabel(a().state, a().unread)}`}
+      accessibilityState={{ selected: selected(), ...(team() ? { expanded: open() } : {}) }}
+      tooltip={tip(offline() ? offlineCue(a()) : says())}
       focusable
       onPress={() => {
         // The selected row pressed again (Return on it, or a second click) goes on to the composer.
@@ -209,6 +265,9 @@ function AgentRow(props: { agent: () => Agent }) {
     >
       {/* Dimmed inside the row: the row's own opacity is its entrance motion's. */}
       <View class={`min-w-0 flex-1 flex-row items-center gap-2 ${offline() ? "opacity-50" : ""}`}>
+      <If when={props.nested}>
+        <TreeLine last={props.nested!() === "last"} />
+      </If>
       <If when={a().role === "bot"} else={<ProviderGlyph provider={a().provider} size={13} active={active()} />}>
         <ShepherdAvatar size={20} mood={moodOf(steady(a()))} />
       </If>
@@ -216,8 +275,23 @@ function AgentRow(props: { agent: () => Agent }) {
         class={`min-w-0 flex-1 text-[13px] ${a().unread ? "font-semibold text-foreground" : a().state === "ended" ? "text-muted-foreground" : "text-foreground"}`}
         style={{ numberOfLines: 1 }}
       >
-        {a().title}
+        {title()}
       </Text>
+      <If when={team()}>
+        <View
+          role="button"
+          accessibilityLabel={open() ? `Hide ${title()}'s workers` : `Show ${title()}'s workers`}
+          onPress={() => setSwarmUnfolded(team()!.id, !open())}
+          class="h-[18px] shrink-0 flex-row items-center gap-0.5 rounded-[5px] px-1 hover:bg-hover active:bg-pressed"
+        >
+          <If when={!open()}>
+            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
+              {String(swarmWorkers(a()).length)}
+            </Text>
+          </If>
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={10} tint={tint("faint")} />
+        </View>
+      </If>
       <If when={badge()}>
         <Text class="max-w-[64px] shrink-0 text-[10px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(`On ${machineName(a().machine)}`)}>
           {machineName(a().machine)}
@@ -254,7 +328,7 @@ function Section(props: { k: TimeKey; list: () => Agent[] }) {
       <View class="gap-[1px]">
         <SectionTitle title={TIME_TITLES[props.k]} count={props.k === "needs" ? list().length : undefined} />
         <Each of={list()} key={(a) => a.id}>
-          {(a) => <AgentRow agent={a} />}
+          {(a) => <AgentRows agent={a} />}
         </Each>
       </View>
     </If>
@@ -307,7 +381,7 @@ function Fold(props: { k: FoldKey; title: string; list: () => Agent[] }) {
           </Text>
         </View>
         <Each of={foldShown(props.k, list())} key={(a) => a.id}>
-          {(a) => <AgentRow agent={a} />}
+          {(a) => <AgentRows agent={a} />}
         </Each>
       </View>
     </If>
@@ -606,6 +680,16 @@ function Footer() {
   );
 }
 
+/** ← folds the selected coordinator's workers (from a worker: goes to the coordinator), → unfolds
+ * them, as in Finder's list view. */
+function foldSwarm(open: boolean) {
+  const a = agentById(selectedAgentId() ?? "");
+  const s = swarmOf(a);
+  if (!a || !s) return;
+  if (leadsSwarm(a)) setSwarmUnfolded(s.id, open);
+  else if (!open && agentById(s.coordinator)) select(s.coordinator);
+}
+
 export function Sidebar() {
   // A machine that revoked this Mac or needs an update keeps its header with no agents listed.
   const empty = () => TIME_ORDER.every((k) => timeSections()[k].length === 0) && !machineNotes().length;
@@ -622,7 +706,7 @@ export function Sidebar() {
   effect(() => {
     if (!sidebarFocused()) return;
     return keymap.bind(
-      { up: () => selectAdjacent(-1), down: () => selectAdjacent(1), enter: focusComposer },
+      { up: () => selectAdjacent(-1), down: () => selectAdjacent(1), enter: focusComposer, left: () => foldSwarm(false), right: () => foldSwarm(true) },
       { when: "notEditing", repeat: true },
     );
   });

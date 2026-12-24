@@ -170,3 +170,7 @@ test("Codex's chat with a sent message (\"› …\" and its wrapped lines) above
   ].join("\n");
   assert.equal(parsePrompt(screen), null);
 });
+
+test("a swarm's posts on screen aren't a menu", () => {
+  assert.equal(parsePrompt("Fix sum.js.\n\n❯ <shepherd-swarm kind=\"posts\">\n  [#4 @you] Return null.\n  </shepherd-swarm>\n"), null);
+});

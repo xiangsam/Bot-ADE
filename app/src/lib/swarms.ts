@@ -1,0 +1,164 @@
+// The swarms the core runs (core/src/swarm.ts), as the app shows them: which agents are in one, what
+// each swarm needs, its board (loaded as it grows), and what of the swarm view is open.
+import { batch, computed, signal, untracked } from "nsh";
+import { core, type Agent, type ChatItem, type Swarm, type SwarmPost } from "./core";
+
+export const COORDINATOR = "coordinator";
+
+/** The task of a "/swarm <task>" message: "" for a bare "/swarm", undefined for any other text. */
+export function swarmTask(text: string): string | undefined {
+  const m = /^\s*\/swarm(?:\s+([\s\S]*))?$/.exec(text);
+  return m ? (m[1] ?? "").trim() : undefined;
+}
+
+/** A row the swarm's board (or its coordinator) wrote into a member's chat: not the user's words. */
+export const isBoardItem = (it: ChatItem | undefined): boolean => it?.kind === "user" && !!it.swarm && it.swarm.kind !== "start";
+
+const swarmsSig = signal<Swarm[]>([]);
+export const swarms = () => swarmsSig();
+const byId = computed(() => new Map(swarmsSig().map((s) => [s.id, s])));
+export const swarmById = (id: string | undefined): Swarm | undefined => (id ? byId().get(id) : undefined);
+/** The swarm an agent is in: as its coordinator, or as a worker. */
+export const swarmOf = (a: Agent | undefined): Swarm | undefined => swarmById(a?.swarm?.id);
+export const leadsSwarm = (a: Agent | undefined): boolean => !!a?.swarm && a.swarm.name === COORDINATOR;
+/** The swarm an agent is a worker of. */
+export const workerIn = (a: Agent | undefined): Swarm | undefined => (a?.swarm && !leadsSwarm(a) ? swarmOf(a) : undefined);
+/** How a member is written: "@parser"; the user is "You". */
+export const nameOf = (name: string) => (name === "you" ? "You" : name === "monitor" ? "Shepherd" : name);
+
+/** What each swarm held looked like as it came: compared with, not made again. */
+const asText = new WeakMap<Swarm, string>();
+export function setSwarms(list: Swarm[]) {
+  const was = untracked(swarmsSig);
+  const old = new Map(was.map((s) => [s.id, s]));
+  let same = was.length === list.length;
+  // One that didn't change stays the same object, so what shows it isn't drawn again.
+  const next = list.map((s, i) => {
+    const o = old.get(s.id);
+    const text = JSON.stringify(s);
+    if (o && (asText.get(o) ?? JSON.stringify(o)) === text) {
+      if (was[i] !== o) same = false;
+      return o;
+    }
+    asText.set(s, text);
+    same = false;
+    return s;
+  });
+  if (!same) swarmsSig.set(next);
+}
+export async function refreshSwarms() {
+  try {
+    const list = await core.call<Swarm[]>("swarms.list");
+    if (Array.isArray(list)) setSwarms(list);
+  } catch {
+    // An older core has none.
+  }
+}
+
+/** A swarm waits on the user: a member asked them, its coordinator stopped, or everyone went quiet
+ * with the task unfinished. */
+export const swarmAsks = (s: Swarm | undefined): boolean => !!s && s.status !== "done" && (!!s.ask || (s.status === "active" && (!!s.stalled || !!s.stopped)));
+
+// ---- the board ----------------------------------------------------------------------------------
+const boards = signal<Record<string, SwarmPost[]>>({});
+const NO_POSTS: SwarmPost[] = [];
+export const boardOf = (id: string) => boards()[id];
+export const postsOf = (id: string) => boards()[id] ?? NO_POSTS;
+const loading = new Set<string>();
+/** Boards that couldn't be read, after a few tries. */
+const failedSig = signal<Record<string, boolean>>({});
+export const boardFailed = (id: string) => !!failedSig()[id];
+const setFailed = (id: string, on: boolean) => {
+  if (!!untracked(failedSig)[id] !== on) failedSig.update((m) => ({ ...m, [id]: on }));
+};
+/** Counts each time the boards were forgotten: an answer asked for before it is dropped. */
+let era = 0;
+/** How many posts the app keeps of one board: as many as the core. */
+const KEPT = 500;
+/** Brings a board up to date: only the posts after those it has. */
+export async function loadBoard(id: string, tries = 3): Promise<void> {
+  if (loading.has(id)) return;
+  loading.add(id);
+  let again = false, lost = false;
+  const mine = era;
+  setFailed(id, false);
+  try {
+    const have = untracked(boards)[id];
+    const since = have?.at(-1)?.seq ?? 0;
+    const r = await core.call<{ id: string; seq: number; posts: SwarmPost[] }>("swarm.board", { id, since });
+    if (mine === era) batch(() => {
+      const now = untracked(boards)[id];
+      const fresh = (r?.posts ?? []).filter((p) => p.seq > (now?.at(-1)?.seq ?? 0));
+      if (!now || fresh.length) boards.update((m) => ({ ...m, [id]: [...(now ?? []), ...fresh].slice(-KEPT) }));
+      // First seen in this run of the app: none of it is new.
+      if (untracked(seenSig)[id] === undefined) seenSig.update((m) => ({ ...m, [id]: r?.seq ?? 0 }));
+    });
+    // (Only while it brings something: a count ahead of its posts isn't chased.)
+    again = mine !== era || (!!r?.posts?.length && (untracked(() => swarmById(id))?.seq ?? 0) > r.seq);
+  } catch {
+    // The core restarted, or a call was lost: a moment later, again.
+    lost = true;
+  } finally {
+    loading.delete(id);
+  }
+  if (again) return loadBoard(id);
+  if (!lost || !untracked(() => swarmById(id))) return;
+  if (tries <= 1) return setFailed(id, true);
+  await new Promise((r) => setTimeout(r, 1200));
+  return loadBoard(id, tries - 1);
+}
+/** A core that restarted may have counted on: every board is read again from the start when shown. */
+export const forgetBoards = () => {
+  era++;
+  boards.set({});
+};
+
+/** The last post seen of each board: the "New" line goes after it. */
+const seenSig = signal<Record<string, number>>({});
+export const seenOf = (id: string) => seenSig()[id];
+export const markBoardSeen = (id: string) => {
+  const seq = untracked(() => postsOf(id)).at(-1)?.seq;
+  if (seq !== undefined && untracked(seenSig)[id] !== seq) seenSig.update((m) => ({ ...m, [id]: seq }));
+};
+
+// ---- what is open -------------------------------------------------------------------------------
+export type SwarmTab = "board" | "members" | "map";
+const tabSig = signal<SwarmTab>("board");
+export const swarmTab = () => tabSig();
+export const setSwarmTab = (t: SwarmTab) => tabSig.set(t);
+/** Asks for the board's field: the pane's board takes the cursor once it is there. */
+export const boardFocus = signal(0);
+/** Only one member's posts on the board. */
+const onlySig = signal<Record<string, string>>({});
+export const boardOnly = (id: string): string | undefined => onlySig()[id];
+export const setBoardOnly = (id: string, name: string | undefined) => onlySig.update(({ [id]: _, ...rest }) => (name ? { ...rest, [id]: name } : rest));
+
+/** The user's own fold of a swarm's rows in the sidebar. */
+const foldSig = signal<Record<string, boolean>>({});
+/** Its members' rows show under the coordinator's: until it is finished, unless folded by hand. */
+export const swarmUnfolded = (s: Swarm): boolean => foldSig()[s.id] ?? s.status !== "done";
+export const setSwarmUnfolded = (id: string, open: boolean) => foldSig.update((m) => ({ ...m, [id]: open }));
+
+/** "2 working · 1 waiting": its workers in words, from their agents' states. */
+export function swarmCounts(s: Swarm, agentOf: (id: string) => Agent | undefined) {
+  let working = 0, waiting = 0, needs = 0, later = 0, total = 0;
+  for (const m of s.members) {
+    if (m.removed || m.name === COORDINATOR) continue;
+    total++;
+    const a = m.agent ? agentOf(m.agent) : undefined;
+    if (!m.agent) later++;
+    else if (a?.state === "blocked" || a?.state === "error") needs++;
+    else if (a?.state === "working" || a?.state === "starting") working++;
+    else waiting++;
+  }
+  return { working, waiting, needs, later, total };
+}
+export function countsText(c: ReturnType<typeof swarmCounts>): string {
+  const n = c.waiting + c.later;
+  return [c.needs ? `${c.needs} need${c.needs === 1 ? "s" : ""} you` : "", c.working ? `${c.working} working` : "", n ? `${n} waiting` : ""].filter(Boolean).join(" · ");
+}
+/** Its tasks done, of those still wanted. */
+export const swarmProgress = (s: Swarm) => {
+  const wanted = s.tasks.filter((t) => !t.dropped);
+  return { done: wanted.filter((t) => t.doneMs).length, total: wanted.length };
+};

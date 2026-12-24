@@ -4,6 +4,7 @@
 import { signal, untracked } from "nsh";
 import { core } from "./lib/core";
 import { language, tr } from "./lib/i18n";
+import { isBoardItem } from "./lib/swarms";
 import { bindSent, sentBody, type Sent } from "./lib/sent";
 import { chatHeld, chatOf, earlierCount, isRemote, agentById, laterCount, openSettings, pendingSendsOf, queuedOf, setSetting, settings, toast } from "./store";
 
@@ -92,7 +93,7 @@ function originals(agent: string): ReadonlyMap<string, Sent> {
   const map = bindSent(
     sent,
     [
-      ...items.flatMap((it) => (it.kind === "user" ? [{ id: it.id, text: it.text, ms: Date.parse(it.ts ?? ""), images: !!it.images || !!it.imagePaths?.length }] : [])),
+      ...items.flatMap((it) => (it.kind === "user" && !isBoardItem(it) ? [{ id: it.id, text: it.text, ms: Date.parse(it.ts ?? ""), images: !!it.images || !!it.imagePaths?.length }] : [])),
       ...pendingSendsOf(agent).map((p) => ({ id: p.key, text: p.text, ms: p.ms, images: p.paths.length > 0 })),
       ...queuedOf(agent).map((q) => ({ id: q.key, text: q.text, ms: q.ms, images: q.images.length > 0 })),
     ],
@@ -266,14 +267,15 @@ export const translatesOut = (text: string) => !!conf().engine && !!conf().autoS
 
 /** The user's words in the language they are sent in (`to`: unset when they were in it already);
  * undefined when it failed or was cancelled: then it isn't sent. `ready`: it waits for this too (a
- * file added meanwhile, still being copied). */
-export async function translateOut(id: string, text: string, ready: () => boolean = () => true): Promise<{ text: string; to?: string } | undefined> {
+ * file added meanwhile, still being copied). `typed`: the field's whole text, when `text` is a part
+ * of it ("/swarm <task>"). */
+export async function translateOut(id: string, text: string, ready: () => boolean = () => true, typed = text): Promise<{ text: string; to?: string } | undefined> {
   const to = untracked(writeLanguage);
   let cancelled = false;
   const stop = new Promise<undefined>((res) =>
     out(id, {
       to,
-      text,
+      text: typed.trim(),
       cancel: () => {
         cancelled = true;
         out(id, undefined);
@@ -292,7 +294,7 @@ export async function translateOut(id: string, text: string, ready: () => boolea
   } catch (e) {
     if (cancelled) return undefined;
     const err = e as Error & { kind?: string };
-    out(id, { to, text, failed: err?.message || "Couldn't translate.", setup: err?.kind === "setup" || err?.kind === "key" });
+    out(id, { to, text: typed.trim(), failed: err?.message || "Couldn't translate.", setup: err?.kind === "setup" || err?.kind === "key" });
     return undefined;
   }
 }

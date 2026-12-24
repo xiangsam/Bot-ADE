@@ -2,7 +2,7 @@
 // (~/.ade/bot) with their instructions and notes, and drive ADE through the `ade` command, which
 // talks to this core over a socket. When a worker one dispatched finishes, fails or needs the user,
 // the core tells a thread with an "[ADE]" note typed into its terminal, as a person would.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { adeHome } from "./state.ts";
@@ -445,13 +445,25 @@ export function prepareBotFolder(): string {
   const dir = botDir();
   const bin = installCli();
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "CLAUDE.md"), instructions(bin));
+  // Written only when it changed: its time says which threads started with an older one (guideMs).
+  const guide = join(dir, "CLAUDE.md");
+  const text = instructions(bin);
+  if (!existsSync(guide) || readFileSync(guide, "utf8") !== text) writeFileSync(guide, text);
   const projects = join(dir, "PROJECTS.md");
   if (!existsSync(projects)) writeFileSync(projects, "# Projects\n\nNothing in flight yet.\n");
   // What the threads remember between them (each keeps its own conversation).
   const memory = join(dir, "MEMORY.md");
   if (!existsSync(memory)) writeFileSync(memory, "# Memory\n\nWhat every thread should know about the user and their work.\n");
   return dir;
+}
+
+/** When the bot's instructions last changed (0: not written yet). */
+export function guideMs(): number {
+  try {
+    return statSync(join(botDir(), "CLAUDE.md")).mtimeMs;
+  } catch {
+    return 0;
+  }
 }
 
 /** A worker's latest reply for a note: the start and the end of a long one, never silently cut. */

@@ -15,6 +15,7 @@ import { macHandlers } from "./mac.ts";
 import { Hub } from "./remote/hub.ts";
 import { ChatShare, HOST_APP_METHODS, PhoneHost } from "./remote/phone.ts";
 import { adeHome } from "./state.ts";
+import { mailDir, SwarmMail } from "./swarm.ts";
 import { CORE_VERSION, CORE_VERSION_TEXT } from "./version.ts";
 import { Updater } from "./update.ts";
 
@@ -67,7 +68,7 @@ const hub = new Hub({
 const share = new ChatShare((m, p, via) => hub.request(m, p, via));
 phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m) => CHANGES_GIT.has(m) && mgr.staleStatus() });
 
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice", "update", "inbox.decisions", "managed"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice", "update", "inbox.decisions", "managed", "swarms"]) {
   mgr.on(ev, (d) => hub.localEvent(ev, d));
 }
 mgr.startRoutines();
@@ -104,6 +105,11 @@ async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => handle(line, out));
 
+// A swarm's sandboxed Codex can't open that socket: `ade swarm` alone goes by files (see SwarmMail).
+const mail = new SwarmMail({ dir: mailDir(), open: () => mgr.swarmMailOpen(), answer: (p) => mgr.swarmMail(p), log: (s) => log(s) });
+mail.start();
+ending.push(() => mail.stop(), () => mgr.swarms.flush());
+
 // The `ade` command's way in: a socket only this user can open, with what the bot may do.
 let sockIno: number | undefined;
 const CLI_METHODS = new Set([
@@ -125,6 +131,7 @@ const CLI_METHODS = new Set([
   "worktrees.branches",
   "projects.list",
   "machines.list",
+  "cli.swarm",
 ]);
 try {
   installCli();

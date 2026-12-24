@@ -388,3 +388,96 @@ test("Shepherd's workers aren't unread for the user: one it dispatched or was ha
   mgr.state.state.markedUnread = ["h1"];
   assert.equal(mgr.view(h).unread, true);
 });
+
+test("after an update each resting bot thread is resumed with the new instructions; busy ones later; unread stays; a message waits", async () => {
+  const { utimesSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { mgr, typed, runs } = await world();
+  // (Another test's snoozed worker may still be in the file's shared state.)
+  mgr.state.state.asleep = undefined;
+  const call = mgr.hc.call;
+  const killed: string[] = [];
+  mgr.hc.call = async (m: string, p: any) => {
+    if (m !== "terminal.kill") return call(m, p);
+    killed.push(p.terminal);
+    const s = [...mgr.sessions.values()].find((x: any) => x.term.address === p.terminal);
+    setTimeout(() => (s.term = { ...s.term, state: "exited", exit_code: 143 }), 60);
+    return {};
+  };
+  mgr.canResume = () => true;
+  mgr.beginTurn = async () => {};
+  const general = await mgr.ensureBot();
+  const app = await mgr.createThread({ project: "app" });
+  const busy = await mgr.createThread({ title: "Ops" });
+  const S = (id: string) => mgr.sessions.get(id);
+  const hour = 3_600_000;
+  const guide = join(process.env.ADE_BOT_DIR!, "CLAUDE.md");
+  for (const s of mgr.sessions.values()) {
+    s.createdMs = Date.now() - 2 * hour;
+    s.term.status_ms = s.createdMs;
+    s.lastTranscriptMs = s.lastSendMs = 0;
+  }
+  // The guide they started with: nothing to do.
+  utimesSync(guide, new Date(Date.now() - 3 * hour), new Date(Date.now() - 3 * hour));
+  assert.deepEqual(await mgr.tickGuides(), []);
+  // The app was updated: another core, whose instructions differ.
+  writeFileSync(guide, "old rules");
+  mgr.guideWritten = false;
+  S(busy.id).term.status = { state: "working" };
+  S(app.id).term.turn = 3;
+  mgr.openChats.set(general.id, 1);
+  const sids = [general, app].map((v) => S(v.id).sessionId);
+  const was = [general, app].map((v) => S(v.id).term.address);
+  assert.equal(mgr.view(S(app.id)).unread, true);
+  const before = runs.length;
+  const tick = mgr.tickGuides();
+  await new Promise((r) => setTimeout(r, 20));
+  // Sent while the Inbox restarts: it goes to the new CLI, not the one that ends.
+  const sent = mgr.send(general.id, "hello");
+  assert.deepEqual(await tick, [general.id, app.id]);
+  await sent;
+  assert.notEqual(readFileSync(guide, "utf8"), "old rules");
+  assert.deepEqual(killed, was);
+  assert.equal(typed.at(-1)!.text.endsWith("hello"), true);
+  assert.equal(typed.at(-1)!.terminal, S(general.id).term.address);
+  assert.ok(!was.includes(typed.at(-1)!.terminal));
+  // The same conversations, resumed.
+  assert.deepEqual(runs.slice(before).map((r) => r.argv[r.argv.indexOf("--resume") + 1]), sids);
+  assert.equal(mgr.view(S(app.id)).unread, true);
+  assert.equal(mgr.state.state.asleep, undefined);
+  // The busy one once it rests; none of them twice.
+  assert.deepEqual(await mgr.tickGuides(), []);
+  S(busy.id).term.status = { state: "idle" };
+  assert.deepEqual(await mgr.tickGuides(), [busy.id]);
+  assert.deepEqual(await mgr.tickGuides(), []);
+});
+
+test("a core with no bot writes no bot folder at its start", async () => {
+  const { mgr, runs } = await world();
+  assert.deepEqual(await mgr.tickGuides(), []);
+  assert.equal(mgr.guideWritten, false);
+  assert.equal(runs.length, 0);
+});
+
+test("a message to a CLI that is slow to start waits until it says it is ready", async () => {
+  const { mgr, typed } = await world();
+  mgr.beginTurn = async () => {};
+  const v = await mgr.createThread({ project: "slow" });
+  const s = mgr.sessions.get(v.id);
+  // Five seconds in, and not a word from it yet.
+  s.createdMs = Date.now() - 5_000;
+  s.term.status = undefined;
+  const before = typed.length;
+  await mgr.send(v.id, "are you there");
+  await mgr.maybeFlush(s);
+  assert.equal(typed.length, before);
+  s.term.status = { state: "idle" };
+  await mgr.maybeFlush(s);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(typed.slice(before).map((t) => t.text), ["are you there"]);
+  assert.equal(s.pendingPrompt, undefined);
+  // One that never reports is typed into after half a minute.
+  s.createdMs = Date.now() - 40_000;
+  s.term.status = undefined;
+  await mgr.send(v.id, "again");
+  assert.equal(typed.at(-1)!.text, "again");
+});

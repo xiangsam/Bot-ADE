@@ -11,7 +11,8 @@ import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
-import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Worktree } from "./lib/core";
+import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
+import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setSwarms, setSwarmTab, swarmAsks, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -408,6 +409,26 @@ export function sectionOf(a: Agent): SectionKey {
   if (a.unread) return "review";
   return "recent";
 }
+/** Its rows are drawn under this one: the workers of the swarm it coordinates. */
+export const swarmWorkers = (a: Agent): Agent[] => {
+  const s = leadsSwarm(a) ? swarmOf(a) : undefined;
+  if (!s) return NO_AGENTS;
+  return s.members.flatMap((m) => {
+    const w = m.agent && !m.removed && m.agent !== a.id ? agentById(m.agent) : undefined;
+    return w?.swarm?.id === s.id ? [w] : [];
+  });
+};
+const NO_AGENTS: Agent[] = [];
+/** What a coordinator's row stands for: its whole swarm, by its most pressing member. */
+export function rowSection(a: Agent): SectionKey {
+  const own = sectionOf(a);
+  if (own === "needs" || !leadsSwarm(a)) return own;
+  const s = swarmOf(a);
+  if (!s || s.status === "done") return own;
+  const team = swarmWorkers(a).map(sectionOf);
+  if (swarmAsks(s) || team.includes("needs")) return "needs";
+  return own === "working" || team.includes("working") ? "working" : own;
+}
 
 const matches = (a: Agent, q: string) => !q || `${a.title} ${a.project} ${a.providerLabel} ${a.worktree?.branch ?? ""}`.toLowerCase().includes(q);
 
@@ -419,7 +440,9 @@ export const sections = computed(() => {
   return out;
 });
 
-export const attentionCount = computed(() => agents().filter((a) => sectionOf(a) === "needs").length);
+/** It waits on the user: its own prompt or error, or its swarm's question. */
+export const needsUser = (a: Agent) => sectionOf(a) === "needs" || (leadsSwarm(a) && swarmAsks(swarmOf(a)));
+export const attentionCount = computed(() => agents().filter(needsUser).length);
 
 // ---- writes --------------------------------------------------------------
 
@@ -887,6 +910,7 @@ export const startPlace = () => startPlaceSig();
 /** New Agent: the start screen, for `place` when given. Nothing runs until its first message. */
 export function startNewAgent(place?: StartPlace) {
   startPlaceSig.set(place ?? null);
+  newAsSwarmSig.set(false);
   paletteOpen.set(false);
   archiveOpen.set(false);
   newWorkspaceOpen.set(false);
@@ -1393,7 +1417,7 @@ export const workspaces = computed(() => {
     const key = repoKey(a);
     const w = m.get(key) ?? { key, name: a.worktree?.repoName ?? a.project, activityMs: 0, attention: 0, machine: isRemote(a) ? a.machine : undefined };
     w.activityMs = Math.max(w.activityMs, a.activityMs);
-    if (sectionOf(a) === "needs") w.attention++;
+    if (needsUser(a)) w.attention++;
     m.set(key, w);
   }
   // A repo with only a kept worktree left: its chip stays, as selectedWorkspace keeps it chosen.
@@ -1472,15 +1496,25 @@ export type FoldKey = "shepherd" | "earlier";
 const foldOpenSig = signal<Record<FoldKey, boolean>>({ shepherd: false, earlier: false });
 export const foldOpen = (k: FoldKey) => foldOpenSig()[k];
 export const setFoldOpen = (k: FoldKey, open: boolean) => foldOpenSig.update((m) => ({ ...m, [k]: open }));
-/** What a folded group shows: all of it open; folded, only the agent selected. */
-export const foldShown = (k: FoldKey, list: Agent[]) => (foldOpen(k) ? list : list.filter((a) => a.id === selectedId()));
+/** What a folded group shows: all of it open; folded, only the agent selected (or its coordinator). */
+export const foldShown = (k: FoldKey, list: Agent[]) => (foldOpen(k) ? list : list.filter((a) => a.id === selectedId() || swarmWorkers(a).some((w) => w.id === selectedId())));
+/** The rows under a coordinator's: its workers; folded, only the one selected and those that need the user. */
+export function nestedShown(a: Agent): Agent[] {
+  const team = swarmWorkers(a);
+  if (!team.length || swarmUnfolded(swarmOf(a)!)) return team;
+  return team.filter((w) => w.id === selectedId() || sectionOf(w) === "needs");
+}
 
 function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   const t0 = today();
   const day = 86_400_000;
   const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [], shepherd: [] };
+  // A swarm's workers are drawn under their coordinator, where it is listed.
+  const listed = new Set(list.map((a) => a.id));
   for (const a of list) {
-    const s = sectionOf(a);
+    const lead = workerIn(a)?.coordinator;
+    if (lead && listed.has(lead)) continue;
+    const s = rowSection(a);
     // Shepherd's own (dispatched, or handed over): its business, folded together, unless pinned.
     if (isManagedAgent(a) && !a.pinned) {
       out.shepherd.push(a);
@@ -1500,7 +1534,12 @@ function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   }
   // A row at work keeps its place until its turn ends: by when the turn started (the newest on
   // top), not by its last write, which would swap two working agents as each one writes.
-  const steady = (a: Agent) => (a.workingSinceMs != null && sectionOf(a) === "working" ? a.workingSinceMs : a.activityMs);
+  // A swarm at work too: by when it started, whoever of it works now.
+  const steady = (a: Agent) => {
+    if (rowSection(a) !== "working") return a.activityMs;
+    if (leadsSwarm(a) && swarmOf(a)?.status !== "done") return swarmOf(a)?.createdMs ?? a.activityMs;
+    return a.workingSinceMs ?? a.activityMs;
+  };
   out.working.sort((a, b) => steady(b) - steady(a));
   out.pinned.sort((a, b) => steady(b) - steady(a));
   out.shepherd.sort((a, b) => steady(b) - steady(a));
@@ -1518,7 +1557,8 @@ export function sidebarOrder(): Agent[] {
   const bot = botRowAgent();
   const s = timeSections();
   // As it shows: the open sections, then what of each folded group shows.
-  return [...(bot ? [bot] : []), ...OPEN_SECTIONS.flatMap((k) => s[k]), ...foldShown("earlier", [...s.week, ...s.older]), ...foldShown("shepherd", s.shepherd)];
+  const rows = [...OPEN_SECTIONS.flatMap((k) => s[k]), ...foldShown("earlier", [...s.week, ...s.older]), ...foldShown("shepherd", s.shepherd)];
+  return [...(bot ? [bot] : []), ...rows.flatMap((a) => [a, ...nestedShown(a)])];
 }
 
 // ---- the personal bot -----------------------------------------------------
@@ -1858,7 +1898,7 @@ function forgetArrived(id: string) {
     // Its place isn't held: the latest rows, by when they were written (clocks a minute apart).
     const since = at > 0 || l.after === "" ? items.slice(at) : items.slice(-12).filter((it) => !(Date.parse(it.ts ?? "") < l.ms - 60_000));
     const words = sentKey(text);
-    if (since.some((it) => it.kind === "user" && (words ? sentKey(it.text).startsWith(words) : (it.images ?? 0) >= paths.length))) lostSends.delete(k);
+    if (since.some((it) => it.kind === "user" && !isBoardItem(it) && (words ? sentKey(it.text).startsWith(words) : (it.images ?? 0) >= paths.length))) lostSends.delete(k);
   }
 }
 
@@ -1874,7 +1914,7 @@ export function matchSends(pending: readonly PendingSend[], items: readonly Chat
     let from = p.after === "" ? 0 : p.after !== undefined && index.has(p.after) ? index.get(p.after)! + 1 : -1;
     let hit: ChatItem | undefined;
     if (from >= 0) {
-      for (let i = from; i < items.length && !hit; i++) if (items[i].kind === "user" && !rows.has(items[i].id)) hit = items[i];
+      for (let i = from; i < items.length && !hit; i++) if (items[i].kind === "user" && !isBoardItem(items[i]) && !rows.has(items[i].id)) hit = items[i];
     } else {
       // Its place is not in the window held: the latest rows, by text (or by images, with none).
       const k = sentKey(p.text);
@@ -2476,9 +2516,9 @@ export function setSidebarWidth(w: number, save = false) {
 }
 
 // ---- side pane widths (Changes, Files) -------------------------------------
-export type SidePane = "changes" | "files";
+export type SidePane = "changes" | "files" | "swarm";
 export const PANE_MIN = 300;
-export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400 };
+export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400, swarm: 380 };
 /** The chat keeps at least this much beside a pane, however wide it is dragged. */
 export const CHAT_MIN = 380;
 const paneW = signal<Record<SidePane, number>>({ ...PANE_DEFAULT });
@@ -2858,27 +2898,31 @@ export async function archiveAgent(id: string, method: "agents.archive" | "threa
   const was = agentsById()[id];
   if (!was || archiving.has(id)) return;
   const title = was.title;
-  archiving.add(id);
-  if (selectedId() === id) {
-    const next = order[i + 1] ?? order[i - 1];
+  // A coordinator's workers go with it, as they come back with it.
+  const team = swarmWorkers(was);
+  const gone = new Set([id, ...team.map((w) => w.id)]);
+  for (const x of gone) archiving.add(x);
+  if (gone.has(selectedId() ?? "")) {
+    const next = order.slice(i + 1).find((a) => !gone.has(a.id)) ?? order.slice(0, i).reverse().find((a) => !gone.has(a.id));
     selectedId.set(null);
-    if (next && next.id !== id) select(next.id);
+    if (next) select(next.id);
   }
-  agentsById.update(({ [id]: _, ...rest }) => rest);
+  agentsById.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !gone.has(k))));
   dropPicksOf(id);
   pendingSends.update(({ [id]: _, ...rest }) => rest);
   lastArchived.set(id);
   clearTimeout(lastArchivedTimer);
   lastArchivedTimer = setTimeout(() => lastArchived() === id && lastArchived.set(null), 30_000);
-  toast(title ? `Archived “${title}” · ⌘Z to undo` : "Archived · ⌘Z to undo", "info", { label: "Undo", run: () => undoArchiveOf(id) });
+  const also = team.length ? ` and ${team.length} worker${team.length === 1 ? "" : "s"}` : "";
+  toast(title ? `Archived “${title}”${also} · ⌘Z to undo` : "Archived · ⌘Z to undo", "info", { label: "Undo", run: () => undoArchiveOf(id) });
   const call = run("Couldn't archive", () => core.call(method, { id }).then(() => true));
   archiveCalls.set(id, call);
   const ok = await call;
   archiveCalls.delete(id);
-  archiving.delete(id);
+  for (const x of gone) archiving.delete(x);
   if (!ok) {
     if (lastArchived() === id) lastArchived.set(null);
-    agentsById.update((m) => (m[id] ? m : { ...m, [id]: coreAgents[id] ?? was }));
+    agentsById.update((m) => ({ ...Object.fromEntries([was, ...team].filter((a) => !m[a.id]).map((a) => [a.id, coreAgents[a.id] ?? a])), ...m }));
   }
 }
 
@@ -2892,7 +2936,9 @@ async function refreshAll() {
     if (Array.isArray(hello.machines)) machinesSig.set(hello.machines);
     if (Array.isArray(hello.pendingRevokes)) pendingRevokesSig.set(hello.pendingRevokes);
     core.call<UpdateState | null>("update.status").then((u) => u && updateSig.set(u), () => {});
-    const list: Agent[] = await core.call("agents.list");
+    // (Together, so a swarm's workers aren't drawn first as rows of their own.)
+    const [list] = await Promise.all([core.call("agents.list") as Promise<Agent[]>, refreshSwarms()]);
+    forgetBoards();
     for (const k of Object.keys(coreAgents)) delete coreAgents[k];
     for (const a of list) coreAgents[a.id] = a;
     // Picks still held, and agents on their way to the archive, as an update has them.
@@ -2905,7 +2951,7 @@ async function refreshAll() {
     void loadTranslate();
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
-      for (const k of ["changes", "files"] as const)
+      for (const k of ["changes", "files", "swarm"] as const)
         if (typeof p?.paneWidths?.[k] === "number") paneW.update((m) => ({ ...m, [k]: clampPane(p.paneWidths[k]) }));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
       if (p?.lastWhere === "local" || p?.lastWhere === "worktree") lastWhereSig.set(p.lastWhere);
@@ -3073,6 +3119,7 @@ export function startStore() {
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
   core.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsReadSig.set(d.read));
+  core.on("swarms", (d: { swarms?: Swarm[] }) => Array.isArray(d?.swarms) && setSwarms(d.swarms));
   core.on("managed", (d: { ids?: string[]; released?: string[] }) => d && setManaged(d));
   core.call<{ ids: string[]; released: string[] } | string[]>("agents.managed").then((d) => d && setManaged(d), () => {});
   core.call<Record<string, number>>("inbox.decisions").then((m) => m && decisionsReadSig.set(m), () => {});
@@ -3135,7 +3182,7 @@ export function startStore() {
     prunePending(d.id);
     // (A chat closed here and held as it was is read again when it is next opened.)
     if (gap && !d.id.includes("/sub/") && !chatOpening.has(d.id) && (d.id === untracked(selectedId) || keptOpen.has(d.id) || inboxFeeds.has(d.id))) void openChat(d.id);
-    if (d.items.some((it) => it.kind === "user" && !userMarksOf(d.id).some((u) => u.id === it.id))) refreshMarks(d.id);
+    if (d.items.some((it) => it.kind === "user" && !isBoardItem(it) && !userMarksOf(d.id).some((u) => u.id === it.id))) refreshMarks(d.id);
   });
   core.start();
   // A reload of the UI (hot update) keeps the core; ask for the list again.
@@ -3433,7 +3480,7 @@ export const toggleChanges = (on = !changesShown()) => {
   // One inspector at a time: Changes or Files.
   batch(() => {
     changesShown.set(on);
-    if (on) filesShown.set(false);
+    if (on) (filesShown.set(false), swarmShown.set(false));
   });
 };
 /** The Files pane: the agent's project, a file at a time (read where the agent runs). */
@@ -3443,9 +3490,89 @@ export const toggleFiles = (on = !filesShown()) => {
   if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
   batch(() => {
     filesShown.set(on);
-    if (on) changesShown.set(false);
+    if (on) (changesShown.set(false), swarmShown.set(false));
   });
 };
+/** The swarm pane: the board, members and map of the swarm the agent shown is in. */
+const swarmShown = signal(false);
+export const isSwarmShown = () => swarmShown();
+export const toggleSwarm = (on = !swarmShown()) => {
+  if (on === swarmShown()) return;
+  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
+  batch(() => {
+    swarmShown.set(on);
+    if (on) (changesShown.set(false), filesShown.set(false));
+  });
+};
+
+// ---- swarms (lib/swarms.ts holds them) --------------------------------------------
+/** "/swarm <task>" in an agent's chat: it becomes the coordinator. Shown at once, as a message is;
+ * undefined when it couldn't start (the bubble goes, and the caller puts the draft back). */
+export async function startSwarmFrom(id: string, task: string, images: string[] = []) {
+  takeBack(id);
+  const key = addPending(id, task, images);
+  const hold = holdName("state");
+  const turn = agentsById()[id]?.turn;
+  holdPick(id, hold, { state: "working" }, (x) => (x.state !== "idle" && x.state !== "done" ? true : x.turn !== turn), 90_000);
+  bumpSending(id, 1);
+  try {
+    void reopenLatest(id);
+    const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { agent: id, task, images }), id);
+    if (!r) {
+      dropPending(id, key);
+      dropPick(id, hold);
+      return undefined;
+    }
+    pendingSends.update((m) => (m[id] ? { ...m, [id]: m[id].map((p) => (p.key === key ? { ...p, answered: true } : p)) } : m));
+    checkDelivered(id, key, hold);
+    if (r.swarm) setSwarms([r.swarm, ...untracked(swarms).filter((s) => s.id !== r.swarm.id)]);
+    return r;
+  } finally {
+    bumpSending(id, -1);
+  }
+}
+/** A swarm in a new chat, from the start screen. */
+export async function createSwarm(create: Parameters<typeof createAgent>[0], task: string) {
+  const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { create: { ...create, machine: undefined }, task }));
+  if (!r) return undefined;
+  putAgent(r.agent);
+  if (r.swarm) setSwarms([r.swarm, ...untracked(swarms).filter((s) => s.id !== r.swarm.id)]);
+  return r.agent;
+}
+/** Under way: pressed again meanwhile, the same thing isn't asked twice. */
+const swarmCalls = new Set<string>();
+const swarmCall = async (what: string, method: string, p: Record<string, unknown>) => {
+  const key = `${method} ${JSON.stringify(p)}`;
+  if (swarmCalls.has(key)) return undefined;
+  swarmCalls.add(key);
+  try {
+    return await run(what, () => core.call(method, p).then(() => true));
+  } finally {
+    swarmCalls.delete(key);
+  }
+};
+/** The user's word on the board: to whom it names, else to who asked (`ask`, the question shown), else
+ * to the coordinator. */
+export const postToSwarm = (id: string, text: string, ask?: number) => swarmCall("Couldn't post", "swarm.post", { id, text, ask });
+export const dismissAsk = (id: string, ask?: number) => swarmCall("Couldn't dismiss it", "swarm.dismiss", { id, ask });
+/** The board, with the cursor in its field. */
+export const writeToSwarm = () => {
+  setSwarmTab("board");
+  toggleSwarm(true);
+  boardFocus.update((n) => n + 1);
+};
+export const pauseSwarm = (id: string) => swarmCall("Couldn't pause the swarm", "swarm.pause", { id });
+export const resumeSwarm = (id: string) => swarmCall("Couldn't continue the swarm", "swarm.resume", { id });
+export const endSwarm = (id: string) => swarmCall("Couldn't end the swarm", "swarm.end", { id });
+export const removeMember = (id: string, name: string) => swarmCall(`Couldn't remove ${name}`, "swarm.remove", { id, name });
+/** New Swarm…: the start screen, set to start one. */
+const newAsSwarmSig = signal(false);
+export const newAsSwarm = () => newAsSwarmSig();
+export const setNewAsSwarm = (on: boolean) => newAsSwarmSig.set(on);
+export function startNewSwarm(place?: StartPlace) {
+  startNewAgent(place);
+  newAsSwarmSig.set(true);
+}
 export interface FileText {
   path: string;
   size: number;

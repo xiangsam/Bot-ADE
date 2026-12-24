@@ -106,6 +106,8 @@ export interface Agent {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot started it. */
   dispatched?: boolean;
+  /** The swarm it is in and its name there; `quiet`: its last turn was only the swarm's business. */
+  swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   /** One of Shepherd's threads (role "bot"): the General one (the Inbox), a project's (its key),
    * or one on a topic. A bot from an older core has none: it is the General thread. */
   thread?: { kind: "general" | "project" | "custom"; project?: string };
@@ -114,6 +116,49 @@ export interface Agent {
   machine?: string;
   /** Its machine is out of reach: this is the hub's last copy of it. */
   machineState?: "offline";
+}
+
+/** What the core wrote into a member's chat for its swarm: the task that began it, a worker's brief,
+ * or posts from the board. */
+export interface SwarmNote {
+  kind: "start" | "brief" | "posts";
+  posts?: { seq: number; from: string; text: string }[];
+}
+/** Several agents on one task, talking on one board (`swarms.list`, the `swarms` event). */
+export interface Swarm {
+  id: string;
+  title: string;
+  goal: string;
+  status: "active" | "paused" | "done";
+  createdMs: number;
+  updatedMs: number;
+  endedMs?: number;
+  summary?: string;
+  /** The coordinator's agent id. */
+  coordinator: string;
+  /** The board's last post. */
+  seq: number;
+  /** The coordinator first. No `agent`: it starts when it is first needed. */
+  members: { name: string; agent?: string; removed?: boolean; /** The last post it was given. */ heard?: number; last?: { seq: number; ms: number; text: string } }[];
+  tasks: { id: number; title: string; owner: string; doneMs?: number; dropped?: boolean }[];
+  /** How often each member wrote to each other one. */
+  links: { from: string; to: string; n: number }[];
+  /** The first post that asks the user something, until they answer or dismiss it; `of`: how many
+   * wait, when more than this one. */
+  ask?: { seq: number; from: string; text: string; of?: number };
+  /** Its coordinator's CLI ended: nothing goes on until it runs again. */
+  stopped?: boolean;
+  /** Everyone went quiet with the task unfinished, and calling on the coordinator didn't help. */
+  stalled?: boolean;
+}
+export interface SwarmPost {
+  seq: number;
+  /** A member's name, "you" or "monitor" (the core). */
+  from: string;
+  to: string[];
+  text: string;
+  ms: number;
+  kind?: "brief" | "done" | "reply" | "monitor";
 }
 
 /** Where a machine stands, as the hub reports it; "local" is this Mac. */
@@ -262,7 +307,7 @@ export interface SubHeader extends SubRef {
 export type ChatItem =
   // A remote agent's image path is "" until the hub has fetched it; a later chat.items fills it in.
   // `dream`: Shepherd's nightly dream (its night), which ADE sent: a quiet note, not a bubble.
-  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string }
+  | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string; swarm?: SwarmNote }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
   | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; bg?: "shell"; imagePaths?: string[]; ts?: string; ms?: number }

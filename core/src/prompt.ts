@@ -101,6 +101,8 @@ export function parsePrompt(screen: string): PromptCard | null {
     if (opts.length < 2) return null;
     const sel = opts.findIndex((l) => MARKED.test(l));
     if (sel < 0) return null;
+    // A swarm's posts as the CLI shows them in its chat, before the dialog is drawn: no menu.
+    if (/^\s*[❯›>]\s+<shepherd-/.test(opts[sel]!)) return null;
     options = opts.map((l, i) => {
       const label = l.replace(/^\s*[❯›>]?\s*/, "").trim();
       const delta = i - sel;

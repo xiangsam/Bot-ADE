@@ -60,11 +60,17 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
   const user = (c: CallCtx) => {
     if (c?.via !== "cli") mgr.noteUserActivity?.();
   };
+  /** The user wrote to an agent (or answered it): one in a swarm takes that as theirs, not the board's. */
+  const wrote = (c: CallCtx, id: unknown) => {
+    user(c);
+    if (c?.via !== "cli") mgr.swarms?.userSpoke(String(id));
+  };
   return {
     "agents.list": () => mgr.list(),
     "agents.create": (p, c) => (user(c), mgr.create(p)),
     // The user's message to Shepherd's General thread takes the other threads' latest with it.
-    "agents.send": (p, c) => (user(c), sends.run(String(p.id), p.mid, () => mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images)))),
+    // (A CLI's own command, like /compact, says nothing to a swarm.)
+    "agents.send": (p, c) => (/^\s*\/(?!(?:tmp|usr|etc|var|opt|home|bin|dev|private)\b)[\w:-]+(?:\s|$)/.test(String(p.text ?? "")) ? user(c) : wrote(c, p.id), sends.run(String(p.id), p.mid, () => mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images)))),
     "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined)),
     "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
     "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
@@ -86,7 +92,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "files.list": (p) => listFiles(mgr.cwdOf(String(p.id)), p ?? {}),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
-    "agents.queue": (p, c) => (user(c), sends.run(String(p.id), p.mid, () => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" }))),
+    "agents.queue": (p, c) => (wrote(c, p.id), sends.run(String(p.id), p.mid, () => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" }))),
     "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
     "agents.sendQueued": (p, c) => (user(c), mgr.sendQueuedNow(String(p.id), String(p.key))),
     "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
