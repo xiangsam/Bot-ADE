@@ -66,6 +66,29 @@ test("two projects of one name are told apart wherever one is named, and found b
   await app.waitFor("label:Architecture of client/app");
 });
 
+test("a folder reached through a link is one project: one tag, one entry, its agents together, a filter kept from before", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  await app.press("label:Play linked");
+  await pick(app, "By the link");
+  await app.press("label:/^Architecture of app$/");
+  await app.waitFor("text:Storefront");
+  expect(read(app, "page")).toBe("/home/ade/app");
+  await app.press("label:Project: app. Switch");
+  offers(app, "app", "blog");
+  expect(app.shows("role:menuitemradio[ade/app]") || app.shows("role:menuitemradio[link/app]")).toBe(false);
+  await app.keyboard.press("Escape");
+  // Both are asked about the map: they are in its folder.
+  await app.press("label:Update Map…");
+  offers(app, "By the link", "Fix the login form");
+  await app.keyboard.press("Escape");
+  // Kept by its link before: still this project.
+  await app.press("label:Close Architecture");
+  await app.press("label:Play kept by link");
+  await app.waitFor("label:Architecture of app");
+  expect(app.shows("label:/^Workspace app$/")).toBe(true);
+});
+
 test("the project kept isn't lost for one opened in its place while its machine is away", async () => {
   const app = await open("test/ArchHarness.tsx", OPTS);
   await pick(app, "Fix the login form");

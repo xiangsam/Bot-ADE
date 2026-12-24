@@ -40,6 +40,8 @@ export interface Agent {
   provider: ProviderId;
   providerLabel: string;
   cwd: string;
+  /** Its folder's real path, when `cwd` goes through a link (none from an older core). */
+  realCwd?: string;
   project: string;
   /** Works in a scratch folder (~/.ade/scratch), not a project. */
   scratch?: boolean;

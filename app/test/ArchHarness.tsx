@@ -96,6 +96,8 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
         </View>
         <View class="h-[14px] flex-row gap-1">
           <Control label="Play twin" run={() => { state.projects = [...state.projects, { path: "/work/client/app", name: "app" }]; void store.refreshProjects(); }} />
+          <Control label="Play linked" run={() => play.add({ id: "ln", title: "By the link", cwd: "/work/link/app", realCwd: "/home/ade/app", createdMs: Date.now() })} />
+          <Control label="Play kept by link" run={() => store.setSetting("archProject", "/work/link/app")} />
           <Control label="Play kept elsewhere" run={() => store.setSetting("archProject", "away:/srv/shop")} />
           <Control label="Play archive" run={() => void store.archiveAgent(id())} />
           <Control label="Play busy soon" run={() => void setTimeout(play.busy, 900)} />

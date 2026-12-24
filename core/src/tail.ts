@@ -94,6 +94,10 @@ export class JsonlTail {
     return this.polled;
   }
   private polled = false;
+  /** Partway through a long file: the rest comes in the next turns. */
+  get behind(): boolean {
+    return !!this.more;
+  }
   private more?: NodeJS.Immediate;
 
   /** Read whatever was appended since last time. A failure (a file gone mid-read, a projector's

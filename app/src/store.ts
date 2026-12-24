@@ -83,7 +83,7 @@ export interface ToastAction {
 /** A toast's kind: done (a check), a hint of where to go on (no check: nothing is done yet), or an error. */
 export type ToastTone = "info" | "hint" | "error";
 const toasts = signal<Array<{ id: number; title: string; tone: ToastTone; leaving?: boolean; action?: ToastAction }>>([]);
-const recentProjects = signal<Array<{ path: string; name: string }>>([]);
+const recentProjects = signal<Array<{ path: string; name: string; real?: string }>>([]);
 const drafts = signal<Record<string, string>>({});
 const sidebarShown = signal(true);
 export interface Attachment {
@@ -1385,7 +1385,14 @@ export const pullRequestBranch = (cwd: string, pr: string, machine?: string) =>
 
 /** Scratch agents are one workspace ("Scratch"), however many folders they have. On another
  * machine the key starts with its slug: the same path on two machines is two workspaces. */
-export const repoKey = (a: Agent) => onMachine(a.machine, a.worktree?.repo ?? (a.scratch ? "scratch:" : a.cwd));
+export const repoKey = (a: Agent) => onMachine(a.machine, a.worktree?.repo ?? (a.scratch ? "scratch:" : realFolder(a)));
+/** The folder an agent is in by its real path: a link to it and the folder itself are one. */
+export const realFolder = (a: Agent) => a.realCwd ?? a.cwd;
+/** A key kept from before (a preference), when it went through a link: what it is called now. */
+const keyNow = (key: string) => {
+  const a = agents().find((x) => x.realCwd && x.role !== "bot" && onMachine(x.machine, x.cwd) === key);
+  return a ? repoKey(a) : (recentProjects().find((p) => p.path === key)?.real ?? key);
+};
 /** A worktree's workspace, as `repoKey` names its agents'. */
 export const worktreeKey = (w: Worktree) => onMachine(w.machine, w.repo);
 const onMachine = (machine: string | undefined, path: string) => (isLocalSlug(machine) ? path : `${machine}:${path}`);
@@ -1400,7 +1407,7 @@ export async function promoteScratch(a: Agent) {
 const workspaceSel = signal<string | null>(null);
 /** The chosen workspace while some agent is in it; else All, so a filter never hides everything. */
 export const selectedWorkspace = computed(() => {
-  const ws = workspaceSel();
+  const ws = workspaceSel() && keyNow(workspaceSel()!);
   // Kept while an agent or one of ADE's worktrees is in it: a kept worktree stays reachable.
   return ws && (agents().some((a) => a.role !== "bot" && repoKey(a) === ws) || worktreeList().some((w) => worktreeKey(w) === ws)) ? ws : null;
 });
@@ -1419,6 +1426,8 @@ export function setWorkspace(key: string | null) {
   workspaceSel.set(key);
   core.call("prefs.set", { workspace: key }).catch(() => {});
 }
+/** The workspace a folder is, by any path to it. */
+export const placeKey = (path: string, machine?: string) => keyNow(onMachine(machine, path));
 /** The repos agents work in, most recent first, for the workspace chips. */
 let workspaceKeys = "";
 let workspaceOrder: string[] = [];
@@ -1428,6 +1437,8 @@ export const workspaces = computed(() => {
     if (a.role === "bot") continue;
     const key = repoKey(a);
     const w = m.get(key) ?? { key, name: a.worktree?.repoName ?? a.project, activityMs: 0, attention: 0, machine: isRemote(a) ? a.machine : undefined };
+    // Reached both by a link and by its own path: called as the folder itself is, whoever worked last.
+    if (!a.worktree && a.cwd === placeOf(key).path) w.name = a.project;
     w.activityMs = Math.max(w.activityMs, a.activityMs);
     if (needsUser(a)) w.attention++;
     m.set(key, w);
@@ -2852,7 +2863,7 @@ export const archProjects = computed((): ArchProject[] => {
   const open = archSig();
   const all: ArchProject[] = [
     ...mapped().map((w) => ({ key: w.key, name: w.name, machine: w.machine })),
-    ...recentProjects().map((p) => ({ key: p.path, name: p.name })),
+    ...recentProjects().map((p) => ({ key: p.real ?? p.path, name: p.name })),
     ...(open ? [{ key: open, name: placeOf(open).path.split("/").pop() || open, machine: placeOf(open).machine }] : []),
   ].filter((p, i, l) => mappable(p.key) && l.findIndex((x) => x.key === p.key) === i);
   const parts = (p: ArchProject) => placeOf(p.key).path.split("/").filter(Boolean);
@@ -2872,7 +2883,7 @@ export const archTarget = computed((): ArchProject | undefined => {
   const open = archSig();
   const all = archProjects();
   if (open) return all.find((p) => p.key === open);
-  const keys = [settings().archProject, selectedWorkspace(), a && a.role !== "bot" ? repoKey(a) : null];
+  const keys = [settings().archProject && keyNow(settings().archProject!), selectedWorkspace(), a && a.role !== "bot" ? repoKey(a) : null];
   return keys.map((k) => all.find((p) => p.key === k)).find(Boolean) ?? all[0];
 });
 /** The workspace whose map is open over the chat. */

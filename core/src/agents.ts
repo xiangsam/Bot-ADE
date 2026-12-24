@@ -47,6 +47,16 @@ const real = (p: string) => {
     return p;
   }
 };
+/** The same, kept a minute: a view asks at each update, and the folder may be on a network disk. */
+const realKept = new Map<string, { at: string; ms: number }>();
+const realSoon = (p: string) => {
+  const had = realKept.get(p);
+  if (had && Date.now() - had.ms < 60_000) return had.at;
+  if (realKept.size > 500) realKept.clear();
+  const at = real(p);
+  realKept.set(p, { at, ms: Date.now() });
+  return at;
+};
 import { causedBy, changedFiles, gapsOf, breather, check as checkMap, digest, findMap, reminder, request as archRequest, view as archView, type ArchScope, type FileChange } from "./arch.ts";
 import { changesDiff, cleanPrefix, baseOf, copyIncluded, createWorktree, ignoredWork, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
@@ -240,6 +250,8 @@ export interface AgentView {
   provider: ProviderId;
   providerLabel: string;
   cwd: string;
+  /** Its folder's real path, when `cwd` goes through a link: one folder is one project, however it is reached. */
+  realCwd?: string;
   project: string;
   /** Works in a scratch folder (~/.ade/scratch), not a project. */
   scratch?: boolean;
@@ -299,6 +311,8 @@ export interface AgentView {
   /** Its sub-agents and background shells: those running, and those that ended since its last
    * message (at most TASKS_SHOWN, the latest). `sub`: the sub-agent's chat ref. */
   tasks?: AgentTask[];
+  /** Claude Code has replied, but goes on by itself once its background helpers report. */
+  waiting?: boolean;
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
   /** Claude Code: the model a /model chose since its last reply (which names its model in `usage`). */
@@ -474,6 +488,12 @@ export class Session {
   modelAsked?: { id: string; reply?: string };
   /** Claude Code replied and only waits on its background sub-agents or shells (see followBackgroundWaits). */
   bgWaiting?: boolean;
+  /** When a background helper of Claude Code's was last seen running (see waitsOnHelpers). */
+  helperMs?: number;
+  /** At rest since then with its last reply not read yet. */
+  owesMs?: number;
+  /** What its view last said of that. */
+  helperWaiting?: boolean;
   lastText?: string;
   promptTimer?: NodeJS.Timeout;
   createdMs: number;
@@ -637,6 +657,12 @@ export const SNOOZE_IDLE_DEFAULT = 240;
 /** A worker of Shepherd's whose result the bot already heard rests after ten idle minutes (or the
  * user's shorter limit; never when auto-snooze is off). */
 export const SNOOZE_SHEPHERD_DONE = 10;
+/** What the bot reads of a worker that only waits on its own helpers. */
+const WAITING_NOTE = "It waits for its own background helpers and goes on by itself when they report: not finished yet. Leave it be.";
+/** A background shell counts as work its agent waits for this long. */
+const HELPER_SHELL_MS = 10 * 60_000;
+/** After its last helper ends, an agent has this long to take its turn up again. */
+const HELPER_GRACE_MS = 6_000;
 /** A CLI that hasn't reported in this long after its start is typed into anyway. */
 const START_SLOW_MS = 30_000;
 const SHELVE_MIN = 2_000;
@@ -1137,7 +1163,8 @@ export class AgentManager extends EventEmitter {
       this.setSessionId(s, s.projector.sessionId);
     // When the transcript last moved: its own dates, so replaying it as ADE starts changes nothing.
     // Undated lines count as now, except in that first replay.
-    s.lastLinesMs = Date.now();
+    // (Claude Code also writes notes of its own while it only waits: no sign of work.)
+    if (changed.length || s.provider !== "claude") s.lastLinesMs = Date.now();
     const first = s.lastTranscriptMs === 0;
     if (latest) s.lastTranscriptMs = Math.max(s.lastTranscriptMs, Math.min(latest, Date.now()));
     else if (!first) s.lastTranscriptMs = Date.now();
@@ -1397,10 +1424,11 @@ export class AgentManager extends EventEmitter {
     this.keepAgents();
     this.dropStaleBlanks();
     this.followSetups();
+    // Before the workers: one that only waits on its helpers hasn't finished.
+    this.followBackgroundWaits();
     this.followWorkers();
     this.followTurns();
     this.followForks();
-    this.followBackgroundWaits();
     this.followQueues();
     this.swarms.tick();
     for (const s of this.sessions.values()) {
@@ -1458,7 +1486,7 @@ export class AgentManager extends EventEmitter {
     const calls: string[] = [];
     for (const it of s.items.values()) {
       if (it.kind !== "tool" || (it.name !== "Agent" && it.name !== "Task")) continue;
-      if (it.status === "running") calls.push(it.id);
+      if (it.status === "running" || (!settle && s.projector?.mateSince?.(it.id) !== undefined)) calls.push(it.id);
       else if (!it.progress && !s.subagentsDone.has(it.id)) {
         calls.push(it.id);
         s.subagentsDone.add(it.id);
@@ -1470,7 +1498,14 @@ export class AgentManager extends EventEmitter {
       const next: ChatItem = syncSub({ ...row, status: "error", result: why, resultChars: undefined });
       if (s.upsert(next)) changed.push(next);
     };
-    for (const [call, p] of s.subagents!.scan(calls)) {
+    const known = new Map<string, string>();
+    for (const id of calls) {
+      const ref = (s.items.get(id) as { sub?: { ref: string } }).sub?.ref;
+      if (ref?.startsWith("claude:")) known.set(id, ref.slice(7));
+    }
+    const was = new Map(calls.map((id) => [id, (s.items.get(id) as { status?: string }).status]));
+    const seen = new Set(calls.filter((c) => s.subagents!.agentOf(c)));
+    for (const [call, p] of s.subagents!.scan(calls, known)) {
       const row = s.items.get(call);
       if (row?.kind !== "tool") continue;
       let next: Extract<ChatItem, { kind: "tool" }> = { ...row, progress: { tools: p.tools, last: p.last } };
@@ -1479,6 +1514,9 @@ export class AgentManager extends EventEmitter {
         next.status = "done";
         Object.assign(next, toolOutput(s.projector?.full ?? new Map(), call, p.summary ?? ""));
       }
+      // A teammate that had gone idle works again (another teammate, or the user in the terminal, wrote to it).
+      else if (p.done === false && row.status === "done" && seen.has(call) && !settle && s.projector?.mateSince?.(call) !== undefined)
+        next = { ...next, status: "running", result: undefined, resultChars: undefined };
       // Its result named no sub-agent (an older CLI): the meta file that names the call does.
       const agentId = next.sub ? undefined : s.subagents!.agentOf(call);
       if (agentId) next.sub = { ref: `claude:${agentId}` };
@@ -1488,11 +1526,17 @@ export class AgentManager extends EventEmitter {
     for (const call of calls) {
       const row = s.items.get(call);
       if (row?.kind !== "tool" || row.status !== "running" || !s.projector?.background?.has(call)) continue;
+      // When it last got something to do (its row's start, or a teammate's latest message).
+      const since = Math.max(Date.parse(row.ts ?? "") || 0, s.projector.mateSince?.(call) ?? 0);
+      const age = since ? Date.now() - since : 0;
       if (settle) stop(row, settle);
-      else if ((s.subagents!.quietMs(call) ?? 0) > 15 * 60_000) stop(row, "Its sub-agent stopped writing for 15 minutes");
+      // The CLI it ran in ended, and this one resumed the conversation.
+      else if (since && since < (s.term.created_ms ?? 0)) stop(row, "The CLI ended before its sub-agent finished");
+      // (No transcript of its own to be found: its age.)
+      else if (Math.min(s.subagents!.quietMs(call) ?? age, since ? age : Infinity) > 15 * 60_000) stop(row, "Its sub-agent stopped writing for 15 minutes");
     }
     // A sub-agent's state is in the agent's view too (its tasks).
-    if (changed.some((c) => c.kind === "tool" && c.status !== "running" && s.tasks.has(c.id))) this.markDirty(s.id);
+    if (changed.some((c) => c.kind === "tool" && was.get(c.id) !== c.status && s.tasks.has(c.id))) this.markDirty(s.id);
     if (changed.length && this.openChats.has(s.id)) this.emitItems(s, changed);
   }
 
@@ -1519,7 +1563,7 @@ export class AgentManager extends EventEmitter {
         if (result !== undefined) Object.assign(next, toolOutput(s.projector?.full ?? new Map(), it.id, result));
         s.projector?.finalized?.add(it.id);
       } else if (running && s.projector?.background?.has(it.id)) {
-        const why = settle ?? ((s.workflows!.quietMs(it.id) ?? 0) > 15 * 60_000 ? "Its workflow stopped writing for 15 minutes" : undefined);
+        const why = settle ?? (Date.parse(it.ts ?? "") < (s.term.created_ms ?? 0) ? "The CLI ended before its workflow finished" : undefined) ?? ((s.workflows!.quietMs(it.id) ?? (it.ts ? Date.now() - Date.parse(it.ts) : 0)) > 15 * 60_000 ? "Its workflow stopped writing for 15 minutes" : undefined);
         if (why) {
           const last = s.workflows!.look(it.id, next.workflow!, false) ?? { workflow: next.workflow! };
           next = { ...next, status: "error", result: why, resultChars: undefined, workflow: { ...last.workflow, status: "stopped" } };
@@ -1881,8 +1925,10 @@ export class AgentManager extends EventEmitter {
       goal: this.goalOf(s),
       todos: this.todosOf(s),
       tasks: this.tasksOf(s),
+      waiting: this.waitsOnHelpers(s) || undefined,
       plan: (s.provider === "codex" && s.planNow) || undefined,
       cwd: s.term.cwd,
+      realCwd: s.term.cwd && realSoon(s.term.cwd) !== s.term.cwd ? realSoon(s.term.cwd) : undefined,
       project: wt ? basename(wt.repo) : scratch ? "Scratch" : projectName(s.term.cwd),
       scratch: scratch || undefined,
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
@@ -2173,7 +2219,7 @@ export class AgentManager extends EventEmitter {
    * the turn runs in the foreground, and something of the agent's runs in the background. */
   waitsOnBackground(s: Session): boolean {
     const bg = s.provider === "claude" ? s.projector?.background : undefined;
-    if (!bg?.size) return false;
+    if (!bg?.size || s.projector?.owesReply) return false;
     const lastId = s.order[s.order.length - 1];
     if (!lastId || s.items.get(lastId)?.kind !== "assistant") return false;
     for (let i = s.order.length - 1; i >= 0; i--) {
@@ -2197,6 +2243,41 @@ export class AgentManager extends EventEmitter {
       s.bgWaiting = on || undefined;
       this.markDirty(s.id);
     }
+    for (const s of this.sessions.values()) {
+      if (s.provider !== "claude") continue;
+      if (this.helperRuns(s, now)) s.helperMs = now;
+      s.owesMs = s.projector?.owesReply && this.viewState(s) !== "working" ? (s.owesMs ?? now) : undefined;
+      const on = this.waitsOnHelpers(s, now);
+      if (on === !!s.helperWaiting) continue;
+      s.helperWaiting = on || undefined;
+      this.markDirty(s.id);
+    }
+  }
+
+  /** Something Claude Code will hear from by itself runs in the background: a sub-agent, a teammate,
+   * a workflow, or a shell in its first ten minutes (one that goes on longer may be a server, which
+   * never ends). */
+  private helperRuns(s: Session, now: number): boolean {
+    const bg = s.projector?.background;
+    if (!bg?.size || s.term.state !== "live") return false;
+    for (const id of bg) {
+      const it = s.items.get(id);
+      if (it?.kind !== "tool" || it.status !== "running") continue;
+      if (it.bg !== "shell" || now - (Date.parse(it.ts ?? "") || 0) < HELPER_SHELL_MS) return true;
+    }
+    return false;
+  }
+
+  /** Claude Code has replied, but takes its work up again by itself when a helper of its own reports:
+   * its turn isn't the end of it. For whoever follows it (Shepherd) it is still at work; the user can
+   * write to it all the same. A moment longer than the helper: Claude starts again only then. */
+  waitsOnHelpers(s: Session, now = Date.now()): boolean {
+    if (s.provider !== "claude") return false;
+    const state = this.viewState(s);
+    if (state !== "done" && state !== "idle") return false;
+    // At rest already, its last reply still on its way into the transcript: not the one before it.
+    if (s.projector?.owesReply && now - (s.owesMs ?? now) < HELPER_GRACE_MS) return true;
+    return this.helperRuns(s, now) || now - (s.helperMs ?? 0) < HELPER_GRACE_MS;
   }
 
   /** Send the next queued message of each agent that has rested a moment. */
@@ -3094,7 +3175,8 @@ export class AgentManager extends EventEmitter {
       out.push({
         id,
         kind: it.bg === "shell" ? "shell" : "agent",
-        title: it.title.replace(/^Agent · /, ""),
+        // A teammate is known by its name (Claude Code shows it by that in the terminal).
+        title: `${s.provider === "claude" && it.sub?.name ? `${it.sub.name} · ` : ""}${it.title.replace(/^Agent · /, "")}`,
         status: it.status,
         ...(it.sub?.ref ? { sub: it.sub.ref } : {}),
       });
@@ -4478,7 +4560,7 @@ export class AgentManager extends EventEmitter {
         seen.add(r);
         return true;
       })
-      .map((path) => ({ path, name: projectName(path) }));
+      .map((path) => ({ path, name: projectName(path), ...(real(path) !== path ? { real: real(path) } : {}) }));
   }
 
   // ---- project scripts ----------------------------------------------------
@@ -5620,6 +5702,7 @@ export class AgentManager extends EventEmitter {
           title: a.title,
           harness: a.providerLabel,
           state: a.state,
+          note: a.waiting ? WAITING_NOTE : undefined,
           unread: a.unread,
           project: a.project,
           folder: a.cwd,
@@ -5670,6 +5753,7 @@ export class AgentManager extends EventEmitter {
       title: v.title,
       harness: v.providerLabel,
       state: v.state,
+      note: v.waiting ? WAITING_NOTE : undefined,
       folder: v.cwd,
       worktree: v.worktree ? { branch: v.worktree.branch, repo: v.worktree.repo } : undefined,
       prompt: s.prompt ? { question: s.prompt.question, options: s.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
@@ -5710,15 +5794,18 @@ export class AgentManager extends EventEmitter {
       if (!by && !handed) continue;
       // Snoozed (its CLI stopped while idle): not news; the bot heard its result already.
       if (this.state.state.asleep?.includes(s.id) && this.viewState(s) === "ended") continue;
+      // Its transcript is still being read (a core just started): whether it waits isn't known yet.
+      if (s.tail?.behind) continue;
       threads ??= this.threadRefs();
       const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] ?? handed?.project }, threads);
-      this.followOne(s.id, this.viewState(s), s.term.turn ?? 0, to, (event) => {
+      this.followOne(s.id, this.waitsOnHelpers(s) ? "working" : this.viewState(s), s.term.turn ?? 0, to, (event) => {
         const v = this.view(s);
         return {
           title: v.title,
           where: v.worktree ? `${v.worktree.repoName} · ${v.worktree.branch}` : v.project,
           question: s.prompt?.question.split("\n")[0],
           reply: event === "blocked" ? undefined : s.lastText,
+          shell: v.tasks?.some((t) => t.kind === "shell" && t.status === "running"),
         };
       });
     }
@@ -5732,11 +5819,12 @@ export class AgentManager extends EventEmitter {
     if (view.asleep) return; // snoozed there: not news either
     const w = this.state.state.remoteWorkers?.[view.id] ?? this.state.state.managed?.[view.id];
     const to = this.noteTarget({ dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
-    this.followOne(view.id, view.state, view.turn ?? 0, to, (event) => ({
+    this.followOne(view.id, view.waiting ? "working" : view.state, view.turn ?? 0, to, (event) => ({
       title: view.title,
       where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,
       question: view.prompt?.question.split("\n")[0],
       reply: event === "blocked" ? undefined : view.lastText,
+      shell: view.tasks?.some((t) => t.kind === "shell" && t.status === "running"),
       // A view carries only a preview (an older core on that machine cuts it without a mark).
       cut: (view.lastText?.length ?? 0) >= PREVIEW_MAX,
     }), heard);
@@ -5749,7 +5837,7 @@ export class AgentManager extends EventEmitter {
     return t ? { s: t.s, listening: !!t.listening } : undefined;
   }
 
-  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string; cut?: boolean }, heard?: () => void) {
+  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string; cut?: boolean; shell?: boolean }, heard?: () => void) {
     const listening = !!to?.listening;
     const seen = (this.state.state.botSeen ??= {});
     const was = seen[id];

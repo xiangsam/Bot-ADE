@@ -305,6 +305,10 @@ export interface Projector {
   full?: Map<string, string>;
   /** Claude Code: Agent calls whose sub-agent runs in the background. */
   background?: Set<string>;
+  /** Claude Code: it has more to do in this turn, whatever its last row is (see ClaudeProjector). */
+  owesReply?: boolean;
+  /** Claude Code: since when the teammate behind a row has had something to do (undefined: not one). */
+  mateSince?(row: string): number | undefined;
   /** Claude Code: Workflow rows settled from their run's final file. */
   finalized?: Set<string>;
   /** The goal (/goal) as the transcript last set it: none once cleared. */

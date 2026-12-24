@@ -355,6 +355,8 @@ export function toolTitle(name: string, input: any): { title: string; detail?: s
     case "Task":
     case "Agent":
       return { title: `Agent · ${clip(String(i.description ?? i.subagent_type ?? "task"), 60)}`, detail: i.prompt };
+    case "SendMessage":
+      return { title: `Message to ${clip(String(i.to ?? "an agent"), 60)}`, detail: typeof i.message === "string" ? i.message : undefined };
     // The to-do tools: the row shows the list itself (`todos`), set by the projector.
     case "TodoWrite":
     case "update_plan": {

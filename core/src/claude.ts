@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { clip, ranFor, toolOutput, resultText, toolTitle, type ChatItem, type ProjectionUpdate, type TodoItem, type Usage } from "./chat.ts";
 import { TODO_MAX, Todos, todoItem, todoItems, todoTitle } from "./todos.ts";
 import { inlineImage } from "./images.ts";
-import { isTaskNotification, parseTaskNotification, type TaskNotification } from "./notifications.ts";
+import { isPeerMessage, isTaskNotification, parsePeerMessages, parseTaskNotification, type PeerMessage, type TaskNotification } from "./notifications.ts";
 import { nameFromScriptPath, parseWorkflowMeta } from "./workflows.ts";
 import type { Goal } from "./providers.ts";
 
@@ -62,11 +62,11 @@ function tagValue(s: string, tag: string): string | undefined {
  * id are separate lines (one per content block), so blocks are keyed by the
  * entry uuid + block index.
  */
-/** A message the user typed (not a tool's result, not Claude's own note). */
+/** A message the user typed (not a tool's result, a teammate's message, or Claude's own note). */
 function isPrompt(o: any): boolean {
   if (o.type !== "user" || o.isMeta || o.isCompactSummary) return false;
   const c = o.message?.content;
-  if (typeof c === "string") return !isTaskNotification(c);
+  if (typeof c === "string") return !isTaskNotification(c) && !isPeerMessage(c);
   return Array.isArray(c) && !c.some((b: any) => b?.type === "tool_result");
 }
 
@@ -91,6 +91,19 @@ const TODO_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate"]);
 /** A launch note's "Label: value" line. */
 const noteLine = (text: string, label: string) => text.match(new RegExp(`^${label}: (.+)$`, "m"))?.[1]?.trim();
 
+/** What a teammate's notice says, for those that get a row (one about its going idle or ending settles
+ * its Agent row instead). */
+const NOTICE_WORDS: Record<string, string> = {
+  task_assignment: "was given a task",
+  task_completed: "completed a task",
+  shutdown_request: "was asked to stop",
+  shutdown_rejected: "is not stopping yet",
+  plan_approval_request: "asks for its plan to be approved",
+  plan_approval_response: "got an answer on its plan",
+  permission_request: "asks for permission",
+  permission_response: "got an answer on a permission",
+};
+
 /** Ends a background task (KillShell, KillBash: its older names). */
 const STOP_TOOLS = new Set(["TaskStop", "KillShell", "KillBash"]);
 
@@ -109,6 +122,15 @@ export class ClaudeProjector {
   background = new Set<string>();
   /** Background tasks by Claude's id for them → the row that started each. */
   private taskRows = new Map<string, string>();
+  /** Teammates (agent teams) by the row that started each. One lives on after its turn: it goes idle,
+   * and works again when written to. `since`: when it last had something to do; `told`: it has
+   * reported since then. */
+  private mates = new Map<string, { name: string; agentId?: string; since: number; told: boolean }>();
+  /** Claude has more to do in this turn: a message or a helper's report it hasn't replied to yet, or a reply that
+   * goes on with a tool call (which can take a while to write). */
+  owesReply = false;
+  /** SendMessage calls still without a result: who each writes to. */
+  private writesTo = new Map<string, string>();
   /** Workflow rows the core settled from the run's own final file: a later notification changes nothing. */
   finalized = new Set<string>();
   /** How full the context is after the latest reply. */
@@ -195,6 +217,8 @@ export class ClaudeProjector {
       this.prompts.delete(id);
       this.tools.delete(id);
       this.taskInputs.delete(id);
+      this.mates.delete(id);
+      this.background.delete(id);
     }
     // The list is the latest one left; the Task tools go on from it.
     this.todos.drop(dropped);
@@ -281,6 +305,16 @@ export class ClaudeProjector {
                   upserts.push({ ...t });
                   continue;
                 }
+                if (t.name === "Agent" && !b.is_error && (r?.status === "teammate_spawned" || /^Spawned successfully\b/.test(text))) {
+                  // A teammate: it works in the background, and says itself when it is done.
+                  const id = agentId ?? text.match(/^agent_id: ([\w-]+)$/m)?.[1];
+                  const name = typeof r?.name === "string" ? r.name : noteLine(text, "name");
+                  if (id) t.sub = { ...t.sub, ref: `claude:${id}`, type: t.sub?.type ?? this.agentTypes.get(t.id), name };
+                  this.runsOn(t.id, id);
+                  this.mates.set(t.id, { name: name ?? "", agentId: id, since: Date.parse(ts ?? "") || 0, told: false });
+                  upserts.push({ ...t });
+                  continue;
+                }
                 if (!b.is_error && /^Async agent launched/.test(text)) {
                   // A background sub-agent: the row runs on (the core follows the sub-agent's own
                   // transcript) and its internal launch note is not output.
@@ -291,6 +325,9 @@ export class ClaudeProjector {
                 t.status = b.is_error ? "error" : "done";
                 Object.assign(t, toolOutput(this.full, t.id, text), ranFor(t.ts, ts, t.name));
                 upserts.push({ ...t });
+                const to = this.writesTo.get(t.id);
+                this.writesTo.delete(t.id);
+                if (to && !b.is_error && r?.success !== false && !/^\s*\{\s*"success":\s*false/.test(text)) this.mateWoken(to, ts, upserts);
                 if (STOP_TOOLS.has(t.name) && !b.is_error) this.taskStopped(r?.task_id ?? r?.shell_id ?? text.match(/"(?:task|shell)_id":\s*"([^"]+)"/)?.[1], upserts);
               }
             } else if (b?.type === "text") texts.push(b.text);
@@ -333,6 +370,7 @@ export class ClaudeProjector {
       case "assistant": {
         if (!this.ours(o)) break;
         const c = o.message?.content;
+        this.owesReply = o.message?.stop_reason === "tool_use";
         if (!Array.isArray(c)) break;
         c.forEach((b: any, i: number) => {
           const id = `${o.uuid}:${i}`;
@@ -362,6 +400,8 @@ export class ClaudeProjector {
               this.todos.set(item.id, item.todos);
             } else if ((b.name === "TaskCreate" || b.name === "TaskUpdate") && b.id) this.taskInputs.set(b.id, b.input ?? {});
             else if ((b.name === "Agent" || b.name === "Task") && typeof b.input?.subagent_type === "string") this.agentTypes.set(item.id, b.input.subagent_type);
+            // (A shutdown request is an object, not a message.)
+            else if (b.name === "SendMessage" && typeof b.input?.to === "string" && typeof b.input.message === "string") this.writesTo.set(item.id, b.input.to);
             this.tools.set(item.id, item);
             upserts.push({ ...item });
           }
@@ -469,7 +509,80 @@ export class ClaudeProjector {
   private notified(text: string, out: ChatItem[]) {
     const n = parseTaskNotification(text);
     const t = n?.toolUseId ? this.tools.get(n.toolUseId) : undefined;
-    if (n && t) this.settle(t, n, out);
+    if (!n || !t) return;
+    // A teammate that had gone idle was ended: what it reported stays its result.
+    if (this.mates.has(t.id) && t.status !== "running" && n.status !== "completed") out.push({ ...t });
+    else this.settle(t, n, out);
+  }
+
+  /** Since when the teammate behind this row has had something to do; undefined for any other row. */
+  mateSince(row: string): number | undefined {
+    return this.mates.get(row)?.since;
+  }
+
+  /** The latest teammate of this name (or agent id, or "name@team"), and its row; with `running`, one
+   * that still runs first (a later one can have taken the name). */
+  private mate(name: string, running = false) {
+    const all = [...this.mates].reverse().flatMap(([row, m]) => {
+      const t = this.tools.get(row);
+      return t ? [{ m, t }] : [];
+    });
+    const named = all.filter(({ m }) => m.name === name || m.agentId === name);
+    const of = named.length ? named : all.filter(({ m }) => m.name === name.replace(/@[^@]*$/, ""));
+    return (running ? of.find(({ t }) => t.status === "running") : undefined) ?? of[0];
+  }
+
+  /** Written to, a teammate takes its work up again: its row runs until it is idle once more. */
+  private mateWoken(to: string, ts: string | undefined, out: ChatItem[]) {
+    const at = this.mate(to);
+    if (!at) return;
+    at.m.since = Date.parse(ts ?? "") || at.m.since;
+    at.m.told = false;
+    if (at.t.status === "running") return;
+    Object.assign(at.t, { status: "running", result: undefined, resultChars: undefined });
+    out.push({ ...at.t });
+  }
+
+  /** A message from another Claude session: a row of its own, never the user's words. */
+  private peerMessage(id: string, p: PeerMessage, ts: string | undefined, out: ChatItem[]) {
+    if (this.sidechain && p.teammate && p.from === "team-lead" && !p.notice) {
+      // In a teammate's own chat, what its lead asks is the message.
+      if (p.body) out.push({ id, kind: "user", text: p.body, ts, from: "parent" });
+      return;
+    }
+    const who = p.from || (p.teammate ? "Teammate" : "Another session");
+    const row = (title: string, body: string) =>
+      out.push({ id, kind: "tool", name: p.teammate ? "Teammate" : "Message", title: clip(title, 120), status: "done", ts, ...toolOutput(this.full, id, body) });
+    const at = p.teammate ? this.mate(p.from, true) : undefined;
+    const n = p.notice;
+    if (!n) {
+      if (at) at.m.told = true;
+      row(`${who}: ${p.summary ?? p.body.split("\n")[0] ?? ""}`, p.body);
+      return;
+    }
+    const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const result = str(n.result);
+    if (n.type === "idle_notification") {
+      const failed = n.idleReason === "failed";
+      const stopped = n.idleReason === "interrupted";
+      const why = str(n.failureReason) || str(n.error);
+      // Its reply again, when it also sent it as a message: said once.
+      if (failed) row(`${who} failed`, why || result);
+      else if (result && !at?.m.told) row(`${who} finished`, result);
+      // (One from before it was last written to says nothing of the work it has now.)
+      if (!at || (Date.parse(str(n.timestamp)) || Infinity) < at.m.since) return;
+      at.t.status = failed || stopped ? "error" : "done";
+      Object.assign(at.t, toolOutput(this.full, at.t.id, failed ? why || "Failed" : stopped ? "Interrupted" : result), ranFor(at.t.ts, ts, at.t.name));
+      out.push({ ...at.t });
+      return;
+    }
+    if (n.type === "teammate_terminated" || n.type === "shutdown_approved") {
+      if (at?.t.status !== "running") return;
+      at.t.status = "done";
+      out.push({ ...at.t });
+      return;
+    }
+    row(`${who} ${NOTICE_WORDS[n.type] ?? "sent a notice"}`, str(n.message) || str(n.reason) || str(n.subject) || str(n.taskSubject) || str(n.description));
   }
 
   private settle(t: Extract<ChatItem, { kind: "tool" }>, n: TaskNotification, out: ChatItem[]) {
@@ -508,7 +621,8 @@ export class ClaudeProjector {
     const c = o.message?.content;
     const text = typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => (b?.type === "text" ? b.text : "")).join("\n") : "";
     const kind = o.origin?.kind;
-    if (kind === "coordinator" && o.uuid) {
+    if (o.uuid && isPeerMessage(text)) this.userText(o.uuid, text, ts, out, 0);
+    else if (kind === "coordinator" && o.uuid) {
       const t = text.replace(/^The coordinator sent a message while you were working:\n?/, "").trim();
       if (t) out.push({ id: o.uuid, kind: "user", text: t, ts, from: "parent" });
     } else if (kind === "task-notification") {
@@ -521,7 +635,14 @@ export class ClaudeProjector {
     const t = unwrapPasted(text).trim();
     if (!t && !images) return;
     if (isTaskNotification(t)) {
+      this.owesReply = true;
       this.notified(t, out);
+      return;
+    }
+    const peers = parsePeerMessages(t, this.sidechain);
+    if (peers.length) {
+      this.owesReply = true;
+      peers.forEach((p, i) => this.peerMessage(i ? `${uuid}:${i}` : uuid, p, ts, out));
       return;
     }
     if (HIDDEN_USER_PREFIXES.some((p) => t.startsWith(p))) {
@@ -542,6 +663,7 @@ export class ClaudeProjector {
       return;
     }
     if (t.startsWith("[Request interrupted by user")) {
+      this.owesReply = false;
       out.push({ id: uuid, kind: "system", text: "Interrupted", tone: "warn", ts });
       // Running tools of an interrupted turn never get results.
       for (const tool of this.tools.values()) {
@@ -557,6 +679,7 @@ export class ClaudeProjector {
     }
     // Claude writes "[Image #1]" where a pasted image sits; the thumbnails show it instead.
     const shown = images ? t.replace(/\[Image #\d+\] ?/g, "").trim() : t;
+    this.owesReply = true;
     out.push({ id: uuid, kind: "user", text: shown, ts, images: images || undefined, imagePaths: paths.length ? paths : undefined });
   }
 }

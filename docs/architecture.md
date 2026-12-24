@@ -39,7 +39,7 @@ Blocks that are too small change with every edit; blocks that are too large say 
 
 ## Using it
 
-- **Architecture** is in the sidebar, between Shepherd and the workspaces. It belongs to a project, so it needs no agent. The project's name at the top of the page switches to another: those with agents, on any machine, and the recent ones on this Mac. The sidebar's filter and your chat stay as they are, and the page opens next time on the project you last looked at.
+- **Architecture** is in the sidebar, between Shepherd and the workspaces. It belongs to a project, so it needs no agent. The project's name at the top of the page switches to another: those with agents, on any machine, and the recent ones on this Mac. A folder reached through a link and by its own path is one project, here and in the sidebar. The sidebar's filter and your chat stay as they are, and the page opens next time on the project you last looked at.
 - **Create Architecture** asks an agent you pick, or a new one, to read the code and write the map. A project that already has an `ARCHITECTURE.md` of its own form is offered **Convert to a Map** instead. One in `docs/` stays as it is, unless you press **Convert That File**.
 - It is drawn as a diagram. Areas that use others stand above them, and arrows run from what uses to what is used. In a large project the arrows join areas; point at a block to see its own ties.
 - The menu at the top chooses whose changes are marked: what is uncommitted in the folder, an agent's last turn, or a worktree's branch. While an agent works, the marks follow it.

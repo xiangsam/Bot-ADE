@@ -500,11 +500,11 @@ export const preview = (text: string | undefined) => (text && text.length > PREV
 
 /** The note the bot gets: one line it can act on, the reply's gist, where to look. A gist says it is
  * one (`cut`: it was shortened before it got here), so the bot reads the rest instead of asking. */
-export function wakeNote(e: { event: WorkerEvent; id: string; title: string; where: string; question?: string; reply?: string; cut?: boolean }): string {
+export function wakeNote(e: { event: WorkerEvent; id: string; title: string; where: string; question?: string; reply?: string; cut?: boolean; shell?: boolean }): string {
   const who = `“${e.title}” (${shortId(e.id)}, ${e.where})`;
   const head =
     e.event === "finished"
-      ? `[ADE] Worker ${who} finished its turn.`
+      ? `[ADE] Worker ${who} finished its turn${e.shell ? "; a command of its still runs in the background" : ""}.`
       : e.event === "blocked"
         ? `[ADE] Worker ${who} is waiting for an answer: ${e.question ?? "see inspect"}.`
         : e.event === "failed"

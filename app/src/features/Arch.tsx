@@ -5,7 +5,7 @@ import { Canvas, computed, effect, keymap, Scroll, signal, Text, untracked, View
 import { Menu } from "nsh/desktop";
 import {
   agentById, agents, archProjects, archShown, archTarget, createAgent, draftOf, emptyDraft, focusComposer, isSidebarShown, launchEffortOf, launchFastOf, launchModelOf, launchModeOf, machineBySlug, machineName,
-  fileSheet, isArchiveOpen, isNewWorkspaceOpen, isPaletteOpen, isResumeOpen, openLinkedFile, placeOf, repoKey, select, setDraft, setSetting, settings, showArch, startNewAgent, toast, toggleSidebar, turnTick,
+  fileSheet, isArchiveOpen, isNewWorkspaceOpen, isPaletteOpen, isResumeOpen, openLinkedFile, placeOf, realFolder, repoKey, select, setDraft, setSetting, settings, showArch, startNewAgent, toast, toggleSidebar, turnTick,
 } from "../store";
 import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, askArch, chooseBlock, chosenBlock, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks, type ArchProblem, type ArchSay } from "../lib/arch";
 import { HEAD, layOut, planAreas, route, type Point } from "../lib/archlayout";
@@ -88,7 +88,7 @@ export function ArchPage(props: { ws: string }) {
   const marks = () => archMarks(ws());
   const marker = () => (marks().agent ? agentById(marks().agent!) : undefined);
   /** Those whose work can change what shows. */
-  const watched = computed(() => (marker() ? [marker()!] : team().filter((a) => a.cwd === place().path)));
+  const watched = computed(() => (marker() ? [marker()!] : team().filter((a) => realFolder(a) === place().path)));
   const working = computed(() => watched().some((a) => a.state === "working"));
   /** Read again when this changes: other marks, or a turn starting or ending of an agent whose work
    * shows, or of the one at what was asked for. (A string: not at each word an agent writes.) */
@@ -196,7 +196,7 @@ export function ArchPage(props: { ws: string }) {
   /** Whom to ask: a new agent, or one that is here already; null with none here, when a press is a new
    * one's at once. `here`: only those in the folder itself (the map is written there, not in some worktree). */
   const whom = (fresh: () => void, one: (a: Agent) => void, here = false): PickItem[] | null => {
-    const some = team().filter((a) => !here || a.cwd === place().path);
+    const some = team().filter((a) => !here || realFolder(a) === place().path);
     if (!some.length) return null;
     return [
       { label: tr("New Agent"), icon: "plus", symbol: "plus", onSelect: fresh },
@@ -229,7 +229,7 @@ export function ArchPage(props: { ws: string }) {
   const asked = () => archAsked(ws());
 
   /** The agent whose folder the map shown was read in: it opens its files. */
-  const reader = () => marker() ?? team().find((a) => a.cwd === place().path);
+  const reader = () => marker() ?? team().find((a) => realFolder(a) === place().path);
   const openFile = (path: string) => {
     const a = reader(), inside = view()?.inside ?? "";
     if (!a) return void toast(tr("Start an agent in this folder to open its files here."));

@@ -57,7 +57,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, toggleBrowser, toggleArch, archShown, archTarget, archProjects, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
+  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, toggleBrowser, toggleArch, archShown, archTarget, archProjects, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, placeKey, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -258,10 +258,10 @@ export function EmptyState() {
           .slice(0, 10)
           .map((w) => {
             const path = w.machine ? w.key.slice(w.machine.length + 1) : w.key;
-            return { label: w.machine ? `${w.name} · ${machineName(w.machine)}` : w.name, icon: w.machine ? "globe" : "folder", checked: !scratch() && path === folder() && w.machine === machine(), onSelect: () => chosen.set({ path, machine: w.machine }) };
+            return { label: w.machine ? `${w.name} · ${machineName(w.machine)}` : w.name, icon: w.machine ? "globe" : "folder", checked: !scratch() && w.key === placeKey(folder(), machine()), onSelect: () => chosen.set({ path, machine: w.machine }) };
           }),
         ...projects()
-          .filter((p) => !workspaces().some((w) => !w.machine && w.key === p.path))
+          .filter((p) => !workspaces().some((w) => !w.machine && w.key === (p.real ?? p.path)))
           .slice(0, 6)
           .map((p) => ({ label: p.name, icon: "folder", checked: !machine() && !scratch() && p.path === folder(), onSelect: () => chosen.set({ path: p.path }) })),
         { label: "No Project", icon: "sparkle", checked: scratch(), onSelect: () => chosen.set({ path: "", scratch: true }) },

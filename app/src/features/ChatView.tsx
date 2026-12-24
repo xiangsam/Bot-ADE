@@ -934,7 +934,7 @@ function toolIcon(name: string) {
   if (/read|write|edit|patch|notebook/i.test(name)) return "doc" as const;
   if (/grep|glob|search|find/i.test(name)) return "search" as const;
   if (/web|fetch/i.test(name)) return "globe" as const;
-  if (/task|agent/i.test(name)) return "bolt" as const;
+  if (/task|agent|^Teammate$|^SendMessage$/i.test(name)) return "bolt" as const;
   return "tool" as const;
 }
 

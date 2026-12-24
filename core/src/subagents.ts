@@ -43,14 +43,19 @@ export class ClaudeSubagents {
     return t ? join(t.replace(/\.jsonl$/, ""), "subagents") : "";
   }
 
-  /** The progress of the sub-agents behind `calls` (Agent tool ids) that changed since the last look. */
-  scan(calls: Iterable<string>): Map<string, SubagentProgress> {
+  /** The progress of the sub-agents behind `calls` (Agent tool ids) that changed since the last look.
+   * `known`: the agent ids their results named (a teammate's meta file doesn't name its call). */
+  scan(calls: Iterable<string>, known?: Map<string, string>): Map<string, SubagentProgress> {
     const out = new Map<string, SubagentProgress>();
     const want = new Set(calls);
     if (!want.size) return out;
     const dir = this.dir();
     if (!dir || !existsSync(dir)) return out;
     if ([...want].some((c) => !this.byCall.has(c))) this.match(dir, want);
+    for (const [call, agent] of known ?? []) {
+      const path = join(dir, `agent-${agent}.jsonl`);
+      if (want.has(call) && !this.byCall.has(call) && /^[\w-]+$/.test(agent) && existsSync(path)) this.byCall.set(call, followed(path));
+    }
     for (const call of want) {
       const f = this.byCall.get(call);
       if (f && readProgress(f)) out.set(call, { ...f.progress });
