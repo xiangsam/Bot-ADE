@@ -531,7 +531,6 @@ const ZH: Record<string, string> = {
   "Couldn't read the changes: %{why}": "无法读取改动：%{why}",
   "%{name}: show it": "%{name}：查看",
   "Arrows run from what uses to what is used, as the code has it.": "箭头从依赖方指向被依赖方，依据代码得出。",
-  "Arrows run from what uses to what is used, as the code has it. Point at a block for its ties inside its area.": "箭头从依赖方指向被依赖方，依据代码得出。将指针移到模块上，可查看它在区域内的依赖。",
   "Arrows run from the areas that use to those used, as the code has it. Point at a block for its own ties.": "箭头从依赖方区域指向被依赖的区域，依据代码得出。将指针移到模块上，可查看它自己的依赖。",
   "Dashed ones are told by the map, not seen in the code.": "虚线来自架构图中的说明，代码里看不到。",
   "%{name} is at it": "%{name} 正在处理",

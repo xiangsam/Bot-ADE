@@ -8,7 +8,7 @@ import {
   fileSheet, isArchiveOpen, isNewWorkspaceOpen, isPaletteOpen, isResumeOpen, openLinkedFile, placeOf, realFolder, repoKey, select, setDraft, setSetting, settings, showArch, startNewAgent, toast, toggleSidebar, turnTick,
 } from "../store";
 import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, askArch, chooseBlock, chosenBlock, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks, type ArchProblem, type ArchSay } from "../lib/arch";
-import { HEAD, layOut, planAreas, route, type Point } from "../lib/archlayout";
+import { HEAD, layOut, planAreas, route, star, TILE_H, type Point } from "../lib/archlayout";
 import type { Agent } from "../lib/core";
 import { keyLabel } from "../lib/commands";
 import { Button, ButtonFace, IconButton, type ButtonSize, type ButtonVariant } from "../ui/Button";
@@ -116,8 +116,9 @@ export function ArchPage(props: { ws: string }) {
   const wrong = computed(() => new Set(problems().map((p) => p.block).filter(Boolean)));
   const chosen = computed(() => byId().get(chosenBlock(ws()) ?? ""));
   const over = signal<string | null>(null);
-  /** The block whose ties are lit: the one under the pointer, else the one chosen. */
-  const lit = computed(() => byId().get(over() ?? "") ?? chosen());
+  /** The block whose ties are lit: the one chosen, else the one under the pointer (which passes over
+   * others on its way along a line: what was chosen stays). */
+  const lit = computed(() => chosen() ?? byId().get(over() ?? ""));
   const idsOf = (b: ArchBlock | undefined) => new Set([...(b?.links ?? []), ...(b?.uses ?? [])].map((x) => x.id));
   const usersOf = (b: ArchBlock | undefined) => new Set(b ? blocks().filter((x) => tieTo(x, b.id)).map((x) => x.id) : []);
   const uses = computed(() => idsOf(chosen()));
@@ -132,31 +133,33 @@ export function ArchPage(props: { ws: string }) {
   const width = () => (wide() ? size().w - SIDE : size().w);
   // The rows are worked out when blocks come, go or move to another area; ties that change while an
   // agent works change the arrows and leave every block where it is.
-  const shape = computed(() => JSON.stringify([view()?.areas?.map((a) => a.name), blocks().map((b) => [b.id, b.area])]));
+  const shape = computed(() => JSON.stringify([view()?.areas?.map((a) => a.name), blocks().map((b) => [b.id, b.area, b.name])]));
   const plan = computed(() => (shape(), untracked(() => planAreas((view()?.areas ?? []).map((a) => a.name), blocks()))));
   const arrows = computed(() => planAreas((view()?.areas ?? []).map((a) => a.name), blocks()).ties);
   const laid = computed(() => layOut(plan(), untracked(blocks), Math.max(280, width())));
-  const few = () => blocks().reduce((n, b) => n + b.links.length + b.uses.length, 0) <= FEW_TIES;
-  /** Every tie. `tight`: between two blocks of an area with several lines of them, where an arrow
-   * would have to squeeze between tiles: those say it in words, on the tile. */
+  // (And where every area has its blocks in one line: folded in a narrow window, there is no room for them.)
+  const few = computed(() => blocks().reduce((n, b) => n + b.links.length + b.uses.length, 0) <= FEW_TIES && laid().open.size === laid().areas.size);
+  /** Every tie. `dash`: told by the map alone. */
   const ties = computed(() =>
-    blocks().flatMap((x) => [...idsOf(x)].map((to) => ({ from: x.id, to, dash: !x.links.some((l) => l.id === to), tight: x.area === byId().get(to)?.area && !laid().open.has(x.area) }))),
+    blocks().flatMap((x) => [...idsOf(x)].map((to) => ({ from: x.id, to, dash: !x.links.some((l) => l.id === to) }))),
   );
   /** The arrows with nothing pointed at: they stay as they are while blocks light up. */
   const resting = computed(() =>
     few()
-      ? route(ties().filter((t) => !t.tight).map((t) => ({ ...t, group: `${t.from}${t.dash ? " told" : ""}`, alone: t.dash })), laid(), "tiles").map(({ wire, points }) => ({ from: wire.from, to: wire.to, points, both: false, dash: wire.dash }))
+      ? route(ties().map((t) => ({ ...t, group: `${t.from}${t.dash ? " told" : ""}`, alone: t.dash })), laid(), "tiles").map(({ wire, points }) => ({ from: wire.from, to: wire.to, points, both: false, dash: wire.dash }))
       : route(arrows().map((t) => ({ ...t, group: t.both ? `${t.from} ${t.to}` : t.from, alone: t.both })), laid(), "areas").map(({ wire, points }) => ({ from: wire.from, to: wire.to, points, both: wire.both, dash: wire.told })),
   );
   const drawn = computed(() => {
     const b = lit();
-    const all = ties().filter((t) => !t.tight);
     const mine = (t: { from: string; to: string }) => !!b && (t.from === b.id || t.to === b.id);
-    const out: { points: Point[]; lit: boolean; both?: boolean; dash?: boolean }[] = few()
-      ? resting().map((x) => ({ ...x, lit: mine(x) }))
-      : [...resting().map((x) => ({ ...x, lit: false })), ...route(all.filter(mine).map((t) => ({ ...t, group: t.from === b!.id ? "out" : "in" })), laid(), "tiles").map(({ wire, points }) => ({ points, lit: true, dash: wire.dash }))];
-    out.sort((x, y) => Number(x.lit) - Number(y.lit));
-    return out;
+    if (few() || !b) return resting().map((x) => ({ ...x, lit: mine(x) as boolean | "in" })).sort((x, y) => Number(x.lit) - Number(y.lit));
+    // Its ties alone, as two lines that branch: the areas' arrows would only cross them. (They stay, faint,
+    // while the pointer passes over blocks with none chosen, so the drawing doesn't blink.)
+    const told = new Set(ties().filter((t) => t.dash).map((t) => `${t.from}\0${t.to}`));
+    const own = star(b.id, [...litUses()], [...litUsers()], laid()).map((x) => ({ ...x, both: false, dash: told.has(`${x.from}\0${x.to}`), lit: (x.from === b.id ? true : "in") as boolean | "in" }));
+    // (What uses it under what it uses, and a line the map alone tells of over none.)
+    own.sort((x, y) => Number(x.lit === true) - Number(y.lit === true) || Number(y.dash) - Number(x.dash));
+    return [...(chosen() ? [] : resting().map((x) => ({ ...x, lit: false as boolean | "in" }))), ...own];
   });
 
   // A block chosen from a reply or a tie is brought into view.
@@ -334,7 +337,7 @@ export function ArchPage(props: { ws: string }) {
           <View class="absolute rounded-[7px] bg-selection" style={{ left: 0, top: 0, right: 0, bottom: 0 }} />
         </If>
         <View class={`flex-row items-center gap-1.5 transition-opacity duration-150 ${dim() ? "opacity-40" : ""}`}>
-          <Text class="min-w-0 flex-1 text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="min-w-0 flex-1 text-[12px] leading-[15px] font-medium text-foreground" style={{ numberOfLines: at().h > TILE_H ? 2 : 1 }}>
             {b().name}
           </Text>
           <If when={wrong().has(b().id)}>
@@ -381,7 +384,7 @@ export function ArchPage(props: { ws: string }) {
           draw={(c) => {
             const some = !!lit();
             for (const { points, lit: bright, both, dash } of drawn()) {
-              c.strokeStyle = c.fillStyle = tint(bright ? "foreground" : some ? "border" : "faint");
+              c.strokeStyle = c.fillStyle = tint(bright === "in" ? "muted-foreground" : bright ? "foreground" : some ? "border" : "faint");
               c.lineWidth = 1.25;
               /** A head at `p`, coming from `q`; the line then ends behind it. */
               const head = (p: Point, q: Point): Point => {
@@ -436,10 +439,15 @@ export function ArchPage(props: { ws: string }) {
   );
 
   /** Ties between blocks: a file that makes each, or what the map says of it. */
-  const Links = (p: { title: string; list: { id: string; why?: string; file?: boolean }[] }) => (
+  const Links = (p: { title: string; /** The tone of its line in the drawing. */ line: string; list: { id: string; why?: string; file?: boolean }[] }) => (
     <If when={p.list.length}>
       <View class="gap-0.5 pt-2.5">
-        <Text class="text-[11px] font-medium text-muted-foreground">{p.title}</Text>
+        <View class="flex-row items-center gap-1.5">
+          <Text class="text-[11px] font-medium text-muted-foreground">{p.title}</Text>
+          <If when={!few()}>
+            <View class={`h-[2px] w-[14px] rounded-full ${p.line}`} />
+          </If>
+        </View>
         <Each of={p.list} key={(x) => x.id}>
           {(x) => (
             <View
@@ -536,8 +544,8 @@ export function ArchPage(props: { ws: string }) {
             </View>
           </If>
           <FileRows title={tr("Changed")} files={touched().get(chosen()!.id)?.files ?? []} />
-          <Links title={tr("Uses")} list={[...chosen()!.links, ...chosen()!.uses].map((x) => ({ id: x.id, why: reason(x), file: "file" in x }))} />
-          <Links title={tr("Used by")} list={blocks().filter((b) => usedBy().has(b.id)).map((b) => ({ b, x: tieTo(b, chosen()!.id) })).map(({ b, x }) => ({ id: b.id, why: reason(x), file: !!x && "file" in x }))} />
+          <Links title={tr("Uses")} line="bg-foreground" list={[...chosen()!.links, ...chosen()!.uses].map((x) => ({ id: x.id, why: reason(x), file: "file" in x }))} />
+          <Links title={tr("Used by")} line="bg-muted-foreground" list={blocks().filter((b) => usedBy().has(b.id)).map((b) => ({ b, x: tieTo(b, chosen()!.id) })).map(({ b, x }) => ({ id: b.id, why: reason(x), file: !!x && "file" in x }))} />
           <If when={unseen(chosen()!)}>
             <Text class="pt-2 text-[11px] leading-[15px] text-muted-foreground">{unseen(chosen()!)}</Text>
           </If>
@@ -613,8 +621,8 @@ export function ArchPage(props: { ws: string }) {
         <View class="pt-2"><Lines title={tr("Worth a thought")} list={advice().map(problemText)} /></View>
       </If>
       <Text class="pt-5 text-[11px] leading-[16px] text-muted-foreground">
-        {few() && !ties().some((t) => t.tight) ? tr("Arrows run from what uses to what is used, as the code has it.")
-          : few() ? tr("Arrows run from what uses to what is used, as the code has it. Point at a block for its ties inside its area.") : tr("Arrows run from the areas that use to those used, as the code has it. Point at a block for its own ties.")}
+        {few() ? tr("Arrows run from what uses to what is used, as the code has it.")
+          : tr("Arrows run from the areas that use to those used, as the code has it. Point at a block for its own ties.")}
         {ties().some((t) => t.dash) ? `${language() === "zh" ? "" : " "}${tr("Dashed ones are told by the map, not seen in the code.")}` : ""}
       </Text>
     </Scroll>

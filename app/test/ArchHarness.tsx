@@ -4,6 +4,7 @@ import { effect, mount, setColorScheme, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { calls, installFakeCore, play, state } from "./fake-core";
+import { LIBRARY } from "./library-map";
 import { SHEPHERD } from "./shepherd-map";
 
 installFakeCore();
@@ -76,6 +77,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play foreign" run={() => give({ state: "foreign", file: "docs/ARCHITECTURE.md" })} />
           <Control label="Play foreign root" run={() => give({ state: "foreign", file: "ARCHITECTURE.md" })} />
           <Control label="Play big" run={() => give(SHEPHERD)} />
+          <Control label="Play library" run={() => give(LIBRARY)} />
           <Control label="Play reply" run={() => void import("../src/features/Arch").then((x) => x.showBlock("a1", "cart"))} />
           <Control
             label="Play new reply"

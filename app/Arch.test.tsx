@@ -1,6 +1,7 @@
 import { expect, open, test, type App } from "nsh/test";
 import { choose, offers } from "./test/choose";
-import { layOut, planAreas, route, titleWidth, type ArchLayout, type Box, type Point } from "./src/lib/archlayout";
+import { layOut, planAreas, route, star, titleWidth, type ArchLayout, type Box, type Point } from "./src/lib/archlayout";
+import { LIBRARY } from "./test/library-map";
 import { SHEPHERD } from "./test/shepherd-map";
 
 const OPTS = { platform: "macos", width: 1280, height: 780 } as const;
@@ -289,6 +290,61 @@ test("no arrow runs behind a block that isn't its end, or through a title, at an
   }
 });
 
+test("a block chosen keeps its drawing while the pointer passes over others", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await show(app, "Fix the login form");
+  await app.press("label:Play library");
+  await app.waitFor("text:热门书目快照");
+  const count = () => app.texts().filter((t) => /^Use(s|d by) it/.test(t)).length;
+  await app.hover("label:/^借阅时间线/");
+  await app.waitUntil(() => count() === 2);
+  await app.press("label:/^馆藏变更与版本读取/");
+  await app.waitUntil(() => count() > 10);
+  const had = count();
+  await app.hover("label:/^馆员工作台界面/");
+  expect(count()).toBe(had);
+});
+
+test("a chosen block's ties are two lines that branch, never a bundle, at any width", () => {
+  for (const map of [SHEPHERD, LIBRARY] as any[]) {
+    const plan = planAreas(map.areas.map((a: any) => a.name), map.blocks);
+    const bad: string[] = [];
+    for (let width = 280; width <= 1700; width += 71) {
+      const lay = layOut(plan, map.blocks, width);
+      // The gaps between columns are the same in every row.
+      expect([...lay.tiles.values()].every((t) => lay.gutters.some((g) => Math.abs(g - (t.x - 13)) < 0.6))).toBe(true);
+      for (const b of map.blocks) {
+        const uses = [...b.links, ...b.uses].map((l: any) => l.id);
+        const users = map.blocks.filter((x: any) => [...x.links, ...x.uses].some((l: any) => l.id === b.id)).map((x: any) => x.id);
+        const drawn = star(b.id, uses, users, lay);
+        expect(drawn.length).toBe(new Set(uses).size + users.length);
+        const runs = drawn.flatMap((d) => d.points.slice(1).map((p, i) => ({ out: d.from === b.id, p, q: d.points[i]! })));
+        for (const d of drawn) {
+          bad.push(...over(d.points, [d.from, d.to], lay, lay.tiles, true).map((x) => `${width}: ${d.from} > ${d.to} over ${x}`));
+          // Nor along the edge of an area, where it would read as its border.
+          for (const [i, p] of d.points.slice(1).entries())
+            for (const a of lay.areas.values())
+              if (Math.abs(p[0] - d.points[i]![0]) < 0.6 && [a.x, a.x + a.w].some((x) => Math.abs(x - p[0]) < 2.5) && Math.min(Math.max(p[1], d.points[i]![1]), a.y + a.h) - Math.max(Math.min(p[1], d.points[i]![1]), a.y) > 6) bad.push(`${width}: ${d.from} > ${d.to} on an edge`);
+          if (!d.points.every(([x, y]) => x >= 0 && x <= width && y >= 0 && y <= lay.height)) bad.push(`${width}: ${d.from} > ${d.to} outside`);
+        }
+        // Side by side they are well apart, or, of one line, the same trunk.
+        runs.forEach((r, i) => {
+          for (const s of runs.slice(i + 1))
+            for (const k of [0, 1] as const) {
+              const o = (1 - k) as 0 | 1;
+              if (Math.abs(r.p[k] - r.q[k]) > 0.6 || Math.abs(s.p[k] - s.q[k]) > 0.6) continue;
+              const apart = Math.abs(r.p[k] - s.p[k]);
+              if (apart > 7 || (apart < 0.6 && r.out === s.out)) continue;
+              const along = Math.min(Math.max(r.p[o], r.q[o]), Math.max(s.p[o], s.q[o])) - Math.max(Math.min(r.p[o], r.q[o]), Math.min(s.p[o], s.q[o]));
+              if (along > 6) bad.push(`${width}: ${b.id} ${Math.round(apart)} apart for ${Math.round(along)}`);
+            }
+        });
+      }
+    }
+    expect([...new Set(bad)].slice(0, 12)).toEqual([]);
+  }
+});
+
 test("lines with no end in common never lie on each other, at any width", () => {
   // The harness's shop.
   const uses: Record<string, [string, string]> = {
@@ -296,7 +352,7 @@ test("lines with no end in common never lie on each other, at any width", () => 
     Checkout: ["Orders", "Payments Book"], Payments: ["Orders", "Cart Database"], Book: ["Orders", "Database"], Returns: ["Orders", "Book"],
     Goods: ["Foundation", "Database"], Search: ["Foundation", "Goods"], "Sign-in": ["Foundation", "Database"], Database: ["Foundation", ""],
   };
-  const blocks = Object.entries(uses).map(([id, [area, to]]) => ({ id, area, links: to.split(" ").filter(Boolean).map((x) => ({ id: x, file: "f" })), uses: [] }));
+  const blocks = Object.entries(uses).map(([id, [area, to]]) => ({ id, name: id, area, links: to.split(" ").filter(Boolean).map((x) => ({ id: x, file: "f" })), uses: [] }));
   const plan = planAreas(["Storefront", "Orders", "Foundation"], blocks);
   const bad: string[] = [];
   for (let width = 460; width <= 1500; width += 20) {

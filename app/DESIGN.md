@@ -666,11 +666,18 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   the chat, and never changes them: most people keep the sidebar on All.
 - It is a **drawing**. Areas are regions, blocks are tiles in them, arrows run from what uses to what is used, so users stand above
   what they use. Words are for the column beside it (under it below 780 pt).
-- At most 24 ties are drawn block to block. Above that, arrows join areas, and one that a way through other areas says already is
-  left out. A block pointed at or chosen draws its own ties, always.
+- At most 24 ties are drawn block to block, and only while each area's blocks stand in one line. Otherwise arrows join areas, and
+  one that a way through other areas says already is left out. A block chosen draws its own ties, always; with none chosen, the
+  one pointed at does. The pointer never takes the drawing from a block that is chosen.
+- **One grid.** All tiles stand in the same columns, whatever their area, so the gaps between them run straight down the drawing and
+  lines pass rows without turning. Each row is a band of the full width; an area with fewer blocks keeps the room. A name too
+  long for its tile takes a second line (the whole row's tiles grow with it).
+- **A block of a large map has two lines at most**, however many ties: one out of it (bright) that branches to all it uses, one into it
+  (grey) that gathers all that use it, each in a lane of its own (`star`). Once it is chosen the areas' arrows go; while the pointer only
+  passes they stay, faint. The side column shows each line's tone beside "Uses" and "Used by". No line runs on a band's edge.
   Arrows run straight, through the space between blocks: never behind a block that isn't their end, or through a title, since a
-  line that comes out from under a block reads as that block's. Those of one block share a trunk; others run side by side. Inside an area of several
-  lines there is no room for arrows: the tile is outlined and says "Uses it" or "Used by it". Dimming takes a tile's words, not
+  line that comes out from under a block reads as that block's. Those of one block share a trunk; others run side by side. With nothing chosen, ties inside an area of
+  several lines aren't drawn. A lit tile is outlined and says "Uses it" or "Used by it". Dimming takes a tile's words, not
   its ground.
 - Tiles keep their places while ties change; only a block that comes, goes or changes area moves them.
 - The code is the truth: ties, files and marks are read from the code and git; only names, purposes and decisions come from the
