@@ -249,6 +249,8 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
   const title = () => (props.nested ? (a().swarm?.name ?? a().title) : a().title);
   const team = () => (props.nested ? undefined : leadsSwarm(a()) && swarmWorkers(a()).length ? swarmOf(a()) : undefined);
   const open = () => !!team() && swarmUnfolded(team()!);
+  // Folded, the row says how many need the user (that they work, its own end says for all).
+  const teamNeeds = () => swarmWorkers(a()).filter((w) => w.state === "blocked" || w.state === "error").length;
   const swarmWords = () => {
     const s = props.nested ? undefined : team();
     // (Its machine away, the row says that; how the swarm stood isn't current.)
@@ -295,13 +297,15 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
       <If when={team()}>
         <View
           role="button"
+          focusable
           accessibilityLabel={open() ? `Hide ${title()}'s workers` : `Show ${title()}'s workers`}
+          accessibilityValue={{ text: countsText(swarmCounts(team()!, agentById)) }}
           onPress={() => setSwarmUnfolded(team()!.id, !open())}
-          class="h-[18px] shrink-0 flex-row items-center gap-0.5 rounded-[5px] px-1 hover:bg-hover active:bg-pressed"
+          class="h-[18px] shrink-0 flex-row items-center gap-1 rounded-[5px] px-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
         >
           <If when={!open()}>
-            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-              {String(swarmWorkers(a()).length)}
+            <Text class={`text-[11px] ${teamNeeds() && !offline() ? "text-warning-text" : "text-faint"}`} style={{ fontVariant: ["tabular-nums"] }}>
+              {teamNeeds() && !offline() ? `${teamNeeds()}/${swarmWorkers(a()).length}` : String(swarmWorkers(a()).length)}
             </Text>
           </If>
           <Icon name={open() ? "chevron-down" : "chevron-right"} size={10} tint={tint("faint")} />

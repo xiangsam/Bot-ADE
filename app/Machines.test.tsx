@@ -251,6 +251,25 @@ test("Settings ▸ Swarms: no roles to fill in; the models workers may also use,
   await app.waitUntil(() => !prefs().swarmModels);
 });
 
+test("Settings ▸ Swarms: the most workers at a time, by machine; one with an older core says it has 12", async () => {
+  const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 1400 });
+  const prefs = () => JSON.parse(app.texts().find((t) => t.startsWith("prefs: "))!.slice(7));
+  await app.press("text:Swarms");
+  await app.waitFor("label:Most workers at a time on buildbox: 12. Change");
+  await app.press("label:Most workers at a time on buildbox: 12. Change");
+  await choose(app, "24");
+  await app.waitFor("label:Most workers at a time on buildbox: 24. Change");
+  await app.waitFor("label:Most workers at a time on This Mac: 12. Change");
+  expect(prefs().swarmWorkers).toEqual({ buildbox: 24 });
+  // (An older core: said only where another number was chosen.)
+  expect(app.texts()).toContain("12 until its core is updated");
+  // Back to 12: said, not left out, so the machine hears it.
+  await app.press("label:Most workers at a time on buildbox: 24. Change");
+  await choose(app, "12");
+  await app.waitUntil(() => prefs().swarmWorkers.buildbox === 12);
+  expect(app.texts().includes("12 until its core is updated")).toBe(false);
+});
+
 test("Add Model: Return takes the first match, a pick doesn't move the list, and at 12 it says so, typed in or not", async () => {
   const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 1400 });
   const prefs = () => JSON.parse(app.texts().find((t) => t.startsWith("prefs: "))!.slice(7));

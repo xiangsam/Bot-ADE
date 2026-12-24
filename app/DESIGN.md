@@ -646,19 +646,24 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   or the swarm button on the start screen. That agent coordinates; the task is the user's bubble, "Started a swarm" over it.
 - **Sidebar:** workers sit under their coordinator on tree lines, by their name in the swarm. The coordinator's row
   stands where the swarm does (a question or a blocked worker: Needs You; anyone at work: Working). Its chevron, ← and →
-  fold it; a finished swarm folds itself. Folded, the selected worker and those that need the user show.
+  fold it. It is folded until opened (a swarm has 12 workers or more), and what the user opened is kept across
+  launches (`openSwarms`). Folded, its row has the number of workers, or in amber "2/8" for how
+  many need the user; the selected worker and the first two that need the user show under it.
 - **Strip:** one 38 pt card over the composer of every member's chat: dots that take turns while someone works, the title,
   "1 working · 2 waiting", "profiler needs you" (orange, opens that chat), "waiting for your reply" (orange, with the question under it, "1 of 2" when more wait, Reply and Dismiss), a ring of tasks done.
   A press opens the pane. Finished, it can be closed, and goes by itself after an hour.
 - **Pane** (380 pt, one side pane at a time): **Board** (sender, chevron, whom it names, the time; names in the accent open
   that chat; a post over 700 characters or 14 lines folds; "New" after what was read; the field answers the question shown, else
   goes to the coordinator; a name no one has is refused, and the text stays; "profiler gets it when its turn ends" under
-  a post of the user's that waits), **Members** (state, model, tasks, last words), **Map** (the coordinator over two columns of workers;
+  a post of the user's that waits), **Members** (state, model, tasks, last words), **Map** (the coordinator over two columns of workers, scrolling when they are many;
   an arrow's weight is how many posts went that way).
 - **In a chat** the board's posts and a worker's brief are a card, never the user's bubble: ↑, the ruler, Go Back and Copy
   leave them out.
 - **Quiet:** a turn the board began isn't news. The user is told when a member asks (`@you`), when one is blocked, when all
-  went quiet with the task unfinished, when the coordinator's CLI ended, and when it is finished.
+  went quiet with the task unfinished, when the coordinator's CLI ended, and when it is finished. A member whose command or
+  helper runs on in the background isn't quiet: the strip counts it ("1 in the background"), the coordinator is told
+  after 15 min and then each hour. Told four times with nothing new, the user sees it too, with the command: it may be a server
+  no list knows. A known server or watcher (`neverEnds`, by its command) doesn't count at all.
 - **The user's words always arrive:** `done` is refused over a post of theirs no one was given; a post wakes a stopped
   coordinator and continues a paused swarm; an answer written in the coordinator's chat takes the open questions along.
 - **An answer goes to the question it was begun for**, never to the next one: closed meanwhile, it is refused and the text
@@ -674,8 +679,9 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - **iPhone:** no board; a question stands on the coordinator ("Needs you") and over its field.
 - **The team is the coordinator's to design** (v0.18.113). No roles to set up: one list can't fit every task, and what it says
   pulls each swarm its way. The coordinator reads the task, decides who does what, how many, and how hard each one thinks
-  (`ade swarm add --effort`). Settings ▸ Swarms holds one thing, by machine: the models workers may run on besides their
-  coordinator's. Never what for: nobody can say that for tasks to come. None by default; a swarm keeps those it began with. What
+  (`ade swarm add --effort`). Settings ▸ Swarms holds two things, by machine: the most workers a swarm has at a time
+  (12; 4 to 48; `swarmWorkers`, sent to each machine with the upkeep rules, so it holds for swarms under way; lowered, none
+  is stopped), and the models workers may run on besides their coordinator's. Never what for: nobody can say that for tasks to come. None by default; a swarm keeps those it began with. What
   the user says in the task comes first. New Swarm… starts its coordinator as the start screen's row says.
 
 ## The side panes

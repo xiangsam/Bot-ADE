@@ -37,6 +37,12 @@ test("this Mac's upkeep rules (worktrees, auto-snooze) reach each machine after 
     // Auto-snooze's limit goes too, so idle agents there are snoozed as they are here.
     await k.hub.request("prefs.set", { snoozeIdleMinutes: 0 }, "app");
     await until(() => box.last("tunnel.upkeep").snoozeIdleMinutes === 0);
+    // The most workers of a swarm: each machine is told its own, and nothing when none was set for it.
+    assert.equal("swarmWorkers" in box.last("tunnel.upkeep"), false);
+    await k.hub.request("prefs.set", { swarmWorkers: { local: 8, buildbox: 24 } }, "app");
+    await until(() => box.last("tunnel.upkeep").swarmWorkers === 24);
+    await until(() => old.names().filter((m) => m === "tunnel.upkeep").length > 3);
+    assert.equal("swarmWorkers" in old.last("tunnel.upkeep"), false);
     // Other prefs aren't the machine's business.
     const n = box.names().filter((m) => m === "tunnel.upkeep").length;
     await k.hub.request("prefs.set", { theme: "light" }, "app");

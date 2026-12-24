@@ -13,7 +13,7 @@ import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
 import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
-import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
+import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setOpenSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -451,6 +451,11 @@ const archSig = signal<string | null>(null);
 /** What is asked of the chat shows in the chat: the map over it goes. */
 const uncover = () => untracked(archSig) && select(untracked(selectedId));
 /** `under`: the map open over the chat stays (what lay under it has gone; the next takes its place). */
+/** The agent just left: a row that shows only while its agent is open stays this much longer, so the
+ * rows under it don't move between the two presses of a double-click. */
+const justLeft = signal<string | null>(null);
+const LEFT_STAYS_MS = 600;
+let leftTimer: ReturnType<typeof setTimeout> | undefined;
 export function select(id: string | null, under = false) {
   const prev = selectedId();
   const covered = !!archSig();
@@ -469,6 +474,9 @@ export function select(id: string | null, under = false) {
   }
   const left = prev ? agentsById()[prev] : undefined;
   closeSubSheet();
+  justLeft.set(prev);
+  clearTimeout(leftTimer);
+  leftTimer = setTimeout(() => justLeft.set(null), LEFT_STAYS_MS);
   selectedId.set(id);
   // A new session left without a message goes (the core keeps it if one arrived meanwhile).
   if (left && unlisted(left, null)) {
@@ -1455,6 +1463,9 @@ export async function removeMachine(slug: string): Promise<{ removed: boolean; p
   const r = await run(tr("Couldn't remove the machine"), () => core.call<{ removed: boolean; pending: boolean }>("machines.remove", { slug }));
   if (r && !r.pending) machinesSig.update((l) => l.filter((m) => m.slug !== slug));
   else if (r) machinesSig.update((l) => l.map((m) => (m.slug === slug ? { ...m, state: "removing" } : m)));
+  // Another machine of that name later isn't this one.
+  const { [slug]: most, ...rest } = settings().swarmWorkers ?? {};
+  if (r && most !== undefined) setSetting("swarmWorkers", rest);
   return r;
 }
 export const reconnectMachine = (slug: string) => run(tr("Couldn't reconnect"), () => core.call("machines.reconnect", { slug }));
@@ -1691,11 +1702,14 @@ export const foldOpen = (k: FoldKey) => foldOpenSig()[k];
 export const setFoldOpen = (k: FoldKey, open: boolean) => foldOpenSig.update((m) => ({ ...m, [k]: open }));
 /** What a folded group shows: all of it open; folded, only the agent selected (or its coordinator). */
 export const foldShown = (k: FoldKey, list: Agent[]) => (foldOpen(k) ? list : list.filter((a) => a.id === selectedId() || swarmWorkers(a).some((w) => w.id === selectedId())));
-/** The rows under a coordinator's: its workers; folded, only the one selected and those that need the user. */
+/** Workers that need the user, shown though their swarm is folded; the row counts the others. */
+const FOLDED_ASKS = 2;
+/** The rows under a coordinator's: its workers; folded, only the one selected and the first that need the user. */
 export function nestedShown(a: Agent): Agent[] {
   const team = swarmWorkers(a);
   if (!team.length || swarmUnfolded(swarmOf(a)!)) return team;
-  return team.filter((w) => w.id === selectedId() || sectionOf(w) === "needs");
+  const asks = team.filter((w) => sectionOf(w) === "needs").slice(0, FOLDED_ASKS);
+  return team.filter((w) => w.id === selectedId() || w.id === justLeft() || asks.includes(w));
 }
 
 function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
@@ -1838,7 +1852,8 @@ const THREADS_AT_REST = 6;
 export const threadRows = computed((): { rows: { thread: Agent; worker?: Agent }[]; main?: Agent; more: number; total: number } => {
   const [general, ...all] = botThreads();
   const sel = selectedId();
-  const open = sel ? allWorkers().find((a) => a.id === sel && !a.pinned) : undefined;
+  const worker = (id: string | null) => (id ? allWorkers().find((a) => a.id === id && !a.pinned) : undefined);
+  const open = worker(sel) ?? worker(justLeft());
   const home = open && threadOf(open);
   const loud = (t: Agent) => t.id === sel || t === home || t.unread || t.state === "working" || needsIn(t) > 0;
   const folded = !threadsOpenSig();
@@ -3033,6 +3048,12 @@ export function setSwarmModels(machine: string | undefined, list: SwarmModel[]) 
   else delete next[modelsKey(machine)];
   setSetting("swarmModels", Object.keys(next).length ? next : undefined);
 }
+/** As the core's (swarm.ts): the limit unless set, and the choices up to the most it takes. */
+export const SWARM_WORKERS = 12;
+export const SWARM_WORKER_CHOICES = [4, 8, 12, 16, 24, 32, 48];
+export const swarmWorkersOn = (machine?: string): number => settings().swarmWorkers?.[modelsKey(machine)] ?? (isLocalSlug(machine) ? undefined : machineBySlug(machine!)?.swarmLimit) ?? SWARM_WORKERS;
+/** (12 is kept too once chosen: the machine is told, where a missing one would leave what it has.) */
+export const setSwarmWorkers = (machine: string | undefined, n: number) => setSetting("swarmWorkers", { ...(settings().swarmWorkers ?? {}), [modelsKey(machine)]: n });
 /** Another machine's core from before this starts every worker as the coordinator runs. */
 function noModelsThere(machine?: string) {
   if (isLocalSlug(machine) || machineBySlug(machine!)?.swarmModels || !swarmModelsOn(machine).length) return;
@@ -3054,6 +3075,8 @@ export interface Settings {
   workerProfiles?: WorkerProfile[] | Partial<Record<WorkerProfileId, WorkerProfile>>;
   /** By machine: the models a swarm's workers may run on besides their coordinator's. */
   swarmModels?: Record<string, SwarmModel[]>;
+  /** By machine: the most workers a swarm there has at a time. */
+  swarmWorkers?: Record<string, number>;
   /** How wide the chat's column reads; unset is the middle one. */
   chatWidth?: ChatWidth;
   /** Light or dark whatever the system shows; absent follows the system. */
@@ -3078,7 +3101,7 @@ export interface Settings {
   /** Translation in the chats (translate.ts); its key is the core's, never here. */
   translate?: TranslateSettings;
 }
-const SETTING_KEYS = ["archProject", "defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels"] as const;
+const SETTING_KEYS = ["archProject", "defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels", "swarmWorkers"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -3303,6 +3326,7 @@ async function refreshAll() {
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
       if (typeof p?.workPane === "boolean") workChoice.set(p.workPane);
+      setOpenSwarms(p?.openSwarms);
       for (const k of ["changes", "files", "swarm", "browser", "work"] as const)
         if (typeof p?.paneWidths?.[k] === "number") paneW.update((m) => ({ ...m, [k]: clampPane(p.paneWidths[k]) }));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);

@@ -147,6 +147,7 @@ export function remoteSwarm(s: any, slug: string): any {
     ask: ask && str(ask.from) && str(ask.text) ? { seq: num(ask.seq), from: ask.from, text: ask.text, ...(numIf(ask.of) ? { of: ask.of } : {}) } : undefined,
     stopped: o.stopped === true || undefined,
     stalled: o.stalled === true || undefined,
+    behind: str(o.behind) ? String(o.behind).slice(0, 600) : undefined,
   };
 }
 

@@ -30,7 +30,7 @@ import { findSession, listSessions, said, saidStream, type CliSession } from "./
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look } from "./swarm.ts";
+import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
 import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
@@ -709,6 +709,7 @@ export class AgentManager extends EventEmitter {
     bin: cliPath(),
     look: (id) => this.swarmLook(id),
     efforts: effortsOf,
+    maxWorkers: () => workerLimit(this.state.state.prefs),
     create: (p) => this.create(p as Parameters<AgentManager["create"]>[0]),
     send: (id, text) => this.send(id, text),
     archive: (id) => this.archive(id),
@@ -734,6 +735,23 @@ export class AgentManager extends EventEmitter {
       this.emit("swarms", { swarms: this.swarms.views() });
     }, 80);
   }
+  /** What of an agent's still runs in the background once its turn is over: a helper, or a command that
+   * is meant to end. */
+  private runsBehind(s: Session): { behind: string; behindId: string } | undefined {
+    if (s.term.state !== "live") return undefined;
+    for (const id of s.tasks) {
+      const it = s.items.get(id);
+      if (it?.kind !== "tool" || it.status !== "running") continue;
+      if (it.bg === "shell") {
+        // (Its command alone: a title in words may name a server it only measures.)
+        if (!neverEnds(it.detail ?? it.title)) return { behind: it.title, behindId: id };
+        continue;
+      }
+      // A Codex or Pi helper from before this CLI started: its row never says that it ended with the last one.
+      if (s.provider === "claude" || (Date.parse(it.ts ?? "") || 0) >= (s.term.created_ms ?? 0)) return { behind: it.title, behindId: id };
+    }
+    return undefined;
+  }
   private swarmLook(id: string): Look | undefined {
     const s = this.sessions.get(id);
     if (!s) return undefined;
@@ -746,6 +764,7 @@ export class AgentManager extends EventEmitter {
       resting: (state === "idle" || state === "done") && !s.prompt && !s.pendingPrompt && !s.waking && !s.flushingQueue && !this.state.state.queue?.[id]?.length && Date.now() - (s.lastSendMs ?? 0) > 5000,
       pending: !!s.pendingPrompt,
       background: s.bgWaiting,
+      ...this.runsBehind(s),
       asleep,
       turn: s.term.turn ?? 0,
       reply: () => {
@@ -5558,8 +5577,14 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The Mac's worktree rules, as its hub sends them to a remote machine: kept in this core's prefs. */
-  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown; snoozeIdleMinutes?: unknown; archKeep?: unknown }) {
+  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown; snoozeIdleMinutes?: unknown; archKeep?: unknown; swarmWorkers?: unknown }) {
     const prefs = this.state.state.prefs as Record<string, unknown>;
+    // Kept as its own. A Mac that never set one says nothing, and leaves what another Mac set.
+    const most = p.swarmWorkers == null ? undefined : workerLimit({ swarmWorkers: { local: p.swarmWorkers } });
+    if (most !== undefined && workerLimit(prefs) !== most) {
+      prefs.swarmWorkers = { local: most };
+      this.state.save();
+    }
     if ((prefs.archKeep === false) !== (p.archKeep === false)) {
       if (p.archKeep === false) prefs.archKeep = false;
       else delete prefs.archKeep;

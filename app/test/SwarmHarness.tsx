@@ -1,5 +1,6 @@
 // A swarm on the fake core: its coordinator and two workers in the sidebar, the strip over the
 // composer, and the pane (board, members, map). The strip of buttons at the top plays the core.
+import { setOpenSwarms } from "../src/lib/swarms";
 import { mount, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
@@ -111,6 +112,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Text class="text-[1px] opacity-0">{`needs: ${store.timeSections().needs.map((a) => a.id).join()} working: ${store.timeSections().working.map((a) => a.id).join()} order: ${store.sidebarOrder().map((a) => a.id).join()}`}</Text>
           <Text class="text-[1px] opacity-0">{`toasts: ${store.toastList().map((t) => t.title).join(" | ")}`}</Text>
           <Text class="text-[1px] opacity-0">{`draft: ${store.draftOf(store.selectedAgentId() ?? "")}`}</Text>
+          <Text class="text-[1px] opacity-0">{`opened: ${JSON.stringify(calls().filter((c) => c.m === "prefs.set" && c.p.openSwarms).map((c) => c.p.openSwarms))}`}</Text>
           <Control label="Play ask" run={() => { const p = say(7, "profiler", ["you"], "@you may I raise the Node version to 24? Two tests need it."); change({ ask: { seq: p.seq, from: "profiler", text: p.text } }); }} />
           <Control label="Play post" run={() => void say((state.swarms.find((s) => s.id === "sw0")?.seq ?? 0) + 1, "profiler", ["coordinator"], "Timers are fake everywhere now.")} />
           <Control label="Play long post" run={() => void say((state.swarms.find((s) => s.id === "sw0")?.seq ?? 0) + 1, "fixtures", ["coordinator"], Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the report.`).join("\n\n"))} />
@@ -142,6 +144,9 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play slow" run={() => void (state.slowSwarm = 900)} />
           <Control label="Play lose a start" run={() => void (state.loseStarts = 1)} />
           <Control label="Play lose a post" run={() => void (state.losePosts = 1)} />
+          <Control label="Play behind" run={() => agents((a) => (a.id === "w1" ? { ...a, state: "done", workingSinceMs: undefined, tasks: [{ id: "t1", kind: "shell", title: "npm run bench", status: "running" }] } as any : a))} />
+          <Control label="Play all blocked" run={() => agents((a) => (/^(w|m)\d/.test(a.id) ? { ...a, state: "blocked", statusMsg: "Run npm test?" } : a))} />
+          <Control label="Play kept open" run={() => setOpenSwarms(["sw0"])} />
           <Control label="Play many" run={() => {
             const names = ["parser", "lexer", "docs-writer", "reviewer", "release-notes", "benchmarks", "windows-port"];
             const more = names.map((n, i) => member(`m${i}`, n, { state: i % 2 ? "working" : "idle", workingSinceMs: Date.now() - 20_000 }));

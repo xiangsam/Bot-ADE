@@ -162,6 +162,8 @@ export interface Swarm {
   stopped?: boolean;
   /** Everyone went quiet with the task unfinished, and calling on the coordinator didn't help. */
   stalled?: boolean;
+  /** With `stalled`: nothing but this has run for hours, in the background. */
+  behind?: string;
 }
 export interface SwarmPost {
   seq: number;
@@ -211,6 +213,8 @@ export interface Machine {
   web?: boolean;
   /** Its core lets a swarm's workers run on the models allowed in Settings ▸ Swarms. */
   swarmModels?: boolean;
+  /** The most workers a swarm has there, as its core had it when it connected; an older one doesn't say, and has 12. */
+  swarmLimit?: number;
   caps: MachineCaps;
 }
 /** What a pairing link says, before it is used (`machines.parse`). */

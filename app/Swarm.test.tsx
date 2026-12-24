@@ -51,6 +51,10 @@ test("the map keeps every member inside and apart, the coordinator over its work
     for (const n of nodes) expect(n.x - n.w / 2 >= 0 && n.x + n.w / 2 <= w && n.y >= 14 && n.y <= h - 14).toBe(true);
     for (const a of nodes) for (const b of nodes) if (a !== b) expect(Math.abs(a.y - b.y) >= 28 || Math.abs(a.x - b.x) >= (a.w + b.w) / 2).toBe(true);
   }
+  // A big team: taller than its pane, never on top of each other.
+  const crowd = mapNodes({ members: [{ name: "coordinator" }, ...Array.from({ length: 48 }, (_, i) => ({ name: `worker-${i}` }))], links: [] }, 380, 500);
+  expect(Math.max(...crowd.map((n) => n.y))).toBeGreaterThan(500);
+  for (const a of crowd) for (const b of crowd) if (a !== b) expect(Math.abs(a.y - b.y) >= 28 || Math.abs(a.x - b.x) >= (a.w + b.w) / 2).toBe(true);
   expect(leave({ name: "a", x: 0, y: 0, w: 92 }, { x: 200, y: 0 })).toEqual([49, 0]);
   const nodes = mapNodes({ members, links: [{ from: "m1", to: "you", n: 1 }] }, 380, 600);
   const [lead, you, ...rest] = nodes;
@@ -67,11 +71,12 @@ test("workers sit under their coordinator, which stands where its swarm does", a
   const app = await start();
   // The coordinator rests; a worker works: the swarm is in In progress, once.
   await app.waitUntil(() => readout(app, "needs").includes("working: a1 "));
-  expect(readout(app, "needs")).toContain("order: a1,w1,w2,x1");
-  await app.press("label:Hide Speed up the test suite's workers");
-  await app.waitUntil(() => readout(app, "needs").includes("order: a1,x1"));
+  // Folded until opened: one row, however many it has.
+  expect(readout(app, "needs")).toContain("order: a1,x1");
   await app.press("label:Show Speed up the test suite's workers");
   await app.waitUntil(() => readout(app, "needs").includes("order: a1,w1,w2,x1"));
+  await app.press("label:Hide Speed up the test suite's workers");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,x1"));
   // A question of the swarm's: it needs you.
   await app.press("label:Play ask");
   await app.waitUntil(() => readout(app, "needs").startsWith("a1 "));
@@ -79,6 +84,7 @@ test("workers sit under their coordinator, which stands where its swarm does", a
 
 test("← folds a swarm and goes from a worker to its coordinator, → unfolds it", async () => {
   const app = await start();
+  await app.press("label:Show Speed up the test suite's workers");
   await app.press("label:/^profiler, /");
   await app.waitUntil(() => readout(app, "selected") === "w1");
   await app.keyboard.press("ArrowLeft");
@@ -213,11 +219,49 @@ test("a worker stopped at a prompt: named on the strip, a press goes there, and 
   const app = await start();
   await app.press("label:Play blocked");
   await app.waitFor("text:profiler needs you");
-  await app.press("label:Hide Speed up the test suite's workers");
   await app.waitUntil(() => readout(app, "needs").includes("order: a1,w1,x1"));
   await app.press("label:profiler needs you. Open its chat");
   await app.waitUntil(() => readout(app, "selected") === "w1");
   await app.waitFor("text:profiler needs you", { state: "gone" });
+});
+
+test("leaving a folded swarm's worker, its row stays a moment: a double-click below it opens one agent", async () => {
+  const app = await start();
+  await app.press("label:Show Speed up the test suite's workers");
+  await app.press("label:/^profiler, /");
+  await app.press("label:Hide Speed up the test suite's workers");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,w1,x1"));
+  await app.press("label:Play select other");
+  expect(readout(app, "needs")).toContain("order: a1,w1,x1");
+  await app.waitUntil(() => readout(app, "needs").includes("order: a1,x1"));
+});
+
+test("a worker whose command runs on in the background is counted as that, not as waiting", async () => {
+  const app = await start();
+  await app.press("label:Play behind");
+  await app.waitFor("text:/1 in the background/");
+  await show(app);
+  await app.press("text:Members");
+  await app.waitFor("text:/^In the background: npm run bench/");
+});
+
+test("a big swarm takes one row, two more at most when many need the user, and stays as it was opened", async () => {
+  const app = await start();
+  const rows = () => readout(app, "needs").split("order: ")[1].split(",").length;
+  await app.press("label:Play many");
+  await app.waitFor("text:9");
+  expect(rows()).toBe(2);
+  await app.press("label:Play all blocked");
+  await app.waitFor("text:9/9");
+  expect(rows()).toBe(4);
+  await app.press("label:Show Speed up the test suite's workers");
+  await app.waitUntil(() => rows() === 11);
+  await app.press("label:Hide Speed up the test suite's workers");
+  await app.waitUntil(() => rows() === 4);
+  expect(JSON.parse(readout(app, "opened"))).toEqual([["sw0"], []]);
+  // As read back when the app opens.
+  await app.press("label:Play kept open");
+  await app.waitUntil(() => rows() === 11);
 });
 
 test("a coordinator that stopped is the user's to look at", async () => {
@@ -228,6 +272,7 @@ test("a coordinator that stopped is the user's to look at", async () => {
   expect(app.shows("label:Dismiss what the swarm asked")).toBe(false);
   // Its own chat has Resume, not a field to reply in; a worker's chat leads to the board.
   expect(app.shows("label:Reply to the coordinator")).toBe(false);
+  await app.press("label:Show Speed up the test suite's workers");
   await app.press("label:/^profiler, /");
   await app.waitFor("label:Reply to the coordinator");
 });

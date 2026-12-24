@@ -751,4 +751,8 @@ const ZH: Record<string, string> = {
   "Prompt": "提示词",
   "What should the bot do? It can read every agent with the ade overview command.": "要 Shepherd 做什么？它可以用 ade overview 命令查看所有智能体。",
   "Add Routine": "添加例行任务",
+  "Most workers at a time": "同时运行的 worker 上限",
+  "For each swarm; 12 unless you change it. Workers already added stay when you lower it. Every worker is a CLI of its own: more of them take more memory and use up your limits faster.": "按每个 swarm 计算，默认 12。调低时，已添加的 worker 会保留。每个 worker 都是独立的 CLI：数量越多，占用内存越多，用量也消耗得越快。",
+  "12 until its core is updated": "更新它的 core 之前仍为 12",
+  "Most workers at a time on %{name}: %{n}. Change": "%{name} 上同时运行的 worker 上限：%{n}。更改",
 };

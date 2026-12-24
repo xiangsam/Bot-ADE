@@ -54,6 +54,8 @@ export interface Machine {
   web?: boolean;
   /** Its core lets a swarm's workers run on models the user allows (one before v0.18.113 can't). */
   swarmModels?: boolean;
+  /** The most workers a swarm has there, when it connected (a core before v0.18.118 doesn't say, and has 12). */
+  swarmLimit?: number;
   fingerprint?: string;
   deviceFingerprint?: string;
   device?: string;
@@ -446,7 +448,7 @@ export class Hub {
     const r: any = await h(p, ctx);
     if (m === "hello" && obj(r)) return { ...r, machines: this.machines(), pendingRevokes: this.pendingRevokes() };
     // The upkeep rules every machine keeps too.
-    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p || "snoozeIdleMinutes" in p || "archKeep" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
+    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p || "snoozeIdleMinutes" in p || "archKeep" in p || "swarmWorkers" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
     if (m === "agents.list") return tagLocal(r);
     if (m === "worktrees.list") return Array.isArray(r) ? r.map((w) => (obj(w) ? { ...w, machine: "local" } : w)) : r;
     if (LOCAL_AGENT.has(m) && obj(r) && str(r.id)) return { ...r, machine: "local" };
@@ -1101,7 +1103,7 @@ export class Hub {
     try {
       const prefs: any = await get({}, { via: "app" });
       const snooze = typeof prefs?.snoozeIdleMinutes === "number" ? prefs.snoozeIdleMinutes : undefined;
-      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined, snoozeIdleMinutes: snooze, ...(prefs?.archKeep === false ? { archKeep: false } : {}) }, { timeoutMs: this.#t.callMs });
+      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined, snoozeIdleMinutes: snooze, ...(prefs?.archKeep === false ? { archKeep: false } : {}), ...(typeof prefs?.swarmWorkers?.[link.rec.slug] === "number" ? { swarmWorkers: prefs.swarmWorkers[link.rec.slug] } : {}) }, { timeoutMs: this.#t.callMs });
     } catch (e: any) {
       if (e?.kind !== "unknown_method") this.#o.log(`${link.rec.slug} upkeep: ${e?.message ?? e}`);
     }
@@ -1697,6 +1699,7 @@ export class Hub {
       swarms: typeof l.info?.swarms === "boolean" ? l.info.swarms : undefined,
       web: l.info?.web === true || undefined,
       swarmModels: l.info?.swarmModels === true || undefined,
+      swarmLimit: typeof l.info?.swarmLimit === "number" ? l.info.swarmLimit : undefined,
       caps: NO_CAPS,
     };
   }

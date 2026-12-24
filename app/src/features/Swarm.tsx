@@ -6,7 +6,7 @@ import { AlertDialog, Input, TextView } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent, ChatItem, Swarm, SwarmPost } from "../lib/core";
 import { clockTime, elapsed, fullTime, listTime } from "../lib/format";
-import { boardFailed, boardFocus, boardOf, boardOnly, boardStale, COORDINATOR, countsText, leadsSwarm, loadBoard, markBoardSeen, nameOf, postsOf, seenOf, setBoardOnly, setSwarmTab, swarmAsks, swarmById, swarmCounts, swarmOf, swarmProgress, swarmTab, type SwarmTab } from "../lib/swarms";
+import { boardFailed, boardFocus, boardOf, boardOnly, boardStale, COORDINATOR, countsText, leadsSwarm, loadBoard, markBoardSeen, nameOf, postsOf, runsBehind, seenOf, setBoardOnly, setSwarmTab, swarmAsks, swarmById, swarmCounts, swarmOf, swarmProgress, swarmTab, type SwarmTab } from "../lib/swarms";
 import { agentById, agentOffline, clock, dismissAsk, endSwarm, focusComposer, hex16, isSwarmShown, machineName, offlineText, openWebUrl, pauseSwarm, postToSwarm, removeMember, resumeSwarm, select, selectedAgentId, swarmAway, swarmBusy, swarmDoing, toggleSwarm, writeToSwarm } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -176,7 +176,7 @@ function Strip(props: { agent: Agent; swarm: Swarm }) {
   const tight = () => width() < (pressing() ? 720 : 560);
   const small = () => pressing() && width() < 560;
   const tiny = () => width() < 340;
-  const note = () => ask()?.text.replace(/^(?:@(?:you|user)[,:]?\s+)+/, "") ?? (s().stopped && asks() ? (lead() ? "The coordinator stopped. Resume it to go on." : "The coordinator stopped. Write to it to go on.") : asks() ? "Everyone stopped with the task unfinished. Write to the coordinator to go on." : "");
+  const note = () => ask()?.text.replace(/^(?:@(?:you|user)[,:]?\s+)+/, "") ?? (s().stopped && asks() ? (lead() ? "The coordinator stopped. Resume it to go on." : "The coordinator stopped. Write to it to go on.") : asks() ? (s().behind ? `For hours only a background command has run (${s().behind}). If nothing waits for it, write to the coordinator to go on.` : "Everyone stopped with the task unfinished. Write to the coordinator to go on.") : "");
   // (Its words stay while the row fades out.)
   const held = signal({ asker: "", words: "" });
   effect(() => {
@@ -293,7 +293,10 @@ export function SwarmPanel(props: { swarm: Swarm }) {
         ? swarmDoing(s().id)
       : s().status === "paused"
         ? "Paused"
-        : countsText({ ...swarmCounts(s(), agentById), needs: 0 }) || (needs() ? "" : "No workers yet");
+        : countsText(brief()) || (needs() ? "" : "No workers yet");
+  // Beside one in the background, those that wait give way: the line has no room for all (its tooltip has).
+  const all = () => swarmCounts(s(), agentById);
+  const brief = () => (all().behind ? { ...all(), needs: 0, waiting: 0, later: 0 } : { ...all(), needs: 0 });
   const needs = () => (s().status === "active" && !away() ? swarmCounts(s(), agentById).needs : 0);
   const progress = () => swarmProgress(s());
   return (
@@ -310,7 +313,7 @@ export function SwarmPanel(props: { swarm: Swarm }) {
             <Text class="text-[13px] font-semibold leading-[18px] text-foreground" style={{ numberOfLines: 2 }} role="header" tooltip={tip(s().goal)}>
               {s().title}
             </Text>
-            <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }} tooltip={tip(away() ? counts() : undefined)}>
+            <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }} tooltip={tip(away() ? counts() : s().status === "active" ? countsText(all()) || undefined : undefined)}>
               <If when={needs() > 0}>
                 <Text class="text-[12px] text-warning-text">{`${needs()} need${needs() === 1 ? "s" : ""} you${counts() ? " · " : ""}`}</Text>
               </If>
@@ -726,6 +729,7 @@ const stateWords = (a: Agent | undefined, m: Swarm["members"][number]) => {
   if (a.state === "starting") return "Starting";
   if (a.state === "working") return a.workingSinceMs ? `Working ${elapsed(clock() - a.workingSinceMs)}` : "Working";
   if (a.asleep) return "Snoozed";
+  if (runsBehind(a)) return `In the background: ${a.tasks!.find((t) => t.status === "running")!.title}`;
   return a.state === "ended" ? "Stopped" : "Waiting";
 };
 
@@ -821,15 +825,20 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
 
 export interface MapNode { name: string; x: number; y: number; w: number }
 export const NODE_H = 28;
+const ROW_MIN = NODE_H + 8;
+/** In a team over this, the coordinator's own arrows (one or two for everybody) would be a grey block:
+ * they show for the member pointed at. */
+const CROWD = 14;
 /** A node's width: its name's (12 pt, about 6.8 pt a letter), its dot and its padding. */
-const nodeWidth = (name: string, most: number) => Math.round(Math.min(most, Math.max(56, name.length * 6.8 + 36)));
+const nodeWidth = (name: string, most: number) => Math.round(Math.min(most, Math.max(56, name.length * 6.8 + 40)));
 /** As a team's chart: the user on top once they are in it, the coordinator under them, then the
  * workers in two columns, with the room between them left for the arrows. */
 export function mapNodes(s: Pick<Swarm, "members" | "links">, w: number, h: number): MapNode[] {
   const others = s.members.filter((m) => !m.removed && m.name !== COORDINATOR).map((m) => m.name);
   const you = s.links.some((l) => l.from === "you" || l.to === "you");
   const rows = (you ? 2 : 1) + (others.length > 1 ? Math.ceil(others.length / 2) : others.length);
-  const gap = rows > 1 ? Math.min(92, (h - 2 * NODE_H) / (rows - 1)) : 0;
+  // Never closer than their names can be read: a big team's map is taller than its pane, and scrolls.
+  const gap = rows > 1 ? Math.min(92, Math.max(ROW_MIN, (h - 2 * NODE_H) / (rows - 1))) : 0;
   const top = Math.max(NODE_H, Math.min(56, (h - gap * (rows - 1)) / 2));
   const most = w < 360 ? 92 : Math.min(150, w / 2 - 44);
   const at = (row: number) => top + row * gap;
@@ -882,19 +891,25 @@ function SwarmMap(props: { swarm: Swarm }) {
   const size = signal({ w: 0, h: 0 });
   const over = signal<string | null>(null);
   const nodes = computed(() => mapNodes(s(), size().w, size().h));
+  const tall = () => Math.max(size().h, ...nodes().map((n) => n.y + NODE_H));
   const at = computed(() => new Map(nodes().map((n) => [n.name, n])));
   const links = computed(() => s().links.filter((l) => at().has(l.from) && at().has(l.to)));
+  const crowd = () => nodes().length > CROWD;
+  const drawn = () => (crowd() ? links().filter((l) => (l.from !== COORDINATOR && l.to !== COORDINATOR) || (over() && over() !== COORDINATOR && (l.from === over() || l.to === over()))) : links());
   const wrote = (name: string) => links().filter((l) => l.from === name).reduce((n, l) => n + l.n, 0);
   const got = (name: string) => links().filter((l) => l.to === name).reduce((n, l) => n + l.n, 0);
   return (
     <View class="min-h-0 flex-1">
       <View class="min-h-0 flex-1" onLayout={(e) => size.set({ w: Math.round(e.bounds.size.width), h: Math.round(e.bounds.size.height) })}>
         <If when={size().w > 0}>
+          <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1">
+          <View style={{ height: tall() }}>
           <Canvas
-            style={{ position: "absolute", left: 0, top: 0, width: size().w, height: size().h, pointerEvents: "none" }}
+            style={{ position: "absolute", left: 0, top: 0, width: size().w, height: tall(), pointerEvents: "none" }}
             draw={(c) => {
-              const hot = over();
-              for (const l of links()) {
+              // (In a big team the coordinator's arrows aren't drawn: pointed at, it dims no others.)
+              const hot = crowd() && over() === COORDINATOR ? null : over();
+              for (const l of drawn()) {
                 const a = at().get(l.from)!, b = at().get(l.to)!;
                 const both = links().some((x) => x.from === l.to && x.to === l.from);
                 const { from: [x1, y1], bend: k, to: [x2, y2] } = arrow(a, b, nodes(), size().w);
@@ -950,9 +965,11 @@ function SwarmMap(props: { swarm: Swarm }) {
               );
             }}
           </Each>
+          </View>
+          </Scroll>
         </If>
       </View>
-      <Text class="px-4 pb-3 text-center text-[11px] text-faint">{links().length ? "Thicker arrows mean more posts." : "Arrows show here as members write to each other."}</Text>
+      <Text class="px-4 pb-3 text-center text-[11px] text-faint">{links().length ? (crowd() ? "Thicker arrows mean more posts. Point at a member for its posts with the coordinator." : "Thicker arrows mean more posts.") : "Arrows show here as members write to each other."}</Text>
     </View>
   );
 }

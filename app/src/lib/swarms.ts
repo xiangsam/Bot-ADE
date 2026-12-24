@@ -140,15 +140,24 @@ const onlySig = signal<Record<string, string>>({});
 export const boardOnly = (id: string): string | undefined => onlySig()[id];
 export const setBoardOnly = (id: string, name: string | undefined) => onlySig.update(({ [id]: _, ...rest }) => (name ? { ...rest, [id]: name } : rest));
 
-/** The user's own fold of a swarm's rows in the sidebar. */
-const foldSig = signal<Record<string, boolean>>({});
-/** Its members' rows show under the coordinator's: until it is finished, unless folded by hand. */
-export const swarmUnfolded = (s: Swarm): boolean => foldSig()[s.id] ?? s.status !== "done";
-export const setSwarmUnfolded = (id: string, open: boolean) => foldSig.update((m) => ({ ...m, [id]: open }));
+/** The swarms whose rows the user opened in the sidebar (kept across launches, the latest). */
+const openSig = signal<readonly string[]>([]);
+const OPEN_KEPT = 50;
+/** Its members' rows show under the coordinator's. Folded until opened: a swarm has up to a dozen
+ * workers, and a few of them would leave no room for the other agents. */
+export const swarmUnfolded = (s: Swarm): boolean => openSig().includes(s.id);
+export const setOpenSwarms = (ids: unknown) => Array.isArray(ids) && openSig.set(ids.filter((x): x is string => typeof x === "string"));
+export function setSwarmUnfolded(id: string, open: boolean) {
+  if (untracked(openSig).includes(id) === open) return;
+  openSig.update((l) => (open ? [...l, id].slice(-OPEN_KEPT) : l.filter((x) => x !== id)));
+  core.call("prefs.set", { openSwarms: untracked(openSig) }).catch(() => {});
+}
 
+/** Its turn is over, its command (or helper) runs on. */
+export const runsBehind = (a: Agent | undefined): boolean => (a?.state === "idle" || a?.state === "done") && !!a.tasks?.some((t) => t.status === "running");
 /** "2 working · 1 waiting": its workers in words, from their agents' states. */
 export function swarmCounts(s: Swarm, agentOf: (id: string) => Agent | undefined) {
-  let working = 0, waiting = 0, needs = 0, later = 0, total = 0;
+  let working = 0, waiting = 0, needs = 0, later = 0, total = 0, behind = 0;
   for (const m of s.members) {
     if (m.removed || m.name === COORDINATOR) continue;
     total++;
@@ -156,13 +165,14 @@ export function swarmCounts(s: Swarm, agentOf: (id: string) => Agent | undefined
     if (!m.agent) later++;
     else if (a?.state === "blocked" || a?.state === "error") needs++;
     else if (a?.state === "working" || a?.state === "starting") working++;
+    else if (runsBehind(a)) behind++;
     else waiting++;
   }
-  return { working, waiting, needs, later, total };
+  return { working, waiting, needs, later, total, behind };
 }
 export function countsText(c: ReturnType<typeof swarmCounts>): string {
   const n = c.waiting + c.later;
-  return [c.needs ? `${c.needs} need${c.needs === 1 ? "s" : ""} you` : "", c.working ? `${c.working} working` : "", n ? `${n} waiting` : ""].filter(Boolean).join(" · ");
+  return [c.needs ? `${c.needs} need${c.needs === 1 ? "s" : ""} you` : "", c.working ? `${c.working} working` : "", c.behind ? `${c.behind} in the background` : "", n ? `${n} waiting` : ""].filter(Boolean).join(" · ");
 }
 /** Its tasks done, of those still wanted. */
 export const swarmProgress = (s: Swarm) => {

@@ -116,8 +116,18 @@ export interface Swarm {
 export const COORDINATOR = "coordinator";
 const RESERVED = new Set(["all", COORDINATOR, "you", "user", "monitor", "everyone"]);
 const NAME = /^[a-z][a-z0-9-]{0,23}$/;
-/** Members at a time, the coordinator not counted: each is a CLI of its own. */
+/** Members at a time, the coordinator not counted, unless the user set another number for this
+ * machine: each is a CLI of its own, and a coordinator that got it wrong mustn't start dozens. */
 export const MAX_WORKERS = 12;
+/** The most the user can set. */
+export const MAX_WORKERS_SET = 48;
+/** The limit as set (Settings ▸ Swarms, by machine; a core reads its own as "local"). */
+export function workerLimit(prefs: Record<string, unknown> | undefined): number {
+  const n = Math.floor(Number((prefs?.swarmWorkers as Record<string, unknown> | undefined)?.local));
+  return n >= 1 ? Math.min(n, MAX_WORKERS_SET) : MAX_WORKERS;
+}
+/** `add` answers after this long at most (a sandboxed Codex waits 90 s for it). */
+export const ADD_ANSWER_MS = 45_000;
 const POSTS_KEPT = 500;
 const POST_MAX = 8_000;
 const BRIEF_MAX = 16_000;
@@ -127,6 +137,55 @@ export const REST_MS = 1_500;
 /** Everyone quiet this long, with the swarm not finished: the monitor calls on the coordinator. */
 export const QUIET_MS = 3 * 60_000;
 export const MAX_NUDGES = 3;
+/** Quiet but for a command (or helper) that runs in the background: that is the swarm at work. The
+ * coordinator hears of it after this long, then each hour: it may hang, and only it can tell. Told this
+ * often with nothing new, the user sees it too: what looks like work may be a server left running. */
+export const BEHIND_FIRST_MS = 15 * 60_000;
+export const BEHIND_AGAIN_MS = 60 * 60_000;
+export const BEHIND_TELLS = 4;
+/** Its background work just ended: its agent has this long to go on before the swarm is said to have stopped. */
+const BEHIND_GRACE_MS = 15_000;
+
+const RUNS_ON = new Set(["dev", "start", "serve", "watch", "preview", "storybook"]);
+const SERVERS = /^(?:nodemon|http-server|serve|webpack-dev-server|uvicorn|gunicorn|hypercorn|daphne|caddy|storybook|live-server|json-server|watchman|entr|fswatch)$/;
+/** A command that isn't meant to end (a dev server, a watcher): no work anyone waits for. By its last
+ * part ("npm run dev & npx playwright test" is a test). It can't know them all: see BEHIND_TELLS. */
+export function neverEnds(command: string): boolean {
+  const last = command
+    .replace(/\d*&?>>?\s*(?:&\d|[^\s&|;]+)/g, " ")
+    .split(/&&|\|\||[;&\n]/)
+    .map((p) => p.split("|")[0]!.replace(/^[\s(]+|[\s)]+$/g, ""))
+    .filter(Boolean)
+    .at(-1);
+  let w = (last ?? "").split(/\s+/).map((x) => x.replace(/^["']|["']$/g, ""));
+  while (w.length > 1 && (/^\w+=/.test(w[0]!) || /^(?:nohup|exec|time|sudo|env|npx|bunx|uvx)$/.test(w[0]!) || w[0]!.startsWith("-"))) w = w.slice(1);
+  const [cmd = "", ...rest] = [w[0]?.split("/").pop() ?? "", ...w.slice(1)];
+  const has = (...x: string[]) => rest.some((r) => x.includes(r));
+  const words = rest.filter((r) => !r.startsWith("-"));
+  /** What a script runner or make is asked for: never an option's value, or what is passed on. */
+  const asked = () => {
+    const own = rest.slice(0, rest.includes("--") ? rest.indexOf("--") : undefined);
+    const names = own.filter((r, i) => !r.startsWith("-") && !/^(?:--prefix|--filter|--dir|--cwd|--workspace|-[CFwfj])$/.test(own[i - 1] ?? ""));
+    return names[/^run(?:-script)?$/.test(names[0] ?? "") ? 1 : 0] ?? "";
+  };
+  if (rest.some((r) => /^--watch(?:All)?(?:=true)?$|^--reload$/.test(r))) return true;
+  if (SERVERS.test(cmd)) return true;
+  if (/^(?:npm|pnpm|yarn|bun|make|just|task|turbo|nx)$/.test(cmd)) return RUNS_ON.has(asked().split(":")[0]!);
+  if (/^(?:next|nuxt|astro|ng|remix|gatsby|expo|vue-cli-service|webpack|hugo|jekyll|mkdocs)$/.test(cmd)) return RUNS_ON.has(words[0] ?? "") || words[0] === "server" || words[0] === "develop";
+  if (cmd === "vite") return words[0] !== "build";
+  if (cmd === "vitest") return words[0] !== "run" && !has("--run");
+  if (cmd === "tsc") return has("-w");
+  if (cmd === "nginx") return !has("-t", "-s", "-v", "-V");
+  if (cmd === "tail" || cmd === "journalctl") return rest.some((r) => /^-[a-zA-Z]*[fF]/.test(r)) || has("--follow");
+  if (cmd === "php") return has("-S") || words.includes("serve");
+  if (cmd === "flask") return words.includes("run");
+  if (cmd === "rails") return ["s", "server"].includes(words[0] ?? "");
+  if (cmd === "kubectl") return words.includes("port-forward") || has("-f") && words.includes("logs");
+  if (/^docker(?:-compose)?$/.test(cmd)) return (words.includes("up") && !has("-d", "--detach")) || (words.includes("logs") && has("-f", "--follow"));
+  if (/^(?:node|deno|bun|tsx|ts-node|ruby|python[\d.]*)$/.test(cmd))
+    return words.includes("runserver") || /^(?:http\.server|uvicorn|gunicorn|flask)$/.test(rest[rest.indexOf("-m") + 1] ?? "") || /(?:^|\/)(?:server|serve|app)\.(?:[cm]?[jt]s|py|rb)$/.test(words[0] ?? "");
+  return false;
+}
 
 // ---- words in a chat --------------------------------------------------------------------------
 
@@ -311,6 +370,10 @@ export interface Look {
   fresh?: () => boolean;
   /** Its turn is over but its background work runs on: it may go on by itself. */
   background?: boolean;
+  /** What of its own still runs in the background, in a few words (never a server). */
+  behind?: string;
+  /** Which run of it: a command started again is another. */
+  behindId?: string;
   /** Why its CLI ended or failed. */
   why?: string;
   /** When its CLI ended. */
@@ -339,6 +402,10 @@ export interface SwarmHost {
   bin: string;
   /** The efforts a CLI's model takes; none when that isn't known. */
   efforts(provider: string, model?: string): string[];
+  /** The most workers a swarm here has at a time, as it is set now. */
+  maxWorkers?(): number;
+  /** (Tests: `add` answers sooner.) */
+  answerMs?: number;
   changed(): void;
   log(s: string): void;
 }
@@ -386,6 +453,15 @@ export class Swarms {
   /** Since when each member rests, and each swarm is quiet. */
   private restSince = new Map<string, number>();
   private quietSince = new Map<string, number>();
+  /** Workers on their way back with their coordinator (see `restoring`): they take their places. */
+  private returning = new Map<string, { ids: string[]; until: number }>();
+  /** Swarms quiet but for something in the background: what, how often the coordinator was told, and when
+   * it is next. Kept through the coordinator's own turns, which its telling begins. */
+  private behindOf = new Map<string, { id: string; what: string; told: number; next: number; touched?: boolean }>();
+  /** The last look's time. */
+  private at = 0;
+  /** Those said to be stalled. */
+  private stalledNow = new Set<string>();
 
   constructor(host: SwarmHost, path = join(adeHome(), "swarms.json")) {
     this.host = host;
@@ -626,6 +702,7 @@ export class Swarms {
     sw.posts = [...sw.posts, p].slice(-POSTS_KEPT);
     if (from !== "monitor" && o.kind !== "reply") sw.nudges = 0;
     if (from !== "monitor") sw.hushed = undefined;
+    if (from === "you") this.behindOf.delete(sw.id);
     const m = sw.members.find((x) => x.name === from && !x.removedMs);
     if (m) m.spoke = true;
     this.changed(sw, from === "you" ? "soon" : "later");
@@ -674,6 +751,7 @@ export class Swarms {
     member.quietTurn = undefined;
     swarm.nudges = 0;
     swarm.hushed = undefined;
+    this.behindOf.delete(swarm.id);
     swarm.halting = swarm.halting?.filter((n) => n !== member.name);
     member.free = true;
     if (member.name === COORDINATOR) swarm.spoken = true;
@@ -842,13 +920,15 @@ export class Swarms {
     if (!NAME.test(base) || RESERVED.has(base)) throw err(`“${p.name ?? ""}” can't be a worker's name: use a short lowercase word like pricing or api-tests.`);
     const brief = this.words(p.text, BRIEF_MAX, "the brief: what it owns, what it must not touch, what done looks like");
     const n = p.n == null ? 1 : Math.floor(Number(p.n));
-    if (!(n >= 1 && n <= MAX_WORKERS)) throw err(`--n takes 1 to ${MAX_WORKERS}.`);
+    const most = this.host.maxWorkers?.() ?? MAX_WORKERS;
+    if (!(n >= 1 && n <= most)) throw err(`--n takes 1 to ${most}.`);
     const names = p.n == null ? [base] : Array.from({ length: n }, (_, i) => `${base}-${i + 1}`);
     // Never a name used before: the board's old posts would read as the new one's.
     const used = names.filter((x) => sw.members.some((m) => m.name === x));
     if (used.length) throw err(`${used.map((x) => `@${x}`).join(", ")} already ${used.length === 1 ? "is or was a member" : "are or were members"}. To give it more work, post to it; for a new worker, take a new name.`);
-    const now = this.present(sw).length - 1;
-    if (now + n > MAX_WORKERS) throw err(`A swarm has at most ${MAX_WORKERS} workers at a time (${now} now). Remove one that is finished, or give its next task to one of them.`);
+    const back = this.returning.get(sw.id);
+    const now = this.present(sw).length - 1 + (back && Date.now() < back.until ? back.ids.filter((id) => !this.host.look(id)).length : 0);
+    if (now + n > most) throw err(`A swarm here has at most ${most} workers at a time (${now} now). Remove one that is finished, or give its next task to one of them. Only the user changes that number (Settings ▸ Swarms).`);
     const model = p.model == null ? undefined : String(p.model).trim();
     const lead = this.host.look(sw.members[0]!.agent!);
     // A model the user allows says its CLI by itself.
@@ -879,21 +959,39 @@ export class Swarms {
     if (p.later === true) return { added: names.map((x) => `@${x}`), starts: "when a post first names it", ...note };
     const failed: string[] = [];
     this.adding.add(sw.id);
-    for (const m of added) {
-      // Paused or ended meanwhile: those not started yet wait until it goes on.
-      if (sw.status !== "active") break;
-      if (m.agent || m.removedMs || this.sending.has(`${sw.id}/${m.name}`)) continue;
-      try {
-        await this.start(sw, m, []);
-      } catch (e) {
-        // Never there: its name is free again.
-        failed.push(`@${m.name}: ${(e as Error).message}`);
-        sw.members = sw.members.filter((x) => x !== m);
-        sw.tasks = sw.tasks.filter((t) => t.owner !== m.name);
-        this.changed(sw);
+    let late = false;
+    // Those the answer already named.
+    let told = 0;
+    const startAll = async () => {
+      for (const m of added) {
+        // Paused or ended meanwhile: those not started yet wait until it goes on.
+        if (sw.status !== "active") break;
+        if (m.agent || m.removedMs || this.sending.has(`${sw.id}/${m.name}`)) continue;
+        try {
+          await this.start(sw, m, []);
+        } catch (e) {
+          // Never there: its name is free again.
+          failed.push(`@${m.name}: ${(e as Error).message}`);
+          sw.members = sw.members.filter((x) => x !== m);
+          sw.tasks = sw.tasks.filter((t) => t.owner !== m.name);
+          this.changed(sw);
+        }
       }
+      this.adding.delete(sw.id);
+      const after = failed.slice(told);
+      if (late && after.length) this.post(sw, "monitor", `@coordinator Couldn't start ${after.join("; ")}. ${after.length === 1 ? "Its name is" : "Their names are"} free again.`, { kind: "monitor", to: [COORDINATOR] });
+    };
+    // Many, or each with a checkout of its own, take longer than the command waits: the rest start
+    // after it has answered.
+    const all = startAll();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    late = await Promise.race([all.then(() => false), new Promise<boolean>((r) => (timer = setTimeout(() => r(true), this.host.answerMs ?? ADD_ANSWER_MS)))]);
+    clearTimeout(timer);
+    if (late) {
+      told = failed.length;
+      all.catch((e) => this.host.log(`swarm ${sw.id} add: ${e.message}`));
+      return { added: added.filter((m) => m.agent).map((m) => `@${m.name}`), starting: added.filter((m) => !m.agent && sw.members.includes(m)).map((m) => `@${m.name}`), ...(failed.length ? { failed } : {}), ...note, next: "The rest start by themselves; don't add them again. When you've added everyone, tell the user who does what and end your turn." };
     }
-    this.adding.delete(sw.id);
     if (failed.length === added.length) throw err(`Couldn't start ${failed.join("; ")}`, "error");
     if (sw.status !== "active") return { added: added.filter((m) => m.agent).map((m) => `@${m.name}`), next: `The user ${sw.status === "paused" ? "paused" : "ended"} the swarm. End your turn.` };
     return { added: added.filter((m) => sw.members.includes(m)).map((m) => `@${m.name}`), ...(failed.length ? { failed } : {}), ...note, next: "They work now. When you've added everyone, tell the user who does what and end your turn." };
@@ -1122,8 +1220,24 @@ export class Swarms {
   }
 
   /** Everyone quiet with the work not finished: the coordinator is called on, at most
-   * MAX_NUDGES times in a row; after that it is the user's to look at (`stalled`). */
+   * MAX_NUDGES times in a row; after that it is the user's to look at (`stalled`). A member whose
+   * turn is over but whose command runs on isn't stopped: the user hears of that only after hours. */
   private watch(sw: Swarm, now: number) {
+    this.at = now;
+    this.lookQuiet(sw, now);
+    const stalled = this.stalled(sw);
+    if (stalled === this.stalledNow.has(sw.id)) return;
+    if (stalled) this.stalledNow.add(sw.id);
+    else this.stalledNow.delete(sw.id);
+    this.changed(sw);
+  }
+  private stalled = (sw: Swarm) => sw.status === "active" && !sw.hushed && (!!this.longBehind(sw) || (sw.nudges >= MAX_NUDGES && (this.quietSince.get(sw.id) ?? Infinity) <= this.at));
+  /** What has run in the background for hours while nothing else happened. */
+  private longBehind(sw: Swarm): string | undefined {
+    const b = this.behindOf.get(sw.id);
+    return b && b.told >= BEHIND_TELLS ? b.what : undefined;
+  }
+  private lookQuiet(sw: Swarm, now: number) {
     const quiet =
       this.workers(sw).some((m) => m.agent) &&
       !this.asks(sw).length &&
@@ -1135,9 +1249,46 @@ export class Swarms {
         return v.resting || v.asleep || (m !== sw.members[0] && (v.state === "ended" || v.state === "error"));
       });
     const since = this.quietSince.get(sw.id);
-    // After the last nudge, quiet means stalled: the app shows it (and its end) at once.
-    if (quiet === (since === undefined) && sw.nudges >= MAX_NUDGES) this.changed(sw);
-    if (!quiet) return void this.quietSince.delete(sw.id);
+    if (!quiet) {
+      // (The coordinator's own turn, begun by being told, changes nothing. A worker's puts the next note
+      // off; asked "does it hang?" each time, it doesn't start the count again.)
+      if (this.workers(sw).some((m) => m.agent && (m.busy || !this.host.look(m.agent)?.resting) && this.host.look(m.agent)?.state === "working")) {
+        const b = this.behindOf.get(sw.id);
+        if (b) b.touched = true;
+      }
+      return void this.quietSince.delete(sw.id);
+    }
+    const behind = this.present(sw).flatMap((m) => {
+      const v = m.agent ? this.host.look(m.agent) : undefined;
+      return v?.behind ? [{ name: m.name, id: `${m.name}:${v.behindId ?? v.behind}`, what: oneLine(v.behind, 120), alone: v.provider === "codex" }] : [];
+    });
+    const was = this.behindOf.get(sw.id);
+    if (behind.length) {
+      this.quietSince.delete(sw.id);
+      const what = behind.map((b) => `${b.name}: ${b.what}`).join("; ");
+      const id = behind.map((b) => b.id).join(" ");
+      if (was?.id !== id) {
+        if (was) sw.hushed = undefined;
+        return void this.behindOf.set(sw.id, { id, what, told: 0, next: now + BEHIND_FIRST_MS });
+      }
+      if (was.touched) return void this.behindOf.set(sw.id, { id, what, told: was.told, next: now + (was.told ? BEHIND_AGAIN_MS : BEHIND_FIRST_MS) });
+      if (now < was.next || was.told >= BEHIND_TELLS) return;
+      this.behindOf.set(sw.id, { id, what, told: was.told + 1, next: now + BEHIND_AGAIN_MS });
+      const alone = behind.filter((b) => b.alone).map((b) => b.name);
+      this.post(
+        sw,
+        "monitor",
+        `@coordinator Everyone rests, but ${behind.map((b) => `${b.name}'s background command still runs (${b.what})`).join("; ")}. If the swarm waits for it, end your turn${alone.length === behind.length ? "" : ": whoever runs it goes on when it ends"}. ${alone.length ? `${alone.join(" and ")} isn't told when it ends: ask for its result later. ` : ""}If it hangs, or nothing depends on it, give the next step.`,
+        { kind: "monitor", to: [COORDINATOR] },
+      );
+      return;
+    }
+    if (was) {
+      this.behindOf.delete(sw.id);
+      // What the user dismissed was about that command: a stop after it is another thing.
+      sw.hushed = undefined;
+      return void this.quietSince.set(sw.id, now + BEHIND_GRACE_MS);
+    }
     if (since === undefined) return void this.quietSince.set(sw.id, now);
     if (sw.nudges >= MAX_NUDGES || now - since < QUIET_MS) return;
     this.quietSince.delete(sw.id);
@@ -1167,6 +1318,7 @@ export class Swarms {
     if (!at || at.member.name !== COORDINATOR || !at.swarm.archivedWith) return [];
     const ids = at.swarm.archivedWith;
     at.swarm.archivedWith = undefined;
+    this.returning.set(at.swarm.id, { ids, until: Date.now() + 60_000 });
     this.changed(at.swarm);
     return ids;
   }
@@ -1215,7 +1367,8 @@ export class Swarms {
       ask: ask ? { seq: ask.seq, from: ask.from, text: oneLine(ask.text, 600), ...(asks.length > 1 ? { of: asks.length } : {}) } : undefined,
       // Its coordinator's CLI ended: nothing more happens until it runs again.
       stopped: (sw.status === "active" && lead?.state === "ended" && !lead.asleep) || undefined,
-      stalled: (sw.status === "active" && !sw.hushed && sw.nudges >= MAX_NUDGES && this.quietSince.has(sw.id)) || undefined,
+      stalled: this.stalled(sw) || undefined,
+      behind: this.stalled(sw) ? this.longBehind(sw) : undefined,
     };
   }
   /** Its posts after `since`. */

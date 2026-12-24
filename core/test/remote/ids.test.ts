@@ -208,3 +208,11 @@ test("deny by default: unknown events are not in the table, local-only ones are 
   assert.equal(EVENTS.connection, null);
   assert.equal(EVENTS.notice!({ text: "hi" }, "buildbox", "Build Box").text, "Build Box: hi");
 });
+
+test("a remote swarm's stall comes with the command that has run on for hours", () => {
+  const sw = { id: "sw1", title: "Bench", status: "active", coordinator: "a1", seq: 1, members: [{ name: "coordinator", agent: "a1" }], tasks: [], links: [], stalled: true, behind: "bench: make bench" };
+  const [out] = METHODS["swarms.list"].reply!([sw], "buildbox", "Build Box") as any[];
+  assert.deepEqual([out.stalled, out.behind], [true, "bench: make bench"]);
+  const [plain] = METHODS["swarms.list"].reply!([{ ...sw, behind: { x: 1 } }], "buildbox", "Build Box") as any[];
+  assert.equal(plain.behind, undefined);
+});

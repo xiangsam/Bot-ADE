@@ -66,6 +66,8 @@ export interface HelloReply {
   web?: boolean;
   /** `swarm.start` takes the models its workers may run on. */
   swarmModels?: boolean;
+  /** The most workers a swarm has there now; `tunnel.upkeep` sets it. */
+  swarmLimit?: number;
   device: string;
   relayToken?: string;
 }

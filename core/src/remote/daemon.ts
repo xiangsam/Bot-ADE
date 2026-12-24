@@ -14,7 +14,7 @@ import type { WebSocket } from "ws";
 import type { AgentManager } from "../agents.ts";
 import { CHANGES_GIT, expandHome, portableHandlers, within, type CallCtx, type Handler } from "../handlers.ts";
 import { cliSocketLive, openCliSocket } from "../cli-socket.ts";
-import { mailDir, SwarmMail } from "../swarm.ts";
+import { mailDir, SwarmMail, workerLimit } from "../swarm.ts";
 import { b64url, CLOSE, fromB64url, respond, routeId, wsSocket, type ClientAuth, type FrameChannel, type Keypair } from "./channel.ts";
 import { deviceByKey, enrollDevice, ensurePairingDir, openPairings, readDevices, redeem, revokeDevice } from "./pairing.ts";
 import { defaultShell } from "./platform.ts";
@@ -261,7 +261,7 @@ export class Daemon {
       case "tunnel.upkeep":
         // The Mac's upkeep rules (cleanup, branch prefix, auto-snooze): this machine's prefs are never set otherwise.
         if (!this.#mgr.setUpkeepRules) throw fail("unknown method tunnel.upkeep", "unknown_method");
-        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes, archKeep: p.archKeep });
+        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes, archKeep: p.archKeep, swarmWorkers: p.swarmWorkers });
         return { ok: true };
     }
     this.#guard(m, p);
@@ -430,6 +430,7 @@ export class Daemon {
       swarms: this.swarms,
       web: true,
       swarmModels: true,
+      swarmLimit: workerLimit((this.#mgr as Partial<AgentManager>).state?.state.prefs),
       device: s.device,
     };
     // Only once, right after enrollment: the hub keeps it and uses it to reach the relay.

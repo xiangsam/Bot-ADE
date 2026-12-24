@@ -28,6 +28,10 @@ import {
   newProfileId,
   swarmModelsOn,
   setSwarmModels,
+  setSwarmWorkers,
+  SWARM_WORKER_CHOICES,
+  SWARM_WORKERS,
+  swarmWorkersOn,
   profileIcon,
   revealInFinder,
   setSetting,
@@ -329,9 +333,9 @@ function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Par
   );
 }
 
-/** Settings ▸ Swarms: the models workers may run on besides their coordinator's, by machine. That is
- * all there is to say ahead of a task: who does what, how many, and which of these for whom is the
- * coordinator's to decide, who has read it. */
+/** Settings ▸ Swarms: how many workers a machine can take, and the models they may run on besides their
+ * coordinator's. That is all there is to say ahead of a task: who does what, how many it needs, and
+ * which of these for whom is the coordinator's to decide, who has read it. */
 function SwarmsPane() {
   loadModels();
   const others = () => machines().filter((m) => m.state !== "local");
@@ -344,6 +348,12 @@ function SwarmsPane() {
       <Text class="-mt-2 mb-4 max-w-[560px] px-1 text-[12px] leading-[18px] text-muted-foreground">
         {tr("The coordinator reads the task and designs the team for it: who does what, how many, and how hard each one thinks. Workers run on its model, unless you allow others here. Nothing needs setting.")}
       </Text>
+      <Group title={tr("Most workers at a time")} help={tr("For each swarm; 12 unless you change it. Workers already added stay when you lower it. Every worker is a CLI of its own: more of them take more memory and use up your limits faster.")}>
+        <WorkerLimit name={tr("This Mac")} last={!others().length} />
+        <Each of={others()} key={(m) => m.slug}>
+          {(m, i) => <WorkerLimit name={machineName(m().slug)} machine={m().slug} old={m().state === "online" && !m().swarmLimit} last={i() === others().length - 1} />}
+        </Each>
+      </Group>
       <AllowedModels title={others().length ? tr("Workers may also use, on this Mac") : tr("Workers may also use")} />
       <Each of={others()} key={(m) => m.slug}>
         {(m) => <AllowedModels title={tr("On %{name}", { name: machineName(m().slug) })} machine={m().slug} />}
@@ -352,6 +362,25 @@ function SwarmsPane() {
         {tr("You can also say it in the task: “use Codex to check the result”.")}
       </Text>
     </>
+  );
+}
+
+/** One machine's limit. `old`: its core has 12 and takes no other yet. */
+function WorkerLimit(props: { name: string; machine?: string; old?: boolean; last?: boolean }) {
+  const now = () => swarmWorkersOn(props.machine);
+  return (
+    <Row label={props.name} last={props.last}>
+      <If when={props.old && now() !== SWARM_WORKERS}>
+        <Text class="text-[11px] text-faint">{tr("12 until its core is updated")}</Text>
+      </If>
+      <PickDown
+        flush
+        keep
+        label={String(now())}
+        a11y={tr("Most workers at a time on %{name}: %{n}. Change", { name: props.name, n: now() })}
+        items={() => SWARM_WORKER_CHOICES.map((n) => ({ label: String(n), checked: n === now(), onSelect: () => setSwarmWorkers(props.machine, n) }))}
+      />
+    </Row>
   );
 }
 

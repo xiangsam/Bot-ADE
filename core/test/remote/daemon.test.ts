@@ -468,6 +468,13 @@ test("the daemon runs the upkeep the Mac does: a due Continue at is sent, worktr
     assert.equal(mgr.state.state.prefs.cleanup, undefined);
     assert.equal(mgr.branchPrefix(), "ade/");
     assert.equal(mgr.snoozeIdleMinutes(), 240);
+    // The most workers a swarm has here; a Mac that never set it leaves what another one did.
+    await hub.call("tunnel.upkeep", { swarmWorkers: 24 });
+    assert.deepEqual(mgr.state.state.prefs.swarmWorkers, { local: 24 });
+    await hub.call("tunnel.upkeep", {});
+    assert.deepEqual(mgr.state.state.prefs.swarmWorkers, { local: 24 });
+    await hub.call("tunnel.upkeep", { swarmWorkers: 12 });
+    assert.deepEqual(mgr.state.state.prefs.swarmWorkers, { local: 12 });
     hub.close();
   } finally {
     await d.stop();

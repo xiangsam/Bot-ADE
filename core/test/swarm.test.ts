@@ -115,6 +115,47 @@ test("the core's texts are left out of the chat; a post can't pose as another or
   assert.equal(S.swarmText(w.sent[0]!.text), got.text);
 });
 
+test("the most workers at a time is the user's to set, and holds for a swarm under way", async () => {
+  assert.equal(S.workerLimit({}), 12);
+  assert.equal(S.workerLimit({ swarmWorkers: { local: 24, buildbox: 4 } }), 24, "a core reads its own");
+  assert.equal(S.workerLimit({ swarmWorkers: { local: 900 } }), S.MAX_WORKERS_SET);
+  for (const bad of [0, -3, "x", null]) assert.equal(S.workerLimit({ swarmWorkers: { local: bad } }), 12);
+  const w = world();
+  let most = 4;
+  w.host.maxWorkers = () => most;
+  start(w);
+  await w.run("lead", { verb: "add", name: "fix", n: 4, text: "Fix" });
+  await assert.rejects(w.run("lead", { verb: "add", name: "more", text: "x" }), /at most 4 workers at a time \(4 now\)/);
+  most = 24;
+  await w.run("lead", { verb: "add", name: "more", n: 20, text: "x" });
+  assert.equal(w.created.length, 24);
+  // Lowered: none is stopped, none is added.
+  most = 8;
+  await assert.rejects(w.run("lead", { verb: "add", name: "late", text: "x" }), /at most 8 workers at a time \(24 now\)/);
+  assert.equal(w.created.length, 24);
+});
+
+test("a slow add answers in time and goes on; workers on their way back take their places", async () => {
+  const w = world();
+  const sw = start(w);
+  const make = w.host.create;
+  w.host.create = async (p: any) => (await new Promise((r) => setTimeout(r, 30)), make(p));
+  w.host.answerMs = 45;
+  const r = await w.run("lead", { verb: "add", name: "fix", n: 4, text: "Fix" });
+  assert.equal(r.added.length + r.starting.length, 4);
+  assert.ok(r.starting.length > 0);
+  await new Promise((res) => setTimeout(res, 150));
+  assert.equal(w.created.length, 4, "each once");
+  w.host.create = make;
+  // Archived with the coordinator, then restored with a lower limit: they count before they are back.
+  assert.equal(w.sw.archiving("lead").length, 4);
+  for (const id of ["a1", "a2", "a3", "a4"]) w.agents.delete(id);
+  w.host.maxWorkers = () => 4;
+  assert.equal(w.sw.restoring("lead").length, 4);
+  await assert.rejects(w.run("lead", { verb: "add", name: "more", text: "x" }), /at most 4 workers at a time \(4 now\)/);
+  assert.equal(sw.members.length, 5);
+});
+
 test("adding workers: as the coordinator runs, names, groups, limits, and only by it", async () => {
   const w = world();
   start(w);
@@ -362,6 +403,97 @@ test("the monitor calls on the coordinator when all went quiet, three times, the
   assert.match(calls[0]!.text, /Open: Port \(@p\)/);
   assert.equal(w.sw.view(sw).stalled, true);
   w.sw.dismiss(sw.id);
+  assert.equal(w.sw.view(sw).stalled, undefined);
+});
+
+test("which commands aren't meant to end", () => {
+  for (const c of ["npm run dev", "cd web && pnpm start", "npx vite --port 3000", "python3 -m http.server 8000", "tail -f app.log", "tsc -w", "docker compose -f a.yml up", "node server.js", "python app.py", "python manage.py runserver 0.0.0.0:80", "npm --prefix web run dev", "pnpm --filter web dev", "npx serve", "ng serve", "make dev", "vitest", "jest --watchAll", "kubectl port-forward svc/x 80", "PORT=3 nohup npm run dev:web > out.log 2>&1 &", "yarn dev | tee log", "npm run dev -- --port 3", "make -C web dev"]) assert.ok(S.neverEnds(c), c);
+  for (const c of ["npm run build", "npx vite build", "make bench", "pytest tests/nginx/", "npm test", "cargo build --release", "python train.py --start 3", "nginx -t", "docker compose up -d --build", "npm run dev-build", "npm run dev & npx playwright test", "vitest run", "node scripts/build.js", "npm install serve", "npm run build -- --mode dev", "npm run deploy dev", "make -C dev all", "", "python -m pytest"]) assert.ok(!S.neverEnds(c), c);
+});
+
+test("a command that runs on in the background isn't a stopped swarm; for hours with nothing new, the user sees it", async () => {
+  const w = world();
+  const sw = start(w);
+  await w.run("lead", { verb: "add", name: "bench", task: "Measure", text: "Go" });
+  await w.run("a1", { verb: "post", text: "The benchmark runs; I go on when it ends." });
+  w.ends("lead");
+  w.ends("a1", "x");
+  w.agents.get("a1").behind = "make bench";
+  const notes = () => sw.posts.filter((p) => p.from === "monitor");
+  /** Time passes, and the coordinator answers each note with a turn of its own. */
+  const hours = async (ms: number) => {
+    for (let t = 0; t < ms; t += 60_000) {
+      await w.pass(60_000);
+      if (w.agents.get("lead").state === "working") w.ends("lead");
+    }
+  };
+  await hours(S.BEHIND_FIRST_MS - 3 * 60_000);
+  assert.equal(notes().length, 0);
+  await hours(6 * 60_000);
+  assert.equal(notes().length, 1);
+  assert.match(notes()[0]!.text, /bench's background command still runs \(make bench\)/);
+  await hours(50 * 60_000);
+  assert.equal(notes().length, 1, "its own turn doesn't start the wait again");
+  await hours(20 * 60_000);
+  assert.equal(notes().length, 2);
+  assert.equal(w.sw.view(sw).stalled, undefined);
+  await hours(8 * 60 * 60_000);
+  assert.equal(notes().length, S.BEHIND_TELLS, "no more after that");
+  assert.equal(w.sw.view(sw).stalled, true);
+  assert.equal(w.sw.view(sw).behind, "bench: make bench");
+  assert.equal(sw.nudges, 0);
+  // It ended: not said to have stopped at once, though it was called on three times before.
+  sw.nudges = S.MAX_NUDGES;
+  w.agents.get("a1").behind = undefined;
+  await w.pass();
+  assert.equal(w.sw.view(sw).stalled, undefined);
+  await w.pass(20_000);
+  await w.pass();
+  assert.equal(w.sw.view(sw).stalled, true);
+  assert.equal(w.sw.view(sw).behind, undefined);
+  // Something runs again.
+  w.agents.get("a1").behind = "make test";
+  await w.pass();
+  assert.equal(w.sw.view(sw).stalled, undefined);
+  // Codex isn't told when its command ends: the coordinator is.
+  w.agents.get("a1").provider = "codex";
+  await hours(20 * 60_000);
+  assert.match(notes().at(-1)!.text, /bench isn't told when it ends/);
+});
+
+test("long in the background: the user's word clears it, a dismissal is for that command, and asking the worker doesn't loop", async () => {
+  const w = world();
+  const sw = start(w);
+  await w.run("lead", { verb: "add", name: "bench", task: "Measure", text: "Go" });
+  await w.run("a1", { verb: "post", text: "It runs." });
+  w.ends("lead");
+  w.ends("a1", "x");
+  Object.assign(w.agents.get("a1"), { behind: "make bench", behindId: "r1" });
+  const notes = () => sw.posts.filter((p) => p.from === "monitor");
+  const hours = async (ms: number, ask = false) => {
+    for (let t = 0; t < ms; t += 60_000) {
+      const n = notes().length;
+      await w.pass(60_000);
+      if (ask && notes().length > n) Object.assign(w.agents.get("a1"), { state: "working", resting: false });
+      await w.pass();
+      if (w.agents.get("a1").state === "working") w.ends("a1", "It doesn't hang.");
+      if (w.agents.get("lead").state === "working") w.ends("lead");
+    }
+  };
+  // The coordinator has the worker look each time: no more notes than otherwise, and the user sees it in the end.
+  await hours(8 * 60 * 60_000, true);
+  assert.equal(notes().length, S.BEHIND_TELLS);
+  assert.equal(w.sw.view(sw).stalled, true);
+  // Dismissed; another run of it is another matter.
+  w.sw.dismiss(sw.id);
+  await w.pass();
+  assert.equal(w.sw.view(sw).stalled, undefined);
+  w.agents.get("a1").behindId = "r2";
+  await hours(5 * 60 * 60_000);
+  assert.equal(w.sw.view(sw).stalled, true);
+  // The user writes, as the strip asks: it is no longer said.
+  w.sw.userPost(sw.id, "Leave it, go on with the docs");
+  await w.pass();
   assert.equal(w.sw.view(sw).stalled, undefined);
 });
 
