@@ -4,17 +4,18 @@
 import { Canvas, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import {
-  agentById, agents, archShown, createAgent, draftOf, emptyDraft, focusComposer, isSidebarShown, launchEffortOf, launchFastOf, launchModelOf, launchModeOf, machineBySlug, machineName, machineStuckText, mapped,
-  fileSheet, isArchiveOpen, isNewWorkspaceOpen, isPaletteOpen, isResumeOpen, openLinkedFile, placeOf, projects, repoKey, select, setDraft, setSetting, settings, showArch, startNewAgent, toast, toggleSidebar, turnTick,
+  agentById, agents, archProjects, archShown, archTarget, createAgent, draftOf, emptyDraft, focusComposer, isSidebarShown, launchEffortOf, launchFastOf, launchModelOf, launchModeOf, machineBySlug, machineName,
+  fileSheet, isArchiveOpen, isNewWorkspaceOpen, isPaletteOpen, isResumeOpen, openLinkedFile, placeOf, repoKey, select, setDraft, setSetting, settings, showArch, startNewAgent, toast, toggleSidebar, turnTick,
 } from "../store";
-import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, askArch, chooseBlock, chosenBlock, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks } from "../lib/arch";
+import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, askArch, chooseBlock, chosenBlock, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks, type ArchProblem, type ArchSay } from "../lib/arch";
 import { HEAD, layOut, planAreas, route, type Point } from "../lib/archlayout";
 import type { Agent } from "../lib/core";
 import { keyLabel } from "../lib/commands";
-import { Button, IconButton } from "../ui/Button";
+import { Button, ButtonFace, IconButton, type ButtonSize, type ButtonVariant } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { reduced, WHEEL_LINE } from "../ui/motion";
-import { PullDown } from "../ui/PullDown";
+import { PickDown, PickIcon, type PickItem } from "../ui/PickMenu";
+import { language, tr } from "../lib/i18n";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { tip } from "../ui/Tip";
@@ -30,8 +31,22 @@ const SIDE = 300;
 const NARROW = 780;
 /** Up to this many ties are drawn block to block; more would be a tangle, so areas stand for them. */
 const FEW_TIES = 24;
-const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
-type At = { pagePosition?: { x: number; y: number } };
+/** "3 blocks": each count's two forms are in the dictionary. */
+const plural = (n: number, one: "block" | "file" | "import" | "thing to fix in the map") => (one === "thing to fix in the map" ? tr(n === 1 ? "%{n} thing to fix in the map" : "%{n} things to fix in the map", { n }) : tr(n === 1 ? `%{n} ${one}` : `%{n} ${one}s`, { n }));
+/** What the core says is wrong, in the app's language (an older core gives the English alone). */
+const phrase = (s: ArchSay): string => tr(s.key, Object.fromEntries(Object.entries(s.vars ?? {}).map(([k, v]) => [k, typeof v === "object" ? phrase(v) : v])));
+const problemText = (p: ArchProblem) => (p.say ? phrase(p.say) : p.text).replace(/`/g, "");
+
+/** A press that asks an agent you pick: a list of them, or, with none here, what a new one is asked at once. */
+function AskButton(props: { label: string; items: () => PickItem[] | null; go: () => void; /** Already has its "…". */ whole?: boolean; variant?: ButtonVariant; size?: ButtonSize; disabled?: boolean; tooltip?: string }) {
+  const some = () => !!props.items();
+  const label = () => `${props.label}${some() && !props.whole ? "…" : ""}`;
+  return (
+    <If when={some() && !props.disabled} else={<Button label={label()} variant={props.variant} size={props.size} disabled={props.disabled} tooltip={props.tooltip} onPress={props.go} />}>
+      <PickDown label="" a11y="" placement="bottom" align="end" width={260} items={() => props.items() ?? []} trigger={<ButtonFace label={label()} variant={props.variant} size={props.size} tooltip={props.tooltip} />} />
+    </If>
+  );
+}
 
 /** +12 −3, in the colours of a diff. */
 function Counts(props: { add: number; del: number }) {
@@ -59,13 +74,17 @@ export function ArchPage(props: { ws: string }) {
     return keymap.bind("escape", () => (untracked(chosen) ? chooseBlock(ws(), undefined) : showArch(null)), { when: "notEditing" });
   });
   const place = computed(() => placeOf(ws()));
-  const name = () => mapped().find((w) => w.key === ws())?.name ?? projects().find((p) => p.path === ws())?.name ?? place().path.split("/").pop() ?? "";
+  const name = () => (archTarget()?.key === ws() ? archTarget()!.name : (place().path.split("/").pop() ?? ""));
   const view = computed(() => archOf(ws()));
   const off = computed(() => !!place().machine && machineBySlug(place().machine)?.state !== "online");
-  const offText = () => machineStuckText(place().machine) ?? `${machineName(place().machine)} is offline.`;
-  /** The agents here, the latest first; a terminal isn't one to ask. */
+  const offText = () => {
+    const name = machineName(place().machine), state = machineBySlug(place().machine)?.state;
+    return state === "revoked" ? tr("%{name} revoked this Mac", { name }) : state === "incompatible" ? tr("%{name} needs an update", { name }) : tr("%{name} is offline.", { name });
+  };
+  /** The agents here, the newest first; a terminal isn't one to ask. (By when they were made, which
+   * holds still: by their work, a list open would move under the pointer.) */
   const askedOf = () => agentById(archAsked(ws())?.agent ?? "");
-  const team = computed(() => agents().filter((a) => a.role !== "bot" && a.provider !== "shell" && repoKey(a) === ws()).sort((a, b) => b.activityMs - a.activityMs));
+  const team = computed(() => agents().filter((a) => a.role !== "bot" && a.provider !== "shell" && repoKey(a) === ws()).sort((a, b) => b.createdMs - a.createdMs));
   const marks = () => archMarks(ws());
   const marker = () => (marks().agent ? agentById(marks().agent!) : undefined);
   /** Those whose work can change what shows. */
@@ -149,13 +168,18 @@ export function ArchPage(props: { ws: string }) {
     // (One this map hasn't shown yet may be in the newer one on its way.)
     if (!at || v?.state !== "map" || !current() || untracked(kept)?.id !== at) return;
     untracked(() => {
-      toast(`${kept()!.name} is no longer in the map`, "info");
+      toast(tr("%{name} is no longer in the map", { name: kept()!.name }), "info");
       chooseBlock(ws(), undefined);
     });
   });
   let list: { scrollTo(o: { y: number; animated?: boolean }): void } | undefined;
   let top = 0;
   let room = 0;
+  // Another project: from its top.
+  effect(() => {
+    ws();
+    untracked(() => list?.scrollTo({ y: 0, animated: false }));
+  });
   // (Once for each choice: a map read again while an agent works leaves the view where it is.)
   const chosenId = computed(() => chosen()?.id);
   effect(() => {
@@ -169,99 +193,110 @@ export function ArchPage(props: { ws: string }) {
   });
 
   // ---- work asked for here
-  /** Whom to ask: a new agent, or one that is here already. `here`: only those in the folder itself
-   * (the map is written there, not in some worktree). Alone, a new one is what a press starts. */
-  const whom = (e: At | undefined, fresh: () => void, one: (a: Agent) => void, here = false) => {
-    const some = team().filter((a) => !here || a.cwd === place().path).slice(0, 6);
-    if (!some.length) return fresh();
-    Menu.popup(
-      [
-        { label: "New Agent", symbol: "plus", onSelect: fresh },
-        { type: "separator" as const },
-        ...some.map((a) => ({ label: `${a.title}${a.worktree ? ` · ${a.worktree.branch}` : ""}`, symbol: "bubble.left", onSelect: () => one(a) })),
-      ],
-      e?.pagePosition,
-    );
+  /** Whom to ask: a new agent, or one that is here already; null with none here, when a press is a new
+   * one's at once. `here`: only those in the folder itself (the map is written there, not in some worktree). */
+  const whom = (fresh: () => void, one: (a: Agent) => void, here = false): PickItem[] | null => {
+    const some = team().filter((a) => !here || a.cwd === place().path);
+    if (!some.length) return null;
+    return [
+      { label: tr("New Agent"), icon: "plus", symbol: "plus", onSelect: fresh },
+      { type: "separator" },
+      ...some.map((a) => ({ label: a.title, detail: a.worktree?.branch, glyph: a.provider, symbol: "bubble.left", onSelect: () => one(a) })),
+    ];
   };
   /** Into a message field, ready to be finished: what is sent is what is read there. */
-  const write = (e: At | undefined, text: string) => {
+  const write = (text: string) => {
     const add = (had: string) => (had.trimEnd().endsWith(text.trimEnd()) ? had : `${had.trimEnd()}${had.trim() ? "\n" : ""}${text}`);
-    whom(
-      e,
-      () => (startNewAgent(place()), emptyDraft.set(add(emptyDraft()))),
-      (a) => (setDraft(a.id, add(draftOf(a.id))), select(a.id), focusComposer()),
-    );
+    const go = () => (startNewAgent(place()), emptyDraft.set(add(emptyDraft())));
+    return { go, items: () => whom(go, (a) => (setDraft(a.id, add(draftOf(a.id))), select(a.id), focusComposer())) };
   };
   // By its files, not by the map: the agent goes to the code, and needs nothing else to start.
-  const files = (b: ArchBlock) => `${b.paths.slice(0, 4).join(", ")}${b.paths.length > 4 ? ` and ${b.paths.length - 4} more` : ""}`;
-  const change = (b: ArchBlock, e?: At) => write(e, `Change ${b.name} (${files(b)}): `);
-  const build = (b: ArchBlock, e?: At) => write(e, `Build ${b.name}: ${b.purpose} Then, in ${view()?.file}, give it a “- Paths:” line in place of its “- Status: planned”. `);
-  const planNew = (e?: At) => write(e, `Add a block to ${view()?.file} with “Status: planned” and no code yet. What it is for: `);
+  const files = (b: ArchBlock) => `${b.paths.slice(0, 4).join(", ")}${b.paths.length > 4 ? ` +${b.paths.length - 4}` : ""}`;
+  const change = (b: ArchBlock) =>
+    b.planned
+      ? write(tr("Build %{name}: %{purpose} Then, in %{file}, give it a “- Paths:” line in place of its “- Status: planned”. ", { name: b.name, purpose: b.purpose, file: view()?.file ?? "" }))
+      : write(tr("Change %{name} (%{files}): ", { name: b.name, files: files(b) }));
+  const planNew = () => write(tr("Add a block to %{file} with “Status: planned” and no code yet. What it is for: ", { file: view()?.file ?? "" }));
   const provider = () => (lastProvider() === "shell" ? "claude" : lastProvider());
   const start = (text: string) => {
     const p = provider(), machine = place().machine, model = launchModelOf(p);
     return createAgent({ provider: p, cwd: place().path, machine, prompt: text, model: model.trim() || undefined, mode: launchModeOf(p) || undefined, effort: launchEffortOf(p, model, machine) || undefined, fast: launchFastOf(p, model, machine) || undefined }, { select: false });
   };
-  const ask = (kind: ArchAsk, e?: At) => whom(e, () => void askArch(ws(), kind, { start }), (a) => void askArch(ws(), kind, { id: a.id }), true);
-  /** "…" when a press asks whom; with no agent in the folder it starts one. */
-  const dots = () => (team().some((a) => a.cwd === place().path) ? "…" : "");
+  const ask = (kind: ArchAsk) => {
+    const go = () => void askArch(ws(), kind, { start });
+    return { go, items: () => whom(go, (a) => void askArch(ws(), kind, { id: a.id }), true) };
+  };
   const asked = () => archAsked(ws());
-  
 
   /** The agent whose folder the map shown was read in: it opens its files. */
   const reader = () => marker() ?? team().find((a) => a.cwd === place().path);
   const openFile = (path: string) => {
     const a = reader(), inside = view()?.inside ?? "";
-    if (!a) return void toast("Start an agent in this folder to open its files here.");
-    if (inside && !path.startsWith(`${inside}/`)) return void toast("That file is outside this workspace's folder.");
+    if (!a) return void toast(tr("Start an agent in this folder to open its files here."));
+    if (inside && !path.startsWith(`${inside}/`)) return void toast(tr("That file is outside this workspace's folder."));
     openLinkedFile(a.id, inside ? path.slice(inside.length + 1) : path);
   };
   const keep = () => settings().archKeep !== false;
-  const more = (e?: At) =>
-    Menu.popup(
-      [
-        { label: "Plan a New Block…", symbol: "plus.square.dashed", disabled: off(), onSelect: () => planNew(e) },
-        { label: `Tidy the Map${dots()}`, symbol: "wand.and.stars", disabled: off() || !!asked(), onSelect: () => ask("tidy", e) },
-        { label: `Open ${view()?.file ?? "the Map"}`, symbol: "doc.text", disabled: !reader() || !!view()?.inside, onSelect: () => openFile(view()!.file!) },
-        { type: "separator" as const },
-        { label: "Remind Agents to Update It, in All Projects", checked: keep(), onSelect: () => setSetting("archKeep", keep() ? false : undefined) },
-      ],
-      e?.pagePosition,
-    );
+  /** An item that asks someone: whom, in a list beside it. */
+  const asking = (label: string, icon: PickItem["icon"], to: { go: () => void; items: () => PickItem[] | null }, disabled: boolean): PickItem => {
+    const items = to.items();
+    return items && !disabled ? { label, icon, submenu: items } : { label, icon, disabled, onSelect: to.go };
+  };
+  const more = (): PickItem[] => [
+    asking(tr("Plan a New Block"), "plus", planNew(), off()),
+    asking(tr("Tidy the Map"), "sparkle", ask("tidy"), off() || !!asked()),
+    { label: tr("Open %{file}", { file: view()?.file ?? "" }), icon: "doc", disabled: !reader() || !!view()?.inside, onSelect: () => openFile(view()!.file!) },
+    { type: "separator" },
+    { label: tr("Remind Agents to Update It"), detail: tr("In all projects: an agent whose work made a part the map has no place for is asked once to add it."), checked: keep(), stay: true, onSelect: () => setSetting("archKeep", keep() ? false : undefined) },
+  ];
+
+  // ---- which project
+  const others = () => archProjects().some((p) => p.key !== ws());
+  const projectItems = (): PickItem[] => {
+    const all = archProjects();
+    const list = (machine?: string): PickItem[] =>
+      all.filter((p) => p.machine === machine).map((p) => {
+        return { label: p.name, detail: p.twin ? placeOf(p.key).path : undefined, checked: p.key === ws(), onSelect: () => showArch(p.key) };
+      });
+    const machines = [...new Set(all.map((p) => p.machine).filter((m): m is string => !!m))];
+    const here = list();
+    return [
+      ...(machines.length && here.length ? [{ label: tr("On this Mac"), disabled: true, unsearched: true }] : []),
+      ...here,
+      ...machines.flatMap((m): PickItem[] => [{ type: "separator" }, { label: tr("On %{name}", { name: machineName(m) }), disabled: true }, ...list(m)]),
+    ];
+  };
 
   // ---- whose changes are marked
   const marksText = () => {
     const a = marker();
-    return !a ? "Uncommitted changes" : marks().scope === "branch" ? `Branch ${a.worktree?.branch ?? ""}` : `Last turn of ${a.title}`;
+    return !a ? tr("Uncommitted changes") : marks().scope === "branch" ? tr("Branch %{name}", { name: a.worktree?.branch ?? "" }) : tr("Last turn of %{name}", { name: a.title });
   };
-  const pickMarks = (e?: At) => {
+  const marksItems = (): PickItem[] => {
     const is = (m: ArchMarks) => marks().agent === m.agent && marks().scope === m.scope;
-    const item = (label: string, m: ArchMarks) => ({ label, checked: is(m), onSelect: () => setArchMarks(ws(), m) });
-    const trees = team().filter((a) => a.worktree).slice(0, 8);
-    Menu.popup(
-      [
-        { label: "Mark what changed in", disabled: true },
-        item("Uncommitted Changes", { scope: "uncommitted" }),
-        ...(team().length ? [{ type: "separator" as const }, { label: "An agent's last turn", disabled: true }, ...team().slice(0, 8).map((a) => item(a.title, { agent: a.id, scope: "turn" }))] : []),
-        ...(trees.length ? [{ type: "separator" as const }, { label: "A worktree's branch", disabled: true }, ...trees.map((a) => item(a.worktree!.branch, { agent: a.id, scope: "branch" }))] : []),
-      ],
-      e?.pagePosition,
-    );
+    const item = (label: string, m: ArchMarks, more?: PickItem): PickItem => ({ label, checked: is(m), onSelect: () => setArchMarks(ws(), m), ...more });
+    const trees = team().filter((a) => a.worktree);
+    return [
+      item(tr("Uncommitted changes"), { scope: "uncommitted" }, { icon: "diff", detail: tr("All that isn't committed in the project's folder") }),
+      ...(team().length ? [{ type: "separator" as const }, { label: tr("An agent's last turn"), disabled: true }, ...team().map((a) => item(a.title, { agent: a.id, scope: "turn" }, { glyph: a.provider }))] : []),
+      ...(trees.length ? [{ type: "separator" as const }, { label: tr("A worktree's branch"), disabled: true }, ...trees.map((a) => item(a.worktree!.branch, { agent: a.id, scope: "branch" }, { icon: "branch", detail: a.title }))] : []),
+    ];
   };
 
   /** What the ties of a block leave out, so that one that isn't there is not taken for none. */
   const unseen = (b: ArchBlock) => {
     const { imports = 0, kinds = [] } = b.blind ?? {};
-    return [imports ? `${plural(imports, "import")} couldn't be followed` : "", kinds.length ? `imports in .${kinds.join(", .")} files aren't read` : ""].filter(Boolean).join("; ").replace(/^(.+)$/, "Ties may be missing: $1.");
+    const what = [imports ? tr("%{imports} couldn't be followed", { imports: plural(imports, "import") }) : "", kinds.length ? tr("imports in .%{kinds} files aren't read", { kinds: kinds.join(", .") }) : ""].filter(Boolean).join("; ");
+    return what && tr("Ties may be missing: %{what}.", { what });
   };
   const summary = () => {
     if (off() && !current()) return "";
-    if (!current()) return archError(ws()) ? "" : "Reading…";
-    if (!view()?.git) return `${plural(blocks().length, "block")}. Not a git repository, so no changes are marked.`;
+    if (!current()) return archError(ws()) ? "" : tr("Reading…");
+    if (!view()?.git) return tr("%{blocks}. Not a git repository, so no changes are marked.", { blocks: plural(blocks().length, "block") });
     const t = view()?.touched ?? [];
     const add = t.reduce((s, x) => s + x.add, 0);
     const del = t.reduce((s, x) => s + x.del, 0);
-    return [t.length ? `${t.length} of ${plural(blocks().length, "block")}` : `None of ${plural(blocks().length, "block")}`, add || del ? `+${add} −${del}` : ""].filter(Boolean).join(" · ");
+    return [t.length ? tr("%{n} of %{blocks}", { n: t.length, blocks: plural(blocks().length, "block") }) : tr("None of %{blocks}", { blocks: plural(blocks().length, "block") }), add || del ? `+${add} −${del}` : ""].filter(Boolean).join(" · ");
   };
 
   const Tile = (p: { block: ArchBlock }) => {
@@ -272,9 +307,9 @@ export function ArchPage(props: { ws: string }) {
     // (Its words alone: lines run behind the tile, never through them.)
     const dim = () => !!chosen() && !near(b().id);
     /** To the block lit, in the tile's own words. */
-    const rel = () => (lit()?.id === b().id ? "" : litUses().has(b().id) ? (litUsers().has(b().id) ? "Uses it, used by it" : "Used by it") : litUsers().has(b().id) ? "Uses it" : "");
-    const mark = () => (t()?.map === "new" ? "New" : b().planned ? "Planned" : t()?.map === "edited" && !t()?.files.length ? "Map edited" : "");
-    const said = () => [b().name, mark(), t()?.files.length ? `${t()!.add} lines added, ${t()!.del} removed` : "", wrong().has(b().id) ? "to fix in the map" : "", usedBy().has(b().id) ? `uses ${chosen()!.name}` : "", uses().has(b().id) ? `used by ${chosen()!.name}` : ""].filter(Boolean).join(", ");
+    const rel = () => (lit()?.id === b().id ? "" : litUses().has(b().id) ? (litUsers().has(b().id) ? tr("Uses it, used by it") : tr("Used by it")) : litUsers().has(b().id) ? tr("Uses it") : "");
+    const mark = () => (t()?.map === "new" ? tr("New") : b().planned ? tr("Planned") : t()?.map === "edited" && !t()?.files.length ? tr("Map edited") : "");
+    const said = () => [b().name, mark(), t()?.files.length ? tr("%{add} lines added, %{del} removed", { add: t()!.add, del: t()!.del }) : "", wrong().has(b().id) ? tr("to fix in the map") : "", usedBy().has(b().id) ? tr("uses %{name}", { name: chosen()!.name }) : "", uses().has(b().id) ? tr("used by %{name}", { name: chosen()!.name }) : ""].filter(Boolean).join(", ");
     let me: any;
     return (
       <View
@@ -287,7 +322,10 @@ export function ArchPage(props: { ws: string }) {
         onMouseEnter={() => over.set(b().id)}
         onMouseLeave={() => over() === b().id && over.set(null)}
         onPress={() => (me?.focus?.(), chooseBlock(ws(), on() ? undefined : b().id))}
-        onContextMenu={(e) => Menu.popup([{ label: "Change This Block…", symbol: "pencil", disabled: off(), onSelect: () => (b().planned ? build(b(), e) : change(b(), e)) }], e.pagePosition)}
+        onContextMenu={(e) => {
+          const to = change(b()), items = to.items(), label = b().planned ? tr("Build This Block") : tr("Change This Block");
+          Menu.popup([{ label, symbol: "pencil", disabled: off(), ...(items && !off() ? { submenu: items as any[] } : { onSelect: to.go }) }], e.pagePosition);
+        }}
         class={`absolute justify-center gap-0.5 rounded-[8px] border px-2.5 focus-visible:outline-2 focus-visible:outline-ring ${b().planned ? "border-dashed" : ""} ${on() ? (t() ? "border-primary bg-background" : "border-foreground bg-background") : t() ? "border-primary bg-background" : rel() ? "border-muted-foreground bg-background" : "border-line bg-background hover:border-muted-foreground"}`}
         style={{ left: at().x, top: at().y, width: at().w, height: at().h }}
       >
@@ -324,7 +362,7 @@ export function ArchPage(props: { ws: string }) {
       onLayout={(e) => (room = e.bounds.size.height)}
       wheelLineHeight={WHEEL_LINE}
       class="min-h-0 min-w-0 flex-1"
-      accessibilityLabel="Diagram"
+      accessibilityLabel={tr("Diagram")}
     >
       {/* (A press beside the blocks lets go of the one chosen.) */}
       <View style={{ height: Math.max(laid().height, room), width: width() }} onPress={() => chosen() && chooseBlock(ws(), undefined)}>
@@ -443,7 +481,7 @@ export function ArchPage(props: { ws: string }) {
                 role="button"
                 focusable
                 disabled={f().state === "deleted"}
-                accessibilityLabel={`${f().path}, ${f().state === "deleted" ? "deleted" : `${f().add} lines added, ${f().del} removed`}`}
+                accessibilityLabel={`${f().path}, ${f().state === "deleted" ? tr("deleted") : tr("%{add} lines added, %{del} removed", { add: f().add, del: f().del })}`}
                 onPress={() => f().state !== "deleted" && openFile(f().path)}
                 class="-mx-1.5 flex-row items-center gap-2 rounded-[5px] px-1.5 py-[4px] hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
               >
@@ -455,8 +493,8 @@ export function ArchPage(props: { ws: string }) {
             )}
           </Each>
           <If when={!all() && p.files.length > 8}>
-            <View role="button" focusable accessibilityLabel={`Show all ${p.files.length} files`} onPress={() => all.set(true)} class="self-start rounded-[5px] py-[4px] focus-visible:outline-2 focus-visible:outline-ring">
-              <Text class="text-[12px] text-primary">{`Show all ${p.files.length}`}</Text>
+            <View role="button" focusable accessibilityLabel={tr("Show all %{n}", { n: p.files.length })} onPress={() => all.set(true)} class="self-start rounded-[5px] py-[4px] focus-visible:outline-2 focus-visible:outline-ring">
+              <Text class="text-[12px] text-primary">{tr("Show all %{n}", { n: p.files.length })}</Text>
             </View>
           </If>
         </View>
@@ -473,8 +511,8 @@ export function ArchPage(props: { ws: string }) {
             <Text role="header" class="text-[14px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{chosen()!.name}</Text>
             <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>{chosen()!.area}</Text>
           </View>
-          <Button label={chosen()!.planned ? "Build It…" : "Change…"} size="small" variant="prominent" disabled={off()} tooltip="Starts a message about this block to an agent you pick" onPress={((e?: At) => (chosen()!.planned ? build(chosen()!, e) : change(chosen()!, e))) as () => void} />
-          <IconButton icon="close" label="Close Block" size="small" tone="muted" onPress={() => chooseBlock(ws(), undefined)} />
+          <AskButton whole label={chosen()!.planned ? tr("Build It…") : tr("Change…")} size="small" variant="prominent" disabled={off()} tooltip={tr("Starts a message about this block to an agent you pick")} items={() => change(chosen()!).items()} go={() => change(chosen()!).go()} />
+          <IconButton icon="close" label={tr("Close Block")} size="small" tone="muted" onPress={() => chooseBlock(ws(), undefined)} />
         </View>
         <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-4 pb-4 pt-2">
           <Text class="select-text text-[13px] leading-[18px] text-foreground">{chosen()!.purpose}</Text>
@@ -488,25 +526,25 @@ export function ArchPage(props: { ws: string }) {
                 {(p) => (
                   <View class="flex-row gap-1.5">
                     <Icon name="warning" size={12} tint={tint("warning")} />
-                    <Text class="min-w-0 flex-1 select-text text-[12px] leading-[17px] text-foreground">{p().text.replace(/`/g, "")}</Text>
+                    <Text class="min-w-0 flex-1 select-text text-[12px] leading-[17px] text-foreground">{problemText(p())}</Text>
                   </View>
                 )}
               </Each>
-              <If when={asked()} else={<View class="flex-row"><Button label={`Update Map${dots()}`} size="small" disabled={off()} tooltip="Asks an agent you pick" onPress={((e?: At) => ask("update", e)) as () => void} /></View>}>
+              <If when={asked()} else={<View class="flex-row"><AskButton label={tr("Update Map")} size="small" disabled={off()} tooltip={tr("Asks an agent you pick")} {...ask("update")} /></View>}>
                 <Doing />
               </If>
             </View>
           </If>
-          <FileRows title="Changed" files={touched().get(chosen()!.id)?.files ?? []} />
-          <Links title="Uses" list={[...chosen()!.links, ...chosen()!.uses].map((x) => ({ id: x.id, why: reason(x), file: "file" in x }))} />
-          <Links title="Used by" list={blocks().filter((b) => usedBy().has(b.id)).map((b) => ({ b, x: tieTo(b, chosen()!.id) })).map(({ b, x }) => ({ id: b.id, why: reason(x), file: !!x && "file" in x }))} />
+          <FileRows title={tr("Changed")} files={touched().get(chosen()!.id)?.files ?? []} />
+          <Links title={tr("Uses")} list={[...chosen()!.links, ...chosen()!.uses].map((x) => ({ id: x.id, why: reason(x), file: "file" in x }))} />
+          <Links title={tr("Used by")} list={blocks().filter((b) => usedBy().has(b.id)).map((b) => ({ b, x: tieTo(b, chosen()!.id) })).map(({ b, x }) => ({ id: b.id, why: reason(x), file: !!x && "file" in x }))} />
           <If when={unseen(chosen()!)}>
             <Text class="pt-2 text-[11px] leading-[15px] text-muted-foreground">{unseen(chosen()!)}</Text>
           </If>
-          <Lines title="Decisions" list={chosen()!.decisions} />
+          <Lines title={tr("Decisions")} list={chosen()!.decisions} />
           <If when={chosen()!.paths.length}>
             <View class="gap-1 pt-2.5">
-              <Text class="text-[11px] font-medium text-muted-foreground">{`Files (${chosen()!.files})`}</Text>
+              <Text class="text-[11px] font-medium text-muted-foreground">{tr("Files (%{n})", { n: chosen()!.files })}</Text>
               <Text class="select-text font-mono text-[11px] leading-[16px] text-muted-foreground">{chosen()!.paths.join("\n")}</Text>
             </View>
           </If>
@@ -518,9 +556,9 @@ export function ArchPage(props: { ws: string }) {
     <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-4 pb-4 pt-3">
       <If when={off() || archError(ws())}>
         <View class="gap-1.5 pb-3">
-          <Text class={`text-[12px] leading-[17px] ${off() ? "text-muted-foreground" : "text-warning-text"}`}>{off() ? offText() : `Couldn't read the changes: ${archError(ws())}`}</Text>
+          <Text class={`text-[12px] leading-[17px] ${off() ? "text-muted-foreground" : "text-warning-text"}`}>{off() ? offText() : tr("Couldn't read the changes: %{why}", { why: archError(ws())! })}</Text>
           <If when={!off()}>
-            <View class="flex-row"><Button label="Try Again" size="small" onPress={() => void refreshArch(ws(), { fresh: true })} /></View>
+            <View class="flex-row"><Button label={tr("Try Again")} size="small" onPress={() => void refreshArch(ws(), { fresh: true })} /></View>
           </If>
         </View>
       </If>
@@ -535,12 +573,12 @@ export function ArchPage(props: { ws: string }) {
               <View
                 role="button"
                 focusable
-                accessibilityLabel={`${byId().get(t().id)?.name ?? t().id}: show it`}
+                accessibilityLabel={tr("%{name}: show it", { name: byId().get(t().id)?.name ?? t().id })}
                 onPress={() => chooseBlock(ws(), t().id)}
                 class="-mx-1.5 min-h-[26px] flex-row items-center gap-2 rounded-[5px] px-1.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <Text class="min-w-0 flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>{byId().get(t().id)?.name ?? t().id}</Text>
-                <If when={t().files.length} else={<Text class="text-[11px] text-muted-foreground">{t().map === "new" ? "New" : "Map edited"}</Text>}>
+                <If when={t().files.length} else={<Text class="text-[11px] text-muted-foreground">{t().map === "new" ? tr("New") : tr("Map edited")}</Text>}>
                   <Counts add={t().add} del={t().del} />
                 </If>
               </View>
@@ -549,21 +587,21 @@ export function ArchPage(props: { ws: string }) {
         </View>
       </If>
       <If when={current() && view()?.removed?.length}>
-        <Lines title="Removed from the map" list={view()!.removed!} />
+        <Lines title={tr("Removed from the map")} list={view()!.removed!} />
       </If>
       <If when={current() && view()?.outside?.length}>
-        <FileRows title="Changed in no block" files={view()!.outside!} />
+        <FileRows title={tr("Changed in no block")} files={view()!.outside!} />
       </If>
       <If when={problems().length}>
         <View class="gap-1.5 pt-5">
           <View class="flex-row items-center gap-1.5">
             <Icon name="warning" size={13} tint={tint("warning")} />
-            <Text role="header" class="min-w-0 flex-1 text-[13px] font-semibold text-foreground">{`${plural(problems().length, "thing")} to fix in the map`}</Text>
+            <Text role="header" class="min-w-0 flex-1 text-[13px] font-semibold text-foreground">{plural(problems().length, "thing to fix in the map")}</Text>
           </View>
           <Each of={problems()} key={(p) => p.text}>
-            {(p) => <Text class="select-text text-[12px] leading-[17px] text-muted-foreground">{p().text.replace(/`/g, "")}</Text>}
+            {(p) => <Text class="select-text text-[12px] leading-[17px] text-muted-foreground">{problemText(p())}</Text>}
           </Each>
-          <If when={asked()} else={<View class="flex-row pt-1"><Button label={`Update Map${dots()}`} size="small" disabled={off()} tooltip="Asks an agent you pick" onPress={((e?: At) => ask("update", e)) as () => void} /></View>}>
+          <If when={asked()} else={<View class="flex-row pt-1"><AskButton label={tr("Update Map")} size="small" disabled={off()} tooltip={tr("Asks an agent you pick")} {...ask("update")} /></View>}>
             <Doing />
           </If>
         </View>
@@ -572,12 +610,12 @@ export function ArchPage(props: { ws: string }) {
         <View class="pt-5"><Doing /></View>
       </If>
       <If when={advice().length}>
-        <View class="pt-2"><Lines title="Worth a thought" list={advice().map((p) => p.text)} /></View>
+        <View class="pt-2"><Lines title={tr("Worth a thought")} list={advice().map(problemText)} /></View>
       </If>
       <Text class="pt-5 text-[11px] leading-[16px] text-muted-foreground">
-        {few() && !ties().some((t) => t.tight) ? "Arrows run from what uses to what is used, as the code has it."
-          : few() ? "Arrows run from what uses to what is used, as the code has it. Point at a block for its ties inside its area." : "Arrows run from the areas that use to those used, as the code has it. Point at a block for its own ties."}
-        {ties().some((t) => t.dash) ? " Dashed ones are told by the map, not seen in the code." : ""}
+        {few() && !ties().some((t) => t.tight) ? tr("Arrows run from what uses to what is used, as the code has it.")
+          : few() ? tr("Arrows run from what uses to what is used, as the code has it. Point at a block for its ties inside its area.") : tr("Arrows run from the areas that use to those used, as the code has it. Point at a block for its own ties.")}
+        {ties().some((t) => t.dash) ? `${language() === "zh" ? "" : " "}${tr("Dashed ones are told by the map, not seen in the code.")}` : ""}
       </Text>
     </Scroll>
   );
@@ -585,9 +623,9 @@ export function ArchPage(props: { ws: string }) {
   const Doing = () => (
     <View class="flex-row items-center gap-2">
       <Spinner size={12} />
-      <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{askedOf() ? `${askedOf()!.providerLabel} is at it` : "Asking…"}</Text>
+      <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{askedOf() ? tr("%{name} is at it", { name: askedOf()!.providerLabel }) : tr("Asking…")}</Text>
       <If when={askedOf()}>
-        <Button label="Open Chat" size="small" onPress={() => select(askedOf()!.id)} />
+        <Button label={tr("Open Chat")} size="small" onPress={() => select(askedOf()!.id)} />
       </If>
     </View>
   );
@@ -601,20 +639,20 @@ export function ArchPage(props: { ws: string }) {
     return (
       <View class="flex-1 items-center justify-center gap-2 px-8 pb-10">
         <Icon name="blocks" size={26} tint={tint("muted-foreground")} />
-        <Text class="text-center text-[13px] font-medium text-foreground">{doing() ? `The map of ${name()} is being written…` : foreign() && !beside() ? `${view()?.file} isn't a map yet` : `No architecture of ${name()} yet`}</Text>
+        <Text class="text-center text-[13px] font-medium text-foreground">{doing() ? tr("The map of %{name} is being written…", { name: name() }) : foreign() && !beside() ? tr("%{file} isn't a map yet", { file: view()?.file ?? "" }) : tr("No architecture of %{name} yet", { name: name() })}</Text>
         <Text class="max-w-[400px] text-center text-[12px] leading-[17px] text-muted-foreground">
           {doing()
-            ? "The agent reads the project first, so this takes a few minutes. The diagram shows here once it is written."
+            ? tr("The agent reads the project first, so this takes a few minutes. The diagram shows here once it is written.")
             : foreign() && !beside()
-              ? "This project describes its architecture in a form of its own. Converting rewrites that file as areas and blocks, and keeps what still holds."
-              : "A diagram of the project's parts and who uses whom, read from the code. You see which parts each change touches, and ask for changes part by part. Agents don't need it to work."}
+              ? tr("This project describes its architecture in a form of its own. Converting rewrites that file as areas and blocks, and keeps what still holds.")
+              : tr("A diagram of the project's parts and who uses whom, read from the code. You see which parts each change touches, and ask for changes part by part. Agents don't need it to work.")}
         </Text>
         <View class="pt-1">
           <If when={!doing()} else={<Doing />}>
             <View class="flex-row gap-2">
-              <Button label={foreign() && !beside() ? `Convert to a Map${dots()}` : `Create Architecture${dots()}`} variant="prominent" disabled={off() || !!asked()} onPress={((e?: At) => ask(foreign() && !beside() ? "convert" : "create", e)) as () => void} />
+              <AskButton label={foreign() && !beside() ? tr("Convert to a Map") : tr("Create Architecture")} variant="prominent" disabled={off() || !!asked()} {...ask(foreign() && !beside() ? "convert" : "create")} />
               <If when={beside()}>
-                <Button label={`Convert That File${dots()}`} disabled={off() || !!asked()} tooltip={`Rewrites ${view()?.file} as the map`} onPress={((e?: At) => ask("convert", e)) as () => void} />
+                <AskButton label={tr("Convert That File")} disabled={off() || !!asked()} tooltip={tr("Rewrites %{file} as the map", { file: view()?.file ?? "" })} {...ask("convert")} />
               </If>
             </View>
           </If>
@@ -623,7 +661,7 @@ export function ArchPage(props: { ws: string }) {
           <Text class="text-center text-[12px] text-muted-foreground">{offText()}</Text>
         </If>
         <If when={!doing() && !off()}>
-          <Text class="max-w-[400px] text-center text-[11px] text-muted-foreground">{beside() ? `An agent writes ARCHITECTURE.md. ${view()?.file} is there already and stays as it is, unless you convert it.` : `An agent ${foreign() ? "rewrites that file" : "writes ARCHITECTURE.md"} in this folder.`}</Text>
+          <Text class="max-w-[400px] text-center text-[11px] text-muted-foreground">{beside() ? tr("An agent writes ARCHITECTURE.md. %{file} is there already and stays as it is, unless you convert it.", { file: view()?.file ?? "" }) : foreign() ? tr("An agent rewrites that file in this folder.") : tr("An agent writes ARCHITECTURE.md in this folder.")}</Text>
         </If>
       </View>
     );
@@ -632,40 +670,37 @@ export function ArchPage(props: { ws: string }) {
   return (
     <View
       role="region"
-      accessibilityLabel="Architecture"
+      accessibilityLabel={tr("Architecture")}
       class="flex-1 bg-background"
     >
       <View desktop={{ windowDrag: true }} class={`h-[52px] flex-row items-center gap-1 border-b border-line pr-3 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"}`}>
         <If when={!isSidebarShown()}>
-          <IconButton icon="sidebar" label="Show Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
+          <IconButton icon="sidebar" label={tr("Show Sidebar")} shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
         </If>
-        <If when={place().machine}>
-          <Text class="max-w-[160px] shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{machineName(place().machine)}</Text>
-          <Text class="text-[13px] text-faint">·</Text>
-        </If>
-        <Text class="min-w-0 shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{name()}</Text>
-        <Text class="text-[13px] text-faint">/</Text>
-        <Text class="shrink-0 text-[13px] font-medium text-foreground">Architecture</Text>
+        <Text class="shrink-0 text-[13px] font-medium text-foreground">{tr("Architecture")}</Text>
+        <Text class="pl-1 text-[13px] text-faint">/</Text>
+        {/* The page's own switcher: the sidebar's filter and the chat stay as they are. */}
+        <PickDown placement="bottom" label={`${place().machine ? `${machineName(place().machine)} · ` : ""}${name()}`} a11y={tr("Project: %{name}. Switch", { name: name() })} tooltip={others() ? tr("Show another project") : undefined} searchLabel={tr("Filter projects")} items={projectItems} />
         <View class="flex-1" />
         <If when={view()?.state === "map" && view()?.git}>
-          <PullDown keep label={marksText()} a11y={`Marked: ${marksText()}. Change`} tooltip="Whose changes are marked" onPress={pickMarks} />
+          <PickDown keep placement="bottom" align="end" width={280} label={marksText()} a11y={tr("Marked: %{what}. Change", { what: marksText() })} tooltip={tr("Whose changes are marked")} items={marksItems} />
         </If>
         <If when={!archLoading(ws())} else={<View class="h-[28px] w-[28px] items-center justify-center"><Spinner size={12} /></View>}>
-          <IconButton icon="refresh" label="Refresh" tone="muted" disabled={off()} onPress={() => void refreshArch(ws(), { fresh: true })} />
+          <IconButton icon="refresh" label={tr("Refresh")} tone="muted" disabled={off()} onPress={() => void refreshArch(ws(), { fresh: true })} />
         </If>
         <If when={view()?.state === "map"}>
-          <IconButton icon="more" label="Map Actions" tone="muted" onPress={more} />
+          <PickIcon icon="more" label={tr("Map Actions")} width={280} items={more} />
         </If>
-        <IconButton icon="close" label="Close Architecture" shortcut={keyLabel("arch")} tone="muted" onPress={() => showArch(null)} />
+        <IconButton icon="close" label={tr("Close Architecture")} shortcut={keyLabel("arch")} tone="muted" onPress={() => showArch(null)} />
       </View>
       <View class="min-h-0 flex-1" onLayout={(e) => size.set({ w: Math.round(e.bounds.size.width), h: Math.round(e.bounds.size.height) })}>
         <If
           when={view()}
           else={
             <View class="flex-1 items-center justify-center gap-2 px-6 pb-10">
-              <Text class="max-w-[400px] text-center text-[12px] text-muted-foreground">{off() ? offText() : (archError(ws()) ?? "Reading the project…")}</Text>
+              <Text class="max-w-[400px] text-center text-[12px] text-muted-foreground">{off() ? offText() : (archError(ws()) ?? tr("Reading the project…"))}</Text>
               <If when={!off() && archError(ws())}>
-                <Button label="Try Again" size="small" onPress={() => void refreshArch(ws(), { fresh: true })} />
+                <Button label={tr("Try Again")} size="small" onPress={() => void refreshArch(ws(), { fresh: true })} />
               </If>
             </View>
           }

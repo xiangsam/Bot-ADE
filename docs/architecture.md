@@ -33,13 +33,13 @@ Blocks that are too small change with every edit; blocks that are too large say 
 ## How it stays right
 
 1. **Ordinary work asks nothing.** Edits, new dependencies, files moved inside a block, and a new file beside files that are all one block's: the page shows them at once, and the map's text stays as it is.
-2. **A new part asks once.** When an agent's own steps make files in a folder no single block has, or leave a block with none, Shepherd tells that agent in one short message. It names the files and the lines of the nearest blocks, so nothing else has to be read. The same gap is never raised twice, and a turn you stopped isn't started again for it. You can turn this off in the page's **⋯** menu (**Remind Agents to Update It, in All Projects**). Workers of Shepherd or of a swarm aren't asked, and nor is an agent in plan mode: **Update Map** on the page does it instead.
+2. **A new part asks once.** When an agent's own steps make files in a folder no single block has, or leave a block with none, Shepherd tells that agent in one short message. It names the files and the lines of the nearest blocks, so nothing else has to be read. The same gap is never raised twice, and a turn you stopped isn't started again for it. You can turn this off in the page's **⋯** menu (**Remind Agents to Update It**, for all projects). Workers of Shepherd or of a swarm aren't asked, and nor is an agent in plan mode: **Update Map** on the page does it instead.
 3. **Old words are pointed out.** When most of a block's code was written after its description was, the page says so under **Worth a thought**.
 4. **Splitting and merging are your call.** They change how everyone sees the system, so they never happen as a side effect. **Tidy the Map** compares map and code and proposes; nothing changes until you answer.
 
 ## Using it
 
-- **Architecture** is in the sidebar, between Shepherd and the workspaces, for the workspace you are in. It belongs to the project, so it needs no agent. For a project on this Mac with none in the sidebar, type “architecture” in ⌘K.
+- **Architecture** is in the sidebar, between Shepherd and the workspaces. It belongs to a project, so it needs no agent. The project's name at the top of the page switches to another: those with agents, on any machine, and the recent ones on this Mac. The sidebar's filter and your chat stay as they are, and the page opens next time on the project you last looked at.
 - **Create Architecture** asks an agent you pick, or a new one, to read the code and write the map. A project that already has an `ARCHITECTURE.md` of its own form is offered **Convert to a Map** instead. One in `docs/` stays as it is, unless you press **Convert That File**.
 - It is drawn as a diagram. Areas that use others stand above them, and arrows run from what uses to what is used. In a large project the arrows join areas; point at a block to see its own ties.
 - The menu at the top chooses whose changes are marked: what is uncommitted in the folder, an agent's last turn, or a worktree's branch. While an agent works, the marks follow it.

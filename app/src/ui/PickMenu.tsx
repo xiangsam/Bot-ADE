@@ -1,14 +1,16 @@
-// The composer's pull-downs (harness, project, model, effort, mode): a drawn menu, not the system's
-// plain list. Each choice can say what it does under its name, sections have titles, and a note at
+// Every list a control opens (a chevron, a ⋯): the composer's, Settings', a page's header. A drawn
+// menu, not the system's plain list, which is for right-clicks and the menu bar. Each choice can say what it does under its name, sections have titles, and a note at
 // the end explains the setting. The items are given as the system menus take them (separators,
 // checked, disabled, submenu), so the same lists serve both.
-import { Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
 import { WHEEL_LINE } from "./motion";
 import { Input, Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import type { ProviderId } from "../lib/core";
 import { Icon, ProviderGlyph, type IconName } from "./Icon";
 import { tint } from "./theme";
+import { IconButton } from "./Button";
 import { tip } from "./Tip";
+import { tr } from "../lib/i18n";
 
 export interface PickItem {
   label?: string;
@@ -22,6 +24,12 @@ export interface PickItem {
   /** Red, as a menu's Remove… is: last, after a separator. */
   destructive?: boolean;
   onSelect?: () => void;
+  /** One of several that can be on at once: choosing it leaves the list open. */
+  stay?: boolean;
+  /** An action on the list itself (Other…, Refresh Model List): under it, past the scroll, whatever is typed. */
+  always?: boolean;
+  /** On a group's title: typing doesn't find the group by it ("On this Mac" is every project). */
+  unsearched?: boolean;
   submenu?: readonly (PickItem | null | undefined | false)[];
   /** Ignored here (the system menus' own). */
   shortcut?: string;
@@ -54,24 +62,27 @@ export function pickRows(items: readonly (PickItem | null | undefined | false)[]
 const inert = (it: PickItem) => !!it.disabled && !it.onSelect && it.checked === undefined && !it.submenu;
 const choices = (items: readonly (PickItem | null | undefined | false)[]) => (items.filter(Boolean) as PickItem[]).filter((it) => it.type !== "separator" && !inert(it));
 
-/** The items whose label has `query` (any case), each group's title kept above its matches; notes
- * and empty groups go. */
+/** The items whose label, or the line under it, has `query`, or whose group's title starts a word with it ("codex", any case), each group's title kept
+ * above its matches; notes and empty groups go. */
 export function filterPicks(items: readonly (PickItem | null | undefined | false)[], query: string): PickItem[] {
   const q = query.trim().toLowerCase();
   const list = items.filter(Boolean) as PickItem[];
   if (!q) return list;
   const out: PickItem[] = [];
   let title: PickItem | null = null;
+  let group = "";
   for (const it of list) {
     if (it.type === "separator") {
       title = null;
+      group = "";
       continue;
     }
     if (inert(it)) {
       title = it;
+      group = it.unsearched ? "" : (it.label ?? "").toLowerCase();
       continue;
     }
-    if (!(it.label ?? "").toLowerCase().includes(q)) continue;
+    if (!`${it.label ?? ""}\n${it.detail ?? ""}`.toLowerCase().includes(q) && !(q.length > 2 && group.split(/[\s·/]+/).some((w) => w.startsWith(q)))) continue;
     if (title) {
       if (out.length) out.push({ type: "separator" });
       out.push(title);
@@ -86,20 +97,24 @@ const POPUP = "rounded-[12px] border border-border bg-popover-glass p-1 shadow-x
 const ITEM =
   "group min-h-[30px] flex-row items-center gap-2.5 rounded-[7px] px-2 py-1 hover:bg-hover focus:bg-hover active:bg-pressed disabled:opacity-45 outline-none";
 
-function Rows(props: { items: readonly (PickItem | null | undefined | false)[]; width: number }) {
-  // Each row keyed by what it is, not where: a list rebuilt while open (an update, a search) can
-  // put a title where a choice was, and a row kept by place would still read it as a choice.
-  const rows = () => {
-    const seen = new Map<string, number>();
-    return pickRows(props.items).map((r) => {
-      const what = r.kind === "item" ? `item:${r.item.label ?? ""}` : r.kind === "sep" ? "sep" : `${r.kind}:${r.text}`;
-      const n = seen.get(what) ?? 0;
-      seen.set(what, n + 1);
-      return { ...r, key: `${what}#${n}` };
-    });
-  };
+/** Each row keyed by what it is, not where: a list rebuilt while open (an update, a search) can
+ * put a title where a choice was, and a row kept by place would still read it as a choice. */
+function keyed(items: readonly (PickItem | null | undefined | false)[]) {
+  const seen = new Map<string, number>();
+  return pickRows(items).map((r) => {
+    const what = r.kind === "item" ? `item:${r.item.label ?? ""}` : r.kind === "sep" ? "sep" : `${r.kind}:${r.text}`;
+    const n = seen.get(what) ?? 0;
+    seen.set(what, n + 1);
+    return { ...r, key: `${what}#${n}` };
+  });
+}
+
+/** `at`: the key of the row the field's Return would take. */
+function Rows(props: { items: readonly (PickItem | null | undefined | false)[]; width: number; at?: string }) {
+  const rows = computed(() => keyed(props.items));
+  // (Both kept: every row reads them, and a long list would be made again for each of its rows.)
   // A column for the leading marks only when some row has one: plain lists stay flush.
-  const lead = () => rows().some((r) => r.kind === "item" && (r.item.icon || r.item.glyph));
+  const lead = computed(() => rows().some((r) => r.kind === "item" && !!(r.item.icon || r.item.glyph)));
   return (
     <Each of={rows()} key={(r) => r.key}>
       {(r) =>
@@ -112,7 +127,7 @@ function Rows(props: { items: readonly (PickItem | null | undefined | false)[]; 
             {(r() as { text: string }).text}
           </Text>
         ) : (
-          <Choice item={(r() as { item: PickItem }).item} lead={lead()} width={props.width} />
+          <Choice item={(r() as { item: PickItem }).item} lead={lead()} width={props.width} at={!!props.at && r().key === props.at} />
         )
       }
     </Each>
@@ -149,16 +164,20 @@ function Face(props: { item: PickItem; lead: boolean; more?: boolean }) {
   );
 }
 
-function Choice(props: { item: PickItem; lead: boolean; width: number }) {
+function Choice(props: { item: PickItem; lead: boolean; width: number; at?: boolean }) {
+  let me: any;
+  effect(() => void (props.at && me?.reveal?.({ vertical: "nearest", animated: false })));
   return (
     <If
       when={props.item?.submenu}
       else={
         <MenuItem
-          class={ITEM}
+          ref={(r: any) => (me = r)}
+          class={`${ITEM} ${props.at ? "bg-hover" : ""}`}
           disabled={props.item.disabled}
           checked={props.item.checked === undefined ? undefined : props.item.checked}
-          role={props.item.checked === undefined ? undefined : "menuitemradio"}
+          closeOnSelect={!props.item.stay}
+          role={props.item.checked === undefined ? undefined : props.item.stay ? "menuitemcheckbox" : "menuitemradio"}
           accessibilityLabel={props.item.label}
           accessibilityDescription={props.item.detail}
           onSelect={props.item.onSelect}
@@ -170,22 +189,105 @@ function Choice(props: { item: PickItem; lead: boolean; width: number }) {
       <Submenu
         disabled={props.item.disabled}
         trigger={
-          <View class={ITEM} accessibilityLabel={props.item.label}>
+          <View class={`${ITEM} ${props.at ? "bg-hover" : ""}`} accessibilityLabel={props.item.label}>
             <Face item={props.item} lead={props.lead} more />
           </View>
         }
       >
-        <View class={POPUP} style={{ width: props.width }}>
-          <Rows items={props.item.submenu!} width={props.width} />
+        {/* (The popup's own look comes from the menu it is in: only a width here.) */}
+        <View style={{ width: Math.min(props.width, 240) - 10 }}>
+          <Rows items={props.item.submenu!} width={Math.min(props.width, 240) - 10} />
         </View>
       </Submenu>
     </If>
   );
 }
 
-/** A pull-down of the composer's footer that opens a drawn menu of `items` (made on each opening). */
 /** Rows drawn at once: a list of hundreds is typed into, not scrolled. */
 const MOST = 100;
+const isAlways = (it: PickItem | null | undefined | false) => !!it && !!it.always;
+/** What a PickDown's popup holds, made on each opening. Its lists are kept here, not in PickDown: a
+ * closed one then makes nothing while agents work. */
+function Opened(props: { items: () => readonly (PickItem | null | undefined | false)[]; width: number; search?: boolean; searchLabel?: string; foot?: string; close: () => void }) {
+  const query = signal("");
+  const items = computed(() => props.items());
+  const searching = computed(() => props.search ?? choices(items()).length > 10);
+  const shown = computed(() => filterPicks(items().filter((it) => !isAlways(it)), query()));
+  const drawn = computed(() => (shown().length > MOST ? shown().slice(0, MOST) : shown()));
+  const tail = computed(() => items().filter(isAlways));
+  // The field has the keys, so ↑ and ↓ are bound here: they move a mark, by the row's key (a list
+  // that changes meanwhile never puts another under it). Typed and not moved, it is on the first match.
+  const typing = signal(false);
+  const moved = signal<string | null>(null);
+  const stops = computed(() => {
+    const of = (list: readonly (PickItem | null | undefined | false)[], pre: string) => keyed(list).flatMap((r) => (r.kind === "item" ? [{ key: `${pre}${r.key}`, item: r.item }] : []));
+    return [...of(drawn(), ""), ...of(tail(), "tail/")];
+  });
+  const at = computed(() => {
+    const m = moved();
+    if (m !== null) return stops().find((s) => s.key === m);
+    const first = stops()[0];
+    return query().trim() && first && !first.key.startsWith("tail/") ? first : undefined;
+  });
+  const move = (d: 1 | -1) => {
+    const list = stops().filter((s) => !s.item.disabled || s.key === at()?.key);
+    const i = list.findIndex((s) => s.key === at()?.key);
+    const to = i < 0 ? (d > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, i + d));
+    if (list[to]) moved.set(list[to].key);
+  };
+  effect(() => {
+    if (!searching() || !typing()) return;
+    return keymap.bind({ down: () => move(1), up: () => move(-1) }, { when: "always" });
+  });
+  /** Return in the field: the row marked, and nothing when it can't be chosen (never the next in its place). */
+  const take = () => {
+    const it = at()?.item;
+    if (!it?.onSelect || it.disabled) return;
+    if (!it.stay) props.close();
+    it.onSelect();
+  };
+  const Foot = () => (
+    <If when={props.foot}>
+      <MenuSeparator class="mx-2 my-1 h-px bg-line" />
+      <Text class="px-2 pb-1 pt-0.5 text-[11px] leading-[15px] text-muted-foreground" style={{ maxWidth: props.width - 8 }}>{props.foot!}</Text>
+    </If>
+  );
+  return (
+    <If when={searching()} else={<><Rows items={items()} width={props.width} /><Foot /></>}>
+      <View class="mx-1 mb-1 mt-0.5 h-[28px] flex-row items-center gap-1.5 rounded-[7px] bg-field px-2">
+        <Icon name="search" size={12} tint={tint("muted-foreground")} />
+        <Input
+          value={query()}
+          onChange={({ value }) => (query.set(value), moved.set(null))}
+          onFocus={() => typing.set(true)}
+          onBlur={() => typing.set(false)}
+          onSubmit={take}
+          submitBehavior="submit"
+          autoFocus
+          placeholder={props.searchLabel ?? tr("Filter")}
+          accessibilityLabel={props.searchLabel ?? tr("Filter")}
+          class="min-w-0 flex-1 text-[12px] text-foreground"
+        />
+      </View>
+      {/* A long list scrolls under the field, which stays put. */}
+      <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[340px]">
+        <If when={choices(shown()).length > 0} else={<Text class="px-2 py-2 text-[12px] text-muted-foreground">{tr("No matches")}</Text>}>
+          <Rows items={drawn()} width={props.width} at={typing() ? at()?.key : undefined} />
+        </If>
+        <If when={shown().length > MOST}>
+          <Text class="px-2 py-1.5 text-[11px] text-faint">{tr("%{n} more: type to find one", { n: choices(shown()).length - choices(drawn()).length })}</Text>
+        </If>
+      </Scroll>
+      <Foot />
+      <If when={tail().length}>
+        <MenuSeparator class="mx-2 my-1 h-px bg-line" />
+        <Rows items={tail()} width={props.width} at={typing() && at()?.key.startsWith("tail/") ? at()!.key.slice(5) : undefined} />
+      </If>
+    </If>
+  );
+}
+
+/** A control that opens a drawn list of `items` (made on each opening). */
 export function PickDown(props: {
   label: string;
   a11y: string;
@@ -194,6 +296,10 @@ export function PickDown(props: {
   icon?: IconName;
   tooltip?: string;
   keep?: boolean;
+  /** Its words in the accent: it is set to something other than usual (a filter that is on). */
+  on?: boolean;
+  /** At a row's trailing edge: the chevron lines up with the rows above and below, and the list opens under it. */
+  flush?: boolean;
   /** The popup's width; long names wrap their detail line. */
   width?: number;
   placement?: "top" | "bottom";
@@ -203,24 +309,30 @@ export function PickDown(props: {
   search?: boolean;
   /** The filter field's placeholder. */
   searchLabel?: string;
+  /** A line that stays under the list, typed in or not: why some can't be chosen. */
+  foot?: string;
+  /** As it opens: what it lists is asked for again. */
+  onOpen?: () => void;
   /** What opens it, in place of the pill (a toolbar's icon button). */
   trigger?: JSX.Element;
 }): JSX.Element {
   const width = () => props.width ?? 240;
-  const query = signal("");
-  const searching = () => props.search ?? choices(props.items()).length > 10;
-  const shown = () => filterPicks(props.items(), query());
+  const open = signal(false);
   return (
     <Menu
-      placement={props.placement ?? "top"}
-      align={props.align ?? "start"}
+      placement={props.placement ?? (props.flush ? "bottom" : "top")}
+      align={props.align ?? (props.flush ? "end" : "start")}
       offset={6}
       popupClass={POPUP}
       popupStyle={{ width: width() }}
       popupMacos={{ backdrop: { material: "popover", blending: "behindWindow" } }}
       popupStartingClass="opacity-0 translate-y-1"
       popupEndingClass="opacity-0"
-      onOpenChange={(e) => e.open && query.set("")}
+      open={open()}
+      onOpenChange={(e) => {
+        if (e.open) props.onOpen?.();
+        open.set(e.open);
+      }}
       trigger={
         props.trigger ?? (
         <View
@@ -228,7 +340,7 @@ export function PickDown(props: {
           role="button"
           accessibilityLabel={props.a11y}
           tooltip={tip(props.tooltip)}
-          class={`h-[26px] ${props.keep || !props.label ? "shrink-0" : "min-w-[56px] shrink"} max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring`}
+          class={`${props.flush ? "-mr-2 " : ""}h-[26px] ${props.keep || !props.label ? "shrink-0" : "min-w-[56px] shrink"} max-w-[200px] flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring`}
         >
           <If when={props.glyph}>
             <ProviderGlyph provider={props.glyph!} size={12} active />
@@ -237,7 +349,7 @@ export function PickDown(props: {
             <Icon name={props.icon!} size={13} tint={tint("muted-foreground")} />
           </If>
           <If when={props.label}>
-            <Text class="shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+            <Text class={`shrink text-[12px] ${props.on ? "font-medium text-primary" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
               {props.label}
             </Text>
           </If>
@@ -246,28 +358,52 @@ export function PickDown(props: {
         )
       }
     >
-      <If when={searching()} else={<Rows items={props.items()} width={width()} />}>
-        <View class="mx-1 mb-1 mt-0.5 h-[28px] flex-row items-center gap-1.5 rounded-[7px] bg-field px-2">
-          <Icon name="search" size={12} tint={tint("muted-foreground")} />
-          <Input
-            value={query()}
-            onChange={({ value }) => query.set(value)}
-            autoFocus
-            placeholder={props.searchLabel ?? "Filter"}
-            accessibilityLabel={props.searchLabel ?? "Filter"}
-            class="min-w-0 flex-1 text-[12px] text-foreground"
-          />
-        </View>
-        {/* A long list scrolls under the field, which stays put. */}
-        <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[340px]">
-          <If when={choices(shown()).length > 0} else={<Text class="px-2 py-2 text-[12px] text-muted-foreground">No matches</Text>}>
-            <Rows items={shown().length > MOST ? shown().slice(0, MOST) : shown()} width={width()} />
-          </If>
-          <If when={shown().length > MOST}>
-            <Text class="px-2 py-1.5 text-[11px] text-faint">{`${choices(shown()).length - choices(shown().slice(0, MOST)).length} more: type to find one`}</Text>
-          </If>
-        </Scroll>
-      </If>
+      <Opened items={props.items} width={width()} search={props.search} searchLabel={props.searchLabel} foot={props.foot} close={() => open.set(false)} />
     </Menu>
+  );
+}
+
+/** The same from an icon alone (a ⋯). */
+export function PickIcon(props: {
+  icon: IconName;
+  label: string;
+  items: () => readonly (PickItem | null | undefined | false)[];
+  size?: "small";
+  disabled?: boolean;
+  width?: number;
+  /** As IconButton's: what VoiceOver says, and the green dot (something it controls is running). */
+  a11y?: string;
+  dot?: boolean;
+  /** "start" for one at the left of what it belongs to. */
+  align?: "start" | "end";
+  onOpen?: () => void;
+}): JSX.Element {
+  const small = () => props.size === "small";
+  return (
+    <If when={!props.disabled} else={<IconButton icon={props.icon} label={props.label} size={props.size} tone="muted" disabled onPress={() => {}} />}>
+      <PickDown
+        label=""
+        a11y={props.a11y ?? props.label}
+        placement="bottom"
+        onOpen={props.onOpen}
+        align={props.align ?? "end"}
+        width={props.width}
+        items={props.items}
+        trigger={
+          <View
+            focusable
+            role="button"
+            accessibilityLabel={props.a11y ?? props.label}
+            tooltip={tip(props.label)}
+            class={`${small() ? "h-[24px] w-[24px]" : "h-[28px] w-[28px]"} items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring`}
+          >
+            <Icon name={props.icon} size={small() ? 14 : 16} tint={tint("muted-foreground")} weight={1.7} />
+            <If when={props.dot}>
+              <View class="absolute right-[2px] top-[2px] h-[7.5px] w-[7.5px] rounded-full border-[1.5px] border-background bg-success" />
+            </If>
+          </View>
+        }
+      />
+    </If>
   );
 }

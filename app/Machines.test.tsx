@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { choose, offers } from "./test/choose";
 
 const OPTS = { platform: "macos", width: 700, height: 640 } as const;
 const called = (app: { texts(): string[] }, m: string) => app.texts().some((t) => t.startsWith("calls: ") && t.split(" ").includes(m));
@@ -198,12 +199,12 @@ test("Settings ▸ Agents: Snooze idle agents, after 4 hours unless changed; Off
   expect(app.texts().some((t) => t.startsWith("Its CLI is stopped to save memory."))).toBe(false);
   expect(app.shows("label:/^Its CLI is stopped to save memory\\./")).toBe(true);
   await app.press("label:Snooze idle agents");
-  expect(app.menu()!.map((e) => e.label)).toEqual(["Off", "After 1 hour", "After 4 hours", "After 1 day"]);
-  await app.chooseMenuItem("After 1 hour");
+  offers(app, "Off", "After 1 hour", "After 4 hours", "After 1 day");
+  await choose(app, "After 1 hour");
   await app.waitFor("text:After 1 hour");
   expect(app.texts()).toContain(`prefs: ${JSON.stringify({ snoozeIdleMinutes: 60 })}`);
   await app.press("label:Snooze idle agents");
-  await app.chooseMenuItem("Off");
+  await choose(app, "Off");
   await app.waitFor("text:Off");
   expect(app.texts()).toContain(`prefs: ${JSON.stringify({ snoozeIdleMinutes: 0 })}`);
 });
@@ -215,7 +216,7 @@ test("Settings ▸ Shepherd: a profile runs a model of buildbox's own there; thi
   await app.waitFor("label:/^Main work on buildbox: Same as this Mac\\. Change$/");
   await app.press("label:/^Main work on buildbox: Same as this Mac\\. Change$/");
   // buildbox's list, with the model only it has.
-  await app.chooseMenuItem("Box Coder");
+  await choose(app, "Box Coder");
   await app.waitFor("label:/^Main work on buildbox: Box Coder\\. Change$/");
   const prefs = () => JSON.parse(app.texts().find((t) => t.startsWith("prefs: "))!.slice(7));
   const main = prefs().workerProfiles.find((x: any) => x.id === "standard");
@@ -223,7 +224,7 @@ test("Settings ▸ Shepherd: a profile runs a model of buildbox's own there; thi
   expect(main.model).toBe(undefined);
   // Back to the same as this Mac: nothing kept for buildbox.
   await app.press("label:/^Main work on buildbox: Box Coder\\. Change$/");
-  await app.chooseMenuItem("Same as this Mac");
+  await choose(app, "Same as this Mac");
   await app.waitFor("label:/^Main work on buildbox: Same as this Mac\\. Change$/");
   expect(prefs().workerProfiles.find((x: any) => x.id === "standard").machines).toBe(undefined);
 });
@@ -237,10 +238,65 @@ test("Settings ▸ Swarms: no roles to fill in; the models workers may also use,
   expect(app.texts().some((t) => /Builder|Researcher|Verifier/.test(t))).toBe(false);
   // buildbox's list, with the model only it has.
   await app.press("label:On buildbox: Add Model");
-  await app.chooseMenuItem("Claude Code > Box Coder");
+  // Typed: a CLI's name finds all of its models.
+  await app.type("label:Filter models", "claude");
+  await choose(app, "Box Coder");
+  // It stays open, to pick several.
+  offers(app, "Box Coder");
   await app.waitUntil(() => !!prefs().swarmModels?.buildbox);
   expect(Object.keys(prefs().swarmModels)).toEqual(["buildbox"]);
   expect(prefs().swarmModels.buildbox[0].model).toBe("box-coder");
+  await app.keyboard.press("Escape");
   await app.press("label:Remove Box Coder");
   await app.waitUntil(() => !prefs().swarmModels);
+});
+
+test("Add Model: Return takes the first match, a pick doesn't move the list, and at 12 it says so, typed in or not", async () => {
+  const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 1400 });
+  const prefs = () => JSON.parse(app.texts().find((t) => t.startsWith("prefs: "))!.slice(7));
+  const picked = () => (prefs()?.swarmModels?.buildbox ?? []).map((m: any) => m.model);
+  await app.press("text:Swarms");
+  const add = "label:On buildbox: Add Model";
+  await app.waitFor(add);
+  await app.press(add);
+  // Nothing typed: Return chooses nothing.
+  await app.type("label:Filter models", "");
+  await app.keyboard.press("Enter");
+  expect(picked()).toEqual([]);
+  await app.type("label:Filter models", "box");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => picked().length === 1);
+  expect(picked()).toEqual(["box-coder"]);
+  // The field keeps the keys: Return again takes it back, and once more.
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => picked().length === 0);
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => picked().length === 1);
+  // Its row is under the control, not over it.
+  const t = app.texts(), at = t.lastIndexOf("On buildbox");
+  expect(t.indexOf("Add Model", at)).toBeLessThan(t.indexOf("Box Coder", at));
+  // What acts on the list stays, whatever is typed.
+  await app.type("label:Filter models", "nothing like it");
+  await app.waitFor("text:No matches");
+  offers(app, "Refresh Model List");
+  await app.keyboard.press("Escape");
+  await app.press(add);
+  for (const m of ["deepseek-flash", "deepseek-pro", "kimi-k3", "glm-5", "qwen-4-max", "qwen-4-coder", "minimax-m3", "gpt-5.5", "gpt-5.5-mini", "gemini-3-pro", "gemini-3-flash"]) await choose(app, m, 0);
+  await app.waitUntil(() => picked().length === 12);
+  await app.waitFor("text:12 at most: remove one to add another");
+  await app.type("label:Filter models", "grok");
+  await app.waitFor("text:12 at most: remove one to add another");
+  await app.keyboard.press("Enter");
+  expect(picked().length).toBe(12);
+  // The first match can't be chosen (gpt-5.5 off, its mini on): the mini isn't taken off in its place.
+  await app.keyboard.press("Escape");
+  await app.press("label:Remove gpt-5.5");
+  await app.press(add);
+  await choose(app, "grok-5", 0);
+  await app.waitUntil(() => picked().includes("grok-5"));
+  await app.type("label:Filter models", "gpt");
+  await app.keyboard.press("Enter");
+  await app.wait(100);
+  expect(picked()).toContain("gpt-5.5-mini");
+  expect(picked().length).toBe(12);
 });

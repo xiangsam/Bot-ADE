@@ -1,5 +1,6 @@
 // The sidebar, in the manner of Alma and Mail: a quiet grey column of one-line rows. Workspace
 // chips narrow it to one repo; sections say what needs you, what works, then when the rest last moved.
+import { tr } from "../lib/i18n";
 import { computed, createMotion, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
@@ -574,20 +575,22 @@ function Workspaces() {
                   {(w) => <Chip k={w().key} name={w().name} attention={w().attention} machine={w().machine} />}
                 </Each>
                 <If when={isLast(g().machine) && more().length > 0}>
-                  <View
-                    role="button"
-                    focusable
-                    accessibilityLabel={`${more().length} more workspaces`}
-                    onPress={(e) =>
-                      Menu.popup(
-                        more().map((w) => ({ label: `${w.name}${w.machine ? ` · ${machineName(w.machine)}` : ""}${w.attention ? " ●" : ""}`, onSelect: () => setWorkspace(w.key) })),
-                        e?.pagePosition,
-                      )
+                  <PickDown
+                    label=""
+                    a11y=""
+                    placement="bottom"
+                    items={() => more().map((w) => ({ label: `${w.name}${w.attention ? " ●" : ""}`, detail: w.machine ? machineName(w.machine) : undefined, onSelect: () => setWorkspace(w.key) }))}
+                    trigger={
+                      <View
+                        role="button"
+                        focusable
+                        accessibilityLabel={`${more().length} more workspaces`}
+                        class="h-[22px] shrink-0 flex-row items-center rounded-[6px] px-2 hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <Text class="text-[12px] text-faint">{`+${more().length}`}</Text>
+                      </View>
                     }
-                    class="h-[22px] shrink-0 flex-row items-center rounded-[6px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <Text class="text-[12px] text-faint">{`+${more().length}`}</Text>
-                  </View>
+                  />
                 </If>
               </View>
             </View>
@@ -607,17 +610,17 @@ function ArchRow() {
       <View
         role="button"
         focusable
-        accessibilityLabel={`Architecture of ${where()}`}
+        accessibilityLabel={tr("Architecture of %{name}", { name: where() })}
         accessibilityState={{ selected: on() }}
-        tooltip={tip(`The parts of ${where()}, and what changed in them`)}
-        onPress={() => !on() && showArch(archTarget()!.key)}
+        tooltip={tip(tr("The parts of %{name}, and what changed in them", { name: where() }))}
+        onPress={() => !on() && showArch(archTarget()!.key, false)}
         class={`mx-2 mb-1 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 focus-visible:outline-2 focus-visible:outline-ring ${on() ? "bg-selection" : "hover:bg-hover active:bg-pressed"}`}
       >
         {/* As wide as Shepherd's face above it, so the two names line up. */}
         <View class="w-[20px] items-center">
           <Icon name="blocks" size={15} tint={tint(on() ? "foreground" : "muted-foreground")} />
         </View>
-        <Text class="shrink-0 text-[13px] text-foreground">Architecture</Text>
+        <Text class="shrink-0 text-[13px] text-foreground">{tr("Architecture")}</Text>
         <Text class="min-w-0 flex-1 text-right text-[11px] text-faint" style={{ numberOfLines: 1 }}>
           {where()}
         </Text>

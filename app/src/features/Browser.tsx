@@ -3,10 +3,10 @@
 // that machine's ("3000" is its localhost:3000).
 import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, View, WebView } from "nsh";
 import { Input } from "nsh/base";
-import { Menu } from "nsh/desktop";
 import { agentById, agentOffline, errorText, filesOf, isRemote, machineBySlug, machineName, offlineText, refreshFiles, runScript, refreshScripts, scriptsOf, toast, toggleBrowser, turnTick } from "../store";
 import { browserUrl, forgetWebPage, holdPage, machineUrl, noteError, noteLoaded, noteNavigation, openPage, readAddress, refreshPorts, reopenPage, retryPage, shownAddress, webPage, webPorts } from "../lib/web";
 import { Button, IconButton } from "../ui/Button";
+import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Icon, type IconName } from "../ui/Icon";
 import { WHEEL_LINE } from "../ui/motion";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
@@ -204,28 +204,24 @@ export function BrowserPanel(props: { id: string }) {
     else if (state() === "shown" && !("path" in page()!.target)) view?.reload();
     else void reopenPage(props.id);
   };
-  const more = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
-      [
-        { label: "Running Servers", symbol: "list.bullet", disabled: !page(), onSelect: () => forgetWebPage(props.id) },
-        {
-          label: "Open in Default Browser",
-          symbol: "safari",
-          disabled: state() !== "shown",
-          onSelect: () => void browserUrl(props.id).then((u) => void (u && openUrl(u)), (err) => toast(errorText(err, props.id), "error")),
-        },
-        {
-          label: "Copy Address",
-          symbol: "doc.on.doc",
-          disabled: !page(),
-          onSelect: () => {
-            const p = page()!;
-            void Clipboard.writeText("path" in p.target ? address() : machineUrl(p)).then(() => toast("Copied the address"), () => {});
-          },
-        },
-      ],
-      e?.pagePosition,
-    );
+  const more = (): PickItem[] => [
+    { label: "Running Servers", icon: "list", disabled: !page(), onSelect: () => forgetWebPage(props.id) },
+    {
+      label: "Open in Default Browser",
+      icon: "globe",
+      disabled: state() !== "shown",
+      onSelect: () => void browserUrl(props.id).then((u) => void (u && openUrl(u)), (err) => toast(errorText(err, props.id), "error")),
+    },
+    {
+      label: "Copy Address",
+      icon: "copy",
+      disabled: !page(),
+      onSelect: () => {
+        const p = page()!;
+        void Clipboard.writeText("path" in p.target ? address() : machineUrl(p)).then(() => toast("Copied the address"), () => {});
+      },
+    },
+  ];
 
   const nameOf = () => ("path" in (page()?.target ?? {}) ? address() : (address().split("/")[0] ?? ""));
   const machine = () => (remote() ? machineName(a()?.machine) : "this Mac");
@@ -271,7 +267,7 @@ export function BrowserPanel(props: { id: string }) {
             <Spinner size={10} />
           </If>
         </View>
-        <IconButton icon="more" label="Page Actions" size="small" tone="muted" onPress={more} />
+        <PickIcon icon="more" label="Page Actions" size="small" items={more} />
         <IconButton icon="close" label="Hide Browser" size="small" tone="muted" onPress={() => toggleBrowser(false)} />
       </View>
       <If when={page()} else={<Start id={props.id} />}>

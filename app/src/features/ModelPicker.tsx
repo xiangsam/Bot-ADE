@@ -3,11 +3,11 @@
 // New Agent, the empty window, Settings ▸ Agents and the chat's model menu all use it.
 import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { machineLists, providerModels, refreshModels, type ModelList, type ModelChoice } from "../store";
 import { modelLabel } from "../ui/Meter";
-import { PullDown } from "../ui/PullDown";
+import { PickDown } from "../ui/PickMenu";
+import { tr } from "../lib/i18n";
 
 /** A CLI's models: this Mac's, or (`machine`) what that machine's CLI lists. */
 const listOf = (p: ProviderId, machine?: string): ModelList | undefined => (machine && machine !== "local" ? machineLists(machine)?.models[p] : providerModels()[p]);
@@ -37,13 +37,13 @@ export function modelItems(p: ProviderId, value: string | undefined, pick: (v: s
   });
   const custom = !!value && !list.some((m) => m.id === value);
   return [
-    { label: def ? `Default (${modelName(p, def, machine)})` : "CLI default", checked: !value, onSelect: () => pick(undefined) },
+    { label: def ? tr("Default (%{name})", { name: modelName(p, def, machine) ?? def }) : tr("CLI default"), checked: !value, onSelect: () => pick(undefined) },
     ...(custom ? [{ label: modelName(p, value, machine) ?? value!, checked: true, onSelect: () => pick(value) }] : []),
     ...(body.length ? [sep, ...body] : []),
-    ...(other ? [sep, { label: "Other…", onSelect: other }] : []),
+    ...(other ? [sep, { label: tr("Other…"), always: true, onSelect: other }] : []),
     // Edited a CLI's settings? Its list is cached a few minutes; this reads it now.
     sep,
-    { label: "Refresh Model List", icon: "refresh", onSelect: () => refreshModels(machine) },
+    { label: tr("Refresh Model List"), always: true, onSelect: () => refreshModels(machine) },
   ];
 }
 
@@ -51,7 +51,7 @@ export function modelItems(p: ProviderId, value: string | undefined, pick: (v: s
 export function modelPickLabel(p: ProviderId, value: string | undefined, machine?: string): string {
   if (value) return modelName(p, value, machine) ?? value;
   const def = listOf(p, machine)?.default;
-  return def ? `${modelName(p, def, machine)}` : "Default model";
+  return def ? `${modelName(p, def, machine)}` : tr("Default model");
 }
 
 /** The pop-up, with a field beside it for a name the list doesn't have. A typed name is kept on
@@ -85,16 +85,13 @@ export function ModelPicker(props: { provider: ProviderId; value?: string; onCom
         />
       </If>
       <If when={modelsOf(props.provider, props.machine).length > 0}>
-        <PullDown
+        <PickDown
+          placement="bottom"
           flush={props.flush}
           label={modelPickLabel(props.provider, props.value, props.machine)}
           a11y={`${PROVIDER_LABEL[props.provider]} model: ${modelPickLabel(props.provider, props.value, props.machine)}. Change`}
-          onPress={(e) =>
-            Menu.popup(
-              modelItems(props.provider, props.value, (v) => (other.set(false), props.onCommit(v)), () => other.set(true), props.machine),
-              e?.pagePosition,
-            )
-          }
+          searchLabel={tr("Filter models")}
+          items={() => modelItems(props.provider, props.value, (v) => (other.set(false), props.onCommit(v)), () => other.set(true), props.machine)}
         />
       </If>
     </View>

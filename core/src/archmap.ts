@@ -32,7 +32,7 @@ export interface ArchMap {
   /** Files left out on purpose. */
   leftOut: string[];
   /** What can't be read as a map, by line. */
-  errors: { line: number; text: string; block?: string }[];
+  errors: { line: number; text: string; say: Say; block?: string }[];
 }
 
 /** A map is written by whoever wrote the repository, so reading one is bounded: its size (a larger
@@ -46,6 +46,12 @@ const BLOCKS_MAX = 300;
 const PATH_MAX = 300;
 /** Characters that draw nothing or reorder what does: a terminal and a pane both leave them out. */
 export const plain = (s: string) => s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
+
+/** A sentence with its values apart, so the app can say it in the user's language: the English is
+ * the key (app/src/lib/i18n.ts has the others). */
+export interface Say { key: string; vars?: Record<string, string | number | Say> }
+export const said = (s: Say): string => s.key.replace(/%\{(\w+)\}/g, (m, k: string) => { const v = s.vars?.[k]; return v === undefined ? m : typeof v === "object" ? said(v) : String(v); });
+export const say = (key: string, vars?: Say["vars"]): { text: string; say: Say } => { const s = vars ? { key, vars } : { key }; return { text: said(s), say: s }; };
 
 export const isMap = (text: string) => text.slice(0, 2_000).includes("<!-- shepherd-architecture");
 export const blockId = (name: string) => name.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
@@ -83,7 +89,7 @@ export function parseMap(text: string): ArchMap {
   const add = (a: string, b: string) => (a ? `${a} ${b}` : b);
   text.split(/\r?\n/).forEach((raw, i) => {
     // (Read on as if whole, its files would be said to have no place.)
-    if (raw.length > LINE_MAX) map.errors.push({ line: i + 1, text: `The line is longer than ${LINE_MAX} characters, and its end isn't read. Put its items on lines of their own.` });
+    if (raw.length > LINE_MAX) map.errors.push({ line: i + 1, ...say("The line is longer than %{n} characters, and its end isn't read. Put its items on lines of their own.", { n: LINE_MAX }) });
     const cut = plain(raw.slice(0, LINE_MAX)).trimEnd();
     const lead = /^[ \t]*/.exec(cut)![0];
     const line = lead + cut.slice(lead.length).replace(/[ \t]+/g, " ");
@@ -99,17 +105,17 @@ export function parseMap(text: string): ArchMap {
       if (h[1].length === 2) {
         block = null;
         skip = map.areas.length >= AREAS_MAX;
-        if (skip) return void (map.errors.at(-1)?.text.startsWith("Too many") || map.errors.push({ line: i + 1, text: `Too many areas: what comes after ${AREAS_MAX} isn't read.` }));
+        if (skip) return void (map.errors.at(-1)?.text.startsWith("Too many") || map.errors.push({ line: i + 1, ...say("Too many areas: what comes after %{n} isn't read.", { n: AREAS_MAX }) }));
         map.areas.push((area = { name, text: "" }));
         return;
       }
-      if (h[1].length > 3) return void map.errors.push({ line: i + 1, text: `“${name}” is a level below a block. The map stops at blocks.`, block: block?.id });
-      if (!area) return void map.errors.push({ line: i + 1, text: `Block “${name}” is under no area (## heading).` });
-      if (name.length > NAME_MAX) return void ((block = null), (skip = true), map.errors.push({ line: i + 1, text: `A block's name is a few words, not a sentence.` }));
-      if (map.blocks.length >= BLOCKS_MAX) return void ((block = null), (skip = true), map.errors.at(-1)?.text.startsWith("Too many") || map.errors.push({ line: i + 1, text: `Too many blocks: what comes after ${BLOCKS_MAX} isn't read.` }));
+      if (h[1].length > 3) return void map.errors.push({ line: i + 1, ...say("“%{name}” is a level below a block. The map stops at blocks.", { name }), block: block?.id });
+      if (!area) return void map.errors.push({ line: i + 1, ...say("Block “%{name}” is under no area (## heading).", { name }) });
+      if (name.length > NAME_MAX) return void ((block = null), (skip = true), map.errors.push({ line: i + 1, ...say("A block's name is a few words, not a sentence.") }));
+      if (map.blocks.length >= BLOCKS_MAX) return void ((block = null), (skip = true), map.errors.at(-1)?.text.startsWith("Too many") || map.errors.push({ line: i + 1, ...say("Too many blocks: what comes after %{n} isn't read.", { n: BLOCKS_MAX }) }));
       skip = false;
       const id = blockId(name);
-      if (seen.has(id)) map.errors.push({ line: i + 1, text: `There are two blocks named “${name}”.`, block: id });
+      if (seen.has(id)) map.errors.push({ line: i + 1, ...say("There are two blocks named “%{name}”.", { name }), block: id });
       seen.set(id, name);
       map.blocks.push((block = { id, name, area: area.name, purpose: "", paths: [], uses: [], decisions: [], line: i + 1 }));
       return;
@@ -158,9 +164,9 @@ export function parseMap(text: string): ArchMap {
   for (const b of map.blocks) {
     const long = b.paths.length;
     b.paths = b.paths.filter((x) => x.length <= PATH_MAX && (named += braces(x).length) <= PATHS_MAX);
-    if (b.paths.length < long) map.errors.push({ line: b.line, text: `“${b.name}” has paths that aren't read: ${PATHS_MAX} in a map at most, each up to ${PATH_MAX} characters.`, block: b.id });
-    if (!b.purpose) map.errors.push({ line: b.line, text: `“${b.name}” doesn't say what it is for.`, block: b.id });
-    if (!b.paths.length && !b.planned) map.errors.push({ line: b.line, text: `“${b.name}” has no Paths, and isn't marked “Status: planned”.`, block: b.id });
+    if (b.paths.length < long) map.errors.push({ line: b.line, ...say("“%{name}” has paths that aren't read: %{n} in a map at most, each up to %{long} characters.", { name: b.name, n: PATHS_MAX, long: PATH_MAX }), block: b.id });
+    if (!b.purpose) map.errors.push({ line: b.line, ...say("“%{name}” doesn't say what it is for.", { name: b.name }), block: b.id });
+    if (!b.paths.length && !b.planned) map.errors.push({ line: b.line, ...say("“%{name}” has no Paths, and isn't marked “Status: planned”.", { name: b.name }), block: b.id });
   }
   map.leftOut = map.leftOut.filter((x) => x.length <= PATH_MAX).slice(0, 100);
   return map;

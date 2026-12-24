@@ -19,7 +19,7 @@ import {
   fastOffered,
   loadModels,
   loadMachineLists,
-  machineLists,
+  machineLists, refreshModels,
   machineName,
   machines,
   type WorkerProfile,
@@ -46,7 +46,7 @@ import {
 } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
-import { PullDown } from "../ui/PullDown";
+import { PickDown, type PickItem } from "../ui/PickMenu";
 import { ModelPicker, modelItems, modelName, modelsOf } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
 import { language, type Language } from "../lib/i18n";
@@ -259,13 +259,13 @@ function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Par
   return (
     <>
       <Row label={tr("Harness")}>
-        <PullDown
+        <PickDown
           flush
           glyph={provider()}
           label={PROVIDER_LABEL[provider()]}
           a11y={`${props.name} harness: ${PROVIDER_LABEL[provider()]}. Change`}
           // Another harness: its own model and effort, so those start from its defaults.
-          onPress={(e) => popUp(e, AGENT_CLIS.map((c) => ({ value: c as string, label: PROVIDER_LABEL[c] })), provider(), (v) => v !== provider() && props.onChange({ provider: v as WorkerProfile["provider"], model: undefined, effort: undefined, machines: undefined }))}
+          items={() => choicesOf(AGENT_CLIS.map((c) => ({ value: c as string, label: PROVIDER_LABEL[c], glyph: c })), provider(), (v) => v !== provider() && props.onChange({ provider: v as WorkerProfile["provider"], model: undefined, effort: undefined, machines: undefined }))}
         />
       </Row>
         <Row label={tr("Model")}>
@@ -273,12 +273,12 @@ function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Par
         </Row>
         <If when={efforts().length > 0}>
           <Row label={provider() === "pi" ? tr("Thinking") : tr("Effort")}>
-            <PullDown
+            <PickDown
               flush
               icon="bars"
               label={effortText()}
               a11y={`${props.name} effort: ${effortText()}. Change`}
-              onPress={(e) => popUp(e, [{ value: "", label: tr("CLI default") }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], value().effort ?? "", (v) => props.onChange({ effort: v || undefined }))}
+              items={() => choicesOf([{ value: "", label: tr("CLI default") }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], value().effort ?? "", (v) => props.onChange({ effort: v || undefined }))}
             />
           </Row>
         </If>
@@ -294,32 +294,27 @@ function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Par
             return (
               <Row label={tr("Model on %{name}", { name: machineName(slug()) })} help={tr("Its own CLI's models. Same as this Mac: the model above.")}>
                 <View class="flex-row items-center gap-2">
-                  <PullDown
+                  <PickDown
                     flush
                     label={modelText()}
                     a11y={`${props.name} on ${machineName(slug())}: ${modelText()}. Change`}
-                    onPress={(e) =>
-                      Menu.popup(
-                        [
+                    searchLabel={tr("Filter models")}
+                    items={() => [
                           { label: tr("Same as this Mac"), checked: !there(), onSelect: () => setThere(slug(), undefined) },
                           { type: "separator" },
                           ...modelItems(provider(), there()?.model, (v) => setThere(slug(), v ? { model: v } : {}), undefined, slug()).map((it: any) =>
                             // "CLI default" is checked only when chosen for this machine.
                             it.checked && !there() ? { ...it, checked: false } : it,
                           ),
-                        ],
-                        e?.pagePosition,
-                      )
-                    }
+                    ]}
                   />
                   <If when={there() && levels().length > 0}>
-                    <PullDown
+                    <PickDown
                       flush
                       icon="bars"
                       label={levelText()}
                       a11y={`${props.name} effort on ${machineName(slug())}: ${levelText()}. Change`}
-                      onPress={(e) =>
-                        popUp(e, [{ value: "", label: tr("CLI default") }, ...levels().map((o) => ({ value: o.id, label: o.label }))], there()?.effort ?? "", (v) =>
+                      items={() => choicesOf([{ value: "", label: tr("CLI default") }, ...levels().map((o) => ({ value: o.id, label: o.label }))], there()?.effort ?? "", (v) =>
                           setThere(slug(), { ...(there()?.model ? { model: there()!.model } : {}), ...(v ? { effort: v } : {}) }),
                         )
                       }
@@ -366,18 +361,32 @@ function AllowedModels(props: { title: string; machine?: string }) {
   const has = (p: ProviderId, id: string) => list().some((x) => x.provider === p && x.model === id);
   const nameOf = (p: ProviderId, id: string) => modelName(p, id, props.machine) ?? id;
   const flip = (p: ProviderId, id: string) => save(has(p, id) ? list().filter((x) => !(x.provider === p && x.model === id)) : [...list(), { provider: p, model: id }]);
-  /** Every CLI's models, those allowed checked. */
-  const items = () => {
+  /** Every CLI's models under its name, those allowed checked; the list stays open to pick several. */
+  const items = (): PickItem[] => {
+    const full = list().length >= 12;
     const by = AGENT_CLIS.map((p) => ({ p, models: modelsOf(p, props.machine) })).filter((x) => x.models.length);
-    return by.length
-      ? by.map(({ p, models }) => ({ label: PROVIDER_LABEL[p], submenu: models.map((m) => ({ label: m.label, checked: has(p, m.id), disabled: list().length >= 12 && !has(p, m.id), onSelect: () => flip(p, m.id) })) }))
-      : [{ label: tr("No models listed yet"), disabled: true }];
+    return [
+      ...by.flatMap(({ p, models }) => {
+        const groups = [...new Set(models.map((m) => m.group ?? ""))];
+        return groups.flatMap((g) => [
+          { label: g && groups.length > 1 ? `${PROVIDER_LABEL[p]} · ${g}` : PROVIDER_LABEL[p], disabled: true },
+          ...models.filter((m) => (m.group ?? "") === g).map((m) => ({ label: m.label, glyph: p, stay: true, checked: has(p, m.id), disabled: full && !has(p, m.id), onSelect: () => flip(p, m.id) })),
+          { type: "separator" as const },
+        ]);
+      }),
+      ...(by.length ? [] : [{ label: tr("No models listed yet"), disabled: true }, { type: "separator" as const }]),
+      { label: tr("Refresh Model List"), icon: "refresh" as const, always: true, onSelect: () => refreshModels(props.machine) },
+    ];
   };
   return (
     <Group title={props.title} help={tr("The coordinator decides which worker gets which, if any. You don't say what they are for. Swarms already under way keep theirs.")}>
+      {/* Above those chosen: a pick adds its row below, and the open list stays where it is. */}
+      <Row label={list().length ? tr("Besides the coordinator's own") : tr("No other models")} last={!list().length}>
+        <PickDown flush label={tr("Add Model")} a11y={`${props.title}: ${tr("Add Model")}`} searchLabel={tr("Filter models")} foot={list().length >= 12 ? tr("12 at most: remove one to add another") : undefined} items={items} />
+      </Row>
       <Each of={list()} key={(m) => `${m.provider}/${m.model}`}>
-        {(m) => (
-          <View class="h-[40px] flex-row items-center gap-2.5 border-b border-line pl-3.5 pr-2">
+        {(m, i) => (
+          <View class={`h-[40px] flex-row items-center gap-2.5 pl-3.5 pr-2 ${i() === list().length - 1 ? "" : "border-b border-line"}`}>
             <ProviderGlyph provider={m().provider} size={14} active />
             <Text class="min-w-0 shrink text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
               {nameOf(m().provider, m().model)}
@@ -389,24 +398,13 @@ function AllowedModels(props: { title: string; machine?: string }) {
           </View>
         )}
       </Each>
-      <Row label={list().length ? tr("And the coordinator's own") : tr("No other models")} last>
-        <PullDown flush label={tr("Add Model")} a11y={`${props.title}: ${tr("Add Model")}`} onPress={(e) => Menu.popup(items(), e?.pagePosition)} />
-      </Row>
     </Group>
   );
 }
 
-/** A pop-up button's menu of choices, the current one checked. */
-function popUp<T extends string>(e: any, options: { value: T; label: string }[], value: T, onChange: (v: T) => void) {
-  Menu.popup(
-    options.map((o) => ({
-      label: o.label,
-      checked: o.value === value,
-      onSelect: () => onChange(o.value),
-    })),
-    e?.pagePosition,
-  );
-}
+/** A pull-down's choices, the current one checked. */
+const choicesOf = <T extends string>(options: { value: T; label: string; glyph?: ProviderId }[], value: T, onChange: (v: T) => void): PickItem[] =>
+  options.map((o) => ({ label: o.label, glyph: o.glyph, checked: o.value === value, onSelect: () => onChange(o.value) }));
 
 function General() {
   const editors = () => installedApps().editors;
@@ -429,15 +427,12 @@ function General() {
           />
         </Row>
         <Row label={tr("Default agent")} help={tr("New Agent starts with this one, then remembers the last one you used.")}>
-          <PullDown
+          <PickDown
             flush
             label={tr(PROVIDER_LABEL[provider()])}
             glyph={provider()}
             a11y={tr("Default agent")}
-            onPress={(e) =>
-              popUp(
-                e,
-                (["claude", "codex", "pi", "shell"] as ProviderId[]).map((p) => ({ value: p, label: tr(PROVIDER_LABEL[p]) })),
+            items={() => choicesOf((["claude", "codex", "pi", "shell"] as ProviderId[]).map((p) => ({ value: p, label: tr(PROVIDER_LABEL[p]), glyph: p })),
                 provider(),
                 (v) => setSetting("defaultProvider", v),
               )
@@ -445,12 +440,11 @@ function General() {
           />
         </Row>
         <Row label={tr("Open files in")} last>
-          <PullDown
+          <PickDown
             flush
             label={editor() || (editors()[0] ? tr("Automatic (%{name})", { name: editors()[0] }) : tr("Automatic"))}
             a11y={tr("Open files in")}
-            onPress={(e) =>
-              popUp(e, [{ value: "", label: tr("Automatic") }, ...editors().map((n) => ({ value: n, label: n }))], editor(), (v) =>
+            items={() => choicesOf([{ value: "", label: tr("Automatic") }, ...editors().map((n) => ({ value: n, label: n }))], editor(), (v) =>
                 setSetting("editor", v || undefined),
               )
             }
@@ -687,14 +681,11 @@ function Worktrees() {
         />
       </Row>
       <Row label={tr("Remove unused worktrees")} help={tr("Worktrees with no open agent for this long, by the same rules.")}>
-        <PullDown
+        <PickDown
           flush
           label={unusedText(c().unusedDays ?? 0)}
           a11y={tr("Remove unused worktrees")}
-          onPress={(e) =>
-            popUp(
-              e,
-              UNUSED_DAYS.map((d) => ({ value: String(d), label: unusedText(d) })),
+          items={() => choicesOf(UNUSED_DAYS.map((d) => ({ value: String(d), label: unusedText(d) })),
               String(c().unusedDays ?? 0),
               (v) => setSetting("cleanup", { ...c(), unusedDays: Number(v) || undefined }),
             )
@@ -722,26 +713,24 @@ function Agents() {
               [p()]: { ...launch(), ...patch },
             });
           const modes = () => providerModes()[p()];
-          const modeLabel = () => modes()?.options.find((o) => o.id === launch().mode)?.label ?? "CLI default";
+          const modeLabel = () => modes()?.options.find((o) => o.id === launch().mode)?.label ?? tr("CLI default");
           // The levels the default model takes (Codex's differ by model).
           const efforts = () => effortsFor(p(), launch().model ?? "");
-          const effortText = () => efforts().find((o) => o.id === launch().effort)?.label ?? "CLI default";
+          const effortText = () => efforts().find((o) => o.id === launch().effort)?.label ?? tr("CLI default");
           const fast = () => fastOffered(p(), launch().model ?? "");
+          // (Model, Permissions, Effort: the CLIs' own words, in either language.)
           return (
             <Group title={PROVIDER_LABEL[p()]} icon={<ProviderGlyph provider={p()} size={12} active />} trailing={installNote(p())}>
                 <Row label="Model">
                   <ModelPicker flush provider={p()} value={launch().model} onCommit={(model) => set({ model })} />
                 </Row>
                 <Row label={modes()?.label ?? "Mode"} last={!efforts().length && !fast()}>
-                  <PullDown
+                  <PickDown
                     flush
                     label={modeLabel()}
                     a11y={`${PROVIDER_LABEL[p()]} default ${modes()?.label ?? "mode"}`}
-                    onPress={(e) =>
-                      popUp(
-                        e,
-                        [
-                          { value: "", label: "CLI default" },
+                    items={() => choicesOf([
+                          { value: "", label: tr("CLI default") },
                           ...(modes()?.options ?? []).map((o) => ({
                             value: o.id,
                             label: o.label,
@@ -755,13 +744,12 @@ function Agents() {
                 </Row>
                 <If when={efforts().length > 0}>
                   <Row label="Effort" last={!fast()}>
-                    <PullDown
+                    <PickDown
                       flush
                       icon="bars"
                       label={effortText()}
                       a11y={`${PROVIDER_LABEL[p()]} default effort`}
-                      onPress={(e) =>
-                        popUp(e, [{ value: "", label: "CLI default" }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], launch().effort ?? "", (v) =>
+                      items={() => choicesOf([{ value: "", label: tr("CLI default") }, ...efforts().map((o) => ({ value: o.id, label: o.label }))], launch().effort ?? "", (v) =>
                           set({ effort: v || undefined }),
                         )
                       }
@@ -783,14 +771,11 @@ function Agents() {
           help={tr("Its CLI is stopped to save memory. It keeps its place and its chat, and wakes when you send it a message. Not while its chat is open. Shepherd's workers rest ten minutes after it has their result.")}
           last
         >
-          <PullDown
+          <PickDown
             flush
             label={snoozeText(settings().snoozeIdleMinutes ?? 240)}
             a11y={tr("Snooze idle agents")}
-            onPress={(e) =>
-              popUp(
-                e,
-                SNOOZE_MINUTES.map((m) => ({ value: String(m), label: snoozeText(m) })),
+            items={() => choicesOf(SNOOZE_MINUTES.map((m) => ({ value: String(m), label: snoozeText(m) })),
                 String(settings().snoozeIdleMinutes ?? 240),
                 (v) => setSetting("snoozeIdleMinutes", Number(v)),
               )

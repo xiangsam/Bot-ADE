@@ -10,6 +10,7 @@ import { boardFailed, boardFocus, boardOf, boardOnly, boardStale, COORDINATOR, c
 import { agentById, agentOffline, clock, dismissAsk, endSwarm, focusComposer, hex16, isSwarmShown, machineName, offlineText, openWebUrl, pauseSwarm, postToSwarm, removeMember, resumeSwarm, select, selectedAgentId, swarmAway, swarmBusy, swarmDoing, toggleSwarm, writeToSwarm } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
+import { PickDown, PickIcon } from "../ui/PickMenu";
 import { markdownClasses } from "../ui/markdown";
 import { modelLabel } from "../ui/Meter";
 import { reduced, WHEEL_LINE } from "../ui/motion";
@@ -118,9 +119,9 @@ async function confirmRemove(s: Swarm, name: string) {
 /** What can be done with a swarm: the pane's menu, and "Swarm" in its coordinator's. */
 export function swarmMenu(s: Swarm) {
   return [
-    s.status === "active" ? { label: "Pause Swarm", symbol: "pause", disabled: swarmBusy(s.id, "swarm.pause"), onSelect: () => void pauseSwarm(s.id) } : null,
-    s.status === "paused" ? { label: "Continue Swarm", symbol: "play", disabled: swarmBusy(s.id, "swarm.resume"), onSelect: () => void resumeSwarm(s.id) } : null,
-    s.status !== "done" ? { label: "End Swarm…", symbol: "stop.circle", destructive: true, disabled: swarmBusy(s.id, "swarm.end"), onSelect: () => void confirmEndSwarm(s) } : null,
+    s.status === "active" ? { label: "Pause Swarm", symbol: "pause", icon: "pause", disabled: swarmBusy(s.id, "swarm.pause"), onSelect: () => void pauseSwarm(s.id) } : null,
+    s.status === "paused" ? { label: "Continue Swarm", symbol: "play", icon: "play", disabled: swarmBusy(s.id, "swarm.resume"), onSelect: () => void resumeSwarm(s.id) } : null,
+    s.status !== "done" ? { label: "End Swarm…", symbol: "stop.circle", icon: "stop", destructive: true, disabled: swarmBusy(s.id, "swarm.end"), onSelect: () => void confirmEndSwarm(s) } : null,
   ].filter(Boolean) as any[];
 }
 
@@ -328,7 +329,7 @@ export function SwarmPanel(props: { swarm: Swarm }) {
             <IconButton icon="play" label="Continue Swarm" size="small" tone="muted" disabled={away() || swarmBusy(s().id, "swarm.resume")} onPress={() => void resumeSwarm(s().id)} />
           </If>
           <If when={s().status !== "done"}>
-            <IconButton icon="more" label="Swarm Actions" size="small" tone="muted" disabled={away()} onPress={(e) => Menu.popup(swarmMenu(s()), e?.pagePosition)} />
+            <PickIcon icon="more" label="Swarm Actions" size="small" disabled={away()} items={() => swarmMenu(s())} />
           </If>
           <IconButton icon="close" label="Hide Swarm" size="small" tone="muted" onPress={() => toggleSwarm(false)} />
         </View>
@@ -476,27 +477,17 @@ function Board(props: { swarm: Swarm }) {
     rows().length;
     if (untracked(near)) queueMicrotask(() => list?.scrollToEnd({ animated: false }));
   });
-  const filterMenu = (e: any) =>
-    Menu.popup(
-      [
-        { label: "Everyone", checked: !only(), onSelect: () => setBoardOnly(id, undefined) },
-        { type: "separator" as const },
-        ...s().members.map((m) => ({ label: m.name, checked: only() === m.name, onSelect: () => setBoardOnly(id, m.name) })),
-      ],
-      e?.pagePosition,
-    );
+  const filterItems = () => [
+    { label: "Everyone", checked: !only(), onSelect: () => setBoardOnly(id, undefined) },
+    { type: "separator" as const },
+    ...s().members.map((m) => ({ label: m.name, glyph: m.agent ? agentById(m.agent)?.provider : undefined, checked: only() === m.name, onSelect: () => setBoardOnly(id, m.name) })),
+  ];
   return (
     <View class="min-h-0 flex-1">
       <View class="h-[30px] flex-row items-center px-3">
-        <View
-          role="button"
-          focusable
-          accessibilityLabel={`Posts of ${only() ?? "everyone"}. Change`}
-          onPress={filterMenu}
-          class="-ml-1.5 flex-row items-center gap-1 rounded-[5px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <Text class={`text-[12px] ${only() ? "font-medium text-primary" : "text-muted-foreground"}`}>{only() ? `With ${only()}` : "Everyone"}</Text>
-          <Icon name="chevron-down" size={9} tint={tint("faint")} />
+        {/* Its words line up with the posts under it. */}
+        <View class="-ml-2">
+          <PickDown keep on={!!only()} label={only() ? `With ${only()}` : "Everyone"} a11y={`Posts of ${only() ?? "everyone"}. Change`} placement="bottom" items={filterItems} />
         </View>
         <View class="flex-1" />
         <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{rows().length ? `${rows().length} post${rows().length === 1 ? "" : "s"}` : ""}</Text>

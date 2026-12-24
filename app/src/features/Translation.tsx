@@ -11,9 +11,8 @@ import {
 import { Button } from "../ui/Button";
 import { Group, PaneHeader, Row } from "../ui/Form";
 import { Icon } from "../ui/Icon";
-import { PickDown } from "../ui/PickMenu";
+import { PickDown, type PickItem } from "../ui/PickMenu";
 import { PressToEdit } from "../ui/PressToEdit";
-import { PullDown } from "../ui/PullDown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { Toggle } from "../ui/Toggle";
@@ -76,8 +75,8 @@ export function TranslationPane() {
       (x) => n === tries && trial.set({ error: errorText(x) }),
     );
   };
-  const pickLanguage = (e: any, value: string, set: (v: string) => void) =>
-    Menu.popup(LANGUAGES.map((l) => ({ label: l.label, checked: l.id === value, onSelect: () => set(l.id) })), e?.pagePosition);
+  const pickLanguage = (value: string, set: (v: string) => void) =>
+    LANGUAGES.map((l) => ({ label: l.label, checked: l.id === value, onSelect: () => set(l.id) }));
 
   return (
     <>
@@ -88,20 +87,15 @@ export function TranslationPane() {
       </Text>
       <Group title={tr("Engine")}>
         <Row label={tr("Translate with")} last={!engine()}>
-          <PullDown
+          <PickDown
             flush
             label={engineLabel()}
             a11y={`${tr("Translate with")}: ${engineLabel()}`}
-            onPress={(e) =>
-              Menu.popup(
-                [
+            items={() => [
                   { label: tr("Off"), checked: !engine(), onSelect: () => setTranslate({ engine: undefined }) },
                   { type: "separator" },
                   ...ENGINES.map((x) => ({ label: tr(x.label), checked: x.id === engine(), onSelect: () => setTranslate({ engine: x.id }) })),
-                ],
-                e?.pagePosition,
-              )
-            }
+            ]}
           />
         </Row>
         <If when={engine() === "server"}>
@@ -123,7 +117,7 @@ export function TranslationPane() {
         <If when={engine()}>
           <Row label={tr("Model")} warn={listError() || undefined} help={engine() === "claude" ? tr("Starts Claude Code for each translation, so it takes longer than the others.") : undefined}>
             <If when={models().length > 0} else={<PressToEdit value={model()} placeholder={tr("The model's id")} a11y={tr("Model")} onSave={setModel} />}>
-              {/* (Its chevron in line with the rows above, as PullDown's `flush`.) */}
+              {/* (Its chevron in line with the rows above, as PickDown's `flush`.) */}
               <View class="-mr-2">
               <PickDown
                 align="end"
@@ -145,7 +139,7 @@ export function TranslationPane() {
       <If when={engine()}>
         <Group title={tr("Reading")}>
           <Row label={tr("Translate into")}>
-            <PullDown flush label={languageLabel(readLanguage())} a11y={`${tr("Translate into")}: ${languageLabel(readLanguage())}`} onPress={(e) => pickLanguage(e, readLanguage(), (read) => setTranslate({ read }))} />
+            <PickDown flush label={languageLabel(readLanguage())} a11y={`${tr("Translate into")}: ${languageLabel(readLanguage())}`} items={() => pickLanguage(readLanguage(), (read) => setTranslate({ read }))} />
           </Row>
           <Row label={tr("Translate replies automatically")} help={tr("New replies, once they are finished. Off: press Translate under a reply or in an opened thought.")} last>
             <Toggle checked={!!conf().autoRead} onChange={(e) => setTranslate({ autoRead: e.checked ? Date.now() : undefined })} accessibilityLabel={tr("Translate replies automatically")} />
@@ -157,7 +151,7 @@ export function TranslationPane() {
           </Row>
           <If when={conf().autoSend}>
             <Row label={tr("Send in")} last>
-              <PullDown flush label={languageLabel(writeLanguage())} a11y={`${tr("Send in")}: ${languageLabel(writeLanguage())}`} onPress={(e) => pickLanguage(e, writeLanguage(), (write) => setTranslate({ write }))} />
+              <PickDown flush label={languageLabel(writeLanguage())} a11y={`${tr("Send in")}: ${languageLabel(writeLanguage())}`} items={() => pickLanguage(writeLanguage(), (write) => setTranslate({ write }))} />
             </Row>
           </If>
         </Group>

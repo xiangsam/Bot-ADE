@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
-import { blockId, guide, hits, isCode, isMap, LIMITS, MAP_MAX, MAP_NAMES, matcher, mustOwn, parseMap, plain, tells, type ArchBlock, type ArchMap } from "./archmap.ts";
+import { blockId, guide, hits, isCode, isMap, LIMITS, MAP_MAX, MAP_NAMES, matcher, mustOwn, parseMap, plain, say, tells, type ArchBlock, type ArchMap, type Say } from "./archmap.ts";
 import { filesCut, projectFiles } from "./projectfiles.ts";
 import { gitEnv } from "./git.ts";
 import { git } from "./worktrees.ts";
@@ -16,6 +16,8 @@ export interface ArchProblem {
   kind: "form" | "unowned" | "gone" | "dead" | "overlap" | "unknown" | "aged" | "cycle" | "size" | "count";
   fix: boolean;
   text: string;
+  /** The same, for the app to say in the user's language. */
+  say?: Say;
   block?: string;
   to?: string;
   files?: string[];
@@ -326,6 +328,8 @@ async function scan(root: string, files: string[]): Promise<Map<string, Scan>> {
 
 // ---- the check --------------------------------------------------------------------------
 
+/** The first few, as a part of a sentence the app may say in another language. */
+const few = (l: string[], n = 3): string | Say => (l.length > n ? { key: "%{list} and %{n} more", vars: { list: l.slice(0, n).join(", "), n: l.length - n } } : l.join(", "));
 const some = (l: string[], n = 3) => `${l.slice(0, n).join(", ")}${l.length > n ? ` and ${l.length - n} more` : ""}`;
 /** Files by the folder they share, so forty new files read as one line. */
 function byFolder(files: string[]): [string, string[]][] {
@@ -363,7 +367,7 @@ export async function check(root: string, file: string, text: string, fresh = fa
   const part = filesCut(listed);
   const files = new Map<string, string[]>(map.blocks.map((b) => [b.id, []]));
   const owners = new Map<string, string>();
-  const problems: ArchProblem[] = map.errors.map((e) => ({ kind: "form", fix: true, text: `Line ${e.line}: ${e.text}`, block: e.block, line: e.line }));
+  const problems: ArchProblem[] = map.errors.map((e) => ({ kind: "form", fix: true, ...say("Line %{line}: %{what}", { line: e.line, what: e.say }), block: e.block, line: e.line }));
   const unowned: string[] = [];
   const passed: string[] = [];
   const both = new Map<string, string[]>();
@@ -407,12 +411,12 @@ export async function check(root: string, file: string, text: string, fresh = fa
     return false;
   });
   const name = (id: string) => map.blocks.find((b) => b.id === id)?.name ?? id;
-  if (!part) for (const [dir, fs] of byFolder(open)) problems.push({ kind: "unowned", fix: true, near: near(fs[0]).slice(0, 8), text: fs.length === 1 ? `${fs[0]} is in no block.` : `${fs.length} files in ${dir === "." ? "the top folder" : `${dir}/`} are in no block: ${some(fs.map((f) => posix.basename(f)))}.`, files: fs });
+  if (!part) for (const [dir, fs] of byFolder(open)) problems.push({ kind: "unowned", fix: true, near: near(fs[0]).slice(0, 8), ...(fs.length === 1 ? say("%{file} is in no block.", { file: fs[0] }) : say("%{n} files in %{dir} are in no block: %{files}.", { n: fs.length, dir: dir === "." ? { key: "the top folder" } : `${dir}/`, files: few(fs.map((f) => posix.basename(f))) })), files: fs });
   for (const [k, fs] of both) {
     const [a, b] = k.split("\0");
-    problems.push({ kind: "overlap", fix: true, block: a, to: b, text: `${some(fs)} ${fs.length === 1 ? "is" : "are"} claimed by both ${name(a)} and ${name(b)}.`, files: fs });
+    problems.push({ kind: "overlap", fix: true, block: a, to: b, ...say(fs.length === 1 ? "%{files} is claimed by both %{a} and %{b}." : "%{files} are claimed by both %{a} and %{b}.", { files: few(fs), a: name(a), b: name(b) }), files: fs });
   }
-  if (!part) for (const b of map.blocks) if (!b.planned && b.paths.length && !files.get(b.id)!.length) problems.push({ kind: "gone", fix: true, block: b.id, text: `${b.name} has no files any more.` });
+  if (!part) for (const b of map.blocks) if (!b.planned && b.paths.length && !files.get(b.id)!.length) problems.push({ kind: "gone", fix: true, block: b.id, ...say("%{name} has no files any more.", { name: b.name }) });
   for (const r of part ? [] : m.rules) {
     const wait = breathe();
     if (wait) await wait;
@@ -421,7 +425,7 @@ export async function check(root: string, file: string, text: string, fresh = fa
     const b = map.blocks.find((x) => x.id === r.block)!;
     // (A path may cover only files a more specific one takes; it still names something real.)
     if (!b.planned && files.get(b.id)!.length && !m.rules.some((x) => x.block === r.block && x.glob === r.glob && all.some((f) => hits(x, f))))
-      problems.push({ kind: "dead", fix: false, block: r.block, text: `${b.name}: no file is at \`${r.glob}\` any more.` });
+      problems.push({ kind: "dead", fix: false, block: r.block, ...say("%{name}: no file is at `%{glob}` any more.", { name: b.name, glob: r.glob }) });
   }
   // What the blocks import from each other.
   const owned = all.filter((f) => owners.has(f) && tells(f, named.has(f)));
@@ -452,19 +456,19 @@ export async function check(root: string, file: string, text: string, fresh = fa
       if (!seen.get(a)!.has(b)) seen.get(a)!.set(b, f);
     }
   }
-  if (part || owned.length > SCAN_FILES) problems.push({ kind: "count", fix: false, text: `This project is too large to read whole: ${part ? `only its first ${listed.length.toLocaleString("en-US")} files are here, so nothing is said of new or missing ones` : `the ties come from its first ${SCAN_FILES.toLocaleString("en-US")} files`}.` });
+  if (part || owned.length > SCAN_FILES) problems.push({ kind: "count", fix: false, ...(part ? say("This project is too large to read whole: only its first %{n} files are here, so nothing is said of new or missing ones.", { n: listed.length.toLocaleString("en-US") }) : say("This project is too large to read whole: the ties come from its first %{n} files.", { n: SCAN_FILES.toLocaleString("en-US") })) });
   for (const b of map.blocks) {
-    for (const u of b.uses) if (!files.has(blockId(u.name))) problems.push({ kind: "unknown", fix: true, block: b.id, text: `${b.name} says it uses “${u.name}”, and there's no such block.` });
+    for (const u of b.uses) if (!files.has(blockId(u.name))) problems.push({ kind: "unknown", fix: true, block: b.id, ...say("%{name} says it uses “%{other}”, and there's no such block.", { name: b.name, other: u.name }) });
     const n = lines.get(b.id) ?? 0;
-    if (n > 12_000 && (files.get(b.id)?.length ?? 0) > 1) problems.push({ kind: "size", fix: false, block: b.id, text: `${b.name} is large (${Math.round(n / 1000)}k lines). If it does more than one thing, split it.` });
+    if (n > 12_000 && (files.get(b.id)?.length ?? 0) > 1) problems.push({ kind: "size", fix: false, block: b.id, ...say("%{name} is large (%{n}k lines). If it does more than one thing, split it.", { name: b.name, n: Math.round(n / 1000) }) });
   }
-  const round = map.blocks.flatMap((a, i) => map.blocks.slice(i + 1).filter((b) => seen.get(a.id)?.has(b.id) && seen.get(b.id)?.has(a.id)).map((b) => `${a.name} and ${b.name}`));
-  if (round.length) problems.push({ kind: "cycle", fix: false, text: `${round.length === 1 ? "Two blocks import" : `${round.length} pairs of blocks import`} each other, so neither changes alone: ${some(round, 4)}.` });
-  if (map.blocks.length > LIMITS.blocks) problems.push({ kind: "count", fix: false, text: `${map.blocks.length} blocks are more than anyone keeps in mind: merge the smallest.` });
-  if (map.areas.length > LIMITS.areas) problems.push({ kind: "count", fix: false, text: `${map.areas.length} areas: ${LIMITS.areas} at most read as one picture.` });
+  const round = map.blocks.flatMap((a, i) => map.blocks.slice(i + 1).filter((b) => seen.get(a.id)?.has(b.id) && seen.get(b.id)?.has(a.id)).map((b) => `${a.name} ↔ ${b.name}`));
+  if (round.length) problems.push({ kind: "cycle", fix: false, ...say(round.length === 1 ? "Two blocks import each other, so neither changes alone: %{pairs}." : "%{n} pairs of blocks import each other, so neither changes alone: %{pairs}.", { n: round.length, pairs: few(round, 4) }) });
+  if (map.blocks.length > LIMITS.blocks) problems.push({ kind: "count", fix: false, ...say("%{n} blocks are more than anyone keeps in mind: merge the smallest.", { n: map.blocks.length }) });
+  if (map.areas.length > LIMITS.areas) problems.push({ kind: "count", fix: false, ...say("%{n} areas: %{most} at most read as one picture.", { n: map.areas.length, most: LIMITS.areas }) });
   for (const a of map.areas) {
     const k = map.blocks.filter((b) => b.area === a.name).length;
-    if (k > LIMITS.perArea) problems.push({ kind: "count", fix: false, text: `${a.name} has ${k} blocks: split the area, or merge some.` });
+    if (k > LIMITS.perArea) problems.push({ kind: "count", fix: false, ...say("%{name} has %{n} blocks: split the area, or merge some.", { name: a.name, n: k }) });
   }
   return { root, file, map, problems, files, seen, blind, lines, passed, owner: (f) => owners.get(f) ?? m.of(f)?.block };
 }
@@ -591,7 +595,7 @@ export async function aged(c: ArchChecked): Promise<ArchProblem[]> {
   for (const [commit, blocks] of [...since].slice(0, 20)) {
     const added = new Map<string, number>();
     for (const f of await written(c.root, commit, head).catch(() => [])) if (mustOwn(f.path)) added.set(c.owner(f.path) ?? "", (added.get(c.owner(f.path) ?? "") ?? 0) + f.add);
-    for (const b of blocks) if ((added.get(b.id) ?? 0) > c.lines.get(b.id)! * 0.6) out.push({ kind: "aged", fix: false, block: b.id, text: `Most of ${b.name} was written since its words in the map were: see whether they still fit.` });
+    for (const b of blocks) if ((added.get(b.id) ?? 0) > c.lines.get(b.id)! * 0.6) out.push({ kind: "aged", fix: false, block: b.id, ...say("Most of %{name} was written since its words in the map were: see whether they still fit.", { name: b.name }) });
   }
   agedBy.set(key, out);
   for (const k of agedBy.keys()) if (agedBy.size > 8) agedBy.delete(k);

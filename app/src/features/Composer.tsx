@@ -1,4 +1,5 @@
 // The message composer under the chat, and the card that answers a blocked CLI.
+import { tr } from "../lib/i18n";
 import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
 import { keyLabel, shortcutOf } from "../lib/commands";
 import { modelItems, modelName, modelsOf } from "./ModelPicker";
@@ -1050,7 +1051,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           />
         </If>
         <If when={props.agent.provider !== "shell"}>
-          <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => offlineInert(offline(), modelMenu(props.agent))} searchLabel="Filter models" />
+          <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => offlineInert(offline(), modelMenu(props.agent))} searchLabel={tr("Filter models")} />
         </If>
         <If when={hasEffort(props.agent)}>
           <PickDown

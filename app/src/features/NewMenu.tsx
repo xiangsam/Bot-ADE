@@ -38,7 +38,7 @@ import {
   worktreeList,
   agents,
 } from "../store";
-import type { PickItem } from "../ui/PickMenu";
+import { PickDown, type PickItem } from "../ui/PickMenu";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { tint } from "../ui/theme";
 import { Button } from "../ui/Button";
@@ -183,28 +183,40 @@ export function startInWorktreeItems(w: { path: string; repoName: string; machin
   return PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({ label: p.label, disabled: offline, onSelect: () => void startIn(p.id, place) }));
 }
 
-/** A pop-up button drawn as a field, so it lines up with the folder field between them. */
-function FieldSelect(props: { a11y: string; label: string; icon?: IconName; glyph?: ProviderId; detail?: string; onPress: (e?: any) => void }) {
+/** A dialog's field that opens a list of choices, as wide as the field. */
+export function FieldSelect(props: { a11y: string; label: string; icon?: IconName; glyph?: ProviderId; detail?: string; items: () => PickItem[] }) {
+  const wide = signal(0);
   return (
-    <BaseButton
-      onPress={props.onPress}
-      accessibilityLabel={props.a11y}
-      class="h-[34px] flex-row items-center gap-2 rounded-[8px] border border-input bg-field px-3 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      <If when={props.glyph}>
-        <ProviderGlyph provider={props.glyph!} size={14} active />
-      </If>
-      <If when={props.icon}>
-        <Icon name={props.icon!} size={15} tint={tint("muted-foreground")} />
-      </If>
-      <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-        {props.label}
-      </Text>
-      <If when={props.detail}>
-        <Text class="text-[12px] text-faint">{props.detail}</Text>
-      </If>
-      <Icon name="chevron-down" size={10} tint={tint("faint")} />
-    </BaseButton>
+    <PickDown
+      label={props.label}
+      a11y={props.a11y}
+      placement="bottom"
+      width={Math.max(180, wide())}
+      items={props.items}
+      trigger={
+        <View
+          focusable
+          role="button"
+          accessibilityLabel={props.a11y}
+          onLayout={(e) => wide.set(Math.round(e.bounds.size.width))}
+          class="h-[34px] flex-row items-center gap-2 rounded-[8px] border border-input bg-field px-3 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <If when={props.glyph}>
+            <ProviderGlyph provider={props.glyph!} size={14} active />
+          </If>
+          <If when={props.icon}>
+            <Icon name={props.icon!} size={15} tint={tint("muted-foreground")} />
+          </If>
+          <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+            {props.label}
+          </Text>
+          <If when={props.detail}>
+            <Text class="text-[12px] text-faint">{props.detail}</Text>
+          </If>
+          <Icon name="chevron-down" size={10} tint={tint("faint")} />
+        </View>
+      }
+    />
   );
 }
 
@@ -275,23 +287,19 @@ export function NewWorkspaceDialog() {
               icon={remote() ? "globe" : "laptop"}
               label={machineName(machine())}
               a11y={`Machine: ${machineName(machine())}. Change`}
-              onPress={(e) =>
-                Menu.popup(
-                  [
-                    { label: localName(), checked: !remote(), onSelect: () => pickMachine("local") },
+              items={() => [
+                    { label: localName(), icon: "laptop" as const, checked: !remote(), onSelect: () => pickMachine("local") },
                     { type: "separator" as const },
                     ...[...remoteMachines()]
                       .sort((x, y) => Number(y.state === "online") - Number(x.state === "online"))
                       .map((m) => ({
                         label: m.state === "online" ? m.name : `${m.name} (${machineStateText(m)})`,
+                        icon: "globe" as const,
                         checked: machine() === m.slug,
                         disabled: m.state !== "online",
                         onSelect: () => pickMachine(m.slug),
                       })),
-                  ],
-                  e?.pagePosition,
-                )
-              }
+              ]}
             />
           </View>
           <If when={machineAway()}>
@@ -330,12 +338,7 @@ export function NewWorkspaceDialog() {
           label={PROVIDER_LABEL[provider()]}
           detail={asking() ? "Checking…" : undefined}
           a11y={`Start ${PROVIDER_LABEL[provider()]}. Change`}
-          onPress={(e) =>
-            Menu.popup(
-              startable().map((p) => ({ label: p.label, checked: p.id === provider(), onSelect: () => provider.set(p.id) })),
-              e?.pagePosition,
-            )
-          }
+          items={() => startable().map((p) => ({ label: p.label, glyph: p.id, checked: p.id === provider(), onSelect: () => provider.set(p.id) }))}
         />
         <If when={remote() && noAgents()}>
           <Text class="text-[11px] leading-[15px] text-muted-foreground">

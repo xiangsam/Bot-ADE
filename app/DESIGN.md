@@ -65,6 +65,13 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 ## Interaction
 
 - Every command is in the menu bar (File, View, Agent, Window, Help) with its shortcut: **⌘N** new agent, **⌘K** palette, **⌘1/⌘2** chat/terminal, **⌘J** toggle, **⌃⌘S** sidebar, **⌘.** interrupt, **⇧⌘R** reveal, **⇧⌘O** open in the first installed editor, **⌘⌫** archive, **⌥⌘↑/↓** previous/next agent, **⌘↓** jump to latest. **⌘L** focuses the composer, and **⌘↩** starts from the New Agent dialog. **⌘/** (Help ▸ Keyboard Shortcuts) lists them all.
+- **One list.** What a control opens (a chevron, a dialog's field, a page's ⋯, a button that asks whom) is `ui/PickMenu.tsx`'s drawn list:
+  `PickDown`, or `PickIcon` for an icon alone. Titles head its groups, a CLI's glyph or an icon leads a row, a line under a name says what
+  choosing it does, the current one is ticked, and more than ten choices get a filter field. Several that can be on at once keep it open (`stay`).
+  At a row's trailing edge it is `flush`; under a dialog's field it is as wide as the field. A list never moves under the pointer while it is
+  open: its order holds still, what a pick adds is drawn below the control, and what acts on the list itself (`always`: Other…, Refresh) or
+  says why some can't be chosen (`foot`) stays under the scroll. In the filter ↑ and ↓ move a mark, on the first match to begin with, and Return takes what is marked. The system's plain menu is only
+  for the menu bar and for a thing's right-click menu, also when a press opens that same menu (an agent's title, a branch, a worktree's row).
 - **Open In** (Agent menu, the ⋯ menu and the row's context menu) lists the editors and terminals that are installed.
 - The window's title is the selected agent's, so the Window menu, Mission Control and VoiceOver name it.
 - A message sent while the CLI is busy shows at once as the user's bubble, dimmed, marked **Queued for <agent>**, until the transcript shows it. Slash commands are not marked.
@@ -514,7 +521,7 @@ Each CLI's models are read from the CLI itself (core `models.ts`, RPC `providers
 - **Codex:** `codex debug models`, which includes custom providers and their catalogs. Hidden models are left out. Its default is the top-level `model` in `config.toml`, which is only read.
 - **Pi:** `pi --list-models`, as `provider/model`. Its default comes from its `settings.json`. A Pi model starts with `--provider p --model rest`, because its own id may contain slashes.
 
-The empty window's composer has Model and Mode pull-downs beside the harness and project, so starting an agent never needs another dialog. The "…" button there still opens New Agent for a branch, base or pull request. New Agent, Settings ▸ Agents and the chat's Claude model menu use the same pop-up (`ModelPicker.tsx`). Its first row is the default the CLI's own config names, and the models follow under their group, in a submenu per group when the list is long. "Other…" takes any name. A typed field shows only when that is chosen, or when the CLI lists nothing.
+The empty window's composer has Model and Mode pull-downs beside the harness and project, so starting an agent never needs another dialog. The "…" button there still opens New Agent for a branch, base or pull request. New Agent, Settings ▸ Agents and the chat's Claude model menu use the same pop-up (`ModelPicker.tsx`). Its first row is the default the CLI's own config names, and the models follow under their group. "Other…" takes any name. A typed field shows only when that is chosen, or when the CLI lists nothing.
 
 ## Shepherd: the name and the character (v0.16.62)
 
@@ -654,7 +661,9 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 ## Architecture (v0.18.113; docs/architecture.md)
 - It belongs to the **workspace**, not to an agent: a row in the sidebar between Shepherd and the workspaces (naming which one), a chip's menu, ⌘K
   and the View menu. It is a page over the chat, never a pane beside it, and no button on an agent opens it. A press on an agent
-  goes back. It needs no agent: ⌘K has the recent projects' too.
+  goes back. It needs no agent.
+- It has its **own project switcher**, the name in its header, and remembers the last one. It never follows the sidebar's filter or
+  the chat, and never changes them: most people keep the sidebar on All.
 - It is a **drawing**. Areas are regions, blocks are tiles in them, arrows run from what uses to what is used, so users stand above
   what they use. Words are for the column beside it (under it below 780 pt).
 - At most 24 ties are drawn block to block. Above that, arrows join areas, and one that a way through other areas says already is
@@ -668,4 +677,6 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   map. It never asks an agent to read the map.
 - The marks are those named at the top (uncommitted, an agent's last turn, a worktree's branch); while others are read, none show.
 - Colour says one thing: the accent marks what changed (a chosen block is filled grey). Amber is only for what must be fixed in the map.
+- All its words are in the Chinese dictionary, what the core finds wrong in the map too (each problem carries its wording and values,
+  `say`); `core/test/words.test.ts` fails on one that isn't. Names and descriptions show as the map has them.
 - Work is asked of an agent **you pick** (a new one, or one already here). **Change…** writes into a message field and sends nothing.

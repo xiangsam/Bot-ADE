@@ -162,7 +162,7 @@ test("a map that holds has nothing to fix; what the code did since is found and 
   const next = MAP.replace("### Store\n", "### Payments\nTakes the money.\n- Paths: `src/pay/**`\n\n### Store\n").replace(", `src/pages/cache.ts`", "").replace("`src/pages/**`", "`src/pages/**`\n- Status: planned");
   put(root, { "ARCHITECTURE.md": next });
   now = await check(root, "ARCHITECTURE.md", next, true);
-  assert.deepEqual(now.problems.map((p) => p.text), ["Two blocks import each other, so neither changes alone: Cart and Store."]);
+  assert.deepEqual(now.problems.map((p) => p.text), ["Two blocks import each other, so neither changes alone: Cart ↔ Store."]);
   const t = touchedBlocks(now, await changedFiles(root, first), await mapAt(root, "ARCHITECTURE.md", first));
   assert.deepEqual(t.touched.map((x) => [x.id, x.map ?? null, x.files.length]), [["pages", "edited", 1], ["cart", null, 1], ["payments", "new", 2], ["store", "edited", 2]]);
   assert.deepEqual([t.outside, t.removed], [[], []]);

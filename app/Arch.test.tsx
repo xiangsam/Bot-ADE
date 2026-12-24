@@ -1,4 +1,5 @@
 import { expect, open, test, type App } from "nsh/test";
+import { choose, offers } from "./test/choose";
 import { layOut, planAreas, route, titleWidth, type ArchLayout, type Box, type Point } from "./src/lib/archlayout";
 import { SHEPHERD } from "./test/shepherd-map";
 
@@ -21,15 +22,103 @@ test("the page belongs to the workspace: from its row, over the chat, and back; 
   await app.waitFor("text:Storefront");
   expect(read(app, "page")).toBe("/home/ade/app");
   expect(app.shows("label:/^Message/")).toBe(false);
-  // Another workspace chosen: its map, read on its machine.
+  // The sidebar's filter is the sidebar's: the page stays on its project.
   await app.press("label:/^Workspace app on buildbox/");
-  await app.waitFor("text:No architecture of app yet");
-  expect(read(app, "page")).toMatch(/^buildbox:/);
+  await app.wait(100);
+  expect(read(app, "page")).toBe("/home/ade/app");
   // The agent whose chat lies under it, pressed again: the chat.
   await app.press("label:All workspaces");
   await pick(app, "Fix the login form");
   await app.waitUntil(() => read(app, "page") === null);
   await app.waitFor("label:/^Message/");
+});
+
+test("the page has its own project switcher, and opens on the one last looked at", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  await app.press("label:/^Architecture of/");
+  await app.waitFor("text:Storefront");
+  // One with no agent, from the page itself; the sidebar still shows all.
+  await app.press("label:Project: app. Switch");
+  await choose(app, "blog");
+  await app.waitFor("text:No architecture of blog yet");
+  expect(read(app, "page")).toBe("/home/ade/blog");
+  expect(read(app, "prefs")).toEqual({ archProject: "/home/ade/blog" });
+  // Back to a chat of another project, and to the page: still blog's.
+  await pick(app, "Fix the login form");
+  await app.waitUntil(() => read(app, "page") === null);
+  await app.press("label:Architecture of blog");
+  await app.waitFor("text:No architecture of blog yet");
+  await app.press("label:Project: blog. Switch");
+  await choose(app, "app", 0);
+  await app.waitFor("text:Storefront");
+});
+
+test("two projects of one name are told apart wherever one is named, and found by their folder", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  await app.press("label:Play twin");
+  await app.press("label:/^Architecture of ade.app/");
+  await app.press("label:Project: ade/app. Switch");
+  offers(app, "ade/app", "client/app", "blog");
+  await choose(app, "client/app");
+  await app.waitFor("label:Project: client/app. Switch");
+  await app.waitFor("label:Architecture of client/app");
+});
+
+test("the project kept isn't lost for one opened in its place while its machine is away", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  await app.press("label:Play kept elsewhere");
+  await app.press("label:/^Architecture of/");
+  await app.waitUntil(() => read(app, "page") === "/home/ade/app");
+  expect(read(app, "prefs")).toEqual({ archProject: "away:/srv/shop" });
+  // Chosen by name, it is the one kept.
+  await app.press("label:Project: app. Switch");
+  await choose(app, "blog");
+  await app.waitUntil(() => read(app, "prefs").archProject === "/home/ade/blog");
+});
+
+test("the open chat archived under the page: the page stays, its project still in its list, and the next chat is there after", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await show(app, "Fix the login form");
+  await app.waitFor("text:Storefront");
+  await app.press("label:Play archive");
+  await app.waitUntil(() => !app.texts().includes("Fix the login form"));
+  expect(read(app, "page")).toBe("/home/ade/app");
+  await app.press("label:Project: app. Switch");
+  offers(app, "app", "blog");
+  await app.keyboard.press("Escape");
+  await app.press("label:Close Architecture");
+  await app.waitUntil(() => read(app, "page") === null);
+  await app.waitFor("label:Remote shell. Agent actions");
+});
+
+test("the next chat, taken up under the page, is loaded when the page closes", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await show(app, "Port the parser");
+  await app.waitUntil(() => !!read(app, "page"));
+  await app.press("label:Play archive");
+  await app.waitUntil(() => !app.texts().includes("Port the parser"));
+  expect(read(app, "page")).toMatch(/^buildbox:/);
+  await app.press("label:Close Architecture");
+  await app.waitFor("label:Fix the login form. Agent actions");
+  await app.waitFor("label:/^Message/");
+  // Its own words, twice in the sidebar and header, and once in the chat.
+  await app.waitUntil(() => app.texts().filter((t) => t === "Fix the login form").length === 3);
+});
+
+test("a list open keeps its order while the agents work", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await show(app, "Fix the login form");
+  await app.press("label:Play second");
+  await app.press("label:Play busy soon");
+  await app.press("label:/^Marked: Uncommitted changes/");
+  offers(app, "Newer one", "Fix the login form");
+  const order = () => { const t = app.texts(), at = t.indexOf("An agent's last turn"); return t.slice(at + 1, at + 3); };
+  expect(order()).toEqual(["Newer one", "Fix the login form"]);
+  await app.waitUntil(() => app.texts().includes("working: true"));
+  expect(order()).toEqual(["Newer one", "Fix the login form"]);
 });
 
 test("the diagram: what changed is marked; a block chosen shows its ties and starts a change with whom you pick", async () => {
@@ -48,14 +137,14 @@ test("the diagram: what changed is marked; a block chosen shows its ties and sta
   expect(app.shows("label:src/cart/undo.ts, 24 lines added, 0 removed")).toBe(true);
   // An agent that is here: into its message field, to finish.
   await app.press("label:Change…");
-  await app.chooseMenuItem("Fix the login form");
+  await choose(app, "Fix the login form");
   await app.waitUntil(() => read(app, "page") === null);
   expect(read(app, "draft")).toBe("Change Cart (src/cart/**): ");
   expect(read(app, "sends")).toEqual([]);
   // A new one: the start screen, for this folder.
   await app.press("label:/^Architecture of/");
   await app.press("label:Change…");
-  await app.chooseMenuItem("New Agent");
+  await choose(app, "New Agent");
   await app.waitUntil(() => read(app, "empty") === "Change Cart (src/cart/**): ");
   expect(read(app, "creates")).toEqual([]);
 });
@@ -66,7 +155,7 @@ test("whose changes are marked is chosen; what can't be read is said, and nothin
   await app.waitFor("text:3 of 11 blocks · +96 −24");
   await app.press("Play broken");
   await app.press("label:/^Marked: Uncommitted changes/");
-  await app.chooseMenuItem("Fix the login form");
+  await choose(app, "Fix the login form");
   await app.waitFor("text:/^Couldn't read the changes: git is busy/");
   expect(app.shows("label:/^Cart, 84/")).toBe(false);
   expect(app.shows("label:Cart")).toBe(true);
@@ -98,7 +187,7 @@ test("no map: a press starts it with whom you pick, once, and the diagram shows 
   await app.waitFor("text:ARCHITECTURE.md isn't a map yet");
   expect(app.shows("label:Create Architecture…")).toBe(false);
   await app.press("label:Convert to a Map…");
-  await app.chooseMenuItem("Port the parser");
+  await choose(app, "Port the parser");
   await app.waitUntil(() => read(app, "sends").length === 1);
   expect(read(app, "sends")[0]).toEqual(["buildbox:b1", "[convert] the architecture map"]);
   await app.waitFor("text:The map of app is being written…");
@@ -112,7 +201,7 @@ test("Update Map by a new agent: started in that folder, the page stays", async 
   await show(app, "Fix the login form");
   await app.waitFor("text:2 things to fix in the map");
   await app.press("label:Update Map…");
-  await app.chooseMenuItem("New Agent");
+  await choose(app, "New Agent");
   await app.waitUntil(() => read(app, "creates").length === 1);
   expect(read(app, "creates")[0]).toEqual(["/home/ade/app", "", "[update] the architecture map"]);
   await app.waitFor("text:Claude Code is at it");
@@ -225,7 +314,7 @@ test("slow and failing: a map arrives while agents work, a failed ask is taken b
   await app.waitUntil(() => !read(app, "working"));
   await app.press("label:Play send fails");
   await app.press("label:Update Map…");
-  await app.chooseMenuItem("Fix the login form");
+  await choose(app, "Fix the login form");
   await app.waitUntil(() => app.shows("label:Update Map…") && read(app, "sends").length === 1);
   await app.keyboard.press("Escape");
   await app.waitUntil(() => read(app, "page") === null);
@@ -247,4 +336,42 @@ test("a block an agent has just added, from its reply: chosen, though the map he
   await app.waitUntil(() => !app.shows("text:Usage"));
   expect(read(app, "page")).toBe("/home/ade/app");
   expect(app.shows("text:Takes a little off.")).toBe(true);
+});
+
+test("in Chinese: the page, its lists and what is wrong in the map; names from the map stay as written", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  await app.press("label:/^Architecture of/");
+  await app.waitFor("text:Storefront");
+  await app.press("label:Play Chinese");
+  await app.waitFor("text:11 个模块中的 3 个 · +96 −24");
+  for (const t of ["架构", "Payments 已经没有文件了。", "src/gifts/ 中有 2 个文件不属于任何模块：card.ts, wrap.ts。", "架构图有 2 处需要修正", "不属于任何模块的改动", "14 个文件", "新增"]) expect(app.texts()).toContain(t);
+  await app.press("label:标记：未提交的改动。更改");
+  offers(app, "未提交的改动", "Fix the login form");
+  await app.keyboard.press("Escape");
+  await app.press("label:架构图操作");
+  offers(app, "打开 ARCHITECTURE.md", "提醒智能体更新架构图");
+  await app.keyboard.press("Escape");
+  await app.press("label:/^Payments, /");
+  await app.waitFor("text:被依赖");
+  expect(app.shows("label:修改…")).toBe(true);
+  await app.press("label:更新架构图…");
+  await choose(app, "Fix the login form");
+  await app.waitUntil(() => read(app, "sends").length === 1);
+});
+
+test("a filtered list by keyboard: arrows move the mark, Return asks the one marked, though others come meanwhile", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await show(app, "Fix the login form");
+  await app.waitFor("text:Storefront");
+  await app.press("label:Play many");
+  await app.press("label:Play second soon");
+  await app.press("label:Update Map…");
+  await app.type("label:Filter", "Task 1");
+  // Task 19, 18, 17, 16; and one back.
+  for (const k of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"]) await app.keyboard.press(k);
+  await app.waitUntil(() => app.texts().includes("Task 1 again"));
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => read(app, "sends").length === 1);
+  expect(read(app, "sends")[0][0]).toBe("m17");
 });

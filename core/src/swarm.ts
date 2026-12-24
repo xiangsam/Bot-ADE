@@ -257,6 +257,7 @@ Take as many workers as there are pieces that can go on at once, each worth an a
 ${runsOn(models, lead, facts)}
 
 How to run it:
+- This swarm is run by the commands above and nothing else. If a skill or another tool here also offers swarms or teams of agents, leave it alone: its members would not be on this board, and the user would not see them.
 - A worker knows only its brief: what its piece is and what it is for, what is another's, what it may work from, what form the result takes and where it goes, how to tell it is right. Give it the outcome, not the steps. It works in your folder with your permissions. A result too long for a post goes in a file, and the post says where.
 - Where a wrong result would matter, have someone who didn't make it check it: claims against their sources, numbers worked out again, an argument attacked, code run. Add that worker with \`--later\`, and have the others name it in their \`swarm done\`; it tells them what is wrong and tells you when it holds.
 - Two workers never edit the same file. For code that can't be divided so, or builds that would break each other, use \`--worktree\`: they commit there, and you bring the branches together.

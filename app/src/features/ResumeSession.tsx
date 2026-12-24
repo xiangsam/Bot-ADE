@@ -7,6 +7,7 @@ import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { isLocalSlug, isResumeOpen, localName, machineBySlug, machineName, machines, resumeSessionById, setResumeOpen } from "../store";
 import { Button } from "../ui/Button";
+import { FieldSelect } from "./NewMenu";
 import { Icon } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
@@ -30,8 +31,6 @@ export function ResumeSessionDialog() {
     busy.set(false);
     if (a) setResumeOpen(false);
   };
-  const pick = (e: any, items: { label: string; checked: boolean; onSelect: () => void; disabled?: boolean }[]) => Menu.popup(items, e?.pagePosition);
-  const field = "h-[34px] flex-row items-center gap-2 rounded-[8px] border border-input bg-field px-3 hover:bg-hover active:bg-pressed";
   return (
     <Dialog
       open={isResumeOpen()}
@@ -62,46 +61,29 @@ export function ResumeSessionDialog() {
       <View class="flex-row gap-3">
         <View class="flex-1 gap-2">
           <Text class="text-[12px] font-medium text-muted-foreground">Machine</Text>
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={`Machine: ${isLocalSlug(machine()) ? localName() : machineName(machine())}. Change`}
-            onPress={(e: any) =>
-              pick(e, [
-                { label: localName(), checked: isLocalSlug(machine()), onSelect: () => machine.set("local") },
-                ...machines()
-                  .filter((m) => m.slug !== "local")
-                  .map((m) => ({ label: m.name, checked: m.slug === machine(), disabled: m.state !== "online", onSelect: () => machine.set(m.slug) })),
-              ])
-            }
-            class={field}
-          >
-            <Icon name={isLocalSlug(machine()) ? "laptop" : "globe"} size={14} tint={tint("muted-foreground")} />
-            <Text class="flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-              {isLocalSlug(machine()) ? localName() : machineName(machine())}
-            </Text>
-            <Icon name="chevron-down" size={10} tint={tint("faint")} />
-          </View>
+          <FieldSelect
+            icon={isLocalSlug(machine()) ? "laptop" : "globe"}
+            label={isLocalSlug(machine()) ? localName() : machineName(machine())}
+            a11y={`Machine: ${isLocalSlug(machine()) ? localName() : machineName(machine())}. Change`}
+            items={() => [
+              { label: localName(), icon: "laptop" as const, checked: isLocalSlug(machine()), onSelect: () => machine.set("local") },
+              ...machines()
+                .filter((m) => m.slug !== "local")
+                .map((m) => ({ label: m.name, icon: "globe" as const, checked: m.slug === machine(), disabled: m.state !== "online", onSelect: () => machine.set(m.slug) })),
+            ]}
+          />
         </View>
         <View class="flex-1 gap-2">
           <Text class="text-[12px] font-medium text-muted-foreground">CLI</Text>
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={`CLI: ${provider() ? PROVIDER_LABEL[provider() as ProviderId] : "Find it"}. Change`}
-            onPress={(e: any) =>
-              pick(e, [
-                { label: "Find It from the ID", checked: !provider(), onSelect: () => provider.set("") },
-                ...CLIS.map((c) => ({ label: PROVIDER_LABEL[c], checked: provider() === c, onSelect: () => provider.set(c) })),
-              ])
-            }
-            class={field}
-          >
-            <Text class="flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-              {provider() ? PROVIDER_LABEL[provider() as ProviderId] : "Find it"}
-            </Text>
-            <Icon name="chevron-down" size={10} tint={tint("faint")} />
-          </View>
+          <FieldSelect
+            glyph={(provider() || undefined) as ProviderId | undefined}
+            label={provider() ? PROVIDER_LABEL[provider() as ProviderId] : "Find it"}
+            a11y={`CLI: ${provider() ? PROVIDER_LABEL[provider() as ProviderId] : "Find it"}. Change`}
+            items={() => [
+              { label: "Find It from the ID", checked: !provider(), onSelect: () => provider.set("") },
+              ...CLIS.map((c) => ({ label: PROVIDER_LABEL[c], glyph: c as ProviderId, checked: provider() === c, onSelect: () => provider.set(c) })),
+            ]}
+          />
         </View>
       </View>
       <View class="gap-2">

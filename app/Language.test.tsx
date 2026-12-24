@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { choose, offers } from "./test/choose";
 
 const OPTS = { platform: "macos", width: 700, height: 640 } as const;
 const prefs = (app: { texts(): string[] }) => app.texts().find((t) => t.startsWith("prefs: "));
@@ -28,10 +29,10 @@ test("Settings ▸ General ▸ Language: 中文 turns every pane Chinese, the CL
   texts = app.texts();
   expect(texts).toContain("行为");
   expect(texts).toContain("4 小时后");
-  for (const t of ["Model", "Permissions", "Effort", "CLI default", "Claude Code", "Codex"]) expect(texts).toContain(t);
+  for (const t of ["Model", "Permissions", "Effort", "CLI 默认", "默认模型", "Claude Code", "Codex"]) expect(texts).toContain(t);
   await app.press("label:Claude Code default Permissions");
-  expect(app.menu()!.map((e) => e.label)).toEqual(["CLI default", "Plan", "Accept edits"]);
-  await app.chooseMenuItem("Plan");
+  offers(app, "CLI 默认", "Plan", "Accept edits");
+  await choose(app, "Plan");
   await app.waitFor("text:Plan");
 
   // Machines: the header's action, this Mac, a machine's state and its menu.

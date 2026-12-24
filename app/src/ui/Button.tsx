@@ -63,6 +63,25 @@ export function Button(props: {
   );
 }
 
+/** A button's look on something else that is pressed: what opens a list (PickDown's trigger). */
+export function ButtonFace(props: { label: string; variant?: ButtonVariant; size?: ButtonSize; tooltip?: string }) {
+  const variant = () => props.variant ?? "bordered";
+  const size = () => props.size ?? "regular";
+  return (
+    <View
+      focusable
+      role="button"
+      accessibilityLabel={props.label}
+      tooltip={tip(props.tooltip)}
+      class={`flex-row items-center justify-center ${box[size()]} ${surface[variant()]} ${pressClass} focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <Text class={`${textSize[size()]} font-medium ${ink[variant()]}`} style={{ numberOfLines: 1 }}>
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
 /** An icon-only button with its name for screen readers and an optional tooltip. */
 export function IconButton(props: {
   icon: IconName;

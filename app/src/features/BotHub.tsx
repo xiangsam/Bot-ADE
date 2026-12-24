@@ -36,7 +36,7 @@ import {
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import type { Mood } from "../ui/shepherd";
-import { PullDown } from "../ui/PullDown";
+import { PickDown } from "../ui/PickMenu";
 import { keyLabel } from "../lib/commands";
 import { stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -529,19 +529,15 @@ export function RoutineSheet() {
           </View>
           <View class="min-h-[40px] flex-row items-center gap-2 px-3.5">
             <Text class="w-[64px] text-[13px] text-foreground">When</Text>
-            <PullDown
+            <PickDown
+              placement="bottom"
               label={kindLabel()}
               a11y={`Schedule: ${kindLabel()}`}
-              onPress={(ev) =>
-                Menu.popup(
-                  [
+              items={() => [
                     { label: "Daily at…", checked: s().kind === "daily", onSelect: () => set({ schedule: { kind: "daily", time: "time" in s() ? (s() as any).time : "09:00" } }) },
                     { label: "Weekdays at…", checked: s().kind === "weekdays", onSelect: () => set({ schedule: { kind: "weekdays", time: "time" in s() ? (s() as any).time : "09:00" } }) },
                     { label: "Every…", checked: s().kind === "every", onSelect: () => set({ schedule: { kind: "every", minutes: 60 } }) },
-                  ],
-                  ev?.pagePosition,
-                )
-              }
+              ]}
             />
             <If
               when={s().kind === "every"}
@@ -556,15 +552,11 @@ export function RoutineSheet() {
                 />
               }
             >
-              <PullDown
+              <PickDown
+              placement="bottom"
                 label={scheduleText(s()).replace(/^Every /, "")}
                 a11y="How often"
-                onPress={(ev) =>
-                  Menu.popup(
-                    MINUTES.map((m) => ({ label: scheduleText({ kind: "every", minutes: m }).replace(/^Every /, ""), checked: (s() as any).minutes === m, onSelect: () => set({ schedule: { kind: "every", minutes: m } }) })),
-                    ev?.pagePosition,
-                  )
-                }
+                items={() => MINUTES.map((m) => ({ label: scheduleText({ kind: "every", minutes: m }).replace(/^Every /, ""), checked: (s() as any).minutes === m, onSelect: () => set({ schedule: { kind: "every", minutes: m } }) }))}
               />
             </If>
           </View>

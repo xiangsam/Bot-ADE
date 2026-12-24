@@ -57,7 +57,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, toggleBrowser, toggleArch, archShown, archTarget, mapped, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
+  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, toggleBrowser, toggleArch, archShown, archTarget, archProjects, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -501,7 +501,7 @@ export function CommandPalette() {
     if (archTarget()) list.push({ id: "arch", label: archShown() ? "Hide Architecture" : `Show Architecture of ${archTarget()!.name}`, group: "Actions", shortcut: shortcutOf("arch"), keywords: ["map", "blocks", "structure", "design", "diagram"] });
     // The others', once looked for: a project needs no agent for its map.
     if (/arch|map|diag/i.test(query()))
-      for (const p of [...mapped(), ...projects().map((x) => ({ key: x.path, name: x.name, machine: undefined }))].filter((x, i, l) => x.key !== archTarget()?.key && l.findIndex((y) => y.key === x.key) === i).slice(0, 12))
+      for (const p of archProjects().filter((x) => x.key !== archTarget()?.key).slice(0, 12))
         list.push({ id: `arch:${p.key}`, label: `Show Architecture of ${p.name}${p.machine ? ` · ${machineName(p.machine)}` : ""}`, group: "Actions", keywords: ["map", "diagram", p.key] });
     if (a) {
       list.push({ id: "toggle", label: viewModeOf(a.id) === "chat" ? "Show Terminal" : "Show Chat", group: "Actions", shortcut: shortcutOf("switchView") });

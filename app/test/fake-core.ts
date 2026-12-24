@@ -126,6 +126,7 @@ export const state = {
     devices: [],
   } as PhoneSettings,
   /** Calls made to fail with the core's error kind (`timeout`, `machine_offline`, …), by method. */
+  projects: [{ path: "/home/ade/app", name: "app" }],
   /** How long a map takes to read, ms. */
   archSlow: 0,
   fail: {} as Record<string, string>,
@@ -240,7 +241,7 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "chat.markdown":
       return { markdown: "## You\n\nHere is the trace", chars: 26 };
     case "projects.list":
-      return [{ path: "/home/ade/app", name: "app" }];
+      return state.projects;
     case "projects.recent":
       return p.machine === "buildbox" ? [{ path: "/home/ade/tools", name: "tools", provider: "codex", lastUsed: now }] : [];
     case "fs.isDir": {
@@ -542,6 +543,11 @@ function setBuildbox(m: Partial<Machine>) {
 
 /** The scripted changes a harness's buttons play. */
 export const play = {
+  /** One more agent on this Mac, in the login agent's folder. */
+  add(a: Partial<Agent> & Pick<Agent, "id" | "title">) {
+    state.agents = [...state.agents, agent(a)];
+    emit("agents", { agents: state.agents, full: true });
+  },
   /** The login agent writes: an update of the agents at the core's shortest interval, for 4 s. */
   busy() {
     let n = 0;

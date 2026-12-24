@@ -449,10 +449,12 @@ export const attentionCount = computed(() => agents().filter(needsUser).length);
 const archSig = signal<string | null>(null);
 /** What is asked of the chat shows in the chat: the map over it goes. */
 const uncover = () => untracked(archSig) && select(untracked(selectedId));
-export function select(id: string | null) {
+/** `under`: the map open over the chat stays (what lay under it has gone; the next takes its place). */
+export function select(id: string | null, under = false) {
   const prev = selectedId();
   const covered = !!archSig();
-  archSig.set(null);
+  under &&= covered;
+  if (!under) archSig.set(null);
   if (prev === id) {
     // Come back to from the map that lay over it: seen now.
     if (covered && id && id !== keptUnread && agentsById()[id]?.unread) core.call("agents.seen", { id }).catch(() => {});
@@ -482,7 +484,7 @@ export function select(id: string | null) {
     // A remote chat still open and held is current already: no window fetched again.
     if (keptOpen.has(id) && untracked(chats)[id] && !laterCount(id) && !chatOpenFailed.has(id) && !chatOpening.has(id)) holdChat(id);
     else openChat(id);
-    core.call("agents.seen", { id }).catch(() => {});
+    if (!under) core.call("agents.seen", { id }).catch(() => {});
   }
 }
 
@@ -1415,8 +1417,6 @@ setInterval(() => {
 }, 60_000);
 export function setWorkspace(key: string | null) {
   workspaceSel.set(key);
-  // The map open is then this workspace's.
-  if (key && archSig() && mappable(key)) archSig.set(key);
   core.call("prefs.set", { workspace: key }).catch(() => {});
 }
 /** The repos agents work in, most recent first, for the workspace chips. */
@@ -1453,33 +1453,6 @@ export const placeOf = (key: string): { path: string; machine?: string } => (key
 const mappable = (key: string) => !!key && !key.startsWith("scratch:") && !placeOf(key).path.startsWith("scratch:");
 /** The workspaces that can have a map: No Project's scratch folders can't. */
 export const mapped = computed(() => workspaces().filter((w) => mappable(w.key)));
-/** The workspace a map would be of: the one open, the one chosen, the open agent's, the latest. */
-export const archTarget = computed(() => {
-  const a = selected();
-  // The one open stays named even when its last agent has gone: its map is still shown.
-  const open = archSig();
-  if (open) return mapped().find((w) => w.key === open) ?? { key: open, name: placeOf(open).path.split("/").pop() || open, activityMs: 0, attention: 0, machine: placeOf(open).machine };
-  const last = recentProjects()[0];
-  const keys = [selectedWorkspace(), a && a.role !== "bot" ? repoKey(a) : null, mapped()[0]?.key];
-  return (
-    mapped().find((w) => w.key === keys.find((k) => k && mapped().some((x) => x.key === k))) ??
-    // No agent anywhere: the project last worked in.
-    (last ? { key: last.path, name: last.name, activityMs: 0, attention: 0, machine: undefined } : undefined)
-  );
-});
-/** The workspace whose map is open over the chat. */
-export const archShown = () => archSig();
-export function showArch(key: string | null) {
-  if (key) {
-    // (First: closing Settings would take the chat under it for seen.)
-    archSig.set(key);
-    closeSettings();
-  } else {
-    select(selectedId());
-    if (selectedId()) focusComposer();
-  }
-}
-export const toggleArch = () => (archSig() ? showArch(null) : archTarget() && showArch(archTarget()!.key));
 
 /** Now, ticking each second while any agent works (for live durations). */
 const clockNow = signal(Date.now());
@@ -2848,10 +2821,12 @@ export interface Settings {
   language?: "en" | "zh";
   /** Off: an agent isn't asked to write into its project's architecture map what its turn left out. */
   archKeep?: boolean;
+  /** The project whose architecture was last looked at (its workspace key): the page opens on it. */
+  archProject?: string;
   /** Translation in the chats (translate.ts); its key is the core's, never here. */
   translate?: TranslateSettings;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels"] as const;
+const SETTING_KEYS = ["archProject", "defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -2869,6 +2844,55 @@ export function setSetting<K extends keyof Settings>(key: K, value: Settings[K])
   settingsSig.update((s) => ({ ...s, [key]: value }));
   core.call("prefs.set", { [key]: value ?? null }).catch(() => {});
 }
+// ---- which project's architecture shows (after `settings`: it keeps the last one)
+export interface ArchProject { key: string; name: string; machine?: string; /** Another has its name: `name` says the folder it is in too. */ twin?: boolean }
+/** Every project the page can show: those with agents, then the recent ones without, and the one
+ * open even when its last agent has gone. Two of one name on a machine are told apart in the name. */
+export const archProjects = computed((): ArchProject[] => {
+  const open = archSig();
+  const all: ArchProject[] = [
+    ...mapped().map((w) => ({ key: w.key, name: w.name, machine: w.machine })),
+    ...recentProjects().map((p) => ({ key: p.path, name: p.name })),
+    ...(open ? [{ key: open, name: placeOf(open).path.split("/").pop() || open, machine: placeOf(open).machine }] : []),
+  ].filter((p, i, l) => mappable(p.key) && l.findIndex((x) => x.key === p.key) === i);
+  const parts = (p: ArchProject) => placeOf(p.key).path.split("/").filter(Boolean);
+  return all.map((p) => {
+    const twins = all.filter((x) => x !== p && x.name === p.name && x.machine === p.machine).map(parts);
+    if (!twins.length) return p;
+    const mine = parts(p);
+    let n = 2;
+    while (n < mine.length && twins.some((t) => t.slice(-n).join("/") === mine.slice(-n).join("/"))) n++;
+    return { ...p, name: mine.slice(-n).join("/"), twin: true };
+  });
+});
+/** The project a map would be of: the one open, else the one last looked at. It has its own switcher
+ * and follows neither the sidebar's filter nor the chat; those only say where it starts the first time. */
+export const archTarget = computed((): ArchProject | undefined => {
+  const a = selected();
+  const open = archSig();
+  const all = archProjects();
+  if (open) return all.find((p) => p.key === open);
+  const keys = [settings().archProject, selectedWorkspace(), a && a.role !== "bot" ? repoKey(a) : null];
+  return keys.map((k) => all.find((p) => p.key === k)).find(Boolean) ?? all[0];
+});
+/** The workspace whose map is open over the chat. */
+export const archShown = () => archSig();
+/** `chosen`: this project, by name. Opening the page alone (false) keeps the one kept, which may be
+ * on a machine that isn't here yet. */
+export function showArch(key: string | null, chosen = true) {
+  if (key) {
+    // (First: closing Settings would take the chat under it for seen.)
+    archSig.set(key);
+    const kept = untracked(settings).archProject;
+    if (kept !== key && (chosen || !kept)) setSetting("archProject", key);
+    closeSettings();
+  } else {
+    select(selectedId());
+    if (selectedId()) focusComposer();
+  }
+}
+export const toggleArch = () => (archSig() ? showArch(null) : archTarget() && showArch(archTarget()!.key, false));
+
 /** Is this notification on (unset counts as on)? */
 export const notifyOn = (k: keyof NonNullable<Settings["notify"]>) => settings().notify?.[k] !== false;
 /** The chat column's widest: narrow is the old 780pt, then 900pt and 1080pt. */
@@ -2979,7 +3003,7 @@ export async function archiveAgent(id: string, method: "agents.archive" | "threa
   if (gone.has(selectedId() ?? "")) {
     const next = order.slice(i + 1).find((a) => !gone.has(a.id)) ?? order.slice(0, i).reverse().find((a) => !gone.has(a.id));
     selectedId.set(null);
-    if (next) select(next.id);
+    if (next) select(next.id, true);
   }
   agentsById.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !gone.has(k))));
   dropPicksOf(id);

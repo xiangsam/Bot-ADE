@@ -1,4 +1,5 @@
 import { expect, open, test, type App } from "nsh/test";
+import { choose, offers } from "./test/choose";
 
 const OPTS = { platform: "macos", width: 1100, height: 760 } as const;
 const callList = (app: App) => (app.texts().find((t) => t.startsWith("calls: ")) ?? "").split(" ").slice(1);
@@ -73,7 +74,7 @@ test("Copy Conversation for a remote agent uses chat.markdown and the clipboard,
   await opened(app, "Port the parser");
   // Under the latest reply: More ▸ Copy Conversation as Markdown.
   await app.press("label:More");
-  await app.chooseMenuItem("Copy Conversation as Markdown");
+  await choose(app, "Copy Conversation as Markdown");
   await app.waitUntil(() => app.clipboard() === "## You\n\nHere is the trace");
   expect(callList(app)).toContain("chat.markdown");
   expect(callList(app)).not.toContain("chat.copy");
@@ -84,8 +85,8 @@ test("New Workspace on buildbox: its projects, a path checked there, and a brows
   await app.waitFor("text:Port the parser");
   await app.press("Play new workspace");
   await app.press("label:Machine: Studio. Change");
-  expect(app.menu()!.map((e) => e.label)).toEqual(["Studio", "buildbox"]);
-  await app.chooseMenuItem("buildbox");
+  offers(app, "Studio", "buildbox");
+  await choose(app, "buildbox");
   await app.waitFor("text:Folder on buildbox");
   // The machine's projects and recent folders, the first one chosen.
   await app.waitFor("label:Use tools on buildbox");
@@ -188,7 +189,7 @@ test("a bad folder on buildbox: the picker says so, and nothing starts", async (
   await app.waitFor("text:Port the parser");
   await app.press("Play new workspace");
   await app.press("label:Machine: Studio. Change");
-  await app.chooseMenuItem("buildbox");
+  await choose(app, "buildbox");
   await app.waitFor("label:Use tools on buildbox");
   await app.clear("label:Folder on buildbox");
   await app.type("label:Folder on buildbox", "~/nope");
@@ -231,8 +232,11 @@ test("a file a reply names opens in Shepherd's viewer, read from the agent's mac
   expect(callList(app)).toContain("files.read");
   // No editor of this Mac's for a file on buildbox: only Copy Path.
   await app.press("label:File Actions");
-  expect(app.menu()!.map((e) => e.label)).toEqual(["Copy Path"]);
-  // Esc closes it.
+  offers(app, "Copy Path");
+  expect(app.shows("role:menuitem[Open in Editor]")).toBe(false);
+  // Esc closes the list, then the file.
+  await app.keyboard.press("Escape");
+  expect(app.shows("label:File src/parse.ts")).toBe(true);
   await app.keyboard.press("Escape");
   await app.waitUntil(() => !app.shows("label:File src/parse.ts"));
 });
@@ -875,7 +879,7 @@ test("Resume Session…: a session id becomes an agent, on this Mac or another m
   await app.clear("label:Session ID");
   await app.type("label:Session ID", "01a2807a");
   await app.press("label:/^Machine: .*Change$/");
-  await app.chooseMenuItem("buildbox");
+  await choose(app, "buildbox");
   await app.press("Resume");
   await app.waitFor("label:Session ID", { state: "gone" });
   await app.waitFor("text:Resumed session");

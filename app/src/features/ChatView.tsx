@@ -21,6 +21,7 @@ import { isLoopback, openPage } from "../lib/web";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
 import { Button, IconButton } from "../ui/Button";
+import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -2415,20 +2416,14 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
   const translated = () => translationOf(parts());
   // Copy takes what is shown.
   const shown = () => (translated() === "translated" || translated() === "partial" ? parts().map((p) => readText(p.key, p.text)).join("\n\n") : props.reply.text);
-  const more = (e?: { pagePosition?: { x: number; y: number } }) =>
-    Menu.popup(
-      [
-        ...(fullTime(props.reply.ts) ? [{ label: fullTime(props.reply.ts)!, disabled: true }, { type: "separator" as const }] : []),
-        { label: "Copy as Markdown", symbol: "doc.on.doc", onSelect: () => copy(shown(), "Reply") },
-        { label: "Copy as Plain Text", symbol: "doc.plaintext", onSelect: () => copy(replyPlain(shown()), "Reply") },
-        { type: "separator" as const },
-        ...(props.reply.latest && a()?.sessionId && !a()?.role
-          ? [{ label: "Fork Conversation", symbol: "arrow.triangle.branch", onSelect: () => void forkAgent(props.agent) }]
-          : []),
-        { label: "Copy Conversation as Markdown", symbol: "text.document", onSelect: () => void copyConversation(props.agent) },
-      ],
-      e?.pagePosition,
-    );
+  const more = (): PickItem[] => [
+    { label: "Copy as Markdown", icon: "copy", onSelect: () => copy(shown(), "Reply") },
+    { label: "Copy as Plain Text", icon: "doc", onSelect: () => copy(replyPlain(shown()), "Reply") },
+    { type: "separator" },
+    ...(props.reply.latest && a()?.sessionId && !a()?.role ? [{ label: "Fork Conversation", icon: "branch" as const, onSelect: () => void forkAgent(props.agent) }] : []),
+    { label: "Copy Conversation as Markdown", icon: "chat", onSelect: () => void copyConversation(props.agent) },
+    ...(fullTime(props.reply.ts) ? [{ type: "separator" as const }, { label: fullTime(props.reply.ts)!, disabled: true }] : []),
+  ];
   return (
     <View class={`-ml-1.5 mt-1 h-[26px] flex-row items-center gap-0.5 ${props.reply.latest ? "" : HOVER_ONLY}`}>
       <IconButton icon="copy" label="Copy" size="small" tone="muted" onPress={() => copy(shown(), "Reply")} />
@@ -2451,7 +2446,7 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
           }}
         />
       </If>
-      <IconButton icon="more" label="More" size="small" tone="muted" onPress={more} />
+      <PickIcon icon="more" label="More" size="small" align="start" width={280} items={more} />
       <Text class="pl-1.5 text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }} tooltip={tip(fullTime(props.reply.ts))}>
         {[clockTime(props.reply.ts), took()].filter(Boolean).join(" · ")}
       </Text>

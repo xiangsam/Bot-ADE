@@ -29,8 +29,8 @@ const MAP = {
     block("Foundation", "Database", "The one way to the tables, with migrations.", [], 10),
   ],
   problems: [
-    { kind: "gone", fix: true, block: "payments", text: "Payments has no files any more." },
-    { kind: "unowned", fix: true, text: "2 files in src/gifts/ are in no block: card.ts, wrap.ts.", files: ["src/gifts/card.ts"] },
+    { kind: "gone", fix: true, block: "payments", text: "Payments has no files any more.", say: { key: "%{name} has no files any more.", vars: { name: "Payments" } } },
+    { kind: "unowned", fix: true, text: "2 files in src/gifts/ are in no block: card.ts, wrap.ts.", say: { key: "%{n} files in %{dir} are in no block: %{files}.", vars: { n: 2, dir: "src/gifts/", files: "card.ts, wrap.ts" } }, files: ["src/gifts/card.ts"] },
     { kind: "size", fix: false, block: "goods", text: "Goods is large (14k lines). If it does more than one thing, split it." },
   ],
   touched: [
@@ -42,6 +42,7 @@ const MAP = {
   removed: [],
 };
 state.arch = { a1: MAP };
+state.projects = [...state.projects, { path: "/home/ade/blog", name: "blog" }];
 const Control = (props: { label: string; run: () => void }) => (
   <BaseButton onPress={props.run} accessibilityLabel={props.label} class="h-[14px] px-1">
     <Text class="text-[9px] text-faint">{props.label}</Text>
@@ -91,6 +92,16 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play send fails" run={() => (state.fail = { "agents.send": "failed" })} />
           <Control label="Play offline" run={play.offline} />
           <Control label="Play online" run={play.online} />
+          <Control label="Play Chinese" run={() => store.setSetting("language", "zh")} />
+        </View>
+        <View class="h-[14px] flex-row gap-1">
+          <Control label="Play twin" run={() => { state.projects = [...state.projects, { path: "/work/client/app", name: "app" }]; void store.refreshProjects(); }} />
+          <Control label="Play kept elsewhere" run={() => store.setSetting("archProject", "away:/srv/shop")} />
+          <Control label="Play archive" run={() => void store.archiveAgent(id())} />
+          <Control label="Play busy soon" run={() => void setTimeout(play.busy, 900)} />
+          <Control label="Play many" run={() => { for (let i = 1; i < 20; i++) play.add({ id: `m${i}`, title: `Task ${i}`, createdMs: Date.now() + i }); }} />
+          <Control label="Play second soon" run={() => void setTimeout(() => play.add({ id: "late", title: "Task 1 again", createdMs: Date.now() + 9e6 }), 2500)} />
+          <Control label="Play second" run={() => play.add({ id: "a2", title: "Newer one", createdMs: Date.now(), activityMs: Date.now() - 600_000 })} />
           <Control label="Play dark" run={() => store.setSetting("theme", "dark")} />
         </View>
         <View class="min-h-0 flex-1 flex-row">

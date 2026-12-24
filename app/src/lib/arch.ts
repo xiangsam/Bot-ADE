@@ -3,6 +3,7 @@
 import { signal, untracked } from "nsh";
 import { agentById, agents, errorText, machineName, placeOf, repoKey, sendMessage, toast } from "../store";
 import { core, type Agent } from "./core";
+import { tr } from "./i18n";
 
 export type ArchScope = "turn" | "uncommitted" | "branch";
 export interface ArchFile { path: string; add: number; del: number; state: "added" | "deleted" | "changed" }
@@ -22,7 +23,9 @@ export interface ArchBlock {
   /** What its ties leave out: imports that couldn't be followed, kinds of file whose imports aren't read. */
   blind?: { imports: number; kinds: string[] };
 }
-export interface ArchProblem { kind: string; fix: boolean; text: string; block?: string; to?: string; files?: string[] }
+/** A sentence as its wording and values, for tr(). */
+export interface ArchSay { key: string; vars?: Record<string, string | number | ArchSay> }
+export interface ArchProblem { kind: string; fix: boolean; text: string; say?: ArchSay; block?: string; to?: string; files?: string[] }
 export interface ArchTouched { id: string; files: ArchFile[]; add: number; del: number; map?: "new" | "edited" }
 export interface ArchView {
   state: "none" | "foreign" | "map";
@@ -84,7 +87,7 @@ const seq: Record<string, number> = {};
 const inFlight = new Set<string>();
 const failed = (e: unknown, ws: string) => {
   const { machine } = placeOf(ws);
-  return (e as { kind?: string })?.kind === "unknown_method" && machine ? `Update Shepherd's core on ${machineName(machine)} to see its architecture here.` : errorText(e, undefined, machine);
+  return (e as { kind?: string })?.kind === "unknown_method" && machine ? tr("Update Shepherd's core on %{name} to see its architecture here.", { name: machineName(machine) }) : errorText(e, undefined, machine);
 };
 const names = (v: ArchView | undefined) => JSON.stringify((v?.blocks ?? []).map((b) => [b.id, b.name]));
 /** The map again. Quiet: no spinner, and a failure keeps what shows. */
@@ -129,7 +132,7 @@ export async function askArch(ws: string, kind: ArchAsk, to: { id: string } | { 
     if (id) setTimeout(() => untracked(held)[ws]?.asked?.agent === id && put(ws, { asked: { kind, agent: id } }), 8000);
   } catch (e) {
     put(ws, { asked: undefined });
-    toast(`Couldn't ask for it: ${errorText(e, undefined, machine)}`, "error");
+    toast(tr("Couldn't ask for it: %{why}", { why: errorText(e, undefined, machine) }), "error");
   }
 }
 

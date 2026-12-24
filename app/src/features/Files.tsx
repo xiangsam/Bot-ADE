@@ -9,6 +9,7 @@ import { matchFiles, mentionText } from "../lib/mentions";
 import { openLinkedFile, agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
 import { openPage } from "../lib/web";
 import { Button, IconButton } from "../ui/Button";
+import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -214,17 +215,13 @@ export function FilesPanel(props: { id: string }) {
     setDraft(props.id, `${draft}${draft && !/\s$/.test(draft) ? " " : ""}${mentionText(x.provider, path)} `);
     focusComposer();
   };
-  const fileMenu = (path: string, at?: { x: number; y: number }) =>
-    Menu.popup(
-      [
-        { label: "Add to Message", onSelect: () => mention(path) },
-        ...(isPagePath(path) ? [{ label: "Open Page", onSelect: () => void openPage(props.id, { path }) }] : []),
-        // A remote agent's files are on its machine: no editor here can open them.
-        ...(capsOf(props.id).openIn ? [{ label: "Open in Editor", onSelect: () => openProjectFile(props.id, path) }] : []),
-        { label: "Copy Path", onSelect: () => Clipboard.writeText(path).then(() => toast("Copied the path"), () => {}) },
-      ],
-      at,
-    );
+  const fileItems = (path: string): PickItem[] => [
+    { label: "Add to Message", icon: "compose", onSelect: () => mention(path) },
+    ...(isPagePath(path) ? [{ label: "Open Page", icon: "browser" as const, onSelect: () => void openPage(props.id, { path }) }] : []),
+    // A remote agent's files are on its machine: no editor here can open them.
+    ...(capsOf(props.id).openIn ? [{ label: "Open in Editor", icon: "reveal" as const, onSelect: () => openProjectFile(props.id, path) }] : []),
+    { label: "Copy Path", icon: "copy", onSelect: () => void Clipboard.writeText(path).then(() => toast("Copied the path"), () => {}) },
+  ];
 
   return (
     <View
@@ -272,7 +269,7 @@ export function FilesPanel(props: { id: string }) {
                   accessibilityLabel={r().dir ? `${r().name}, folder` : query().trim() ? r().path : r().name}
                   accessibilityState={r().dir ? { expanded: open().has(r().path) } : { selected: chosen() === r().path }}
                   onPress={() => (r().dir ? toggleDir(r().path) : chosen.set(r().path))}
-                  onContextMenu={(e) => !r().dir && fileMenu(r().path, e.pagePosition)}
+                  onContextMenu={(e) => !r().dir && Menu.popup(fileItems(r().path).map(({ label, onSelect }) => ({ label, onSelect })), e.pagePosition)}
                   class={`mx-1.5 h-[24px] flex-row items-center gap-1.5 rounded-[5px] pr-2 ${!r().dir && chosen() === r().path ? "bg-selection" : "hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
                   style={{ paddingLeft: 6 + r().depth * 14 }}
                 >
@@ -317,7 +314,7 @@ export function FilesPanel(props: { id: string }) {
                 />
               </If>
               <Button label="Add to Message" size="small" onPress={() => mention(chosen()!)} />
-              <IconButton icon="more" label="More" size="small" tone="muted" onPress={(e?: { pagePosition?: { x: number; y: number } }) => fileMenu(chosen()!, e?.pagePosition)} />
+              <PickIcon icon="more" label="More" size="small" width={200} items={() => (chosen() ? fileItems(chosen()!) : [])} />
               <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={() => chosen.set(null)} />
             </View>
             <If
@@ -415,16 +412,13 @@ export function FileSheet() {
     if (to && (filesOf(at.id) ?? []).includes(to)) showProjectFile(at.id, to, Number(/#L(\d+)/.exec(url)?.[1]) || undefined);
     else openLinkedFile(at.id, url);
   };
-  const more = (e?: { pagePosition?: { x: number; y: number } }) => {
+  const more = (): PickItem[] => {
     const at = f();
-    if (!at) return;
-    Menu.popup(
-      [
-        ...(capsOf(at.id).openIn ? [{ label: "Open in Editor", symbol: "arrow.up.forward.app", onSelect: () => openProjectFile(at.id, at.path, at.line) }] : []),
-        { label: "Copy Path", symbol: "doc.on.doc", onSelect: () => Clipboard.writeText(at.path).then(() => toast("Copied the path"), () => {}) },
-      ],
-      e?.pagePosition,
-    );
+    if (!at) return [];
+    return [
+      ...(capsOf(at.id).openIn ? [{ label: "Open in Editor", icon: "reveal" as const, onSelect: () => openProjectFile(at.id, at.path, at.line) }] : []),
+      { label: "Copy Path", icon: "copy", onSelect: () => void Clipboard.writeText(at.path).then(() => toast("Copied the path"), () => {}) },
+    ];
   };
   // Centred on the chat's area, not the window: the sidebar's width is left out.
   const box = () => {
@@ -477,7 +471,7 @@ export function FileSheet() {
             }}
           />
         </If>
-        <IconButton icon="more" label="File Actions" size="small" tone="muted" onPress={more} />
+        <PickIcon icon="more" label="File Actions" size="small" width={200} items={more} />
         <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={closeFileSheet} />
       </View>
       <If

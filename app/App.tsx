@@ -86,6 +86,7 @@ function applicationMenu() {
   });
   // Undo Archive or plain Undo: not each keystroke in the draft.
   const undoKey = computed(() => undoArchiveInField());
+  const modeKey = computed(() => (selected() ? viewModeOf(selected()!.id) : "chat"));
   // (Whether there is a project to map: not each update of its agents.)
   const canMap = computed(() => !!archTarget());
   effect(() => {
@@ -94,7 +95,7 @@ function applicationMenu() {
     sentKey();
     gitKey();
     if (a?.worktree) worktreeList();
-    const mode = a ? viewModeOf(a.id) : "chat";
+    const mode = modeKey();
     const noChat = !a || a.provider === "shell";
     // (The Inbox has no find bar.)
     const noFind = noChat || isInboxAgent(a);

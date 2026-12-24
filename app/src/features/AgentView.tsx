@@ -8,6 +8,7 @@ import { modelLabel } from "../ui/Meter";
 import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isBrowserShown, toggleBrowser, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
+import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -172,17 +173,14 @@ function Toolbar(props: { id: string }) {
         <IconButton icon="terminal" label="Terminal" shortcut={keyLabel("terminal")} tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
       </If>
       <If when={!a()?.role && scripts().length > 0}>
-        <IconButton
+        <PickIcon
           icon="play"
           label="Run Script"
           a11y={anyRunning() ? `Run Script, ${scripts().filter((x) => x.run?.state === "running").length} running` : "Run Script"}
-          tone="muted"
           dot={anyRunning()}
-          onPress={async (e?: { pagePosition?: { x: number; y: number }; position?: { x: number; y: number } }) => {
-            // Down from the button, as Xcode's scheme menu drops from its own.
-            const at = e?.pagePosition && e.position ? { x: e.pagePosition.x - e.position.x, y: e.pagePosition.y - e.position.y + 30 } : e?.pagePosition;
-            Menu.popup(scriptsMenu(props.id, await refreshScripts(props.id)), at);
-          }}
+          width={300}
+          onOpen={() => void refreshScripts(props.id)}
+          items={() => scriptItems(props.id, scripts())}
         />
       </If>
       <If when={a()?.tasks?.length}>
@@ -219,39 +217,37 @@ function Toolbar(props: { id: string }) {
   );
 }
 
-/** A config's script shows what it runs (a cloned repo's "test" could be anything); package.json's
- * are `npm run name`, which says nothing more. */
-const withCommand = (x: ProjectScript) =>
-  x.source === "package.json" ? x.name : `${x.name} — ${x.command.length > 44 ? `${x.command.slice(0, 43)}…` : x.command}`;
-
 /** Run Script ▸ each of the project's scripts: a press runs it; a running one (or one that ran)
- * has its own menu (open its address, show its output, stop it, run it again). */
-function scriptsMenu(id: string, list: ProjectScript[]) {
+ * has its own list (open its address, show its output, stop it, run it again). */
+function scriptItems(id: string, list: ProjectScript[]): PickItem[] {
   const status = (x: ProjectScript) => {
     const r = x.run;
-    if (!r) return "";
-    if (r.state === "running") return r.url ? ` — Running · ${r.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}` : " — Running";
-    if (r.exitCode) return ` — Failed (exit ${r.exitCode})`;
-    return x.service ? " — Stopped" : " — Done";
+    // A config's script shows what it runs (a cloned repo's "test" could be anything); package.json's
+    // are `npm run name`, which says nothing more.
+    if (!r) return x.source === "package.json" ? undefined : x.command.length > 80 ? `${x.command.slice(0, 79)}…` : x.command;
+    if (r.state === "running") return r.url ? `Running · ${r.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}` : "Running";
+    if (r.exitCode) return `Failed (exit ${r.exitCode})`;
+    return x.service ? "Stopped" : "Done";
   };
   return [
-    ...list.map((x) =>
-      x.run
+    ...list.map((x): PickItem => ({
+      label: x.name,
+      detail: status(x),
+      icon: x.service ? "globe" : "play",
+      ...(x.run
         ? {
-            label: `${x.name}${status(x)}`,
-            symbol: x.service ? "server.rack" : "play",
             submenu: [
               // Beside the chat, wherever the server runs.
-              x.run.state === "running" && x.run.url ? { label: "Open Page", onSelect: () => void openPage(id, { url: x.run!.url! }) } : null,
-              { label: "Show Output", onSelect: () => select(x.run!.id) },
+              x.run.state === "running" && x.run.url ? { label: "Open Page", icon: "browser", onSelect: () => void openPage(id, { url: x.run!.url! }) } : null,
+              { label: "Show Output", icon: "terminal", onSelect: () => select(x.run!.id) },
               x.run.state === "running"
-                ? { label: "Stop", onSelect: () => void stopScriptRun(id, x.run!.id) }
-                : { label: "Run Again", onSelect: () => void runScript(id, x.name) },
+                ? { label: "Stop", icon: "stop", onSelect: () => void stopScriptRun(id, x.run!.id) }
+                : { label: "Run Again", icon: "refresh", onSelect: () => void runScript(id, x.name) },
             ],
           }
-        : { label: withCommand(x), symbol: x.service ? "server.rack" : "play", onSelect: () => void runScript(id, x.name) },
-    ),
-    { type: "separator" as const },
+        : { onSelect: () => void runScript(id, x.name) }),
+    })),
+    { type: "separator" },
     { label: `From ${list[0]?.source ?? "the project"}`, disabled: true },
   ];
 }
