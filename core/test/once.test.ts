@@ -37,3 +37,13 @@ test("one that failed is sent again; without an id (an older app) every one is s
   await sends.run("a1", MID, () => n++);
   assert.equal(n, 8);
 });
+
+test("one whose result is gone since is made again, once", async () => {
+  const sends = new SendOnce();
+  let n = 0;
+  const gone = new Set([1]);
+  const start = () => sends.run("swarm.start", "0123456789abcdef", async () => ({ id: ++n }), (r) => !gone.has(r.id));
+  assert.equal((await start()).id, 1);
+  assert.deepEqual((await Promise.all([start(), start()])).map((r) => r.id), [2, 2]);
+  assert.equal((await start()).id, 2);
+});

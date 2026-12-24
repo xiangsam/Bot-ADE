@@ -163,12 +163,31 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
   }
 }
 
-class NoSocket extends Error {}
+class NoSocket extends Error {
+  /** No core is there to answer (not running, or starting again), rather than out of a sandbox's reach. */
+  down = false;
+}
+/** How long a swarm's member waits for a core that is starting again (an update, a restart). */
+const RESTART_MS = 20_000;
+
+/** `ade swarm …`: a core on its way back is waited for; a sandbox (Codex's) that keeps `ade` off the
+ * socket still lets a member leave a file. Asked again only when it never got there. */
+async function swarmCall(p: Record<string, unknown>): Promise<unknown> {
+  for (const until = Date.now() + RESTART_MS; ; await new Promise((r) => setTimeout(r, 300))) {
+    try {
+      return await call("cli.swarm", p);
+    } catch (e) {
+      if (!(e instanceof NoSocket)) throw e;
+      if (!e.down) return mailCall(p);
+      if (Date.now() > until) throw new Error("Shepherd isn't running here now, so nothing was posted. End your turn with what you have to say: your reply is posted to the board once it is back.");
+    }
+  }
+}
 
 function call(m: string, p: Record<string, unknown>): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const sock = connect(socketPath());
-    sock.once("error", () => reject(new NoSocket("ADE isn't running (no core socket). Open ADE first.")));
+    sock.once("error", (err: NodeJS.ErrnoException) => reject(Object.assign(new NoSocket("ADE isn't running (no core socket). Open ADE first."), { down: err.code === "ENOENT" || err.code === "ECONNREFUSED" })));
     sock.setTimeout(120_000, () => {
       sock.destroy();
       reject(new Error("ADE didn't answer in time."));
@@ -203,11 +222,7 @@ if (import.meta.main) {
   try {
     const { m, p } = toRequest(process.argv.slice(2));
     if (m === "cli.swarm" && p.text === "-") p.text = readFileSync(0, "utf8");
-    // A sandbox (Codex's) that keeps `ade` off the socket still lets a swarm's member leave a file.
-    const r = await call(m, p).catch((e) => {
-      if (m === "cli.swarm" && e instanceof NoSocket) return mailCall(p);
-      throw e;
-    });
+    const r = await (m === "cli.swarm" ? swarmCall(p) : call(m, p));
     process.stdout.write(JSON.stringify(r, null, 2) + "\n");
   } catch (e: any) {
     process.stderr.write(`${e.message}\n`);

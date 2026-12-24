@@ -13,6 +13,8 @@ import { join } from "node:path";
 import type { WebSocket } from "ws";
 import type { AgentManager } from "../agents.ts";
 import { CHANGES_GIT, expandHome, portableHandlers, within, type CallCtx, type Handler } from "../handlers.ts";
+import { cliSocketLive, openCliSocket } from "../cli-socket.ts";
+import { mailDir, SwarmMail } from "../swarm.ts";
 import { b64url, CLOSE, fromB64url, respond, routeId, wsSocket, type ClientAuth, type FrameChannel, type Keypair } from "./channel.ts";
 import { deviceByKey, enrollDevice, ensurePairingDir, openPairings, readDevices, redeem, revokeDevice } from "./pairing.ts";
 import { defaultShell } from "./platform.ts";
@@ -33,11 +35,12 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "turns.restore", "git.state", "git.commit", "git.push", "git.discard", "git.pr", "git.createPr", "archive.list", "archive.restore",
   "archived.search", "sessions.list", "sessions.import", "sessions.resume", "commands.forget", "providers.models", "providers.efforts", "providers.modes",
   "fs.isDir", "fs.listDirs", "images.get", "bot.overview", "cli.dispatch", "cli.message", "cli.archive",
+  "swarms.list", "swarm.start", "swarm.board", "swarm.post", "swarm.dismiss", "swarm.pause", "swarm.resume", "swarm.end", "swarm.remove",
   "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf", "tunnel.upkeep",
 ]);
 
 /** AgentManager events every session hears; chat and terminal events are routed (see above). */
-const BROADCAST = ["agents", "worktrees", "turns", "agent.removed", "composer.fill", "notice", "connection"];
+const BROADCAST = ["agents", "worktrees", "turns", "agent.removed", "composer.fill", "notice", "connection", "swarms"];
 const ROUTED = ["chat.items", "chat.reset", "term.data", "term.closed"];
 /** At most this many handshakes at once, as many as the relay lets clients onto a route. */
 export const MAX_HANDSHAKES = 8;
@@ -114,7 +117,7 @@ export interface Session {
 }
 
 type Mgr = Pick<AgentManager, "on" | "off" | "list" | "projects" | "readScreen" | "closeChat" | "closeSubagent" | "detach" | "connected" | "hc" | "hcProblem"> &
-  Partial<Pick<AgentManager, "staleStatus" | "startUpkeep" | "stopUpkeep" | "setUpkeepRules">>;
+  Partial<Pick<AgentManager, "staleStatus" | "startUpkeep" | "stopUpkeep" | "setUpkeepRules" | "swarms" | "swarmMail" | "swarmMailOpen" | "swarmCommand">>;
 
 export class Daemon {
   readonly sessions = new Map<number, Session>();
@@ -132,6 +135,8 @@ export class Daemon {
   #unowned = new Map<string, { ev: string; d: unknown }[]>();
   #unownedBytes = 0;
   #listeners: [string, (d: any) => void][] = [];
+  /** It runs swarms: their members' `ade` command is installed and answered (startDaemon). */
+  swarms = false;
   /** Revokes this device for good (tunnel.revokeSelf): saved before it returns; set by startDaemon. */
   revokeSelf: (device: string) => void = () => {};
   /** A session started or ended (status.json). */
@@ -147,7 +152,7 @@ export class Daemon {
     // The daemon's workers report to the hub, never to a bot on this machine.
     this.#handlers = o.handlers ?? portableHandlers(o.mgr as AgentManager, { dispatcher: (_p, c) => (c.device ? `hub:${c.device}` : undefined) });
     for (const ev of [...BROADCAST, ...ROUTED]) {
-      const fn = (d: any) => this.#event(ev, d);
+      const fn = (d: any) => (ev === "swarms" && !this.swarms ? undefined : this.#event(ev, d));
       this.#listeners.push([ev, fn]);
       this.#mgr.on(ev, fn);
     }
@@ -337,6 +342,7 @@ export class Daemon {
 
   /** What a remote caller may not do whatever the method: the checks before any handler runs. */
   #guard(m: string, p: any): void {
+    if (m.startsWith("swarm.") && !this.swarms) throw fail("Swarms can't run on this machine now: ade-core's log there says why.", "refused");
     switch (m) {
       case "agents.create":
         // The bot's role, a dispatcher and scratch folders are this machine's own business.
@@ -345,6 +351,16 @@ export class Daemon {
         delete p.scratch;
         p.cwd = this.#folder(p.cwd);
         break;
+      case "swarm.start": {
+        if (p.agent !== undefined) {
+          delete p.create;
+          break;
+        }
+        // As agents.create, by what the start screen chooses and nothing else.
+        const c = p.create && typeof p.create === "object" ? p.create : {};
+        p.create = { provider: c.provider, cwd: this.#folder(c.cwd), model: c.model, mode: c.mode, effort: c.effort, fast: c.fast, worktree: c.worktree, images: c.images, files: c.files };
+        break;
+      }
       case "sessions.import":
         p.cwd = this.#folder(p.cwd);
         break;
@@ -400,6 +416,7 @@ export class Daemon {
       hcConnected: !!this.#mgr.connected,
       ...(this.#mgr.hcProblem ? { hcProblem: this.#mgr.hcProblem.error } : {}),
       caps: { reveal: false, openIn: false, pickers: false, clipboard: false },
+      swarms: this.swarms,
       device: s.device,
     };
     // Only once, right after enrollment: the hub keeps it and uses it to reach the relay.
@@ -519,6 +536,22 @@ export class Daemon {
   }
 }
 
+/** One `ade` request on a machine: `ade swarm …` from a member's terminal; the rest is the Mac's. */
+export async function swarmLine(mgr: Mgr, line: string, reply: (msg: unknown) => void): Promise<void> {
+  if (!line.trim()) return;
+  let id: unknown;
+  try {
+    const msg = JSON.parse(line);
+    id = msg?.id;
+    if (msg?.m !== "cli.swarm") throw fail("On this machine `ade` only runs `ade swarm …`. Shepherd runs on the user's Mac.", "unknown_method");
+    const p = msg.p && typeof msg.p === "object" && !Array.isArray(msg.p) ? msg.p : {};
+    const r = await mgr.swarmCommand!(p);
+    reply({ id, r: r ?? null });
+  } catch (e: any) {
+    reply({ id, e: { message: String(e?.message ?? e), kind: e?.kind ?? "error" } });
+  }
+}
+
 // ---- the daemon process ---------------------------------------------------
 
 export interface DaemonOptions {
@@ -548,10 +581,51 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
       mgr = new AgentManager();
     }
     if (!o.mgr) mgr.on("log", (s: string) => o.log(s));
+    // What a swarm's members talk through, before any agent runs: `ade` here takes `ade swarm …`
+    // from their terminals and nothing else (Shepherd, and what it may do, is on the Mac).
+    let closeSwarms = () => {};
+    let running: Daemon | undefined;
+    const team = mgr;
+    let swarms = false;
+    if (team.swarms && team.swarmCommand) {
+      try {
+        if (await cliSocketLive()) o.log("swarms: another Shepherd core answers `ade` on this account; no swarms here");
+        else {
+          const cli = await openCliSocket((line, reply) => void swarmLine(team, line, reply), o.log);
+          const mail = new SwarmMail({ dir: mailDir(), open: () => !!team.swarmMailOpen?.(), answer: (p) => team.swarmMail!(p), log: o.log });
+          mail.start();
+          // Shepherd started on this account later takes the socket: the swarms, their file and the
+          // mailbox are its own from then on.
+          team.swarms.mine = () => {
+            if (cli.mine()) return true;
+            mail.stop(false);
+            if (running) running.swarms = false;
+            o.log("swarms: another Shepherd core has taken over `ade` on this account; it runs them now");
+            return false;
+          };
+          closeSwarms = () => {
+            if (!cli.mine()) return mail.stop(false);
+            try {
+              team.swarms?.flush();
+            } finally {
+              mail.stop();
+              cli.close();
+            }
+          };
+          swarms = true;
+        }
+      } catch (e) {
+        o.log(`swarms: ${(e as Error).message}`);
+      }
+      // Another core's to run (or none's): this one neither acts on them nor writes their file.
+      team.swarms.off = !swarms;
+    }
     await mgr.start?.();
     // "Continue at" resumes and worktree cleanup, as on the Mac; routines and the dream stay there.
     mgr.startUpkeep?.({ resumeMs: t.resumeMs, cleanupFirstMs: t.cleanupFirstMs, cleanupMs: t.cleanupMs, snoozeMs: t.snoozeMs });
     const daemon = new Daemon({ mgr, log: o.log, now, tunnel: o.tunnel });
+    daemon.swarms = swarms && !team.swarms?.off;
+    running = daemon;
     const local = keypairOf(cfg);
     const route = routeOf(cfg);
     const tokens = new Map<string, string>(); // device → relayToken, until its hello
@@ -730,7 +804,13 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
         await link.stop();
         relay = "connecting";
         writeStatus();
-        (mgr as Partial<AgentManager>).state?.flush();
+        // (A disk that is full must not keep it from stopping.)
+        for (const f of [closeSwarms, () => (mgr as Partial<AgentManager>).state?.flush()])
+          try {
+            f();
+          } catch (e) {
+            o.log(`stopping: ${(e as Error).message}`);
+          }
         unlock();
       },
     };

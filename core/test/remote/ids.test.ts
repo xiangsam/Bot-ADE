@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { portableHandlers } from "../../src/handlers.ts";
 import { macHandlers } from "../../src/mac.ts";
 import { REMOTE_METHODS } from "../../src/remote/daemon.ts";
-import { checkUrl, EVENTS, METHODS, ns, split } from "../../src/remote/ids.ts";
+import { checkUrl, EVENTS, METHODS, ns, split, remoteSwarm, remoteAgent } from "../../src/remote/ids.ts";
 
 const stub: any = { list: () => [], on() {}, off() {} };
 const handlerNames = [...Object.keys(portableHandlers(stub, { dispatcher: () => undefined })), ...Object.keys(macHandlers(stub, { version: "0", logDir: "/" }))];
@@ -28,7 +28,7 @@ test("the D column is the daemon's REMOTE_METHODS, and the CLI column is the ade
 });
 
 test("Shepherd's threads, routines and dream stay on this Mac", () => {
-  for (const m of ["threads.list", "threads.create", "threads.archive", "routines.run", "dream.get", "dream.set", "dream.run", "swarm.start", "swarm.post", "swarm.end"]) {
+  for (const m of ["threads.list", "threads.create", "threads.archive", "routines.run", "dream.get", "dream.set", "dream.run"]) {
     assert.equal(METHODS[m].route, "L", m);
     assert.equal(METHODS[m].daemon, undefined, m);
     assert.equal(METHODS[m].cli, undefined, m);
@@ -56,7 +56,22 @@ test("URLs: only http(s) without spaces; localhost is marked", () => {
 
 // ---- the walker: no unhandled id-like field in what reaches the app ---------------------
 
+const SWARM = {
+  id: "sw1",
+  title: "Port it",
+  goal: "Port it all",
+  status: "active",
+  createdMs: 1,
+  updatedMs: 2,
+  coordinator: "a1",
+  seq: 2,
+  members: [{ name: "coordinator", agent: "a1" }, { name: "parser", agent: "a2", heard: 1, last: { seq: 2, ms: 2, text: "x" } }, { name: "docs" }],
+  tasks: [{ id: 1, title: "Parser", owner: "parser" }],
+  links: [{ from: "coordinator", to: "parser", n: 1 }],
+  ask: { seq: 2, from: "parser", text: "@you which?" },
+};
 const AGENT = {
+  swarm: { id: "sw1", name: "coordinator" },
   id: "a1",
   terminal: "t1",
   title: "x",
@@ -96,6 +111,15 @@ const REPLIES: Record<string, unknown> = {
   "cli.dispatch": { id: "a1", title: "x", folder: "/x" },
   "git.pr": { number: 1, url: "https://x/1" },
   "git.createPr": { number: 1, url: "https://x/1" },
+  "swarms.list": [SWARM],
+  "swarm.start": { swarm: SWARM, agent: AGENT },
+  "swarm.board": { id: "sw1", seq: 2, posts: [{ seq: 1, from: "coordinator", to: ["parser"], text: "x", ms: 1 }] },
+  "swarm.post": { seq: 3, from: "you" },
+  "swarm.dismiss": null,
+  "swarm.pause": null,
+  "swarm.resume": null,
+  "swarm.end": null,
+  "swarm.remove": null,
 };
 const EVENT_FIXTURES: Record<string, unknown> = {
   agents: { agents: [AGENT], full: true },
@@ -109,12 +133,13 @@ const EVENT_FIXTURES: Record<string, unknown> = {
   "term.closed": { stream: "d1", reason: "x" },
   "term.reset": { stream: "d1" },
   notice: { text: "x" },
+  swarms: { swarms: [SWARM] },
 };
 
 const ID_LIKE = /^(id|.*Id|stream|key|dispatcher)$/;
 /** Inside a chat row everything is the row's own (item ids, refs, a workflow's ids); a queued
  * message's key is a queue key; a to-do list's toolId is a row id. */
-const EXEMPT = [/\.items\[\d+\]/, /\.users\[\d+\]/, /\.queued\[\d+\]\.key$/, /\.todos\.toolId$/, /\.sessionId$/];
+const EXEMPT = [/\.items\[\d+\]/, /\.users\[\d+\]/, /\.queued\[\d+\]\.key$/, /\.todos\.toolId$/, /\.tasks\[\d+\]\.id$/, /\.sessionId$/];
 
 function walk(v: unknown, path: string, bad: string[]): void {
   if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${path}[${i}]`, bad));
@@ -126,6 +151,25 @@ function walk(v: unknown, path: string, bad: string[]): void {
     walk(x, p, bad);
   }
 }
+
+test("a machine's swarms are rebuilt field by field: its members' ids namespaced, what isn't as it should be left out", () => {
+  const s = remoteSwarm({ ...SWARM, machine: "local", extra: { id: "a9" }, status: "weird", seq: "9", stopped: "yes", members: [...SWARM.members, null, { agent: "a3" }, { name: "x", agent: 7, last: "no" }], tasks: "none", links: [{ from: 1, to: "x" }], ask: { seq: 1 } }, "buildbox");
+  assert.equal(s.id, "buildbox:sw1");
+  assert.equal(s.machine, "buildbox");
+  assert.equal(s.coordinator, "buildbox:a1");
+  assert.equal(s.extra, undefined);
+  assert.equal(s.status, "active");
+  assert.equal(s.seq, 0);
+  assert.deepEqual(s.members.map((m: any) => [m.name, m.agent]), [["coordinator", "buildbox:a1"], ["parser", "buildbox:a2"], ["docs", undefined], ["x", undefined]]);
+  assert.deepEqual([s.tasks, s.links, s.ask, s.stopped], [[], [], undefined, undefined]);
+  for (const bad of [null, 1, {}, { id: "sw1" }, { coordinator: "a1" }]) assert.equal(remoteSwarm(bad, "buildbox"), null);
+  assert.equal(EVENTS.swarms!({ swarms: "x" }, "buildbox", "b"), undefined);
+  const b: any = METHODS["swarm.board"].reply!({ id: "sw1", seq: 3, posts: [{ seq: 1, from: "p", to: [1, "you"], text: "x", ms: 1, kind: "evil" }, { seq: 2 }, "x"] }, "buildbox", "b");
+  assert.deepEqual(b, { id: "buildbox:sw1", seq: 3, posts: [{ seq: 1, from: "p", to: ["you"], text: "x", ms: 1 }] });
+  // An agent's place in one, too.
+  assert.deepEqual(remoteAgent({ id: "a1", swarm: { id: "sw1", name: "p", quiet: true, ask: "?", z: 1 } }, "buildbox").swarm, { id: "buildbox:sw1", name: "p", quiet: true, ask: "?" });
+  assert.equal("swarm" in remoteAgent({ id: "a1", swarm: "sw1" }, "buildbox"), false);
+});
 
 test("the walker: every id-like field of every reply and event comes back namespaced", () => {
   const x = { image: () => "", stream: (s: string) => `buildbox:${s}` };

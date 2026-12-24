@@ -170,7 +170,7 @@ export function newMenuItems(): PickItem[] {
       ? [{ label: "Install More Agents", icon: "arrow-down" as const, submenu: missing.map((c) => ({ label: `${PROVIDER_LABEL[c.id]}…`, glyph: c.id, onSelect: () => showInstall(c.id) })) }]
       : []),
     { type: "separator" as const },
-    { label: "New Swarm…", icon: "swarm" as const, onSelect: () => startNewSwarm(place && !place.machine ? { path: place.path, scratch: place.scratch } : undefined) },
+    { label: "New Swarm…", icon: "swarm" as const, onSelect: () => startNewSwarm(place) },
     { label: "New Workspace…", icon: "plus" as const, onSelect: () => setNewWorkspaceOpen(true) },
     { label: "Resume Session…", icon: "refresh" as const, onSelect: () => setResumeOpen(true) },
   ];

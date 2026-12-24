@@ -45,6 +45,8 @@ export interface Machine {
   hcConnected?: boolean;
   /** Its herdr-core is missing or too old (what to do there). */
   hcProblem?: string;
+  /** Its core runs swarms (false: it is new enough, but can't now). */
+  swarms?: boolean;
   fingerprint?: string;
   deviceFingerprint?: string;
   device?: string;
@@ -168,6 +170,7 @@ const QUICK = new Set(["archive.list", "archived.search", "agents.search", "work
 const SLOW = new Set([
   // (A message waits its turn at the terminal, up to 45 s: failed sooner, a Retry sends it twice.)
   "agents.send", "agents.sendQueued", "cli.message",
+  "swarm.start", "swarm.pause", "swarm.resume", "swarm.end", "swarm.remove",
   "agents.create", "agents.put", "agents.putChunk", "files.stageChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "sessions.resume", "scripts.run", "cli.dispatch",
   "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff",
   "git.commit", "git.push", "git.pr", "git.createPr", "git.discard", "turns.restore", "term.attach", "chat.output",
@@ -208,6 +211,8 @@ class Link {
   giveUp: NodeJS.Timeout | null = null;
   /** This machine's agents as last heard (namespaced); null before the first list. */
   agents: any[] | null = null;
+  /** Its swarms, the same way. */
+  swarms: any[] = [];
   cache = new Map<string, any[]>();
   /** What the app holds open: chats (namespaced id) and sub-agent chats (namespaced key). */
   chats = new Set<string>();
@@ -342,6 +347,7 @@ export class Hub {
       if (d.full) return this.#emitAgents(tagLocal(d.agents));
       return this.#o.emit("agents", { ...d, agents: tagLocal(d.agents) });
     }
+    if (ev === "swarms" && obj(d) && Array.isArray(d.swarms)) return this.#emitSwarms(d.swarms);
     this.#o.emit(ev, d);
   }
 
@@ -531,6 +537,12 @@ export class Hub {
     const chat = m === "chat.subagent" ? ns(slug, `${q.id}/sub/${q.ref}`) : m === "chat.subagent.page" ? String(p.key) : str(p.id) ? p.id : "";
     const out: any = spec.reply ? spec.reply(r, slug, link.rec.name, this.#rewrite(link, chat)) : r;
     if (REMOTE_AGENT.has(m) && obj(out) && str(out.id) && link.agents) link.agents = [...link.agents.filter((a) => a?.id !== out.id), out];
+    if (m === "swarm.start") {
+      if (!out?.agent) throw err(`${link.rec.name} didn't say what it started.`, "error");
+      // As an agent made there: both are in what is held here before their events come.
+      if (link.agents) link.agents = [...link.agents.filter((a) => a?.id !== out.agent.id), out.agent];
+      if (out.swarm) link.swarms = [out.swarm, ...link.swarms.filter((s) => s.id !== out.swarm.id)];
+    }
     if (m === "chat.open") link.chats.add(String(p.id));
     if (m === "chat.subagent" && obj(out) && str(out.key)) link.subs.set(out.key, { id: q.id, ref: String(q.ref) });
     if (m === "cli.dispatch" && obj(out) && str(out.id)) {
@@ -567,6 +579,8 @@ export class Hub {
       const link = this.#links.get(one);
       return link && link.state !== "removing" ? this.#fanoutOne(link, m, p, spec) : [];
     }
+    // As their events keep them: no machine is waited for.
+    if (m === "swarms.list") return this.#allSwarms((await this.#local(m, { ...p }, via)) as any[]);
     // The local answer and the machines' together: the slower of them, not the sum.
     const links = [...this.#links.values()].filter((l) => l.state !== "removing");
     const [local, ...parts] = await Promise.all([this.#local(m, { ...p }, via), ...links.map((l) => this.#fanoutOne(l, m, p, spec))]);
@@ -728,6 +742,11 @@ export class Hub {
       this.#followWorkers(link, fresh);
       return;
     }
+    if (ev === "swarms") {
+      if (!link.info?.swarms) return;
+      link.swarms = out.swarms;
+      return this.#emitSwarms();
+    }
     if (ev === "agent.removed" && link.agents) link.agents = link.agents.filter((a) => a.id !== out.id);
     this.#o.emit(ev, out);
   }
@@ -786,6 +805,22 @@ export class Hub {
     }
     const remote = [...this.#links.values()].flatMap((l) => this.#slice(l));
     this.#o.emit("agents", { agents: [...mine, ...remote], full: true });
+  }
+
+  /** This Mac's swarms, then each machine's as last heard (one out of reach keeps its own). */
+  #allSwarms(local: any[]): any[] {
+    return [...(Array.isArray(local) ? local : []), ...[...this.#links.values()].flatMap((l) => (l.state === "removing" ? [] : l.swarms))];
+  }
+  #emitSwarms(local?: any[]): void {
+    let mine = local;
+    if (!mine) {
+      try {
+        mine = (this.#o.local["swarms.list"]?.({}, { via: "app" }) as any[]) ?? [];
+      } catch {
+        mine = [];
+      }
+    }
+    this.#o.emit("swarms", { swarms: this.#allSwarms(mine) });
   }
 
   /** A machine's agents as the app sees them: marked when it is out of reach, gone once removed. */
@@ -1039,7 +1074,19 @@ export class Hub {
     const t = link.tunnel;
     if (!t) return;
     const slug = link.rec.slug;
-    const [agents, trees] = await Promise.all([t.call("agents.list"), t.call("worktrees.list").catch(() => null)]);
+    // Taken as it comes: an event right behind it has a newer list. (And before the agents, so a
+    // swarm's workers aren't drawn first as rows of their own.)
+    const swarms = !link.info?.swarms
+      ? (link.swarms.length ? ((link.swarms = []), this.#emitSwarms()) : undefined)
+      : t.call("swarms.list").then(
+          (r) => {
+            if (link.tunnel !== t) return;
+            link.swarms = METHODS["swarms.list"].reply!(r, slug, link.rec.name) as any[];
+            this.#emitSwarms();
+          },
+          (e: any) => this.#o.log(`${slug} swarms.list: ${e?.message ?? e}`),
+        );
+    const [agents, trees] = await Promise.all([t.call("agents.list"), t.call("worktrees.list").catch(() => null), swarms]);
     if (link.tunnel !== t) return;
     link.agents = METHODS["agents.list"].reply!(agents, slug, link.rec.name) as any[];
     if (trees) link.cache.set("worktrees.list", METHODS["worktrees.list"].reply!(trees, slug, link.rec.name) as any[]);
@@ -1484,6 +1531,7 @@ export class Hub {
     link.connecting = false;
     this.#setState(link, "removing");
     this.#emitAgents();
+    this.#emitSwarms();
     for (const app of [...link.streams.keys()]) {
       this.#dropStream(link, app);
       this.#o.emit("term.closed", { stream: app, reason: "removed" });
@@ -1515,6 +1563,7 @@ export class Hub {
     rmSync(join(this.#cacheRoot, slug), { recursive: true, force: true });
     this.#o.log(`${slug}: removed`);
     this.#emitAgents();
+    this.#emitSwarms();
     this.#machinesChanged(true);
   }
 
@@ -1553,6 +1602,7 @@ export class Hub {
       deviceFingerprint: fp(l.rec.device.pub),
       device: l.rec.device.id,
       relay: l.rec.relay,
+      swarms: typeof l.info?.swarms === "boolean" ? l.info.swarms : undefined,
       caps: NO_CAPS,
     };
   }

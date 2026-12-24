@@ -130,6 +130,7 @@ test("it sends the operator token and the route secret as headers, and refuses a
   });
   srv.on("upgrade", (req, sock) => {
     seen.push({ url: req.url, token: req.headers["x-ade-relay-token"] as string, auth: req.headers.authorization });
+    sock.on("error", () => {}); // (The link may drop it first.)
     sock.end("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
   });
   await new Promise<void>((res) => srv.listen(0, "127.0.0.1", res));

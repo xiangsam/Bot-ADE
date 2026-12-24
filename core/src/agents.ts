@@ -739,8 +739,18 @@ export class AgentManager extends EventEmitter {
     // (Once a swarm is finished only a turn under way may still need it: the coordinator given more to do.)
     return this.swarms.list.some((sw) => sw.members.some((m) => !m.removedMs && this.inSandbox(m.agent) && (sw.status !== "done" || this.swarmLook(m.agent!)?.state === "working")));
   }
+  /** `ade swarm …` from a member's terminal. */
+  async swarmCommand(p: Record<string, unknown>): Promise<unknown> {
+    await this.foundAgents();
+    return this.swarms.command(this.agentOfTerminal(typeof p?.caller === "string" ? p.caller : undefined), p);
+  }
+  /** A core just started finds its agents a moment later: until then every one of them is a stranger. */
+  private async foundAgents(ms = 30_000) {
+    for (const until = Date.now() + ms; !this.connected && Date.now() < until; ) await new Promise((r) => setTimeout(r, 100));
+  }
   /** `ade swarm …` left as a file: only from such a Codex. */
   async swarmMail(p: Record<string, unknown>): Promise<unknown> {
+    await this.foundAgents();
     const caller = this.agentOfTerminal(typeof p?.caller === "string" ? p.caller : undefined);
     if (!this.inSandbox(caller)) throw new HcError("Shepherd isn't running, or this agent isn't in a swarm.", "refused");
     return this.swarms.command(caller, p);
@@ -761,7 +771,7 @@ export class AgentManager extends EventEmitter {
     }
     const id = String(p.agent ?? "");
     const s = this.sessions.get(id);
-    if (!s) throw new HcError("A swarm runs on this Mac: start it from an agent here.", "not_found");
+    if (!s) throw new HcError("That agent is gone. Start the swarm from another one.", "not_found");
     if (!["claude", "codex", "pi"].includes(s.provider) || s.term.labels?.[L.role]) throw new HcError("Start a swarm from a Claude Code, Codex or Pi chat.", "refused");
     if (s.pendingPrompt) throw new HcError("It hasn't got its last message yet. Try again in a moment.", "refused");
     if (this.viewState(s) === "blocked") throw new HcError("Answer its question first.", "refused");
@@ -862,6 +872,8 @@ export class AgentManager extends EventEmitter {
     this.connected = true;
     this.hcProblem = undefined;
     this.emit("connection", { connected: true, version: hc.version });
+    // Those whose coordinator has only been found now were left out until here.
+    this.swarmsChanged();
     this.emitAll();
   }
 
@@ -1917,6 +1929,9 @@ export class AgentManager extends EventEmitter {
     return [...this.sessions.values()].map((s) => this.view(s)).sort((a, b) => b.activityMs - a.activityMs);
   }
 
+  has(id: string): boolean {
+    return this.sessions.has(id);
+  }
   private need(id: string): Session {
     const s = this.sessions.get(id);
     if (!s) throw new HcError(`no agent ${id}`, "not_found");

@@ -4,7 +4,7 @@ import { mount, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import type { Agent, Swarm, SwarmPost } from "../src/lib/core";
-import { calls, emit, installFakeCore, state } from "./fake-core";
+import { BUILDBOX, calls, emit, installFakeCore, play, state } from "./fake-core";
 
 installFakeCore();
 const t0 = Date.now() - 10 * 60_000;
@@ -71,6 +71,26 @@ const agents = (f: (a: Agent) => Agent) => {
   emit("agents", { agents: state.agents, full: true });
 };
 
+/** The same swarm, on buildbox: its members are agents there. `swarms`: its core runs them. */
+const remote = (swarms: boolean) => {
+  state.machines = state.machines.map((m) => (m.slug === "buildbox" ? { ...BUILDBOX, swarms: swarms || undefined } : m));
+  emit("machines", { machines: state.machines });
+  const there = (id: string) => `buildbox:${id}`;
+  state.agents = [
+    ...state.agents,
+    ...state.agents.filter((a) => a.swarm?.id === "sw0").map((a) => ({ ...a, id: there(a.id), machine: "buildbox", title: `${a.title} there`, swarm: { ...a.swarm!, id: there("sw0") } })),
+    { ...base, id: there("x1"), machine: "buildbox", title: "Remote changelog", activityMs: Date.now() - 3_600_000 },
+  ];
+  state.chats[there("x1")] = [{ id: "u1", kind: "user", text: "Write the changelog" }];
+  state.chats[there("a1")] = state.chats.a1!;
+  if (swarms) {
+    state.boards[there("sw0")] = state.boards.sw0!;
+    state.swarms = [...state.swarms, { ...swarm, id: there("sw0"), machine: "buildbox", title: "Remote suite", coordinator: there("a1"), members: swarm.members.map((m) => ({ ...m, agent: m.agent && there(m.agent) })), ask: { seq: 3, from: "fixtures", text: "@you is it yours?" } }];
+  }
+  emit("swarms", { swarms: state.swarms });
+  emit("agents", { agents: state.agents, full: true });
+};
+
 const Control = (props: { label: string; run: () => void }) => (
   <BaseButton onPress={props.run} accessibilityLabel={props.label} class="h-[14px] px-1">
     <Text class="text-[9px] text-faint">{props.label}</Text>
@@ -108,6 +128,16 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play select other" run={() => store.select("x1")} />
           <Control label="Play select lead" run={() => store.select("a1")} />
           <Control label="Play archive lead" run={() => void store.archiveAgent("a1")} />
+          <Control label="Play remote" run={() => remote(true)} />
+          <Control label="Play old remote" run={() => remote(false)} />
+          <Control label="Play select remote" run={() => store.select("buildbox:a1")} />
+          <Control label="Play select remote other" run={() => store.select("buildbox:x1")} />
+          <Control label="Play remote new" run={() => store.startNewSwarm({ path: "/home/ade/app", machine: "buildbox" })} />
+          <Control label="Play away" run={() => play.offline()} />
+          <Control label="Play back" run={() => play.online()} />
+          <Control label="Play slow" run={() => void (state.slowSwarm = 900)} />
+          <Control label="Play lose a start" run={() => void (state.loseStarts = 1)} />
+          <Control label="Play lose a post" run={() => void (state.losePosts = 1)} />
           <Control label="Play many" run={() => {
             const names = ["parser", "lexer", "docs-writer", "reviewer", "release-notes", "benchmarks", "windows-port"];
             const more = names.map((n, i) => member(`m${i}`, n, { state: i % 2 ? "working" : "idle", workingSinceMs: Date.now() - 20_000 }));

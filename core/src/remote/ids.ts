@@ -6,7 +6,8 @@
 // events are rebuilt here field by field, image paths never pass through as they are, and URLs
 // keep only http(s).
 
-export type IdKind = "A" | "K" | "S" | "W" | "R";
+/** A: agent; K: sub-agent key; S: terminal stream; W: worktree; R: archived agent; T: swarm (team). */
+export type IdKind = "A" | "K" | "S" | "W" | "R" | "T";
 /** I: by its id; M: by `machine`; F: fanned out; L: this Mac only; X: local ids only; H: the hub's own. */
 export type Route = "I" | "M" | "F" | "L" | "X" | "H" | "control";
 
@@ -81,6 +82,9 @@ export function remoteAgent(a: any, slug: string): any {
   if (Array.isArray(o.queued)) out.queued = o.queued.map((q: any) => (obj(q) ? { ...q, images: arr(q.images).map(() => "") } : q));
   // The bot lives on the Mac; a machine can't make one of its agents look like it.
   if (out.role === "bot") delete out.role;
+  const sw = obj(o.swarm);
+  if (sw && str(sw.id) && str(sw.name)) out.swarm = { id: ns(slug, sw.id), name: sw.name, ...(sw.quiet === true ? { quiet: true } : {}), ...(str(sw.ask) ? { ask: sw.ask } : {}) };
+  else delete out.swarm;
   delete out.machineState;
   return out;
 }
@@ -100,6 +104,60 @@ export function remoteArchived(a: any, slug: string): any {
   if (o.dispatcher !== undefined) out.dispatcher = nsIf(slug, o.dispatcher);
   return out;
 }
+
+const num = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+const numIf = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
+const objs = (x: unknown): any[] => arr(x).filter(obj);
+const KINDS = new Set(["brief", "done", "reply", "monitor"]);
+
+/** A swarm that runs on a machine: its members are that machine's agents. */
+export function remoteSwarm(s: any, slug: string): any {
+  const o = obj(s);
+  if (!o || !str(o.id) || !str(o.coordinator)) return null;
+  const ask = obj(o.ask);
+  return {
+    id: ns(slug, o.id),
+    machine: slug,
+    title: str(o.title) ? o.title : "Swarm",
+    goal: str(o.goal) ? o.goal : "",
+    status: o.status === "paused" || o.status === "done" ? o.status : "active",
+    createdMs: num(o.createdMs),
+    updatedMs: num(o.updatedMs),
+    endedMs: numIf(o.endedMs),
+    summary: str(o.summary) ? o.summary : undefined,
+    coordinator: ns(slug, o.coordinator),
+    seq: num(o.seq),
+    members: objs(o.members)
+      .filter((m) => str(m.name))
+      .map((m) => ({
+        name: m.name,
+        agent: nsIf(slug, m.agent),
+        removed: m.removed === true || undefined,
+        heard: numIf(m.heard),
+        last: obj(m.last) && str(m.last.text) ? { seq: num(m.last.seq), ms: num(m.last.ms), text: m.last.text } : undefined,
+      })),
+    // (A task's id is its number on that board.)
+    tasks: objs(o.tasks)
+      .filter((t) => str(t.title) && typeof t.id === "number")
+      .map((t) => ({ id: t.id, title: t.title, owner: str(t.owner) ? t.owner : "", doneMs: numIf(t.doneMs), ...(t.dropped === true ? { dropped: true } : {}) })),
+    links: objs(o.links)
+      .filter((l) => str(l.from) && str(l.to))
+      .map((l) => ({ from: l.from, to: l.to, n: num(l.n) })),
+    ask: ask && str(ask.from) && str(ask.text) ? { seq: num(ask.seq), from: ask.from, text: ask.text, ...(numIf(ask.of) ? { of: ask.of } : {}) } : undefined,
+    stopped: o.stopped === true || undefined,
+    stalled: o.stalled === true || undefined,
+  };
+}
+
+/** Posts of a machine's board. */
+const remotePosts = (r: any, slug: string) => {
+  const o = obj(r);
+  if (!o || !str(o.id)) return null;
+  const posts = objs(o.posts)
+    .filter((p) => str(p.from) && str(p.text) && typeof p.seq === "number")
+    .map((p) => ({ seq: p.seq, from: p.from, to: arr(p.to).filter(str), text: p.text, ms: num(p.ms), ...(KINDS.has(p.kind) ? { kind: p.kind } : {}) }));
+  return { id: ns(slug, o.id), seq: num(o.seq), posts };
+};
 
 const list = (f: (x: any, slug: string) => any) => (r: any, slug: string) => arr(r).map((x) => f(x, slug)).filter(Boolean);
 
@@ -151,6 +209,8 @@ const A = { id: "A" } as const;
 const I = (o: Partial<MethodSpec> = {}): MethodSpec => ({ route: "I", params: A, daemon: true, ...o });
 const M = (o: Partial<MethodSpec> = {}): MethodSpec => ({ route: "M", daemon: true, ...o });
 const F = (o: Partial<MethodSpec> = {}): MethodSpec => ({ route: "F", daemon: true, ...o });
+/** By a swarm's id. What it answers is of no use here: the `swarms` event says what changed. */
+const T = (o: Partial<MethodSpec> = {}): MethodSpec => I({ params: { id: "T" }, reply: () => null, ...o });
 const LOCAL: MethodSpec = { route: "L" };
 const HUB = (cli = false): MethodSpec => ({ route: "H", ...(cli ? { cli } : {}) });
 const CONTROL: MethodSpec = { route: "control", daemon: true };
@@ -239,16 +299,23 @@ export const METHODS: Record<string, MethodSpec> = table({
   "dream.get": LOCAL,
   "dream.set": LOCAL,
   "dream.run": LOCAL,
-  // Swarms: their members are this Mac's agents.
-  "swarms.list": LOCAL,
-  "swarm.start": LOCAL,
-  "swarm.board": LOCAL,
-  "swarm.post": LOCAL,
-  "swarm.dismiss": LOCAL,
-  "swarm.pause": LOCAL,
-  "swarm.resume": LOCAL,
-  "swarm.end": LOCAL,
-  "swarm.remove": LOCAL,
+  // Swarms: each runs whole on one machine, its members that machine's agents (the hub keeps each
+  // machine's list as its events say, and never asks for it to answer the app).
+  "swarms.list": F({ reply: list(remoteSwarm) }),
+  // By the agent that is to coordinate it, or by `machine` for one in a new chat.
+  "swarm.start": M({
+    params: { agent: "A" },
+    keep: ["agent", "create", "task", "images", "mid"],
+    reply: (r, slug) => (obj(r) ? { swarm: remoteSwarm(r.swarm, slug) ?? undefined, agent: remoteAgent(r.agent, slug) } : null),
+  }),
+  "swarm.board": T({ reply: remotePosts }),
+  "swarm.post": T(),
+  "swarm.dismiss": T(),
+  "swarm.pause": T(),
+  "swarm.resume": T(),
+  "swarm.end": T(),
+  "swarm.remove": T(),
+  // `ade swarm …` reaches the core of the machine it runs on, by its own socket: never forwarded.
   "cli.swarm": { route: "L", cli: true },
   "scripts.list": I({ reply: scriptsReply }),
   "scripts.run": I({ reply: (r, slug) => remoteAgent(urlOf(r), slug) }),
@@ -370,6 +437,8 @@ export const EVENTS: Record<string, EventFn | null> = table<EventFn | null>({
     const o = obj(d);
     return o ? { ...o, agents: list(remoteAgent)(o.agents, slug) } : undefined;
   },
+  // Every swarm of that machine: the hub puts them beside the others'.
+  swarms: (d, slug) => (obj(d) && Array.isArray(d.swarms) ? { swarms: list(remoteSwarm)(d.swarms, slug) } : undefined),
   // The app fetches that machine's list again (worktrees.list with its `machine`).
   worktrees: (_d, slug) => ({ machine: slug }),
   turns: idEvent,

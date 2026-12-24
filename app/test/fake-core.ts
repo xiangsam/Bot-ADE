@@ -122,6 +122,12 @@ export const state = {
   offlineAfterCheck: false,
   /** The swarms and their boards (test/SwarmHarness.tsx fills them). */
   swarms: [] as Swarm[],
+  /** Every swarm call takes this long. */
+  slowSwarm: 0,
+  /** This many of the next starts happen, and get no answer. */
+  loseStarts: 0,
+  /** This many of the next posts get no answer. */
+  losePosts: 0,
   /** Reading a board fails. */
   loseBoards: false,
   boards: {} as Record<string, SwarmPost[]>,
@@ -146,6 +152,7 @@ function away(p: any): boolean {
 async function handle(m: string, p: any): Promise<unknown> {
   if (state.fail[m]) throw fail(state.fail[m], `${m} failed`);
   if (away(p) && !m.startsWith("machines.")) throw fail("machine_offline", "The machine is offline");
+  if (state.slowSwarm && m.startsWith("swarm.")) await new Promise((r) => setTimeout(r, state.slowSwarm));
   switch (m) {
     case "hello":
       return { connected: true, hc: "0.1.23", logs: "/work/.ade/logs/core.log", machines: state.machines, pendingRevokes: state.revokes };
@@ -395,8 +402,10 @@ async function handle(m: string, p: any): Promise<unknown> {
     }
     case "swarm.start": {
       if (String(p.task).includes("[refused]")) throw fail("refused", "It already coordinates a swarm.");
-      const a = p.agent ? state.agents.find((x) => x.id === p.agent)! : agent({ id: `n${state.agents.length}`, title: p.task, cwd: p.create.cwd, items: 0 });
-      const s: Swarm = { id: `sw${state.swarms.length + 1}`, title: String(p.task).slice(0, 40), goal: p.task, status: "active", createdMs: Date.now(), updatedMs: Date.now(), coordinator: a.id, seq: 0, members: [{ name: "coordinator", agent: a.id }], tasks: [], links: [] };
+      if (state.loseStarts && state.loseStarts--) throw fail("timeout", "buildbox didn't answer in time.");
+      const a = p.agent ? state.agents.find((x) => x.id === p.agent)! : agent({ id: `${p.machine ? `${p.machine}:` : ""}n${state.agents.length}`, title: p.task, cwd: p.create.cwd, machine: p.machine ?? "local", items: 0 });
+      const on = a.machine && a.machine !== "local" ? a.machine : undefined;
+      const s: Swarm = { id: `${on ? `${on}:` : ""}sw${state.swarms.length + 1}`, machine: on, title: String(p.task).slice(0, 40), goal: p.task, status: "active", createdMs: Date.now(), updatedMs: Date.now(), coordinator: a.id, seq: 0, members: [{ name: "coordinator", agent: a.id }], tasks: [], links: [] };
       state.swarms = [s, ...state.swarms];
       const led = { ...a, state: "working" as const, turn: a.turn + 1, workingSinceMs: Date.now(), swarm: { id: s.id, name: "coordinator" } };
       state.agents = p.agent ? state.agents.map((x) => (x.id === a.id ? led : x)) : [...state.agents, led];
@@ -406,6 +415,7 @@ async function handle(m: string, p: any): Promise<unknown> {
       return { swarm: s, agent: led };
     }
     case "swarm.post":
+      if (state.losePosts && state.losePosts--) throw fail("timeout", "buildbox didn't answer in time.");
       if (m === "swarm.post" && p.ask && state.swarms.find((s) => s.id === p.id)?.ask?.seq !== p.ask) throw fail("refused", "The question you were answering is closed.");
     case "swarm.dismiss":
     case "swarm.pause":

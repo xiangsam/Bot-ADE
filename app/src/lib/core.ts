@@ -127,6 +127,8 @@ export interface SwarmNote {
 /** Several agents on one task, talking on one board (`swarms.list`, the `swarms` event). */
 export interface Swarm {
   id: string;
+  /** The machine it runs on, when that isn't this Mac (its members are agents there). */
+  machine?: string;
   title: string;
   goal: string;
   status: "active" | "paused" | "done";
@@ -193,6 +195,8 @@ export interface Machine {
   /** This Mac's device id on the machine ("d_7f3a…"), which `ade-core serve devices rm` takes. */
   device?: string;
   relay?: { endpoint: string; useTls: boolean };
+  /** Its core runs swarms (this Mac's always does; an older one there doesn't say so). */
+  swarms?: boolean;
   caps: MachineCaps;
 }
 /** What a pairing link says, before it is used (`machines.parse`). */

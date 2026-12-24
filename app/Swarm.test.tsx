@@ -283,3 +283,145 @@ test("an answer to a question that closed comes back, and Return alone never giv
   await app.waitUntil(() => asked().length === 3);
   expect(asked()).toEqual([7, 7, 6]);
 });
+
+const remote = async () => {
+  const app = await start();
+  await app.press("label:Play remote");
+  await app.press("label:Play select remote");
+  await app.waitFor("label:/^Swarm Remote suite/");
+  return app;
+};
+
+test("a swarm on another machine: its board, a post, and its workers under its coordinator", async () => {
+  const app = await remote();
+  await show(app);
+  await app.waitFor("text:/6 posts/");
+  await app.waitFor("label:Reply to fixtures");
+  await app.type("label:Message the swarm", "all yours");
+  await app.press("label:Post");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.post" && p.id === "buildbox:sw0" && p.ask === 3 && p.text === "all yours"));
+  // The one here is as it was.
+  await app.press("label:Play select lead");
+  await app.waitFor("label:/^Swarm Speed up the test suite/");
+});
+
+test("its machine away: the swarm stays as it was, offline, with nothing to press; back, its board is read again", async () => {
+  const app = await remote();
+  await show(app);
+  await app.waitFor("text:/6 posts/");
+  await app.press("label:Play away");
+  await app.waitFor("label:/^Swarm Remote suite, Offline/");
+  await app.waitFor("label:Reply to fixtures", { state: "gone" });
+  expect(app.shows("text:waiting for your reply")).toBe(false);
+  await app.waitFor("text:/6 posts/");
+  const boards = () => JSON.parse(readout(app, "boards")).length;
+  const read = boards();
+  await app.type("label:Message the swarm", "hello");
+  await app.keyboard.press("Enter");
+  await app.wait(100);
+  expect(swarmCalls(app).some(([m]) => m === "swarm.post")).toBe(false);
+  await app.press("label:Play back");
+  await app.waitUntil(() => boards() > read);
+  expect(JSON.parse(readout(app, "boards")).at(-1)).toBe(0);
+  await app.waitFor("label:Reply to fixtures");
+});
+
+test("/swarm in a remote agent's chat starts one there; on an older core it says what to do", async () => {
+  const app = await start();
+  await app.press("label:Play old remote");
+  await app.press("label:Play select remote other");
+  await app.waitUntil(() => readout(app, "selected") === "buildbox:x1");
+  await app.type("label:Message", "/swarm go");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => readout(app, "toasts").includes("Update Shepherd's core on buildbox"));
+  expect(readout(app, "draft")).toBe("/swarm go");
+  const other = await start();
+  await other.press("label:Play remote");
+  await other.press("label:Play select remote other");
+  await other.waitUntil(() => readout(other, "selected") === "buildbox:x1");
+  await other.type("label:Message", "/swarm go");
+  await other.keyboard.press("Enter");
+  await other.waitUntil(() => swarmCalls(other).some(([m, p]) => m === "swarm.start" && p.agent === "buildbox:x1" && p.task === "go"));
+  await other.waitFor("text:Started a swarm");
+});
+
+test("New Swarm in a remote workspace starts it on that machine", async () => {
+  const app = await start();
+  await app.press("label:Play remote");
+  await app.press("label:Play remote new");
+  await app.waitFor("label:Starts a Swarm");
+  await app.type("label:/^First message/", "Port the parser");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => swarmCalls(app).some(([m, p]) => m === "swarm.start" && p.machine === "buildbox" && p.create.cwd === "/home/ade/app" && p.create.machine === undefined));
+  await app.waitUntil(() => readout(app, "selected").startsWith("buildbox:n"));
+});
+
+test("a post whose answer was lost is posted again as the same one", async () => {
+  const app = await remote();
+  await show(app);
+  await app.press("label:Play lose a post");
+  await app.type("label:Message the swarm", "use Rust");
+  await app.press("label:Post");
+  const mids = () => swarmCalls(app).filter(([m]) => m === "swarm.post").map(([, p]) => p.mid);
+  await app.waitUntil(() => mids().length === 1 && readout(app, "toasts").includes("Couldn't post"));
+  await app.wait(100);
+  await app.press("label:Post");
+  await app.waitUntil(() => mids().length === 2);
+  expect(mids()[0]).toBe(mids()[1]);
+});
+
+test("a slow machine: what was pressed is dimmed and said; back online, the board stays while it is read again", async () => {
+  const app = await remote();
+  await show(app);
+  await app.waitFor("text:/6 posts/");
+  await app.press("label:Play slow");
+  await app.press("label:Pause Swarm");
+  await app.waitFor("label:/^Swarm Remote suite, Pausing…/");
+  await app.waitFor("label:Continue Swarm");
+  expect(swarmCalls(app).filter(([m]) => m === "swarm.pause").length).toBe(1);
+  expect(app.shows("text:Pausing…")).toBe(false);
+  await app.press("label:Play away");
+  await app.waitFor("label:/^Swarm Remote suite, Offline/");
+  const boards = () => JSON.parse(readout(app, "boards"));
+  const read = boards().length;
+  await app.press("label:Play back");
+  await app.wait(200);
+  expect(app.shows("text:/6 posts/")).toBe(true);
+  await app.waitUntil(() => boards().length > read);
+  expect(boards().at(-1)).toBe(0);
+  await app.wait(1200);
+  expect(app.shows("text:/6 posts/")).toBe(true);
+  expect(boards().length).toBe(read + 1);
+});
+
+test("New Swarm where the core is too old starts nothing and says why", async () => {
+  const app = await start();
+  await app.press("label:Play old remote");
+  await app.press("label:Play remote new");
+  await app.waitFor("label:/^Update Shepherd's core on buildbox/");
+  await app.type("label:/^First message/", "Port it");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => readout(app, "toasts").includes("Update Shepherd's core on buildbox"));
+  expect(readout(app, "selected")).toBe("");
+  expect(swarmCalls(app).length).toBe(0);
+  // Turned off, it is a plain agent again.
+  await app.press("label:/^Update Shepherd's core on buildbox/");
+  await app.waitFor("label:/^Update Shepherd's core on buildbox/", { state: "gone" });
+});
+
+test("a start whose answer was lost is asked again as the same one", async () => {
+  const app = await start();
+  await app.press("label:Play remote");
+  await app.press("label:Play remote new");
+  await app.waitFor("label:Starts a Swarm");
+  await app.press("label:Play lose a start");
+  await app.type("label:/^First message/", "Port it");
+  const mids = () => swarmCalls(app).filter(([m]) => m === "swarm.start").map(([, p]) => p.mid);
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => readout(app, "toasts").includes("Couldn't start the swarm"));
+  await app.wait(100);
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => mids().length === 2);
+  expect(mids()[0]).toBe(mids()[1]);
+  expect(!!mids()[0]).toBe(true);
+});

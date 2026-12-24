@@ -5,7 +5,7 @@ import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from 
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { installedOn, lastProvider, newScratch, startHere } from "./NewMenu";
-import { createSwarm, newAsSwarm, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm } from "../store";
+import { createSwarm, newAsSwarm, noSwarmsText, swarmsOn, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm } from "../store";
 import { swarmTask } from "../lib/swarms";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
@@ -151,12 +151,15 @@ export function EmptyState() {
   const modeName = () => modes()?.options.find((o) => o.id === mode())?.label ?? `Default ${(modes()?.label ?? "mode").toLowerCase()}`;
   const missing = () => (machine() ? !installedOn(provider(), machine()) : cliMissing(provider()));
   // As a swarm: the button (or New Swarm…) turned it on, or the message begins with /swarm.
-  const canSwarm = () => provider() !== "shell" && !machine();
+  const canSwarm = () => provider() !== "shell" && swarmsOn(machine());
+  /** Asked for where none can run: the button stays, dimmed, and says why; Return says it too. */
+  const cannot = () => newAsSwarm() && provider() !== "shell" && !swarmsOn(machine());
   const swarming = () => canSwarm() && (newAsSwarm() || swarmTask(text()) !== undefined);
   // New Swarm… after a terminal, or a CLI that isn't here: one that can coordinate.
   effect(() => {
-    if (!newAsSwarm() || (provider() !== "shell" && !cliMissing(provider()))) return;
-    const can = (["claude", "codex", "pi"] as const).find((p) => !cliMissing(p));
+    const lacks = (p: "claude" | "codex" | "pi") => (machine() ? !installedOn(p, machine()) : cliMissing(p));
+    if (!newAsSwarm() || (provider() !== "shell" && !lacks(provider() as "claude" | "codex" | "pi"))) return;
+    const can = (["claude", "codex", "pi"] as const).find((p) => !lacks(p));
     if (can) lastProvider.set(can);
   });
   /** `original`: the first message as typed (its translation failed). */
@@ -164,7 +167,7 @@ export function EmptyState() {
     const typedText = text().trim();
     if (busy() || !ready()) return;
     const asked = swarmTask(typedText);
-    if (asked !== undefined && machine() && provider() !== "shell") return toast("A swarm runs on this Mac: choose a project here.", "info");
+    if (cannot() || (asked !== undefined && provider() !== "shell" && !swarmsOn(machine()))) return toast(noSwarmsText(machine()), "info");
     const swarm = swarming();
     const prompt = swarm ? asked ?? typedText : typedText;
     if (swarm && !prompt) return toast("Say what the swarm should do", "info");
@@ -188,7 +191,7 @@ export function EmptyState() {
       const lostFiles = failedAttachments(NEW_DRAFT);
       const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !uploading(), typedText);
       if (!said) return;
-      if (swarm && machine()) return void toast("A swarm runs on this Mac: choose a project here.", "info");
+      if (swarm && !swarmsOn(machine())) return void toast(noSwarmsText(machine()), "info");
       if (failedAttachments(NEW_DRAFT) !== lostFiles) {
         clearOut(NEW_DRAFT);
         return void toast("Not started: a file couldn't be attached. Your message is still in the field.", "error");
@@ -220,7 +223,7 @@ export function EmptyState() {
       for (const f of sent) removeAttachment(NEW_DRAFT, f.key);
       const at = Date.now();
       const extra = { images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) };
-      const a = swarm ? await createSwarm({ ...p, ...extra }, first.text) : await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
+      const a = swarm ? await createSwarm({ ...p, ...extra }, first.text, JSON.stringify([p, prompt, sent.map((f) => f.path)])) : await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
       if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
       // Gone to another agent while it started: they stay there.
       if (a && !selectedAgentId() && !again()) select(a.id);
@@ -388,10 +391,11 @@ export function EmptyState() {
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}
             <View class="shrink-0 flex-row items-center gap-1">
-            <If when={canSwarm()}>
+            <If when={canSwarm() || cannot()}>
               <IconButton
                 icon="swarm"
-                label={swarming() ? "Starts a Swarm" : "Start a Swarm"}
+                label={cannot() ? noSwarmsText(machine()) : swarming() ? "Starts a Swarm" : "Start a Swarm"}
+                class={cannot() ? "opacity-40" : ""}
                 tone={swarming() ? "accent" : "muted"}
                 size="small"
                 selected={swarming()}

@@ -3,12 +3,11 @@
 //   core → app: {"id":1,"r":...} | {"id":1,"e":{"message","kind"}} | {"ev":"agents","d":{...}}
 // Every request goes through the hub (remote/hub.ts): this Mac's agents, plus those of the
 // machines paired with it. With none paired, it is this Mac's handlers and nothing else.
-import { appendFileSync, chmodSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { createServer } from "node:net";
 import { AgentManager } from "./agents.ts";
-import { installCli, socketPath } from "./bot.ts";
+import { openCliSocket } from "./cli-socket.ts";
 import { CHANGES_GIT, portableHandlers } from "./handlers.ts";
 import { pruneImages } from "./images.ts";
 import { macHandlers } from "./mac.ts";
@@ -111,7 +110,6 @@ mail.start();
 ending.push(() => mail.stop(), () => mgr.swarms.flush());
 
 // The `ade` command's way in: a socket only this user can open, with what the bot may do.
-let sockIno: number | undefined;
 const CLI_METHODS = new Set([
   "hello",
   "bot.overview",
@@ -133,28 +131,13 @@ const CLI_METHODS = new Set([
   "machines.list",
   "cli.swarm",
 ]);
-try {
-  installCli();
-  const sock = socketPath();
-  rmSync(sock, { force: true });
-  const server = createServer((conn) => {
-    const lines = createInterface({ input: conn });
-    lines.on("line", (line) => handle(line, (m) => conn.write(JSON.stringify(m) + "\n"), CLI_METHODS));
-    conn.on("error", () => {});
-  });
-  server.listen(sock, () => {
-    chmodSync(sock, 0o600);
-    sockIno = statSync(sock).ino;
-  });
-  server.unref();
-} catch (e: any) {
-  log("cli socket", e?.message);
-}
+let closeCli = () => {};
+openCliSocket((line, reply) => void handle(line, reply, CLI_METHODS), (e) => log(e)).then(
+  (s) => void (closeCli = s.close),
+  (e: any) => log("cli socket", e?.message),
+);
 rl.on("close", () => {
-  // Only this core's socket: a newer core may already have made its own at the same path.
-  try {
-    if (sockIno && statSync(socketPath()).ino === sockIno) rmSync(socketPath(), { force: true });
-  } catch {}
+  closeCli();
   // A state that can't be saved (a full disk) must not keep the core running without its app.
   for (const f of [() => mgr.state.flush(), ...ending])
     try {

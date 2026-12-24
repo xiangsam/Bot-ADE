@@ -36,7 +36,7 @@ export function attentionNotes(
     if (!was || was === a.state || looking(a.id)) continue;
     const id = `agent:${a.id}`;
     // Another machine's agent says where it runs: "buildbox · Fix tests needs you".
-    const title = isRemote(a) ? `${machineName(a.machine)} · ${a.title}` : workerIn(a) ? `${workerIn(a)!.title} · ${a.swarm!.name}` : a.title;
+    const title = `${isRemote(a) ? `${machineName(a.machine)} · ` : ""}${workerIn(a) ? `${workerIn(a)!.title} · ${a.swarm!.name}` : a.title}`;
     if (a.state === "blocked") {
       const q = a.prompt?.question.split("\n")[0] || a.statusMsg;
       out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
@@ -59,7 +59,8 @@ export function swarmNotes(prev: Map<string, string>, next: readonly Swarm[], lo
     const now = swarmAsks(s) ? (s.ask ? `ask:${s.ask.seq}` : s.stopped ? "stopped" : "stalled") : "";
     prev.set(s.id, now);
     if (was === undefined || !now || now === was || looking(s.coordinator)) continue;
-    out.push({ id: `agent:${s.coordinator}`, title: s.ask ? `${s.title} waits for your reply` : s.stopped ? `${s.title} stopped` : `${s.title} has gone quiet`, body: clipLine(s.ask?.text) || (s.stopped ? "Its coordinator's CLI ended. Open its chat to resume it." : "Its members stopped with the task unfinished."), urgent: true, kind: "needs" });
+    const title = isRemote(s) ? `${machineName(s.machine)} · ${s.title}` : s.title;
+    out.push({ id: `agent:${s.coordinator}`, title: s.ask ? `${title} waits for your reply` : s.stopped ? `${title} stopped` : `${title} has gone quiet`, body: clipLine(s.ask?.text) || (s.stopped ? "Its coordinator's CLI ended. Open its chat to resume it." : "Its members stopped with the task unfinished."), urgent: true, kind: "needs" });
   }
   return out;
 }

@@ -72,6 +72,8 @@ import { shownState,
   setDraft,
   slashCommandsOf,
   startSwarmFrom,
+  swarmsOn,
+  noSwarmsText,
   type SlashCommand,
   setViewMode,
   withAttachments,
@@ -595,7 +597,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     const a = agentById(id);
     if (!a) return;
     if (a.role) return void toast("Start a swarm from a coding agent's chat, or with New Swarm…", "info");
-    if (isRemote(a)) return void toast("A swarm runs on this Mac: start it from an agent here.", "info");
+    if (!swarmsOn(a.machine)) return void toast(noSwarmsText(a.machine), "info");
     if (!task) return void toast("Say what the swarm should do: /swarm <task>", "info");
     if (busy()) return void toast("Wait until this turn ends, then start the swarm.", "info");
     let words = task, sentIn: string | undefined;
@@ -713,7 +715,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const inSwarm = () => !!props.agent.swarm && (!leadsSwarm(props.agent) || swarmOf(props.agent)?.status !== "done");
   const commands = () => {
     const own = slashCommandsOf(props.agent.id);
-    return props.agent.role || props.agent.provider === "shell" || isRemote(props.agent) || inSwarm() ? own : [SWARM_COMMAND, ...own.filter((c) => c.name !== SWARM_COMMAND.name)];
+    return props.agent.role || props.agent.provider === "shell" || !swarmsOn(props.agent.machine) || inSwarm() ? own : [SWARM_COMMAND, ...own.filter((c) => c.name !== SWARM_COMMAND.name)];
   };
   const slashSel = signal(0);
   const slashHidden = signal<string | null>(null);

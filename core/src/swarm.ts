@@ -29,6 +29,8 @@ export interface SwarmPost {
   kind?: PostKind;
   /** A question to the user (it names @you) that they answered or dismissed. */
   settled?: boolean;
+  /** The app's id for the user's post: sent again after a lost answer, it is this one. */
+  mid?: string;
 }
 export interface SwarmTask {
   id: number;
@@ -303,6 +305,14 @@ const sound = (x: any): x is Swarm =>
 
 export class Swarms {
   list: Swarm[] = [];
+  /** Another core runs these: nothing is done with them here, and their file is left alone. */
+  off = false;
+  /** Whether they are still this core's to run: asked before each pass and each save. */
+  mine: () => boolean = () => true;
+  private given(): boolean {
+    if (!this.off && !this.mine()) this.off = true;
+    return this.off;
+  }
   private path: string;
   private host: SwarmHost;
   private timer?: ReturnType<typeof setTimeout>;
@@ -344,6 +354,7 @@ export class Swarms {
   flush() {
     clearTimeout(this.timer);
     this.timer = undefined;
+    if (this.given()) return;
     mkdirSync(dirname(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.list), { mode: 0o600 });
@@ -563,8 +574,10 @@ export class Swarms {
 
   /** The user's post from the board: to whom it names; else it answers the question they were shown
    * (`ask`, its post), else it is the coordinator's. A paused swarm goes on with it. */
-  userPost(id: string, text: string, ask?: number): SwarmPost {
+  userPost(id: string, text: string, ask?: number, mid?: unknown): SwarmPost {
     const sw = this.need(id);
+    const had = typeof mid === "string" && mid ? sw.posts.find((p) => p.mid === mid) : undefined;
+    if (had) return had;
     const t = this.words(text, POST_MAX, "the message");
     const now = this.of(sw.members[0]!.agent)?.swarm;
     if (now && now !== sw) throw err(`This swarm is over: its coordinator now leads “${now.title}”. Post there.`);
@@ -586,7 +599,9 @@ export class Swarms {
     if (named.length || !shown) this.settle(sw, to);
     else shown.settled = true;
     const several = !named.length && open.filter((p) => p.from === asker).length > 1;
-    return this.post(sw, "you", several ? `(To #${shown!.seq}, “${oneLine(shown!.text.replace(/^(?:@(?:you|user)[,:]?\s+)+/i, ""), 120)}”) ${t}` : t, { to });
+    const p = this.post(sw, "you", several ? `(To #${shown!.seq}, “${oneLine(shown!.text.replace(/^(?:@(?:you|user)[,:]?\s+)+/i, ""), 120)}”) ${t}` : t, { to });
+    if (typeof mid === "string" && /^[\w-]{8,64}$/.test(mid)) p.mid = mid;
+    return p;
   }
   /** The user wrote to an agent in its own chat: that answers what it asked them, and the turn is
    * theirs. Written to the coordinator, it may be meant for a worker's question, which only the user
@@ -887,6 +902,7 @@ export class Swarms {
 
   /** Every 1.5 s, while herdr-core is connected: who finished a turn, whom to wake, who is stuck. */
   tick(now = Date.now()) {
+    if (this.given()) return;
     for (const sw of this.list) {
       try {
         this.step(sw, now);
@@ -962,11 +978,14 @@ export class Swarms {
       // A worker's turns stay the board's until the user writes to it; the coordinator's next may be the user's.
       if (lead) m.woken = false;
       // It ended its turn without a word on the board: its reply is what it has to say.
-      // (A bare OK is its way to say there was nothing to do.)
-      const reply = !lead && !m.spoke && sw.status === "active" ? lastWords(v) : undefined;
+      // (A bare OK is its way to say there was nothing to do.) One that speaks to the user is a
+      // question to them, as on the board; of the coordinator's, only that is news to anyone.
+      const said = !m.spoke && sw.status === "active" ? lastWords(v) : undefined;
+      const toUser = /^[\s>*_]*@(?:you|user)(?![A-Za-z0-9-]|\.[A-Za-z]|['’][A-Za-z]|\/(?!@))/i.test(said ?? "");
+      const reply = lead && !toUser ? undefined : said;
       const was = this.before.get(key);
       if (reply && !(was && was.turn === v.turn && was.reply === reply)) {
-        this.post(sw, m.name, snippet(reply, 6000), { kind: "reply", to: [COORDINATOR] });
+        this.post(sw, m.name, snippet(reply, 6000), { kind: "reply", to: [...(lead ? [] : [COORDINATOR]), ...(toUser ? ["you"] : [])] });
         return;
       }
     }
@@ -1000,7 +1019,7 @@ export class Swarms {
           if (!posts.length) return;
         }
       }
-      if (m !== sw.members[0]) this.before.set(key, { turn: v.turn, reply: lastWords(v) });
+      this.before.set(key, { turn: v.turn, reply: lastWords(v) });
       const was = { woken: m.woken, spoke: m.spoke };
       this.sending.add(key);
       m.woken = true;
@@ -1171,10 +1190,11 @@ export class SwarmMail {
     this.timer ??= setInterval(() => void this.look(), ms);
     this.timer.unref?.();
   }
-  stop() {
+  /** `mine`: its folder goes too (another core may have it by now). */
+  stop(mine = true) {
     clearInterval(this.timer);
     this.timer = undefined;
-    rmSync(this.o.dir, { recursive: true, force: true });
+    if (mine) rmSync(this.o.dir, { recursive: true, force: true });
   }
   /** The requests waiting, each answered in a file beside it. */
   async look() {
@@ -1209,7 +1229,9 @@ export class SwarmMail {
 }
 
 /** `ade`'s side: leaves a request and waits for its answer. */
-export async function mailCall(p: Record<string, unknown>, dir = mailDir(), timeout = 90_000): Promise<unknown> {
+export async function mailCall(p: Record<string, unknown>, dir = mailDir(), timeout = 90_000, restart = 20_000): Promise<unknown> {
+  // (Gone for a moment while the core starts again.)
+  for (const until = Date.now() + restart; !mailReady(dir) && Date.now() < until; ) await new Promise((r) => setTimeout(r, 300));
   if (!mailReady(dir)) throw new Error("Shepherd can't be reached from this sandbox. End your turn with what you have to say: your reply is posted to the board for you.");
   const id = randomUUID();
   try {

@@ -115,7 +115,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
   // A coordinator that rests while its swarm goes on: its row says how the swarm stands.
   const swarm = () => (leadsSwarm(a()) && !busy() && a().state !== "blocked" && a().state !== "error" ? swarmOf(a()) : undefined);
   const asks = () => swarmAsks(swarm()) || (swarm()?.status === "active" && swarmWorkers(a()).some((w) => w.state === "blocked" || w.state === "error"));
-  const teamBusy = () => (swarm() && swarm()!.status !== "done" && !asks() ? swarmWorkers(a()).filter((w) => w.state === "working" || w.state === "starting") : []);
+  const teamBusy = () => (swarm() && swarm()!.status !== "done" && !asks() && !away() ? swarmWorkers(a()).filter((w) => w.state === "working" || w.state === "starting") : []);
   const since = () => Math.min(...teamBusy().map((w) => w.workingSinceMs ?? clock()));
   const own = () => !asks() && !teamBusy().length;
   return (
@@ -230,7 +230,8 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
   // Its machine out of reach: dimmed, and the tooltip says since when.
   const offline = () => agentOffline(a());
   // One list for every machine: a remote row names its machine, small, after its title.
-  const badge = () => isRemote(a());
+  // (Under its coordinator, whose row says it.)
+  const badge = () => isRemote(a()) && !props.nested;
   const hovered = signal(false);
   // In a swarm: a worker goes by its name there; the coordinator's row folds and unfolds them.
   const title = () => (props.nested ? (a().swarm?.name ?? a().title) : a().title);
@@ -238,6 +239,8 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
   const open = () => !!team() && swarmUnfolded(team()!);
   const swarmWords = () => {
     const s = props.nested ? undefined : team();
+    // (Its machine away, the row says that; how the swarm stood isn't current.)
+    if (s && offline()) return "Swarm";
     if (s) return `${s.status === "done" ? "Swarm finished" : s.status === "paused" ? "Swarm paused" : swarmAsks(s) ? "Swarm waits for your reply" : "Swarm"}${s.status !== "done" && countsText(swarmCounts(s, agentById)) ? `, ${countsText(swarmCounts(s, agentById))}` : ""}`;
     const w = workerIn(a());
     return w ? `in the swarm “${w.title}”` : "";

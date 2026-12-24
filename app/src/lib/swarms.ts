@@ -71,6 +71,9 @@ export const boardFailed = (id: string) => !!failedSig()[id];
 const setFailed = (id: string, on: boolean) => {
   if (!!untracked(failedSig)[id] !== on) failedSig.update((m) => ({ ...m, [id]: on }));
 };
+/** Boards to read again from the start: shown as they were until then. */
+const staleSig = signal<Record<string, true>>({});
+export const boardStale = (id: string) => !!staleSig()[id];
 /** Counts each time the boards were forgotten: an answer asked for before it is dropped. */
 let era = 0;
 /** How many posts the app keeps of one board: as many as the core. */
@@ -79,22 +82,24 @@ const KEPT = 500;
 export async function loadBoard(id: string, tries = 3): Promise<void> {
   if (loading.has(id)) return;
   loading.add(id);
-  let again = false, lost = false;
+  let again = false, lost = false, grew = false;
   const mine = era;
   setFailed(id, false);
   try {
-    const have = untracked(boards)[id];
-    const since = have?.at(-1)?.seq ?? 0;
+    const anew = !!untracked(staleSig)[id];
+    const since = anew ? 0 : (untracked(boards)[id]?.at(-1)?.seq ?? 0);
     const r = await core.call<{ id: string; seq: number; posts: SwarmPost[] }>("swarm.board", { id, since });
     if (mine === era) batch(() => {
-      const now = untracked(boards)[id];
+      const now = anew ? undefined : untracked(boards)[id];
+      if (anew) staleSig.update(({ [id]: _, ...rest }) => rest);
       const fresh = (r?.posts ?? []).filter((p) => p.seq > (now?.at(-1)?.seq ?? 0));
+      grew = fresh.length > 0;
       if (!now || fresh.length) boards.update((m) => ({ ...m, [id]: [...(now ?? []), ...fresh].slice(-KEPT) }));
       // First seen in this run of the app: none of it is new.
       if (untracked(seenSig)[id] === undefined) seenSig.update((m) => ({ ...m, [id]: r?.seq ?? 0 }));
     });
     // (Only while it brings something: a count ahead of its posts isn't chased.)
-    again = mine !== era || (!!r?.posts?.length && (untracked(() => swarmById(id))?.seq ?? 0) > r.seq);
+    again = mine !== era || (grew && (untracked(() => swarmById(id))?.seq ?? 0) > r.seq);
   } catch {
     // The core restarted, or a call was lost: a moment later, again.
     lost = true;
@@ -107,10 +112,12 @@ export async function loadBoard(id: string, tries = 3): Promise<void> {
   await new Promise((r) => setTimeout(r, 1200));
   return loadBoard(id, tries - 1);
 }
-/** A core that restarted may have counted on: every board is read again from the start when shown. */
-export const forgetBoards = () => {
+/** A core that restarted may have counted on: every board is read again from the start when shown.
+ * (What was read stays in view meanwhile.) `machine`: only those of the swarms there. */
+export const forgetBoards = (machine?: string) => {
   era++;
-  boards.set({});
+  const ids = Object.keys(untracked(boards)).filter((id) => !machine || id.startsWith(`${machine}:`));
+  if (ids.length) staleSig.update((m) => ({ ...m, ...Object.fromEntries(ids.map((id) => [id, true as const])) }));
 };
 
 /** The last post seen of each board: the "New" line goes after it. */

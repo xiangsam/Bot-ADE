@@ -486,3 +486,114 @@ test("an older manager without upkeep rules answers tunnel.upkeep with unknown_m
   hub.close();
   d.stop();
 });
+
+test("swarms on a machine: `ade swarm` from a member's terminal is answered there, and nothing else is", async () => {
+  const { AgentManager } = await import("../../src/agents.ts");
+  const { cliPath, socketPath } = await import("../../src/bot.ts");
+  const h = join(scratch, "swarms");
+  const io = { home: h, out: () => {}, err: () => {}, stdin: async () => "op-token-swarms-0123456789abcdef", isTTY: false };
+  assert.equal(await runServe(["init", "--relay", "127.0.0.1:9", "--relay-token-file", "-"], io), 0);
+  const mgr: any = new AgentManager();
+  mgr.start = async () => {};
+  mgr.connected = true;
+  let n = 0;
+  const runs: any[] = [];
+  mgr.hc = {
+    async call(m: string, p: any) {
+      if (m !== "terminal.run") return {};
+      runs.push(p);
+      return { address: `t${++n}`, state: "live", labels: p.labels, cwd: p.cwd, created_ms: Date.now() - 60_000, status: { state: "idle" } };
+    },
+  };
+  const d = await startDaemon({ home: h, log: () => {}, mgr, timing: { pollMs: 60_000, baseBackoffMs: 60_000 } });
+  const ade = (terminal: string, ...args: string[]) =>
+    new Promise<{ code: number | null; out: string }>((res) => {
+      const c = spawn(cliPath(), args, { env: { ...process.env, HC_TERMINAL_ID: terminal, HERDR_PANE_ID: "" }, stdio: ["ignore", "pipe", "pipe"] });
+      children.push(c);
+      let out = "";
+      c.stdout!.on("data", (b) => (out += b));
+      c.stderr!.on("data", (b) => (out += b));
+      c.on("close", (code) => res({ code, out }));
+    });
+  try {
+    const [a, b] = memoryFrames();
+    d.daemon.addSession(b, "d_swarm1");
+    const hub = new Tunnel(a, { role: "hub", pingMs: 1e9 });
+    const events: any[] = [];
+    hub.onEvent((ev, x) => ev === "swarms" && events.push(x));
+    assert.equal(((await hub.call("tunnel.hello", {})) as any).swarms, true);
+    await until(() => existsSync(socketPath()));
+    assert.equal(statSync(socketPath()).mode & 0o777, 0o600);
+    // What the start screen doesn't choose is dropped; the folder is checked as for any agent.
+    const r: any = await hub.call("swarm.start", { create: { provider: "claude", cwd: "~/proj", mode: "plan", role: "bot", dispatcher: "x", swarm: "sw0/x", scratch: true }, task: "Port it" });
+    assert.equal(r.agent.swarm.name, "coordinator");
+    assert.equal(r.agent.role, undefined);
+    assert.equal(runs[0].cwd, join(home, "proj"));
+    assert.equal(runs[0].labels["ade-swarm"], undefined);
+    assert.ok(runs[0].argv.includes(`Bash(${cliPath()} swarm:*)`), "its `ade swarm` needs no asking");
+    await assert.rejects(hub.call("swarm.start", { create: { provider: "claude", cwd: join(scratch, "nowhere") }, task: "x" }), (e: any) => e.kind === "not_found");
+    await assert.rejects(hub.call("swarm.start", { create: { provider: "shell", cwd: "~/proj" }, task: "x" }), /can coordinate/);
+    const add = await ade("t1", "swarm", "add", "parser", "Write the parser");
+    assert.equal(add.code, 0, add.out);
+    assert.equal(mgr.swarms.views()[0].members[1].name, "parser");
+    await until(() => events.some((e) => e.swarms[0]?.members.length === 2));
+    const board: any = await hub.call("swarm.board", { id: r.swarm.id, since: 0 });
+    assert.ok(board.posts.some((p: any) => /Write the parser/.test(p.text)));
+    // Posted again under the same id (its answer was lost): once on the board.
+    for (let i = 0; i < 2; i++) await hub.call("swarm.post", { id: r.swarm.id, text: "Use Rust", mid: "0123456789abcdef" });
+    assert.equal(((await hub.call("swarm.board", { id: r.swarm.id })) as any).posts.filter((p: any) => p.text === "Use Rust").length, 1);
+    // Not a member; not a swarm's command.
+    assert.notEqual((await ade("t99", "swarm", "status")).code, 0);
+    const other = await ade("t1", "overview");
+    assert.notEqual(other.code, 0);
+    assert.match(other.out, /only runs `ade swarm/);
+    hub.close();
+  } finally {
+    await d.stop();
+    for (const x of mgr.sessions.values()) x.tail?.stop();
+  }
+  assert.equal(existsSync(socketPath()), false, "gone with the daemon");
+  // Posted while the daemon starts again (an update): it gets there, though its agents are found later still.
+  const late = ade("t1", "swarm", "post", "said during the restart");
+  await tick(700);
+  mgr.connected = false;
+  const d2 = await startDaemon({ home: h, log: () => {}, mgr, timing: { pollMs: 60_000, baseBackoffMs: 60_000 } });
+  setTimeout(() => (mgr.connected = true), 600);
+  const got = await late;
+  assert.equal(got.code, 0, got.out);
+  assert.ok(mgr.swarms.list[0].posts.some((p: any) => p.text === "said during the restart"));
+  await d2.stop();
+  // Shepherd itself runs on this account: its socket, mailbox and swarms are its own.
+  const { openCliSocket } = await import("../../src/cli-socket.ts");
+  const own = await openCliSocket(() => {}, () => {});
+  const file = join(process.env.ADE_HOME!, "swarms.json");
+  writeFileSync(file, "[]");
+  const d3 = await startDaemon({ home: h, log: () => {}, mgr, timing: { pollMs: 60_000, baseBackoffMs: 60_000 } });
+  assert.equal(d3.daemon.swarms, false);
+  await d3.stop();
+  assert.equal(statSync(file).size, 2, "left as the other core has it");
+  assert.equal(own.mine(), true, "still its own socket");
+  own.close();
+  // Started while the daemon runs, it takes them over: the daemon stops saving and running them at once.
+  const d4 = await startDaemon({ home: h, log: () => {}, mgr, timing: { pollMs: 60_000, baseBackoffMs: 60_000 } });
+  assert.equal(d4.daemon.swarms, true);
+  const [x, y] = memoryFrames();
+  d4.daemon.addSession(y, "d_swarm2");
+  const hub = new Tunnel(x, { role: "hub", pingMs: 1e9 });
+  const app = await openCliSocket(() => {}, () => {});
+  writeFileSync(file, "[]");
+  mgr.swarms.userPost(mgr.swarms.list[0].id, "changed here too late");
+  mgr.swarms.flush();
+  assert.equal(statSync(file).size, 2, "not written over");
+  assert.equal(d4.daemon.swarms, false);
+  await assert.rejects(hub.call("swarm.post", { id: mgr.swarms.list[0].id, text: "x" }), /can't run on this machine now/);
+  hub.close();
+  await d4.stop();
+  assert.equal(app.mine(), true);
+  app.close();
+  mgr.swarms.off = false;
+  mgr.swarms.mine = () => true;
+  mgr.swarms.flush();
+  for (const x of mgr.sessions.values()) x.tail?.stop();
+  assert.ok(existsSync(join(process.env.ADE_HOME!, "swarms.json")), "the swarms are saved");
+});

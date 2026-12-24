@@ -624,4 +624,11 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - **An answer goes to the question it was begun for**, never to the next one: closed meanwhile, it is refused and the text
   stays. In little room the strip gives up, in order: the counts and Coordinator, "name in", "waiting for your reply" beside
   "profiler needs you", then the ring; under 340 pt the question's buttons go under it.
+- **On another machine** (v0.18.110) a swarm runs whole on that machine, started from an agent or a workspace there: the
+  same strip, pane and rows. Its machine away, it stays as it last was: "Offline" on the strip, "buildbox offline since
+  14:02" in the pane, no orange on them, no Reply or Dismiss, the pane's buttons dimmed, hollow dots on the map; back, the
+  board is read again, and what was there stays in view meanwhile. (The sidebar keeps its rule for any remote agent: one
+  that needed the user stays under Needs You, dimmed.) What was pressed and takes over 250 ms is dimmed, and the strip and
+  pane say "Pausing…". Where the core there is too old, `/swarm` isn't listed, and typed it says to update it; with New
+  Swarm… on, the start screen's button is dimmed and says so, and nothing starts. No swarm spans two machines.
 - **iPhone:** no board; a question stands on the coordinator ("Needs you") and over its field.

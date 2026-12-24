@@ -74,6 +74,7 @@ test("routing: every I and M row reaches the machine with its ids stripped; L an
   box.methods = fallback;
   box.methods["term.attach"] = () => ({ stream: "d9" });
   box.methods["chat.output"] = () => ({ text: "x", kept: true, total: 1 });
+  box.methods["swarm.start"] = () => ({ agent: { id: "a7" } });
   const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
   try {
     await online(k);
@@ -520,6 +521,80 @@ test("pairing: parse shows a preview; pair connects with ct, enrolls with pt, sa
     assert.equal(recs[0].relayToken, "RT2");
     // The old device was online: it was told to drop itself there.
     await until(() => box.names().includes("tunnel.revokeSelf"), 3_000, "old device revoked");
+  } finally {
+    await k.done();
+  }
+});
+
+const SW = (id: string, lead: string, extra: any = {}) => ({ id, title: id, goal: "g", status: "active", createdMs: 1, updatedMs: 1, coordinator: lead, seq: 1, members: [{ name: "coordinator", agent: lead }, { name: "p", agent: `${lead}w` }], tasks: [], links: [], ...extra });
+
+test("swarms: each machine's beside this Mac's, kept by its events, and still there while it is away", async () => {
+  const box = new FakeMachine({ "swarms.list": () => [SW("sw1", "a1")], "agents.list": () => [{ id: "a1", swarm: { id: "sw1", name: "coordinator" } }] });
+  const hello = box.methods["tunnel.hello"]!;
+  box.methods["tunnel.hello"] = (p) => ({ ...(hello(p) as any), swarms: true });
+  const old = new FakeMachine();
+  const local = { "agents.list": () => [], "swarms.list": () => [SW("sw9", "l1")], hello: () => ({}) };
+  const k = makeHub({ recs: [record("buildbox"), record("oldbox")], machines: { buildbox: box, oldbox: old }, local });
+  const ids = (l: any) => l.map((s: any) => s.id);
+  try {
+    await until(() => state(k, "buildbox") === "online" && state(k, "oldbox") === "online");
+    await until(() => k.of("swarms").some((d) => ids(d.swarms).includes("buildbox:sw1")));
+    const m = (s: string) => k.hub.machines().find((x) => x.slug === s)!;
+    assert.equal(m("buildbox").swarms, true);
+    assert.equal(m("oldbox").swarms, undefined);
+    assert.ok(!old.names().includes("swarms.list"), "a core that has none isn't asked");
+    // Before its agents, so its workers aren't rows of their own first.
+    const evs = k.events.filter((e) => (e.ev === "swarms" && ids(e.d.swarms).includes("buildbox:sw1")) || (e.ev === "agents" && e.d.agents.some((a: any) => a.id === "buildbox:a1")));
+    assert.equal(evs[0]!.ev, "swarms");
+    // The app's list waits for no machine.
+    box.calls = [];
+    assert.deepEqual(ids(await k.hub.request("swarms.list", {}, "app")), ["sw9", "buildbox:sw1"]);
+    assert.deepEqual(box.calls, []);
+    // This Mac's news doesn't drop the machine's, nor the other way round.
+    k.hub.localEvent("swarms", { swarms: [SW("sw8", "l1")] });
+    assert.deepEqual(ids(k.of("swarms").at(-1).swarms), ["sw8", "buildbox:sw1"]);
+    box.emit("swarms", { swarms: [SW("sw2", "a1"), SW("sw1", "a1", { status: "done" })] });
+    await until(() => ids(k.of("swarms").at(-1).swarms).includes("buildbox:sw2"));
+    assert.deepEqual(ids(k.of("swarms").at(-1).swarms), ["sw9", "buildbox:sw2", "buildbox:sw1"]);
+    // Out of reach: kept, but nothing can be done with it.
+    box.refuse = "route_offline";
+    box.tunnel!.close(1001, "");
+    await until(() => state(k, "buildbox") === "offline");
+    assert.deepEqual(ids(await k.hub.request("swarms.list", {}, "app")), ["sw9", "buildbox:sw2", "buildbox:sw1"]);
+    await assert.rejects(k.hub.request("swarm.post", { id: "buildbox:sw2", text: "x" }, "app"), (e: any) => e.kind === "machine_offline");
+  } finally {
+    await k.done();
+  }
+});
+
+test("a swarm started on a machine: from an agent there or in a new one; its commands go there by its id", async () => {
+  const box = new FakeMachine({
+    "swarm.start": (p) => ({ swarm: SW("sw3", p.agent ?? "n1"), agent: { id: p.agent ?? "n1", swarm: { id: "sw3", name: "coordinator" } } }),
+    "swarm.post": () => ({ seq: 2 }),
+    "swarm.board": (p) => ({ id: p.id, seq: 1, posts: [] }),
+  });
+  let here = 0;
+  const local = { "agents.list": () => [], "swarms.list": () => [], hello: () => ({}), "swarm.start": () => void here++ };
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box }, local });
+  try {
+    await until(() => k.of("agents").length > 0);
+    const r: any = await k.hub.request("swarm.start", { machine: "buildbox", create: { provider: "claude", cwd: "~/app" }, task: "Port it" }, "app");
+    assert.deepEqual(box.last("swarm.start"), { create: { provider: "claude", cwd: "~/app" }, task: "Port it" });
+    assert.deepEqual([r.swarm.id, r.agent.id, r.agent.swarm.id, r.agent.machine], ["buildbox:sw3", "buildbox:n1", "buildbox:sw3", "buildbox"]);
+    // Both are in the lists at once, whenever their events come.
+    assert.deepEqual(((await k.hub.request("swarms.list", {}, "app")) as any[]).map((s) => s.id), ["buildbox:sw3"]);
+    assert.ok(((await k.hub.request("agents.list", {}, "app")) as any[]).some((a) => a.id === "buildbox:n1"));
+    await k.hub.request("swarm.start", { agent: "buildbox:a1", task: "Go", images: ["/f/x.png"] }, "app");
+    assert.deepEqual(box.last("swarm.start"), { agent: "a1", task: "Go", images: ["/f/x.png"] });
+    await k.hub.request("swarm.post", { id: "buildbox:sw3", text: "hi", ask: 4, mid: "m1" }, "app");
+    assert.deepEqual(box.last("swarm.post"), { id: "sw3", text: "hi", ask: 4, mid: "m1" });
+    assert.equal(((await k.hub.request("swarm.board", { id: "buildbox:sw3", since: 0 }, "app")) as any).id, "buildbox:sw3");
+    assert.equal(here, 0);
+    await k.hub.request("swarm.start", { create: { provider: "claude", cwd: "/x" }, task: "Here" }, "app");
+    assert.equal(here, 1);
+    // The bot starts none, there or here.
+    await assert.rejects(k.hub.request("swarm.start", { machine: "buildbox", task: "x" }, "cli"), (e: any) => e.kind === "unknown_method");
+    await assert.rejects(k.hub.request("cli.swarm", { machine: "buildbox" }, "cli"), (e: any) => e.kind === "remote_unsupported");
   } finally {
     await k.done();
   }

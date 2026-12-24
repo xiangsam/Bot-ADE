@@ -210,6 +210,70 @@ test("a worker that ends its turn without a post has its reply posted; one that 
   assert.equal(sw.posts.filter((p) => p.kind === "reply").length, 1);
 });
 
+test("a reply that speaks to @you is a question to the user, a worker's and the coordinator's own", async () => {
+  const w = world();
+  const sw = start(w);
+  await w.run("lead", { verb: "add", name: "p", text: "Go" });
+  w.ends("lead");
+  w.ends("a1", "@you What should an empty list give: 0 or NaN?");
+  await w.pass();
+  assert.deepEqual(sw.posts.at(-1)!.to, ["coordinator", "you"]);
+  assert.deepEqual([w.sw.view(sw).ask!.from, w.sw.view(sw).ask!.text], ["p", "@you What should an empty list give: 0 or NaN?"]);
+  w.sw.userPost(sw.id, "0", w.sw.view(sw).ask!.seq);
+  assert.equal(w.sw.view(sw).ask, undefined);
+  // The coordinator, woken by the board, turns to the user in its reply alone.
+  await w.pass();
+  w.ends("lead", "@you, may I drop SQLite?");
+  await w.pass();
+  assert.deepEqual([sw.posts.at(-1)!.from, sw.posts.at(-1)!.to], ["coordinator", ["you"]]);
+  assert.equal(w.sw.view(sw).ask!.from, "coordinator");
+  assert.equal(w.sw.tag("lead", w.agents.get("lead").turn)!.quiet, undefined, "news to the user");
+  w.sw.dismiss(sw.id);
+  // Any other reply of the coordinator's stays in its chat; one that speaks of the user asks nothing.
+  const n = sw.posts.length;
+  await w.run("a1", { verb: "post", text: "@coordinator done with it" });
+  w.ends("a1");
+  await w.pass();
+  w.ends("lead", "Waiting for p.");
+  await w.pass();
+  assert.equal(sw.posts.filter((p) => p.from === "coordinator" && p.kind === "reply").length, 1);
+  assert.ok(sw.posts.length > n);
+  await w.run("lead", { verb: "post", text: "@p go on" });
+  await w.pass();
+  w.ends("a1", "@you's answer is in place.");
+  await w.pass();
+  assert.deepEqual(sw.posts.at(-1)!.to, ["coordinator"]);
+});
+
+test("which replies ask the user", async () => {
+  for (const [text, asks] of [["**@you** which one?", true], ["> @you which?", true], ["@you/@coordinator which?", true], ["@User, which?", true], ["@user/ui now builds.", false], ["@user.name is set.", false], ["@you're right, fixed.", false], ["@your call", false], ["Asked @you already.", false]] as const) {
+    const w = world();
+    const sw = start(w);
+    await w.run("lead", { verb: "add", name: "p", text: "Go" });
+    w.ends("a1", text);
+    await w.pass();
+    assert.equal(sw.posts.at(-1)!.kind, "reply", text);
+    assert.equal(!!w.sw.view(sw).ask, asks, text);
+  }
+});
+
+test("the user's post sent again under its id is the same post, after a restart too; swarms another core runs are left alone", async () => {
+  const path = join(home, "again.json");
+  const host = world().host;
+  const one = new S.Swarms(host, path);
+  const sw = one.begin("lead", "Port it");
+  one.userPost(sw.id, "Use Rust", 0, "0123456789abcdef");
+  one.flush();
+  const two = new S.Swarms(host, path);
+  two.userPost(sw.id, "Use Rust", 0, "0123456789abcdef");
+  assert.equal(two.need(sw.id).posts.filter((p) => p.text === "Use Rust").length, 1);
+  two.userPost(sw.id, "Really", 0, "fedcba9876543210");
+  two.flush();
+  one.off = true;
+  one.flush();
+  assert.equal(new S.Swarms(host, path).need(sw.id).posts.at(-1)!.text, "Really");
+});
+
 test("one waiting on its background work isn't done yet; a server that never ends doesn't hold it for good", async () => {
   const w = world();
   const sw = start(w);
@@ -392,7 +456,7 @@ test("the file way in: a private folder, open only while asked, answers and refu
     },
     log: () => {},
   });
-  await assert.rejects(S.mailCall({ verb: "x" }, dir), /can't be reached/);
+  await assert.rejects(S.mailCall({ verb: "x" }, dir, 1000, 0), /can't be reached/);
   mail.start(20);
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(existsSync(dir), false);
@@ -439,7 +503,7 @@ test("a manager: a swarm started from a chat and from the start screen; its tag,
   assert.ok(runs[1].argv.includes("plan"), "with the coordinator's permissions");
   assert.equal(worker.unread, false);
   await assert.rejects(mgr.startSwarm({ agent: worker.id, task: "x" }), /This agent is @p|last message/);
-  await assert.rejects(mgr.startSwarm({ agent: "buildbox:1", task: "x" }), /runs on this Mac/);
+  await assert.rejects(mgr.startSwarm({ agent: "buildbox:1", task: "x" }), /agent is gone/);
   await mgr.archive(r.agent.id);
   assert.equal(mgr.list().length, 0);
   assert.deepEqual(mgr.swarms.views(), []);

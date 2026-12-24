@@ -6,8 +6,8 @@ import { AlertDialog, Input, TextView } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent, ChatItem, Swarm, SwarmPost } from "../lib/core";
 import { clockTime, elapsed, fullTime, listTime } from "../lib/format";
-import { boardFailed, boardFocus, boardOf, boardOnly, COORDINATOR, countsText, leadsSwarm, loadBoard, markBoardSeen, nameOf, postsOf, seenOf, setBoardOnly, setSwarmTab, swarmAsks, swarmById, swarmCounts, swarmOf, swarmProgress, swarmTab, type SwarmTab } from "../lib/swarms";
-import { agentById, clock, dismissAsk, endSwarm, focusComposer, isSwarmShown, openWebUrl, pauseSwarm, postToSwarm, removeMember, resumeSwarm, select, selectedAgentId, toggleSwarm, writeToSwarm } from "../store";
+import { boardFailed, boardFocus, boardOf, boardOnly, boardStale, COORDINATOR, countsText, leadsSwarm, loadBoard, markBoardSeen, nameOf, postsOf, seenOf, setBoardOnly, setSwarmTab, swarmAsks, swarmById, swarmCounts, swarmOf, swarmProgress, swarmTab, type SwarmTab } from "../lib/swarms";
+import { agentById, agentOffline, clock, dismissAsk, endSwarm, focusComposer, hex16, isSwarmShown, machineName, offlineText, openWebUrl, pauseSwarm, postToSwarm, removeMember, resumeSwarm, select, selectedAgentId, swarmAway, swarmBusy, swarmDoing, toggleSwarm, writeToSwarm } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
@@ -20,7 +20,7 @@ import { Spinner, StatusDot } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { tip } from "../ui/Tip";
 
-const working = (a: Agent | undefined) => a?.state === "working" || a?.state === "starting";
+const working = (a: Agent | undefined) => (a?.state === "working" || a?.state === "starting") && !agentOffline(a);
 const anyWorking = (s: Swarm) => s.status === "active" && s.members.some((m) => !m.removed && m.agent && working(agentById(m.agent)));
 /** A member's agent, while it is still in the app. */
 const agentOf = (s: Swarm, name: string) => {
@@ -83,9 +83,9 @@ function Ring(props: { done: number; total: number; over?: boolean; bare?: boole
   );
 }
 
-function LinkButton(props: { label: string; a11y?: string; onPress: () => void }) {
+function LinkButton(props: { label: string; a11y?: string; disabled?: boolean; onPress: () => void }) {
   return (
-    <View role="button" focusable accessibilityLabel={props.a11y ?? props.label} onPress={props.onPress} class="shrink-0 rounded-[5px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring">
+    <View role="button" focusable accessibilityLabel={props.a11y ?? props.label} accessibilityState={{ disabled: !!props.disabled }} onPress={() => !props.disabled && props.onPress()} class={`shrink-0 rounded-[5px] px-1.5 py-0.5 ${props.disabled ? "opacity-40" : "hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}>
       <Text class="text-[12px] text-primary">{props.label}</Text>
     </View>
   );
@@ -118,9 +118,9 @@ async function confirmRemove(s: Swarm, name: string) {
 /** What can be done with a swarm: the pane's menu, and "Swarm" in its coordinator's. */
 export function swarmMenu(s: Swarm) {
   return [
-    s.status === "active" ? { label: "Pause Swarm", symbol: "pause", onSelect: () => void pauseSwarm(s.id) } : null,
-    s.status === "paused" ? { label: "Continue Swarm", symbol: "play", onSelect: () => void resumeSwarm(s.id) } : null,
-    s.status !== "done" ? { label: "End Swarm…", symbol: "stop.circle", destructive: true, onSelect: () => void confirmEndSwarm(s) } : null,
+    s.status === "active" ? { label: "Pause Swarm", symbol: "pause", disabled: swarmBusy(s.id, "swarm.pause"), onSelect: () => void pauseSwarm(s.id) } : null,
+    s.status === "paused" ? { label: "Continue Swarm", symbol: "play", disabled: swarmBusy(s.id, "swarm.resume"), onSelect: () => void resumeSwarm(s.id) } : null,
+    s.status !== "done" ? { label: "End Swarm…", symbol: "stop.circle", destructive: true, disabled: swarmBusy(s.id, "swarm.end"), onSelect: () => void confirmEndSwarm(s) } : null,
   ].filter(Boolean) as any[];
 }
 
@@ -151,16 +151,20 @@ function Strip(props: { agent: Agent; swarm: Swarm }) {
   const lead = () => leadsSwarm(props.agent);
   const live = () => anyWorking(s());
   const progress = () => swarmProgress(s());
-  const asks = () => swarmAsks(s());
+  /** Its machine out of reach: as it last was, still, with nothing to press that would need it. */
+  const away = () => swarmAway(s());
+  const asks = () => swarmAsks(s()) && !away();
   const ask = () => (s().status !== "done" ? s().ask : undefined);
   const counts = () => {
     if (s().status === "done") return `Finished${s().endedMs ? ` in ${elapsed(s().endedMs! - s().createdMs)}` : ""}`;
+    if (away()) return "Offline";
+    if (swarmDoing(s().id)) return swarmDoing(s().id);
     if (s().status === "paused") return "Paused";
     return countsText({ ...swarmCounts(s(), agentById), needs: 0 }) || (live() && !needs() ? "Planning" : "");
   };
   /** Other workers stopped at a prompt or an error: said in the colour of what needs the user, and a
    * press goes there. */
-  const stuck = () => (s().status === "active" ? s().members.filter((m) => m.name !== COORDINATOR && !m.removed && m.agent !== props.agent.id && ["blocked", "error"].includes((m.agent && agentById(m.agent)?.state) || "")) : []);
+  const stuck = () => (s().status === "active" && !away() ? s().members.filter((m) => m.name !== COORDINATOR && !m.removed && m.agent !== props.agent.id && ["blocked", "error"].includes((m.agent && agentById(m.agent)?.state) || "")) : []);
   const needs = () => stuck().length;
   const needsText = () => (needs() === 1 ? `${stuck()[0]!.name} needs you` : needs() ? `${needs()} need you` : "");
   // Beside the pane, or in a small window, what the row under it or the sidebar says too gives way:
@@ -219,7 +223,7 @@ function Strip(props: { agent: Agent; swarm: Swarm }) {
             </If>
           </View>
         </If>
-        <If when={counts() && !tiny() && !(tight() && pressing())}>
+        <If when={counts() && (!tiny() || (away() && s().status !== "done")) && !(tight() && pressing())}>
           <Text class="shrink-0 text-[12px] text-muted-foreground" style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }}>
             {counts()}
           </Text>
@@ -234,13 +238,13 @@ function Strip(props: { agent: Agent; swarm: Swarm }) {
             </If>
           </View>
         </If>
-        <If when={s().status === "paused" && !tiny()}>
-          <LinkButton label="Continue" a11y="Continue the swarm" onPress={() => void resumeSwarm(s().id)} />
+        <If when={s().status === "paused" && !tiny() && !away()}>
+          <LinkButton label="Continue" a11y="Continue the swarm" disabled={swarmBusy(s().id, "swarm.resume")} onPress={() => void resumeSwarm(s().id)} />
         </If>
         <If when={!lead() && !tight() && agentById(s().coordinator)}>
           <LinkButton label="Coordinator" a11y="Go to the coordinator's chat" onPress={() => select(s().coordinator)} />
         </If>
-        <If when={progress().total > 0 && !(tiny() && (pressing() || s().status === "done"))}>
+        <If when={progress().total > 0 && !(tiny() && (pressing() || away() || s().status === "done"))}>
           <Ring done={progress().done} total={progress().total} over={s().status === "done"} bare={tiny()} />
         </If>
         <If when={s().status === "done"}>
@@ -261,11 +265,11 @@ function Strip(props: { agent: Agent; swarm: Swarm }) {
             <Text class="shrink-0 px-1.5 text-[12px] text-faint" style={{ fontVariant: ["tabular-nums"] }} accessibilityLabel={`The first of ${ask()?.of} questions`}>{`1 of ${ask()?.of ?? ""}`}</Text>
           </If>
           {/* (Its own chat has Resume in the field's place.) */}
-          <If when={ask() || !s().stopped || !lead()}>
+          <If when={!away() && (ask() || !s().stopped || !lead())}>
             <LinkButton label="Reply" a11y={asker() ? `Reply to ${asker()}` : "Reply to the coordinator"} onPress={reply} />
           </If>
-          <If when={ask() || !s().stopped}>
-            <LinkButton label="Dismiss" a11y="Dismiss what the swarm asked" onPress={() => void dismissAsk(s().id, ask()?.seq)} />
+          <If when={!away() && (ask() || !s().stopped)}>
+            <LinkButton label="Dismiss" a11y="Dismiss what the swarm asked" disabled={swarmBusy(s().id, "swarm.dismiss")} onPress={() => void dismissAsk(s().id, ask()?.seq)} />
           </If>
           </View>
         </View>
@@ -278,13 +282,18 @@ function Strip(props: { agent: Agent; swarm: Swarm }) {
 
 export function SwarmPanel(props: { swarm: Swarm }) {
   const s = () => props.swarm;
+  const away = () => swarmAway(s());
   const counts = () =>
     s().status === "done"
       ? `Finished ${listTime(s().endedMs ?? s().updatedMs)}`
+      : away()
+        ? (agentById(s().coordinator) ? offlineText(agentById(s().coordinator)!) : `${machineName(s().machine)} offline`)
+      : swarmDoing(s().id)
+        ? swarmDoing(s().id)
       : s().status === "paused"
         ? "Paused"
         : countsText({ ...swarmCounts(s(), agentById), needs: 0 }) || (needs() ? "" : "No workers yet");
-  const needs = () => (s().status === "active" ? swarmCounts(s(), agentById).needs : 0);
+  const needs = () => (s().status === "active" && !away() ? swarmCounts(s(), agentById).needs : 0);
   const progress = () => swarmProgress(s());
   return (
     <View
@@ -300,7 +309,7 @@ export function SwarmPanel(props: { swarm: Swarm }) {
             <Text class="text-[13px] font-semibold leading-[18px] text-foreground" style={{ numberOfLines: 2 }} role="header" tooltip={tip(s().goal)}>
               {s().title}
             </Text>
-            <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }}>
+            <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }} tooltip={tip(away() ? counts() : undefined)}>
               <If when={needs() > 0}>
                 <Text class="text-[12px] text-warning-text">{`${needs()} need${needs() === 1 ? "s" : ""} you${counts() ? " · " : ""}`}</Text>
               </If>
@@ -313,13 +322,13 @@ export function SwarmPanel(props: { swarm: Swarm }) {
             </View>
           </If>
           <If when={s().status === "active"}>
-            <IconButton icon="pause" label="Pause Swarm" size="small" tone="muted" onPress={() => void pauseSwarm(s().id)} />
+            <IconButton icon="pause" label="Pause Swarm" size="small" tone="muted" disabled={away() || swarmBusy(s().id, "swarm.pause")} onPress={() => void pauseSwarm(s().id)} />
           </If>
           <If when={s().status === "paused"}>
-            <IconButton icon="play" label="Continue Swarm" size="small" tone="muted" onPress={() => void resumeSwarm(s().id)} />
+            <IconButton icon="play" label="Continue Swarm" size="small" tone="muted" disabled={away() || swarmBusy(s().id, "swarm.resume")} onPress={() => void resumeSwarm(s().id)} />
           </If>
           <If when={s().status !== "done"}>
-            <IconButton icon="more" label="Swarm Actions" size="small" tone="muted" onPress={(e) => Menu.popup(swarmMenu(s()), e?.pagePosition)} />
+            <IconButton icon="more" label="Swarm Actions" size="small" tone="muted" disabled={away()} onPress={(e) => Menu.popup(swarmMenu(s()), e?.pagePosition)} />
           </If>
           <IconButton icon="close" label="Hide Swarm" size="small" tone="muted" onPress={() => toggleSwarm(false)} />
         </View>
@@ -440,9 +449,12 @@ function Board(props: { swarm: Swarm }) {
   /** Where the user had read to when the pane opened; none when all of it was read. */
   const freshFrom = signal<number | undefined>(undefined);
   let opened = false;
+  const away = () => swarmAway(s());
   effect(() => {
+    // Out of reach: read once it is back.
+    if (away()) return;
     // Grown since it was last read (or never read): only the posts after are asked for.
-    if (s().seq > (postsOf(id).at(-1)?.seq ?? 0) || !boardOf(id)) void loadBoard(id);
+    if (s().seq > (postsOf(id).at(-1)?.seq ?? 0) || !boardOf(id) || boardStale(id)) void loadBoard(id);
   });
   effect(() => {
     const last = boardOf(id)?.at(-1)?.seq;
@@ -506,11 +518,14 @@ function Board(props: { swarm: Swarm }) {
           }}
           empty={
             <View class="items-center px-6 pt-10">
-              <If when={boardFailed(id) && !boardOf(id)}>
+              <If when={away() && !boardOf(id)}>
+                <Text class="text-center text-[12px] leading-[17px] text-faint">{`The board shows once ${machineName(s().machine)} is back.`}</Text>
+              </If>
+              <If when={boardFailed(id) && !boardOf(id) && !away()}>
                 <Text class="text-center text-[12px] leading-[17px] text-faint">Couldn't load the board.</Text>
                 <LinkButton label="Try Again" onPress={() => void loadBoard(id)} />
               </If>
-              <If when={boardOf(id)} else={<If when={!boardFailed(id)}><Spinner size={13} /></If>}>
+              <If when={boardOf(id)} else={<If when={!boardFailed(id) && !away()}><Spinner size={13} /></If>}>
                 <Text class="text-center text-[12px] leading-[17px] text-faint">{only() ? `Nothing to or from ${only()} yet.` : "The coordinator is planning. What the members tell each other shows here."}</Text>
               </If>
             </View>
@@ -524,7 +539,7 @@ function Board(props: { swarm: Swarm }) {
           </View>
         </If>
       </View>
-      <If when={boardFailed(id) && !!boardOf(id)}>
+      <If when={boardFailed(id) && !!boardOf(id) && !away()}>
         <View class="flex-row items-center justify-center gap-1 py-1" role="status">
           <Text class="text-[12px] text-faint">Couldn't load new posts.</Text>
           <LinkButton label="Try Again" onPress={() => void loadBoard(id)} />
@@ -538,10 +553,10 @@ function Board(props: { swarm: Swarm }) {
 function PostRow(props: { row: BoardRow; swarm: Swarm }) {
   const p = () => props.row.post;
   const s = () => props.swarm;
-  const asking = () => s().ask?.seq === p().seq && s().status !== "done";
+  const asking = () => s().ask?.seq === p().seq && s().status !== "done" && !swarmAway(s());
   /** Of the user's own post: who is at work, and gets it once done. */
   const waits = () =>
-    p().from !== "you" || s().status !== "active"
+    p().from !== "you" || s().status !== "active" || swarmAway(s())
       ? []
       : s().members.filter((m) => !m.removed && m.heard !== undefined && m.heard < p().seq && p().to.includes(m.name) && m.agent && ["working", "blocked", "starting"].includes(agentById(m.agent)?.state ?? "")).map((m) => m.name);
   const menu = (e: any) => {
@@ -606,6 +621,9 @@ let focused = 0;
 const draftAsk: Record<string, number> = {};
 /** Drafts that came back: Return alone sends the same again; once edited, one answers what shows now. */
 const cameBack = new Set<string>();
+/** The post each board's returned draft was: sent again as it is, it is that one, should the core have
+ * had it all along (a machine's answer can be lost on the way). */
+const lostPosts: Record<string, { mid: string; text: string }> = {};
 /** Each board's post still on its way (its words once it takes long), whatever tab shows. */
 const posting = signal<Record<string, { shown: string }>>({});
 const boardDrafts = signal<Record<string, string>>({});
@@ -619,6 +637,7 @@ function BoardField(props: { swarm: Swarm; onPosted: () => void }) {
   /** On its way for longer than a blink: shown, so it isn't taken for lost. */
   const going = () => posting()[s().id]?.shown ?? "";
   const busy = () => !!posting()[s().id];
+  const away = () => swarmAway(s());
   let field: { focus(): void } | undefined;
   effect(() => {
     if (boardFocus() === focused) return;
@@ -630,14 +649,16 @@ function BoardField(props: { swarm: Swarm; onPosted: () => void }) {
   const send = async () => {
     const said = text().trim();
     const id = s().id;
-    if (!said || busy()) return;
+    if (!said || busy() || away()) return;
+    const mid = lostPosts[id]?.text === said ? lostPosts[id]!.mid : hex16();
+    delete lostPosts[id];
     const mark = (v: { shown: string } | undefined) => posting.update(({ [id]: _, ...rest }) => (v ? { ...rest, [id]: v } : rest));
     mark({ shown: "" });
     const answers = draftAsk[id] ?? 0;
     set(id, "");
     props.onPosted();
     const slow = setTimeout(() => (mark({ shown: said }), props.onPosted()), 250);
-    const ok = await postToSwarm(id, said, answers);
+    const ok = await postToSwarm(id, said, answers, mid);
     clearTimeout(slow);
     mark(undefined);
     // Not posted: what was typed comes back, before anything typed since.
@@ -645,6 +666,7 @@ function BoardField(props: { swarm: Swarm; onPosted: () => void }) {
       set(id, [said, untracked(boardDrafts)[id] ?? ""].filter(Boolean).join("\n"));
       draftAsk[id] = answers;
       cameBack.add(id);
+      lostPosts[id] = { mid, text: said };
     }
   };
   return (
@@ -663,12 +685,12 @@ function BoardField(props: { swarm: Swarm; onPosted: () => void }) {
           onSubmit={() => void send()}
           multiline
           submitBehavior="submit"
-          placeholder={s().status === "done" ? "Write to go on with it" : s().status === "paused" ? "Write to continue the swarm" : s().ask ? `Answer ${s().ask!.from}, or @name` : "Message the coordinator, or @name"}
+          placeholder={away() ? `${machineName(s().machine)} is offline` : s().status === "done" ? "Write to go on with it" : s().status === "paused" ? "Write to continue the swarm" : s().ask ? `Answer ${s().ask!.from}, or @name` : "Message the coordinator, or @name"}
           accessibilityLabel="Message the swarm"
           class="max-h-[120px] min-h-[30px] min-w-0 flex-1 px-2.5 py-1.5 text-[13px] leading-[18px] text-foreground"
         />
         <View class="h-[30px] justify-center">
-          <IconButton icon="send" label="Post" size="small" tone={text().trim() ? "accent" : "muted"} disabled={!text().trim() || busy()} onPress={() => void send()} />
+          <IconButton icon="send" label="Post" size="small" tone={text().trim() ? "accent" : "muted"} disabled={!text().trim() || busy() || away()} onPress={() => void send()} />
         </View>
       </View>
     </View>
@@ -707,6 +729,7 @@ export function BoardNote(props: { agent?: string; item: () => Extract<ChatItem,
 const stateWords = (a: Agent | undefined, m: Swarm["members"][number]) => {
   if (!m.agent) return "Starts when needed";
   if (!a) return "Archived";
+  if (agentOffline(a)) return "Offline";
   if (a.state === "blocked") return "Needs you";
   if (a.state === "error") return "Stopped with an error";
   if (a.state === "starting") return "Starting";
@@ -745,7 +768,7 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
         a() ? { label: "Open Chat", symbol: "bubble.left", onSelect: () => select(a()!.id) } : null,
         { label: "Show Its Posts", symbol: "text.bubble", onSelect: () => (setBoardOnly(props.swarm.id, m().name), setSwarmTab("board")) },
         !lead() && !m().removed && props.swarm.status !== "done" ? { type: "separator" } : null,
-        !lead() && !m().removed && props.swarm.status !== "done" ? { label: "Remove from Swarm…", symbol: "person.badge.minus", destructive: true, onSelect: () => void confirmRemove(props.swarm, m().name) } : null,
+        !lead() && !m().removed && props.swarm.status !== "done" ? { label: "Remove from Swarm…", symbol: "person.badge.minus", destructive: true, disabled: swarmAway(props.swarm), onSelect: () => void confirmRemove(props.swarm, m().name) } : null,
       ].filter(Boolean) as any[],
       e?.pagePosition,
     );
@@ -774,10 +797,10 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
           <Text class="min-w-0 flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }}>
             {modelLabel(a()?.model) ?? ""}
           </Text>
-          <Text class={`shrink-0 text-[11px] ${a()?.state === "blocked" ? "text-warning-text" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>
+          <Text class={`shrink-0 text-[11px] ${agentOffline(a()) ? "text-faint" : a()?.state === "blocked" ? "text-warning-text" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>
             {m().removed ? "" : stateWords(a(), m())}
           </Text>
-          <If when={a() && !m().removed}>
+          <If when={a() && !m().removed && !agentOffline(a())}>
             <StatusDot state={a()!.state} unread={false} size={7} />
           </If>
         </View>
@@ -923,10 +946,10 @@ function SwarmMap(props: { swarm: Swarm }) {
                   class={`absolute flex-row items-center justify-center gap-1.5 rounded-full border bg-card px-2.5 ${a() && selectedAgentId() === a()!.id ? "border-primary" : a() || n().name === "you" ? "border-border" : "border-dashed border-border opacity-70"} hover:border-primary focus-visible:outline-2 focus-visible:outline-ring`}
                   style={{ left: n().x - n().w / 2, top: n().y - NODE_H / 2, width: n().w, height: NODE_H }}
                 >
-                  <If when={a()}>
+                  <If when={a() && !agentOffline(a())}>
                     <StatusDot state={a()!.state} size={6} />
                   </If>
-                  <If when={!a() && n().name !== "you"}>
+                  <If when={(!a() || agentOffline(a())) && n().name !== "you"}>
                     <View class="h-[6px] w-[6px] rounded-full border border-faint" />
                   </If>
                   <Text class={`min-w-0 shrink text-[12px] ${n().name === COORDINATOR ? "font-semibold" : ""} text-foreground`} style={{ numberOfLines: 1 }}>

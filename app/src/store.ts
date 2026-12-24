@@ -12,7 +12,7 @@ import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
-import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setSwarms, setSwarmTab, swarmAsks, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
+import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
 
 export type ViewMode = "chat" | "terminal";
 
@@ -1188,6 +1188,19 @@ export const machineBySlug = (slug: string | undefined) => machines().find((m) =
 /** This Mac's name, as the hub reports it. */
 export const localName = () => machineBySlug("local")?.name ?? "This Mac";
 export const machineName = (slug: string | undefined) => (isLocalSlug(slug) ? localName() : machineBySlug(slug)?.name ?? slug!);
+/** Swarms can run there: here always, on another machine once its core is new enough. */
+export const swarmsOn = (slug: string | undefined) => isLocalSlug(slug) || !!machineBySlug(slug)?.swarms;
+/** Why one can't start there: it can't be reached, its core is older than swarms, or can't run them now. */
+export function noSwarmsText(slug: string | undefined): string {
+  const m = machineBySlug(slug);
+  const stuck = machineStuckText(slug);
+  if (stuck) return `${stuck}.`;
+  if (m?.state === "connecting") return `Still connecting to ${m.name}.`;
+  if (m?.state !== "online") return `${machineName(slug)} is offline.`;
+  return m.swarms === false ? `Swarms can't run on ${m.name} now: ade-core's log there says why.` : `Update Shepherd's core on ${m.name} to run swarms there.`;
+}
+/** A swarm on a machine out of reach: shown as it last was, and nothing can be done with it. */
+export const swarmAway = (s: Swarm | undefined) => !!s && !isLocalSlug(s.machine) && machineBySlug(s.machine)?.state !== "online";
 /** The machine an agent runs on. */
 export const machineOf = (id: string): Machine | undefined => machineBySlug(agentById(id)?.machine);
 const LOCAL_CAPS: MachineCaps = { reveal: true, openIn: true, pickers: true, clipboard: true };
@@ -1869,7 +1882,7 @@ let pendingKeys = 0;
  * core sends it only if the first one never reached it, as when a slow link gave out before the
  * answer came. `after`, `ms`: where and when it was first sent, to find its row by. */
 interface FirstSend { mid: string; after?: string; ms: number }
-const hex16 = () => Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+export const hex16 = () => Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 /** Sends that failed with no answer, by agent and content: the same message sent again soon is that one. */
 const lostSends = new Map<string, FirstSend & { lostMs: number }>();
 const LOST_FOR_MS = 5 * 60_000;
@@ -3097,9 +3110,12 @@ export function startStore() {
     // A machine removed: its worktrees go with it (nothing else asks for its list again).
     const kept = new Set(d.machines.filter((m) => m.state !== "removing").map((m) => m.slug));
     if (untracked(worktreesSig).some((w) => isRemote(w) && !kept.has(w.machine!))) worktreesSig.update((l) => l.filter((w) => !isRemote(w) || kept.has(w.machine!)));
+    const before = new Map(untracked(machinesSig).map((m) => [m.slug, m.state]));
     machinesSig.set(d.machines);
     // A machine back online: what it has installed is asked again.
     for (const m of d.machines) if (m.state !== "online") clisAsked.delete(m.slug);
+    // One back online: its core may have restarted, so its swarms' boards are read again.
+    for (const m of d.machines) if (m.state === "online" && before.get(m.slug) !== "online" && !isLocalSlug(m.slug)) forgetBoards(m.slug);
     if (!sel || !isRemote(a) || was === "online") return;
     if (d.machines.find((m) => m.slug === a!.machine)?.state !== "online") return;
     if (chatOpenFailed.has(sel) || !untracked(chats)[sel]?.length) openChat(sel);
@@ -3531,29 +3547,48 @@ export async function startSwarmFrom(id: string, task: string, images: string[] 
     bumpSending(id, -1);
   }
 }
-/** A swarm in a new chat, from the start screen. */
-export async function createSwarm(create: Parameters<typeof createAgent>[0], task: string) {
-  const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { create: { ...create, machine: undefined }, task }));
-  if (!r) return undefined;
+/** Starts whose answer didn't come: the same one asked again goes under the same id, so a core that had
+ * started it after all doesn't start a second team. */
+const lostStarts = new Map<string, { mid: string; ms: number }>();
+/** A swarm in a new chat, from the start screen. `same`: what was asked for as it stands on this Mac
+ * (files sent to another machine get new paths there each time). */
+export async function createSwarm(create: Parameters<typeof createAgent>[0], task: string, same: string) {
+  const lost = lostStarts.get(same);
+  const mid = lost && Date.now() - lost.ms < LOST_FOR_MS ? lost.mid : hex16();
+  const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { machine: isLocalSlug(create.machine) ? undefined : create.machine, create: { ...create, machine: undefined }, task, mid }), undefined, create.machine);
+  if (!r?.agent) return void lostStarts.set(same, { mid, ms: Date.now() });
+  lostStarts.delete(same);
   putAgent(r.agent);
   if (r.swarm) setSwarms([r.swarm, ...untracked(swarms).filter((s) => s.id !== r.swarm.id)]);
   return r.agent;
 }
 /** Under way: pressed again meanwhile, the same thing isn't asked twice. */
 const swarmCalls = new Set<string>();
+/** Those that take longer than a blink (another machine's): what was pressed is dimmed, and said. */
+const slowCalls = signal<Record<string, { id: string; method: string; name?: string }>>({});
+export const swarmBusy = (id: string, method: string) => Object.values(slowCalls()).some((c) => c.id === id && c.method === method);
+/** "Pausing…": what a swarm was told and hasn't answered yet. */
+export function swarmDoing(id: string): string {
+  const words: Record<string, (name?: string) => string> = { "swarm.pause": () => "Pausing…", "swarm.resume": () => "Continuing…", "swarm.end": () => "Ending…", "swarm.remove": (name) => `Removing ${name}…` };
+  for (const c of Object.values(slowCalls())) if (c.id === id && words[c.method]) return words[c.method]!(c.name);
+  return "";
+}
 const swarmCall = async (what: string, method: string, p: Record<string, unknown>) => {
   const key = `${method} ${JSON.stringify(p)}`;
   if (swarmCalls.has(key)) return undefined;
   swarmCalls.add(key);
+  const slow = setTimeout(() => slowCalls.update((m) => ({ ...m, [key]: { id: String(p.id), method, name: p.name as string | undefined } })), 250);
   try {
-    return await run(what, () => core.call(method, p).then(() => true));
+    return await run(what, () => core.call(method, p).then(() => true), undefined, swarmById(String(p.id))?.machine);
   } finally {
+    clearTimeout(slow);
     swarmCalls.delete(key);
+    if (untracked(slowCalls)[key]) slowCalls.update(({ [key]: _, ...rest }) => rest);
   }
 };
 /** The user's word on the board: to whom it names, else to who asked (`ask`, the question shown), else
  * to the coordinator. */
-export const postToSwarm = (id: string, text: string, ask?: number) => swarmCall("Couldn't post", "swarm.post", { id, text, ask });
+export const postToSwarm = (id: string, text: string, ask?: number, mid?: string) => swarmCall("Couldn't post", "swarm.post", { id, text, ask, mid });
 export const dismissAsk = (id: string, ask?: number) => swarmCall("Couldn't dismiss it", "swarm.dismiss", { id, ask });
 /** The board, with the cursor in its field. */
 export const writeToSwarm = () => {

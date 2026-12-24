@@ -60,6 +60,8 @@ export interface HelloReply {
   /** Why its herdr-core isn't used: missing, or older than its core needs (said as the app shows it). */
   hcProblem?: string;
   caps: { reveal: boolean; openIn: boolean; pickers: boolean; clipboard: boolean };
+  /** It runs swarms; false: it could, but not now (its log says why). A core before v0.18.110 doesn't say, and can't. */
+  swarms?: boolean;
   device: string;
   relayToken?: string;
 }

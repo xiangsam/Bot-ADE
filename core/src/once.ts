@@ -11,12 +11,18 @@ export class SendOnce {
   }
 
   /** Runs `send` unless this agent's message `mid` was sent, or is on its way. One that failed may
-   * be sent again; without an id (an older app) it is always sent. */
-  async run(agent: string, mid: unknown, send: () => any): Promise<any> {
+   * be sent again; without an id (an older app) it is always sent. `still`: whether what the first one
+   * made is there yet (if not, asking again means a new one). */
+  async run(agent: string, mid: unknown, send: () => any, still: (made: any) => boolean = () => true): Promise<any> {
     if (typeof mid !== "string" || !/^[\w-]{8,64}$/.test(mid)) return send();
     const key = `${agent}\n${mid}`;
     const first = this.#sent.get(key);
-    if (first) return { ...((await first.done) ?? {}), already: true };
+    if (first) {
+      const made = await first.done;
+      if (still(made)) return { ...(made ?? {}), already: true };
+      if (this.#sent.get(key) === first) this.#sent.delete(key);
+      return this.run(agent, mid, send, still);
+    }
     const now = this.#now();
     for (const [k, m] of this.#sent) if (now - m.ms > KEPT_MS) this.#sent.delete(k);
     const done = (async () => send())();
