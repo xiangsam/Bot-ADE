@@ -57,6 +57,7 @@ function world() {
     rename: async (_: string, t: string) => void renamed.push(t),
     changed: () => {},
     log: () => {},
+    efforts: (p: string) => (p === "claude" ? ["low", "medium", "high", "xhigh", "max"] : p === "codex" ? ["low", "high"] : []),
   };
   const sw = new S.Swarms(host, join(home, `${Math.random()}.json`));
   agent("lead");
@@ -143,51 +144,45 @@ test("adding workers: as the coordinator runs, names, groups, limits, and only b
   assert.equal(st.members[1].task, "Fix the lints");
 });
 
-test("types of worker: each runs on what the user chose for it, unless the coordinator was asked otherwise", async () => {
-  const types = S.cleanTypes([
-    { id: "builder", name: "Builder", useWhen: "writes code", provider: "codex", model: "gpt-5.5", effort: "high" },
-    { id: "researcher", name: "Researcher", provider: "claude" },
-    { id: "verifier", name: "Verifier", model: "ignored without a CLI" },
-    { id: "coordinator", name: "never" }, { id: "Bad id" }, { id: "builder", name: "twice" },
-    { id: "odd", name: "<b>Odd`", provider: "claude", model: "--dangerously-skip", effort: 3 }, null,
+test("the models a swarm may use: the coordinator picks by the task, and an effort for each worker", async () => {
+  const models = S.cleanModels([
+    { provider: "codex", model: "gpt-5.5" }, { provider: "codex", model: "gpt-5.5" }, { provider: "claude", model: "opus" }, { provider: "pi", model: "x/y:1" },
+    { provider: "claude", model: "--dangerously-skip" }, { provider: "shell", model: "sh" }, { provider: "claude" }, null,
   ]);
-  assert.deepEqual(types, [
-    { id: "builder", name: "Builder", useWhen: "writes code", provider: "codex", model: "gpt-5.5", effort: "high" },
-    { id: "researcher", name: "Researcher", provider: "claude" },
-    { id: "verifier", name: "Verifier" },
-    { id: "odd", name: "bOdd", provider: "claude" },
-  ]);
-  const thinker = S.cleanTypes([{ id: "thinker", name: "Thinker", provider: "pi", effort: "high" }]);
-  assert.deepEqual(S.cleanTypes("x"), []);
-  const guide = S.openingMessage(BIN, "Go", types);
-  assert.match(guide, /--type <type>[\s\S]*- `builder`: writes code\n- `researcher`\n/);
-  assert.doesNotMatch(guide, /gpt-5\.5/);
-  assert.doesNotMatch(S.openingMessage(BIN, "Go"), /--type/);
+  assert.deepEqual(models, [{ provider: "codex", model: "gpt-5.5" }, { provider: "claude", model: "opus" }, { provider: "pi", model: "x/y:1" }]);
+  assert.deepEqual(S.cleanModels("x"), []);
+  const facts = (m: any) => (m.model === "gpt-5.5" ? { label: "GPT-5.5", window: 272_000, efforts: ["low", "high"] } : m.provider === "claude" ? { efforts: ["low", "max"] } : {});
+  const guide = S.openingMessage(BIN, "Go", models, { provider: "claude", model: "opus" }, facts);
+  assert.match(guide, /- `gpt-5\.5` \(GPT-5\.5; Codex; 272k context; effort low, high\)\n- `x\/y:1` \(Pi\)\n/);
+  // Its own model is no other one; what it takes is said.
+  assert.doesNotMatch(guide, /- `opus`/);
+  assert.match(guide, /Your model takes low, max\./);
+  // No roles, whatever the task; and with no models allowed, none but its own.
+  const plain = S.openingMessage(BIN, "Go");
+  for (const g of [guide, plain]) assert.doesNotMatch(g, /--type|builder|researcher|verifier/i);
+  assert.match(plain, /only when the user asked for it/);
 
   const w = world();
-  w.sw.begin("lead", "Go", { types: [...types, ...thinker] });
+  w.sw.begin("lead", "Go", { models });
   const add = async (name: string, more: any) => {
     await w.run("lead", { verb: "add", name, text: "x", ...more });
     const c = w.created.at(-1);
     return [c.provider, c.model, c.effort, c.mode];
   };
-  assert.deepEqual(await add("a", { type: "builder" }), ["codex", "gpt-5.5", "high", undefined]);
-  // Its CLI and no model: that CLI's default, though the coordinator runs opus. Its permissions stay.
-  assert.deepEqual(await add("b", { type: "Researcher" }), ["claude", undefined, undefined, "acceptEdits"]);
-  assert.deepEqual(await add("c", { type: "verifier" }), ["claude", "opus", "high", "acceptEdits"]);
-  assert.deepEqual(await add("d", {}), ["claude", "opus", "high", "acceptEdits"]);
-  // Pi's level is its mode.
-  assert.deepEqual(await add("p", { type: "thinker" }), ["pi", undefined, undefined, "high"]);
-  // What the user asked for wins.
-  assert.deepEqual(await add("e", { type: "builder", model: "gpt-6" }), ["codex", "gpt-6", undefined, undefined]);
-  assert.deepEqual(await add("f", { type: "builder", provider: "pi" }), ["pi", undefined, undefined, undefined]);
-  await assert.rejects(w.run("lead", { verb: "add", name: "g", type: "painter", text: "x" }), /no type “painter”\. The types: builder, researcher, verifier, odd, thinker/);
-  assert.deepEqual(w.sw.views()[0].members.map((m: any) => m.type), [undefined, "Builder", "Researcher", "Verifier", undefined, "Thinker", "Builder", "Builder"]);
-  // One that starts later has its type's too.
-  await w.run("lead", { verb: "add", name: "late", type: "builder", later: true, text: "x" });
+  // An allowed model says its CLI by itself.
+  assert.deepEqual(await add("a", { model: "gpt-5.5", effort: "low" }), ["codex", "gpt-5.5", "low", undefined]);
+  assert.deepEqual(await add("b", {}), ["claude", "opus", "high", "acceptEdits"]);
+  assert.deepEqual(await add("c", { effort: "Max" }), ["claude", "opus", "max", "acceptEdits"]);
+  // One the user named in the task runs on the coordinator's CLI, or the one said.
+  assert.deepEqual(await add("d", { model: "sonnet" }), ["claude", "sonnet", undefined, "acceptEdits"]);
+  assert.deepEqual(await add("e", { provider: "pi", effort: "high" }), ["pi", undefined, undefined, "high"]);
+  await assert.rejects(w.run("lead", { verb: "add", name: "f", effort: "huge", text: "x" }), /“huge” isn't an effort it takes: low, medium/);
+  await assert.rejects(w.run("lead", { verb: "add", name: "f", model: "gpt-5.5", effort: "max", text: "x" }), /takes: low, high/);
+  await w.run("lead", { verb: "add", name: "late", model: "gpt-5.5", later: true, text: "x" });
   await w.run("lead", { verb: "post", text: "@late go" });
   await w.pass();
   assert.deepEqual([w.created.at(-1).title, w.created.at(-1).model], ["late", "gpt-5.5"]);
+  assert.deepEqual(toRequest(["swarm", "add", "x", "--effort", "low", "--model", "m", "Do"], "/r").p, { ...toRequest(["swarm", "add", "x", "Do"], "/r").p, effort: "low", model: "m" });
 });
 
 test("a post wakes whom it names, once it rests, all posts in one message; one that names no one wakes no one", async () => {
@@ -485,8 +480,8 @@ test("ade swarm becomes one core request", () => {
   });
   assert.deepEqual(toRequest(["swarm", "post", "-"], env).p, { verb: "post", caller: "t9", text: "-" });
   assert.deepEqual(toRequest(["swarm", "read", "--all"], env).p, { verb: "read", caller: "t9", all: true });
-  assert.equal((toRequest(["swarm", "add", "x", "--type", "builder", "Go"], env).p as any).type, "builder");
-  assert.throws(() => toRequest(["swarm", "add", "x", "--type"], env), /--type's value/);
+  assert.equal((toRequest(["swarm", "add", "x", "--effort", "low", "Go"], env).p as any).effort, "low");
+  assert.throws(() => toRequest(["swarm", "add", "x", "--effort"], env), /--effort's value/);
   assert.throws(() => toRequest(["swarm", "add", "x"], env), /the brief is missing/);
   assert.throws(() => toRequest(["swarm"], env), /ade swarm status/);
 });

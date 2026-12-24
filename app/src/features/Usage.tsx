@@ -12,6 +12,7 @@ import { ProviderGlyph } from "../ui/Icon";
 import { modelLabel } from "../ui/Meter";
 
 const open = signal(false);
+export const isUsageOpen = () => open();
 export const openUsage = () => open.set(true);
 /** The menu item and its key (the menu accelerator is the only binding). */
 export const toggleUsage = () => open.set(!open());

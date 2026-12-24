@@ -28,7 +28,7 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "agents.list", "agents.create", "agents.send", "agents.keys", "agents.cycleMode", "agents.setMode", "agents.setEffort", "agents.goal",
   "agents.setPlan", "agents.stopShells", "agents.rewind", "agents.interrupt", "agents.stop", "agents.resume", "agents.archive", "agents.discard", "agents.rename", "agents.seen", "agents.rest",
   "agents.unread", "agents.pin", "agents.resumeAt", "agents.queue", "agents.unqueue", "agents.sendQueued", "agents.put",
-  "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read", "web.ports", "web.page", "arch.get", "arch.request", "arch.owners", "files.stageChunk",
+  "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read", "web.ports", "web.page", "arch.get", "arch.request", "arch.owners", "arch.folder", "arch.ask", "files.stageChunk",
   "chat.open", "chat.page", "chat.around", "chat.users", "chat.later", "chat.close", "chat.output", "chat.markdown", "chat.subagent", "chat.subagent.page",
   "chat.subagent.close", "term.attach", "term.input", "term.resize", "term.focus", "term.detach", "projects.list", "projects.recent",
   "projects.promote", "scripts.list", "scripts.run", "clis.installed", "worktrees.list", "worktrees.branches", "worktrees.cleanup",
@@ -427,6 +427,7 @@ export class Daemon {
       caps: { reveal: false, openIn: false, pickers: false, clipboard: false },
       swarms: this.swarms,
       web: true,
+      swarmModels: true,
       device: s.device,
     };
     // Only once, right after enrollment: the hub keeps it and uses it to reach the relay.

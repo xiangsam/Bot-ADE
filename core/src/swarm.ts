@@ -45,8 +45,6 @@ export interface SwarmMember {
   brief?: string;
   /** What it starts with, for one that starts later. */
   start?: { provider?: string; model?: string; effort?: string; worktree?: boolean };
-  /** Its type's id (`Swarm.types`), which chose what it runs on. */
-  type?: string;
   addedMs: number;
   /** The last post it was given, or read itself. */
   heard: number;
@@ -72,15 +70,11 @@ export interface SwarmMember {
   /** Its CLI's end or error has been told. */
   down?: boolean;
 }
-/** A kind of worker as the user set it up (Settings ▸ Swarms): when the coordinator takes it, and what
- * it runs on. No `provider`: as the coordinator runs. The app resolves it for the swarm's machine. */
-export interface MemberType {
-  id: string;
-  name: string;
-  useWhen?: string;
-  provider?: "claude" | "codex" | "pi";
-  model?: string;
-  effort?: string;
+/** A model the user lets a swarm's workers run on, besides the coordinator's own (Settings ▸ Swarms).
+ * What for isn't said: the coordinator knows the task, and decides worker by worker. */
+export interface SwarmModel {
+  provider: "claude" | "codex" | "pi";
+  model: string;
 }
 export interface Swarm {
   id: string;
@@ -91,8 +85,8 @@ export interface Swarm {
   updatedMs: number;
   endedMs?: number;
   summary?: string;
-  /** The kinds of worker there were when it began: a later change is the next swarm's. */
-  types?: MemberType[];
+  /** The models its workers may run on, as they were when it began: a later change is the next swarm's. */
+  models?: SwarmModel[];
   /** members[0] is the coordinator. */
   members: SwarmMember[];
   tasks: SwarmTask[];
@@ -186,67 +180,98 @@ export function mentionsIn(text: string): string[] {
   return [...out];
 }
 
-/** The types the app sends, kept only as what a type is (they may come from another machine's Mac). */
-export function cleanTypes(raw: unknown): MemberType[] {
-  const out: MemberType[] = [];
-  const text = (x: unknown, max: number) => (typeof x === "string" ? oneLine(x.replace(/[<>`]/g, ""), max) : "");
-  // (On a command line: a word of its own, never a flag.)
-  const word = (x: unknown) => (typeof x === "string" && /^[\w][\w.:/@[\]-]{0,119}$/.test(x) ? x : undefined);
-  for (const t of Array.isArray(raw) ? raw.slice(0, 20) : []) {
-    const id = typeof t?.id === "string" && NAME.test(t.id) ? t.id : "";
-    if (!id || id === COORDINATOR || out.some((x) => x.id === id)) continue;
-    const provider = ["claude", "codex", "pi"].includes(t.provider) ? (t.provider as MemberType["provider"]) : undefined;
-    const useWhen = text(t.useWhen, 200);
-    const [model, effort] = provider ? [word(t.model), word(t.effort)] : [];
-    out.push({ id, name: text(t.name, 40) || id, ...(useWhen ? { useWhen } : {}), ...(provider ? { provider } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+/** The models the app sends, kept only as what one is (they may come from another machine's Mac). */
+/** (The app's picker stops there too.) */
+const MODELS_MAX = 12;
+export function cleanModels(raw: unknown): SwarmModel[] {
+  const out: SwarmModel[] = [];
+  for (const m of Array.isArray(raw) ? raw.slice(0, 40) : []) {
+    // (On a command line: a word of its own, never a flag.)
+    if (!["claude", "codex", "pi"].includes(m?.provider) || typeof m.model !== "string" || !/^[\w][\w.:/@[\]-]{0,119}$/.test(m.model)) continue;
+    if (!out.some((x) => x.provider === m.provider && x.model === m.model)) out.push({ provider: m.provider, model: m.model });
   }
-  return out;
+  return out.slice(0, MODELS_MAX);
 }
 
 // ---- what members are told --------------------------------------------------------------------
 
-const commands = (bin: string, lead: boolean, types: MemberType[] = []) =>
+const commands = (bin: string, lead: boolean) =>
   [
     ...(lead
       ? [
           `- \`${bin} swarm title "<short title>"\`: name the swarm; do this first.`,
-          `- \`${bin} swarm add <name> --task "<a few words>" "<brief>"\`: add a worker. \`--n 3\` adds three alike (name-1 to name-3); \`--worktree\` gives it its own checkout and branch; \`--later\` starts it only when a post first names it.${types.length ? " `--type <type>` says what kind of worker it is (below)." : ""} \`--provider claude|codex|pi\` and \`--model <m>\` only when the user asked for them.`,
+          `- \`${bin} swarm add <name> --task "<a few words>" "<brief>"\`: add a worker. \`--n 3\` adds three alike (name-1 to name-3); \`--later\` starts it only when a post first names it; \`--effort <level>\` and \`--model <m>\` set what it runs on (below); \`--worktree\` gives it its own checkout and branch.`,
         ]
       : []),
     `- \`${bin} swarm post "<text with @name>"\`: post to the board. Whoever you name (\`@name\`, a group \`@name\` for name-1, name-2, …, \`@all\`, \`@coordinator\`) is given it when free, and it costs them a turn: name only who must act on it, and write a name without the @ to speak of someone. A post that names no one wakes no one. \`@you\` is the user.${lead ? ` \`--task "<a few words>"\` also puts a new task on the list for whom you name.` : ""}`,
     `- \`${bin} swarm read\`: posts you haven't seen (\`--all\`: the whole board). \`${bin} swarm status\`: members, what each does, open tasks.`,
     lead
       ? `- \`${bin} swarm remove <name>\`: archive a worker you no longer need. \`${bin} swarm done "<summary>"\`: the whole task is finished.`
-      : `- \`${bin} swarm done "<what you did, and how you checked it>"\`: your task is finished; this tells @coordinator, and whoever else you name in it (the verifier). It is your last post: don't post the same before it.`,
+      : `- \`${bin} swarm done "<your result, or the file it is in, and how you checked it>"\`: your task is finished; this tells @coordinator, and whoever else you name in it (who checks it, who goes on from it). It is your last post: don't post the same before it.`,
     `For text with quotes, backticks or \`$\`, pass \`-\` and pipe it in: \`${bin} swarm post - <<'EOF'\`.`,
   ].join("\n");
 
 const WAITING = "Never wait, sleep or poll for the others: end your turn. Posts that name you arrive here as your next message, and waiting costs nothing.";
 
-export function coordinatorGuide(bin: string, types: MemberType[] = []): string {
+const CLI_NAME = { claude: "Claude Code", codex: "Codex", pi: "Pi" } as const;
+/** What is known of a model, in its CLI's own words: never what it is good for, which no list says. */
+export interface ModelFacts {
+  label?: string;
+  window?: number;
+  efforts?: string[];
+}
+type FactsOf = (m: { provider: string; model?: string }) => ModelFacts;
+const size = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
+/** What workers run on: the coordinator's own, an effort for each piece, and the models the user allows. */
+function runsOn(models: SwarmModel[], lead: { provider?: string; model?: string } | undefined, facts: FactsOf): string {
+  const own = lead?.provider ? facts({ provider: lead.provider, model: lead.model }).efforts ?? [] : [];
+  const line = (m: SwarmModel) => {
+    const f = facts(m);
+    return `- \`${m.model}\` (${[f.label && f.label !== m.model ? oneLine(f.label.replace(/[<>`]/g, ""), 60) : "", CLI_NAME[m.provider], f.window ? `${size(f.window)} context` : "", f.efforts?.length ? `effort ${f.efforts.join(", ")}` : ""].filter(Boolean).join("; ")})`;
+  };
+  // (Its own model is no other one.)
+  const others = models.filter((m) => m.provider !== lead?.provider || m.model !== lead?.model);
+  return `What workers run on: your model and effort, unless you say otherwise for one. Judge each piece by itself: \`--effort\` lower for simple, plentiful or mechanical work, higher where a mistake is costly or the thinking is hard.${own.length ? ` Your model takes ${own.join(", ")}.` : ""}
+${
+    others.length
+      ? `The user also lets workers run on these, with \`--model\`:\n${others.map(line).join("\n")}\nUse one where it helps this task: a lighter one for simple work, a different one for a second opinion that doesn't share your blind spots. If you don't know what a model is good at, don't guess: use your own. Others only when the user names them.`
+      : "Another model (`--model <m>`, with `--provider claude|codex|pi` for another CLI) only when the user asked for it."
+  }`;
+}
+
+export function coordinatorGuide(bin: string, models: SwarmModel[] = [], lead?: { provider?: string; model?: string }, facts: FactsOf = () => ({})): string {
   return block(
     "start",
     `The user started a swarm in Shepherd: several agents work on the task below at once, each in its own conversation, and talk on one shared board the user can see. You are its coordinator, @coordinator.
 
 Run these in your shell:
-${commands(bin, true, types)}
-${types.length ? `\nThe user set up these types of worker, each with a model of its own. Give every worker the one that fits, and leave the model to it; without \`--type\` it runs as you do.\n${types.map((t) => `- \`${t.id}\`${t.useWhen ? `: ${t.useWhen}` : t.name.toLowerCase() === t.id ? "" : `: ${t.name}`}`).join("\n")}\n` : ""}
+${commands(bin, true)}
+
+First, design the team. There are no set roles: what this task needs decides who is in it. Look into it just enough to see how it divides. Some ways, alone or together:
+- By part: each takes some of the files, sources, chapters, cases or places.
+- By view: each looks at the same thing for something else, or as someone else would (a skeptic, a newcomer, an expert in one side of it).
+- By attempt: each answers the same question alone, and the answers are compared.
+- By step: one's result is what the next works from (add those with \`--later\`).
+Take as many workers as there are pieces that can go on at once, each worth an agent of its own: two to five are usually enough, more for many pieces alike. A question of judgement divides too: by view or by attempt, so that the answer has met its best objections. Only when one agent would do it as well and sooner, say so and do it yourself, with no workers. Name each worker for its job in this task, in a short word.
+
+${runsOn(models, lead, facts)}
+
 How to run it:
-- Look at the task and the code just enough to split it into pieces that don't collide: one worker per file, package or question. Two to five workers are usually enough. If it doesn't divide, say so and do it yourself, with no workers.
-- A worker knows only its brief: what it owns, what it must not touch, what done looks like, how to check it. It is as capable as you are, so give it the outcome, not the steps. It works in your folder with your permissions; use \`--worktree\` when workers would edit the same files or break each other's builds, and have them commit there.
-- For work that can be checked, add a verifier with \`--later\` (one for two to four workers). Have workers name @verifier in their \`swarm done\`; it tells them what is wrong and tells you when it holds.
+- A worker knows only its brief: what its piece is and what it is for, what is another's, what it may work from, what form the result takes and where it goes, how to tell it is right. Give it the outcome, not the steps. It works in your folder with your permissions. A result too long for a post goes in a file, and the post says where.
+- Where a wrong result would matter, have someone who didn't make it check it: claims against their sources, numbers worked out again, an argument attacked, code run. Add that worker with \`--later\`, and have the others name it in their \`swarm done\`; it tells them what is wrong and tells you when it holds.
+- Two workers never edit the same file. For code that can't be divided so, or builds that would break each other, use \`--worktree\`: they commit there, and you bring the branches together.
 - A post reaches everyone it names by itself: don't repeat it for them, or remind someone who works.
-- Don't do the workers' work yourself. Judge what comes back, settle questions, bring branches together when they are done.
+- Don't do the workers' work yourself. Judge what comes back, settle questions and contradictions, and make one whole of the parts.
 - ${WAITING}
 - When the user must decide something, post it to @you, and say it in your reply as well.
 - When it is all done and checked, run \`${bin} swarm done\` and tell the user the result in your reply.
 
-After adding the workers, tell the user in a few lines who does what, then end your turn. The task:`,
+After adding the workers, tell the user in a few lines who does what, then end your turn. The task, whose own words on the team or its models come first:`,
   );
 }
 
 /** The first message of a swarm's coordinator. */
-export const openingMessage = (bin: string, task: string, types?: MemberType[]) => `${coordinatorGuide(bin, types)}\n\n${task.trim()}`;
+export const openingMessage = (bin: string, task: string, ...on: [models?: SwarmModel[], lead?: { provider?: string; model?: string }, facts?: FactsOf]) => `${coordinatorGuide(bin, ...on)}\n\n${task.trim()}`;
 
 export function workerGuide(bin: string, o: { name: string; title: string; others: string[]; branch?: string }): string {
   return block(
@@ -311,6 +336,8 @@ export interface SwarmHost {
   rename(agent: string, title: string): Promise<unknown>;
   /** The `ade` command, as members run it. */
   bin: string;
+  /** The efforts a CLI's model takes; none when that isn't known. */
+  efforts(provider: string, model?: string): string[];
   changed(): void;
   log(s: string): void;
 }
@@ -464,7 +491,7 @@ export class Swarms {
 
   /** Makes `agent` the coordinator of a new swarm; the message that tells it so (`openingMessage`) is
    * the caller's to send. An earlier swarm it coordinated must be finished. */
-  begin(agent: string, task: string, o: { ownsChat?: boolean; types?: MemberType[] } = {}): Swarm {
+  begin(agent: string, task: string, o: { ownsChat?: boolean; models?: SwarmModel[] } = {}): Swarm {
     const goal = task.trim();
     if (!goal) throw err("Say what the swarm should do: /swarm <task>.");
     const at = this.of(agent);
@@ -475,7 +502,7 @@ export class Swarms {
       id: `sw_${randomUUID().replace(/-/g, "").slice(0, 10)}`,
       title: swarmTitle(goal),
       ...(o.ownsChat ? { ownsChat: true } : {}),
-      ...(o.types?.length ? { types: o.types } : {}),
+      ...(o.models?.length ? { models: o.models } : {}),
       goal: goal.slice(0, 4000),
       status: "active",
       createdMs: now,
@@ -811,7 +838,7 @@ export class Swarms {
 
   private async add(sw: Swarm, p: Record<string, unknown>) {
     const base = String(p.name ?? "").trim().replace(/^@/, "").toLowerCase();
-    if (!NAME.test(base) || RESERVED.has(base)) throw err(`“${p.name ?? ""}” can't be a worker's name: use a short lowercase word like parser or api-tests.`);
+    if (!NAME.test(base) || RESERVED.has(base)) throw err(`“${p.name ?? ""}” can't be a worker's name: use a short lowercase word like pricing or api-tests.`);
     const brief = this.words(p.text, BRIEF_MAX, "the brief: what it owns, what it must not touch, what done looks like");
     const n = p.n == null ? 1 : Math.floor(Number(p.n));
     if (!(n >= 1 && n <= MAX_WORKERS)) throw err(`--n takes 1 to ${MAX_WORKERS}.`);
@@ -821,21 +848,25 @@ export class Swarms {
     if (used.length) throw err(`${used.map((x) => `@${x}`).join(", ")} already ${used.length === 1 ? "is or was a member" : "are or were members"}. To give it more work, post to it; for a new worker, take a new name.`);
     const now = this.present(sw).length - 1;
     if (now + n > MAX_WORKERS) throw err(`A swarm has at most ${MAX_WORKERS} workers at a time (${now} now). Remove one that is finished, or give its next task to one of them.`);
-    const provider = p.provider == null ? undefined : String(p.provider);
+    const model = p.model == null ? undefined : String(p.model).trim();
+    const lead = this.host.look(sw.members[0]!.agent!);
+    // A model the user allows says its CLI by itself.
+    const allowed = model ? sw.models?.filter((x) => x.model === model && (p.provider == null || x.provider === p.provider)) ?? [] : [];
+    const provider = p.provider != null ? String(p.provider) : (allowed.find((x) => x.provider === lead?.provider) ?? allowed[0])?.provider;
     if (provider && !["claude", "codex", "pi"].includes(provider)) throw err(`A worker can be claude, codex or pi, not “${provider}”.`);
-    const asked = p.type == null ? "" : String(p.type).trim().toLowerCase();
-    const type = asked ? sw.types?.find((t) => t.id === asked || t.name.toLowerCase() === asked) : undefined;
-    if (asked && !type) throw err(sw.types?.length ? `There is no type “${p.type}”. The types: ${sw.types.map((t) => t.id).join(", ")}.` : `This swarm has no types of worker: leave --type out.`);
+    const effort = p.effort == null ? undefined : String(p.effort).trim().toLowerCase();
+    if (effort !== undefined) {
+      const cli = provider ?? lead?.provider ?? "claude";
+      const levels = this.host.efforts(cli, model ?? (cli === lead?.provider ? lead?.model : undefined));
+      if (!/^[a-z]{1,16}$/.test(effort) || (levels.length && !levels.includes(effort))) throw err(`“${p.effort}” isn't an effort it takes${levels.length ? `: ${levels.join(", ")}` : ""}.`);
+    }
     this.goOn(sw);
     const title = oneLine(typeof p.task === "string" && p.task.trim() ? p.task : brief.split("\n")[0]!, 80);
     const post = this.post(sw, COORDINATOR, brief, { kind: "brief", to: names });
     const added = names.map((name): SwarmMember => ({
       name,
       brief,
-      ...(type ? { type: type.id } : {}),
-      // Its type's, unless the coordinator says otherwise (the user asked for it): another CLI takes
-      // neither the type's model nor its effort, another model not its effort.
-      start: { ...(type?.provider && (!provider || provider === type.provider) ? { provider: type.provider, ...(p.model ? {} : { model: type.model, effort: type.effort }) } : {}), ...(provider ? { provider } : {}), ...(p.model ? { model: String(p.model) } : {}), ...(p.worktree === true ? { worktree: true } : {}) },
+      start: { ...(provider ? { provider } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(p.worktree === true ? { worktree: true } : {}) },
       addedMs: Date.now(),
       heard: post.seq,
       ...(p.later === true ? {} : { due: true }),
@@ -843,7 +874,8 @@ export class Swarms {
     sw.members.push(...added);
     for (const name of names) sw.tasks.push({ id: sw.tasks.length + 1, title, owner: name });
     this.changed(sw);
-    if (p.later === true) return { added: names.map((x) => `@${x}`), starts: "when a post first names it" };
+    const note = p.type ? { note: "--type is no more: it runs as you do unless --effort or --model says otherwise." } : {};
+    if (p.later === true) return { added: names.map((x) => `@${x}`), starts: "when a post first names it", ...note };
     const failed: string[] = [];
     this.adding.add(sw.id);
     for (const m of added) {
@@ -863,7 +895,7 @@ export class Swarms {
     this.adding.delete(sw.id);
     if (failed.length === added.length) throw err(`Couldn't start ${failed.join("; ")}`, "error");
     if (sw.status !== "active") return { added: added.filter((m) => m.agent).map((m) => `@${m.name}`), next: `The user ${sw.status === "paused" ? "paused" : "ended"} the swarm. End your turn.` };
-    return { added: added.filter((m) => sw.members.includes(m)).map((m) => `@${m.name}`), ...(failed.length ? { failed } : {}), next: "They work now. When you've added everyone, tell the user who does what and end your turn." };
+    return { added: added.filter((m) => sw.members.includes(m)).map((m) => `@${m.name}`), ...(failed.length ? { failed } : {}), ...note, next: "They work now. When you've added everyone, tell the user who does what and end your turn." };
   }
 
   /** The post that is a worker's brief. */
@@ -875,17 +907,13 @@ export class Swarms {
     return `${guide}\n\n${posts.length ? `${postsBlock(posts)}\n\n` : ""}${m.brief ?? ""}`;
   }
   /** Starts a worker's agent on its brief, with the posts that woke it (one added with --later). It
-   * runs as the coordinator does: its folder, CLI, model, effort and permissions, unless its type (or
-   * the coordinator) names a CLI or model, which then starts with that CLI's own defaults. */
+   * runs as the coordinator does: its folder, CLI, model, effort and permissions, unless it was given
+   * another CLI or model, which then starts with its own defaults for what wasn't said. */
   private async start(sw: Swarm, m: SwarmMember, posts: SwarmPost[]) {
     const lead = this.host.look(sw.members[0]!.agent!);
     if (!lead) throw err("The coordinator's agent is gone.", "not_found");
     const provider = m.start?.provider ?? lead.provider;
     const same = provider === lead.provider;
-    const type = m.type ? sw.types?.find((t) => t.id === m.type) : undefined;
-    // The same CLI, and what of it isn't said by its type or a flag: as the coordinator runs. A type
-    // that names the CLI and no model means that CLI's default, not the coordinator's.
-    const like = same && !type?.provider;
     const key = `${sw.id}/${m.name}`;
     // Made just before the core went down: that one is it.
     const made = m.starting ? this.host.find(key) : undefined;
@@ -906,10 +934,10 @@ export class Swarms {
         cwd: lead.cwd,
         prompt: this.opening(sw, m, posts),
         title: m.name,
-        model: m.start?.model ?? (like ? lead.model : undefined),
+        model: m.start?.model ?? (same ? lead.model : undefined),
         // (Pi's level is its mode.)
-        mode: (provider === "pi" && m.start?.effort) || ((provider === "pi" ? like : same) ? lead.mode : undefined),
-        effort: provider === "pi" ? undefined : m.start?.effort ?? (like && !m.start?.model ? lead.effort : undefined),
+        mode: (provider === "pi" && m.start?.effort) || (same ? lead.mode : undefined),
+        effort: provider === "pi" ? undefined : m.start?.effort ?? (same && !m.start?.model ? lead.effort : undefined),
         // From the coordinator's branch when it has a checkout of its own, not from the main one's.
         worktree: m.start?.worktree ? { name: `${m.name} ${sw.title}`, base: lead.branch } : undefined,
       });
@@ -1174,7 +1202,6 @@ export class Swarms {
         const p = last.get(m.name);
         return {
           name: m.name,
-          type: m.type ? sw.types?.find((t) => t.id === m.type)?.name : undefined,
           agent: m.agent,
           removed: !!m.removedMs || (!!m.agent && !this.host.look(m.agent)) || undefined,
           // The last post it was given: a later one waits for its turn to end.

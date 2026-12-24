@@ -3,7 +3,7 @@
 // prefs, routines, the clipboard). Requests come as {m, p}; a handler's throw becomes {e:{message,kind}}.
 import { existsSync, readdirSync, realpathSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { homedir } from "node:os";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { AgentManager, checkBotText } from "./agents.ts";
 import { dispatchOptions } from "./bot.ts";
 import { installedClis } from "./installed.ts";
@@ -52,6 +52,18 @@ const real = (p: string) => {
 /** Whether `path` is `root` or inside it (both already real paths). */
 export const within = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 
+const archKind = (k: unknown) => {
+  if (k === "create" || k === "convert" || k === "update" || k === "tidy") return k;
+  throw err("Ask for create, convert, update or tidy.", "bad_request");
+};
+/** A workspace's folder, as the app names it. */
+const folder = (p: unknown): string => {
+  const at = expandHome(typeof p === "string" ? p : "");
+  if (!isAbsolute(at)) throw err("Say which folder.", "bad_request");
+  if (!existsSync(at)) throw err(`There is no folder ${at} any more.`, "not_found");
+  return at;
+};
+
 const strings = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string") : []);
 
 /** Every method that works on any OS: main.ts's table minus the Mac-only ones, plus fs.listDirs,
@@ -97,10 +109,10 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "web.ports": async (p) => webPorts(await listening(), mgr.cwdOf(String(p.id))),
     "web.page": (p) => pages.page(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     "arch.get": (p) => mgr.archView(String(p.id), p),
-    "arch.request": (p) => {
-      if (!["create", "convert", "update", "tidy"].includes(p.kind)) throw err("Ask for create, convert, update or tidy.", "bad_request");
-      return mgr.archRequest(String(p.id), p.kind);
-    },
+    "arch.request": (p) => mgr.archRequest(String(p.id), archKind(p.kind)),
+    // The same by a workspace's folder, for the page that belongs to no agent.
+    "arch.folder": (p) => mgr.archFolder(folder(p.cwd), p),
+    "arch.ask": (p) => mgr.archAsk(folder(p.cwd), archKind(p.kind)),
     "arch.owners": (p) => ownersOf(mgr.cwdOf(String(p.id)), strings(p.paths)),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     // Swarms: teams of agents on one task, with a board the app shows (swarm.ts).

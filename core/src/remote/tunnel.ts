@@ -64,6 +64,8 @@ export interface HelloReply {
   swarms?: boolean;
   /** Its loopback ports can be reached (net.*): the browser pane shows its pages. */
   web?: boolean;
+  /** `swarm.start` takes the models its workers may run on. */
+  swarmModels?: boolean;
   device: string;
   relayToken?: string;
 }

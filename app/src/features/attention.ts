@@ -4,7 +4,7 @@ import { effect, Notifications } from "nsh";
 import type { WindowRef } from "nsh/desktop";
 import type { Agent, AgentState, Swarm } from "../lib/core";
 import { leadsSwarm, swarmAsks, swarmOf, swarms, workerIn } from "../lib/swarms";
-import { agents, needsUser, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId, closeSettings, settingsWindow } from "../store";
+import { agents, needsUser, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId, closeSettings, settingsWindow, archShown } from "../store";
 
 export interface AttentionNote {
   id: string;
@@ -80,7 +80,7 @@ export function startAttention(win: WindowRef) {
     return permission;
   };
   // (Settings covers the agent: its news isn't seen there.)
-  const looking = (id: string) => !!win.state()?.focused && selectedAgentId() === id && !settingsWindow().open;
+  const looking = (id: string) => !!win.state()?.focused && selectedAgentId() === id && !settingsWindow().open && !archShown();
 
   effect(() => {
     const list = agents();

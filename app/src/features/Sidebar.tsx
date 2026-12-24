@@ -56,8 +56,7 @@ import { steady, stopAgent,
   machineBySlug,
   type MachineNote,
   type FoldKey,
-  type TimeKey,
-} from "../store";
+  type TimeKey, archShown, archTarget, showArch, mapped, placeOf, startNewAgent } from "../store";
 import { countsText, leadsSwarm, setSwarmUnfolded, swarmAsks, swarmCounts, swarmOf, swarmUnfolded, workerIn } from "../lib/swarms";
 import { machineDotClass, machineStateText } from "./Machines";
 import { IconButton } from "../ui/Button";
@@ -216,7 +215,7 @@ function TreeLine(props: { last: boolean }) {
 }
 
 function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" }) {
-  const selected = () => selectedAgentId() === props.agent().id;
+  const selected = () => selectedAgentId() === props.agent().id && !archShown();
   const fresh = primed && !seen.has(props.agent().id);
   seen.add(props.agent().id);
   const m = createMotion(fresh && !reduced() ? { initial: { opacity: 0, translateY: 4 } } : undefined);
@@ -502,6 +501,16 @@ function Chip(props: { k: string | null; name: string; attention?: number; machi
       accessibilityState={{ checked: on() }}
       tooltip={tip(props.k ? (props.machine ? `${machineName(props.machine)}: ${props.k.slice(props.machine.length + 1)}` : shortPath(props.k)) : undefined)}
       onPress={() => setWorkspace(on() && props.k ? null : props.k)}
+      onContextMenu={(e) =>
+        props.k && mapped().some((w) => w.key === props.k) &&
+        Menu.popup(
+          [
+            { label: "Show Architecture", symbol: "square.grid.2x2", onSelect: () => showArch(props.k) },
+            { label: "New Agent Here", symbol: "square.and.pencil", onSelect: () => startNewAgent(placeOf(props.k!)) },
+          ],
+          e.pagePosition,
+        )
+      }
       class={`h-[22px] max-w-[150px] shrink-0 flex-row items-center gap-1.5 overflow-hidden rounded-[6px] px-2 transition-colors duration-150 ${on() ? "bg-selection" : "bg-hover/60 hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
@@ -584,6 +593,34 @@ function Workspaces() {
             </View>
           )}
         </Each>
+      </View>
+    </If>
+  );
+}
+
+/** The map of the workspace in view: chosen below, or else the open agent's. It names which. */
+function ArchRow() {
+  const on = () => !!archShown();
+  const where = () => `${archTarget()!.name}${archTarget()!.machine ? ` · ${machineName(archTarget()!.machine)}` : ""}`;
+  return (
+    <If when={archTarget()}>
+      <View
+        role="button"
+        focusable
+        accessibilityLabel={`Architecture of ${where()}`}
+        accessibilityState={{ selected: on() }}
+        tooltip={tip(`The parts of ${where()}, and what changed in them`)}
+        onPress={() => !on() && showArch(archTarget()!.key)}
+        class={`mx-2 mb-1 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 focus-visible:outline-2 focus-visible:outline-ring ${on() ? "bg-selection" : "hover:bg-hover active:bg-pressed"}`}
+      >
+        {/* As wide as Shepherd's face above it, so the two names line up. */}
+        <View class="w-[20px] items-center">
+          <Icon name="blocks" size={15} tint={tint(on() ? "foreground" : "muted-foreground")} />
+        </View>
+        <Text class="shrink-0 text-[13px] text-foreground">Architecture</Text>
+        <Text class="min-w-0 flex-1 text-right text-[11px] text-faint" style={{ numberOfLines: 1 }}>
+          {where()}
+        </Text>
       </View>
     </If>
   );
@@ -745,6 +782,7 @@ export function Sidebar() {
         <View role="listbox" accessibilityLabel="Shepherd" onFocusIn={() => setListActive(true)}>
           <BotRow />
         </View>
+        <ArchRow />
         <Workspaces />
         {/* The agent rows alone are the list: ↑ ↓ and Return work once one has the focus. */}
         <View role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>

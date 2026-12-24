@@ -52,6 +52,8 @@ export interface Machine {
   swarms?: boolean;
   /** Its core lets the browser pane reach its ports (a core before v0.18.111 can't). */
   web?: boolean;
+  /** Its core lets a swarm's workers run on models the user allows (one before v0.18.113 can't). */
+  swarmModels?: boolean;
   fingerprint?: string;
   deviceFingerprint?: string;
   device?: string;
@@ -177,7 +179,7 @@ const SLOW = new Set([
   "agents.send", "agents.sendQueued", "cli.message",
   "swarm.start", "swarm.pause", "swarm.resume", "swarm.end", "swarm.remove",
   "agents.create", "agents.put", "agents.putChunk", "files.stageChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "sessions.resume", "scripts.run", "cli.dispatch",
-  "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff", "arch.get", "arch.request",
+  "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff", "arch.get", "arch.request", "arch.folder", "arch.ask",
   "git.commit", "git.push", "git.pr", "git.createPr", "git.discard", "turns.restore", "term.attach", "chat.output",
 ]);
 /** Forwarded calls that answer with an agent: it joins the machine's cached list at once (its
@@ -1670,6 +1672,7 @@ export class Hub {
       relay: l.rec.relay,
       swarms: typeof l.info?.swarms === "boolean" ? l.info.swarms : undefined,
       web: l.info?.web === true || undefined,
+      swarmModels: l.info?.swarmModels === true || undefined,
       caps: NO_CAPS,
     };
   }

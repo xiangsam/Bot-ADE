@@ -37,7 +37,7 @@ const SWARM_USAGE = `usage (for the agents of a swarm; the user starts one with 
   ade swarm done "<summary>"
 the coordinator also:
   ade swarm title "<short title>"
-  ade swarm add <name> [--task "<a few words>"] [--type <type>] [--n <count>] [--later] [--worktree] [--provider claude|codex|pi] [--model <m>] "<brief>"
+  ade swarm add <name> [--task "<a few words>"] [--n <count>] [--later] [--effort <level>] [--model <m>] [--provider claude|codex|pi] [--worktree] "<brief>"
   ade swarm remove <name>
 A text of - is read from stdin.`;
 
@@ -141,7 +141,7 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       if (verb === "remove") return { m: "cli.swarm", p: { ...p, name: say(words[0], "the name") } };
       if (verb === "add") {
         const name = say(words[0], "the name");
-        for (const k of ["n", "type", "provider", "model"]) if (flags[k] === true) say(undefined, `--${k}'s value`);
+        for (const k of ["n", "effort", "provider", "model"]) if (flags[k] === true) say(undefined, `--${k}'s value`);
         return {
           m: "cli.swarm",
           p: {
@@ -152,7 +152,9 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
             ...(flags.n ? { n: Number(flags.n) } : {}),
             ...(flags.later ? { later: true } : {}),
             ...(flags.worktree ? { worktree: true } : {}),
-            ...(flags.type ? { type: flags.type } : {}),
+            // (A coordinator told how by a core before v0.18.113: answered, not dropped in silence.)
+            ...(flags.type ? { type: String(flags.type) } : {}),
+            ...(flags.effort ? { effort: flags.effort } : {}),
             ...(flags.provider ? { provider: flags.provider } : {}),
             ...(flags.model ? { model: flags.model } : {}),
           },

@@ -674,7 +674,7 @@ export function request(kind: "create" | "convert" | "update" | "tidy", ade: str
       kind === "create"
         ? `Create this project's architecture map, ARCHITECTURE.md: an overview for people of the system's parts. Run ${cmd} first: it prints the form and how big the parts should be.`
         : `Turn this project's architecture document (${file}) into a map Shepherd can check. Run ${cmd} first: it prints the form. Keep what still holds in the code; what doesn't fit the form (diagrams, long prose) goes to a file beside it that the map's introduction names, unless it is out of date.`,
-      `Work from the code, not from what the docs say of it: the entry points, what imports what. Don't copy the folder tree. Change no code, and no other file.`,
+      `Work from the code, not from what the docs say of it: the entry points, what imports what. Don't copy the folder tree. Change no code, and no other file.${kind === "create" && c ? ` ${file} is a document of its own: leave it as it is.` : ""}`,
       `Then run \`${ade} arch check\` until nothing is left to fix. End with the areas and blocks in a short list, and any dependency that surprised you.`,
     ].join("\n\n");
   if (kind === "tidy")

@@ -5,6 +5,7 @@ import { Application, currentWindow, Menu, Window } from "nsh/desktop";
 import { startAttention } from "./src/features/attention";
 import { agentMenu } from "./src/features/actions";
 import { AgentView } from "./src/features/AgentView";
+import { ArchPage } from "./src/features/Arch";
 import { ArchiveDialog } from "./src/features/Archive";
 import { isShortcutsOpen, setShortcutsOpen, ShortcutsDialog } from "./src/features/Shortcuts";
 import { lastProvider, NewWorkspaceDialog, newScratch, startHere } from "./src/features/NewMenu";
@@ -28,7 +29,8 @@ import {
   toggleChanges,
   isBrowserShown,
   toggleBrowser,
-  isArchShown,
+  archShown,
+  archTarget,
   toggleArch,
   findStep,
   logsPath,
@@ -84,6 +86,8 @@ function applicationMenu() {
   });
   // Undo Archive or plain Undo: not each keystroke in the draft.
   const undoKey = computed(() => undoArchiveInField());
+  // (Whether there is a project to map: not each update of its agents.)
+  const canMap = computed(() => !!archTarget());
   effect(() => {
     shownKey();
     const a = untracked(selected);
@@ -156,7 +160,7 @@ function applicationMenu() {
           { label: isSidebarShown() ? "Hide Sidebar" : "Show Sidebar", shortcut: shortcutOf("sidebar"), onSelect: toggleSidebar },
           { label: isChangesShown() ? "Hide Changes" : "Show Changes", shortcut: shortcutOf("changes"), disabled: !a || a.role === "bot" || !!a.scratch, onSelect: () => toggleChanges() },
           { label: isBrowserShown() ? "Hide Browser" : "Show Browser", shortcut: shortcutOf("browser"), disabled: !a || a.role === "bot", onSelect: () => toggleBrowser() },
-          { label: isArchShown() ? "Hide Architecture" : "Show Architecture", shortcut: shortcutOf("arch"), disabled: !a || !!a.role || !!a.scratch, onSelect: () => toggleArch() },
+          { label: archShown() ? "Hide Architecture" : "Show Architecture", shortcut: shortcutOf("arch"), disabled: !canMap(), onSelect: () => toggleArch() },
           { type: "separator" },
           { role: "toggleFullScreen" },
         ],
@@ -165,7 +169,8 @@ function applicationMenu() {
         label: "Agent",
         submenu: [
           // The same actions as the agent's own menus, grouped the same way, with Interrupt by Stop.
-          ...(a
+          // (None while a map lies over the chat: what they act on isn't in view.)
+          ...(a && !archShown()
             ? untracked(() => agentMenu(a, true))
             : [
                 { label: "Rename…", disabled: true },
@@ -278,6 +283,7 @@ function App() {
   // The window's title names the selected agent (the Window menu, Mission Control, VoiceOver).
   const title = computed(() => {
     const a = selected();
+    if (archShown()) return `${archTarget()?.name ?? ""} — Architecture`;
     return a ? `${a.title} — ${a.providerLabel}` : "Shepherd";
   });
   effect(() => win.set({ title: title() }));
@@ -295,7 +301,7 @@ function App() {
           <>
             <SidebarSlot />
             <View class="flex-1 bg-background" onFocusIn={deactivateSidebar}>
-              {selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
+              {archShown() ? <ArchPage ws={archShown()!} /> : selectedAgentId() ? <AgentView id={selectedAgentId()!} /> : <EmptyState />}
             </View>
           </>
         }

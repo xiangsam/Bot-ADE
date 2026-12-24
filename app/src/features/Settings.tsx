@@ -26,9 +26,8 @@ import {
   workerProfileList,
   setWorkerProfiles,
   newProfileId,
-  LEAD_TYPE,
-  swarmTypeList,
-  type SwarmType,
+  swarmModelsOn,
+  setSwarmModels,
   profileIcon,
   revealInFinder,
   setSetting,
@@ -45,10 +44,10 @@ import {
   type ChatTextSize, type ChatWidth,
   type SettingsPane,
 } from "../store";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
 import { PullDown } from "../ui/PullDown";
-import { ModelPicker, modelItems, modelName } from "./ModelPicker";
+import { ModelPicker, modelItems, modelName, modelsOf } from "./ModelPicker";
 import { Segmented } from "../ui/Segmented";
 import { language, type Language } from "../lib/i18n";
 import { Toggle } from "../ui/Toggle";
@@ -113,7 +112,7 @@ export function SettingsView() {
         </View>
       </View>
       {/* Each pane: its header (title, main action), then its groups, in a column of reading width. */}
-      <Scroll ref={(r: any) => (settingsList = r)} wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[760px] gap-5 px-8 pt-[52px] pb-10">
+      <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[760px] gap-5 px-8 pt-[52px] pb-10">
         <If when={pane() === "general"}>
           <General />
         </If>
@@ -240,16 +239,15 @@ const levelName = (p: ProviderId, v: RunsOnValue) => levelsOf(p, v.model).find((
 const runsText = (v: RunsOnValue & { provider: ProviderId }) => [PROVIDER_LABEL[v.provider], v.model ? modelName(v.provider, v.model) : tr("its default model"), v.effort ? levelName(v.provider, v) : ""].filter(Boolean).join(" · ");
 
 /** What something runs on: the harness, its model and effort, and another model on each other machine
- * (its CLIs list their own). `inherit`: the choice of no harness of its own, in words. */
-function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Partial<RunsOnValue>) => void; inherit?: string; last?: boolean }) {
+ * (its CLIs list their own). */
+function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Partial<RunsOnValue>) => void }) {
   const value = () => props.value;
-  const chosen = (): ProviderId | undefined => value().provider ?? (props.inherit ? undefined : "claude");
-  const provider = (): ProviderId => chosen() ?? "claude";
+  const provider = (): ProviderId => value().provider ?? "claude";
   const efforts = () => levelsOf(provider(), value().model);
   const effortText = () => levelName(provider(), value());
   const others = () => machines().filter((m) => m.state !== "local");
   effect(() => {
-    if (chosen()) for (const m of others()) if (m.state === "online" && !untracked(() => machineLists(m.slug))) loadMachineLists(m.slug);
+    for (const m of others()) if (m.state === "online" && !untracked(() => machineLists(m.slug))) loadMachineLists(m.slug);
   });
   /** Its choice on a machine: undefined to run its own there (as on this Mac). */
   const setThere = (slug: string, v: { model?: string; effort?: string } | undefined) => {
@@ -260,22 +258,21 @@ function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Par
   };
   return (
     <>
-      <Row label={tr("Harness")} last={props.last && !chosen()}>
+      <Row label={tr("Harness")}>
         <PullDown
           flush
-          glyph={chosen()}
-          label={chosen() ? PROVIDER_LABEL[provider()] : props.inherit!}
-          a11y={`${props.name} harness: ${chosen() ? PROVIDER_LABEL[provider()] : props.inherit}. Change`}
+          glyph={provider()}
+          label={PROVIDER_LABEL[provider()]}
+          a11y={`${props.name} harness: ${PROVIDER_LABEL[provider()]}. Change`}
           // Another harness: its own model and effort, so those start from its defaults.
-          onPress={(e) => popUp(e, [...(props.inherit ? [{ value: "", label: props.inherit }] : []), ...AGENT_CLIS.map((c) => ({ value: c as string, label: PROVIDER_LABEL[c] }))], chosen() ?? "", (v) => v !== (chosen() ?? "") && props.onChange({ provider: (v || undefined) as WorkerProfile["provider"], model: undefined, effort: undefined, machines: undefined }))}
+          onPress={(e) => popUp(e, AGENT_CLIS.map((c) => ({ value: c as string, label: PROVIDER_LABEL[c] })), provider(), (v) => v !== provider() && props.onChange({ provider: v as WorkerProfile["provider"], model: undefined, effort: undefined, machines: undefined }))}
         />
       </Row>
-      <If when={chosen()}>
-        <Row label={tr("Model")} last={props.last && !others().length && !efforts().length}>
+        <Row label={tr("Model")}>
           <ModelPicker flush provider={provider()} value={value().model} onCommit={(model) => props.onChange({ model, effort: undefined })} />
         </Row>
         <If when={efforts().length > 0}>
-          <Row label={provider() === "pi" ? tr("Thinking") : tr("Effort")} last={props.last && !others().length}>
+          <Row label={provider() === "pi" ? tr("Thinking") : tr("Effort")}>
             <PullDown
               flush
               icon="bars"
@@ -295,7 +292,7 @@ function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Par
             const modelText = () => (!there() ? tr("Same as this Mac") : there()!.model ? modelName(provider(), there()!.model, slug())! : tr("CLI default"));
             const levelText = () => levels().find((o) => o.id === there()?.effort)?.label ?? (there()?.effort || tr("CLI default"));
             return (
-              <Row label={tr("Model on %{name}", { name: machineName(slug()) })} help={tr("Its own CLI's models. Same as this Mac: the model above.")} last={props.last && others().at(-1)?.slug === slug()}>
+              <Row label={tr("Model on %{name}", { name: machineName(slug()) })} help={tr("Its own CLI's models. Same as this Mac: the model above.")}>
                 <View class="flex-row items-center gap-2">
                   <PullDown
                     flush
@@ -333,76 +330,69 @@ function RunsOn(props: { name: string; value: RunsOnValue; onChange: (patch: Par
             );
           }}
         </Each>
-      </If>
     </>
   );
 }
 
-/** What each member of a swarm runs on: its coordinator, and the kinds of worker a coordinator picks
- * from (`ade swarm add --type`). It only says which kind a worker is, as Shepherd does a task. */
-let settingsList: { scrollToEnd(o?: { animated?: boolean }): void } | undefined;
-
+/** Settings ▸ Swarms: the models workers may run on besides their coordinator's, by machine. That is
+ * all there is to say ahead of a task: who does what, how many, and which of these for whom is the
+ * coordinator's to decide, who has read it. */
 function SwarmsPane() {
-  /** The type just added: in view, its name being typed. */
-  const fresh = signal("");
-  const addType = () => {
-    const id = newProfileId("type", list().map((x) => x.id));
-    fresh.set(id);
-    save([...list(), { id, name: tr("New type"), useWhen: "" }]);
-    setTimeout(() => settingsList?.scrollToEnd({ animated: !reduced() }), 60);
-  };
   loadModels();
-  const list = () => swarmTypeList();
-  const save = (next: SwarmType[]) => setSetting("swarmTypes", next.map(({ id, name, provider, model, effort, useWhen, machines }) => ({ id, name, provider, model, effort, useWhen, machines })));
-  const set = (id: string, patch: Partial<SwarmType>) => save(list().map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  const ask = async (title: string, description: string, label: string) =>
-    (await AlertDialog.show({ title, description, actions: [{ id: "cancel", label: tr("Cancel"), role: "cancel" }, { id: "yes", label, role: "destructive" }] })).action === "yes";
+  const others = () => machines().filter((m) => m.state !== "local");
+  effect(() => {
+    for (const m of others()) if (m.state === "online" && !untracked(() => machineLists(m.slug))) loadMachineLists(m.slug);
+  });
   return (
     <>
-      <PaneHeader title={tr("Swarms")}>
-        <View class="flex-row gap-2">
-          <Button
-            label={tr("Restore Defaults")}
-            size="small"
-            disabled={!settings().swarmTypes}
-            onPress={async () => (await ask(tr("Restore the default types?"), tr("Types you added are removed, and your changes to the others are undone."), tr("Restore Defaults"))) && setSetting("swarmTypes", undefined)}
-          />
-          <Button label={tr("Add Type")} size="small" onPress={addType} />
-        </View>
-      </PaneHeader>
+      <PaneHeader title={tr("Swarms")} />
       <Text class="-mt-2 mb-4 max-w-[560px] px-1 text-[12px] leading-[18px] text-muted-foreground">
-        {tr("A swarm's coordinator gives each worker the type that fits its part; what runs it is set here. Swarms already under way keep the types they began with.")}
+        {tr("The coordinator reads the task and designs the team for it: who does what, how many, and how hard each one thinks. Workers run on its model, unless you allow others here. Nothing needs setting.")}
       </Text>
-      <Each of={list()} key={(t) => t.id}>
-        {(t: () => ReturnType<typeof swarmTypeList>[number]) => {
-          const lead = () => t().id === LEAD_TYPE;
-          const name = () => tr(t().name);
-          const inherit = () => (lead() ? tr("As chosen when it starts") : tr("Same as the coordinator"));
-          return (
-            <Group title={name()} help={lead() ? tr("For New Swarm. One started with /swarm in a chat is led by that chat's agent, on its own model.") : undefined} trailing={t().provider ? runsText({ ...t(), provider: t().provider! }) : undefined}>
-              <If when={!lead()}>
-                <Row label={tr("Name")}>
-                  <PressToEdit value={t().name} start={untracked(fresh) === t().id} a11y={`${name()}: ${tr("Name")}`} onSave={(v) => set(t().id, { name: v.trim() || undefined })} />
-                </Row>
-                <Row label={tr("Use it for")} help={tr("What the coordinator reads to pick this type.")}>
-                  <PressToEdit value={t().useWhen} placeholder={tr("Needed: what this worker does, in a few words")} a11y={`${name()}: ${tr("Use it for")}`} onSave={(v) => set(t().id, { useWhen: v.trim() || undefined })} />
-                </Row>
-              </If>
-              <RunsOn name={name()} value={t()} inherit={inherit()} last={lead()} onChange={(patch) => set(t().id, patch)} />
-              <If when={!lead()}>
-                <Row label="" last>
-                  <Button
-                    label={tr("Remove Type…")}
-                    size="small"
-                    onPress={async () => (await ask(tr("Remove “%{name}”?", { name: name() }), tr("New swarms won't have this type of worker."), tr("Remove"))) && save(list().filter((x) => x.id !== t().id))}
-                  />
-                </Row>
-              </If>
-            </Group>
-          );
-        }}
+      <AllowedModels title={others().length ? tr("Workers may also use, on this Mac") : tr("Workers may also use")} />
+      <Each of={others()} key={(m) => m.slug}>
+        {(m) => <AllowedModels title={tr("On %{name}", { name: machineName(m().slug) })} machine={m().slug} />}
       </Each>
+      <Text class="max-w-[560px] px-1 text-[12px] leading-[18px] text-faint">
+        {tr("You can also say it in the task: “use Codex to check the result”.")}
+      </Text>
     </>
+  );
+}
+
+function AllowedModels(props: { title: string; machine?: string }) {
+  const list = () => swarmModelsOn(props.machine);
+  const save = (next: ReturnType<typeof list>) => setSwarmModels(props.machine, next);
+  const has = (p: ProviderId, id: string) => list().some((x) => x.provider === p && x.model === id);
+  const nameOf = (p: ProviderId, id: string) => modelName(p, id, props.machine) ?? id;
+  const flip = (p: ProviderId, id: string) => save(has(p, id) ? list().filter((x) => !(x.provider === p && x.model === id)) : [...list(), { provider: p, model: id }]);
+  /** Every CLI's models, those allowed checked. */
+  const items = () => {
+    const by = AGENT_CLIS.map((p) => ({ p, models: modelsOf(p, props.machine) })).filter((x) => x.models.length);
+    return by.length
+      ? by.map(({ p, models }) => ({ label: PROVIDER_LABEL[p], submenu: models.map((m) => ({ label: m.label, checked: has(p, m.id), disabled: list().length >= 12 && !has(p, m.id), onSelect: () => flip(p, m.id) })) }))
+      : [{ label: tr("No models listed yet"), disabled: true }];
+  };
+  return (
+    <Group title={props.title} help={tr("The coordinator decides which worker gets which, if any. You don't say what they are for. Swarms already under way keep theirs.")}>
+      <Each of={list()} key={(m) => `${m.provider}/${m.model}`}>
+        {(m) => (
+          <View class="h-[40px] flex-row items-center gap-2.5 border-b border-line pl-3.5 pr-2">
+            <ProviderGlyph provider={m().provider} size={14} active />
+            <Text class="min-w-0 shrink text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+              {nameOf(m().provider, m().model)}
+            </Text>
+            <Text class="min-w-0 flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }}>
+              {PROVIDER_LABEL[m().provider]}
+            </Text>
+            <IconButton icon="close" size="small" tone="muted" label={tr("Remove %{name}", { name: nameOf(m().provider, m().model) })} onPress={() => flip(m().provider, m().model)} />
+          </View>
+        )}
+      </Each>
+      <Row label={list().length ? tr("And the coordinator's own") : tr("No other models")} last>
+        <PullDown flush label={tr("Add Model")} a11y={`${props.title}: ${tr("Add Model")}`} onPress={(e) => Menu.popup(items(), e?.pagePosition)} />
+      </Row>
+    </Group>
   );
 }
 

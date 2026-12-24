@@ -632,14 +632,14 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   pane say "Pausing…". Where the core there is too old, `/swarm` isn't listed, and typed it says to update it; with New
   Swarm… on, the start screen's button is dimmed and says so, and nothing starts. No swarm spans two machines.
 - **iPhone:** no board; a question stands on the coordinator ("Needs you") and over its field.
-- **Member types** (Settings ▸ Swarms): the Coordinator, and the kinds of worker a coordinator picks from (Builder, Researcher,
-  Verifier, and the user's own), each with a harness, model, effort and another model per machine. Unset, a worker runs as its
-  coordinator does. The coordinator names a type (`ade swarm add --type`), never a model; a swarm keeps the types it began
-  with. New Swarm… starts its coordinator on that type's choice, and a change in the start screen's row is for that swarm
-  alone. `/swarm` in a chat keeps the chat's own model. A member's type is beside its model, unless its name says it.
+- **The team is the coordinator's to design** (v0.18.113). No roles to set up: one list can't fit every task, and what it says
+  pulls each swarm its way. The coordinator reads the task, decides who does what, how many, and how hard each one thinks
+  (`ade swarm add --effort`). Settings ▸ Swarms holds one thing, by machine: the models workers may run on besides their
+  coordinator's. Never what for: nobody can say that for tasks to come. None by default; a swarm keeps those it began with. What
+  the user says in the task comes first. New Swarm… starts its coordinator as the start screen's row says.
 
 ## The side panes
-- One pane beside the chat at a time: Changes, Files, Swarm, Browser, Architecture. Each has its own toolbar button, ⌘K entry
+- One pane beside the chat at a time: Changes, Files, Swarm, Browser. Each has its own toolbar button, ⌘K entry
   and width; opening one puts the other away. Their words are English, as the CLIs' are.
 
 ## The browser (v0.18.111)
@@ -651,11 +651,21 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - Each agent has its own web view, and comes back to its own page.
 - A page that can't be reached says what is wrong and what to do (start the server, update the core), in the pane.
 
-## Architecture (v0.18.111; docs/architecture.md)
-- The code is the truth: the pane shows ties, files and marks as read from the code and git, and only names, purposes and
-  decisions from the map. It never asks an agent to read the map.
-- Areas as rows of equal tiles, in the map's order, so a block is always in the same place. No drawn arrows: a chosen block
-  marks its neighbours from their own side ("Used by Cart", "Uses Cart") and dims the rest, which stays readable at 40 blocks.
-- The marks are always those of the scope named above them; while another is read, none are drawn.
-- Colour says one thing: the accent marks what the scope touched (a chosen block is filled grey). Amber is only for what must be fixed in the map.
-- **Change…** writes into the message field and sends nothing.
+## Architecture (v0.18.113; docs/architecture.md)
+- It belongs to the **workspace**, not to an agent: a row in the sidebar between Shepherd and the workspaces (naming which one), a chip's menu, ⌘K
+  and the View menu. It is a page over the chat, never a pane beside it, and no button on an agent opens it. A press on an agent
+  goes back. It needs no agent: ⌘K has the recent projects' too.
+- It is a **drawing**. Areas are regions, blocks are tiles in them, arrows run from what uses to what is used, so users stand above
+  what they use. Words are for the column beside it (under it below 780 pt).
+- At most 24 ties are drawn block to block. Above that, arrows join areas, and one that a way through other areas says already is
+  left out. A block pointed at or chosen draws its own ties, always.
+  Arrows run straight, through the space between blocks: never behind a block that isn't their end, or through a title, since a
+  line that comes out from under a block reads as that block's. Those of one block share a trunk; others run side by side. Inside an area of several
+  lines there is no room for arrows: the tile is outlined and says "Uses it" or "Used by it". Dimming takes a tile's words, not
+  its ground.
+- Tiles keep their places while ties change; only a block that comes, goes or changes area moves them.
+- The code is the truth: ties, files and marks are read from the code and git; only names, purposes and decisions come from the
+  map. It never asks an agent to read the map.
+- The marks are those named at the top (uncommitted, an agent's last turn, a worktree's branch); while others are read, none show.
+- Colour says one thing: the accent marks what changed (a chosen block is filled grey). Amber is only for what must be fixed in the map.
+- Work is asked of an agent **you pick** (a new one, or one already here). **Change…** writes into a message field and sends nothing.

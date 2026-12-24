@@ -228,24 +228,19 @@ test("Settings ▸ Shepherd: a profile runs a model of buildbox's own there; thi
   expect(prefs().workerProfiles.find((x: any) => x.id === "standard").machines).toBe(undefined);
 });
 
-test("Settings ▸ Swarms: each type its own harness and model, or its coordinator's; added, removed and restored", async () => {
+test("Settings ▸ Swarms: no roles to fill in; the models workers may also use, by machine", async () => {
   const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 1400 });
   const prefs = () => JSON.parse(app.texts().find((t) => t.startsWith("prefs: "))!.slice(7));
-  const type = (id: string) => prefs().swarmTypes.find((x: any) => x.id === id);
   await app.press("text:Swarms");
-  await app.waitFor("text:Verifier");
-  expect(app.texts().filter((t) => t === "Same as the coordinator").length).toBe(3);
-  await app.press("label:Builder harness: Same as the coordinator. Change");
-  await app.chooseMenuItem("Codex");
-  await app.waitUntil(() => type("builder")?.provider === "codex");
-  expect(type("verifier").provider).toBe(undefined);
-  // Another machine's own models, only for a type with a harness of its own.
-  await app.waitFor("label:Builder on buildbox: Same as this Mac. Change");
-  expect(app.shows("label:Verifier on buildbox: Same as this Mac. Change")).toBe(false);
-  await app.press("label:Builder harness: Codex. Change");
-  await app.chooseMenuItem("Same as the coordinator");
-  await app.waitUntil(() => type("builder")?.provider === undefined);
-  await app.press("Add Type");
-  await app.waitUntil(() => !!type("type"));
-  expect(type("type").useWhen).toBe("");
+  await app.waitFor("text:Workers may also use, on this Mac");
+  expect(app.texts().filter((t) => t === "No other models").length).toBeGreaterThan(1);
+  expect(app.texts().some((t) => /Builder|Researcher|Verifier/.test(t))).toBe(false);
+  // buildbox's list, with the model only it has.
+  await app.press("label:On buildbox: Add Model");
+  await app.chooseMenuItem("Claude Code > Box Coder");
+  await app.waitUntil(() => !!prefs().swarmModels?.buildbox);
+  expect(Object.keys(prefs().swarmModels)).toEqual(["buildbox"]);
+  expect(prefs().swarmModels.buildbox[0].model).toBe("box-coder");
+  await app.press("label:Remove Box Coder");
+  await app.waitUntil(() => !prefs().swarmModels);
 });

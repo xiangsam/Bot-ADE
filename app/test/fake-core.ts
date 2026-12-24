@@ -126,6 +126,8 @@ export const state = {
     devices: [],
   } as PhoneSettings,
   /** Calls made to fail with the core's error kind (`timeout`, `machine_offline`, …), by method. */
+  /** How long a map takes to read, ms. */
+  archSlow: 0,
   fail: {} as Record<string, string>,
   /** The machine drops 500 ms after the next folder check is answered (fs.isDir). */
   offlineAfterCheck: false,
@@ -372,6 +374,16 @@ async function handle(m: string, p: any): Promise<unknown> {
       const hash = JSON.stringify(v).length + String(p.scope);
       return p.hash === hash ? { same: true, hash } : { ...v, hash };
     }
+    // By folder: the map of the first agent in it, with nothing said of a turn.
+    case "arch.folder": {
+      if (state.archSlow) await new Promise((r) => setTimeout(r, state.archSlow));
+      if (state.archFails) throw new Error(state.archFails);
+      const a = state.agents.find((x) => x.cwd === p.cwd && (x.machine ?? "local") === (p.machine ?? "local") && state.arch[x.id]);
+      const v = { state: "none", git: true, ...(a ? state.arch[a.id] : {}), scope: "uncommitted", branch: false };
+      const hash = JSON.stringify(v);
+      return p.hash === hash ? { same: true, hash } : { ...v, hash };
+    }
+    case "arch.ask":
     case "arch.request":
       return { text: `[${p.kind}] the architecture map` };
     case "arch.owners": {
@@ -530,6 +542,15 @@ function setBuildbox(m: Partial<Machine>) {
 
 /** The scripted changes a harness's buttons play. */
 export const play = {
+  /** The login agent writes: an update of the agents at the core's shortest interval, for 4 s. */
+  busy() {
+    let n = 0;
+    const t = setInterval(() => {
+      if (++n > 66) clearInterval(t);
+      state.agents = state.agents.map((x) => (x.id === "a1" ? { ...x, state: n > 66 ? ("idle" as const) : ("working" as const), activityMs: Date.now() } : x));
+      emit("agents", { agents: state.agents, full: true });
+    }, 60);
+  },
   /** The login agent is a Pi session. */
   pi() {
     state.agents = state.agents.map((x) => (x.id === "a1" ? { ...x, provider: "pi" as const, providerLabel: "Pi" } : x));

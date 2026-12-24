@@ -263,11 +263,13 @@ export const METHODS: Record<string, MethodSpec> = table({
   // The browser pane: a machine's listening ports, a page of a project there.
   "web.ports": I(),
   "web.page": I(),
-  // The architecture pane: a project's map, and what the agent's work touched of it. (Its ids are
+  // The architecture page: a project's map, and what the agent's work touched of it. (Its ids are
   // block names, not agents'.)
   "arch.get": I(),
   "arch.request": I(),
   "arch.owners": I(),
+  "arch.folder": M(),
+  "arch.ask": M(),
   // Where the app finds an address of an agent's machine: forwarded here when it isn't this Mac's.
   "web.open": HUB(),
   "chat.open": I({
@@ -316,7 +318,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   // By the agent that is to coordinate it, or by `machine` for one in a new chat.
   "swarm.start": M({
     params: { agent: "A" },
-    keep: ["agent", "create", "task", "images", "mid", "types"],
+    keep: ["agent", "create", "task", "images", "mid", "models"],
     reply: (r, slug) => (obj(r) ? { swarm: remoteSwarm(r.swarm, slug) ?? undefined, agent: remoteAgent(r.agent, slug) } : null),
   }),
   "swarm.board": T({ reply: remotePosts }),

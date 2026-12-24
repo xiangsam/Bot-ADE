@@ -578,8 +578,8 @@ test("a swarm started on a machine: from an agent there or in a new one; its com
   const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box }, local });
   try {
     await until(() => k.of("agents").length > 0);
-    const r: any = await k.hub.request("swarm.start", { machine: "buildbox", create: { provider: "claude", cwd: "~/app" }, task: "Port it" }, "app");
-    assert.deepEqual(box.last("swarm.start"), { create: { provider: "claude", cwd: "~/app" }, task: "Port it" });
+    const r: any = await k.hub.request("swarm.start", { machine: "buildbox", create: { provider: "claude", cwd: "~/app" }, task: "Port it", models: [{ provider: "codex", model: "gpt-5" }] }, "app");
+    assert.deepEqual(box.last("swarm.start"), { create: { provider: "claude", cwd: "~/app" }, task: "Port it", models: [{ provider: "codex", model: "gpt-5" }] });
     assert.deepEqual([r.swarm.id, r.agent.id, r.agent.swarm.id, r.agent.machine], ["buildbox:sw3", "buildbox:n1", "buildbox:sw3", "buildbox"]);
     // Both are in the lists at once, whenever their events come.
     assert.deepEqual(((await k.hub.request("swarms.list", {}, "app")) as any[]).map((s) => s.id), ["buildbox:sw3"]);

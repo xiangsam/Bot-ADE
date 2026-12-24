@@ -1,8 +1,8 @@
-// The architecture pane's data: a project's map as the core reads and checks it (core/src/arch.ts),
-// with what the agent's work touched. Nothing here is the agent's word: the core works it out.
+// The architecture page's data: a workspace's map as the core reads and checks it (core/src/arch.ts),
+// with what some work touched. Nothing here is the agent's word: the core works it out.
 import { signal, untracked } from "nsh";
-import { agentById, errorText, isRemote, machineName, sendMessage, toast } from "../store";
-import { core } from "./core";
+import { agentById, agents, errorText, machineName, placeOf, repoKey, sendMessage, toast } from "../store";
+import { core, type Agent } from "./core";
 
 export type ArchScope = "turn" | "uncommitted" | "branch";
 export interface ArchFile { path: string; add: number; del: number; state: "added" | "deleted" | "changed" }
@@ -43,64 +43,93 @@ export interface ArchView {
 }
 export type ArchAsk = "create" | "convert" | "update" | "tidy";
 
-interface Held { view?: ArchView; error?: string; loading?: boolean; asked?: ArchAsk; at?: string }
+/** Whose changes are marked: what isn't committed in the workspace's folder, or one agent's (its
+ * latest turn, or all of its branch). */
+export interface ArchMarks { agent?: string; scope: ArchScope }
+interface Asked { kind: ArchAsk; agent?: string; fresh?: boolean }
+interface Held { view?: ArchView; of?: string; error?: string; loading?: boolean; asked?: Asked; at?: string }
+/** By workspace (its key: a folder, after its machine's slug when that isn't this Mac). */
 const held = signal<Record<string, Held | undefined>>({});
-const put = (id: string, p: Partial<Held>) => held.update((m) => ({ ...m, [id]: { ...m[id], ...p } }));
-export const archOf = (id: string) => held()[id]?.view;
-export const archError = (id: string) => held()[id]?.error;
-export const archLoading = (id: string) => !!held()[id]?.loading;
-/** What was asked of the agent from the pane and isn't done yet. */
-export const archAsked = (id: string) => held()[id]?.asked;
-export const archAskDone = (id: string) => untracked(held)[id]?.asked && put(id, { asked: undefined });
-/** The block chosen in the pane. */
-export const chosenBlock = (id: string) => held()[id]?.at;
-export const chooseBlock = (id: string, block: string | undefined) => put(id, { at: block });
+const put = (ws: string, p: Partial<Held>) => held.update((m) => ({ ...m, [ws]: { ...m[ws], ...p } }));
+export const archOf = (ws: string) => held()[ws]?.view;
+/** Whether the map held was read for the marks chosen now. */
+export const archCurrent = (ws: string) => held()[ws]?.of === marksKey(archMarks(ws));
+export const archError = (ws: string) => held()[ws]?.error;
+export const archLoading = (ws: string) => !!held()[ws]?.loading;
+const atWork = (a: Agent | undefined) => a?.state === "working" || a?.state === "starting" || a?.state === "blocked" || (a?.queued?.length ?? 0) > 0;
+/** What was asked for from the page, while the agent it was asked of is at it. */
+export const archAsked = (ws: string): Asked | undefined => {
+  const x = held()[ws]?.asked;
+  return x && (x.fresh || atWork(agentById(x.agent ?? ""))) ? x : undefined;
+};
+/** The block chosen. */
+export const chosenBlock = (ws: string) => held()[ws]?.at;
+export const chooseBlock = (ws: string, block: string | undefined) => put(ws, { at: block });
 
-const scopes = signal<Record<string, ArchScope>>({});
-export const archScope = (id: string): ArchScope => scopes()[id] ?? "turn";
-export const setArchScope = (id: string, s: ArchScope) => scopes.update((m) => ({ ...m, [id]: s }));
+const marks = signal<Record<string, ArchMarks | undefined>>({});
+const PLAIN: ArchMarks = { scope: "uncommitted" };
+export const archMarks = (ws: string): ArchMarks => {
+  const m = marks()[ws];
+  return m?.agent && agentById(m.agent) ? m : PLAIN;
+};
+export const setArchMarks = (ws: string, m: ArchMarks) => {
+  // (The same again reads nothing: what went wrong stays said, with Try Again.)
+  if (marksKey(m) === marksKey(untracked(() => archMarks(ws)))) return;
+  marks.update((x) => ({ ...x, [ws]: m }));
+  put(ws, { error: undefined });
+};
+const marksKey = (m: ArchMarks) => `${m.agent ?? ""}:${m.scope}`;
 
 const seq: Record<string, number> = {};
 const inFlight = new Set<string>();
-/** The map again. Quiet: no spinner, and a failure keeps what shows. */
-const failed = (e: unknown, id: string) => {
-  const a = agentById(id);
-  return (e as { kind?: string })?.kind === "unknown_method" && isRemote(a) ? `Update Shepherd's core on ${machineName(a?.machine)} to see its architecture here.` : errorText(e, id);
+const failed = (e: unknown, ws: string) => {
+  const { machine } = placeOf(ws);
+  return (e as { kind?: string })?.kind === "unknown_method" && machine ? `Update Shepherd's core on ${machineName(machine)} to see its architecture here.` : errorText(e, undefined, machine);
 };
 const names = (v: ArchView | undefined) => JSON.stringify((v?.blocks ?? []).map((b) => [b.id, b.name]));
-export async function refreshArch(id: string, o: { quiet?: boolean; fresh?: boolean; poll?: boolean } = {}) {
+/** The map again. Quiet: no spinner, and a failure keeps what shows. */
+export async function refreshArch(ws: string, o: { quiet?: boolean; fresh?: boolean; poll?: boolean } = {}) {
   // (A look while the last one is still under way, over a slow link: that one tells.)
-  if (o.poll && inFlight.has(id)) return;
-  const my = (seq[id] = (seq[id] ?? 0) + 1);
-  inFlight.add(id);
-  const had = untracked(held)[id]?.view;
-  const scope = untracked(() => archScope(id));
-  if (!o.quiet) put(id, { loading: true });
+  if (o.poll && inFlight.has(ws)) return;
+  const my = (seq[ws] = (seq[ws] ?? 0) + 1);
+  inFlight.add(ws);
+  const m = untracked(() => archMarks(ws));
+  const had = untracked(held)[ws];
+  const same = had?.of === marksKey(m);
+  if (!o.quiet) put(ws, { loading: true });
   try {
-    const r = await core.call<ArchView | { same: true }>("arch.get", { id, scope, ...(had?.scope === scope ? { hash: had.hash } : {}), ...(o.fresh ? { fresh: true } : {}) });
-    if (seq[id] !== my) return;
+    const more = { ...(same && had?.view ? { hash: had.view.hash } : {}), ...(o.fresh ? { fresh: true } : {}) };
+    const { path, machine } = placeOf(ws);
+    const r = await (m.agent ? core.call<ArchView | { same: true }>("arch.get", { id: m.agent, scope: m.scope, ...more }) : core.call<ArchView | { same: true }>("arch.folder", { cwd: path, machine, ...more }));
+    if (seq[ws] !== my) return;
     if (!("same" in r)) {
       // Blocks renamed, split or gone: the names under replies are looked up again.
-      if (had && names(had) !== names(r)) forgetReplies(id);
-      put(id, { view: r, error: undefined, loading: false });
-    } else if (untracked(held)[id]?.error || untracked(held)[id]?.loading) put(id, { error: undefined, loading: false });
+      if (had?.view && names(had.view) !== names(r)) untracked(agents).forEach((a) => repoKey(a) === ws && forgetReplies(a.id));
+      put(ws, { view: r, of: marksKey(m), error: undefined, loading: false });
+    } else if (untracked(held)[ws]?.error || untracked(held)[ws]?.loading) put(ws, { error: undefined, loading: false });
   } catch (e) {
-    if (seq[id] === my) put(id, { loading: false, ...(o.quiet && had?.scope === scope ? {} : { error: failed(e, id) }) });
+    if (seq[ws] === my) put(ws, { loading: false, ...(o.quiet && same ? {} : { error: failed(e, ws) }) });
   } finally {
-    if (seq[id] === my) inFlight.delete(id);
+    if (seq[ws] === my) inFlight.delete(ws);
   }
 }
 
-/** A press in the pane that is work for the agent: sent as the user's message, in the chat to see. */
-export async function askArch(id: string, kind: ArchAsk) {
-  if (untracked(held)[id]?.asked) return;
-  put(id, { asked: kind });
+/** A press on the page that is work for an agent: sent to `to` as the user's message, or to a new
+ * agent (`start` makes it), in a chat to see. */
+export async function askArch(ws: string, kind: ArchAsk, to: { id: string } | { start: (text: string) => Promise<{ id: string } | undefined> }) {
+  if (untracked(() => archAsked(ws))) return;
+  put(ws, { asked: { kind, fresh: true, ...("id" in to ? { agent: to.id } : {}) } });
+  const { path, machine } = placeOf(ws);
   try {
-    const { text } = await core.call<{ text: string }>("arch.request", { id, kind });
-    await sendMessage(id, text);
+    const { text } = await core.call<{ text: string }>("arch.ask", { cwd: path, machine, kind });
+    // (Neither throws when it fails: each has said so itself.)
+    const id = "id" in to ? ((await sendMessage(to.id, text)) !== undefined ? to.id : undefined) : (await to.start(text))?.id;
+    // (Its first moments: not yet shown as working.)
+    put(ws, { asked: id ? { kind, agent: id, fresh: true } : undefined });
+    if (id) setTimeout(() => untracked(held)[ws]?.asked?.agent === id && put(ws, { asked: { kind, agent: id } }), 8000);
   } catch (e) {
-    put(id, { asked: undefined });
-    toast(`Couldn't ask for it: ${errorText(e, id)}`, "error");
+    put(ws, { asked: undefined });
+    toast(`Couldn't ask for it: ${errorText(e, undefined, machine)}`, "error");
   }
 }
 

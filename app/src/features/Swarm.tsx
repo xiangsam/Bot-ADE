@@ -761,8 +761,6 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
   const a = () => (m().agent ? agentById(m().agent!) : undefined);
   const tasks = () => props.swarm.tasks.filter((t) => t.owner === m().name && (!t.dropped || m().removed));
   const lead = () => m().name === COORDINATOR;
-  // (Said once: a “verifier” needs no Verifier beside it.)
-  const kind = () => (m().type && !m().name.startsWith(m().type!.toLowerCase()) ? m().type! : "");
   const here = () => !!a() && selectedAgentId() === a()!.id;
   const menu = (e: any) =>
     Menu.popup(
@@ -778,7 +776,7 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
     <View
       role="button"
       focusable
-      accessibilityLabel={`${m().name}, ${kind() ? `${kind()}, ` : ""}${m().removed ? "removed" : stateWords(a(), m())}${tasks().length ? `, ${tasks().filter((t) => t.doneMs).length} of ${tasks().length} tasks done` : ""}. ${a() ? "Open its chat" : "Actions"}`}
+      accessibilityLabel={`${m().name}, ${m().removed ? "removed" : stateWords(a(), m())}${tasks().length ? `, ${tasks().filter((t) => t.doneMs).length} of ${tasks().length} tasks done` : ""}. ${a() ? "Open its chat" : "Actions"}`}
       onPress={(e) => (a() ? select(a()!.id) : menu(e))}
       onContextMenu={menu}
       class={`flex-row items-start gap-2.5 rounded-[8px] px-2 py-2 ${here() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${m().removed ? "opacity-60" : ""}`}
@@ -797,7 +795,7 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
             <Icon name="branch" size={11} tint={tint("faint")} />
           </If>
           <Text class="min-w-0 flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }}>
-            {[kind(), modelLabel(a()?.model)].filter(Boolean).join(" · ")}
+            {modelLabel(a()?.model)}
           </Text>
           <Text class={`shrink-0 text-[11px] ${agentOffline(a()) ? "text-faint" : a()?.state === "blocked" ? "text-warning-text" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>
             {m().removed ? "" : stateWords(a(), m())}

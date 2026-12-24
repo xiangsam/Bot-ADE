@@ -426,42 +426,26 @@ test("a start whose answer was lost is asked again as the same one", async () =>
   expect(!!mids()[0]).toBe(true);
 });
 
-test("member types go with a new swarm as set for its machine; its coordinator starts on its own, and New Agent keeps its choice", async () => {
+test("the models allowed on its machine go with a new swarm; its coordinator starts as New Agent does", async () => {
   const app = await start();
-  await app.press("label:Play types");
+  await app.press("label:Play models");
   await app.press("label:Play new");
   await app.waitFor("label:Starts a Swarm");
-  await app.waitFor("label:Harness Codex");
+  await app.waitFor("label:Harness Claude Code");
   await app.type("label:/^First message/", "Port it");
   await app.keyboard.press("Enter");
   await app.waitUntil(() => swarmCalls(app).some(([m]) => m === "swarm.start"));
   const [, p] = swarmCalls(app).find(([m]) => m === "swarm.start")!;
-  expect([p.create.provider, p.create.model]).toEqual(["codex", "gpt-5.5"]);
-  expect(p.types).toEqual([
-    { id: "builder", name: "Builder", useWhen: "writes and changes code", provider: "claude", model: "sonnet" },
-    { id: "ui-painter", name: "UI Painter", useWhen: "draws screens" },
-  ]);
-  // Not a swarm: what New Agent last started with, as it was.
-  await app.press("label:Play new");
-  await app.waitFor("label:Harness Codex");
-  await app.press("label:Starts a Swarm");
-  await app.waitFor("label:Harness Claude Code");
+  expect(p.models).toEqual([{ provider: "codex", model: "gpt-5.5" }]);
 
-  // On another machine: the model chosen for it there. Its core is from before types: said.
+  // On another machine: those allowed there. Its core is from before: said.
   const far = await start();
-  await far.press("label:Play types");
+  await far.press("label:Play models");
   await far.press("label:Play remote");
   await far.press("label:Play select remote other");
   await far.waitUntil(() => readout(far, "selected") === "buildbox:x1");
   await far.type("label:Message", "/swarm go");
   await far.keyboard.press("Enter");
-  await far.waitUntil(() => swarmCalls(far).some(([m, x]) => m === "swarm.start" && x.types[0].model === "opus"));
-  await far.waitUntil(() => readout(far, "toasts").includes("Its workers run as the coordinator does"));
-});
-
-test("a member's type is beside its model", async () => {
-  const app = await start();
-  await app.press("label:Show Swarm");
-  await app.press("label:Members");
-  await app.waitFor("text:/^Builder · /");
+  await far.waitUntil(() => swarmCalls(far).some(([m, x]) => m === "swarm.start" && x.models[0].model === "opus"));
+  await far.waitUntil(() => readout(far, "toasts").includes("Its workers run on the coordinator's model"));
 });

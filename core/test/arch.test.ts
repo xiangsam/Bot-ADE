@@ -444,3 +444,24 @@ test("after a turn: nothing is asked for ordinary work; a new part is, once, and
   s.tail?.stop();
   mgr.state.flush();
 });
+
+test("a folder's map needs no agent; its request is the agent's own", async () => {
+  const { AgentManager } = await import("../src/agents.ts");
+  const root = join(dir, "folder");
+  mkdirSync(root);
+  put(root, { "ARCHITECTURE.md": MAP, "a.txt": "1\n" });
+  sh(root, "init", "-q"), sh(root, "add", "."), sh(root, "commit", "-qm", "x");
+  const m = AgentManager.prototype as any;
+  const v = await m.archFolder.call({}, root, {});
+  assert.deepEqual([v.state, v.scope, v.branch], ["map", "uncommitted", false]);
+  assert.deepEqual(await m.archFolder.call({}, root, { hash: v.hash }), { same: true, hash: v.hash });
+  put(root, { "a.txt": "1\n2\n" });
+  const after = await m.archFolder.call({}, root, { hash: v.hash });
+  assert.notEqual(after.hash, v.hash);
+  assert.ok([...after.touched.flatMap((t: any) => t.files), ...after.outside].some((f: any) => f.path === "a.txt" && f.add === 1));
+  assert.match((await m.archAsk.call({}, root, "tidy")).text, /ARCHITECTURE\.md/);
+  // A document of the project's own elsewhere is left alone by a new map.
+  rmSync(join(root, "ARCHITECTURE.md"));
+  put(root, { "docs/architecture.md": "# How it works\n" });
+  assert.match((await m.archAsk.call({}, root, "create")).text, /docs\/architecture\.md is a document of its own: leave it as it is/i);
+});

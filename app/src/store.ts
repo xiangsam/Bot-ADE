@@ -446,9 +446,18 @@ export const attentionCount = computed(() => agents().filter(needsUser).length);
 
 // ---- writes --------------------------------------------------------------
 
+const archSig = signal<string | null>(null);
+/** What is asked of the chat shows in the chat: the map over it goes. */
+const uncover = () => untracked(archSig) && select(untracked(selectedId));
 export function select(id: string | null) {
   const prev = selectedId();
-  if (prev === id) return;
+  const covered = !!archSig();
+  archSig.set(null);
+  if (prev === id) {
+    // Come back to from the map that lay over it: seen now.
+    if (covered && id && id !== keptUnread && agentsById()[id]?.unread) core.call("agents.seen", { id }).catch(() => {});
+    return;
+  }
   keptUnread = null;
   if (prev && closesOnLeave(prev)) {
     keptOpen.delete(prev);
@@ -530,6 +539,7 @@ export const chatLoading = (id: string) => !!chatLoadingSig()[id];
 export const chatHeld = (id: string) => !chatLoading(id) && !!chatMap[id];
 
 export function setViewMode(id: string, mode: ViewMode) {
+  if (id === selectedId()) uncover();
   viewModes.update((m) => ({ ...m, [id]: mode }));
   // The bot's chat and terminal are its first tab: ⌘1 / ⌘2 leave Today or Routines.
   if (agentsById()[id]?.role === "bot") botTabSig.set("chat");
@@ -1405,6 +1415,8 @@ setInterval(() => {
 }, 60_000);
 export function setWorkspace(key: string | null) {
   workspaceSel.set(key);
+  // The map open is then this workspace's.
+  if (key && archSig() && mappable(key)) archSig.set(key);
   core.call("prefs.set", { workspace: key }).catch(() => {});
 }
 /** The repos agents work in, most recent first, for the workspace chips. */
@@ -1434,6 +1446,40 @@ export const workspaces = computed(() => {
   }
   return workspaceOrder.map((k) => m.get(k)!);
 });
+
+// ---- a workspace's architecture (lib/arch.ts holds the maps) -----------------------
+/** A key's folder, and its machine when that isn't this Mac. */
+export const placeOf = (key: string): { path: string; machine?: string } => (key.startsWith("/") || key.startsWith("~") || !key.includes(":") ? { path: key } : { machine: key.slice(0, key.indexOf(":")), path: key.slice(key.indexOf(":") + 1) });
+const mappable = (key: string) => !!key && !key.startsWith("scratch:") && !placeOf(key).path.startsWith("scratch:");
+/** The workspaces that can have a map: No Project's scratch folders can't. */
+export const mapped = computed(() => workspaces().filter((w) => mappable(w.key)));
+/** The workspace a map would be of: the one open, the one chosen, the open agent's, the latest. */
+export const archTarget = computed(() => {
+  const a = selected();
+  // The one open stays named even when its last agent has gone: its map is still shown.
+  const open = archSig();
+  if (open) return mapped().find((w) => w.key === open) ?? { key: open, name: placeOf(open).path.split("/").pop() || open, activityMs: 0, attention: 0, machine: placeOf(open).machine };
+  const last = recentProjects()[0];
+  const keys = [selectedWorkspace(), a && a.role !== "bot" ? repoKey(a) : null, mapped()[0]?.key];
+  return (
+    mapped().find((w) => w.key === keys.find((k) => k && mapped().some((x) => x.key === k))) ??
+    // No agent anywhere: the project last worked in.
+    (last ? { key: last.path, name: last.name, activityMs: 0, attention: 0, machine: undefined } : undefined)
+  );
+});
+/** The workspace whose map is open over the chat. */
+export const archShown = () => archSig();
+export function showArch(key: string | null) {
+  if (key) {
+    // (First: closing Settings would take the chat under it for seen.)
+    archSig.set(key);
+    closeSettings();
+  } else {
+    select(selectedId());
+    if (selectedId()) focusComposer();
+  }
+}
+export const toggleArch = () => (archSig() ? showArch(null) : archTarget() && showArch(archTarget()!.key));
 
 /** Now, ticking each second while any agent works (for live durations). */
 const clockNow = signal(Date.now());
@@ -2516,9 +2562,9 @@ export function setSidebarWidth(w: number, save = false) {
 }
 
 // ---- side pane widths (Changes, Files) -------------------------------------
-export type SidePane = "changes" | "files" | "swarm" | "browser" | "arch";
+export type SidePane = "changes" | "files" | "swarm" | "browser";
 export const PANE_MIN = 300;
-export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400, swarm: 380, browser: 560, arch: 520 };
+export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400, swarm: 380, browser: 560 };
 /** The chat keeps at least this much beside a pane, however wide it is dragged. */
 export const CHAT_MIN = 380;
 const paneW = signal<Record<SidePane, number>>({ ...PANE_DEFAULT });
@@ -2549,6 +2595,7 @@ function animateFind(open: boolean) {
   findOpen.set(open);
 }
 export function openFind() {
+  uncover();
   animateFind(true);
   findSteps.update((n) => n + 1);
   findDir = 0;
@@ -2743,51 +2790,28 @@ export function newProfileId(name: string, taken: string[]): string {
   for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
   return id;
 }
-// ---- the members of a swarm: what each kind runs on (Settings ▸ Swarms) -----------------------
-/** A kind of swarm member: like a worker profile, for a coordinator to choose from. No `provider`:
- * the coordinator itself starts as the start screen has it, a worker as its coordinator runs. */
-export type SwarmType = Omit<WorkerProfile, "enabled">;
-export const LEAD_TYPE = "coordinator";
-export const SWARM_TYPES: { id: string; name: string; useWhen: string }[] = [
-  { id: LEAD_TYPE, name: "Coordinator", useWhen: "" },
-  { id: "builder", name: "Builder", useWhen: "writes and changes code" },
-  { id: "researcher", name: "Researcher", useWhen: "reads code, docs or the web and reports what it finds" },
-  { id: "verifier", name: "Verifier", useWhen: "checks the others' finished work" },
-];
-/** The kinds as set, the coordinator first. */
-export function swarmTypeList(): (SwarmType & { id: string; name: string; useWhen: string })[] {
-  const set = settings().swarmTypes;
-  const list = (Array.isArray(set) ? set : SWARM_TYPES).filter((t) => t.id);
-  const all: SwarmType[] = [list.find((t) => t.id === LEAD_TYPE) ?? { id: LEAD_TYPE }, ...list.filter((t) => t.id !== LEAD_TYPE)];
-  return all.map((t) => {
-    const d = SWARM_TYPES.find((x) => x.id === t.id);
-    return { ...t, id: t.id!, name: t.name?.trim() || d?.name || t.id!, useWhen: t.useWhen?.trim() || d?.useWhen || "" };
-  });
+// ---- what a swarm's workers may run on (Settings ▸ Swarms) --------------------------------------
+/** A model workers may run on besides their coordinator's. Never what for: the user can't say that
+ * for tasks to come, and the coordinator, who has the task, can. */
+export interface SwarmModel {
+  provider: ProviderId;
+  model: string;
 }
-/** What a kind runs on a machine: its own choice there, else the one for this Mac. */
-const typeOn = (t: SwarmType, machine?: string) => {
-  if (!t.provider) return undefined;
-  const there = !isLocalSlug(machine) && t.machines && Object.hasOwn(t.machines, machine!) ? t.machines[machine!] : t;
-  return { provider: t.provider, model: there.model, effort: there.effort };
-};
-/** What a new swarm's coordinator starts with there, when the user chose it. */
-export const swarmLeadOn = (machine?: string) => typeOn(swarmTypeList()[0], machine);
-/** The workers' kinds as a swarm on that machine is told them. A coordinator names one by its name,
- * where that can be typed. */
-export function swarmTypesOn(machine?: string) {
-  const ids = new Set([LEAD_TYPE]);
-  return swarmTypeList().slice(1).map((t) => {
-    const word = t.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 20) || "type";
-    let id = word;
-    for (let n = 2; ids.has(id); n++) id = `${word}-${n}`;
-    ids.add(id);
-    return { id, name: t.name, useWhen: t.useWhen || undefined, ...typeOn(t, machine) };
-  });
+/** This Mac's place in `swarmModels`, beside the other machines' slugs. */
+const HERE = "local";
+const modelsKey = (machine?: string) => (isLocalSlug(machine) ? HERE : machine!);
+/** The models allowed on a machine, each machine's CLIs having their own. None: all run as their coordinator. */
+export const swarmModelsOn = (machine?: string): SwarmModel[] => (settings().swarmModels?.[modelsKey(machine)] ?? []).filter((m) => m?.provider && m.model);
+export function setSwarmModels(machine: string | undefined, list: SwarmModel[]) {
+  const next = { ...(settings().swarmModels ?? {}) };
+  if (list.length) next[modelsKey(machine)] = list;
+  else delete next[modelsKey(machine)];
+  setSetting("swarmModels", Object.keys(next).length ? next : undefined);
 }
-/** Another machine's core from before member types starts every worker as the coordinator runs. */
-function noTypesThere(machine?: string) {
-  if (isLocalSlug(machine) || machineBySlug(machine!)?.web || !swarmTypesOn(machine).some((t) => t.provider)) return;
-  toast(`Its workers run as the coordinator does: update Shepherd's core on ${machineName(machine!)} to give each type its own model.`, "info");
+/** Another machine's core from before this starts every worker as the coordinator runs. */
+function noModelsThere(machine?: string) {
+  if (isLocalSlug(machine) || machineBySlug(machine!)?.swarmModels || !swarmModelsOn(machine).length) return;
+  toast(`Its workers run on the coordinator's model: update Shepherd's core on ${machineName(machine!)} to let them use the others.`, "info");
 }
 export interface Settings {
   /** false: Shepherd doesn't look for updates by itself (Settings ▸ General ▸ Updates). */
@@ -2803,8 +2827,8 @@ export interface Settings {
   chatText?: ChatTextSize;
   /** What runs each kind of task Shepherd dispatches (Settings ▸ Shepherd; the core's bot.ts). */
   workerProfiles?: WorkerProfile[] | Partial<Record<WorkerProfileId, WorkerProfile>>;
-  /** What each kind of swarm member runs on; unset: all as their coordinator. */
-  swarmTypes?: SwarmType[];
+  /** By machine: the models a swarm's workers may run on besides their coordinator's. */
+  swarmModels?: Record<string, SwarmModel[]>;
   /** How wide the chat's column reads; unset is the middle one. */
   chatWidth?: ChatWidth;
   /** Light or dark whatever the system shows; absent follows the system. */
@@ -2827,7 +2851,7 @@ export interface Settings {
   /** Translation in the chats (translate.ts); its key is the core's, never here. */
   translate?: TranslateSettings;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmTypes"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -2872,7 +2896,7 @@ export function closeSettings() {
   settingsOpen.update((s) => ({ ...s, open: false }));
   // Its news came while Settings covered it: seen now.
   const sel = untracked(selectedId);
-  if (sel && sel !== keptUnread && untracked(agentsById)[sel]?.unread) core.call("agents.seen", { id: sel }).catch(() => {});
+  if (sel && sel !== keptUnread && !untracked(archSig) && untracked(agentsById)[sel]?.unread) core.call("agents.seen", { id: sel }).catch(() => {});
 }
 export const setSettingsPane = (pane: SettingsPane) => settingsOpen.update((s) => ({ ...s, pane }));
 export const coreInfo = () => coreState();
@@ -3001,7 +3025,7 @@ async function refreshAll() {
     void loadTranslate();
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
-      for (const k of ["changes", "files", "swarm", "browser", "arch"] as const)
+      for (const k of ["changes", "files", "swarm", "browser"] as const)
         if (typeof p?.paneWidths?.[k] === "number") paneW.update((m) => ({ ...m, [k]: clampPane(p.paneWidths[k]) }));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
       if (p?.lastWhere === "local" || p?.lastWhere === "worktree") lastWhereSig.set(p.lastWhere);
@@ -3131,7 +3155,7 @@ export function startStore() {
       return changed ? next : m;
     });
     const sel = selectedId();
-    if (sel && sel !== keptUnread && !untracked(settingsOpen).open && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
+    if (sel && sel !== keptUnread && !untracked(settingsOpen).open && !untracked(archSig) && d.agents.some((a) => a.id === sel && a.unread)) core.call("agents.seen", { id: sel }).catch(() => {});
     for (const a of d.agents) if (a.role === "script") noteRunEnded(a);
     for (const a of moved) refreshWorktreesSoon(a.machine);
   }));
@@ -3533,7 +3557,7 @@ export function showSide(pane: SidePane | null) {
   if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
   sideShown.set(pane);
 }
-const sidePane = (pane: SidePane) => [() => sideShown() === pane, (on = untracked(sideShown) !== pane) => showSide(on ? pane : untracked(sideShown) === pane ? null : untracked(sideShown))] as const;
+const sidePane = (pane: SidePane) => [() => sideShown() === pane && !archSig(), (on = untracked(sideShown) !== pane || !!untracked(archSig)) => uncover() || showSide(on ? pane : untracked(sideShown) === pane ? null : untracked(sideShown))] as const;
 export const [isChangesShown, toggleChanges] = sidePane("changes");
 /** The Files pane: the agent's project, a file at a time (read where the agent runs). */
 export const [isFilesShown, toggleFiles] = sidePane("files");
@@ -3541,8 +3565,6 @@ export const [isFilesShown, toggleFiles] = sidePane("files");
 export const [isSwarmShown, toggleSwarm] = sidePane("swarm");
 /** The browser pane (lib/web.ts holds its pages). */
 export const [isBrowserShown, toggleBrowser] = sidePane("browser");
-/** The architecture pane (lib/arch.ts holds the maps). */
-export const [isArchShown, toggleArch] = sidePane("arch");
 
 // ---- swarms (lib/swarms.ts holds them) --------------------------------------------
 /** "/swarm <task>" in an agent's chat: it becomes the coordinator. Shown at once, as a message is;
@@ -3556,8 +3578,8 @@ export async function startSwarmFrom(id: string, task: string, images: string[] 
   bumpSending(id, 1);
   try {
     void reopenLatest(id);
-    const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { agent: id, task, images, types: swarmTypesOn(agentById(id)?.machine) }), id);
-    if (r) noTypesThere(agentById(id)?.machine);
+    const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { agent: id, task, images, models: swarmModelsOn(agentById(id)?.machine) }), id);
+    if (r) noModelsThere(agentById(id)?.machine);
     if (!r) {
       dropPending(id, key);
       dropPick(id, hold);
@@ -3579,10 +3601,10 @@ const lostStarts = new Map<string, { mid: string; ms: number }>();
 export async function createSwarm(create: Parameters<typeof createAgent>[0], task: string, same: string) {
   const lost = lostStarts.get(same);
   const mid = lost && Date.now() - lost.ms < LOST_FOR_MS ? lost.mid : hex16();
-  const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { machine: isLocalSlug(create.machine) ? undefined : create.machine, create: { ...create, machine: undefined }, task, mid, types: swarmTypesOn(create.machine) }), undefined, create.machine);
+  const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { machine: isLocalSlug(create.machine) ? undefined : create.machine, create: { ...create, machine: undefined }, task, mid, models: swarmModelsOn(create.machine) }), undefined, create.machine);
   if (!r?.agent) return void lostStarts.set(same, { mid, ms: Date.now() });
   lostStarts.delete(same);
-  noTypesThere(create.machine);
+  noModelsThere(create.machine);
   putAgent(r.agent);
   if (r.swarm) setSwarms([r.swarm, ...untracked(swarms).filter((s) => s.id !== r.swarm.id)]);
   return r.agent;

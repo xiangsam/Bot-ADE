@@ -30,7 +30,7 @@ import { findSession, listSessions, said, saidStream, type CliSession } from "./
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { cleanTypes, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look } from "./swarm.ts";
+import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look } from "./swarm.ts";
 import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -190,6 +190,15 @@ export function effortOffered(provider: ProviderId, effort: string, model?: stri
   if (provider === "claude") return EFFORTS.claude.some((e) => e.id === effort);
   if (provider === "codex") return codexEfforts(knownModels()?.codex, model).includes(effort);
   return false;
+}
+
+/** The efforts a CLI's model takes (Pi's are its thinking levels), as `swarm add --effort` names them. */
+const effortsOf = (provider: string, model?: string): string[] =>
+  provider === "claude" ? EFFORTS.claude.map((e) => e.id) : provider === "codex" ? codexEfforts(knownModels()?.codex, model) : provider === "pi" ? (MODES.pi?.options ?? []).map((o) => o.id) : [];
+/** What a CLI's list says of a model, for a swarm's coordinator. */
+function modelFacts(provider: string, model?: string) {
+  const m = knownModels()?.[provider as "claude" | "codex" | "pi"]?.models.find((x) => x.id === model);
+  return { label: m?.label, window: m?.window, efforts: effortsOf(provider, model) };
 }
 
 /** A goal's text as /goal takes it: one line. */
@@ -666,6 +675,7 @@ export class AgentManager extends EventEmitter {
   swarms = new Swarms({
     bin: cliPath(),
     look: (id) => this.swarmLook(id),
+    efforts: effortsOf,
     create: (p) => this.create(p as Parameters<AgentManager["create"]>[0]),
     send: (id, text) => this.send(id, text),
     archive: (id) => this.archive(id),
@@ -758,17 +768,17 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The user starts a swarm: this agent (or a new one) coordinates it. */
-  async startSwarm(p: { agent?: string; create?: Parameters<AgentManager["create"]>[0]; task: string; images?: string[]; types?: unknown }) {
+  async startSwarm(p: { agent?: string; create?: Parameters<AgentManager["create"]>[0]; task: string; images?: string[]; models?: unknown }) {
     const task = String(p.task ?? "").trim();
-    const types = cleanTypes(p.types);
+    const models = cleanModels(p.models);
     if (!task) throw new HcError("Say what the swarm should do: /swarm <task>.", "refused");
     if (!existsSync(cliPath())) throw new HcError("Shepherd's `ade` command isn't installed here, and a swarm's members talk through it. Restart Shepherd, then try again.", "refused");
-    const message = openingMessage(cliPath(), task, types);
+    const opening = (provider: string, model?: string) => openingMessage(cliPath(), task, models, { provider, model }, (m) => modelFacts(m.provider, m.model));
     if (p.create) {
       if (!["claude", "codex", "pi"].includes(p.create.provider)) throw new HcError("Claude Code, Codex or Pi can coordinate a swarm.", "refused");
       // (Named for the task at once: the CLIs would name it after the guide.)
-      const agent = await this.create({ ...p.create, title: swarmTitle(task), prompt: message, role: undefined, dispatcher: undefined });
-      const swarm = this.swarms.begin(agent.id, task, { ownsChat: true, types });
+      const agent = await this.create({ ...p.create, title: swarmTitle(task), prompt: opening(p.create.provider, p.create.model || undefined), role: undefined, dispatcher: undefined });
+      const swarm = this.swarms.begin(agent.id, task, { ownsChat: true, models });
       return { swarm: this.swarms.view(swarm), agent: this.view(this.need(agent.id)) };
     }
     const id = String(p.agent ?? "");
@@ -779,10 +789,10 @@ export class AgentManager extends EventEmitter {
     if (this.viewState(s) === "blocked") throw new HcError("Answer its question first.", "refused");
     // (An empty chat has no name of its own yet.)
     const blank = this.isBlank(s);
-    const swarm = this.swarms.begin(id, task, { ownsChat: blank, types });
+    const swarm = this.swarms.begin(id, task, { ownsChat: blank, models });
     try {
       if (blank) await this.rename(id, swarm.title);
-      await this.send(id, message, p.images ?? []);
+      await this.send(id, opening(s.provider, this.swarmLook(id)?.model), p.images ?? []);
     } catch (e) {
       this.swarms.drop(swarm.id);
       throw e;
@@ -5950,7 +5960,7 @@ export class AgentManager extends EventEmitter {
     return from ? now(from) : null;
   }
 
-  /** The architecture pane: the map with what `scope` touched. `hash`: what the app has already. */
+  /** The architecture page: the map with what `scope` touched. `hash`: what the app has already. */
   async archView(id: string, p: { scope?: unknown; hash?: unknown; fresh?: unknown }) {
     const s = this.need(id);
     const scope: ArchScope = p.scope === "uncommitted" || p.scope === "branch" ? p.scope : "turn";
@@ -5959,9 +5969,26 @@ export class AgentManager extends EventEmitter {
     const hash = digest(r);
     return p.hash === hash ? { same: true as const, hash } : { ...r, hash };
   }
-  /** The message a press in that pane sends (the app sends it, as anything the user says). */
-  async archRequest(id: string, kind: "create" | "convert" | "update" | "tidy"): Promise<{ text: string }> {
-    const at = await findMap(this.need(id).term.cwd);
+  /** The same for a workspace's folder, with no agent in it needed: marked is what isn't committed. */
+  async archFolder(cwd: string, p: { hash?: unknown; fresh?: unknown }) {
+    const v = await archView(cwd, {
+      fresh: p.fresh === true,
+      diff: async (root) => {
+        // (No commit yet: all of it is uncommitted, set against an empty tree.)
+        const from = (await git(root, ["rev-parse", "--verify", "-q", "HEAD"]).catch(() => "")).trim() || (await git(root, ["hash-object", "-t", "tree", "/dev/null"])).trim();
+        return look(cwd, async (to, env) => ({ changes: await changedFiles(root, from, to, env), from }));
+      },
+    });
+    const r = { ...v, scope: "uncommitted" as const, branch: false };
+    const hash = digest(r);
+    return p.hash === hash ? { same: true as const, hash } : { ...r, hash };
+  }
+  /** The message a press on the map sends an agent (the app sends it, as anything the user says). */
+  archRequest(id: string, kind: "create" | "convert" | "update" | "tidy") {
+    return this.archAsk(this.need(id).term.cwd, kind);
+  }
+  async archAsk(cwd: string, kind: "create" | "convert" | "update" | "tidy"): Promise<{ text: string }> {
+    const at = await findMap(cwd);
     const c = at.state === "map" ? await checkMap(at.root, at.file!, at.text!, true) : undefined;
     return { text: archRequest(kind, cliPath(), c ?? (at.file ? { file: at.file, problems: [] } : undefined)) };
   }

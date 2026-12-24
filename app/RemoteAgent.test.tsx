@@ -164,7 +164,8 @@ test("the sidebar: a machine with nothing listed has no header; the same folder'
   expect(app.texts()).not.toContain("lab");
   // The tags: the remote one sits under its machine's name, written once.
   const t = app.texts();
-  expect(t.slice(t.indexOf("Workspaces"), t.indexOf("Today"))).toEqual(["Workspaces", "All", "app", "buildbox", "app"]);
+  // Between Shepherd and them, the map of the workspace in view.
+  expect(t.slice(t.indexOf("Architecture"), t.indexOf("Today"))).toEqual(["Architecture", "app · buildbox", "Workspaces", "All", "app", "buildbox", "app"]);
   // In buildbox's workspace, only its agents.
   await app.press("label:Workspace app on buildbox");
   await app.waitFor("text:Fix the login form", { state: "gone" });
@@ -211,7 +212,7 @@ test("New Agent is a short menu: the workspace in view, then each CLI; nothing r
   await app.press("label:/^Project /");
   // The pull-down lists the workspaces.
   await app.waitFor("text:No Project");
-  await app.press("text:app · buildbox");
+  await app.press("text:app · buildbox >> nth=1");
   await app.waitFor("label:/on buildbox\\. Change$/");
   await app.type("label:First message for Claude Code", "Port the lexer");
   await app.press("label:Start Claude Code");

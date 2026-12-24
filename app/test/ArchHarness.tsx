@@ -1,9 +1,10 @@
-// The architecture pane on the fake core: a project with a map (an agent here), one on buildbox with
+// The architecture page on the fake core: a project with a map (an agent here), one on buildbox with
 // none, and the core's side played by the strip of buttons.
 import { effect, mount, setColorScheme, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { calls, emit, installFakeCore, play, state } from "./fake-core";
+import { calls, installFakeCore, play, state } from "./fake-core";
+import { SHEPHERD } from "./shepherd-map";
 
 installFakeCore();
 const block = (area: string, name: string, purpose: string, uses: [string, string][], files: number, more: object = {}) => ({
@@ -46,34 +47,58 @@ const Control = (props: { label: string; run: () => void }) => (
     <Text class="text-[9px] text-faint">{props.label}</Text>
   </BaseButton>
 );
-Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("../src/features/AgentView"), import("../src/lib/arch")]).then(([store, { Sidebar }, { AgentView }, arch]) => {
+Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("../src/features/AgentView"), import("../src/lib/arch"), import("../src/features/Arch"), import("../src/features/Shell"), import("../src/features/Usage")]).then(([store, { Sidebar }, { AgentView }, arch, { ArchPage }, { EmptyState }, { openUsage, UsageSheet }]) => {
   store.startStore();
   effect(() => setColorScheme(store.settings().theme ?? "system"));
   const id = () => store.selectedAgentId() ?? "";
+  const again = () => void arch.refreshArch(store.archShown()!);
+  /** What the map open is of, from now on. */
+  const give = (m: object) => {
+    const { path, machine } = store.placeOf(store.archShown()!);
+    for (const a of state.agents) if (a.cwd === path && (a.machine ?? "local") === (machine ?? "local")) state.arch = { ...state.arch, [a.id]: m };
+    again();
+  };
   mount(() => (
     <Window id="main" defaultSize={{ width: 1280, height: 780 }}>
       <View class="flex-1">
         <View class="h-[14px] flex-row gap-1">
           <Text class="text-[1px] opacity-0">{`sends: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").map((c) => [c.p.id, c.p.text]))}`}</Text>
           <Text class="text-[1px] opacity-0">{`asks: ${JSON.stringify(calls().filter((c) => c.m === "arch.get").length)}`}</Text>
+          <Text class="text-[1px] opacity-0">{`folders: ${JSON.stringify(calls().filter((c) => c.m === "arch.folder").length)}`}</Text>
+          <Text class="text-[1px] opacity-0">{`working: ${JSON.stringify(store.agentById("a1")?.state === "working")}`}</Text>
           <Text class="text-[1px] opacity-0">{`draft: ${JSON.stringify(store.draftOf(id()))}`}</Text>
           <Text class="text-[1px] opacity-0">{`prefs: ${JSON.stringify(calls().filter((c) => c.m === "prefs.set").pop()?.p ?? null)}`}</Text>
-          <Control label="Play written" run={() => ((state.arch = { ...state.arch, [id()]: { ...MAP, problems: [], touched: [] } }), void arch.refreshArch(id()))} />
-          <Control label="Play foreign" run={() => ((state.arch = { ...state.arch, [id()]: { state: "foreign", file: "docs/ARCHITECTURE.md" } }), void arch.refreshArch(id()))} />
+          <Text class="text-[1px] opacity-0">{`creates: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").map((c) => [c.p.cwd, c.p.machine ?? "", c.p.prompt]))}`}</Text>
+          <Text class="text-[1px] opacity-0">{`empty: ${JSON.stringify(store.emptyDraft())}`}</Text>
+          <Text class="text-[1px] opacity-0">{`page: ${JSON.stringify(store.archShown())}`}</Text>
+          <Control label="Play written" run={() => give({ ...MAP, problems: [], touched: [] })} />
+          <Control label="Play foreign" run={() => give({ state: "foreign", file: "docs/ARCHITECTURE.md" })} />
+          <Control label="Play foreign root" run={() => give({ state: "foreign", file: "ARCHITECTURE.md" })} />
+          <Control label="Play big" run={() => give(SHEPHERD)} />
+          <Control label="Play reply" run={() => void import("../src/features/Arch").then((x) => x.showBlock("a1", "cart"))} />
+          <Control
+            label="Play new reply"
+            run={() => {
+              state.arch = { ...state.arch, a1: { ...MAP, blocks: [...MAP.blocks, block("Orders", "Coupons", "Takes a little off.", [["Checkout", "apply"]], 2)] } };
+              void import("../src/features/Arch").then((x) => x.showBlock("a1", "coupons"));
+            }}
+          />
+          <Control label="Play usage" run={openUsage} />
           <Control label="Play broken" run={() => (state.archFails = "git is busy")} />
           <Control label="Play mended" run={() => (state.archFails = "")} />
+          <Control label="Play slow" run={() => (state.archSlow = 300)} />
+          <Control label="Play busy" run={play.busy} />
+          <Control label="Play send fails" run={() => (state.fail = { "agents.send": "failed" })} />
           <Control label="Play offline" run={play.offline} />
           <Control label="Play online" run={play.online} />
           <Control label="Play dark" run={() => store.setSetting("theme", "dark")} />
         </View>
         <View class="min-h-0 flex-1 flex-row">
           <Sidebar />
-          <If when={id()}>
-            <AgentView id={id()} />
-          </If>
+          {store.archShown() ? <ArchPage ws={store.archShown()!} /> : id() ? <AgentView id={id()} /> : <EmptyState />}
         </View>
+        <UsageSheet />
       </View>
     </Window>
   ));
-  void emit;
 });

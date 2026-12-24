@@ -25,6 +25,7 @@ export function cliMissing(id: string): boolean {
 }
 
 const installing = signal<CliId | null>(null);
+export const isInstallOpen = () => !!installing();
 export const showInstall = (id: CliId) => installing.set(id);
 
 export function Welcome(props: { folder: string; onPick: (path: string) => void }) {
