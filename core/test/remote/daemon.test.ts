@@ -587,6 +587,9 @@ test("swarms on a machine: `ade swarm` from a member's terminal is answered ther
   assert.equal(statSync(file).size, 2, "not written over");
   assert.equal(d4.daemon.swarms, false);
   await assert.rejects(hub.call("swarm.post", { id: mgr.swarms.list[0].id, text: "x" }), /can't run on this machine now/);
+  // Its Mac is let go a moment later: it comes back, and is told there are no swarms here.
+  await tick(400);
+  assert.equal(d4.daemon.sessions.size, 0);
   hub.close();
   await d4.stop();
   assert.equal(app.mine(), true);

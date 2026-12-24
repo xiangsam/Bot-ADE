@@ -7,6 +7,7 @@ import { Dialog, Input, TextView } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { openLinkedFile, agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
+import { openPage } from "../lib/web";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
@@ -15,6 +16,8 @@ import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 import { markdownClasses } from "../ui/markdown";
 import { Segmented } from "../ui/Segmented";
 
+/** A web page of the project: the browser pane shows it. */
+const isPagePath = (path: string) => /\.html?$/i.test(path);
 /** A Markdown file: shown as it reads, its source a switch away. */
 export const isMarkdownPath = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
 
@@ -215,6 +218,7 @@ export function FilesPanel(props: { id: string }) {
     Menu.popup(
       [
         { label: "Add to Message", onSelect: () => mention(path) },
+        ...(isPagePath(path) ? [{ label: "Open Page", onSelect: () => void openPage(props.id, { path }) }] : []),
         // A remote agent's files are on its machine: no editor here can open them.
         ...(capsOf(props.id).openIn ? [{ label: "Open in Editor", onSelect: () => openProjectFile(props.id, path) }] : []),
         { label: "Copy Path", onSelect: () => Clipboard.writeText(path).then(() => toast("Copied the path"), () => {}) },
@@ -460,6 +464,17 @@ export function FileSheet() {
               { value: "preview", label: "Preview" },
               { value: "source", label: "Source" },
             ]}
+          />
+        </If>
+        <If when={isPagePath(f()?.path ?? "")}>
+          <Button
+            label="Open Page"
+            size="small"
+            onPress={() => {
+              const at = f()!;
+              closeFileSheet();
+              void openPage(at.id, { path: at.path });
+            }}
           />
         </If>
         <IconButton icon="more" label="File Actions" size="small" tone="muted" onPress={more} />

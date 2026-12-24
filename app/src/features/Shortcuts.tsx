@@ -49,6 +49,8 @@ const allGroups = (): { title: string; rows: [string, string][] }[] => [
       ["Archive", k("archive")],
       ["Undo archive", "⌘Z"],
       ["Show or hide changes", k("changes")],
+      ["Show or hide the browser", k("browser")],
+      ["Show or hide the architecture", k("arch")],
     ],
   },
   {

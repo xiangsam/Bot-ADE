@@ -5,7 +5,7 @@ import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from 
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { installedOn, lastProvider, newScratch, startHere } from "./NewMenu";
-import { createSwarm, newAsSwarm, noSwarmsText, swarmsOn, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm } from "../store";
+import { createSwarm, swarmLeadOn, newAsSwarm, noSwarmsText, swarmsOn, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm } from "../store";
 import { swarmTask } from "../lib/swarms";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
@@ -57,7 +57,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
+  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, toggleBrowser, toggleArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -104,21 +104,37 @@ export function EmptyState() {
   const machine = () => place()?.machine;
   const scratch = () => !!place()?.scratch;
   const placeName = () => (scratch() ? "No Project" : folder() ? shortName(folder()) : "Choose a project");
-  const provider = () => lastProvider();
+  // New Swarm… starts its coordinator on what Settings ▸ Swarms says, where that CLI is; changed in
+  // this row, it is for this swarm alone. What New Agent starts with stays as it was.
+  const leadPick = signal<{ model?: string; effort?: string; fast?: boolean }>({});
+  const lead = computed(() => {
+    const l = newAsSwarm() ? swarmLeadOn(machine()) : undefined;
+    return l && (machine() ? installedOn(l.provider, machine()) : !cliMissing(l.provider)) ? { ...l, fast: false, ...leadPick() } : undefined;
+  });
+  effect(() => {
+    startFocusRequest();
+    newAsSwarm();
+    leadPick.set({});
+  });
+  const setLaunch = (patch: { model?: string; effort?: string; fast?: boolean }) => (lead() ? leadPick.set({ ...untracked(leadPick), ...patch }) : setLaunchFor(provider(), patch));
+  const provider = () => lead()?.provider ?? lastProvider();
   const label = () => PROVIDER_LABEL[provider()];
   loadModels();
-  const model = () => launchModelOf(provider());
+  const model = () => (lead() ? lead()!.model ?? "" : launchModelOf(provider()));
   // The CLI's lists on the machine it starts on.
-  const mode = () => launchModeOf(provider());
+  // (Pi's level is its mode: the coordinator type's, there.)
+  const leadLevel = () => !!lead() && provider() === "pi";
+  const mode = () => (leadLevel() ? lead()!.effort ?? "" : launchModeOf(provider()));
+  const setMode = (id: string) => (leadLevel() ? setLaunch({ effort: id }) : setLaunchFor(provider(), { mode: id }));
   effect(() => {
     const m = machine();
     if (m) untracked(() => machineLists(m) ?? loadMachineLists(m));
   });
   const modes = () => modesOn(machine(), provider());
   // Effort and Codex's fast tier, for the model chosen (or the CLI's default one).
-  const effort = () => launchEffortOf(provider(), model(), machine());
   const efforts = () => effortsFor(provider(), model(), machine());
-  const fast = () => launchFastOf(provider(), model(), machine());
+  const effort = () => (lead() ? (efforts().some((o) => o.id === lead()!.effort) ? lead()!.effort! : "") : launchEffortOf(provider(), model(), machine()));
+  const fast = () => (lead() ? lead()!.fast && fastOffered(provider(), model(), machine()) : launchFastOf(provider(), model(), machine()));
   // The level once one is picked, else the icon alone: the row is full. Codex's fast tier is a row
   // of its menu.
   const effortName = () => efforts().find((o) => o.id === effort())?.label;
@@ -126,19 +142,19 @@ export function EmptyState() {
   const effortItems = (): any[] =>
       [
         { label: "Reasoning effort", disabled: true },
-        { label: "Default", checked: !effort(), onSelect: () => setLaunchFor(provider(), { effort: "" }) },
-        ...efforts().map((o) => ({ label: o.label, checked: effort() === o.id, onSelect: () => setLaunchFor(provider(), { effort: o.id }) })),
+        { label: "Default", checked: !effort(), onSelect: () => setLaunch({ effort: "" }) },
+        ...efforts().map((o) => ({ label: o.label, checked: effort() === o.id, onSelect: () => setLaunch({ effort: o.id }) })),
         ...(fastOffered(provider(), model(), machine())
-          ? [{ type: "separator" as const }, { label: "Fast Mode", icon: "bolt", checked: fast(), onSelect: () => setLaunchFor(provider(), { fast: !fast() }) }]
+          ? [{ type: "separator" as const }, { label: "Fast Mode", icon: "bolt", checked: fast(), onSelect: () => setLaunch({ fast: !fast() }) }]
           : []),
       ];
   const launchModelItems = (): any[] =>
-      modelItems(provider(), model() || undefined, (v) => setLaunchFor(provider(), { model: v ?? "" }), undefined, machine());
+      modelItems(provider(), model() || undefined, (v) => setLaunch({ model: v ?? "" }), undefined, machine());
   const modeItems = (): any[] =>
       [
         { label: modes()?.label ?? "Mode", disabled: true },
-        { label: "Default", icon: modeIcon(provider(), "default"), checked: !mode(), onSelect: () => setLaunchFor(provider(), { mode: "" }) },
-        ...(modes()?.options ?? []).map((o) => ({ label: o.label, icon: modeIcon(provider(), o.id), checked: mode() === o.id, onSelect: () => setLaunchFor(provider(), { mode: o.id }) })),
+        { label: "Default", icon: modeIcon(provider(), "default"), checked: !mode(), onSelect: () => setMode("") },
+        ...(modes()?.options ?? []).map((o) => ({ label: o.label, icon: modeIcon(provider(), o.id), checked: mode() === o.id, onSelect: () => setMode(o.id) })),
       ];
   // While its message is translated, Escape takes it back: it stays in the field.
   const focused = signal(false);
@@ -158,7 +174,7 @@ export function EmptyState() {
   // New Swarm… after a terminal, or a CLI that isn't here: one that can coordinate.
   effect(() => {
     const lacks = (p: "claude" | "codex" | "pi") => (machine() ? !installedOn(p, machine()) : cliMissing(p));
-    if (!newAsSwarm() || (provider() !== "shell" && !lacks(provider() as "claude" | "codex" | "pi"))) return;
+    if (!newAsSwarm() || lead() || (provider() !== "shell" && !lacks(provider() as "claude" | "codex" | "pi"))) return;
     const can = (["claude", "codex", "pi"] as const).find((p) => !lacks(p));
     if (can) lastProvider.set(can);
   });
@@ -351,7 +367,7 @@ export function EmptyState() {
             {/* The harness and where by their glyphs alone (named above, in the field and the
                 tooltips): the row keeps its width for the project, model, mode and effort. */}
             {/* The harness New Agent was opened for: its mark, not a choice here. */}
-            <View class="h-[26px] w-[26px] items-center justify-center" accessible accessibilityLabel={`Harness ${label()}`} tooltip={tip(label())}>
+            <View class="h-[26px] w-[26px] items-center justify-center" accessible accessibilityLabel={`Harness ${label()}`} tooltip={tip(lead() ? `${label()}, set in Settings ▸ Swarms` : label())}>
               <ProviderGlyph provider={provider()} size={14} active />
             </View>
             <PickDown
@@ -507,6 +523,8 @@ export function CommandPalette() {
         list.push({ id: "cycleMode", label: a.provider === "pi" ? "Next Thinking Level" : "Next Permission Mode", group: "Actions", shortcut: shortcutOf("cycleMode"), keywords: ["mode", "plan", "accept edits", "permissions", "thinking", "shift tab"] });
       if (!away && a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
       if (!away && !a.scratch && a.role !== "bot") list.push({ id: "changes", label: "Show Changes", group: "Actions", shortcut: shortcutOf("changes"), keywords: ["diff", "git"] });
+      if (!away && a.role !== "bot") list.push({ id: "browser", label: "Show Browser", group: "Actions", shortcut: shortcutOf("browser"), keywords: ["web", "page", "localhost", "server", "port", "preview"] });
+      if (!away && !a.scratch && !a.role && a.provider !== "shell") list.push({ id: "arch", label: "Show Architecture", group: "Actions", shortcut: shortcutOf("arch"), keywords: ["map", "blocks", "structure", "design", "diagram"] });
       const step = away ? undefined : gitStep(a);
       if (step) list.push({ id: "git", label: step.label, group: "Actions", keywords: ["git", "commit", "push", "pull request"] });
       // (The Inbox has no find bar.)
@@ -547,6 +565,8 @@ export function CommandPalette() {
     else if (id === "cycleMode" && a) void cycleMode(a.id);
     else if (id === "shortcuts") setShortcutsOpen(true);
     else if (id === "changes" && a) showChanges(a.id);
+    else if (id === "browser") toggleBrowser(true);
+    else if (id === "arch") toggleArch(true);
     else if (id === "git" && a) gitStep(a)?.onSelect();
     else if (id === "find" && a) {
       if (viewModeOf(a.id) !== "chat") setViewMode(a.id, "chat");
@@ -615,11 +635,15 @@ const SETTINGS_PANES: { id: SettingsPane; label: string; keywords: string[] }[] 
   { id: "notifications", label: "Notifications", keywords: ["notify", "badge", "dock"] },
   { id: "appearance", label: "Appearance", keywords: ["text size", "font", "terminal"] },
   { id: "shortcuts", label: "Shortcuts", keywords: ["keys", "keyboard", "rebind"] },
+  { id: "shepherd", label: "Shepherd", keywords: ["bot", "worker", "profile"] },
+  { id: "swarms", label: "Swarms", keywords: ["type", "coordinator", "builder", "researcher", "verifier", "model"] },
+  { id: "phone", label: "Phone", keywords: ["iphone", "ios", "pair", "qr"] },
+  { id: "translation", label: "Translation", keywords: ["translate", "language", "openrouter"] },
   { id: "machines", label: "Machines", keywords: ["remote", "pair", "linux", "relay"] },
   { id: "advanced", label: "Advanced", keywords: ["data", "logs", "cache", "herdr"] },
 ];
 
-const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive", changes: "diff", find: "search", shortcuts: "command", unsnooze: "bell" };
+const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive", changes: "diff", browser: "browser", arch: "blocks", find: "search", shortcuts: "command", unsnooze: "bell" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
 function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {

@@ -1,11 +1,11 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
-import { Clipboard, computed, createMotion, effect, signal, Text, View } from "nsh";
+import { Clipboard, computed, createMotion, effect, signal, Text, untracked, View } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import type { Agent } from "../lib/core";
 import { modelLabel } from "../ui/Meter";
-import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isBrowserShown, toggleBrowser, isArchShown, toggleArch, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
@@ -13,6 +13,9 @@ import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
 import { FilesPanel } from "./Files";
+import { BrowserPanel } from "./Browser";
+import { ArchPanel } from "./Arch";
+import { openPage } from "../lib/web";
 import { SubagentSheet } from "./Subagent";
 import { worktreeSummary } from "./Sidebar";
 import { dur, reduced, settle } from "../ui/motion";
@@ -30,6 +33,9 @@ import { Toasts } from "./Shell";
 import { tip } from "../ui/Tip";
 import { swarmOf } from "../lib/swarms";
 import { SwarmPanel, SwarmStrip } from "./Swarm";
+
+/** A project with an agent that can write its map (not a shell, the bot, a script or a scratch chat). */
+const hasArch = (a: Agent | undefined) => !!a?.cwd && !a.role && !a.scratch && a.provider !== "shell";
 
 /** A remote agent's machine out of reach, in a word or two for the header. */
 function machineCue(a: Agent | undefined): { text: string; stuck: boolean } | null {
@@ -197,6 +203,12 @@ function Toolbar(props: { id: string }) {
           onPress={() => toggleFiles()}
         />
       </If>
+      <If when={a()?.role !== "bot" && a()?.cwd}>
+        <IconButton icon="browser" label={isBrowserShown() ? "Hide Browser" : "Show Browser"} shortcut={keyLabel("browser")} tone="muted" selected={isBrowserShown()} onPress={() => toggleBrowser()} />
+      </If>
+      <If when={hasArch(a())}>
+        <IconButton icon="blocks" label={isArchShown() ? "Hide Architecture" : "Show Architecture"} shortcut={keyLabel("arch")} tone="muted" selected={isArchShown()} onPress={() => toggleArch()} />
+      </If>
       <If when={a()?.role !== "bot"}>
         <IconButton
           icon="diff"
@@ -235,12 +247,8 @@ function scriptsMenu(id: string, list: ProjectScript[]) {
             label: `${x.name}${status(x)}`,
             symbol: x.service ? "server.rack" : "play",
             submenu: [
-              // A server on another machine listening on its own localhost: this Mac's would be another one.
-              x.run.state === "running" && x.run.url && x.run.remoteLocal
-                ? { label: "Copy URL", onSelect: () => void Clipboard.writeText(x.run!.url!).then(() => toast(`Copied ${x.run!.url} (it is on that machine)`), () => {}) }
-                : x.run.state === "running" && x.run.url
-                  ? { label: "Open in Browser", onSelect: () => openWebUrl(x.run!.url!) }
-                  : null,
+              // Beside the chat, wherever the server runs.
+              x.run.state === "running" && x.run.url ? { label: "Open Page", onSelect: () => void openPage(id, { url: x.run!.url! }) } : null,
               { label: "Show Output", onSelect: () => select(x.run!.id) },
               x.run.state === "running"
                 ? { label: "Stop", onSelect: () => void stopScriptRun(id, x.run!.id) }
@@ -427,6 +435,13 @@ export function AgentView(props: { id: string }) {
         </If>
         <If when={isFilesShown() && agentById(props.id)?.role !== "bot"}>
           <FilesPanel id={props.id} />
+        </If>
+        <If when={isBrowserShown() && agentById(props.id)?.role !== "bot" && agentById(props.id)?.cwd}>
+          {/* (One per agent: a web view kept for the next one would show it this one's page.) */}
+          <Each of={[props.id]} key={(x) => x}>{(x) => <BrowserPanel id={untracked(x)} />}</Each>
+        </If>
+        <If when={isArchShown() && hasArch(agentById(props.id))}>
+          <Each of={[props.id]} key={(x) => x}>{(x) => <ArchPanel id={untracked(x)} />}</Each>
         </If>
       </View>
       <SubagentSheet />

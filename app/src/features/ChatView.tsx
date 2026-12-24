@@ -16,7 +16,10 @@ import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans, effortText, modelText } from "./Composer";
 import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
-import { selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, remoteLoopback } from "../store";
+import { selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
+import { isLoopback, openPage } from "../lib/web";
+import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
+import { showBlock } from "./Arch";
 import { Button, IconButton } from "../ui/Button";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
@@ -640,10 +643,8 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     if (w) return void (agentById(w) && select(w));
     const f = parseFileLink(url);
     if (f) return showProjectFile(owner(), f.path, f.line);
-    // The machine's own localhost isn't this Mac's: copied, as the scripts menu does.
-    if (/^https?:/i.test(url) && remoteLoopback(url, owner())) {
-      return void Clipboard.writeText(url).then(() => toast(`Copied ${url} (it is on ${machineName(agentById(owner())?.machine)})`), () => {});
-    }
+    // A page of the agent's own machine: beside the chat, wherever it runs.
+    if (/^https?:/i.test(url) && isLoopback(url) && !bot()) return void openPage(owner(), { url });
     if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
     // A link the reply wrote itself, to a file: `[a.ts](src/a.ts:42)`.
     openLinkedFile(owner(), url);
@@ -672,7 +673,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
         />
       </View>
       <If when={props.reply?.files.length}>
-        <EditedFiles id={props.reply!.prompt?.id ?? props.reply!.parts[0]?.id ?? props.item().id} files={props.reply!.files} cwd={cwd()} />
+        <EditedFiles agent={owner()} id={props.reply!.prompt?.id ?? props.reply!.parts[0]?.id ?? props.item().id} files={props.reply!.files} cwd={cwd()} />
       </If>
       <If when={props.reply}>
         <ReplyActions agent={props.agent} reply={props.reply!} />
@@ -683,11 +684,19 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
 
 /** Under a reply: the files its steps edited, one closed line; opened, a row a file, and a file's own
  * edits under it. */
-function EditedFiles(props: { id: string; files: readonly FileEdit[]; cwd: string }) {
+function EditedFiles(props: { agent: string; id: string; files: readonly FileEdit[]; cwd: string }) {
   const key = () => `files:${props.id}`;
   const open = () => !!expanded()[key()];
   const total = () => props.files.reduce((t, f) => ({ added: t.added + f.added, removed: t.removed + f.removed, cut: t.cut || !!f.cut }), { added: 0, removed: 0, cut: false });
   const title = () => (props.files.length === 1 ? `Edited ${fileName(props.files[0]!.path)}` : `Edited ${props.files.length} files`);
+  // The blocks of the project's architecture map these files are in, when it has one.
+  const place = () => `${props.agent}:${props.id}`;
+  effect(() => {
+    const paths = props.files.map((f) => f.path);
+    const { agent } = props;
+    replyNames();
+    untracked(() => findBlocks(agent, place(), paths, agentById(agent)?.turn ?? 0));
+  });
   const row = "-ml-1.5 max-w-full flex-row items-center gap-1.5 self-start rounded-[6px] px-1.5 py-[3px] transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring";
   return (
     <View class="mt-1.5">
@@ -697,6 +706,23 @@ function EditedFiles(props: { id: string; files: readonly FileEdit[]; cwd: strin
         <Counts {...total()} />
         <Chevron open={open()} />
       </View>
+      <If when={blocksOfReply(place())?.length}>
+        <View class="-ml-1.5 flex-row flex-wrap items-center">
+          <View class="pl-1.5 pr-0.5">
+            <Icon name="blocks" size={13} tint={tint("faint")} />
+          </View>
+          <Each of={blocksOfReply(place())!.slice(0, 6)} key={(b) => b.id}>
+            {(b) => (
+              <View role="button" focusable accessibilityLabel={`Block ${b().name}: show it in the architecture`} onPress={() => showBlock(props.agent, b().id)} class="rounded-[6px] px-1 py-[3px] hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring">
+                <Text class="text-[13px] text-muted-foreground">{b().name}</Text>
+              </View>
+            )}
+          </Each>
+          <If when={blocksOfReply(place())!.length > 6}>
+            <Text class="px-1 text-[13px] text-faint">{`+${blocksOfReply(place())!.length - 6}`}</Text>
+          </If>
+        </View>
+      </If>
       <If when={open()}>
         <View class="ml-[6px] border-l border-line pl-3">
           <Each of={props.files} key={(f) => f.path}>

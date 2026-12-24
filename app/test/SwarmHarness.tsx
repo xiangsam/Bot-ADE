@@ -37,7 +37,7 @@ const swarm: Swarm = {
   members: [
     { name: "coordinator", agent: "a1", last: { seq: 1, ms: t0, text: "@profiler find the ten slowest tests and why." } },
     { name: "profiler", agent: "w1", last: { seq: 4, ms: t0, text: "@fixtures take it. I only touch the timers." } },
-    { name: "fixtures", agent: "w2", last: { seq: 6, ms: t0, text: "One database per file now, rolled back after each test." } },
+    { name: "fixtures", type: "Builder", agent: "w2", last: { seq: 6, ms: t0, text: "One database per file now, rolled back after each test." } },
     { name: "verifier" },
   ],
   tasks: [
@@ -124,6 +124,16 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play terminal" run={() => lastProvider.set("shell")} />
           <Control label="Play stalled" run={() => change({ stalled: true })} />
           <Control label="Play done" run={() => change({ status: "done", endedMs: Date.now(), summary: "22 s" })} />
+          <Control
+            label="Play types"
+            run={() =>
+              store.setSetting("swarmTypes", [
+                { id: "coordinator", provider: "codex", model: "gpt-5.5" },
+                { id: "builder", provider: "claude", model: "sonnet", machines: { buildbox: { model: "opus" } } },
+                { id: "type", name: "UI Painter", useWhen: "draws screens" },
+              ])
+            }
+          />
           <Control label="Play new" run={() => store.startNewSwarm({ path: "/home/ade/app" })} />
           <Control label="Play select other" run={() => store.select("x1")} />
           <Control label="Play select lead" run={() => store.select("a1")} />

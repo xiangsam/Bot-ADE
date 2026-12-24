@@ -40,8 +40,9 @@ export async function openCliSocket(handle: (line: string, reply: (msg: unknown)
   const mine = () => {
     try {
       return statSync(sock).ino === ino;
-    } catch {
-      return false;
+    } catch (e: any) {
+      // (Any other failure, a busy disk or too many open files, says nothing of whose it is.)
+      return e?.code !== "ENOENT";
     }
   };
   // (Closing the server would remove whatever is at the path, so it is left to the process's end.)

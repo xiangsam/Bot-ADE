@@ -632,3 +632,30 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   pane say "Pausing…". Where the core there is too old, `/swarm` isn't listed, and typed it says to update it; with New
   Swarm… on, the start screen's button is dimmed and says so, and nothing starts. No swarm spans two machines.
 - **iPhone:** no board; a question stands on the coordinator ("Needs you") and over its field.
+- **Member types** (Settings ▸ Swarms): the Coordinator, and the kinds of worker a coordinator picks from (Builder, Researcher,
+  Verifier, and the user's own), each with a harness, model, effort and another model per machine. Unset, a worker runs as its
+  coordinator does. The coordinator names a type (`ade swarm add --type`), never a model; a swarm keeps the types it began
+  with. New Swarm… starts its coordinator on that type's choice, and a change in the start screen's row is for that swarm
+  alone. `/swarm` in a chat keeps the chat's own model. A member's type is beside its model, unless its name says it.
+
+## The side panes
+- One pane beside the chat at a time: Changes, Files, Swarm, Browser, Architecture. Each has its own toolbar button, ⌘K entry
+  and width; opening one puts the other away. Their words are English, as the CLIs' are.
+
+## The browser (v0.18.111)
+- For looking at what an agent made, not a browser to live in: an address field, back, forward, reload, open outside. No tabs,
+  bookmarks or history.
+- **The same here and there.** The start page lists the web servers of the agent's machine, the project's first. A remote
+  page's address is shown as the machine has it (`buildbox · localhost:3000`), never the local port that carries it.
+- A `localhost` link in a chat opens here, since it means the agent's machine. Other links open in the user's browser.
+- Each agent has its own web view, and comes back to its own page.
+- A page that can't be reached says what is wrong and what to do (start the server, update the core), in the pane.
+
+## Architecture (v0.18.111; docs/architecture.md)
+- The code is the truth: the pane shows ties, files and marks as read from the code and git, and only names, purposes and
+  decisions from the map. It never asks an agent to read the map.
+- Areas as rows of equal tiles, in the map's order, so a block is always in the same place. No drawn arrows: a chosen block
+  marks its neighbours from their own side ("Used by Cart", "Uses Cart") and dims the rest, which stays readable at 40 blocks.
+- The marks are always those of the scope named above them; while another is read, none are drawn.
+- Colour says one thing: the accent marks what the scope touched (a chosen block is filled grey). Amber is only for what must be fixed in the map.
+- **Change…** writes into the message field and sends nothing.

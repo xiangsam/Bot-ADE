@@ -131,6 +131,7 @@ export function remoteSwarm(s: any, slug: string): any {
       .filter((m) => str(m.name))
       .map((m) => ({
         name: m.name,
+        type: str(m.type) ? m.type.slice(0, 40) : undefined,
         agent: nsIf(slug, m.agent),
         removed: m.removed === true || undefined,
         heard: numIf(m.heard),
@@ -259,6 +260,16 @@ export const METHODS: Record<string, MethodSpec> = table({
   "agents.inspect": I({ cli: true, prefix: true, reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug, ...("shortened" in r ? {} : { shortened: OLD_INSPECT }) } : r) }),
   "files.list": I(),
   "files.read": I(),
+  // The browser pane: a machine's listening ports, a page of a project there.
+  "web.ports": I(),
+  "web.page": I(),
+  // The architecture pane: a project's map, and what the agent's work touched of it. (Its ids are
+  // block names, not agents'.)
+  "arch.get": I(),
+  "arch.request": I(),
+  "arch.owners": I(),
+  // Where the app finds an address of an agent's machine: forwarded here when it isn't this Mac's.
+  "web.open": HUB(),
   "chat.open": I({
     reply: (r, slug, name, x) => {
       const o = withItems(r, slug, name, x);
@@ -305,7 +316,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   // By the agent that is to coordinate it, or by `machine` for one in a new chat.
   "swarm.start": M({
     params: { agent: "A" },
-    keep: ["agent", "create", "task", "images", "mid"],
+    keep: ["agent", "create", "task", "images", "mid", "types"],
     reply: (r, slug) => (obj(r) ? { swarm: remoteSwarm(r.swarm, slug) ?? undefined, agent: remoteAgent(r.agent, slug) } : null),
   }),
   "swarm.board": T({ reply: remotePosts }),
@@ -411,6 +422,11 @@ export const METHODS: Record<string, MethodSpec> = table({
   // Machines removed while unreachable: the command that drops this Mac's key there.
   "machines.revokes": HUB(),
   "machines.dismissRevoke": HUB(),
+  // A forwarded connection's bytes (forward.ts).
+  "net.open": CONTROL,
+  "net.read": CONTROL,
+  "net.write": CONTROL,
+  "net.close": CONTROL,
   "tunnel.hello": CONTROL,
   "tunnel.ping": CONTROL,
   "tunnel.revokeSelf": CONTROL,

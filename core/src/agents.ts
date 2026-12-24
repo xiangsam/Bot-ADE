@@ -25,12 +25,12 @@ import { SubChat, claudeSubagentFile, claudeSubagentMeta, codexChildPath, parseS
 import { textImages } from "./images.ts";
 import { fetchPullRequest, prHead, prNumber, upstreamCounts } from "./git.ts";
 import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type CleanupPrefs } from "./cleanup.ts";
-import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
+import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, look, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { findSession, listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look } from "./swarm.ts";
+import { cleanTypes, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look } from "./swarm.ts";
 import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -47,7 +47,8 @@ const real = (p: string) => {
     return p;
   }
 };
-import { changesDiff, cleanPrefix, copyIncluded, createWorktree, ignoredWork, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
+import { causedBy, changedFiles, gapsOf, breather, check as checkMap, digest, findMap, reminder, request as archRequest, view as archView, type ArchScope, type FileChange } from "./arch.ts";
+import { changesDiff, cleanPrefix, baseOf, copyIncluded, createWorktree, ignoredWork, freePort, git, portFree, mergeWorktree, readConfig, removeWorktree, renameBranch, repoOf, worktreeDiff, worktreeStatus, type Worktree, type WorktreeStatus } from "./worktrees.ts";
 import { execFile } from "node:child_process";
 import { inScratch, initGit, newScratch, projectName } from "./scratch.ts";
 
@@ -757,16 +758,17 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The user starts a swarm: this agent (or a new one) coordinates it. */
-  async startSwarm(p: { agent?: string; create?: Parameters<AgentManager["create"]>[0]; task: string; images?: string[] }) {
+  async startSwarm(p: { agent?: string; create?: Parameters<AgentManager["create"]>[0]; task: string; images?: string[]; types?: unknown }) {
     const task = String(p.task ?? "").trim();
+    const types = cleanTypes(p.types);
     if (!task) throw new HcError("Say what the swarm should do: /swarm <task>.", "refused");
     if (!existsSync(cliPath())) throw new HcError("Shepherd's `ade` command isn't installed here, and a swarm's members talk through it. Restart Shepherd, then try again.", "refused");
-    const message = openingMessage(cliPath(), task);
+    const message = openingMessage(cliPath(), task, types);
     if (p.create) {
       if (!["claude", "codex", "pi"].includes(p.create.provider)) throw new HcError("Claude Code, Codex or Pi can coordinate a swarm.", "refused");
       // (Named for the task at once: the CLIs would name it after the guide.)
       const agent = await this.create({ ...p.create, title: swarmTitle(task), prompt: message, role: undefined, dispatcher: undefined });
-      const swarm = this.swarms.begin(agent.id, task, { ownsChat: true });
+      const swarm = this.swarms.begin(agent.id, task, { ownsChat: true, types });
       return { swarm: this.swarms.view(swarm), agent: this.view(this.need(agent.id)) };
     }
     const id = String(p.agent ?? "");
@@ -777,7 +779,7 @@ export class AgentManager extends EventEmitter {
     if (this.viewState(s) === "blocked") throw new HcError("Answer its question first.", "refused");
     // (An empty chat has no name of its own yet.)
     const blank = this.isBlank(s);
-    const swarm = this.swarms.begin(id, task, { ownsChat: blank });
+    const swarm = this.swarms.begin(id, task, { ownsChat: blank, types });
     try {
       if (blank) await this.rename(id, swarm.title);
       await this.send(id, message, p.images ?? []);
@@ -5327,8 +5329,13 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The Mac's worktree rules, as its hub sends them to a remote machine: kept in this core's prefs. */
-  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown; snoozeIdleMinutes?: unknown }) {
+  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown; snoozeIdleMinutes?: unknown; archKeep?: unknown }) {
     const prefs = this.state.state.prefs as Record<string, unknown>;
+    if ((prefs.archKeep === false) !== (p.archKeep === false)) {
+      if (p.archKeep === false) prefs.archKeep = false;
+      else delete prefs.archKeep;
+      this.state.save();
+    }
     const c = p.cleanup && typeof p.cleanup === "object" ? (p.cleanup as CleanupPrefs) : undefined;
     const cleanup = c ? { merged: c.merged === true, ...(Number(c.unusedDays) > 0 ? { unusedDays: Number(c.unusedDays) } : {}) } : undefined;
     const prefix = typeof p.branchPrefix === "string" ? p.branchPrefix : undefined;
@@ -5852,8 +5859,101 @@ export class AgentManager extends EventEmitter {
         open.endMs = Date.now();
         this.state.save();
         this.emit("turns", { id: s.id });
+        void this.mapAfterTurn(s, open.start, sha, open.startMs).catch((e) => this.emit("log", `architecture: ${e?.message ?? e}`));
       }).catch((e) => this.emit("log", `checkpoint: ${e.message}`));
     }
+  }
+
+  /** Agents told that their last turn left the architecture map behind: the turn that answers says no more. */
+  private mapAsked = new Set<string>();
+  /** Agent → the gaps it was told of: none is said twice. */
+  private mapTold = new Map<string, Set<string>>();
+  /** What an agent's own steps named since `from` (paths, commands, patch headers), and whether the
+   * user stopped it. */
+  private stepsSince(s: Session, from: number): { text: string; stopped: boolean } {
+    const out: string[] = [];
+    let stopped = false;
+    let asked = false;
+    for (let i = s.order.length - 1, n = 0; i >= 0 && n < 3_000; i--, n++) {
+      const it = s.items.get(s.order[i]!);
+      if (!it) continue;
+      // (Its ts is the CLI's clock, and the message comes a moment before the snapshot.)
+      if (it.ts && Date.parse(it.ts) < from - 15_000) break;
+      // (Stopped, and then told something else: that is the turn, and it wasn't stopped.)
+      if (it.kind === "user") asked = true;
+      if (it.kind === "system" && it.text === "Interrupted" && !asked) stopped = true;
+      if (it.kind === "tool") out.push(it.detail ?? "", it.title, ...(it.diff ?? "").split("\n").filter((l) => l.startsWith("@@")));
+    }
+    return { text: out.join("\n"), stopped };
+  }
+
+  /** A turn is over: when it made something the project's architecture map has no place for (a file
+   * in a folder no block has alone, a block left empty), its agent is asked to write it in, once.
+   * Only what its own steps name counts: another agent in the folder, a pull or the user's editor
+   * change files in the same while.
+   * Everything else the map shows is read from the code, so ordinary turns ask nothing. Not a swarm's or Shepherd's
+   * worker, whose end is already being told to another agent: their pane has the button. */
+  private async mapAfterTurn(s: Session, from: string, to: string, since = 0) {
+    if (this.mapAsked.delete(s.id)) return;
+    if (this.state.state.prefs.archKeep === false || from === to) return;
+    const managed = s.term.labels?.[L.dispatcher] && !this.isReleased(s.id);
+    if (managed || this.view(s).swarm) return;
+    const at = await findMap(s.term.cwd);
+    if (at.state !== "map") return;
+    const steps = this.stepsSince(s, since);
+    // (Stopped by the user: nothing starts it again but they.)
+    if (steps.stopped) return;
+    const named = (f: string) => steps.text.includes(f.split("/").slice(-2).join("/")) || (f === at.file && steps.text.includes(f));
+    // (Files go with their folder: `rm -r src/old` names only that.)
+    const folder = (f: FileChange) => f.state === "deleted" && f.path.includes("/") && steps.text.includes(f.path.slice(0, f.path.lastIndexOf("/")));
+    const changes: FileChange[] = [];
+    const breathe = breather();
+    for (const f of await changedFiles(at.root, from, to)) {
+      if ((f.state === "changed" && f.path !== at.file) || named(f.path) || folder(f)) changes.push(f);
+      const wait = breathe();
+      if (wait) await wait;
+    }
+    if (!changes.some((f) => f.state !== "changed" || f.path === at.file)) return;
+    const checked = await checkMap(at.root, at.file!, at.text!, true);
+    const told = this.mapTold.get(s.id) ?? new Set<string>();
+    const left = causedBy(checked, changes).filter((p) => gapsOf(p).some((k) => !told.has(k)));
+    if (!left.length) return;
+    // Only an agent at rest, that may write: anything the user said since comes first.
+    const v = this.view(s);
+    if (s.term.state !== "live" || this.isBusy(s) || s.prompt || (v.queued?.length ?? 0) > 0 || /plan/i.test(v.modeLabel ?? "") || v.state === "error") return;
+    this.mapAsked.add(s.id);
+    for (const k of left.flatMap(gapsOf)) told.add(k);
+    this.mapTold.set(s.id, told);
+    await this.send(s.id, reminder(at.file!, left, checked.map)).catch((e) => (this.mapAsked.delete(s.id), Promise.reject(e)));
+  }
+
+  /** What a scope of an agent's work changed, from the folder of the map. */
+  private async mapChanges(s: Session, root: string, scope: ArchScope) {
+    const now = (from: string) => look(s.term.cwd, async (to, env) => ({ changes: await changedFiles(root, from, to, env), from }));
+    if (scope === "turn") {
+      const cp = this.checkpointsOf(s.id).at(-1);
+      if (!cp) return null;
+      return cp.end ? { changes: await changedFiles(root, cp.start, cp.end), from: cp.start } : now(cp.start);
+    }
+    const w = this.worktreeOf(s);
+    const from = scope === "branch" && w ? await baseOf(w) : (await git(root, ["rev-parse", "--verify", "-q", "HEAD"]).catch(() => "")).trim();
+    return from ? now(from) : null;
+  }
+
+  /** The architecture pane: the map with what `scope` touched. `hash`: what the app has already. */
+  async archView(id: string, p: { scope?: unknown; hash?: unknown; fresh?: unknown }) {
+    const s = this.need(id);
+    const scope: ArchScope = p.scope === "uncommitted" || p.scope === "branch" ? p.scope : "turn";
+    const v = await archView(s.term.cwd, { fresh: p.fresh === true, diff: (root) => this.mapChanges(s, root, scope) });
+    const r = { ...v, scope, branch: !!this.worktreeOf(s) };
+    const hash = digest(r);
+    return p.hash === hash ? { same: true as const, hash } : { ...r, hash };
+  }
+  /** The message a press in that pane sends (the app sends it, as anything the user says). */
+  async archRequest(id: string, kind: "create" | "convert" | "update" | "tidy"): Promise<{ text: string }> {
+    const at = await findMap(this.need(id).term.cwd);
+    const c = at.state === "map" ? await checkMap(at.root, at.file!, at.text!, true) : undefined;
+    return { text: archRequest(kind, cliPath(), c ?? (at.file ? { file: at.file, problems: [] } : undefined)) };
   }
 
   /** The turns an agent can look at: newest last. */

@@ -62,6 +62,8 @@ export interface HelloReply {
   caps: { reveal: boolean; openIn: boolean; pickers: boolean; clipboard: boolean };
   /** It runs swarms; false: it could, but not now (its log says why). A core before v0.18.110 doesn't say, and can't. */
   swarms?: boolean;
+  /** Its loopback ports can be reached (net.*): the browser pane shows its pages. */
+  web?: boolean;
   device: string;
   relayToken?: string;
 }

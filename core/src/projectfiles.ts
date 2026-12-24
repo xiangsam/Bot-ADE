@@ -9,13 +9,24 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 const MAX = 20_000;
 const SKIP = new Set([".git", "node_modules", ".build", "build", "dist", "target", ".next", ".venv", "venv", "__pycache__", "DerivedData", "Pods", ".cache"]);
 
+/** Lists that left files out. */
+const cut = new WeakSet<string[]>();
+/** Whether this list is only a part of the project: what isn't in it may still be there. */
+export const filesCut = (files: string[]) => cut.has(files);
+function capped(files: string[], max: number): string[] {
+  if (files.length <= max) return files;
+  const out = files.slice(0, max);
+  cut.add(out);
+  return out;
+}
+
 function gitFiles(cwd: string): Promise<string[] | null> {
   return new Promise((res) =>
     execFile(
       "git",
       ["-c", "core.quotePath=false", "-C", cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
       { timeout: 10_000, maxBuffer: 64 << 20 },
-      (err, out) => res(err ? null : String(out).split("\0").filter(Boolean).slice(0, MAX)),
+      (err, out) => res(err ? null : capped(String(out).split("\0").filter(Boolean), MAX)),
     ),
   );
 }
@@ -23,7 +34,7 @@ function gitFiles(cwd: string): Promise<string[] | null> {
 function walk(root: string, max = 5_000, depth = 8): string[] {
   const out: string[] = [];
   const visit = (dir: string, rel: string, d: number) => {
-    if (out.length >= max || d > depth) return;
+    if (out.length >= max || d > depth) return void cut.add(out);
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -31,7 +42,7 @@ function walk(root: string, max = 5_000, depth = 8): string[] {
       return;
     }
     for (const e of entries) {
-      if (out.length >= max) return;
+      if (out.length >= max) return void cut.add(out);
       if (e.name.startsWith(".") && e.name !== ".github") continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {

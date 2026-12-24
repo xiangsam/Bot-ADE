@@ -7,7 +7,7 @@ import { connect } from "node:net";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { readFileSync } from "node:fs";
-import { socketPath } from "./bot.ts";
+import { cliPath, socketPath } from "./bot.ts";
 import { mailCall } from "./swarm.ts";
 
 const USAGE = `usage:
@@ -27,7 +27,8 @@ const USAGE = `usage:
   ade decisions
   ade decisions read <key|thread>
   ade profiles
-  ade swarm …   (in a swarm: see \`ade swarm\`)`;
+  ade swarm …   (in a swarm: see \`ade swarm\`)
+  ade arch …    (a project's architecture map: see \`ade arch\`)`;
 
 const SWARM_USAGE = `usage (for the agents of a swarm; the user starts one with “/swarm <task>” in Shepherd):
   ade swarm status
@@ -36,7 +37,7 @@ const SWARM_USAGE = `usage (for the agents of a swarm; the user starts one with 
   ade swarm done "<summary>"
 the coordinator also:
   ade swarm title "<short title>"
-  ade swarm add <name> [--task "<a few words>"] [--n <count>] [--later] [--worktree] [--provider claude|codex|pi] [--model <m>] "<brief>"
+  ade swarm add <name> [--task "<a few words>"] [--type <type>] [--n <count>] [--later] [--worktree] [--provider claude|codex|pi] [--model <m>] "<brief>"
   ade swarm remove <name>
 A text of - is read from stdin.`;
 
@@ -140,7 +141,7 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       if (verb === "remove") return { m: "cli.swarm", p: { ...p, name: say(words[0], "the name") } };
       if (verb === "add") {
         const name = say(words[0], "the name");
-        for (const k of ["n", "provider", "model"]) if (flags[k] === true) say(undefined, `--${k}'s value`);
+        for (const k of ["n", "type", "provider", "model"]) if (flags[k] === true) say(undefined, `--${k}'s value`);
         return {
           m: "cli.swarm",
           p: {
@@ -151,6 +152,7 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
             ...(flags.n ? { n: Number(flags.n) } : {}),
             ...(flags.later ? { later: true } : {}),
             ...(flags.worktree ? { worktree: true } : {}),
+            ...(flags.type ? { type: flags.type } : {}),
             ...(flags.provider ? { provider: flags.provider } : {}),
             ...(flags.model ? { model: flags.model } : {}),
           },
@@ -219,6 +221,13 @@ function call(m: string, p: Record<string, unknown>): Promise<unknown> {
 }
 
 if (import.meta.main) {
+  // Reads the project alone: no core, and nothing outside a sandbox's reach.
+  if (process.argv[2] === "arch") {
+    const { cli } = await import("./arch.ts");
+    const r = await cli(process.argv.slice(3), process.cwd(), cliPath()).catch((e) => ({ text: `${e?.message ?? e}\n`, ok: false }));
+    process.stdout.write(r.text, () => process.exit(r.ok ? 0 : 1));
+    await new Promise(() => {});
+  }
   try {
     const { m, p } = toRequest(process.argv.slice(2));
     if (m === "cli.swarm" && p.text === "-") p.text = readFileSync(0, "utf8");

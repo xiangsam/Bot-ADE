@@ -20,6 +20,7 @@ import { deviceByKey, enrollDevice, ensurePairingDir, openPairings, readDevices,
 import { defaultShell } from "./platform.ts";
 import { RelayServerLink, type RelayLinkTiming, type RelayState } from "./relay-server-link.ts";
 import { readJson, remoteDir, takeDaemonLock, writeJson0600 } from "./store.ts";
+import { NetConns } from "./forward.ts";
 import { MIN_PROTO, PROTO, Tunnel, type HelloReply, type TunnelOptions } from "./tunnel.ts";
 
 /** The D column of §7.3, exactly. */
@@ -27,7 +28,7 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "agents.list", "agents.create", "agents.send", "agents.keys", "agents.cycleMode", "agents.setMode", "agents.setEffort", "agents.goal",
   "agents.setPlan", "agents.stopShells", "agents.rewind", "agents.interrupt", "agents.stop", "agents.resume", "agents.archive", "agents.discard", "agents.rename", "agents.seen", "agents.rest",
   "agents.unread", "agents.pin", "agents.resumeAt", "agents.queue", "agents.unqueue", "agents.sendQueued", "agents.put",
-  "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read", "files.stageChunk",
+  "agents.putChunk", "agents.screen", "agents.fork", "agents.commands", "agents.search", "agents.answer", "agents.inspect", "files.list", "files.read", "web.ports", "web.page", "arch.get", "arch.request", "arch.owners", "files.stageChunk",
   "chat.open", "chat.page", "chat.around", "chat.users", "chat.later", "chat.close", "chat.output", "chat.markdown", "chat.subagent", "chat.subagent.page",
   "chat.subagent.close", "term.attach", "term.input", "term.resize", "term.focus", "term.detach", "projects.list", "projects.recent",
   "projects.promote", "scripts.list", "scripts.run", "clis.installed", "worktrees.list", "worktrees.branches", "worktrees.cleanup",
@@ -36,6 +37,7 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set([
   "archived.search", "sessions.list", "sessions.import", "sessions.resume", "commands.forget", "providers.models", "providers.efforts", "providers.modes",
   "fs.isDir", "fs.listDirs", "images.get", "bot.overview", "cli.dispatch", "cli.message", "cli.archive",
   "swarms.list", "swarm.start", "swarm.board", "swarm.post", "swarm.dismiss", "swarm.pause", "swarm.resume", "swarm.end", "swarm.remove",
+  "net.open", "net.read", "net.write", "net.close",
   "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf", "tunnel.upkeep",
 ]);
 
@@ -113,6 +115,8 @@ export interface Session {
   /** Where the chat ended for this session: a row from there on is new to it. */
   end: Map<string, number>;
   relayToken?: string;
+  /** Its connections to this machine's own servers (the browser pane). */
+  net: NetConns;
   ended: boolean;
 }
 
@@ -172,6 +176,7 @@ export class Daemon {
       known: new Map(),
       end: new Map(),
       relayToken,
+      net: new NetConns(),
       ended: false,
     };
     this.sessions.set(s.id, s);
@@ -206,6 +211,7 @@ export class Daemon {
     s.subs.clear();
     s.known.clear();
     s.end.clear();
+    s.net.end();
     this.onSeen(s.device, this.#now());
     this.#log(`remote ${s.device} disconnected`);
     this.onChange();
@@ -232,6 +238,8 @@ export class Daemon {
   async #call(s: Session, m: string, p: any): Promise<unknown> {
     if (!REMOTE_METHODS.has(m)) throw fail(`unknown method ${m}`, "unknown_method");
     if (s.ended) throw fail("This session has ended.", "machine_offline");
+    // (A page makes hundreds: not each in the log.)
+    if (m.startsWith("net.")) return s.net.call(m, p && typeof p === "object" ? p : {});
     if (m !== "tunnel.ping" && m !== "term.input" && m !== "term.resize") this.#log(`remote ${s.device} ${m}`);
     p = p && typeof p === "object" && !Array.isArray(p) ? { ...p } : {};
     const ctx: CallCtx = { via: "remote", device: s.device };
@@ -253,7 +261,7 @@ export class Daemon {
       case "tunnel.upkeep":
         // The Mac's upkeep rules (cleanup, branch prefix, auto-snooze): this machine's prefs are never set otherwise.
         if (!this.#mgr.setUpkeepRules) throw fail("unknown method tunnel.upkeep", "unknown_method");
-        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes });
+        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes, archKeep: p.archKeep });
         return { ok: true };
     }
     this.#guard(m, p);
@@ -342,7 +350,8 @@ export class Daemon {
 
   /** What a remote caller may not do whatever the method: the checks before any handler runs. */
   #guard(m: string, p: any): void {
-    if (m.startsWith("swarm.") && !this.swarms) throw fail("Swarms can't run on this machine now: ade-core's log there says why.", "refused");
+    // (Asked each time: another core may have taken them over since the last look.)
+    if (m.startsWith("swarm.") && (!this.swarms || this.#mgr.swarms?.given?.())) throw fail("Swarms can't run on this machine now: ade-core's log there says why.", "refused");
     switch (m) {
       case "agents.create":
         // The bot's role, a dispatcher and scratch folders are this machine's own business.
@@ -417,6 +426,7 @@ export class Daemon {
       ...(this.#mgr.hcProblem ? { hcProblem: this.#mgr.hcProblem.error } : {}),
       caps: { reveal: false, openIn: false, pickers: false, clipboard: false },
       swarms: this.swarms,
+      web: true,
       device: s.device,
     };
     // Only once, right after enrollment: the hub keeps it and uses it to reach the relay.
@@ -601,6 +611,9 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
             mail.stop(false);
             if (running) running.swarms = false;
             o.log("swarms: another Shepherd core has taken over `ade` on this account; it runs them now");
+            // A Mac connected now was told this machine runs swarms: it comes back and asks again.
+            // (In a moment: what it asks now is answered first.)
+            setTimeout(() => running?.endAll(CLOSE.WAKE, "wake"), 250).unref();
             return false;
           };
           closeSwarms = () => {

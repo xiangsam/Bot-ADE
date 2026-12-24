@@ -9,6 +9,9 @@ import { dispatchOptions } from "./bot.ts";
 import { installedClis } from "./installed.ts";
 import { conversationMarkdown } from "./markdown.ts";
 import { listModels } from "./models.ts";
+import { ownersOf } from "./arch.ts";
+import { Pages } from "./pages.ts";
+import { listening, webPorts } from "./ports.ts";
 import { listFiles, readProjectFile } from "./projectfiles.ts";
 import { hasGit } from "./worktrees.ts";
 import { EFFORTS, MODES, piCommandsFile } from "./providers.ts";
@@ -56,6 +59,7 @@ const strings = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string =>
 export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: CallCtx): string | undefined }): Record<string, Handler> {
   const uploads = new Uploads();
   const sends = new SendOnce();
+  const pages = new Pages();
   /** The user did something (not the bot's \`ade\`): Shepherd's dream waits until they're away. */
   const user = (c: CallCtx) => {
     if (c?.via !== "cli") mgr.noteUserActivity?.();
@@ -90,6 +94,14 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.seen": (p) => mgr.markSeen(p.id),
     "agents.rest": (p) => mgr.markRested(String(p.id), Number(p.turn)),
     "files.list": (p) => listFiles(mgr.cwdOf(String(p.id)), p ?? {}),
+    "web.ports": async (p) => webPorts(await listening(), mgr.cwdOf(String(p.id))),
+    "web.page": (p) => pages.page(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
+    "arch.get": (p) => mgr.archView(String(p.id), p),
+    "arch.request": (p) => {
+      if (!["create", "convert", "update", "tidy"].includes(p.kind)) throw err("Ask for create, convert, update or tidy.", "bad_request");
+      return mgr.archRequest(String(p.id), p.kind);
+    },
+    "arch.owners": (p) => ownersOf(mgr.cwdOf(String(p.id)), strings(p.paths)),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
     // Swarms: teams of agents on one task, with a board the app shows (swarm.ts).
     "swarms.list": () => mgr.swarms.views(),

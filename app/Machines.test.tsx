@@ -227,3 +227,25 @@ test("Settings ▸ Shepherd: a profile runs a model of buildbox's own there; thi
   await app.waitFor("label:/^Main work on buildbox: Same as this Mac\\. Change$/");
   expect(prefs().workerProfiles.find((x: any) => x.id === "standard").machines).toBe(undefined);
 });
+
+test("Settings ▸ Swarms: each type its own harness and model, or its coordinator's; added, removed and restored", async () => {
+  const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 1400 });
+  const prefs = () => JSON.parse(app.texts().find((t) => t.startsWith("prefs: "))!.slice(7));
+  const type = (id: string) => prefs().swarmTypes.find((x: any) => x.id === id);
+  await app.press("text:Swarms");
+  await app.waitFor("text:Verifier");
+  expect(app.texts().filter((t) => t === "Same as the coordinator").length).toBe(3);
+  await app.press("label:Builder harness: Same as the coordinator. Change");
+  await app.chooseMenuItem("Codex");
+  await app.waitUntil(() => type("builder")?.provider === "codex");
+  expect(type("verifier").provider).toBe(undefined);
+  // Another machine's own models, only for a type with a harness of its own.
+  await app.waitFor("label:Builder on buildbox: Same as this Mac. Change");
+  expect(app.shows("label:Verifier on buildbox: Same as this Mac. Change")).toBe(false);
+  await app.press("label:Builder harness: Codex. Change");
+  await app.chooseMenuItem("Same as the coordinator");
+  await app.waitUntil(() => type("builder")?.provider === undefined);
+  await app.press("Add Type");
+  await app.waitUntil(() => !!type("type"));
+  expect(type("type").useWhen).toBe("");
+});

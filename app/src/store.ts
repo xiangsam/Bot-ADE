@@ -1227,19 +1227,6 @@ export function machineStuckText(slug: string | undefined): string | undefined {
   if (m?.state === "incompatible") return `${m.name} needs an update`;
   return undefined;
 }
-/** A link a remote agent wrote that names its own machine (localhost, 127/8, ::1, 0.0.0.0): opened
- * here it would reach this Mac's port instead. The core's rule (remote/ids.ts loopback). */
-export function remoteLoopback(url: string, agentId: string): boolean {
-  if (!isRemote(agentById(ownerOf(agentId)))) return false;
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  const h = host.replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  return h === "localhost" || h.endsWith(".localhost") || /^127(\.\d{1,3}){3}$/.test(h) || h === "0.0.0.0" || h === "::1" || h === "::" || /^::ffff:(127\.|7f)/.test(h);
-}
 /** "buildbox offline since 14:02" (or "buildbox connecting…", "buildbox revoked this Mac"): an
  * offline agent's tooltip. */
 export function offlineText(a: Agent): string {
@@ -2529,9 +2516,9 @@ export function setSidebarWidth(w: number, save = false) {
 }
 
 // ---- side pane widths (Changes, Files) -------------------------------------
-export type SidePane = "changes" | "files" | "swarm";
+export type SidePane = "changes" | "files" | "swarm" | "browser" | "arch";
 export const PANE_MIN = 300;
-export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400, swarm: 380 };
+export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400, swarm: 380, browser: 560, arch: 520 };
 /** The chat keeps at least this much beside a pane, however wide it is dragged. */
 export const CHAT_MIN = 380;
 const paneW = signal<Record<SidePane, number>>({ ...PANE_DEFAULT });
@@ -2756,6 +2743,52 @@ export function newProfileId(name: string, taken: string[]): string {
   for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
   return id;
 }
+// ---- the members of a swarm: what each kind runs on (Settings ▸ Swarms) -----------------------
+/** A kind of swarm member: like a worker profile, for a coordinator to choose from. No `provider`:
+ * the coordinator itself starts as the start screen has it, a worker as its coordinator runs. */
+export type SwarmType = Omit<WorkerProfile, "enabled">;
+export const LEAD_TYPE = "coordinator";
+export const SWARM_TYPES: { id: string; name: string; useWhen: string }[] = [
+  { id: LEAD_TYPE, name: "Coordinator", useWhen: "" },
+  { id: "builder", name: "Builder", useWhen: "writes and changes code" },
+  { id: "researcher", name: "Researcher", useWhen: "reads code, docs or the web and reports what it finds" },
+  { id: "verifier", name: "Verifier", useWhen: "checks the others' finished work" },
+];
+/** The kinds as set, the coordinator first. */
+export function swarmTypeList(): (SwarmType & { id: string; name: string; useWhen: string })[] {
+  const set = settings().swarmTypes;
+  const list = (Array.isArray(set) ? set : SWARM_TYPES).filter((t) => t.id);
+  const all: SwarmType[] = [list.find((t) => t.id === LEAD_TYPE) ?? { id: LEAD_TYPE }, ...list.filter((t) => t.id !== LEAD_TYPE)];
+  return all.map((t) => {
+    const d = SWARM_TYPES.find((x) => x.id === t.id);
+    return { ...t, id: t.id!, name: t.name?.trim() || d?.name || t.id!, useWhen: t.useWhen?.trim() || d?.useWhen || "" };
+  });
+}
+/** What a kind runs on a machine: its own choice there, else the one for this Mac. */
+const typeOn = (t: SwarmType, machine?: string) => {
+  if (!t.provider) return undefined;
+  const there = !isLocalSlug(machine) && t.machines && Object.hasOwn(t.machines, machine!) ? t.machines[machine!] : t;
+  return { provider: t.provider, model: there.model, effort: there.effort };
+};
+/** What a new swarm's coordinator starts with there, when the user chose it. */
+export const swarmLeadOn = (machine?: string) => typeOn(swarmTypeList()[0], machine);
+/** The workers' kinds as a swarm on that machine is told them. A coordinator names one by its name,
+ * where that can be typed. */
+export function swarmTypesOn(machine?: string) {
+  const ids = new Set([LEAD_TYPE]);
+  return swarmTypeList().slice(1).map((t) => {
+    const word = t.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 20) || "type";
+    let id = word;
+    for (let n = 2; ids.has(id); n++) id = `${word}-${n}`;
+    ids.add(id);
+    return { id, name: t.name, useWhen: t.useWhen || undefined, ...typeOn(t, machine) };
+  });
+}
+/** Another machine's core from before member types starts every worker as the coordinator runs. */
+function noTypesThere(machine?: string) {
+  if (isLocalSlug(machine) || machineBySlug(machine!)?.web || !swarmTypesOn(machine).some((t) => t.provider)) return;
+  toast(`Its workers run as the coordinator does: update Shepherd's core on ${machineName(machine!)} to give each type its own model.`, "info");
+}
 export interface Settings {
   /** false: Shepherd doesn't look for updates by itself (Settings ▸ General ▸ Updates). */
   autoUpdate?: boolean;
@@ -2770,6 +2803,8 @@ export interface Settings {
   chatText?: ChatTextSize;
   /** What runs each kind of task Shepherd dispatches (Settings ▸ Shepherd; the core's bot.ts). */
   workerProfiles?: WorkerProfile[] | Partial<Record<WorkerProfileId, WorkerProfile>>;
+  /** What each kind of swarm member runs on; unset: all as their coordinator. */
+  swarmTypes?: SwarmType[];
   /** How wide the chat's column reads; unset is the middle one. */
   chatWidth?: ChatWidth;
   /** Light or dark whatever the system shows; absent follows the system. */
@@ -2787,10 +2822,12 @@ export interface Settings {
   snoozeIdleMinutes?: number;
   /** The app's language (lib/i18n.ts); unset is English. */
   language?: "en" | "zh";
+  /** Off: an agent isn't asked to write into its project's architecture map what its turn left out. */
+  archKeep?: boolean;
   /** Translation in the chats (translate.ts); its key is the core's, never here. */
   translate?: TranslateSettings;
 }
-const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate"] as const;
+const SETTING_KEYS = ["defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmTypes"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -2827,7 +2864,7 @@ export const monoFonts = signal<string[]>([]);
 export const refreshMonoFonts = () => core.call<string[]>("fs.fonts").then((f) => monoFonts.set(Array.isArray(f) ? f : []), () => {});
 
 const settingsOpen = signal<{ open: boolean; pane: SettingsPane }>({ open: false, pane: "general" });
-export type SettingsPane = "general" | "agents" | "shepherd" | "machines" | "phone" | "notifications" | "appearance" | "translation" | "shortcuts" | "advanced";
+export type SettingsPane = "general" | "agents" | "shepherd" | "swarms" | "machines" | "phone" | "notifications" | "appearance" | "translation" | "shortcuts" | "advanced";
 export const settingsWindow = () => settingsOpen();
 export const openSettings = (pane: SettingsPane = settingsOpen().pane) => settingsOpen.set({ open: true, pane });
 export function closeSettings() {
@@ -2964,7 +3001,7 @@ async function refreshAll() {
     void loadTranslate();
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
-      for (const k of ["changes", "files", "swarm"] as const)
+      for (const k of ["changes", "files", "swarm", "browser", "arch"] as const)
         if (typeof p?.paneWidths?.[k] === "number") paneW.update((m) => ({ ...m, [k]: clampPane(p.paneWidths[k]) }));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
       if (p?.lastWhere === "local" || p?.lastWhere === "worktree") lastWhereSig.set(p.lastWhere);
@@ -3488,38 +3525,24 @@ export async function mergeWorktree(id: string) {
 
 // ---- the changes inspector (⌥⌘0) -------------------------------------------------
 export type ChangeScope = "turn" | "uncommitted" | "branch";
-const changesShown = signal(false);
 const changeScope = signal<Record<string, ChangeScope>>({});
-export const isChangesShown = () => changesShown();
-export const toggleChanges = (on = !changesShown()) => {
+/** The one pane open beside the chat, if any. */
+const sideShown = signal<SidePane | null>(null);
+export function showSide(pane: SidePane | null) {
+  if (untracked(sideShown) === pane) return;
   if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
-  // One inspector at a time: Changes or Files.
-  batch(() => {
-    changesShown.set(on);
-    if (on) (filesShown.set(false), swarmShown.set(false));
-  });
-};
+  sideShown.set(pane);
+}
+const sidePane = (pane: SidePane) => [() => sideShown() === pane, (on = untracked(sideShown) !== pane) => showSide(on ? pane : untracked(sideShown) === pane ? null : untracked(sideShown))] as const;
+export const [isChangesShown, toggleChanges] = sidePane("changes");
 /** The Files pane: the agent's project, a file at a time (read where the agent runs). */
-const filesShown = signal(false);
-export const isFilesShown = () => filesShown();
-export const toggleFiles = (on = !filesShown()) => {
-  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
-  batch(() => {
-    filesShown.set(on);
-    if (on) (changesShown.set(false), swarmShown.set(false));
-  });
-};
+export const [isFilesShown, toggleFiles] = sidePane("files");
 /** The swarm pane: the board, members and map of the swarm the agent shown is in. */
-const swarmShown = signal(false);
-export const isSwarmShown = () => swarmShown();
-export const toggleSwarm = (on = !swarmShown()) => {
-  if (on === swarmShown()) return;
-  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
-  batch(() => {
-    swarmShown.set(on);
-    if (on) (changesShown.set(false), filesShown.set(false));
-  });
-};
+export const [isSwarmShown, toggleSwarm] = sidePane("swarm");
+/** The browser pane (lib/web.ts holds its pages). */
+export const [isBrowserShown, toggleBrowser] = sidePane("browser");
+/** The architecture pane (lib/arch.ts holds the maps). */
+export const [isArchShown, toggleArch] = sidePane("arch");
 
 // ---- swarms (lib/swarms.ts holds them) --------------------------------------------
 /** "/swarm <task>" in an agent's chat: it becomes the coordinator. Shown at once, as a message is;
@@ -3533,7 +3556,8 @@ export async function startSwarmFrom(id: string, task: string, images: string[] 
   bumpSending(id, 1);
   try {
     void reopenLatest(id);
-    const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { agent: id, task, images }), id);
+    const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { agent: id, task, images, types: swarmTypesOn(agentById(id)?.machine) }), id);
+    if (r) noTypesThere(agentById(id)?.machine);
     if (!r) {
       dropPending(id, key);
       dropPick(id, hold);
@@ -3555,9 +3579,10 @@ const lostStarts = new Map<string, { mid: string; ms: number }>();
 export async function createSwarm(create: Parameters<typeof createAgent>[0], task: string, same: string) {
   const lost = lostStarts.get(same);
   const mid = lost && Date.now() - lost.ms < LOST_FOR_MS ? lost.mid : hex16();
-  const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { machine: isLocalSlug(create.machine) ? undefined : create.machine, create: { ...create, machine: undefined }, task, mid }), undefined, create.machine);
+  const r = await run("Couldn't start the swarm", () => core.call<{ swarm: Swarm; agent: Agent }>("swarm.start", { machine: isLocalSlug(create.machine) ? undefined : create.machine, create: { ...create, machine: undefined }, task, mid, types: swarmTypesOn(create.machine) }), undefined, create.machine);
   if (!r?.agent) return void lostStarts.set(same, { mid, ms: Date.now() });
   lostStarts.delete(same);
+  noTypesThere(create.machine);
   putAgent(r.agent);
   if (r.swarm) setSwarms([r.swarm, ...untracked(swarms).filter((s) => s.id !== r.swarm.id)]);
   return r.agent;

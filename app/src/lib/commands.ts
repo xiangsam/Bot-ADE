@@ -34,6 +34,8 @@ export const COMMANDS: readonly Command[] = [
   { id: "openEditor", label: "Open in editor", group: "Agent", key: "" },
   { id: "archive", label: "Archive", group: "Agent", key: "" },
   { id: "changes", label: "Show or hide changes", group: "Agent", key: "" },
+  { id: "browser", label: "Show or hide the browser", group: "Agent", key: "" },
+  { id: "arch", label: "Show or hide the architecture", group: "Agent", key: "" },
   { id: "chat", label: "Chat", group: "Chat", key: "" },
   { id: "terminal", label: "Terminal", group: "Chat", key: "" },
   { id: "switchView", label: "Switch view", group: "Chat", key: "" },

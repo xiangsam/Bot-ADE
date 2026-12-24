@@ -64,7 +64,9 @@ export type IconName =
   | "moon"
   | "phone"
   | "info"
-  | "swarm";
+  | "swarm"
+  | "browser"
+  | "blocks";
 
 type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -104,6 +106,25 @@ const glyphs: Record<IconName, Draw> = {
       c.arc(x, y, 2.4, 0, Math.PI * 2);
       c.stroke();
     }
+  },
+  browser: (c) => {
+    // A page under its bar.
+    roundRect(c, 2.5, 4, 15, 12, 2.6);
+    c.stroke();
+    line(c, [2.5, 7.8, 17.5, 7.8]);
+    line(c, [5.2, 5.9, 5.3, 5.9]);
+    line(c, [7.4, 5.9, 7.5, 5.9]);
+  },
+  blocks: (c) => {
+    // One block over two, joined.
+    roundRect(c, 6.5, 3, 7, 4.6, 1.3);
+    c.stroke();
+    roundRect(c, 2.5, 12.4, 6.2, 4.6, 1.3);
+    c.stroke();
+    roundRect(c, 11.3, 12.4, 6.2, 4.6, 1.3);
+    c.stroke();
+    line(c, [10, 7.6, 10, 10]);
+    line(c, [5.6, 12.4, 5.6, 10, 14.4, 10, 14.4, 12.4]);
   },
   compose: (c) => {
     // An open-cornered square with a pencil resting in the gap (square.and.pencil).

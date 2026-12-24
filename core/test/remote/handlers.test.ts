@@ -31,7 +31,7 @@ fs.isDir fs.reveal agents.commands bot.ensure bot.overview agents.inspect agents
 commands.forget providers.models providers.efforts providers.modes fs.openAt app.info images.clear fs.apps fs.openIn prefs.get prefs.set`.split(/\s+/);
 const MAC_ONLY = ["fs.chooseFolder", "fs.chooseFiles", "fs.reveal", "fs.openIn", "fs.openAt", "fs.apps", "prefs.get", "prefs.set", "app.info", "images.clear", "bot.ensure", "routines.list", "routines.save", "routines.remove", "routines.run", "chat.copy", "hello"];
 const NEW = [
-  "swarms.list", "swarm.start", "swarm.board", "swarm.post", "swarm.dismiss", "swarm.pause", "swarm.resume", "swarm.end", "swarm.remove","fs.listDirs", "images.get", "chat.markdown", "agents.putChunk", "files.read", "chat.users", "agents.stopShells", "agents.discard", "agents.rest", "sessions.resume", "files.stageChunk"];
+  "swarms.list", "swarm.start", "swarm.board", "swarm.post", "swarm.dismiss", "swarm.pause", "swarm.resume", "swarm.end", "swarm.remove","fs.listDirs", "images.get", "chat.markdown", "agents.putChunk", "files.read", "web.ports", "web.page", "arch.get", "arch.request", "arch.owners", "chat.users", "agents.stopShells", "agents.discard", "agents.rest", "sessions.resume", "files.stageChunk"];
 
 const stubMgr: any = {
   toolOutput: (_id: string, _item: string) => ({ text: "abcdefghij", kept: true }),
@@ -49,7 +49,7 @@ test("the table: the old one minus the Mac-only methods, plus the new ones; and 
   for (const k of keys) assert.ok(OLD_TABLE.includes(k) || NEW.includes(k), `${k} is neither in main.ts's old table nor new`);
   const want = [...OLD_TABLE.filter((k) => !MAC_ONLY.includes(k)), ...NEW].sort();
   assert.deepEqual(keys, want);
-  const served = [...REMOTE_METHODS].filter((m) => !m.startsWith("tunnel.")).sort();
+  const served = [...REMOTE_METHODS].filter((m) => !/^(tunnel|net)\./.test(m)).sort();
   assert.deepEqual(served, keys);
 });
 

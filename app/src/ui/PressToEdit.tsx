@@ -1,14 +1,14 @@
 // A text that is a field when pressed: a native field scrolled into view draws its text late, so
 // until pressed it is a label. Saved a moment after typing stops, on Return or on leaving it.
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 
 export const FIELD = "h-[24px] w-[280px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground";
 
 /** `whole`: saved only when done, never halfway (an address, a key). `secret`: that, typed as dots. */
-export function PressToEdit(props: { value: string; placeholder?: string; a11y: string; secret?: boolean; whole?: boolean; onSave: (v: string) => void }) {
+export function PressToEdit(props: { value: string; placeholder?: string; a11y: string; secret?: boolean; whole?: boolean; /** Typed in at once: a thing just made. */ start?: boolean; onSave: (v: string) => void }) {
   const draft = signal<string | null>(null);
-  const editing = signal(false);
+  const editing = signal(!!untracked(() => props.start));
   const text = () => draft() ?? props.value;
   let t: ReturnType<typeof setTimeout> | undefined;
   const save = () => {

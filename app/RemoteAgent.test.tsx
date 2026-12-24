@@ -266,27 +266,11 @@ test("a localhost link in a remote agent's reply is copied, not opened on this M
   await opened(app, "Port the parser");
   await app.waitFor("text:http://localhost:5173");
   await app.press("text:http://localhost:5173");
-  await app.waitUntil(() => app.clipboard() === "http://localhost:5173");
+  await app.waitFor("label:Browser width");
+  expect(callList(app)).toContain("web.open");
   expect(app.openedUrls()).not.toContain("http://localhost:5173");
   await app.press("text:example.com");
   expect(app.openedUrls()).toContain("https://example.com/docs");
-});
-
-test("store: a remote agent's loopback link is marked; this Mac's own and real hosts aren't", async () => {
-  const s = await import("./src/store");
-  const caps = { reveal: false, openIn: false, pickers: false, clipboard: false };
-  s.setMachinesFixture([{ slug: "local", name: "Studio", state: "local", caps }, { slug: "buildbox", name: "buildbox", state: "online", caps }]);
-  const base = { terminal: "t", provider: "claude", providerLabel: "Claude Code", cwd: "/work/app", project: "app", state: "idle", turn: 1, unread: false, createdMs: 0, items: 0, activityMs: 0 } as const;
-  s.setAgentFixture({ ...base, id: "a1", title: "Local", machine: "local" });
-  s.setAgentFixture({ ...base, id: "buildbox:b1", title: "Remote", machine: "buildbox" });
-  for (const u of ["http://localhost:5173", "http://app.localhost/", "http://127.0.0.1:8080/x", "http://127.1.2.3/", "http://[::1]:3000/", "http://0.0.0.0:8000/", "http://[::]/"]) {
-    expect([u, s.remoteLoopback(u, "buildbox:b1")]).toEqual([u, true]);
-    expect([u, s.remoteLoopback(u, "buildbox:b1/sub/x")]).toEqual([u, true]);
-    expect([u, s.remoteLoopback(u, "a1")]).toEqual([u, false]);
-  }
-  for (const u of ["https://example.com", "http://192.168.1.4:3000", "http://128.0.0.1/", "http://localhost.example.com/", "not a url"]) {
-    expect([u, s.remoteLoopback(u, "buildbox:b1")]).toEqual([u, false]);
-  }
 });
 
 test("the pull request button opens the link through openUrl, never fs.openIn", async () => {

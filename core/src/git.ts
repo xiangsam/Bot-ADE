@@ -6,7 +6,7 @@
 // made with a temporary index so the user's index and branch are never touched, and kept alive by
 // refs under refs/ade/checkpoints/<agent>/.
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, readdirSync, rmdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -235,31 +235,91 @@ export async function snapshot(cwd: string): Promise<string | null> {
   const index = join(tmpdir(), `ade-index-${randomUUID()}`);
   const env = { ...ID, GIT_INDEX_FILE: index };
   try {
-    const head = await git(top, ["rev-parse", "--verify", "-q", "HEAD"]).then((s) => s.trim(), () => "");
-    // Start from a copy of the user's index: its file stats let `add -A` skip re-hashing unchanged
-    // files. Read HEAD instead when the index is split or can't be copied.
-    let copied = false;
-    const split = (await git(top, ["config", "--bool", "core.splitIndex"]).catch(() => "")).trim() === "true";
-    if (!split) {
-      try {
-        const own = (await git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index"])).trim();
-        if (existsSync(own)) {
-          copyFileSync(own, index);
-          copied = true;
-        }
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied && head) await gitEnv(top, ["read-tree", head], env);
-    if (copied) await unflag(top, env);
-    // --sparse: a file the agent writes outside a sparse checkout's cone is taken too; files not
-    // checked out keep their skip-worktree bit, so they aren't read as deleted.
-    await gitEnv(top, ["add", "-A", ...(copied ? ["--sparse"] : []), "--", "."], env, 120_000);
+    const head = await headOf(top);
+    await fillIndex(top, index, env, head);
     const tree = (await gitEnv(top, ["write-tree"], env)).trim();
     return (await gitEnv(top, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "ADE checkpoint"], env)).trim();
   } finally {
     rmSync(index, { force: true });
+  }
+}
+
+const headOf = (top: string) => git(top, ["rev-parse", "--verify", "-q", "HEAD"]).then((s) => s.trim(), () => "");
+/** The working tree into the index at `index` (made here, unless it is there from before). */
+async function fillIndex(top: string, index: string, env: Record<string, string>, head: string): Promise<void> {
+  // Start from a copy of the user's index: its file stats let `add -A` skip re-hashing unchanged
+  // files. Read HEAD instead when the index is split or can't be copied.
+  let copied = false;
+  const split = (await git(top, ["config", "--bool", "core.splitIndex"]).catch(() => "")).trim() === "true";
+  if (!split) {
+    try {
+      const own = (await git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index"])).trim();
+      if (existsSync(own)) {
+        copyFileSync(own, index);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied && head) await gitEnv(top, ["read-tree", head], env);
+  if (copied) await unflag(top, env);
+  // --sparse: a file the agent writes outside a sparse checkout's cone is taken too; files not
+  // checked out keep their skip-worktree bit, so they aren't read as deleted.
+  await gitEnv(top, ["add", "-A", ...(copied ? ["--sparse"] : []), "--", "."], env, 120_000);
+}
+
+interface Look { dir: string; seen: string; uses: number; idle?: NodeJS.Timeout }
+const looks = new Map<string, Look>();
+const looking = new Map<string, Promise<unknown>>();
+process.on("exit", () => {
+  for (const l of looks.values()) rmSync(l.dir, { recursive: true, force: true });
+});
+/** The working tree as it is now, for `use` alone: a pane that looks every few seconds. What it adds
+ * goes to a folder of its own, never to the repository, whose objects would pile up (a database that
+ * changes at each look). The folder and its index serve the next looks, so files already read aren't
+ * read again, and go after a while. `env` is what git needs to see the tree. */
+export async function look<T>(cwd: string, use: (tree: string, env: Record<string, string>) => Promise<T>): Promise<T | null> {
+  const top = await topOf(cwd);
+  if (!top) return null;
+  // One at a time for a checkout.
+  const mine = (looking.get(top) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const [head, paths] = await Promise.all([headOf(top), git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"])]);
+    const [own, objects] = paths.trim().split("\n");
+    let at = "";
+    try {
+      const st = statSync(own!);
+      at = `${st.mtimeMs}:${st.size}`;
+    } catch {}
+    // (Staged, committed or switched since: from the user's own index again.)
+    const seen = `${head} ${at}`;
+    let l = looks.get(top);
+    clearTimeout(l?.idle);
+    if (l && (l.seen !== seen || l.uses >= 20)) rmSync(l.dir, { recursive: true, force: true }), looks.delete(top), (l = undefined);
+    if (!l) {
+      l = { dir: mkdtempSync(join(tmpdir(), "ade-look-")), seen, uses: 0 };
+      mkdirSync(join(l.dir, "objects"));
+      looks.set(top, l);
+    }
+    const index = join(l.dir, "index");
+    const env = { GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: join(l.dir, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: /[:"]/.test(objects!) ? JSON.stringify(objects) : objects! };
+    try {
+      if (l.uses++ && existsSync(index)) await gitEnv(top, ["add", "-A", "--sparse", "--", "."], env, 120_000);
+      else await fillIndex(top, index, env, head);
+      return await use((await gitEnv(top, ["write-tree"], env)).trim(), env);
+    } catch (e) {
+      l.uses = Infinity;
+      throw e;
+    } finally {
+      const done = l;
+      l.idle = setTimeout(() => looks.get(top) === done && (looks.delete(top), rmSync(done.dir, { recursive: true, force: true })), 60_000).unref();
+    }
+  });
+  looking.set(top, mine);
+  try {
+    return await mine;
+  } finally {
+    if (looking.get(top) === mine) looking.delete(top);
   }
 }
 

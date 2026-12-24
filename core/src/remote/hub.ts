@@ -12,6 +12,7 @@
 // Only the machine says this Mac is cut off: a revocation close of a tunnel (4003, 4009, 1008
 // "Revoked") or its refusal in the handshake. The relay's 401 alone is not that (it answers 401
 // while a route is still starting): only 401s that keep coming over minutes make a machine revoked.
+import { lookup } from "node:dns";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -20,11 +21,13 @@ import type { AgentManager } from "../agents.ts";
 import type { CallCtx, Handler } from "../handlers.ts";
 import { b64url, fingerprint, fromB64url, generateKeypair } from "./channel.ts";
 import { CORE_VERSION } from "./daemon.ts";
-import { EVENTS, METHODS, ns, remoteItem, split, SLUG_RE, type MethodSpec, type Rewrite } from "./ids.ts";
+import { EVENTS, loopback, METHODS, ns, remoteItem, split, SLUG_RE, type MethodSpec, type Rewrite } from "./ids.ts";
 import { cleanName, decodeLink } from "./pairing.ts";
 import { connectMachine, type ConnectOptions, type MachineTarget } from "./relay-client-link.ts";
 import { backoffMs } from "./relay-server-link.ts";
 import { readJson, readJsonToWrite, remoteDir, writeJson0600 } from "./store.ts";
+import { answers, isService } from "../ports.ts";
+import { Forwards } from "./forward.ts";
 import { checkHello, MIN_PROTO, PROTO, RemoteError, type HelloReply, type Tunnel, type TunnelOptions } from "./tunnel.ts";
 
 export type MachineState = "local" | "connecting" | "online" | "offline" | "revoked" | "incompatible" | "removing";
@@ -47,6 +50,8 @@ export interface Machine {
   hcProblem?: string;
   /** Its core runs swarms (false: it is new enough, but can't now). */
   swarms?: boolean;
+  /** Its core lets the browser pane reach its ports (a core before v0.18.111 can't). */
+  web?: boolean;
   fingerprint?: string;
   deviceFingerprint?: string;
   device?: string;
@@ -172,7 +177,7 @@ const SLOW = new Set([
   "agents.send", "agents.sendQueued", "cli.message",
   "swarm.start", "swarm.pause", "swarm.resume", "swarm.end", "swarm.remove",
   "agents.create", "agents.put", "agents.putChunk", "files.stageChunk", "agents.fork", "agents.resume", "archive.restore", "sessions.import", "sessions.resume", "scripts.run", "cli.dispatch",
-  "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff",
+  "worktrees.cleanup", "worktrees.merge", "worktrees.setup", "worktrees.remove", "worktrees.pullRequest", "worktrees.diff", "changes.diff", "arch.get", "arch.request",
   "git.commit", "git.push", "git.pr", "git.createPr", "git.discard", "turns.restore", "term.attach", "chat.output",
 ]);
 /** Forwarded calls that answer with an agent: it joins the machine's cached list at once (its
@@ -229,6 +234,8 @@ class Link {
   unmappedBytes = 0;
   fetching = 0;
   dropped = new Set<string>();
+  /** Its ports, reached from here (the browser pane). */
+  forwards = new Forwards(() => (this.state === "online" ? this.tunnel : null));
   /** A liveness ping in flight after a call stalled. */
   probing = false;
   /** A background agents.list in flight (the app was answered from `agents`). */
@@ -239,6 +246,10 @@ class Link {
     this.since = now;
   }
 }
+
+/** Whether this Mac finds names under localhost (macOS does by itself; an old one may not). */
+let localNames: Promise<boolean> | null = null;
+const namesLocal = () => (localNames ??= new Promise((done) => lookup("p0.localhost", { all: true }, (e, l) => done(!e && l.length > 0 && l.every((x) => loopback(x.address))))));
 
 export class Hub {
   #o: HubOptions;
@@ -378,6 +389,7 @@ export class Hub {
       if (l.retry) clearTimeout(l.retry);
       if (l.giveUp) clearTimeout(l.giveUp);
       l.gen++;
+      l.forwards.stop();
       if (l.tunnel) {
         l.rec.lastSeenMs = this.#now();
         l.tunnel.close(1001, "Going away");
@@ -418,7 +430,7 @@ export class Hub {
     const r: any = await h(p, ctx);
     if (m === "hello" && obj(r)) return { ...r, machines: this.machines(), pendingRevokes: this.pendingRevokes() };
     // The upkeep rules every machine keeps too.
-    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p || "snoozeIdleMinutes" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
+    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p || "snoozeIdleMinutes" in p || "archKeep" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
     if (m === "agents.list") return tagLocal(r);
     if (m === "worktrees.list") return Array.isArray(r) ? r.map((w) => (obj(w) ? { ...w, machine: "local" } : w)) : r;
     if (LOCAL_AGENT.has(m) && obj(r) && str(r.id)) return { ...r, machine: "local" };
@@ -1063,7 +1075,7 @@ export class Hub {
     try {
       const prefs: any = await get({}, { via: "app" });
       const snooze = typeof prefs?.snoozeIdleMinutes === "number" ? prefs.snoozeIdleMinutes : undefined;
-      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined, snoozeIdleMinutes: snooze }, { timeoutMs: this.#t.callMs });
+      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined, snoozeIdleMinutes: snooze, ...(prefs?.archKeep === false ? { archKeep: false } : {}) }, { timeoutMs: this.#t.callMs });
     } catch (e: any) {
       if (e?.kind !== "unknown_method") this.#o.log(`${link.rec.slug} upkeep: ${e?.message ?? e}`);
     }
@@ -1356,6 +1368,8 @@ export class Hub {
 
   async #hubMethod(m: string, p: any): Promise<unknown> {
     switch (m) {
+      case "web.open":
+        return this.#web(p);
       case "machines.list":
         return this.machines();
       case "machines.revokes":
@@ -1397,6 +1411,57 @@ export class Hub {
       }
     }
     throw err(`unknown method ${m}`, "unknown_method");
+  }
+
+  /** An address as the browser pane may load it here. One of the agent's machine (localhost there)
+   * is reached through a port of this Mac; the project's other servers come too, at their own
+   * numbers, for the page that calls its API at localhost:8080. Asked again while the pane shows
+   * it, which keeps the ports open. */
+  async #web(p: any): Promise<{ url: string; listening: boolean; ports?: Record<string, number>; taken?: number[]; heldBy?: string }> {
+    const at = split(String(p.id ?? ""));
+    const link = at && at.slug !== "local" ? this.#need(at.slug) : null;
+    if (link) {
+      if (link.state !== "online" || !link.tunnel) throw this.#offline(link);
+      if (!link.info?.web) throw err(`Update Shepherd's core on ${link.rec.name} to see its pages here.`, "refused");
+    }
+    let u: URL;
+    if (str(p.path)) {
+      const r: any = link ? await this.#call(link, link.tunnel!, "web.page", { id: at!.id, path: p.path }) : await this.#o.local["web.page"]({ id: at?.id ?? p.id, path: p.path }, { via: "app" });
+      if (!Number.isInteger(r?.port) || !str(r.path) || !r.path.startsWith("/")) throw err("That page can't be opened.", "protocol");
+      // (A name of the project's own, where this Mac knows such names: see pages.ts.)
+      const host = str(r.host) && /^p[0-9a-f]{12}\.localhost$/.test(r.host) && (await namesLocal()) ? r.host : "127.0.0.1";
+      u = new URL(`http://${host}:${r.port}`);
+      u.pathname = r.path;
+    } else {
+      try {
+        u = new URL(String(p.url ?? ""));
+      } catch {
+        throw err("That isn't a web address.", "bad_request");
+      }
+      if (u.protocol !== "http:" && u.protocol !== "https:") throw err("Only http and https pages open here.", "bad_request");
+    }
+    // Any other host is reached from this Mac, as its browser would.
+    if (!loopback(u.hostname)) return { url: u.href, listening: true };
+    // 0.0.0.0 and :: are what a server says it listens on, not where it is.
+    if (/^(0\.0\.0\.0|\[::\])$/.test(u.hostname)) u.hostname = "localhost";
+    const port = Number(u.port) || (u.protocol === "https:" ? 443 : 80);
+    if (!link) {
+      // A machine's page may be on that port of this Mac just now: it isn't this Mac's.
+      for (const l of this.#links.values()) if (await l.forwards.holds(port)) return { url: u.href, listening: false, heldBy: l.rec.name };
+      return { url: u.href, listening: await answers(port) };
+    }
+    // (Listening here on 127.0.0.1 only.)
+    if (u.hostname === "[::1]") u.hostname = "localhost";
+    const others = this.#call(link, link.tunnel!, "web.ports", { id: at!.id }).catch(() => []);
+    const listening = await link.forwards.probe(port);
+    const local = (await link.forwards.open(port))!;
+    const taken: number[] = [];
+    if (listening) {
+      const mine = (Array.isArray(await others) ? ((await others) as any[]) : []).filter((x) => x?.project === true && Number.isInteger(x.port) && x.port !== port && !isService(x.port)).slice(0, 12);
+      await Promise.all(mine.map(async (x) => (await link.forwards.open(x.port, true)) === null && taken.push(x.port)));
+    }
+    u.port = String(local);
+    return { url: u.href, listening, ports: await link.forwards.map(), ...(taken.length ? { taken: taken.sort((a, b) => a - b) } : {}) };
   }
 
   #need(slug: unknown): Link {
@@ -1549,6 +1614,7 @@ export class Hub {
     const slug = link.rec.slug;
     if (this.#links.get(slug) !== link) return;
     this.#links.delete(slug);
+    link.forwards.stop();
     if (link.retry) clearTimeout(link.retry);
     if (link.giveUp) clearTimeout(link.giveUp);
     link.retry = link.giveUp = null;
@@ -1603,6 +1669,7 @@ export class Hub {
       device: l.rec.device.id,
       relay: l.rec.relay,
       swarms: typeof l.info?.swarms === "boolean" ? l.info.swarms : undefined,
+      web: l.info?.web === true || undefined,
       caps: NO_CAPS,
     };
   }

@@ -141,7 +141,7 @@ export interface Swarm {
   /** The board's last post. */
   seq: number;
   /** The coordinator first. No `agent`: it starts when it is first needed. */
-  members: { name: string; agent?: string; removed?: boolean; /** The last post it was given. */ heard?: number; last?: { seq: number; ms: number; text: string } }[];
+  members: { name: string; /** The kind of worker it is, when its coordinator said. */ type?: string; agent?: string; removed?: boolean; /** The last post it was given. */ heard?: number; last?: { seq: number; ms: number; text: string } }[];
   tasks: { id: number; title: string; owner: string; doneMs?: number; dropped?: boolean }[];
   /** How often each member wrote to each other one. */
   links: { from: string; to: string; n: number }[];
@@ -197,6 +197,8 @@ export interface Machine {
   relay?: { endpoint: string; useTls: boolean };
   /** Its core runs swarms (this Mac's always does; an older one there doesn't say so). */
   swarms?: boolean;
+  /** Its core lets the browser pane reach its ports. */
+  web?: boolean;
   caps: MachineCaps;
 }
 /** What a pairing link says, before it is used (`machines.parse`). */

@@ -104,6 +104,15 @@ export const state = {
   /** Machines removed while out of reach (the hub's pending-revokes.json). */
   revokes: [] as { slug: string; name: string; device: string; command: string; atMs: number }[],
   agents: AGENTS.map((a) => ({ ...a })),
+  /** The browser pane: what listens where each agent runs, the port here its pages come through
+   * (a real server's, in the native host), and what the core says instead. */
+  ports: {} as Record<string, { port: number; command?: string; folder?: string; project?: true }[]>,
+  webPort: 54021,
+  webTaken: [] as number[],
+  webRefuse: "",
+  /** The architecture pane: each agent's map as the core gives it (none: no map). */
+  arch: {} as Record<string, any>,
+  archFails: "",
   /** What Settings saved (prefs.set). */
   prefs: {} as Record<string, unknown>,
   /** Settings ▸ Phone, as phone.get gives it: off, nothing paired. */
@@ -356,6 +365,32 @@ async function handle(m: string, p: any): Promise<unknown> {
     // buildbox's project, read there: the Files pane and the Changes pane of a remote agent.
     case "files.list":
       return ["README.md", "src/parse.ts", "src/lex/token.ts", "assets/logo.png"];
+    case "arch.get": {
+      if (state.archFails) throw new Error(state.archFails);
+      const v = { state: "none", git: true, ...(state.arch[p.id] ?? {}), scope: p.scope, branch: false };
+      if (p.scope !== "turn" && v.state === "map") v.touched = [];
+      const hash = JSON.stringify(v).length + String(p.scope);
+      return p.hash === hash ? { same: true, hash } : { ...v, hash };
+    }
+    case "arch.request":
+      return { text: `[${p.kind}] the architecture map` };
+    case "arch.owners": {
+      const m = state.arch[p.id];
+      return m?.state === "map" ? m.blocks.filter((b: any) => p.paths.some((x: string) => b.sample.some((s: string) => x.endsWith(s)))).map((b: any) => ({ id: b.id, name: b.name })) : null;
+    }
+    case "web.ports":
+      return state.ports[p.id] ?? [];
+    case "web.open": {
+      if (state.webRefuse) throw Object.assign(new Error(state.webRefuse), { kind: "refused" });
+      if (p.path) return { url: `http://localhost:${state.webPort}/__shepherd/k/${p.path}`, listening: true, ...(String(p.id).includes(":") ? { ports: { [state.webPort]: 40123 } } : {}) };
+      const u = new URL(p.url);
+      if (u.hostname !== "localhost") return { url: u.href, listening: true };
+      // (Asked for again by the address it was given.)
+      const known = u.port === String(state.webPort) || (state.ports[p.id] ?? []).some((x) => String(x.port) === u.port);
+      const there = Number(u.port);
+      if (state.webPort && known) u.port = String(state.webPort);
+      return { url: u.href, listening: known, ...(String(p.id).includes(":") ? { ports: { [u.port]: there }, ...(state.webTaken.length ? { taken: state.webTaken } : {}) } : {}) };
+    }
     case "files.read":
       if (p.path === "assets/logo.png") return { path: p.path, size: 2048, binary: true };
       if (p.path === "README.md") return { path: p.path, size: README.length, text: README };
