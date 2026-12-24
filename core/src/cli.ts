@@ -7,11 +7,12 @@ import { connect } from "node:net";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { readFileSync } from "node:fs";
-import { cliPath, socketPath } from "./bot.ts";
+import { cliPath, projectKey, socketPath } from "./bot.ts";
 import { mailCall } from "./swarm.ts";
 
 const USAGE = `usage:
-  ade overview
+  ade overview [--project <name>]
+  ade dispatch --no-project [--profile <id>] [--title <t>] [--machine <slug>] "<task>"
   ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
   ade inspect <id> [--items 20] [--full]
   ade message <id> "<text>"
@@ -26,6 +27,8 @@ const USAGE = `usage:
   ade thread route --project <name> "<note>"
   ade decisions
   ade decisions read <key|thread>
+  ade instructions <project>
+  ade instructions <project> suggest "<one rule>"
   ade profiles
   ade swarm …   (in a swarm: see \`ade swarm\`)
   ade arch …    (a project's architecture map: see \`ade arch\`)`;
@@ -45,7 +48,7 @@ A text of - is read from stdin.`;
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
   const flags: Record<string, string | true> = {};
   const rest: string[] = [];
-  const bool = new Set(["worktree", "full", "all", "later"]);
+  const bool = new Set(["worktree", "no-project", "full", "all", "later"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--") && a.length > 2) {
@@ -56,6 +59,14 @@ export function parseArgs(argv: string[]): { flags: Record<string, string | true
     } else rest.push(a);
   }
   return { flags, rest };
+}
+
+/** `ade overview --project <name>`: that project's agents alone, from every machine's rows. */
+export function ofProject(rows: unknown, project: string | true | undefined): unknown {
+  if (project === undefined || !Array.isArray(rows)) return rows;
+  const key = typeof project === "string" ? projectKey(project) : null;
+  if (!key) throw new Error("overview: --project needs a project's name.");
+  return rows.filter((r) => projectKey(r?.project) === key);
 }
 
 /** The core method and its parameters for a command line. */
@@ -71,14 +82,18 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       return { m: "bot.overview", p: {} };
     case "dispatch": {
       const machine = typeof flags.machine === "string" && flags.machine !== "local" ? flags.machine : undefined;
-      const repo = String(need(flags.repo, "--repo"));
+      // No project: ADE makes it a folder of its own.
+      const scratch = !!flags["no-project"];
+      if (scratch && (flags.repo || flags.worktree || flags.branch)) throw new Error("dispatch: --no-project makes a folder of its own; leave out --repo, --worktree and --branch.");
+      const repo = scratch ? "" : String(need(flags.repo, "--repo (or --no-project)"));
       // On another machine the path is that machine's: absolute or ~/, expanded there.
-      if (machine && !repo.startsWith("/") && !/^~(\/|$)/.test(repo)) throw new Error(`dispatch: with --machine, --repo must be absolute or start with ~/ (got “${repo}”).`);
+      if (!scratch && machine && !repo.startsWith("/") && !/^~(\/|$)/.test(repo)) throw new Error(`dispatch: with --machine, --repo must be absolute or start with ~/ (got “${repo}”).`);
       return {
         m: "cli.dispatch",
         p: {
           // Relative to where \`ade\` runs (the bot's folder), not to the core.
-          repo: machine ? repo : resolvePath(process.cwd(), repo.replace(/^~(?=\/|$)/, env.HOME ?? homedir())),
+          ...(scratch ? { scratch: true } : {}),
+          repo: machine || scratch ? repo : resolvePath(process.cwd(), repo.replace(/^~(?=\/|$)/, env.HOME ?? homedir())),
           task: need(rest.join(" ").trim(), "the task"),
           worktree: !!flags.worktree,
           branch: typeof flags.branch === "string" ? flags.branch : undefined,
@@ -108,6 +123,12 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       return { m: "machines.list", p: {} };
     case "threads":
       return { m: "cli.threads", p: {} };
+    case "instructions": {
+      const project = need(rest[0], "the project");
+      if (rest.length === 1) return { m: "cli.rules", p: { project } };
+      if (rest[1] === "suggest") return { m: "cli.suggestRule", p: { project, text: need(rest.slice(2).join(" ").trim(), "the rule") } };
+      throw new Error(`Only the user changes a project's instructions; suggest one with: ade instructions ${project} suggest "<one rule>"`);
+    }
     case "profiles":
       return { m: "cli.profiles", p: {} };
     case "decisions":
@@ -233,7 +254,8 @@ if (import.meta.main) {
   try {
     const { m, p } = toRequest(process.argv.slice(2));
     if (m === "cli.swarm" && p.text === "-") p.text = readFileSync(0, "utf8");
-    const r = await (m === "cli.swarm" ? swarmCall(p) : call(m, p));
+    const all = await (m === "cli.swarm" ? swarmCall(p) : call(m, p));
+    const r = m === "bot.overview" ? ofProject(all, parseArgs(process.argv.slice(3)).flags.project) : all;
     process.stdout.write(JSON.stringify(r, null, 2) + "\n");
   } catch (e: any) {
     process.stderr.write(`${e.message}\n`);

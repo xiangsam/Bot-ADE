@@ -2,12 +2,12 @@
 // a double click puts it back. The chat beside it keeps CHAT_MIN however far it is dragged.
 import { cleanup, createAnimatedValue, View } from "nsh";
 import { windowState } from "nsh/desktop";
-import { CHAT_MIN, isSidebarShown, PANE_DEFAULT, PANE_MIN, paneWidth, setPaneWidth, sidebarWidth, type SidePane } from "../store";
+import { CHAT_MIN, isSidebarShown, PANE_DEFAULT, PANE_MIN, paneWidth, setPaneWidth, sidebarWidth, WORK_CHAT_MIN, type SidePane } from "../store";
 
 /** The pane's width as shown: what was set, less what the window can't spare beside the chat. */
 export function shownPaneWidth(pane: SidePane): number {
   const win = windowState()?.contentBounds.size.width ?? 1280;
-  const room = win - (isSidebarShown() ? sidebarWidth() : 0) - CHAT_MIN;
+  const room = win - (isSidebarShown() ? sidebarWidth() : 0) - (pane === "work" ? WORK_CHAT_MIN : CHAT_MIN);
   return Math.max(PANE_MIN, Math.min(paneWidth(pane), room));
 }
 

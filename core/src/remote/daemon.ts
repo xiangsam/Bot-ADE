@@ -390,7 +390,9 @@ export class Daemon {
         delete p.effort;
         delete p.fast;
         delete p.caller;
-        p.repo = this.#folder(p.repo);
+        // No project: a new folder here, named by this machine's core.
+        if (p.scratch === true) delete p.repo;
+        else p.repo = this.#folder(p.repo);
         break;
     }
   }

@@ -1,5 +1,6 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
+import { tr } from "../lib/i18n";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
 import { fileName, splitAttached } from "../lib/attached";
@@ -2287,21 +2288,21 @@ export function BotProfile(props: { agentId: string; empty?: boolean }) {
     <View class={`items-center gap-1 ${props.empty ? "flex-1 justify-center pt-16" : "pb-6 pt-6"}`}>
       <ShepherdAvatar size={88} mood={moodOf(steady(agent()))} />
       <Text class="mt-2 text-[17px] font-semibold text-foreground">Shepherd</Text>
-      {/* Which of its threads: the Inbox is Shepherd itself; the others say what they keep to. */}
+      {/* Which of its threads: the main chat is Shepherd itself; the others say what they keep to. */}
       <Text class="text-[13px] text-muted-foreground">
         {threadKind(agent()) === "project"
-          ? `#${agent()?.thread?.project ?? agent()?.title} · on ${agent()?.providerLabel ?? "its CLI"}`
+          ? `#${agent()?.thread?.project ?? agent()?.title} · ${tr("on %{name}", { name: agent()?.providerLabel ?? tr("its CLI") })}`
           : threadKind(agent()) === "custom"
-            ? `${agent()?.title ?? "Thread"} · on ${agent()?.providerLabel ?? "its CLI"}`
-            : `Your personal bot, on ${agent()?.providerLabel ?? "its CLI"}`}
+            ? `${agent()?.title ?? tr("Thread")} · ${tr("on %{name}", { name: agent()?.providerLabel ?? tr("its CLI") })}`
+            : tr("Your personal bot, on %{name}", { name: agent()?.providerLabel ?? tr("its CLI") })}
       </Text>
       <If when={props.empty}>
         <Text class="mt-3 max-w-[360px] text-center text-[12px] leading-[18px] text-muted-foreground">
           {threadKind(agent()) === "project"
-            ? "This thread keeps to this project. Its workers' news comes here."
+            ? tr("This thread keeps to this project. It starts the workers here and answers for them.")
             : threadKind(agent()) === "custom"
-              ? "This thread keeps to its topic. Shepherd's other threads go on as they were."
-              : "Ask it how your agents are doing, to start one, or to keep an eye on a run."}
+              ? tr("This thread keeps to its topic. Shepherd's other threads go on as they were.")
+              : tr("Talk about anything, or hand it work: what belongs to no project it does here, and a project’s work goes to that project’s thread.")}
         </Text>
       </If>
     </View>

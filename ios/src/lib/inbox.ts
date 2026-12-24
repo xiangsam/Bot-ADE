@@ -102,7 +102,7 @@ export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; attached?: number }
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
-const fromPrefix = /^\[From (?:the Inbox|“[^”]*”)\]\s*/;
+const fromPrefix = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
 
 /** The threads' bubbles in one timeline: each thread's own order kept, across threads by time. */
 export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
@@ -125,7 +125,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           continue;
         }
         if (isAdeNote(it.text)) {
-          tag = /routine/i.test(it.text) ? "Routine" : "Worker update";
+          tag = /^\s*\[ADE\] Your notes move/.test(it.text) ? "Notes moved" : /^\s*\[ADE\] Your notes are back/.test(it.text) ? "Notes put back" : /routine/i.test(it.text) ? "Routine" : "Worker update";
           continue;
         }
         const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images);

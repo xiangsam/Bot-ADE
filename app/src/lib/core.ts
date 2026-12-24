@@ -108,6 +108,14 @@ export interface Agent {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot started it. */
   dispatched?: boolean;
+  /** One of the bot's threads whose last reply asks the user to decide: the reply's key. */
+  asks?: string;
+  /** Which of the bot's threads did (this Mac's workers). */
+  by?: string;
+  /** The project it was started for, as its thread's key. */
+  workProject?: string;
+  /** Its turn is over but its helpers (sub-agents, teammates) still work. */
+  waiting?: boolean;
   /** The swarm it is in and its name there; `quiet`: its last turn was only the swarm's business. */
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   /** One of Shepherd's threads (role "bot"): the General one (the Inbox), a project's (its key),

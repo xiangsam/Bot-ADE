@@ -118,7 +118,9 @@ export function codeSpans(s: string): Array<{ text: string; code: boolean }> {
   return parts.map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text);
 }
 
-export function PromptCard(props: { agent: Agent; card: Card | null | undefined; leaving?: boolean }) {
+/** `beside`: in the pane beside Shepherd's chat, for one of its workers. Pressed only: a number typed
+ * at Shepherd must never approve what a worker asks. */
+export function PromptCard(props: { agent: Agent; card: Card | null | undefined; leaving?: boolean; beside?: boolean }) {
   // While Presence fades the card out it keeps showing the last card, inert.
   let lastCard: Card | null | undefined;
   const card = () => (props.card ? (lastCard = props.card) : props.leaving ? lastCard : null);
@@ -180,7 +182,21 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     });
   };
   // Its machine away: the keys couldn't reach the CLI.
-  const inert = () => answered() || !!props.leaving || agentOffline(props.agent);
+  const inert = () => answered() || fresh() || !!props.leaving || agentOffline(props.agent);
+  // Beside another chat, a worker's next question comes in the last one's place: it takes no answer
+  // for a moment, so a second press on "Yes" isn't its answer.
+  const fresh = signal(false);
+  // (By its words: the same question drawn again, a new card each time, doesn't end the pause.)
+  const question = computed(() => props.card?.question);
+  let asked = untracked(question);
+  effect(() => {
+    const q = question();
+    if (!props.beside || !q || q === asked) return;
+    asked = q;
+    fresh.set(true);
+    const t = setTimeout(() => fresh.set(false), 700);
+    return () => (clearTimeout(t), fresh.set(false));
+  });
   // A multi-select question: the numbers tick options, and the submit row sends them.
   const multi = () => !!card()?.submit;
   const isChecked = (o: Card["options"][number]) => (o.label in toggled() ? toggled()[o.label]! : !!o.checked);
@@ -216,10 +232,16 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     if (!typingRow()) return;
     return keymap.bind({ escape: () => typingRow.set(null) }, { when: "always" });
   });
+  const inTerminal = () => {
+    if (props.beside) select(props.agent.id);
+    setViewMode(props.agent.id, "terminal");
+  };
   const submit = () => {
     const s = card()?.submit;
     if (s) answer({ label: s.label, keys: s.keys });
   };
+  /** In the chat its text lines up with the answers' (after their padding); the pane has no room to spare. */
+  const inset = () => (props.beside ? "" : "ml-2.5");
   // Paragraphs: the question, then context (Codex: "Reason: …") and "$ command" blocks.
   const questionLines = () => (card()?.question ?? "").split("\n\n").filter(Boolean);
   const detailLines = () => questionLines().slice(1).filter((l) => !l.startsWith("$ "));
@@ -236,30 +258,30 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const fromField = () => isMessageFocused() && !typing() && !isPaletteOpen() && !isNewWorkspaceOpen();
   effect(() => {
     const c = props.card;
-    if (!c || inert()) return;
+    if (!c || inert() || props.beside) return;
     return keymap.bind(Object.fromEntries(c.options.slice(0, 9).map((o, i) => [String(i + 1), () => choose(o)])), { when: fromField() ? "always" : "notEditing" });
   });
   return (
     <View
       class="w-full gap-2.5 rounded-[14px] border border-border bg-card px-4 py-3.5 shadow-md"
       role="group"
-      accessibilityLabel="The agent is waiting for you"
+      accessibilityLabel={tr("The agent is waiting for you")}
     >
       {/* The question and its context read as one group; commands get their own block below. */}
       <View class="gap-1">
-        <View class="ml-2.5 flex-row items-center gap-1">
+        <View class={`${inset()} flex-row items-center gap-1`}>
           {/* The one coloured cue: a request for permission; questions and plans stay muted. */}
           <Icon name={PROMPT_KIND[kind()].icon} size={11} tint={tint(ASKS_PERMISSION.has(kind()) ? "warning" : "muted-foreground")} />
-          <Text class="text-[11px] font-medium text-muted-foreground">{PROMPT_KIND[kind()].label}</Text>
+          <Text class="text-[11px] font-medium text-muted-foreground">{tr(PROMPT_KIND[kind()].label)}</Text>
         </View>
-        <View class="ml-2.5 flex-row items-center gap-2">
+        <View class={`${inset()} flex-row items-center gap-2`}>
           <Text class="flex-1 text-[13px] font-semibold text-foreground" style={{ numberOfLines: 3 }}>
-            {questionLines()[0] || props.agent.statusMsg || "Waiting for your answer"}
+            {questionLines()[0] || props.agent.statusMsg || tr("Waiting for your answer")}
           </Text>
         </View>
         <Each of={detailLines()} key="index">
           {(line) => (
-            <Text class="ml-2.5 text-[12px] leading-[16px] text-muted-foreground" style={{ numberOfLines: 4 }}>
+            <Text class={`${inset()} text-[12px] leading-[16px] text-muted-foreground`} style={{ numberOfLines: 4 }}>
               {line()}
             </Text>
           )}
@@ -267,7 +289,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
       </View>
       {/* A proposed plan reads as a document, in a well that scrolls. */}
       <If when={plan()}>
-        <Scroll wheelLineHeight={WHEEL_LINE} class="ml-2.5 max-h-[240px] rounded-[8px] border border-line bg-well" contentClass="px-3.5 py-3">
+        <Scroll wheelLineHeight={WHEEL_LINE} class={`${inset()} max-h-[240px] rounded-[8px] border border-line bg-well`} contentClass="px-3.5 py-3">
           <TextView
             markdown={plan() ?? ""}
             selectable
@@ -283,7 +305,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             <View class="gap-1">
               <Scroll wheelLineHeight={WHEEL_LINE}
                 testID={`prompt-command-${index()}`}
-                class="ml-2.5 rounded-[6px] bg-foreground/5"
+                class={`${inset()} rounded-[6px] bg-foreground/5`}
                 style={{ maxHeight: commandBlockHeight() }}
                 contentClass="px-2.5 py-1.5"
                 onScroll={(e) => {
@@ -303,7 +325,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 </Text>
               </Scroll>
               <If when={overflowRows(index()) && !readToEnd()[index()]}>
-                <Text class="ml-2.5 text-[11px] text-muted-foreground">{`${overflowRows(index())} lines · scroll to see all`}</Text>
+                <Text class={`${inset()} text-[11px] text-muted-foreground`}>{tr("%{n} lines · scroll to see all", { n: overflowRows(index()) })}</Text>
               </If>
             </View>
           );
@@ -315,24 +337,26 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
           answered() ? (
             <View class="flex-row items-center gap-2">
               <Spinner size={12} />
-              <Text class="flex-1 text-[12px] text-muted-foreground">{`Answer sent. Waiting for ${props.agent.providerLabel}…`}</Text>
+              <Text class="flex-1 text-[12px] text-muted-foreground">{tr("Answer sent. Waiting for %{name}…", { name: props.agent.providerLabel })}</Text>
             </View>
           ) : (
           <View class="flex-row items-center gap-2">
-            <Text class="flex-1 text-[12px] text-muted-foreground">This prompt is easiest to answer in the terminal.</Text>
-            <Button label="Open Terminal" icon="terminal" size="small" onPress={() => setViewMode(props.agent.id, "terminal")} />
+            <Text class="flex-1 text-[12px] text-muted-foreground">{tr("This prompt is easiest to answer in the terminal.")}</Text>
+            <Button label={tr("Open Terminal")} icon="terminal" size="small" onPress={inTerminal} />
           </View>
           )
         }
       >
-        <View class="gap-1">
+        <View class={props.beside ? "gap-1.5" : "gap-1"}>
           <Each of={card()?.options ?? []} key={(o) => o.label}>
             {(option, index) => (
               <If
                 when={typingRow() !== option().label || inert()}
                 else={
                   <View class="flex-row items-center gap-2.5 rounded-[8px] border border-transparent bg-selection px-2.5 py-[5px]">
-                    <Kbd>{String(index() + 1)}</Kbd>
+                    <If when={!props.beside}>
+                      <Kbd>{String(index() + 1)}</Kbd>
+                    </If>
                     <Input
                       ref={(r: InputRef) => (answerField = r)}
                       value={typedAnswer()}
@@ -340,7 +364,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                       onSubmit={() => sendTyped(option())}
                       submitBehavior="submit"
                       autoFocus
-                      placeholder="Type your answer"
+                      placeholder={tr("Type your answer")}
                       accessibilityLabel={`Your answer (${option().label})`}
                       class="flex-1 text-[13px] leading-[18px] text-foreground"
                     />
@@ -356,10 +380,15 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
                 accessibilityLabel={option().label}
                 accessibilityState={multi() ? { checked: isChecked(option()) } : undefined}
                 class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
-                  multi() ? "border-transparent" : (chosen() ? chosen() === option().label : option().selected) ? "border-transparent bg-selection" : "border-transparent"
+                  // Beside another chat no number answers it, so an answer looks like what it is: a button.
+                  props.beside ? "border-border" : "border-transparent"
+                } ${
+                  !multi() && (chosen() ? chosen() === option().label : option().selected && !props.beside) ? "bg-selection" : ""
                 } ${inert() ? (multi() || chosen() === option().label ? "" : "opacity-50") : "hover:bg-hover active:bg-pressed"}`}
               >
-                <Kbd>{String(index() + 1)}</Kbd>
+                <If when={!props.beside}>
+                  <Kbd>{String(index() + 1)}</Kbd>
+                </If>
                 <If when={multi()}>
                   <Checkbox on={isChecked(option())} />
                 </If>
@@ -381,18 +410,18 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             )}
           </Each>
         </View>
-        <View class="flex-row items-center gap-2 pl-2.5 pt-0.5">
+        <View class={`flex-row items-center gap-2 pt-0.5 ${props.beside ? "" : "pl-2.5"}`}>
           <If
             when={answered()}
             else={
               <Text class="flex-1 text-[11px] text-muted-foreground">
-                {`${multi() ? `Press 1–${Math.min(9, card()?.options.length ?? 1)} to tick, then ${card()?.submit?.label}` : `Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}${typing() ? " (once the message field is empty)" : ""}`}
+                {props.beside ? "" : `${multi() ? `Press 1–${Math.min(9, card()?.options.length ?? 1)} to tick, then ${card()?.submit?.label}` : `Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}${typing() ? " (once the message field is empty)" : ""}`}
               </Text>
             }
           >
             <View class="flex-1 flex-row items-center gap-1.5">
               <Spinner size={11} />
-              <Text class="text-[11px] text-muted-foreground">{`Answer sent. Waiting for ${props.agent.providerLabel}…`}</Text>
+              <Text class="text-[11px] text-muted-foreground">{tr("Answer sent. Waiting for %{name}…", { name: props.agent.providerLabel })}</Text>
             </View>
           </If>
           <BaseButton
@@ -410,18 +439,18 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
               });
             }}
             disabled={inert()}
-            accessibilityLabel="Cancel the prompt"
+            accessibilityLabel={tr("Cancel the prompt")}
             class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           >
-            <Text class="text-[11px] text-muted-foreground">Cancel</Text>
+            <Text class="text-[11px] text-muted-foreground">{tr("Cancel")}</Text>
           </BaseButton>
           <BaseButton
-            onPress={() => setViewMode(props.agent.id, "terminal")}
-            accessibilityLabel="Answer in terminal"
+            onPress={inTerminal}
+            accessibilityLabel={tr("Answer in terminal")}
             class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
           >
             <Icon name="terminal" size={12} tint={tint("muted-foreground")} />
-            <Text class="text-[11px] text-muted-foreground">Answer in terminal</Text>
+            <Text class="text-[11px] text-muted-foreground">{tr("Answer in terminal")}</Text>
           </BaseButton>
           <If when={multi()}>
             <Button label={card()?.submit?.label ?? "Submit"} variant="prominent" size="small" disabled={inert()} onPress={submit} />
@@ -493,7 +522,7 @@ function ManagedBar(props: { agent: Agent }) {
       <ShepherdAvatar size={22} quiet />
       <View class="min-w-0 flex-1">
         <Text class="text-[13px] font-medium text-foreground">Shepherd manages this agent</Text>
-        <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>It follows the work and reports in the Inbox. Take over to write to it yourself.</Text>
+        <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>It follows the work and reports to you. Take over to write to it yourself.</Text>
       </View>
       <Button label="Take Over" size="small" onPress={() => takeBack(props.agent.id, true)} />
     </View>
@@ -672,7 +701,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     if (inbox) answeredIn(to?.id ?? id, to?.decision);
     noteSent(to?.id ?? id, words, sentIn ? typed : undefined, sentIn);
     const r = await sendMessage(to?.id ?? id, text, images);
-    if (r !== undefined && to && to.id !== id && !isInbox()) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
+    if (r !== undefined && to && to.id !== id) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
     if (r === undefined) {
       if (to?.decision) markDecision(to.decision, false);
       // (Whichever agent shows now: the Inbox's target, or the thread's own.)
@@ -1008,7 +1037,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={offline() ? offlineText(props.agent) : offered() ? `${offered()} · Tab to use it` : targetNow() ? `Message ${targetNow()!.title}` : shownBusy() ? `Queue a message for ${props.agent.providerLabel}` : isInbox() ? "Message Shepherd · # sends to a thread" : `Message ${props.agent.providerLabel}`}
+          placeholder={offline() ? offlineText(props.agent) : offered() ? tr("%{text} · Tab to use it", { text: offered()! }) : targetNow() ? tr("Message %{name}", { name: targetNow()!.title }) : shownBusy() ? tr("Queue a message for %{name}", { name: props.agent.role === "bot" ? "Shepherd" : props.agent.providerLabel }) : isInbox() ? tr("Message Shepherd · # sends to a thread") : props.agent.role === "bot" ? tr("Message Shepherd about %{name}", { name: threadKind(props.agent) === "project" ? `#${props.agent.thread?.project ?? props.agent.title}` : props.agent.title }) : tr("Message %{name}", { name: props.agent.providerLabel })}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
@@ -1083,7 +1112,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             role="button"
             focusable
             accessibilityLabel="Hand Over to Shepherd"
-            tooltip={tip("Shepherd follows it as one of its workers and reports in the Inbox; the field locks until you take over")}
+            tooltip={tip("Shepherd follows it as one of its workers and reports to you; the field locks until you take over")}
             onPress={() => void handOver(props.agent.id)}
             class="h-[24px] flex-row items-center gap-1 rounded-full px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
           >

@@ -105,7 +105,7 @@ test("ade's arguments become core requests", () => {
   assert.deepEqual(toRequest(["message", "abcd", "go", "on"]), { m: "cli.message", p: { id: "abcd", text: "go on" } });
   assert.deepEqual(toRequest(["inspect", "abcd", "--items", "5"]), { m: "agents.inspect", p: { id: "abcd", items: 5 } });
   assert.deepEqual(toRequest(["inspect", "--full", "abcd"]), { m: "agents.inspect", p: { id: "abcd", items: 20, full: true } });
-  assert.throws(() => toRequest(["dispatch", "do it"]), /--repo is missing/);
+  assert.throws(() => toRequest(["dispatch", "do it"]), /--repo \(or --no-project\) is missing/);
   // A relative repo is where \`ade\` runs from, and ~ is home.
   assert.equal(toRequest(["dispatch", "--repo", "../x", "t"], {}).p.repo, join(process.cwd(), "..", "x"));
   assert.equal(toRequest(["dispatch", "--repo", "~/r", "t"], { HOME: "/Users/me" }).p.repo, "/Users/me/r");

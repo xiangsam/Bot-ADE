@@ -13,7 +13,8 @@ import { splitAttached } from "../lib/attached";
 import { quotedIn, quoteOf, splitQuote } from "../lib/quotes";
 import { linkFolderFiles } from "../lib/filelinks";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, followInboxFeeds, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
+import { agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
+import { tr } from "../lib/i18n";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
@@ -28,7 +29,8 @@ export type InboxBubble =
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
-const fromPrefix = /^\[From (?:the Inbox|“[^”]*”)\]\s*/;
+const MOVING = /^\s*\[ADE\] Your notes move/;
+const fromPrefix = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
 
 /** The threads' bubbles in one timeline. Each thread's own order holds (a row without a time
  * goes with the one before it); across threads, by time. */
@@ -54,7 +56,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         }
         // A worker's news or a routine the core typed in: a tag on the reply it brings.
         if (isAdeNote(it.text)) {
-          tag = /routine/i.test(it.text) ? "Routine" : "Worker update";
+          tag = MOVING.test(it.text) ? "Notes moved" : /^\s*\[ADE\] Your notes are back/.test(it.text) ? "Notes put back" : /routine/i.test(it.text) ? "Routine" : "Worker update";
           continue;
         }
         const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images || !!it.imagePaths?.length);
@@ -87,11 +89,17 @@ const INBOX_STEP = 40;
 
 const threadLabel = (a: Agent) => (threadKind(a) === "project" ? `#${a.thread?.project ?? a.title}` : threadTitle(a));
 
+/** At work on the one-time move of its notes: the user didn't ask for that turn, so it says what it is. */
+function movesNotes(t: Agent): boolean {
+  const items = chatOf(t.id);
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "user") return MOVING.test((items[i] as { text?: string }).text ?? "");
+  return false;
+}
+
 export function InboxView(props: { agentId: string; inset?: number }) {
-  const threads = () => botThreads();
-  // Follow the other threads while the Inbox shows.
-  effect(() => followInboxFeeds(threads().filter((t) => t.id !== props.agentId).map((t) => t.id)));
-  cleanup(() => followInboxFeeds([]));
+  // Its own conversation: the projects' and topics' are their own threads (what they need of the user
+  // shows in the sidebar and in the Work pane).
+  const threads = computed(() => botThreads().filter((t) => t.id === props.agentId));
   const bubbles = computed(() =>
     inboxBubbles(
       threads().map((t) => ({ id: t.id, title: threadLabel(t), general: t.id === props.agentId, items: chatOf(t.id) })),
@@ -179,7 +187,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     return false;
   };
   const reply = (b: InboxBubble) => {
-    setInboxTarget({ id: b.thread, title: b.general ? "Inbox" : b.title, quote: quoteOf(b.text) || undefined, bubble: b.key, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
+    setInboxTarget({ id: b.thread, title: b.general ? "Shepherd" : b.title, quote: quoteOf(b.text) || undefined, bubble: b.key, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
     focusComposer();
   };
   return (
@@ -219,7 +227,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
           <View class={`${COLUMN()} gap-4`}>
           <Each of={queued()} key={(x) => `${x.thread.id}:${x.q.key}`}>
             {(x) => (
-              <View class="max-w-[80%] gap-1.5 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Inbox" : threadLabel(x().thread)}: ${splitQuote(x().q.text).text}`}>
+              <View class="max-w-[80%] gap-1.5 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)}: ${splitQuote(x().q.text).text}`}>
                 <Text class="text-[12px] text-faint">{`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)} · sent when its turn ends`}</Text>
                 <If when={splitQuote(x().q.text).quote}>
                   <QuoteBlock text={splitQuote(x().q.text).quote!} />
@@ -241,7 +249,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
               <View
                 role={t().id === props.agentId ? undefined : "button"}
                 focusable={t().id !== props.agentId}
-                accessibilityLabel={`${t().id === props.agentId ? "Inbox" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : "is working"}${t().id === props.agentId ? "" : ". Open"}`}
+                accessibilityLabel={`${t().id === props.agentId ? "Shepherd" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : "is working"}${t().id === props.agentId ? "" : ". Open"}`}
                 onPress={() => t().id !== props.agentId && select(t().id)}
                 class="max-w-full flex-row items-center gap-2 self-start rounded-[8px] px-2 py-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
               >
@@ -249,7 +257,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
                   <View class="h-[7px] w-[7px] rounded-full bg-warning" />
                 </If>
                 <Text class="min-w-0 shrink text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                  {`${t().id === props.agentId ? "Shepherd" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : doingNow(t()) ? `· ${doingNow(t())}` : "is working…"}`}
+                  {`${t().id === props.agentId ? "Shepherd" : threadLabel(t())} ${t().state === "blocked" ? "needs you" : movesNotes(t()) ? `· ${tr("Moving its notes to the new layout, once")}` : doingNow(t()) ? `· ${doingNow(t())}` : "is working…"}`}
                 </Text>
               </View>
             )}
@@ -394,7 +402,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           <TranslateButton parts={[{ key: props.b.key, text: props.b.text }]} />
           <View role="button" focusable accessibilityLabel={`Reply${props.b.general ? "" : ` in ${props.b.title}`}`} onPress={() => props.onReply(props.b)} class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring">
             <Icon name="chat" size={12} tint={tint("muted-foreground")} />
-            <Text class="text-[12px] text-muted-foreground">Reply</Text>
+            <Text class="text-[12px] text-muted-foreground">{tr("Reply")}</Text>
           </View>
           </View>
         </View>

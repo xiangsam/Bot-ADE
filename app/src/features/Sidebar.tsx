@@ -14,6 +14,17 @@ import { steady, stopAgent,
   installUpdate,
   clock,
   botRowAgent,
+  allThreadsShown,
+  foldedCue,
+  needsIn,
+  setAllThreadsShown,
+  setThreadsOpen,
+  threadAsks,
+  threadKind,
+  threadRows,
+  threadsOpen,
+  workersApart,
+  workOf,
   coreStatus,
   hcInstalling,
   installHerdrCore,
@@ -63,6 +74,7 @@ import { machineDotClass, machineStateText } from "./Machines";
 import { IconButton } from "../ui/Button";
 import { PickDown } from "../ui/PickMenu";
 import { newMenuItems } from "./NewMenu";
+import { newThreadMenu, threadMenu } from "./Threads";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
 import { Spinner, stateLabel } from "../ui/Status";
@@ -170,16 +182,16 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       <If when={a().role === "service" && a().state !== "ended" && a().state !== "error" && a().state !== "blocked"}>
         <View class="h-[6px] w-[6px] rounded-full bg-success" />
       </If>
-      <If when={a().state === "blocked"}>
+      <If when={a().state === "blocked" || !!a().asks}>
         <View class="h-[7px] w-[7px] rounded-full bg-warning" />
       </If>
       <If when={a().state === "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-destructive" />
       </If>
-      <If when={own() && a().unread && !busy() && a().state !== "blocked" && a().state !== "error"}>
+      <If when={own() && !a().asks && a().unread && !busy() && a().state !== "blocked" && a().state !== "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
-      <If when={own() && quiet() && a().role !== "service"}>
+      <If when={own() && quiet() && !a().asks && a().role !== "service"}>
         <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
           {listTime(a().activityMs)}
         </Text>
@@ -295,6 +307,9 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
           <Icon name={open() ? "chevron-down" : "chevron-right"} size={10} tint={tint("faint")} />
         </View>
       </If>
+      <If when={a().role === "bot"}>
+        <ThreadsFold />
+      </If>
       <If when={badge()}>
         <Text class="max-w-[64px] shrink-0 text-[10px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(`On ${machineName(a().machine)}`)}>
           {machineName(a().machine)}
@@ -347,7 +362,8 @@ function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
         {(k) => <Section k={k()} list={() => props.of()[k()]} />}
       </Each>
       <Fold k="earlier" title="Earlier" list={() => [...props.of().week, ...props.of().older]} />
-      <Fold k="shepherd" title={TIME_TITLES.shepherd} list={() => props.of().shepherd} />
+      {/* With Shepherd running, they are beside its threads. */}
+      <Fold k="shepherd" title={TIME_TITLES.shepherd} list={() => (workersApart() ? [] : props.of().shepherd)} />
     </View>
   );
 }
@@ -629,7 +645,108 @@ function ArchRow() {
   );
 }
 
-/** The personal bot, pinned above everything: its row, or a way to start it. */
+/** At the end of Shepherd's row: fold its threads (a dot for what that hides), and New Thread. */
+function ThreadsFold() {
+  const open = () => threadsOpen();
+  return (
+    <View class="flex-row items-center">
+      <If when={threadRows().total > 0}>
+        <View
+          role="button"
+          focusable
+          accessibilityLabel={`${open() ? tr("Hide threads") : tr("Show threads")}${typeof foldedCue() === "number" ? `, ${tr(foldedCue() === 1 ? "%{n} needs you" : "%{n} need you", { n: foldedCue()! })}` : foldedCue() ? `, ${tr("one has a new reply")}` : ""}`}
+          accessibilityState={{ expanded: open() }}
+          onPress={() => setThreadsOpen(!open())}
+          class="h-[20px] flex-row items-center gap-1 rounded-[5px] px-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {/* The number beside amber is how many need the user, as in a thread's row; at rest, how many are folded. */}
+          <If when={typeof foldedCue() === "number"}>
+            <Text class="text-[11px] text-warning-text" style={{ fontVariant: ["tabular-nums"] }}>{String(foldedCue())}</Text>
+          </If>
+          <If when={foldedCue()}>
+            <View class={`h-[6px] w-[6px] rounded-full ${foldedCue() === "unread" ? "bg-success" : "bg-warning"}`} />
+          </If>
+          <If when={!open() && !foldedCue()}>
+            <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{String(threadRows().total)}</Text>
+          </If>
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={10} tint={tint("faint")} />
+        </View>
+      </If>
+      <IconButton icon="plus" label={tr("New Thread")} size="small" tone="muted" onPress={(e) => newThreadMenu(e)} />
+    </View>
+  );
+}
+
+/** The worker open in the chat, under the thread it answers to. */
+function OpenWorker(props: { agent: () => Agent }) {
+  return (
+    <View class="pl-[21px]">
+      <AgentRow agent={props.agent} nested={() => "last"} />
+    </View>
+  );
+}
+
+/** One of Shepherd's threads: a project's (#) or a topic's, with one cue at the right: what needs
+ * the user there (it or its workers), that it works, a new reply, what waits for a review, or when. */
+function ThreadRow(props: { agent: () => Agent }) {
+  const a = () => steady(props.agent())!;
+  const project = () => threadKind(a()) === "project";
+  const selected = () => selectedAgentId() === props.agent().id && !archShown();
+  const needs = () => needsIn(a());
+  const ready = () => workOf(a()).ready.length;
+  const cue = () =>
+    a().state === "error" ? "error" : needs() ? "needs" : a().state === "working" || a().state === "starting" ? "working" : a().unread ? "unread" : workOf(a()).working.length ? "working" : ready() ? "ready" : "time";
+  const says = () => {
+    switch (cue()) {
+      case "error": return tr("Failed");
+      case "needs": return tr(needs() === 1 ? "%{n} needs you" : "%{n} need you", { n: needs() });
+      case "working": return tr("Working");
+      case "unread": return tr("New reply");
+      case "ready": return tr("%{n} to review", { n: ready() });
+      default: return tr("Idle");
+    }
+  };
+  let ref: ViewRef | undefined;
+  effect(() => {
+    if (selected() && sidebarFocused()) ref?.focus();
+  });
+  return (
+    <View
+      ref={(r: ViewRef) => (ref = r)}
+      role="option"
+      focusable
+      accessibilityLabel={`${a().title}, ${project() ? tr("Project thread") : tr("Thread")}, ${says()}${a().unread && cue() !== "unread" ? `, ${tr("New reply")}` : ""}`}
+      accessibilityState={{ selected: selected() }}
+      tooltip={tip(`${project() ? `#${a().thread?.project ?? a().title}` : a().title} · ${threadAsks(a()) && a().state !== "error" ? tr("Waiting for your answer") : says()}`)}
+      onPress={() => {
+        if (selected() && isListActive()) return focusComposer();
+        setListActive(true);
+        select(a().id);
+      }}
+      onContextMenu={(e) => threadMenu(a(), e.pagePosition)}
+      class={`mx-2 h-[28px] flex-row items-center gap-2 rounded-[7px] pl-[36px] pr-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <Icon name={project() ? "hash" : "chat"} size={13} tint={tint(selected() || a().unread || needs() ? "foreground" : "faint")} />
+      <Text class={`min-w-0 flex-1 text-[13px] ${a().unread ? "font-semibold text-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+        {a().title}
+      </Text>
+      <If when={cue() === "needs" && needs() > 1}>
+        <Text class="text-[11px] text-warning-text" style={{ fontVariant: ["tabular-nums"] }}>{String(needs())}</Text>
+      </If>
+      <If when={cue() === "needs" || cue() === "error" || cue() === "unread"}>
+        <View class={`h-[7px] w-[7px] rounded-full ${cue() === "error" ? "bg-destructive" : cue() === "needs" ? "bg-warning" : "bg-success"}`} />
+      </If>
+      <If when={cue() === "working"}>
+        <Spinner size={11} role="faint" />
+      </If>
+      <If when={cue() === "ready" || cue() === "time"}>
+        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{cue() === "ready" ? says() : listTime(a().activityMs)}</Text>
+      </If>
+    </View>
+  );
+}
+
+/** Shepherd, pinned above everything: its row, or a way to start it. */
 function BotRow() {
   return (
     <View class="pb-1 pt-1">
@@ -652,8 +769,34 @@ function BotRow() {
           </View>
         }
       >
-        {/* One row for all of Shepherd's threads: the one last opened, with any other's need of you. */}
-        <AgentRow agent={() => botRowAgent()!} />
+        {/* Shepherd's own row is its main chat; under it, a thread per project, then the topics. */}
+        <View class="gap-[1px]">
+          <AgentRow agent={() => botRowAgent()!} />
+          <If when={threadRows().main}>
+            <OpenWorker agent={() => threadRows().main!} />
+          </If>
+          <Each of={threadRows().rows} key={(r) => r.thread.id}>
+            {(r) => (
+              <View class="gap-[1px]">
+                <ThreadRow agent={() => r().thread} />
+                <If when={r().worker}>
+                  <OpenWorker agent={() => r().worker!} />
+                </If>
+              </View>
+            )}
+          </Each>
+          <If when={threadRows().more > 0 || (allThreadsShown() && threadsOpen() && threadRows().total > 6)}>
+            <View
+              role="button"
+              focusable
+              accessibilityLabel={allThreadsShown() ? tr("Show fewer threads") : tr("Show %{n} more threads", { n: threadRows().more })}
+              onPress={() => setAllThreadsShown(!allThreadsShown())}
+              class="mx-2 h-[26px] justify-center rounded-[7px] pl-[57px] pr-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Text class="text-[12px] text-faint">{allThreadsShown() ? tr("Show fewer") : tr("%{n} more", { n: threadRows().more })}</Text>
+            </View>
+          </If>
+        </View>
       </If>
     </View>
   );

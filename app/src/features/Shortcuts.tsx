@@ -50,6 +50,7 @@ const allGroups = (): { title: string; rows: [string, string][] }[] => [
       ["Undo archive", "⌘Z"],
       ["Show or hide changes", k("changes")],
       ["Show or hide the browser", k("browser")],
+      ["Show or hide Shepherd's work", k("work")],
       ["Show or hide the architecture", k("arch")],
     ],
   },

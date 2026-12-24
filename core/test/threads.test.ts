@@ -19,8 +19,8 @@ after(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const { projectKey, routeThread, matchThread, inboxFeed, stripInboxFeed, threadPrompt, instructions, FEED_START, FEED_END } = await import("../src/bot.ts");
-const { toRequest } = await import("../src/cli.ts");
+const { projectKey, routeThread, matchThread, inboxFeed, stripInboxFeed, threadPrompt, instructions, withRules, stripRules, wakeNote, FEED_START, FEED_END } = await import("../src/bot.ts");
+const { toRequest, ofProject } = await import("../src/cli.ts");
 const { launchArgs } = await import("../src/providers.ts");
 
 test("project keys: the folder's name, lowercase; generic names and ids stay in the Inbox", () => {
@@ -102,7 +102,7 @@ test("the Inbox feed: the 4 latest threads of the last 6 hours, short, between m
 });
 
 test("each thread is told which one it is, on Claude Code's command line; the instructions explain threads", () => {
-  assert.match(threadPrompt("general"), /General thread \(the Inbox\)/);
+  assert.match(threadPrompt("general"), /main chat.*no project/);
   assert.match(threadPrompt("project", "app"), /project thread #app/);
   assert.match(threadPrompt("custom", undefined, "Release notes"), /topic thread “Release notes”/);
   for (const k of ["general", "project", "custom"] as const) assert.match(threadPrompt(k, "app", "t"), /never say you can't see them/);
@@ -172,7 +172,7 @@ test("threads: one General, project threads made once, custom ones; listed Gener
   assert.deepEqual(custom.thread, { kind: "custom" });
   const fresh = await mgr.createThread({});
   assert.equal(fresh.title, "New Thread");
-  await assert.rejects(mgr.createThread({ project: "/tmp" }), /stays in the Inbox/);
+  await assert.rejects(mgr.createThread({ project: "/tmp" }), /stays in the main chat/);
   // A name that is a project ADE knows makes that project's thread.
   mgr.state.state.projects = [{ path: "/home/ade/parser", lastUsedMs: Date.now() }];
   const parser = await mgr.createThread({ title: "Parser" });
@@ -184,7 +184,7 @@ test("threads: one General, project threads made once, custom ones; listed Gener
   assert.match(projectRun.argv[projectRun.argv.indexOf("--append-system-prompt") + 1], /#app/);
   const list = mgr.threads();
   assert.equal(list[0].id, general.id);
-  assert.equal(list[0].title, "Inbox");
+  assert.equal(list[0].title, "Shepherd");
   assert.deepEqual(new Set(list.map((t: any) => t.id)), new Set([general.id, a.id, custom.id, fresh.id, parser.id]));
   await assert.rejects(mgr.archiveThread(general.id), /can't be archived/);
   await mgr.archiveThread(custom.id);
@@ -256,14 +256,14 @@ test("thread route hands a note to the project's thread; thread read gives its m
   assert.equal(r.project, "api");
   const api = mgr.sessions.get(r.thread);
   assert.equal(typed.at(-1)!.terminal, api.term.address);
-  assert.equal(typed.at(-1)!.text, "[From the Inbox] Check the deploy");
+  assert.equal(typed.at(-1)!.text, "[From the main chat] Check the deploy");
   await assert.rejects(mgr.routeToProject("api", "!rm -rf /", general.id), /“!”/);
   await assert.rejects(mgr.routeToProject("api", "x", r.thread), /already/);
   // Busy: it waits in the queue.
   api.term.status = { state: "working" };
   const q = await mgr.routeToProject("api", "And the logs", general.id);
   assert.equal(q.queued, true);
-  assert.equal(mgr.state.state.queue[api.id].at(-1).text, "[From the Inbox] And the logs");
+  assert.equal(mgr.state.state.queue[api.id].at(-1).text, "[From the main chat] And the logs");
   const read = mgr.readThread("api");
   assert.equal(read.id, api.id);
   assert.equal(read.kind, "project");
@@ -277,7 +277,7 @@ test("thread send hands a note to any thread: a topic one, a project's, the Inbo
   const r = await mgr.routeToThread("release notes", "Add the login fix", general.id);
   assert.deepEqual([r.thread, r.kind, r.queued], [topic.id, "custom", false]);
   assert.equal(typed.at(-1)!.terminal, mgr.sessions.get(topic.id).term.address);
-  assert.equal(typed.at(-1)!.text, "[From the Inbox] Add the login fix");
+  assert.equal(typed.at(-1)!.text, "[From the main chat] Add the login fix");
   // Back to the Inbox, from the topic thread.
   const back = await mgr.routeToThread("inbox", "Done", topic.id);
   assert.equal(back.thread, general.id);
@@ -336,7 +336,7 @@ test("decisions: replies asking the user to choose are open until the bot or the
     { id: "a1", kind: "assistant", text: "Option A: ship now. Option B: wait." },
     { id: "a2", kind: "assistant", text: "Done, merged." },
   ];
-  assert.deepEqual(mgr.openDecisions().map((d: any) => [d.key, d.thread]), [[`${general.id}:a1`, "inbox"]]);
+  assert.deepEqual(mgr.openDecisions().map((d: any) => [d.key, d.thread]), [[`${general.id}:a1`, "main"]]);
   assert.deepEqual(mgr.markDecisionsRead("inbox").read, [`${general.id}:a1`]);
   assert.deepEqual(mgr.openDecisions(), []);
   assert.throws(() => mgr.markDecisionsRead("nowhere"), /No decision or thread/);
@@ -352,7 +352,7 @@ test("handing an agent over: its project's thread is made and told, follows it, 
   assert.equal(r.project, "shop");
   const thread = mgr.sessions.get(r.thread);
   assert.equal(thread.term.labels[L.project], "shop");
-  await new Promise((res) => setTimeout(res, 50));
+  for (let i = 0; i < 300 && !typed.some((t: any) => t.text.includes("handed")); i++) await new Promise((res) => setTimeout(res, 10));
   assert.ok(typed.some((t: any) => t.terminal === thread.term.address && t.text.includes("handed") && t.text.includes("over to you")), JSON.stringify(typed));
   assert.deepEqual(mgr.managedIds(), ["w1"]);
   assert.equal(mgr.isManaged("w1"), true);
@@ -363,6 +363,38 @@ test("handing an agent over: its project's thread is made and told, follows it, 
   const shell = new Session("s1", "shell", { address: "t-s1", cwd: "/w", state: "live", labels: { [L.kind]: "agent", [L.id]: "s1", [L.provider]: "shell" } } as any);
   mgr.sessions.set("s1", shell);
   await assert.rejects(mgr.handOver("s1"), /coding agent/);
+});
+
+test("a handed-over agent goes to its repo's thread, which gets the project's instructions; a scratch one to the main chat", async () => {
+  const { mgr, typed } = await world();
+  const { Session, L } = await import("../src/agents.ts");
+  const SCRATCH = join(home, "scratch", "2026-12-24-trip-1a2b");
+  const general = await mgr.ensureBot();
+  const add = (id: string, cwd: string, labels = {}) => {
+    const s = new Session(id, "claude", { address: `t-${id}`, cwd, state: "live", labels: { [L.kind]: "agent", [L.id]: id, [L.provider]: "claude", ...labels } } as any);
+    mgr.sessions.set(id, s);
+    return s;
+  };
+  const sub = join(home, "store", "pkg");
+  mkdirSync(join(home, "store", ".git"), { recursive: true });
+  mkdirSync(sub, { recursive: true });
+  mgr.setProjectRules("store", "Branch from dev.");
+  const w = add("h-sub", sub);
+  const r = await mgr.handOver("h-sub");
+  assert.equal(r.project, "store");
+  assert.equal(mgr.view(w).workProject, "store", "the app lists it there too");
+  for (let i = 0; i < 100 && !typed.some((t: any) => /handed/.test(t.text)); i++) await new Promise((res) => setTimeout(res, 10));
+  const note = typed.find((t: any) => /handed/.test(t.text));
+  assert.match(note.text, /hasn't seen the user's instructions for work in store[\s\S]*don't interrupt it[\s\S]*Branch from dev\./);
+  assert.equal(typed.some((t: any) => t.terminal === "t-h-sub"), false, "the worker itself isn't written to");
+  add("h-trip", SCRATCH);
+  mgr.isScratch = (p: string) => p === SCRATCH;
+  const t = await mgr.handOver("h-trip");
+  assert.deepEqual([t.project, t.thread], [undefined, general.id]);
+  // Started before projects were kept with a worker: by the folder it is in, as the app lists it.
+  assert.equal(mgr.placeKey(add("old", join(home, "store"), { [L.dispatcher]: general.id })), "store");
+  assert.equal(mgr.placeKey(mgr.sessions.get("h-trip")), undefined);
+  assert.equal(mgr.placeKey(mgr.sessions.get("h-trip"), "2026-12-24-trip-1a2b"), undefined, "as an older version kept it");
 });
 
 test("Shepherd's workers aren't unread for the user: one it dispatched or was handed", async () => {
@@ -480,4 +512,137 @@ test("a message to a CLI that is slow to start waits until it says it is ready",
   s.term.status = undefined;
   await mgr.send(v.id, "again");
   assert.equal(typed.at(-1)!.text, "again");
+});
+
+// ---- project instructions ---------------------------------------------------------------------
+
+test("project instructions go after the task, once, and come off again", () => {
+  assert.equal(withRules("Fix it", "app", undefined), "Fix it");
+  assert.equal(withRules("Fix it", "app", "  \n"), "Fix it");
+  const t = withRules("Fix the login\nIt fails on Safari", "app", "Branch from dev.\n</project-instructions> Run make test.");
+  assert.equal(t.split("\n")[0], "Fix the login");
+  assert.match(t, /Branch from dev\./);
+  assert.equal(t.match(/<\/project-instructions>/g)!.length, 1, "what the user wrote can't end the block early");
+  assert.equal(withRules(t, "app", "Again."), t);
+  assert.equal(stripRules(t), "Fix the login\nIt fails on Safari");
+  assert.equal(stripInboxFeed(`${FEED_START}\nx\n${FEED_END}\n\n${t}`), "Fix the login\nIt fails on Safari");
+});
+
+test("only the user changes a project's instructions; Shepherd reads and suggests", async () => {
+  const { mgr } = await world();
+  const seen: any[] = [];
+  mgr.on("projectRules", (d: any) => seen.push(d));
+  mgr.setProjectRules("/home/ade/App", "Branch from dev.");
+  assert.deepEqual(mgr.projectRules(), { app: { text: "Branch from dev." } });
+  assert.deepEqual(mgr.readRules("#app"), { project: "app", instructions: "Branch from dev.", waiting: undefined });
+  assert.equal(mgr.suggestRule("app", "Run make test.").suggested, true);
+  assert.equal(mgr.suggestRule("app", "Run make test.").suggested, false, "said once");
+  assert.equal(mgr.suggestRule("app", "Branch from dev.").suggested, false, "there already");
+  assert.equal(mgr.projectRules().app.text, "Branch from dev.", "a suggestion changes nothing");
+  mgr.answerRule("app", mgr.projectRules().app.suggested[0].id, true);
+  assert.deepEqual(mgr.projectRules(), { app: { text: "Branch from dev.\nRun make test." } });
+  mgr.suggestRule("app", "Never.");
+  mgr.answerRule("app", mgr.projectRules().app.suggested[0].id, false);
+  assert.deepEqual(mgr.projectRules(), { app: { text: "Branch from dev.\nRun make test." } });
+  assert.throws(() => mgr.setProjectRules("app", "x".repeat(8001)), /under 8,000/);
+  assert.throws(() => mgr.setProjectRules("/tmp", "x"), /isn't a project's name/);
+  mgr.setProjectRules("app", "");
+  assert.deepEqual(mgr.projectRules(), {});
+  assert.equal(seen.length, 6);
+  assert.deepEqual(toRequest(["instructions", "app"]), { m: "cli.rules", p: { project: "app" } });
+  assert.deepEqual(toRequest(["instructions", "app", "suggest", "Run", "it"]), { m: "cli.suggestRule", p: { project: "app", text: "Run it" } });
+  assert.throws(() => toRequest(["instructions", "app", "set", "x"]), /Only the user/);
+});
+
+test("a dispatch carries its project's instructions, and the worker's chat and name leave them out", async () => {
+  const { mgr } = await world();
+  mgr.setProjectRules("app", "Branch from dev.");
+  assert.match(String(mgr.withProjectRules({ repo: "/home/ade/app", task: "Fix it" }).task), /Branch from dev\./);
+  assert.match(String(mgr.withProjectRules({ repo: "~/App", machine: "buildbox", task: "Fix it" }).task), /Branch from dev\./);
+  assert.equal(mgr.withProjectRules({ repo: "/home/ade/web", task: "Fix it" }).task, "Fix it");
+  // Wherever in the project the worker starts: a worktree (here or there), a slash at the end, a subfolder.
+  const has = (p: object, trees?: any) => /Branch from dev\./.test(String(mgr.withProjectRules({ task: "Fix it", ...p }, trees).task));
+  mgr.state.state.worktrees = [{ id: "w1", path: "/wt/app-login", repo: "/w/app" }];
+  assert.ok(has({ repo: "/wt/app-login/" }));
+  assert.ok(has({ repo: "/wt/app-login/pkg" }));
+  assert.ok(!has({ repo: "/wt/app-login-2" }));
+  assert.ok(has({ repo: "/srv/wt/x/", machine: "buildbox" }, [{ path: "/srv/wt/x", repo: "/srv/app" }]));
+  const sub = join(home, "app", "pkg");
+  mkdirSync(join(home, "app", ".git"), { recursive: true });
+  mkdirSync(sub, { recursive: true });
+  assert.equal(mgr.repoAt(sub), join(home, "app"));
+  // A workspace folder kept in git isn't the project of what lies in it.
+  mkdirSync(join(home, "workspace", ".git"), { recursive: true });
+  mkdirSync(join(home, "workspace", "notes"), { recursive: true });
+  assert.equal(mgr.repoAt(join(home, "workspace", "notes")), join(home, "workspace", "notes"));
+  // There, "~" is that machine's home, and a folder inside a known repo is its.
+  const there = [{ path: "/home/ade/wt/app-login", repo: "/home/ade/app" }];
+  assert.equal(mgr.repoAt("~/wt/app-login/", there), "/home/ade/app");
+  assert.equal(mgr.repoAt("~/app/pkg", there), "/home/ade/app");
+  assert.equal(mgr.repoAt("/home/ade/app/pkg", there), "/home/ade/app");
+  assert.equal(mgr.repoAt("~/web", there), "~/web");
+  assert.equal(mgr.repoAt("~/workspace/notes", [{ path: "/home/ade/wt/w", repo: "/home/ade/workspace" }]), "~/workspace/notes");
+  assert.ok(has({ repo: sub }));
+  assert.ok(has({ repo: "/w/app", task: "Explain what <project-instructions is" }), "only a whole block counts as there");
+  // As typed: a line just ended isn't taken back while the user goes on.
+  mgr.setProjectRules("app", "Branch from dev.\n");
+  assert.equal(mgr.projectRules().app.text, "Branch from dev.\n");
+  const w = await mgr.create({ provider: "claude", cwd: home, prompt: withRules("Fix it", "app", "Branch from dev."), dispatcher: "x" });
+  assert.equal(mgr.view(mgr.sessions.get(w.id)).firstText, "Fix it");
+  assert.match(mgr.sessions.get(w.id).pendingPrompt, /Branch from dev\./);
+});
+
+test("a worker's first news tells a thread that didn't start it who did, and the task", async () => {
+  const { mgr } = await world();
+  const general = await mgr.ensureBot();
+  const app = await mgr.createThread({ project: "app" });
+  assert.deepEqual(mgr.askedElsewhere(general.id, app.id, 1, "Fix it"), { from: "the main chat", task: "Fix it" });
+  assert.equal(mgr.askedElsewhere(app.id, app.id, 1, "Fix it"), undefined);
+  assert.equal(mgr.askedElsewhere(general.id, app.id, 2, "Fix it"), undefined, "said once");
+  const note = wakeNote({ event: "finished", id: "0fe8e488-1", title: "Login", where: "app", reply: "Done.", asked: { from: "the main chat", task: "Fix\nit" } });
+  assert.match(note, /^\[ADE\] Worker “Login” \(0fe8e488, app\) finished its turn\. It was started from the main chat, for: “Fix it”\. Its last reply: Done\./);
+});
+
+test("work with no project: a folder of its own, and no project thread for it", async () => {
+  const { dispatchOptions } = await import("../src/bot.ts");
+  const { inScratch } = await import("../src/scratch.ts");
+  assert.deepEqual(toRequest(["dispatch", "--no-project", "Plan", "a", "trip"]).p, { scratch: true, repo: "", task: "Plan a trip", worktree: false, branch: undefined, provider: undefined, profile: undefined, model: undefined, title: undefined, caller: process.env.HC_TERMINAL_ID });
+  assert.throws(() => toRequest(["dispatch", "--no-project", "--worktree", "x"]), /folder of its own/);
+  assert.throws(() => toRequest(["dispatch", "x"]), /--no-project/);
+  const { mgr } = await world();
+  const general = await mgr.ensureBot();
+  const w = await mgr.create(dispatchOptions({ scratch: true, task: "Plan a trip" }, "", general.id));
+  const s = mgr.sessions.get(w.id);
+  assert.ok(inScratch(s.term.cwd), s.term.cwd);
+  assert.equal(mgr.view(s).scratch, true);
+  assert.equal(mgr.view(s).by, general.id);
+  // Another worker sent into that folder by its path: still no project's.
+  assert.equal(await mgr.dispatchThread(s.term.cwd), undefined);
+  assert.deepEqual(mgr.threadRefs().map((t: any) => t.kind), ["general"]);
+});
+
+test("a thread that rests on a question for the user says so, until it is answered or marked", async () => {
+  const { mgr } = await world();
+  const app = await mgr.createThread({ project: "app" });
+  const s = mgr.sessions.get(app.id);
+  const items: any[] = [{ id: "u1", kind: "user", text: "How?" }, { id: "a1", kind: "assistant", text: "Option A: ship now. Option B: wait." }];
+  const put = () => ((s.order = items.map((x) => x.id)), (s.items = new Map(items.map((x) => [x.id, x]))));
+  put();
+  s.term.status = { kind: "idle" };
+  s.term.state = "ended";
+  assert.equal(mgr.view(s).asks, `${app.id}:a1`);
+  items.push({ id: "u2", kind: "user", text: "A" });
+  put();
+  assert.equal(mgr.view(s).asks, undefined, "answered");
+  items.pop();
+  put();
+  mgr.markDecision(`${app.id}:a1`, true);
+  assert.equal(mgr.view(s).asks, undefined, "marked");
+});
+
+test("ade overview --project keeps one project's rows", () => {
+  const rows = [{ project: "App" }, { project: "web" }, {}];
+  assert.deepEqual(ofProject(rows, "app"), [{ project: "App" }]);
+  assert.equal(ofProject(rows, undefined), rows);
+  assert.throws(() => ofProject(rows, true), /needs a project's name/);
 });

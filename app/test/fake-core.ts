@@ -104,6 +104,9 @@ export const state = {
   /** Machines removed while out of reach (the hub's pending-revokes.json). */
   revokes: [] as { slug: string; name: string; device: string; command: string; atMs: number }[],
   agents: AGENTS.map((a) => ({ ...a })),
+  worktrees: [] as any[],
+  /** The projects' instructions (projects.rules). */
+  rules: { app: { text: "Branch from dev." } } as Record<string, { text: string; suggested?: { id: string; text: string; ms: number }[] }>,
   /** The browser pane: what listens where each agent runs, the port here its pages come through
    * (a real server's, in the native host), and what the core says instead. */
   ports: {} as Record<string, { port: number; command?: string; folder?: string; project?: true }[]>,
@@ -240,6 +243,17 @@ async function handle(m: string, p: any): Promise<unknown> {
       return p.final ? { path: `/home/ade/.ade/files/${p.id.split(":")[1]}/${p.name}` } : { ok: true };
     case "chat.markdown":
       return { markdown: "## You\n\nHere is the trace", chars: 26 };
+    case "projects.rules":
+      return state.rules;
+    case "projects.setRules":
+      if (play.slowRules) await new Promise((r) => setTimeout(r, play.slowRules));
+      if (play.failRules) throw new Error("The disk is full.");
+      return (state.rules = { ...state.rules, [p.project]: { ...state.rules[p.project], text: p.text } });
+    case "projects.answerRule": {
+      const r = state.rules[p.project];
+      const s = r?.suggested?.find((x: any) => x.id === p.id);
+      return (state.rules = { ...state.rules, [p.project]: { text: p.add && s ? [r.text, s.text].filter(Boolean).join("\n") : r.text, suggested: [] } });
+    }
     case "projects.list":
       return state.projects;
     case "projects.recent":
@@ -364,6 +378,7 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "git.state":
       return { branch: "ade/fix", detached: false, upstream: "origin/ade/fix", ahead: 0, behind: 0, remote: "origin", dirty: 0, hasCommits: true, gh: true };
     case "git.pr":
+      if (p.id === "w-done") return { number: 9, url: "https://github.com/example/app/pull/9", title: "Fix typos", state: "MERGED", draft: false };
       return { number: 12, url: "https://github.com/example/app/pull/12", title: "Port the parser", state: "OPEN", draft: false, checks: "pass" };
     // buildbox's project, read there: the Files pane and the Changes pane of a remote agent.
     case "files.list":
@@ -413,8 +428,9 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "changes.diff":
       if (p.id === "buildbox:s1") return { diff: null, noGit: true };
       return { diff: "diff --git a/src/parse.ts b/src/parse.ts\n--- a/src/parse.ts\n+++ b/src/parse.ts\n@@ -1,3 +1,3 @@\n export function parse(src: string) {\n-  return tokens(src);\n+  return lex(src);\n }\n" };
-    case "turns.list":
     case "worktrees.list":
+      return state.worktrees;
+    case "turns.list":
     case "archive.list":
     case "sessions.list":
     case "agents.commands":
@@ -433,10 +449,10 @@ async function handle(m: string, p: any): Promise<unknown> {
       };
     // Shepherd's threads: a project's name opens that project's thread; any other a new topic one.
     case "threads.create": {
-      const name = String(p.title ?? "").trim();
+      const name = String(p.title ?? p.project ?? "").trim();
       const project = state.agents.find((a) => a.role === "bot" && a.thread?.kind === "project" && a.thread.project === name.toLowerCase());
       if (project) return project;
-      const t = agent({ id: `thread${state.agents.length}`, title: name || "New Thread", role: "bot", thread: { kind: "custom" }, cwd: "/home/ade/.ade/bot", project: "bot", items: 0, activityMs: Date.now() });
+      const t = agent({ id: `thread${state.agents.length}`, title: name || "New Thread", role: "bot", thread: p.project ? { kind: "project", project: p.project } : { kind: "custom" }, cwd: "/home/ade/.ade/bot", project: "bot", items: 0, activityMs: Date.now() });
       state.agents.push(t);
       emit("agents", { agents: state.agents, full: true });
       return t;
@@ -671,6 +687,73 @@ export const play = {
     ];
     CHATS["bot-app"] = [];
     emit("agents", { agents: state.agents, full: true });
+  },
+  /** Shepherd with work in every state: its own (no project), and #app's and #web's workers. */
+  work() {
+    play.threads();
+    const now = Date.now();
+    const tree = (id: string, repo: string, branch: string, st: object) => ({ id, repo: `/home/ade/${repo}`, repoName: repo, branch, path: `/home/ade/.ade/worktrees/${repo}/${id}`, status: { exists: true, dirty: 0, ahead: 0, merged: false, ...st } });
+    state.worktrees = [
+      ...state.worktrees.filter((w: any) => !String(w.id).startsWith("wk-")),
+      tree("wk-review", "app", "ade/login", { ahead: 3 }),
+      tree("wk-busy", "app", "ade/parser", {}),
+      tree("wk-done", "app", "ade/typos", { merged: true }),
+    ] as any;
+    const at = (id: string, repo: string, branch: string) => ({ worktree: { id, repo: `/home/ade/${repo}`, repoName: repo, branch, path: `/home/ade/.ade/worktrees/${repo}/${id}` }, cwd: `/home/ade/.ade/worktrees/${repo}/${id}`, project: repo, dispatched: true, by: "bot-app" });
+    const worker = (a: Partial<Agent> & { id: string }) => agent({ dispatched: true, ...a } as any);
+    state.agents = [
+      ...state.agents.map((a) => (a.id === "bot-app" ? { ...a, state: "idle" as const } : a)),
+      agent({ id: "bot-web", title: "web", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "project", project: "web" }, asks: "bot-web:r1", activityMs: now - 300_000 } as any),
+      worker({ id: "w-ask", title: "Move sessions to SameSite", ...at("wk-ask", "app", "ade/session"), state: "blocked", activityMs: now - 30_000, prompt: { question: "Run this command?\nnpm install cookie@2", options: [{ label: "Yes", keys: "1" }, { label: "No", keys: "2" }] } as any }),
+      worker({ id: "w-review", title: "Fix login on Safari", ...at("wk-review", "app", "ade/login"), state: "done", activityMs: now - 240_000, lastText: "Fixed. The session cookie had no SameSite setting." }),
+      worker({ id: "w-busy", title: "Port the parser to TypeScript", ...at("wk-busy", "app", "ade/parser"), state: "working", step: "Run the parser's tests", workingSinceMs: now - 190_000, activityMs: now }),
+      worker({ id: "w-done", title: "Fix typos in the docs", ...at("wk-done", "app", "ade/typos"), state: "done", activityMs: now - 7_200_000, lastText: "All fixed." }),
+      worker({ id: "w-trip", title: "Compare rail passes", provider: "pi", providerLabel: "Pi", cwd: "/home/ade/.ade/scratch/2026-12-24-rail-1a2b", project: "Scratch", scratch: true, by: "bot", state: "working", step: "Read the fare tables", workingSinceMs: now - 65_000, activityMs: now }),
+      worker({ id: "w-letter", title: "Draft the landlord letter", cwd: "/home/ade/.ade/scratch/2026-12-23-letter-3c4d", project: "Scratch", scratch: true, by: "bot", state: "done", activityMs: now - 80_000_000, lastText: "**Drafted.** It is in `letter.md`, about one page." }),
+    ];
+    CHATS["bot-web"] = [{ id: "r1", kind: "assistant", text: "Option A: ship today. Option B: wait for the review." }];
+    CHATS["w-review"] = [{ id: "x1", kind: "user", text: "Fix login on Safari" }, { id: "x2", kind: "assistant", text: "Fixed. The session cookie had no `SameSite` setting, so Safari dropped it.\n\n- Set it in `session.ts`\n- Added a test\n\nThe pull request is open." }];
+    CHATS["w-letter"] = [{ id: "y1", kind: "assistant", text: "**Drafted.** It is in `letter.md`, about one page." }];
+    emit("agents", { agents: state.agents, full: true });
+    emit("worktrees", {});
+  },
+  /** Another worker asks, after w-ask did: a command nobody should approve by accident. */
+  secondAsk() {
+    state.agents = state.agents.map((a) => (a.id === "w-trip" ? { ...a, state: "blocked" as const, activityMs: Date.now(), prompt: { question: "Run this command?\ndropdb prod", options: [{ label: "Yes", keys: "1" }, { label: "No", keys: "2" }] } as any } : a));
+    emit("agents", { agents: state.agents, full: true });
+  },
+  /** w-ask asks its next question at once, and the core sends it again a moment later. */
+  askNext() {
+    const set = () => {
+      state.agents = state.agents.map((a) => (a.id === "w-ask" ? { ...a, prompt: { question: "Run this command?\nrm -rf build", options: [{ label: "Yes", keys: "1" }, { label: "No", keys: "2" }] } as any } : a));
+      emit("agents", { agents: state.agents, full: true });
+    };
+    set();
+    setTimeout(set, 100);
+  },
+  /** w-ask was answered: it goes on. */
+  askAnswered() {
+    state.agents = state.agents.map((a) => (a.id === "w-ask" ? { ...a, state: "working" as const, prompt: undefined } : a));
+    emit("agents", { agents: state.agents, full: true });
+  },
+  /** Shepherd suggests a rule for a project that has no thread. */
+  suggestElsewhere() {
+    state.rules = { ...state.rules, site: { text: "", suggested: [{ id: "s2", text: "Never push to main.", ms: Date.now() }] } };
+    emit("projectRules", { rules: state.rules });
+  },
+  /** Shepherd is asked to move its notes, and works on it. */
+  notesMove() {
+    state.agents = state.agents.map((a) => (a.id === "bot" ? { ...a, state: "working" as const } : a));
+    emit("agents", { agents: state.agents, full: true });
+    emit("chat.items", { id: "bot", items: [{ id: "bot-move", kind: "user", text: "[ADE] Your notes move to a new layout, once.", ts: new Date().toISOString() }] });
+  },
+  /** Saving the instructions takes this long, or fails. */
+  slowRules: 0,
+  failRules: false,
+  /** Shepherd suggests a rule for app. */
+  suggestRule() {
+    state.rules = { ...state.rules, app: { text: state.rules.app?.text ?? "Branch from dev.", suggested: [{ id: "s1", text: "Run the Safari tests before you finish.", ms: Date.now() }] } };
+    emit("projectRules", { rules: state.rules });
   },
   /** #app stops on a question: the sidebar's one Shepherd row says it needs you. */
   threadBlocked() {

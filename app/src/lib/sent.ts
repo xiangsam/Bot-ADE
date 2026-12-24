@@ -8,7 +8,7 @@ import { splitQuote } from "./quotes";
 export interface Sent { agent: string; at: number; text: string; original: string; to: string }
 export interface Said { id: string; text: string; ms: number; images?: boolean }
 
-const FROM = /^\[From (?:the Inbox|“[^”]*”)\]\s*/;
+const FROM = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
 /** A message's own words: without where it came from, what it quotes and its files' paths. */
 export const sentBody = (text: string, images = false) => splitAttached(splitQuote(text.replace(FROM, ""), images).text).text.replace(/\s+/g, " ").trim();
 

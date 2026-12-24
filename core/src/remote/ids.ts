@@ -400,6 +400,12 @@ export const METHODS: Record<string, MethodSpec> = table({
   "inbox.markDecision": LOCAL,
   "threads.create": LOCAL,
   "threads.archive": LOCAL,
+  // Project instructions: the user's, kept with the bot.
+  "projects.rules": LOCAL,
+  "projects.setRules": LOCAL,
+  "projects.answerRule": LOCAL,
+  "cli.rules": { route: "L", cli: true },
+  "cli.suggestRule": { route: "L", cli: true },
   "cli.threads": { route: "L", cli: true },
   "cli.threadRead": { route: "L", cli: true },
   "cli.threadRoute": { route: "L", cli: true },
@@ -410,7 +416,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({
     cli: true,
-    keep: ["repo", "task", "worktree", "branch", "base", "provider", "model", "title", "profileEffort"],
+    keep: ["repo", "scratch", "task", "worktree", "branch", "base", "provider", "model", "title", "profileEffort"],
     reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug } : r),
   }),
   "cli.message": I({ cli: true, prefix: true }),

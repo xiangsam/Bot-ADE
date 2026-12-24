@@ -299,16 +299,45 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   Escape or Cancel drops it. The comment is plain text the user can still edit, and goes with the
   next message — all three CLIs read a path:line reference.
 
-## The bot's hub (v0.16.11)
+## Shepherd's page
 
-- The bot's toolbar has Chat · Today · Routines in place of the chat / terminal glyphs (⌘1 / ⌘2
-  still switch its chat and terminal, back on the first tab).
-- **Today:** one inset card of four big tabular numbers — Running, Needs You (amber when any),
-  Idle, Stale (idle 3+ days; red when any) — then today's agents by repo, each row opening the
-  agent, and "Ask Bot to Tidy Up" (it asks the bot to suggest what to archive, and archive nothing
-  until told).
-- **Routines:** a Reminders-style list: title, "Weekdays at 09:00 · Next: Tomorrow 09:00 · Last: ✓
-  Today 09:00", Run Now on hover, a switch; a press edits, a right-click offers Edit, Run Now,
+- Three columns: its threads in the sidebar, the conversation in the middle, the **Work** pane at the
+  right. ADE shows how the work stands, so no thread keeps a list of workers.
+- **Whose work:** the main chat is for everyday talk and owns work with no project (`ade dispatch
+  --no-project`: a scratch folder of its own); a project's thread owns that project's. The main chat passes
+  project work on with `ade thread send`. A worker answers to its project's thread, else the thread that
+  started it, else the main chat (`threadOf` in store.ts, as `routeThread` in the core).
+  An agent the user hands over goes to its repo's project the same way; the thread is given the project's
+  instructions with it and passes on what applies, since the agent never had them in its task.
+- **Sidebar:** Shepherd's row is the main chat, with a chevron that folds the threads (a dot for what
+  that hides) and a + for New Thread. Under it 28 pt rows: projects (#), then topics (chat glyph), each by
+  name so a row keeps its place; six at rest plus any that needs the user, works or has news, then "N
+  more". One cue each: red (failed), amber with a count (needs you, its workers' needs too), spinner, green
+  (new reply), "N to review", else the time; a reply behind another cue is in bold and in the label. Folded, amber
+  has the number of threads that need the user, else the row says how many are folded. A worker open in the chat shows under its thread.
+  "Shepherd's Workers" is there only without a Shepherd.
+- **Work pane** (340 pt, resizable; toolbar list button, amber dot while hidden and something needs the
+  user): opens by itself with 800 pt beside the sidebar, then as the user leaves it (`workPane`). Groups
+  by what the user does next: **Needs you**, **Ready for review** (an open pull request, or commits or
+  files not merged), **Working**, **Idle** (five, then "N more"). 42 pt rows: title, then one line that says
+  why it is there; a right-click has the worker's menu. One question shows its card, on top, answered by a
+  press only (its answers are outlined): a number typed at Shepherd must never approve a worker's command.
+  The card stays on its worker until that question is answered, whoever asks meanwhile, and the next one's
+  comes 0.7 s later: "Yes" never lands on another command. Rules suggested for a project are a row there
+  too; a press opens its Instructions (and makes its thread if it has none).
+- **Small window** (under 760 pt beside the sidebar): the pane takes the chat's place while it is open,
+  until closed or another thread is chosen; that isn't kept.
+- Beside the main chat: what needs the user anywhere, its own work, then a line per project with work
+  going on. Tabs Routines and Notes (projects, about you) are there too; a project's thread has Instructions.
+- **A worker opened in the pane:** its state, Open Pull Request / Review Changes, Open Full Chat as an icon by its
+  title, its last reply whole, its question, and a field whose draft is kept per worker. Escape goes back. A message from there leaves it Shepherd's; one from its full
+  chat takes it over.
+- **Instructions:** the user's text for a project, at most 8,000 characters, saved as typed (what isn't saved
+  yet is kept per project in the store, so leaving the thread or a failed save loses nothing); the core
+  adds it to every task dispatched there, on any machine. Shepherd only suggests rules (counted on
+  the tab): Add or Dismiss.
+- **Routines:** a Reminders-style list: title, "Weekdays at 09:00 · Next: Tomorrow 09:00", then how the last run
+  went on its own line (red only when it failed), Run Now (an icon) on hover, a switch; a press edits, a right-click offers Edit, Run Now,
   Delete. Empty, it offers two templates (Morning summary, Check on workers). New Routine is a
   sheet: Title, When (Daily at / Weekdays at a time, or Every 15 min … 8 h), Prompt; ⌘↩ saves.
 - The core keeps routines in state.json and looks every 30 s while it runs: a due routine's
@@ -320,28 +349,23 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 ## Shepherd's threads
 
 - Shepherd is several Claude Code conversations in its one folder (`~/.ade/bot`), so they share
-  CLAUDE.md, MEMORY.md and PROJECTS.md but keep their own history: the **Inbox** (the General
-  thread, the one there was before threads; routines and Today's "Ask" go to it), a **project
+  CLAUDE.md, MEMORY.md and PROJECTS.md but keep their own history: the **main chat** (the General
+  thread; routines go to it; `inbox` is its old name in `ade`), a **project
   thread** per project (`#app`, keyed by the repo folder's name, lowercase; generic names such as
-  tmp or workspace and opaque ids stay in the Inbox), and **topic threads** the user opens. Each
+  tmp or workspace and opaque ids stay in the main chat), and **topic threads** the user opens. Each
   is told which it is on its command line (`--append-system-prompt`), and the hc labels
   `ade-thread` and `ade-project` mark it.
 - **Routing:** `ade dispatch` into a project makes that project's thread if there is none and
   labels the worker with it. A worker's news goes to its project's thread, else to the thread
-  that dispatched it, else to the Inbox; of those, the first that is listening (else it waits).
+  that dispatched it, else to the main chat; of those, the first that is listening (else it waits).
 - **Across threads:** `ade threads`, `ade thread read <thread>` and `ade thread route --project
-  <name> "<note>"`. A message the user sends to the Inbox takes a `<shepherd-feed>` block before it
+  <name> "<note>"`. A message the user sends to the main chat takes a `<shepherd-feed>` block before it
   (up to 4 threads active in the last 6 hours, under ~1,100 characters); the chat, Find, copy and
   search leave it out.
-- **View:** a 220 pt pane at the top right of Shepherd's chat, floating over the room beside the
-  780 pt message column (not over its terminal, Today or Routines). It opens unfolded when the chat's
-  area fits it beside the messages, else folded to one line (the thread in view, a green dot when
-  another one has news); the chevron folds and unfolds it. "Threads" with a + (New Thread…, which asks for a name: a project ADE knows makes its thread), then the
-  Inbox (tray glyph), project threads (# glyph) and topic threads (chat glyph), the latest active
-  first, each with one cue (spinner, orange or red dot, green unread dot, else the time). A
-  thread's context menu has Rename… and Archive Thread; the Inbox has none. The sidebar keeps
-  one Shepherd row: it opens the thread last opened and shows any thread that needs you.
-- **Reply** on an Inbox bubble answers in its thread. The message is sent as `> quote`, an empty line,
+- **View:** see "Shepherd's page". The main chat shows its own conversation only, as bubbles; a thread
+  that rests on a question for the user is marked (`asks` on its view, from the core) in the sidebar and
+  under Needs you, until it is answered or read.
+- **Reply** on a bubble quotes it. The message is sent as `> quote`, an empty line,
   then the text, so the bot knows what is answered. The quote (lib/quotes.ts) is the bubble's text
   without Markdown, on one line, 160 characters at most, "…" where it is cut. It is never shown as
   typed: a sent, queued or thread bubble has a quote block (2 pt primary bar at 60 %, muted 12/17 pt,
@@ -349,15 +373,24 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   reply taken back to edit has its quote in the reply bar again. The composer's top edge says "Replying to
   <thread>" over one line of the quote. The message ruler and ↑ use the user's own words, without the quote.
 
+- **Notes:** PROJECTS.md has a section per project, kept by its thread; MEMORY.md is about the user.
+  Notes from before that layout are moved once (core/src/notes.ts): when Shepherd runs today's guide and
+  it and the user have rested for two minutes, ADE asks it to sort them, standing rules becoming suggested
+  instructions. The first copy stays in `.dreams/old-layout`; each try also has its own
+  (`.dreams/move-before`), which it is checked against. If a project, a file or most of the text is gone
+  afterwards that one is put back, what was there is kept in `.dreams/move-failed-<ms>`, Shepherd is told
+  (it may have said it was done, and carries over what others wrote meanwhile), and it is tried once more
+  an hour later.
+
 ## Shepherd's dream
 
-- Once a night the Inbox rewrites the shared memory (MEMORY.md, PROJECTS.md; never CLAUDE.md):
+- Once a night the main chat rewrites the shared memory (MEMORY.md, PROJECTS.md; never CLAUDE.md):
   durable facts kept, finished work folded into a line, stale or wrong things dropped, duplicates
   merged. No idle heartbeat: this one pass only.
 - **When:** built in, not a routine (`dream.get` / `dream.set` / `dream.run`, Mac-only), on at
   03:00 by default. Due as a daily routine is (missed while ADE was closed: once on opening the same
   day, never a day late). It goes only while the user is away: nothing sent from the app for 30
-  min and the Inbox resting with nothing queued; else it looks again every 15 min and gives up 3 h
+  min and the main chat resting with nothing queued; else it looks again every 15 min and gives up 3 h
   after its time ("Skipped: you were busy"). A night with no thread messages and no worker
   started, finished or failed is skipped without a turn ("Skipped: nothing new").
 - **The message:** a `<shepherd-dream date="…">` block (a digest of each thread and worker since
@@ -370,7 +403,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   Routines opens with a "Dream" card above the user's routines: moon glyph, "Nightly at 3:00 AM
   while you're away", the last result in faint 11 pt, Dream Now on hover, a switch. A press (or
   Change Time… in its menu) opens a small Dream Time sheet with the time field routines use.
-  Today shows "Last night: …" as one quiet muted line with the moon when the last dream (within
+  The Work pane shows "Last night: …" as one quiet muted line with the moon when the last dream (within
   18 h) has a summary.
 
 ## Recall and long pastes (v0.16.13)
@@ -504,7 +537,7 @@ Every item of both reviews is done, except those marked otherwise. Versions are 
 | Notification preferences and sound | `Settings.tsx`, `attention.ts` | done |
 | Usage view, resume at reset | `Usage`, `resumeAgentAt` | done |
 | Large pastes become files; recall earlier prompts | `lib/paste.ts`, `lib/history.ts` | done. Recall only: T3's draft stash (⌘S) isn't built; each agent keeps its own draft, which covers most of it |
-| Bot hub and routines with Run Now | `BotHub.tsx` | done |
+| Shepherd's page: threads, Work, routines | `Sidebar.tsx`, `Work.tsx`, `BotHub.tsx` | done |
 | Worktrees §4.1–4.10: hashed folders, `ade.json`/`paseo.json`/`t3.json`, `.worktreeinclude`, `ADE_*` env and ports, setup terminal, PR checkout, provisional branch rename, archive safety, automatic cleanup, shared-checkout guard, scratch agents with Turn Into Project | core `worktrees.ts`, `scripts.ts`, `cleanup.ts`, `agents.ts` | done |
 | Worktree location, `ADE_AGENT_ID` | core `worktrees.ts`, `agents.ts` `worktreeEnv` | `ADE_AGENT_ID` done (v0.16.59). The folder is fixed at `~/.ade/worktrees`, as the goal set; no setting moves it |
 | Existing worktrees ADE didn't make | — | partial: choose the worktree's folder in New Agent and the agent runs there as a project; there's no `git worktree list` picker |
@@ -544,7 +577,7 @@ Shepherd is now a sitting collie, drawn from parts (`shepherd(mood, phase)` in `
 | error | sad | ears and tail down, sad brows |
 | ended | sleep | eyes closed, head lowered, "z z" |
 
-The wag and the paw bob redraw the canvas about every 60 ms, only in those moods, and not at all with Reduce Motion. The SVG paths are parsed once and cached. Today's tab shows a 56-point Shepherd over the herd: asleep when the bot is stopped, a paw up while agents need you, at work while they run, pleased once they've finished. The app icon is the sitting dog in its "sit" mood.
+The wag and the paw bob redraw the canvas about every 60 ms, only in those moods, and not at all with Reduce Motion. The SVG paths are parsed once and cached. A 56-point Shepherd: asleep when the bot is stopped, a paw up while agents need you, at work while they run, pleased once they've finished. The app icon is the sitting dog in its "sit" mood.
 
 ## A cuter, simpler Shepherd (v0.16.64)
 
@@ -580,7 +613,7 @@ The flat, thick-outlined clipart gave way to a refined, softly shaded character,
 
 The breed's marks come from `app/shepherd.jpeg`: one ear folded at its tip, a white blaze and muzzle, and tan brows and cheeks. It wears a terracotta neckerchief with a brass tag. The crook and the open-mouthed grin are gone.
 - **Gradients:** shapes carry `Paint` values. The SVG renderer writes them as `userSpaceOnUse` gradients, and the canvas renderer uses `createLinearGradient` and `createRadialGradient`, so the icon and the in-app bot still come from one source.
-- **Poses:** the whole sitting dog (56 points and up, the Today tab), the head alone (below 40 points), and the head and shoulders (`"bust"`) for the app icon. The bust sits on a light cool tile with a glow behind it and a soft cast shadow.
+- **Poses:** the whole sitting dog (56 points and up), the head alone (below 40 points), and the head and shoulders (`"bust"`) for the app icon. The bust sits on a light cool tile with a glow behind it and a soft cast shadow.
 - **Moods:** the same as before. The mouth opens only when it's happy.
 
 ## Shepherd as a plush head (v0.16.67)
@@ -588,7 +621,7 @@ The breed's marks come from `app/shepherd.jpeg`: one ear folded at its tip, a wh
 The body is gone. Shepherd is now only the plush, flocked collie head of the user's `app/shepherd.svg` and `app/shepherd.jpeg`, ported shape for shape onto that file's 512 grid (`GRID`):
 - **Look:** warm grey fur, a cream blaze and chin, a puffed double muzzle under a glossy bead nose, bead eyes, caramel brow dots, the left ear flopped over the brow and the right ear upright, and cloud-like cheek tufts.
 - **Materials:** the reference's bounding-box gradients are placed as `userSpaceOnUse` on the grid. Its drop shadows are `Shadow` values: `feDropShadow` in the SVG, canvas shadows in the app, sized by `pointsPerUnit`. Its soft fur edges (`soften`, a Gaussian blur) are drawn in the SVG only, because at the app's sizes they come to less than a point. The head's own soft drop is also SVG only.
-- **One pose at every size:** the sidebar and header marks and the Today tab all draw the same head. The app icon puts it, at 1.66×, on a warm white tile with a glow.
+- **One pose at every size:** the sidebar and header marks all draw the same head. The app icon puts it, at 1.66×, on a warm white tile with a glow.
 - **Moods,** carried by the face and ears:
   - work: eyes look down toward the work, the head tilts, and the upright ear twitches.
   - alert: ears perked and bobbing, brows up, eyes wide.

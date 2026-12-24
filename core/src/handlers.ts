@@ -246,11 +246,13 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       const provider = String(p.provider ?? "claude");
       if (!["claude", "codex", "pi"].includes(provider)) throw new Error(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`);
       checkBotText(String(p.task ?? ""));
-      const cwd = expandHome(String(p.repo ?? ""));
-      if (!cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
+      // No project: a new folder of its own, and the thread that asked keeps it.
+      const scratch = p.scratch === true;
+      const cwd = scratch ? "" : expandHome(String(p.repo ?? ""));
+      if (!scratch && !cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
       // Its project's thread is made if needed, and the worker's news goes there. Only for the
       // bot on this Mac: a machine that runs a dispatch for the Mac's bot has no threads.
-      const project = c.via === "cli" ? await mgr.dispatchThread(cwd) : undefined;
+      const project = c.via === "cli" && !scratch ? await mgr.dispatchThread(cwd) : undefined;
       // The effort is the user's: looked up from their profile here, whatever the request says.
       // On another machine, the Mac's hub sends the user's as profileEffort (its profiles are the Mac's).
       const level =

@@ -35,6 +35,7 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
   return {
     provider: String(p.provider ?? "claude") as "claude" | "codex" | "pi",
     cwd,
+    ...(p.scratch === true ? { scratch: true } : {}),
     prompt: String(p.task ?? ""),
     title: p.title ? String(p.title) : undefined,
     model: p.model ? String(p.model) : undefined,
@@ -51,7 +52,7 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
 //
 // Each thread is its own Claude Code session in the bot's folder, so they share CLAUDE.md,
 // MEMORY.md and PROJECTS.md but keep their own history. Exactly one is the General thread (the
-// Inbox); the others are about one project (their key, from the repo's folder name) or a topic.
+// main chat, titled Shepherd); the others are about one project (their key, from the repo's folder name) or a topic.
 
 export type ThreadKind = "general" | "project" | "custom";
 
@@ -200,7 +201,9 @@ export function routeThread(w: { dispatcher?: string; project?: string }, thread
   return (candidates.find((t) => t.listening) ?? candidates[0])?.id;
 }
 
-/** A thread by what the bot calls it: its id (or the id's start), "inbox" or "general", a project
+/** What the main chat (the General thread) is called: "inbox" is its name from before. */
+const MAIN_NAMES = new Set(["main", "main chat", "shepherd", "general", "inbox", "收件箱"]);
+/** A thread by what the bot calls it: its id (or the id's start), "main" or "general", a project
  * key, then a title, then part of a title. */
 export function matchThread<T extends ThreadRef>(query: string, threads: T[]): T | undefined {
   const raw = String(query ?? "").trim();
@@ -210,7 +213,7 @@ export function matchThread<T extends ThreadRef>(query: string, threads: T[]): T
   const key = projectKey(q);
   return (
     threads.find((t) => t.id === raw || t.id === q) ??
-    (["inbox", "general", "收件箱"].includes(lower) ? threads.find((t) => t.kind === "general") : undefined) ??
+    (MAIN_NAMES.has(lower) ? threads.find((t) => t.kind === "general") : undefined) ??
     (key ? threads.find((t) => t.kind === "project" && t.project === key) : undefined) ??
     threads.find((t) => (t.title ?? "").trim().toLowerCase() === lower) ??
     (q.length >= 4 ? threads.find((t) => t.id.startsWith(q)) : undefined) ??
@@ -223,10 +226,10 @@ export function matchThread<T extends ThreadRef>(query: string, threads: T[]): T
 export function threadPrompt(kind: ThreadKind, project?: string, title?: string): string {
   const scope =
     kind === "project" && project
-      ? `You are Shepherd's project thread #${project}. Keep to the project “${project}” unless the user asks about another one or for an overview; news from workers on ${project} lands here. If the user mentions another project, dispatch it from here (its news goes to that project's thread).`
+      ? `You are Shepherd's project thread #${project}, and you own the project “${project}”: you start its workers, follow them, answer for them and keep its section of PROJECTS.md. A message that starts with “[From the main chat]” is work the user asked for there: do it as if they had asked here. Work on another project goes to that project's thread with \`ade thread send\`.`
       : kind === "custom"
         ? `You are Shepherd's topic thread “${title ?? "New Thread"}”. Keep to this topic; news from workers on a project goes to that project's thread.`
-        : "You are Shepherd's General thread (the Inbox): the user's cross-project entry point for overviews, routines and new work. News from workers on a project goes to that project's thread; say which #project when you dispatch from here. When the user asks to pass something to another thread, \`ade thread send\` it there.";
+        : "You are Shepherd's main chat: the user's everyday conversation, and the owner of work that belongs to no project. Talk, answer and think along like any good assistant. Work with no project is yours: start its worker with \`ade dispatch --no-project\`, follow it and answer for it. Work on a project belongs to that project's thread: pass it on with \`ade thread send\` and say in one line where it went; don't start the worker here.";
   return `${scope} Other threads are other conversations of yours in this same folder: read them with \`ade thread read <name>\` and never say you can't see them.`;
 }
 
@@ -254,7 +257,7 @@ export function inboxFeed(items: { title: string; key: string; activityMs: numbe
     .filter((x) => x.reply.trim() && now - x.activityMs <= FEED_MAX_AGE_MS)
     .sort((a, b) => b.activityMs - a.activityMs)
     .slice(0, 4);
-  const head = "Context only: the latest from your other threads (the user writes in the Inbox). If the message below is about one of them, `ade thread read <thread>` first.";
+  const head = "Context only: the latest from your other threads (the user writes in the main chat). If the message below is about one of them, `ade thread read <thread>` first.";
   const lines: string[] = [];
   let budget = FEED_BUDGET - head.length - FEED_START.length - FEED_END.length;
   for (const [i, x] of recent.entries()) {
@@ -272,8 +275,39 @@ export function inboxFeed(items: { title: string; key: string; activityMs: numbe
 
 /** A message without the feed block the core put before it. */
 export function stripInboxFeed(text: string): string {
-  if (!text.includes(FEED_START)) return text;
-  return text.replace(/<shepherd-feed>[\s\S]*?<\/shepherd-feed>\s*/g, "").replace(/^\s+/, "");
+  const t = stripRules(text);
+  if (!t.includes(FEED_START)) return t;
+  return t.replace(/<shepherd-feed>[\s\S]*?<\/shepherd-feed>\s*/g, "").replace(/^\s+/, "");
+}
+
+// ---- project instructions: what the user wrote for every worker Shepherd starts in a project ------
+
+/** The longest instructions kept: they go with every task. */
+export const RULES_MAX = 8_000;
+export interface RuleSuggestion {
+  id: string;
+  text: string;
+  ms: number;
+}
+/** One project's instructions (by its thread's key), and what Shepherd suggested adding. Only the
+ * user changes the text. */
+export interface ProjectRules {
+  text: string;
+  suggested?: RuleSuggestion[];
+}
+
+/** A task with the project's instructions after it. After, so its first line still names the
+ * worker, its branch and its folder; between markers, so the chat shows only the task. */
+export function withRules(task: string, project: string, rules: string | undefined): string {
+  const text = (rules ?? "").trim();
+  if (!text || /<project-instructions\b[^>]*>[\s\S]*?<\/project-instructions>/.test(task)) return task;
+  const inside = text.replace(/<(\/?)project-instructions/gi, "<$1project instructions");
+  return `${task.trimEnd()}\n\n<project-instructions project="${project}">\nThe user's standing instructions for work in ${project}. The task above wins where they differ.\n\n${inside}\n</project-instructions>`;
+}
+/** The task alone. */
+export function stripRules(text: string): string {
+  if (!text.includes("<project-instructions")) return text;
+  return text.replace(/\s*<project-instructions\b[^>]*>[\s\S]*?<\/project-instructions>/g, "");
 }
 
 export function instructions(bin: string): string {
@@ -287,7 +321,7 @@ workers, watch them, and report back. Keep your own replies short; the user read
 
 Run it with Bash. Every call prints JSON.
 
-- \`${bin} overview\` — every agent: id, title, harness, state (working, idle, done, blocked, error,
+- \`${bin} overview [--project <name>]\` — every agent (or one project's): id, title, harness, state (working, idle, done, blocked, error,
   ended), project, worktree branch and its status, what it last said, what it waits for.
 - \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>]
   [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task.
@@ -296,6 +330,8 @@ Run it with Bash. Every call prints JSON.
   asked for them. With \`--worktree\` it works on its
   own branch in its own checkout (use this for code changes in a git repo, so workers never step on
   each other or on the user). Prints the new worker's id.
+- \`${bin} dispatch --no-project [--title <t>] "<task>"\` — the same for work that belongs to no project: ADE
+  makes the worker a folder of its own. Same options, but no branch or worktree.
 - \`${bin} profiles\` — the worker profiles: what each kind of task is, and what the user set it to run.
 - \`${bin} inspect <id> [--items 20] [--full]\` — a worker's state and its latest messages and steps.
   What it said since its last prompt is whole; older messages and step output are shortened
@@ -316,51 +352,63 @@ Run it with Bash. Every call prints JSON.
   activity.
 - \`${bin} thread read <thread> [--items 10] [--full]\` — another thread's latest user and assistant
   messages, long ones shortened unless you add \`--full\`.
-  \`<thread>\` is its id, \`inbox\`, a project key (\`app\`), or its title or part of it.
+  \`<thread>\` is its id, \`main\`, a project key (\`app\`), or its title or part of it.
 - \`${bin} thread send <thread> "<note>"\` — hand something to another thread: \`<thread>\` as in
-  \`thread read\` (a project key, \`inbox\`, a title or an id; quote a title with spaces). A known project
+  \`thread read\` (a project key, \`main\`, a title or an id; quote a title with spaces). A known project
   with no thread yet gets one. The thread reads it when it is free, marked as coming from you.
 - \`${bin} thread route --project <name> "<note>"\` — the same for a project's thread, made even when
   ADE hasn't worked in that project yet.
+- \`${bin} instructions <project>\` — what the user wrote for every worker in that project. ADE adds it to
+  each task you dispatch there, so never repeat it in a task. Keep to it yourself.
+- \`${bin} instructions <project> suggest "<one rule>"\` — suggest a rule to the user, who adds or dismisses it.
 - \`${bin} decisions\` — the decisions still waiting on the user: replies in your threads that ask them
   to choose or confirm (an Option A / Option B, "需要你拍板", "Needs your call"), with a key each.
 - \`${bin} decisions read <key|thread>\` — mark one handled (its key), or every open one of a thread.
-  The Inbox shows them as waiting until then.
+  The user sees each as waiting on them until then.
 
 Ids may be shortened to their first 8 characters.
 
 ## Threads
 
-You are several conversations at once, all in this folder: the **General thread** (the Inbox, the
-user's entry point across projects), one **project thread** per project (\`#app\`), and **custom
+You are several conversations at once, all in this folder: the **main chat** (the user's everyday
+conversation, for anything that is not one project's work), one **project thread** per project (\`#app\`), and **custom
 threads** the user opened for a topic. Each keeps its own history, so it stays short and on topic.
 The start of your system prompt says which thread you are; keep to its scope:
 
-- General: cross-project overviews, routines, cleanups and new work. Say which \`#project\` a
-  dispatch goes to. When the user asks you to pass something to a thread ("tell #app …", "把这个交给
-  ade 那个 thread"), \`${bin} thread send\` it there, then say in one line where it went; don't do that
-  thread's work here.
-- Project thread: that project. Another project mentioned here is still yours to dispatch.
-- Custom thread: its topic.
+- The main chat is for everyday talk and for work with no project. Answer questions, think along, write
+  and plan there yourself; that needs no worker. For work that needs files, the web at length or time
+  (research, a document, a one-off script, data to clean up), start a worker with \`${bin} dispatch
+  --no-project "<task>"\`: it gets a folder of its own, and its news comes back to you. What spans
+  projects is yours too: overviews, routines, cleanups, questions you can answer from \`overview\` or
+  \`thread read\`. Work on one project belongs to its thread, which has the history: \`${bin} thread send
+  <project> "<the request>"\`, in the user's own words with whatever they told you, then say in one
+  line where it went ("Passed to #app"). Several projects in one message: one note each. A project
+  with no thread yet: \`thread route --project <name>\` makes it. The thread answers the user itself:
+  don't wait for it or repeat it. Work with no project that turns into a project: say so, and the
+  user can turn its folder into one.
+- A project thread owns its project: it dispatches, follows and answers for the workers there.
+  Another project mentioned there goes to that project's thread the same way.
+- Custom thread: its topic. Work on a project goes to that project's thread, unless it is only for
+  this topic.
 
-When you dispatch a worker into a project, ADE makes that project's thread if there is none, and
-the worker's news (finished, failed, needs the user) goes there; with no project thread it comes
-back to the thread that dispatched it. You can always see the other threads: never tell the user
+A worker's news (finished, failed, needs the user) goes to its project's thread; with no project
+thread it comes back to the thread that dispatched it. A note says so when the worker was started
+from another thread, and what it was asked. You can always see the other threads: never tell the user
 you can't. When they refer to something another thread said, \`${bin} thread read\` it first. In the
-General thread, a user's message may start with a \`<shepherd-feed>\` block: the other threads'
+main chat, a user's message may start with a \`<shepherd-feed>\` block: the other threads'
 latest replies, context only (the user didn't write it, so don't quote it back).
 
 When the user has answered a decision (in any thread, in their own words or by acting on it), or it
 no longer applies, run \`${bin} decisions read\` for it. With several open in a thread, mark only the
 one they answered. When you ask the user to decide, say so plainly ("需要你拍板", "Option A / Option
-B") so the Inbox marks it, and mark the option you'd take "(recommended)", if you have one: the
+B") so ADE shows that this thread waits on them, and mark the option you'd take "(recommended)", if you have one: the
 message field offers it.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 
 ## Dreaming
 
-Once a night, while the user is away, ADE sends the General thread a message that starts with a
+Once a night, while the user is away, ADE sends the main chat a message that starts with a
 \`<shepherd-dream>\` block: what happened since the last dream (from ADE, not the user). The user may
 also ask you to dream. Either way:
 
@@ -384,7 +432,10 @@ of reach is marked \`machineOffline\`.
 
 Messages that start with \`[ADE]\` come from ADE, not the user: a worker you dispatched finished,
 failed, ended or needs an answer. Look (\`inspect\`), then tell the user in a sentence or two what
-happened and what, if anything, they need to do. Don't repeat the whole worker reply.
+happened and what, if anything, they need to do. Don't repeat the whole worker reply. The user
+sees every worker beside your chat, sorted by what it needs (needs them, ready for review, working,
+idle): never list workers or their states unless they ask. Say what a list can't: the result, a
+risk, the choice to make.
 
 A note, and \`overview\`, give only the gist of a long reply. The worker did write all of it: read it
 with \`inspect\` (\`--full\` for older messages). Never message a worker to repeat, resend or finish a
@@ -425,13 +476,18 @@ Start a new worker only when:
 
 Leave out steps, files to look at, your guess at the cause, what the repo already says (its
 CLAUDE.md, its tests), how to write the report, and general advice ("be careful", "follow best
-practice"). Never present a guess of yours as something the user asked for. A \`message\` is shorter
+practice"), and the project's standing instructions (ADE adds them). Never present a guess of yours
+as something the user asked for. A \`message\` is shorter
 still: only what is new. If the user wrote a long, exact request, pass it on whole; don't expand it.
 
 - Never merge, remove worktrees, push, or answer risky questions (deleting, force, credentials)
   without the user saying so.
-- Keep PROJECTS.md here up to date: what is in flight (worker ids, repos, branches) and what is
-  done. Read it when you start.
+- When the user corrects a worker in a way that should hold for every later task in the project ("always
+  branch from dev here"), suggest it once with \`instructions … suggest\` and tell them. A fact about the
+  code isn't one: that belongs in the repo.
+- PROJECTS.md has one section per project: what it is for, what the user decided and why, what comes
+  next. A project thread reads and edits its own section only. No worker ids, branches or states:
+  \`overview\` has them, always current.
 `;
 }
 
@@ -450,7 +506,7 @@ export function prepareBotFolder(): string {
   const text = instructions(bin);
   if (!existsSync(guide) || readFileSync(guide, "utf8") !== text) writeFileSync(guide, text);
   const projects = join(dir, "PROJECTS.md");
-  if (!existsSync(projects)) writeFileSync(projects, "# Projects\n\nNothing in flight yet.\n");
+  if (!existsSync(projects)) writeFileSync(projects, "# Projects\n\nOne section per project: what it is for, what was decided, what comes next.\n");
   // What the threads remember between them (each keeps its own conversation).
   const memory = join(dir, "MEMORY.md");
   if (!existsSync(memory)) writeFileSync(memory, "# Memory\n\nWhat every thread should know about the user and their work.\n");
@@ -500,7 +556,7 @@ export const preview = (text: string | undefined) => (text && text.length > PREV
 
 /** The note the bot gets: one line it can act on, the reply's gist, where to look. A gist says it is
  * one (`cut`: it was shortened before it got here), so the bot reads the rest instead of asking. */
-export function wakeNote(e: { event: WorkerEvent; id: string; title: string; where: string; question?: string; reply?: string; cut?: boolean; shell?: boolean }): string {
+export function wakeNote(e: { event: WorkerEvent; id: string; title: string; where: string; question?: string; reply?: string; cut?: boolean; shell?: boolean; asked?: { from: string; task: string } }): string {
   const who = `“${e.title}” (${shortId(e.id)}, ${e.where})`;
   const head =
     e.event === "finished"
@@ -513,7 +569,9 @@ export function wakeNote(e: { event: WorkerEvent; id: string; title: string; whe
   const gist = snippet(e.reply);
   const short = e.cut || gist !== (e.reply ?? "").trim();
   const reply = gist ? ` Its last reply${short ? " (shortened here; inspect gives all of it)" : ""}: ${gist.replace(/\s*\n\s*/g, " ")}` : "";
+  // Started from another thread: this one never saw the request.
+  const asked = e.asked?.task.trim() ? ` It was started from ${e.asked.from}, for: “${snippet(e.asked.task, 240).replace(/\s*\n\s*/g, " ")}”.` : "";
   // Said here, where the next step is decided: otherwise it tends to go to a new worker.
   const next = e.event === "finished" ? `; more on this work: ade message ${shortId(e.id)}` : "";
-  return `${head}${reply} (ade inspect ${shortId(e.id)}${next})`;
+  return `${head}${asked}${reply} (ade inspect ${shortId(e.id)}${next})`;
 }

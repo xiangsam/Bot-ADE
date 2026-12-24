@@ -70,6 +70,48 @@ test("dispatch to a machine carries the model and effort the user chose for that
   }
 });
 
+test("a dispatch to a machine takes the project's instructions along, in the task", async () => {
+  const { mgr, box, k } = setup();
+  try {
+    (mgr as any).state.state.projectRules = { app: { text: "Branch from dev." } };
+    await until(() => state(k, "buildbox") === "online");
+    await k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app", task: "fix it" }, "cli");
+    assert.match(box.last("cli.dispatch").task, /^fix it\n\n<project-instructions project="app">[\s\S]*Branch from dev\./);
+    assert.equal((mgr as any).state.state.remoteWorkers["buildbox:5e6f7a8b-0000"].task, "fix it");
+  } finally {
+    await k.done();
+  }
+});
+
+test("a worker there carries who started it and its project; a core too old for work with no project says so", async () => {
+  const { mgr, box, k } = setup();
+  try {
+    (mgr as any).agentOfTerminal = (x: string) => (x === "t9" ? "topic-1" : undefined);
+    (mgr as any).ensureProjectThread = async () => {};
+    await until(() => state(k, "buildbox") === "online");
+    await k.hub.request("cli.dispatch", { machine: "buildbox", scratch: true, task: "compare fares", caller: "t9" }, "cli");
+    assert.deepEqual(box.last("cli.dispatch"), { scratch: true, task: "compare fares", provider: "claude" });
+    const there = [worker({ id: "5e6f7a8b-0000" }), worker()];
+    box.methods["agents.list"] = () => there;
+    let list: any[] = [];
+    for (let i = 0; i < 100 && !list.some((a) => a.id === "buildbox:5e6f7a8b-0000"); i++) {
+      list = (await k.hub.request("agents.list", {}, "app")) as any[];
+      await tick(10);
+    }
+    assert.equal(list.find((a) => a.id === "buildbox:5e6f7a8b-0000").by, "topic-1");
+    assert.equal("by" in list.find((a) => a.id === "buildbox:1a2b3c4d-9999"), false, "one the user started there");
+    await k.hub.request("cli.dispatch", { machine: "buildbox", repo: "~/app/", task: "fix it", caller: "t9" }, "cli");
+    list = (await k.hub.request("agents.list", {}, "app")) as any[];
+    assert.equal(list.find((a) => a.id === "buildbox:5e6f7a8b-0000").workProject, "app");
+    box.methods["cli.dispatch"] = () => {
+      throw Object.assign(new Error("A folder on this machine must be an absolute path or start with ~/."), { kind: "forbidden" });
+    };
+    await assert.rejects(k.hub.request("cli.dispatch", { machine: "buildbox", scratch: true, task: "x" }, "cli"), /ADE on Build Box is too old for work with no project/);
+  } finally {
+    await k.done();
+  }
+});
+
 test("overview fans out; dispatch goes to the machine with only what the bot may say, and is remembered", async () => {
   const { box, k } = setup();
   try {

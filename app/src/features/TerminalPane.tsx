@@ -212,6 +212,8 @@ export function TerminalPane(props: { agentId: string }) {
             if (/[\r\n]/.test(data)) takeBack(props.agentId);
           }}
           onResize={({ cols, rows }) => {
+            // Behind the Work pane in a small window it has no size: its program keeps the last.
+            if (!cols || !rows) return;
             size = { cols, rows };
             if (stream) core.notify("term.resize", { stream, cols, rows });
             // Out of reach, it waits: the effect above attaches when it comes back.

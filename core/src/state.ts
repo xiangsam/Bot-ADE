@@ -1,4 +1,6 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
+import type { NotesMove } from "./notes.ts";
+import type { ProjectRules } from "./bot.ts";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { Routine } from "./routines.ts";
 import type { DreamSetting } from "./dream.ts";
@@ -74,7 +76,9 @@ export interface AdeState {
   rested?: Record<string, number>;
   /** Workers the bot dispatched on other machines: the thread that dispatched each and its
    * project thread's key, for routing their news. */
-  remoteWorkers?: Record<string, { by?: string; project?: string }>;
+  remoteWorkers?: Record<string, { by?: string; project?: string; task?: string }>;
+  /** What the user wrote for every worker Shepherd starts in a project, by its thread's key. */
+  projectRules?: Record<string, ProjectRules>;
   /** Agents the user handed over to Shepherd (any agent, on any machine): its project thread
    * follows them as it follows its own workers, until the user writes to one again. */
   managed?: Record<string, { since: number; project?: string; title?: string }>;
@@ -106,6 +110,8 @@ export interface AdeState {
   routinesCheckedAt?: number;
   /** Shepherd's nightly dream (see dream.ts): on or off, its time, and how the last one went. */
   dream?: Partial<DreamSetting>;
+  /** The one-time move of Shepherd's notes to the layout of today (see notes.ts). */
+  notes?: NotesMove;
 }
 
 export interface KeptTerm {

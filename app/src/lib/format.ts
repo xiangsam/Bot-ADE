@@ -1,3 +1,5 @@
+import { tr } from "./i18n";
+
 export function relativeTime(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
   if (s < 45) return "now";
@@ -69,7 +71,7 @@ export function listTime(ms: number, now = Date.now()): string {
   today.setHours(0, 0, 0, 0);
   const day = 86_400_000;
   if (ms >= today.getTime()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (ms >= today.getTime() - day) return "Yesterday";
+  if (ms >= today.getTime() - day) return tr("Yesterday");
   if (ms >= today.getTime() - 6 * day) return d.toLocaleDateString(undefined, { weekday: "short" });
   return d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 }
@@ -119,7 +121,10 @@ export function workedFor(from: string | number | undefined, to: string | number
 /** The other threads' latest that the core puts before the user's message in Shepherd's Inbox
  * (context for the bot, not the user's words): left out wherever the chat shows the message. */
 const FEED = /<shepherd-feed>[\s\S]*?<\/shepherd-feed>\s*/g;
-export const stripFeed = (text: string): string => (text.includes("<shepherd-feed>") ? text.replace(FEED, "").replace(/^\s+/, "") : text);
+/** The project's instructions after a worker's task (from a machine whose core leaves them in). */
+const RULES = /\s*<project-instructions\b[^>]*>[\s\S]*?<\/project-instructions>/g;
+export const hasFeed = (text: string) => text.includes("<shepherd-feed>") || text.includes("<project-instructions");
+export const stripFeed = (text: string): string => (hasFeed(text) ? text.replace(RULES, "").replace(FEED, "").replace(/^\s+/, "") : text);
 
 /** Shepherd's nightly dream: the message ADE sent its Inbox (the core marks it; a raw one still
  * starts with its block). Shown as a quiet note, never as the user's bubble. */

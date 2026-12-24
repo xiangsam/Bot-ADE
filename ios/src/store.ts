@@ -7,7 +7,7 @@ import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote
 import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
 import type { Agent, ChatItem, Machine } from "./lib/types.ts";
-import { isBoardItem, standing, stripFeed } from "./lib/format.ts";
+import { hasFeed, isBoardItem, standing, stripFeed } from "./lib/format.ts";
 
 export const DEVICE_NAME = "iPhone";
 
@@ -278,7 +278,7 @@ export const openChatId = signal<string | null>(null);
 export const chatLoading = signal(false);
 
 /** The Inbox's feed block before the user's words is context for the bot, not the user's text. */
-const feedless = (items: ChatItem[]) => items.map((it) => (it.kind === "user" && it.text.includes("<shepherd-feed>") ? { ...it, text: stripFeed(it.text) } : it));
+const feedless = (items: ChatItem[]) => items.map((it) => (it.kind === "user" && hasFeed(it.text) ? { ...it, text: stripFeed(it.text) } : it));
 
 // ---- Shepherd's Inbox: every thread's results in one timeline (see lib/inbox.ts) ---------------
 /** The other threads' chats, held while the Inbox shows: opened without becoming the open chat. */

@@ -1,17 +1,18 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
 import { loadTranslate, originalOf, type TranslateSettings } from "./translate";
 import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
-import { Application } from "nsh/desktop";
+import { Application, windowState } from "nsh/desktop";
 import { readFile } from "fs/promises";
 import { dur, reduced } from "./ui/motion";
 import { AlertDialog } from "nsh/base";
-import { relativeTime, stripFeed } from "./lib/format";
+import { hasFeed, relativeTime, stripFeed } from "./lib/format";
 import { splitQuote } from "./lib/quotes";
 import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
 import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
+import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
 import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
 
 export type ViewMode = "chat" | "terminal";
@@ -171,11 +172,11 @@ const CHATS_HELD = 6;
  * closed when they fall out of the held few. (A chat on this Mac is closed when it isn't selected,
  * as the core reads open chats' screens: opening it again is a local call.) */
 const keptOpen = new Set<string>();
-/** Shepherd's threads followed while the Inbox shows (their replies are in it): held, not dropped. */
-const inboxFeeds = new Set<string>();
+/** Chats a pane beside the open one shows (see followChats): held, not dropped. */
+const followed = new Set<string>();
 function holdChat(id: string) {
   chatsHeld = [...chatsHeld.filter((x) => x !== id), id];
-  const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD)).filter((g) => !inboxFeeds.has(g));
+  const gone = chatsHeld.slice(0, Math.max(0, chatsHeld.length - CHATS_HELD)).filter((g) => !followed.has(g));
   if (!gone.length) return;
   chatsHeld = chatsHeld.filter((x) => !gone.includes(x));
   for (const g of gone) {
@@ -185,7 +186,7 @@ function holdChat(id: string) {
 }
 /** Whether a chat is let go of when another is selected: not a remote one still held. */
 function closesOnLeave(id: string): boolean {
-  if (inboxFeeds.has(id)) return false;
+  if (followed.has(id)) return false;
   return !(keptOpen.has(id) && chatsHeld.includes(id) && isRemote(untracked(agentsById)[id]));
 }
 /** Each chat's window, numbered: a page asked for under one window isn't put into the next (a
@@ -461,6 +462,7 @@ export function select(id: string | null, under = false) {
     return;
   }
   keptUnread = null;
+  workOver.set(null);
   if (prev && closesOnLeave(prev)) {
     keptOpen.delete(prev);
     core.call("chat.close", { id: prev }).catch(() => {});
@@ -478,7 +480,6 @@ export function select(id: string | null, under = false) {
     const a = agentsById()[id];
     const ws = selectedWorkspace();
     if (a && ws && a.role !== "bot" && repoKey(a) !== ws) setWorkspace(null);
-    if (a?.role === "bot") lastThreadSig.set(id);
     // Work done outside ADE (a commit from the user's terminal) shows once its agent is looked at.
     if (a?.worktree) refreshWorktreesSoon(a.machine);
     // A remote chat still open and held is current already: no window fetched again.
@@ -491,7 +492,7 @@ export function select(id: string | null, under = false) {
 /** A page of chat rows without the feed block the core puts before the user's messages in
  * Shepherd's Inbox: the bubble, Find, copy and ↑ recall all see what the user typed. */
 function feedless<T extends { items: ChatItem[] }>(r: T): T {
-  if (!r.items.some((it) => it.kind === "user" && it.text.includes("<shepherd-feed>"))) return r;
+  if (!r.items.some((it) => it.kind === "user" && hasFeed(it.text))) return r;
   return { ...r, items: r.items.map((it) => (it.kind === "user" ? { ...it, text: stripFeed(it.text) } : it)) };
 }
 
@@ -543,8 +544,6 @@ export const chatHeld = (id: string) => !chatLoading(id) && !!chatMap[id];
 export function setViewMode(id: string, mode: ViewMode) {
   if (id === selectedId()) uncover();
   viewModes.update((m) => ({ ...m, [id]: mode }));
-  // The bot's chat and terminal are its first tab: ⌘1 / ⌘2 leave Today or Routines.
-  if (agentsById()[id]?.role === "bot") botTabSig.set("chat");
 }
 
 export function toggleViewMode() {
@@ -1058,11 +1057,175 @@ export async function runScript(id: string, name: string) {
   setTimeout(() => void refreshScripts(id), 800);
 }
 
-// ---- the bot's hub: Chat · Today · Routines -------------------------------------------------
-export type BotTab = "chat" | "today" | "routines" | "memory";
-const botTabSig = signal<BotTab>("chat");
-export const botTab = () => botTabSig();
-export const setBotTab = (t: BotTab) => botTabSig.set(t);
+// ---- the pane beside Shepherd's chat: its workers, a project's instructions, routines, memory ---
+export type WorkTab = "work" | "rules" | "routines" | "memory";
+const workTabSig = signal<WorkTab>("work");
+/** The tabs a thread has: Shepherd's own things are beside its main chat; a project's, its instructions. */
+export const workTabs = (a: Agent | undefined): WorkTab[] => (threadKind(a) === "general" ? ["work", "routines", "memory"] : rulesProject(a) ? ["work", "rules"] : ["work"]);
+/** The tab in view: the one chosen, where this thread has it. */
+export const workTab = (a: Agent | undefined): WorkTab => (workTabs(a).includes(workTabSig()) ? workTabSig() : "work");
+export const setWorkTab = (t: WorkTab) => workTabSig.set(t);
+/** The worker opened in the pane, by the thread it was opened from. */
+const workOpenSig = signal<{ thread: string; id: string } | null>(null);
+export const openWorker = (thread: string) => (workOpenSig()?.thread === thread ? workOpenSig()!.id : undefined);
+export function showWorker(thread: string, id: string | null) {
+  batch(() => {
+    workOpenSig.set(id ? { thread, id } : null);
+    if (id) {
+      workTabSig.set("work");
+      setWorkShown(true);
+    }
+  });
+}
+/** Shown or hidden by the user (kept across launches); undefined: shown where it fits. */
+const workChoice = signal<boolean | undefined>(undefined);
+/** From this much room beside the sidebar, it opens by itself: the chat keeps a readable column. */
+export const WORK_ROOMY = 800;
+const workRoom = () => (windowState()?.contentBounds.size.width ?? 1280) - (isSidebarShown() ? sidebarWidth() : 0);
+/** No room for the chat and the pane side by side: the pane takes the chat's place while it shows. */
+export const isWorkOver = () => workRoom() < WORK_CHAT_MIN + PANE_MIN;
+/** Beside this pane the chat keeps more than beside the others: its model, effort and mode menus stay readable. */
+export const WORK_CHAT_MIN = 460;
+/** The thread whose chat it covers: opened by the user, and gone with the thread (never kept, so a
+ * thread opened in a small window shows its chat). */
+const workOver = signal<string | null>(null);
+export const isWorkShown = () => (isWorkOver() ? workOver() !== null && workOver() === selectedId() : (workChoice() ?? workRoom() >= WORK_ROOMY));
+export function setWorkShown(on: boolean) {
+  if (!on) workOver.set(null);
+  if (untracked(isWorkShown) === on) return;
+  if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
+  if (untracked(isWorkOver)) return workOver.set(on ? untracked(selectedId) : null);
+  workChoice.set(on);
+  core.call("prefs.set", { workPane: on }).catch(() => {});
+}
+/** Messages to workers begun in the pane and not sent, by worker. */
+const workDrafts = signal<Record<string, string>>({});
+export const workDraftOf = (id: string) => workDrafts()[id] ?? "";
+export const setWorkDraft = (id: string, text: string) =>
+  workDrafts.update((m) => {
+    const { [id]: _, ...rest } = m;
+    return text ? { ...rest, [id]: text } : rest;
+  });
+/** Shepherd's main chat (a toast's Show). */
+const showMain = () => {
+  const bot = untracked(botAgent);
+  if (!bot) return;
+  select(bot.id);
+  setViewMode(bot.id, "chat");
+};
+
+// ---- project instructions: the user's, added to every task Shepherd dispatches in the project ----
+export interface ProjectRules {
+  text: string;
+  suggested?: { id: string; text: string; ms: number }[];
+}
+const rulesSig = signal<Record<string, ProjectRules>>({});
+/** Read once from the core; false until then, so an empty field is never saved over what is there. */
+const rulesReadSig = signal(false);
+export const rulesRead = () => rulesReadSig();
+export const rulesOf = (project: string | undefined): ProjectRules => (project ? rulesSig()[project] : undefined) ?? { text: "" };
+const putRules = (r: Record<string, ProjectRules> | undefined | null) => {
+  if (!r) return;
+  batch(() => {
+    rulesSig.set(r);
+    rulesReadSig.set(true);
+  });
+};
+export const refreshRules = () => core.call<Record<string, ProjectRules>>("projects.rules").then(putRules, () => {});
+export async function saveRules(project: string, text: string): Promise<boolean> {
+  const r = await run("Couldn't save the instructions", () => core.call<Record<string, ProjectRules>>("projects.setRules", { project, text }));
+  putRules(r);
+  return !!r;
+}
+/** Suggestions answered and on their way: their cards are gone at once, and back if it failed. */
+const rulesAnswered = signal<readonly string[]>([]);
+/** What Shepherd suggests for a project and the user hasn't answered. */
+export const suggestedRules = (project: string | undefined) => (rulesOf(project).suggested ?? []).filter((s) => !rulesAnswered().includes(s.id));
+export async function answerRule(project: string, id: string, add: boolean) {
+  if (untracked(rulesAnswered).includes(id)) return;
+  rulesAnswered.update((l) => [...l, id]);
+  try {
+    // What is typed goes first: the rule is added after it. (Dismissing changes no text.)
+    if (add && !(await flushRules(project))) return void toast(untracked(() => rulesTyped(project) ?? "").length > RULES_MAX ? tr("Shorten the instructions first: they are too long to save.") : tr("The instructions couldn't be saved. Try again."), "error");
+    const rule = untracked(() => rulesOf(project)).suggested?.find((s) => s.id === id)?.text;
+    const r = await run("Couldn't change the instructions", () => core.call<Record<string, ProjectRules>>("projects.answerRule", { project, id, add }));
+    putRules(r);
+    // Typed on while it was added: that text would be saved over the rule, so it gets it too.
+    const typed = untracked(() => rulesTyped(project));
+    if (r && add && rule && typed !== undefined && !typed.includes(rule)) typeRules(project, [typed.trimEnd(), rule].filter(Boolean).join("\n"));
+  } finally {
+    rulesAnswered.update((l) => l.filter((x) => x !== id));
+  }
+}
+
+/** The core's limit (see RULES_MAX there). */
+export const RULES_MAX = 8_000;
+/** Typing stopped this long: saved. */
+const RULES_SAVE_MS = 1_000;
+// What is typed and not saved yet, by project: here and not in the field, so it outlives a look at
+// another thread, a save that failed and one that is slow.
+const rulesTypedSig = signal<Record<string, string>>({});
+const rulesFailedSig = signal<Record<string, boolean>>({});
+const rulesTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const rulesSaving = new Map<string, Promise<boolean>>();
+export const rulesTyped = (project: string): string | undefined => rulesTypedSig()[project];
+export const rulesFailed = (project: string) => !!rulesFailedSig()[project];
+export function typeRules(project: string, text: string) {
+  batch(() => {
+    rulesTypedSig.update((m) => ({ ...m, [project]: text }));
+    rulesFailedSig.update((m) => ({ ...m, [project]: false }));
+  });
+  clearTimeout(rulesTimers.get(project));
+  rulesTimers.set(project, setTimeout(() => void flushRules(project), RULES_SAVE_MS));
+}
+/** Save what is typed, after a save under way. True: nothing is left to save. */
+export async function flushRules(project: string): Promise<boolean> {
+  clearTimeout(rulesTimers.get(project));
+  const running = rulesSaving.get(project);
+  if (running) {
+    await running;
+    return flushRules(project);
+  }
+  const typed = untracked(() => rulesTyped(project));
+  const done = () => {
+    rulesTypedSig.update(({ [project]: _, ...rest }) => rest);
+    rulesFailedSig.update(({ [project]: _, ...rest }) => rest);
+  };
+  if (typed === undefined) return true;
+  if (typed.length > RULES_MAX) return false;
+  if (typed === untracked(() => rulesOf(project)).text) return done(), true;
+  const job = saveRules(project, typed);
+  rulesSaving.set(project, job);
+  const ok = await job;
+  rulesSaving.delete(project);
+  // Typed on meanwhile: that is saved next.
+  if (ok && untracked(() => rulesTyped(project)) === typed) done();
+  else if (ok) rulesTimers.set(project, setTimeout(() => void flushRules(project), RULES_SAVE_MS));
+  else rulesFailedSig.update((m) => ({ ...m, [project]: true }));
+  return ok;
+}
+
+/** The project a thread is for: a project's thread, or a topic named as a project (the core uses it as that). */
+export function rulesProject(t: Agent | undefined): string | undefined {
+  if (threadKind(t) === "project") return t?.thread?.project;
+  const key = threadKind(t) === "custom" ? keyOf(t!.title) : "";
+  return key && rulesSig()[key] ? key : undefined;
+}
+/** Projects Shepherd suggests rules for, with or without a thread. */
+export const ruleAsks = computed(() =>
+  Object.keys(rulesSig())
+    .map((project) => ({ project, n: suggestedRules(project).length, thread: botThreads().find((t) => rulesProject(t) === project) }))
+    .filter((x) => x.n > 0)
+    .sort((x, y) => x.project.localeCompare(y.project)),
+);
+/** A project's instructions, beside its thread (made if there is none yet). */
+export async function openRules(project: string) {
+  const t = untracked(botThreads).find((x) => rulesProject(x) === project);
+  if (t) select(t.id);
+  else if (!(await createThread("", project))) return;
+  setWorkTab("rules");
+  setWorkShown(true);
+}
 
 export type Schedule = { kind: "daily"; time: string } | { kind: "weekdays"; time: string } | { kind: "every"; minutes: number };
 export interface Routine {
@@ -1100,7 +1263,7 @@ export async function removeRoutine(id: string) {
 export async function runRoutineNow(r: Routine) {
   const last = await run(`Couldn't run “${r.title}”`, () => core.call<{ ok: boolean; error?: string }>("routines.run", { id: r.id }));
   if (last && !last.ok) toast(`“${r.title}” didn't reach the bot: ${last.error ?? "unknown error"}`, "error");
-  else if (last) toast(`Sent “${r.title}” to the bot`, "info", { label: "Show", run: () => setBotTab("chat") });
+  else if (last) toast(`Sent “${r.title}” to Shepherd`, "info", { label: "Show", run: showMain });
   void refreshRoutines();
 }
 
@@ -1132,7 +1295,7 @@ export async function setDream(p: { enabled?: boolean; time?: string }): Promise
 export async function dreamNow() {
   const last = await run("Shepherd couldn't dream", () => core.call<Dream["last"]>("dream.run"));
   if (last && !last.ok) toast(`Shepherd couldn't dream: ${last.error ?? "unknown error"}`, "error");
-  else if (last) toast("Shepherd is dreaming", "info", { label: "Show", run: () => setBotTab("chat") });
+  else if (last) toast("Shepherd is dreaming", "info", { label: "Show", run: showMain });
   void refreshDream();
 }
 
@@ -1576,6 +1739,9 @@ function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   return out;
 }
 
+/** Shepherd's workers are listed beside its chat, by project; only without Shepherd are they here. */
+export const workersApart = () => !!botAgent();
+
 /** The worktrees of the chosen workspace (all of them under All), to see and tidy those no agent uses. */
 export const workspaceWorktrees = computed(() => {
   const ws = selectedWorkspace();
@@ -1587,20 +1753,20 @@ export function sidebarOrder(): Agent[] {
   const bot = botRowAgent();
   const s = timeSections();
   // As it shows: the open sections, then what of each folded group shows.
-  const rows = [...OPEN_SECTIONS.flatMap((k) => s[k]), ...foldShown("earlier", [...s.week, ...s.older]), ...foldShown("shepherd", s.shepherd)];
+  const rows = [...OPEN_SECTIONS.flatMap((k) => s[k]), ...foldShown("earlier", [...s.week, ...s.older]), ...(workersApart() ? [] : foldShown("shepherd", s.shepherd))];
   return [...(bot ? [bot] : []), ...rows.flatMap((a) => [a, ...nestedShown(a)])];
 }
 
 // ---- the personal bot -----------------------------------------------------
 /** A thread's kind: a bot from before threads has none, and is the General thread. */
 export const threadKind = (a: Agent | undefined) => a?.thread?.kind ?? "general";
-/** The bot: its General thread (the Inbox), a Claude Code agent in ~/.ade/bot that dispatches and
+/** The bot: its main chat (the General thread), a Claude Code agent in ~/.ade/bot that dispatches and
  * watches the others. Routines and Today's "Ask" go to it. */
 export const botAgent = computed(() => {
   const bots = agents().filter((a) => a.role === "bot" && threadKind(a) === "general");
   return bots.find((a) => a.state !== "ended") ?? bots[0];
 });
-/** Shepherd's threads: the Inbox first, then the latest active. */
+/** Shepherd's threads: the main chat first, then the latest active. */
 export const botThreads = computed(() => {
   const general = botAgent();
   const rest = agents()
@@ -1608,23 +1774,95 @@ export const botThreads = computed(() => {
     .sort((x, y) => y.activityMs - x.activityMs);
   return general ? [general, ...rest] : rest;
 });
-/** The thread last opened: the sidebar's Shepherd row opens it again. */
-const lastThreadSig = signal<string | null>(null);
-/** The sidebar's one Shepherd row: the thread shown (or last opened, else the Inbox), carrying any
- * other thread's need of the user and its unread reply. */
-export const botRowAgent = computed((): Agent | undefined => {
-  const threads = botThreads();
-  const sel = selectedId();
-  const base = threads.find((a) => a.id === sel) ?? threads.find((a) => a.id === lastThreadSig()) ?? threads[0];
-  if (!base) return undefined;
-  const needs = base.state !== "blocked" && threads.some((a) => a.state === "blocked");
-  const unread = !base.unread && threads.some((a) => a.id !== sel && a.unread);
-  // It is Shepherd's row, whichever thread it opens.
-  const title = threads[0]?.title ?? base.title;
-  return needs || unread || title !== base.title ? { ...base, title, ...(needs ? { state: "blocked" as const } : {}), ...(unread ? { unread: true } : {}) } : base;
+/** Shepherd's workers (dispatched, or handed over), but a swarm's own: its coordinator answers for it. */
+export const allWorkers = computed(() => agents().filter((a) => !a.role && a.provider !== "shell" && isManagedAgent(a) && !workerIn(a)));
+/** Whose each worker is, for all threads at once: every row of the sidebar asks. A worker answers to
+ * the thread its news goes to: its project's, else the one that started it, else the main chat (work
+ * with no project). A topic also has those it started in a project. */
+const workIndex = computed(() => {
+  const all = botThreads();
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const byProject = new Map(all.filter((t) => threadKind(t) === "project").map((t) => [t.thread?.project ?? "", t]));
+  const home = new Map<string, Agent>();
+  const workers = new Map<string, Agent[]>();
+  const put = (t: Agent, a: Agent) => {
+    const l = workers.get(t.id);
+    if (l) l.push(a);
+    else workers.set(t.id, [a]);
+  };
+  for (const a of allWorkers()) {
+    const project = projectOf(a);
+    const by = a.by ? byId.get(a.by) : undefined;
+    const t = (project ? byProject.get(project) : undefined) ?? by ?? all[0];
+    if (!t) continue;
+    home.set(a.id, t);
+    put(t, a);
+    if (by && by !== t && threadKind(by) === "custom") put(by, a);
+  }
+  return { home, workers };
 });
-/** Its title in the thread list: the General thread is the Inbox. */
-export const threadTitle = (a: Agent) => (threadKind(a) === "general" ? "Inbox" : a.title);
+export const threadOf = (a: Agent): Agent | undefined => workIndex().home.get(a.id);
+/** A thread's workers. */
+export const workersOf = (t: Agent | undefined): Agent[] => (t && workIndex().workers.get(t.id)) || [];
+const workFacts = (a: Agent) => ({ tree: worktreeById(a.worktree?.id), pr: a.worktree ? pullRequestOf(a.id) : undefined });
+const workGroups = computed(() => new Map([...workIndex().workers].map(([id, list]) => [id, groupWork(list, workFacts)] as const)));
+const NO_WORK = groupWork([], workFacts);
+/** A thread's workers by what comes next about them. */
+export const workOf = (t: Agent | undefined) => (t && workGroups().get(t.id)) || NO_WORK;
+export const workerLine = (a: Agent) => workLine(a, workFacts(a).tree, workFacts(a).pr);
+export const workerGroup = (a: Agent) => workGroup(a, workFacts(a).tree, workFacts(a).pr);
+/** A thread itself waits on the user: its CLI asks or failed, or its last reply asks them to decide. */
+export const threadAsks = (t: Agent) => t.state === "blocked" || t.state === "error" || !!t.asks;
+/** What of a thread needs the user: itself, its workers that ask or failed, and rules suggested for its project. */
+export const needsIn = (t: Agent) => (threadAsks(t) ? 1 : 0) + workOf(t).needs.length + (ruleAsks().some((r) => r.thread?.id === t.id) ? 1 : 0);
+/** What the Work pane beside a thread has under Needs you: beside the main chat, everyone's, each once. */
+export function needsBeside(t: Agent | undefined): number {
+  if (!t) return 0;
+  if (threadKind(t) !== "general") return needsIn(t);
+  const all = botThreads();
+  return new Set(all.flatMap((x) => workOf(x).needs.map((a) => a.id))).size + all.filter((x) => x !== t && threadAsks(x)).length + ruleAsks().length;
+}
+
+// ---- Shepherd's threads in the sidebar -----------------------------------------------------------
+const threadsOpenSig = signal(true);
+export const threadsOpen = () => threadsOpenSig();
+export const setThreadsOpen = (on: boolean) => threadsOpenSig.set(on);
+const allThreadsSig = signal(false);
+export const allThreadsShown = () => allThreadsSig();
+export const setAllThreadsShown = (on: boolean) => allThreadsSig.set(on);
+/** How many show at rest: the latest, and any other that has something to say. */
+const THREADS_AT_REST = 6;
+/** The rows under Shepherd's own (the main chat): projects, then topics, each by name so a row
+ * keeps its place while its thread works. Under a thread, the worker of its that is open (`main`:
+ * under Shepherd's own). Folded: only the one open. */
+export const threadRows = computed((): { rows: { thread: Agent; worker?: Agent }[]; main?: Agent; more: number; total: number } => {
+  const [general, ...all] = botThreads();
+  const sel = selectedId();
+  const open = sel ? allWorkers().find((a) => a.id === sel && !a.pinned) : undefined;
+  const home = open && threadOf(open);
+  const loud = (t: Agent) => t.id === sel || t === home || t.unread || t.state === "working" || needsIn(t) > 0;
+  const folded = !threadsOpenSig();
+  const kept = folded ? all.filter((t) => t.id === sel || t === home) : allThreadsSig() ? all : all.filter((t, i) => i < THREADS_AT_REST || loud(t));
+  const rank = (t: Agent) => (threadKind(t) === "project" ? 0 : 1);
+  const rows = [...kept].sort((x, y) => rank(x) - rank(y) || x.title.localeCompare(y.title) || (x.id < y.id ? -1 : 1));
+  return {
+    rows: rows.map((thread) => ({ thread, ...(thread === home && open ? { worker: open } : {}) })),
+    ...(open && home === general ? { main: open } : {}),
+    more: folded ? 0 : all.length - kept.length,
+    total: all.length,
+  };
+});
+/** Shepherd's own row: the main chat. */
+export const botRowAgent = botAgent;
+/** What the folded threads hide: how many need the user, or that one has a reply they haven't read. */
+export const foldedCue = computed((): number | "unread" | undefined => {
+  if (threadsOpenSig()) return undefined;
+  const shown = new Set(threadRows().rows.map((r) => r.thread.id));
+  const rest = botThreads().slice(1).filter((t) => !shown.has(t.id));
+  return rest.filter((t) => needsIn(t) > 0).length || (rest.some((t) => t.unread) ? "unread" : undefined);
+});
+/** Its title where threads are named: the main chat is Shepherd itself. */
+export const threadTitle = (a: Agent) => (threadKind(a) === "general" ? "Shepherd" : a.title);
 
 /** A new thread, opened. A workspace's folder (`project`) makes (or opens) that project's thread;
  * so does a name that is one of the user's projects; anything else, a thread on that topic. */
@@ -1633,6 +1871,7 @@ export async function createThread(title: string, project?: string) {
   if (!a) return;
   putAgent(a);
   select(a.id);
+  return a;
 }
 
 /** The agents Shepherd's replies may name (its workers), as id and title: the same array while
@@ -1688,21 +1927,20 @@ export function takeBack(id: string, say = false) {
   if (say) toast("You took it over from Shepherd");
 }
 
-/** The Inbox follows every thread: their chats open while it shows (each once), closed after. */
-export function followInboxFeeds(ids: readonly string[]) {
+/** Chats read while a pane shows them (the worker opened beside Shepherd's chat), closed after. */
+export function followChats(ids: readonly string[]) {
   for (const id of ids) {
-    if (inboxFeeds.has(id)) continue;
-    inboxFeeds.add(id);
+    if (followed.has(id)) continue;
+    followed.add(id);
     // Opened again even when held: a chat closed meanwhile wasn't kept current.
     if (!chatOpening.has(id) && id !== untracked(selectedId)) void openChat(id);
   }
-  for (const id of [...inboxFeeds]) {
+  for (const id of [...followed]) {
     if (ids.includes(id)) continue;
-    inboxFeeds.delete(id);
+    followed.delete(id);
     if (id !== untracked(selectedId)) core.call("chat.close", { id }).catch(() => {});
   }
 }
-export const leaveInboxFeeds = () => followInboxFeeds([]);
 
 /** Where the Inbox's composer sends: a thread picked with "#", or the one a reply quotes (with
  * its text; `bubble` is that bubble's key). Null: the Inbox's own agent. */
@@ -1732,7 +1970,7 @@ function backToDraft(id: string, text: string, images = false, was?: { original:
   const said = splitQuote(text, images);
   const inbox = threadKind(a) === "general";
   if (!said.quote || (inbox ? untracked(inboxTargetSig) : untracked(replyQuotes)[id])) return own(text);
-  if (inbox) setInboxTarget({ id, title: "Inbox", quote: said.quote });
+  if (inbox) setInboxTarget({ id, title: "Shepherd", quote: said.quote });
   else setReplyQuote(id, said.quote);
   return own(said.text);
 }
@@ -1763,7 +2001,6 @@ export async function archiveThread(id: string) {
   const general = botAgent();
   if (!general || general.id === id) return;
   if (selectedId() === id) select(general.id);
-  if (lastThreadSig() === id) lastThreadSig.set(null);
   await archiveAgent(id, "threads.archive");
 }
 
@@ -1809,9 +2046,12 @@ export function selectNumber(n: number) {
   select(a.id);
 }
 
-/** Moves the selection to the next or previous agent in sidebar order. */
+/** Moves the selection to the next or previous agent in sidebar order, through Shepherd's threads. */
 export function selectAdjacent(delta: 1 | -1) {
-  const order = sidebarOrder();
+  const t = threadRows();
+  const under = [...(t.main ? [t.main] : []), ...t.rows.flatMap((r) => [r.thread, ...(r.worker ? [r.worker] : [])])];
+  const all = sidebarOrder();
+  const order = botRowAgent() ? [all[0], ...under, ...all.slice(1)] : all;
   if (!order.length) return;
   const i = order.findIndex((a) => a.id === selectedId());
   // From a selection the list doesn't show, ↓ starts at the top and ↑ at the bottom.
@@ -2034,9 +2274,10 @@ export async function retryUnsent(id: string, key: string, how: "retry" | "edit"
   }
 }
 
-export async function sendMessage(id: string, text: string, images: string[] = []) {
+/** `steer`: a word to one of Shepherd's workers from the pane beside its chat; it stays Shepherd's. */
+export async function sendMessage(id: string, text: string, images: string[] = [], o: { steer?: boolean } = {}) {
   // The user writing to an agent takes it back from Shepherd.
-  takeBack(id);
+  if (!o.steer) takeBack(id);
   // A slash command goes now: the CLI handles it at once or queues it itself. Anything else waits
   // while the agent works, behind messages already waiting, or behind one still on its way.
   const a = agentsById()[id];
@@ -2546,9 +2787,9 @@ export function setSidebarWidth(w: number, save = false) {
 }
 
 // ---- side pane widths (Changes, Files) -------------------------------------
-export type SidePane = "changes" | "files" | "swarm" | "browser";
+export type SidePane = "changes" | "files" | "swarm" | "browser" | "work";
 export const PANE_MIN = 300;
-export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400, swarm: 380, browser: 560 };
+export const PANE_DEFAULT: Record<SidePane, number> = { changes: 360, files: 400, swarm: 380, browser: 560, work: 340 };
 /** The chat keeps at least this much beside a pane, however wide it is dragged. */
 export const CHAT_MIN = 380;
 const paneW = signal<Record<SidePane, number>>({ ...PANE_DEFAULT });
@@ -3058,9 +3299,11 @@ async function refreshAll() {
     core.call("providers.efforts").then((e) => providerEfforts.set(e ?? {}), () => {});
     loadModels(true);
     void loadTranslate();
+    void refreshRules();
     core.call("prefs.get").then((p) => {
       if (typeof p?.sidebarWidth === "number") sidebarW.set(clampSidebar(p.sidebarWidth));
-      for (const k of ["changes", "files", "swarm", "browser"] as const)
+      if (typeof p?.workPane === "boolean") workChoice.set(p.workPane);
+      for (const k of ["changes", "files", "swarm", "browser", "work"] as const)
         if (typeof p?.paneWidths?.[k] === "number") paneW.update((m) => ({ ...m, [k]: clampPane(p.paneWidths[k]) }));
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
       if (p?.lastWhere === "local" || p?.lastWhere === "worktree") lastWhereSig.set(p.lastWhere);
@@ -3194,6 +3437,7 @@ export function startStore() {
     for (const a of d.agents) if (a.role === "script") noteRunEnded(a);
     for (const a of moved) refreshWorktreesSoon(a.machine);
   }));
+  core.on("projectRules", (d: { rules: Record<string, ProjectRules> }) => putRules(d?.rules));
   // This Mac's (no machine named) or one machine's: only that one is asked again.
   core.on("worktrees", (d: { machine?: string } | undefined) => void refreshWorktrees(d?.machine ?? "local"));
   core.on("machines", (d: { machines: Machine[]; pendingRevokes?: PendingRevoke[] }) => {
@@ -3293,7 +3537,7 @@ export function startStore() {
     });
     prunePending(d.id);
     // (A chat closed here and held as it was is read again when it is next opened.)
-    if (gap && !d.id.includes("/sub/") && !chatOpening.has(d.id) && (d.id === untracked(selectedId) || keptOpen.has(d.id) || inboxFeeds.has(d.id))) void openChat(d.id);
+    if (gap && !d.id.includes("/sub/") && !chatOpening.has(d.id) && (d.id === untracked(selectedId) || keptOpen.has(d.id) || followed.has(d.id))) void openChat(d.id);
     if (d.items.some((it) => it.kind === "user" && !isBoardItem(it) && !userMarksOf(d.id).some((u) => u.id === it.id))) refreshMarks(d.id);
   });
   core.start();

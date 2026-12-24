@@ -132,7 +132,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile" | "botHeard">>;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile" | "withProjectRules" | "repoAt" | "remoteWorker" | "botHeard">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -331,10 +331,24 @@ export class Hub {
     if (spec.prefix && str(p.id) && !split(p.id)) this.#resolvePrefix(p);
     // The bot's dispatch, on any machine: the user's worker profile says what runs it.
     if (m === "cli.dispatch" && via === "cli" && this.#o.mgr.applyWorkerProfile) p = this.#o.mgr.applyWorkerProfile(p);
+    // And what the user wrote for every worker in that project goes with the task (in it, so a machine
+    // with an older core has it too).
     const link = this.#target(spec, p);
+    if (m === "cli.dispatch" && via === "cli" && this.#o.mgr.withProjectRules) p = this.#o.mgr.withProjectRules(p, link ? this.#trees(link) : undefined);
     if (!link) return this.#local(m, p, via);
     if (spec.route === "L" || spec.route === "X") throw err("That works only for agents on this Mac.", "remote_unsupported");
     return this.#forward(link, m, p, spec, via);
+  }
+
+  /** A machine's worktrees as last heard. */
+  #trees(link: Link): { path: string; repo: string }[] {
+    return ((link.cache.get("worktrees.list") as any[]) ?? []).filter((w) => obj(w) && str(w.path) && str(w.repo));
+  }
+
+  /** A remote agent with what this Mac knows of it: the thread that started it, and its project. */
+  #known(a: any): any {
+    const w = obj(a) && str(a.id) ? this.#o.mgr.remoteWorker?.(a.id) : undefined;
+    return w ? { ...a, ...w } : a;
   }
 
   /** A request without an id (the terminal's input, resize and detach): nothing is answered. */
@@ -547,7 +561,11 @@ export class Hub {
     // Its app places rows by their `at` (see the daemon's chat.open).
     if (m === "chat.open") q.at = true;
     if (m === "chat.output" && q.offset == null && q.limit == null) return this.#output(link, t, q);
-    const r = await this.#call(link, t, m, q);
+    const r = await this.#call(link, t, m, q).catch((e: any) => {
+      // A core from before work without a project asks for a folder.
+      if (m === "cli.dispatch" && p.scratch === true && /must be an absolute path/.test(String(e?.message))) throw err(`ADE on ${link.rec.name} is too old for work with no project: update it there, or start this on another machine.`, "remote_unsupported");
+      throw e;
+    });
     const chat = m === "chat.subagent" ? ns(slug, `${q.id}/sub/${q.ref}`) : m === "chat.subagent.page" ? String(p.key) : str(p.id) ? p.id : "";
     const out: any = spec.reply ? spec.reply(r, slug, link.rec.name, this.#rewrite(link, chat)) : r;
     if (REMOTE_AGENT.has(m) && obj(out) && str(out.id) && link.agents) link.agents = [...link.agents.filter((a) => a?.id !== out.id), out];
@@ -562,10 +580,13 @@ export class Hub {
     if (m === "cli.dispatch" && obj(out) && str(out.id)) {
       this.#recordWorker(link, out.id);
       // Which of Shepherd's threads dispatched it, and its project's thread: where its news goes.
-      this.#o.mgr.recordRemoteWorker?.(out.id, str(p.caller) ? p.caller : undefined, String(p.repo ?? ""));
+      const repo = String(p.repo ?? "");
+      this.#o.mgr.recordRemoteWorker?.(out.id, str(p.caller) ? p.caller : undefined, this.#o.mgr.repoAt?.(repo, this.#trees(link)) ?? repo, String(p.task ?? ""));
+      // Its first events came before this was known.
+      this.#emitAgents();
     }
     if (via === "cli") this.#o.log(`bot ${m} → ${slug}`);
-    return out;
+    return REMOTE_AGENT.has(m) ? this.#known(out) : out;
   }
 
   /** A long tool output, a page at a time, put together as the app has always had it. */
@@ -634,8 +655,11 @@ export class Hub {
     }
     const out = (spec.reply ? spec.reply(r, link.rec.slug, link.rec.name, this.#rewrite(link, "")) : r) as any[];
     if (!Array.isArray(out)) return [];
-    if (m === "agents.list") link.agents = out;
-    else if (CACHED.has(m)) link.cache.set(m, out);
+    if (m === "agents.list") {
+      link.agents = out;
+      return out.map((a) => this.#known(a));
+    }
+    if (CACHED.has(m)) link.cache.set(m, out);
     return out;
   }
 
@@ -751,7 +775,7 @@ export class Hub {
         const byId = new Map((link.agents ?? []).map((a) => [a.id, a]));
         for (const a of fresh) byId.set(a.id, a);
         link.agents = [...byId.values()];
-        this.#o.emit("agents", { agents: fresh });
+        this.#o.emit("agents", { agents: fresh.map((a) => this.#known(a)) });
       }
       this.#followWorkers(link, fresh);
       return;
@@ -840,8 +864,8 @@ export class Hub {
   /** A machine's agents as the app sees them: marked when it is out of reach, gone once removed. */
   #slice(link: Link): any[] {
     if (link.state === "removing" || !link.agents) return [];
-    if (link.state === "online") return link.agents;
-    return link.agents.map((a) => ({ ...a, machineState: "offline" }));
+    if (link.state === "online") return link.agents.map((a) => this.#known(a));
+    return link.agents.map((a) => ({ ...this.#known(a), machineState: "offline" }));
   }
 
   // ---- images (C1, M6) --------------------------------------------------------------

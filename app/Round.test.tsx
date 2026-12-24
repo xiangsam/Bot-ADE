@@ -56,10 +56,11 @@ test("a quote finds the nearest earlier message that says it", () => {
 });
 
 for (const colorScheme of ["light", "dark"] as const)
-  test(`the Inbox: current steps, the worker's model, the offered answer, a quote's way back (${colorScheme})`, async () => {
+  test(`the main chat: current steps, the worker's model, the offered answer, a quote's way back (${colorScheme})`, async () => {
     const app = await open("test/RemoteAgentHarness.tsx", { ...OPTS, colorScheme });
     await round(app);
-    expect(app.texts()).toContain("#app · Read the parser's tests");
+    // #app's own step is its thread's, not this conversation's.
+    expect(app.texts()).not.toContain("#app · Read the parser's tests");
     await app.press("label:In reply to: A worker has the login form; it works in ade/login.");
     await app.waitFor("text:Fix login · Run the login tests");
     expect(app.texts()).toContain("Opus 5.6 · High");

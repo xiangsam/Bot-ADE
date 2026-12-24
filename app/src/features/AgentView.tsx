@@ -5,7 +5,7 @@ import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import type { Agent } from "../lib/core";
 import { modelLabel } from "../ui/Meter";
-import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, botTab, interrupt, setBotTab, type BotTab, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isBrowserShown, toggleBrowser, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, interrupt, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isWorkShown, isWorkOver, setWorkShown, needsBeside, isBrowserShown, toggleBrowser, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { PickIcon, type PickItem } from "../ui/PickMenu";
@@ -25,10 +25,9 @@ import { InboxView, isInboxAgent } from "./Inbox";
 import { Composer, EndedBar, PromptCard } from "./Composer";
 import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
-import { Segmented } from "../ui/Segmented";
-import { BotDocsView, RoutinesView, TodayView } from "./BotHub";
+import { WorkPane } from "./Work";
+import { tr } from "../lib/i18n";
 import { TasksButton } from "./Tasks";
-import { ThreadPane } from "./Threads";
 import { Toasts } from "./Shell";
 import { tip } from "../ui/Tip";
 import { swarmOf } from "../lib/swarms";
@@ -69,6 +68,13 @@ function Toolbar(props: { id: string }) {
   const dirty = () => gitStateOf(props.id)?.dirty ?? 0;
   const project = () => a()?.worktree?.repoName ?? a()?.project ?? "";
   const tree = () => worktreeById(a()?.worktree?.id);
+  /** In a small window the Work pane lies where the chat or terminal is: either button brings it back. */
+  const covered = () => a()?.role === "bot" && isWorkShown() && isWorkOver();
+  /** What the hidden Work pane would show under Needs you: everyone's beside the main chat. */
+  const workNeeds = () => {
+    const t = a();
+    return t?.role === "bot" ? needsBeside(t) : 0;
+  };
   return (
     <View
       desktop={{ windowDrag: true }}
@@ -81,7 +87,7 @@ function Toolbar(props: { id: string }) {
         {/* The bot's folder is its own business: its header is its face and "Shepherd ⌄". */}
         <If when={a()?.role === "bot"}>
           <ShepherdAvatar size={22} mood={moodOf(steady(a()))} />
-          {/* A thread other than the Inbox: whose it is, then its own title. */}
+          {/* A project's or a topic's thread: whose it is, then its own title. */}
           <If when={threadKind(a()) !== "general"}>
             <Text class="shrink-0 pl-1 text-[13px] text-muted-foreground">Shepherd</Text>
             <Text class="text-[13px] text-faint">/</Text>
@@ -150,27 +156,9 @@ function Toolbar(props: { id: string }) {
       <View class="flex-1" />
       {/* No Interrupt here: in the chat the running strip's Stop does it, and in the terminal the
           CLI's own Esc or Ctrl+C (and Agent ▸ Interrupt). */}
-      {/* The bot's view is a hub: its chat, today's agents, its routines (⌘2 still shows its terminal). */}
-      <If when={a()?.role === "bot"}>
-        <Segmented<BotTab>
-          label="Shepherd"
-          // Its terminal (⌘2) is none of these: Chat then brings the chat back.
-          value={botTab() === "chat" && !chat() ? undefined : botTab()}
-          onChange={(v) => {
-            setBotTab(v);
-            if (v === "chat") setViewMode(props.id, "chat");
-          }}
-          options={[
-            { value: "chat", label: "Chat" },
-            { value: "today", label: "Today" },
-            { value: "routines", label: "Routines" },
-            { value: "memory", label: "Memory" },
-          ]}
-        />
-      </If>
-      <If when={a()?.provider !== "shell" && a()?.role !== "bot"}>
-        <IconButton icon="chat" label="Chat" shortcut={keyLabel("chat")} tone="muted" selected={chat()} onPress={() => setViewMode(props.id, "chat")} />
-        <IconButton icon="terminal" label="Terminal" shortcut={keyLabel("terminal")} tone="muted" selected={!chat()} onPress={() => setViewMode(props.id, "terminal")} />
+      <If when={a()?.provider !== "shell"}>
+        <IconButton icon="chat" label="Chat" shortcut={keyLabel("chat")} tone="muted" selected={chat() && !covered()} onPress={() => (covered() && setWorkShown(false), setViewMode(props.id, "chat"))} />
+        <IconButton icon="terminal" label="Terminal" shortcut={keyLabel("terminal")} tone="muted" selected={!chat() && !covered()} onPress={() => (covered() && setWorkShown(false), setViewMode(props.id, "terminal"))} />
       </If>
       <If when={!a()?.role && scripts().length > 0}>
         <PickIcon
@@ -188,6 +176,18 @@ function Toolbar(props: { id: string }) {
       </If>
       <If when={swarmOf(a())}>
         <IconButton icon="swarm" label={isSwarmShown() ? "Hide Swarm" : "Show Swarm"} tone="muted" selected={isSwarmShown()} onPress={() => toggleSwarm()} />
+      </If>
+      <If when={a()?.role === "bot"}>
+        <IconButton
+          icon="list"
+          label={tr(isWorkShown() ? "Hide Work" : "Show Work")}
+          shortcut={keyLabel("work")}
+          a11y={!isWorkShown() && workNeeds() ? `${tr("Show Work")}, ${tr(workNeeds() === 1 ? "%{n} needs you" : "%{n} need you", { n: workNeeds() })}` : undefined}
+          tone="muted"
+          dot={!isWorkShown() && workNeeds() > 0 ? "warning" : false}
+          selected={isWorkShown()}
+          onPress={() => setWorkShown(!isWorkShown())}
+        />
       </If>
       <If when={a()?.role !== "bot" && a()?.cwd}>
         <IconButton
@@ -255,8 +255,7 @@ function scriptItems(id: string, list: ProjectScript[]): PickItem[] {
 /** The content cross-fades when the view switches between chat and terminal. */
 function Body(props: { id: string }) {
   const m = createMotion();
-  const isBot = computed(() => agentById(props.id)?.role === "bot");
-  const view = computed(() => (isBot() && botTab() !== "chat" ? botTab() : viewModeOf(props.id)));
+  const view = computed(() => viewModeOf(props.id));
   const chatMade = signal(false);
   effect(() => {
     if (view() === "chat") chatMade.set(true);
@@ -281,15 +280,6 @@ function Body(props: { id: string }) {
       <If when={view() === "terminal"}>
         <TerminalPane agentId={props.id} />
         <Toasts strip />
-      </If>
-      <If when={view() === "today"}>
-        <TodayView />
-      </If>
-      <If when={view() === "routines"}>
-        <RoutinesView />
-      </If>
-      <If when={view() === "memory"}>
-        <BotDocsView />
       </If>
     </View>
   );
@@ -406,16 +396,18 @@ function ChatBody(props: { id: string; shown: boolean }) {
 }
 
 export function AgentView(props: { id: string }) {
-  // The width of the chat's area: Shepherd's thread pane opens unfolded when it fits beside the messages.
-  const room = signal(0);
+  const work = () => isWorkShown() && agentById(props.id)?.role === "bot";
   return (
     <View class="flex-1 bg-background">
       <Toolbar id={props.id} />
-      <View class="min-h-0 flex-1 flex-row" onLayout={(e) => room.set(e.bounds.size.width)}>
-        <Body id={props.id} />
-        {/* Shepherd's threads, a pane at the top right of its chat: not over its terminal, Today or Routines. */}
-        <If when={agentById(props.id)?.role === "bot" && botTab() === "chat" && viewModeOf(props.id) === "chat"}>
-          <ThreadPane room={room} />
+      <View class="min-h-0 flex-1 flex-row">
+        {/* In a small window the Work pane takes the chat's place; the chat stays made behind it. */}
+        <View class={work() && isWorkOver() ? "hidden" : "min-w-0 flex-1"} accessibilityElementsHidden={work() && isWorkOver()}>
+          <Body id={props.id} />
+        </View>
+        {/* Beside a Shepherd thread: its workers, and what belongs to it. */}
+        <If when={work()}>
+          <WorkPane id={props.id} />
         </If>
         <If when={isSwarmShown() && swarmOf(agentById(props.id))}>
           <SwarmPanel swarm={swarmOf(agentById(props.id))!} />

@@ -57,7 +57,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, toggleBrowser, toggleArch, archShown, archTarget, archProjects, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, placeKey, workspaces, machineName, type StartPlace } from "../store";
+  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, isWorkShown, setWorkShown, toggleBrowser, toggleArch, archShown, archTarget, archProjects, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, placeKey, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -513,6 +513,7 @@ export function CommandPalette() {
       if (!away && a.sessionId && !a.role && a.provider !== "shell") list.push({ id: "fork", label: `Fork Conversation “${a.title}”`, group: "Actions" });
       if (!away && !a.scratch && a.role !== "bot") list.push({ id: "changes", label: "Show Changes", group: "Actions", shortcut: shortcutOf("changes"), keywords: ["diff", "git"] });
       if (!away && a.role !== "bot") list.push({ id: "browser", label: "Show Browser", group: "Actions", shortcut: shortcutOf("browser"), keywords: ["web", "page", "localhost", "server", "port", "preview"] });
+      if (a.role === "bot") list.push({ id: "work", label: isWorkShown() ? "Hide Work" : "Show Work", group: "Actions", shortcut: shortcutOf("work"), keywords: ["workers", "shepherd", "routines", "notes", "instructions"] });
       const step = away ? undefined : gitStep(a);
       if (step) list.push({ id: "git", label: step.label, group: "Actions", keywords: ["git", "commit", "push", "pull request"] });
       // (The Inbox has no find bar.)
@@ -554,6 +555,7 @@ export function CommandPalette() {
     else if (id === "shortcuts") setShortcutsOpen(true);
     else if (id === "changes" && a) showChanges(a.id);
     else if (id === "browser") toggleBrowser(true);
+    else if (id === "work") setWorkShown(!isWorkShown());
     else if (id === "arch") toggleArch();
     else if (id.startsWith("arch:")) showArch(id.slice(5));
     else if (id === "git" && a) gitStep(a)?.onSelect();
@@ -632,7 +634,7 @@ const SETTINGS_PANES: { id: SettingsPane; label: string; keywords: string[] }[] 
   { id: "advanced", label: "Advanced", keywords: ["data", "logs", "cache", "herdr"] },
 ];
 
-const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive", changes: "diff", browser: "browser", arch: "blocks", find: "search", shortcuts: "command", unsnooze: "bell" };
+const ACTION_ICONS: Record<string, IconName> = { new: "plus", archived: "tray", sessions: "terminal", fork: "branch", toggle: "terminal", interrupt: "stop", archive: "archive", changes: "diff", browser: "browser", work: "list", arch: "blocks", find: "search", shortcuts: "command", unsnooze: "bell" };
 
 /** One palette row: an agent's mark and project, or an action's icon, and its shortcut. */
 function PaletteRow(props: { entry: CommandEntry; hit?: MessageHit }) {

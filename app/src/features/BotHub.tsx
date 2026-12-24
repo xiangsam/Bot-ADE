@@ -1,7 +1,6 @@
-// The bot's own view has three parts (Chat · Today · Routines). Today: how every agent is doing,
-// in four numbers and today's list by repo, and what last night's dream changed. Routines: the
-// built-in nightly dream, then prompts the bot gets on a schedule, as Reminders lists them. The
-// chat is the bot's ordinary chat.
+// Shepherd's own things, tabs of the pane beside its main chat (features/Work.tsx). Routines: the
+// built-in nightly dream, then prompts it gets on a schedule, as Reminders lists them. Notes: what
+// it wrote down, about the projects and about the user.
 import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
@@ -9,10 +8,8 @@ import { markdownClasses } from "../ui/markdown";
 import { Segmented } from "../ui/Segmented";
 import { AlertDialog, Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import type { Agent } from "../lib/core";
-import { listTime } from "../lib/format";
+import { tr } from "../lib/i18n";
 import {
-  agents,
   botAgent,
   readProjectFile,
   dream,
@@ -20,180 +17,26 @@ import {
   refreshDream,
   refreshRoutines,
   removeRoutine,
-  repoKey,
   routines,
   runRoutineNow,
   saveRoutine,
-  select,
-  sendMessage,
-  isSending,
-  setBotTab,
   setDream,
   type Dream,
   type Routine,
   type Schedule,
 } from "../store";
-import { Button } from "../ui/Button";
-import { Icon, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
-import type { Mood } from "../ui/shepherd";
+import { Button, IconButton } from "../ui/Button";
+import { Icon } from "../ui/Icon";
 import { PickDown } from "../ui/PickMenu";
-import { keyLabel } from "../lib/commands";
-import { stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { Toggle } from "../ui/Toggle";
 
 const DAY = 86_400_000;
-/** Idle this long, it's stale: worth archiving, or a look. */
-const STALE_MS = 3 * DAY;
-
-const workers = () => agents().filter((a) => !a.role);
-const isStale = (a: Agent, now: number) => (a.state === "idle" || a.state === "done") && now - a.activityMs > STALE_MS;
-
-// ---- Today -------------------------------------------------------------------------------------
-
 /** What last night's dream changed, as one line: a summary from the last 18 hours, else nothing. */
 export function lastNight(d: Dream | null, now: number): string | undefined {
   const l = d?.last;
   if (!l || !l.summary || l.skipped || now - l.at > 18 * 3_600_000) return undefined;
   return l.summary.replace(/\s*\n\s*/g, " ");
-}
-
-export function TodayView() {
-  void refreshDream();
-  // The clock, each minute: Today and Stale move on while the tab stays open.
-  const clock = signal(Date.now());
-  effect(() => {
-    const id = setInterval(() => clock.set(Date.now()), 60_000);
-    return () => clearInterval(id);
-  });
-  const startOfDay = () => new Date(clock()).setHours(0, 0, 0, 0);
-  const counts = computed(() => {
-    const now = clock();
-    const l = workers().filter((a) => a.state !== "ended");
-    return {
-      running: l.filter((a) => a.state === "working" || a.state === "starting").length,
-      needs: l.filter((a) => a.state === "blocked" || a.state === "error").length,
-      idle: l.filter((a) => (a.state === "idle" || a.state === "done") && !isStale(a, now)).length,
-      stale: l.filter((a) => isStale(a, now)).length,
-    };
-  });
-  // Shepherd over its herd: asleep with the bot stopped; a paw up while agents need you; at
-  // work while they run; pleased once they've all finished.
-  const herd = computed((): { mood: Mood; line: string } => {
-    const c = counts();
-    const n = (k: number) => `${k} agent${k === 1 ? "" : "s"}`;
-    if (!botAgent() || botAgent()!.state === "ended") return { mood: "sleep", line: "Shepherd is asleep. Start it from the sidebar to hand it work." };
-    if (botAgent()!.state === "error") return { mood: "sad", line: `Shepherd stopped with an error. Its terminal (${keyLabel("terminal") || "View ▸ Terminal"}) says why.` };
-    if (c.needs) return { mood: "alert", line: `${n(c.needs)} need${c.needs === 1 ? "s" : ""} you.` };
-    if (c.running) return { mood: "work", line: `Herding ${n(c.running)} at work.` };
-    if (c.idle) return { mood: "happy", line: `${n(c.idle)} finished. Nothing needs you.` };
-    return { mood: "sit", line: "All quiet. Ask Shepherd for anything." };
-  });
-  const groups = () => {
-    const today = workers().filter((a) => a.activityMs >= startOfDay());
-    const by = new Map<string, Agent[]>();
-    for (const a of today) by.set(repoKey(a), [...(by.get(repoKey(a)) ?? []), a]);
-    return [...by.entries()].map(([key, list]) => ({ key, name: list[0]!.worktree?.repoName ?? list[0]!.project, list }));
-  };
-  const tidy = () => {
-    const bot = botAgent();
-    // Once: while it goes, or the bot works on it, a second press would ask twice.
-    if (!bot || isSending(bot.id) || bot.state === "working") return;
-    void sendMessage(
-      bot.id,
-      "Tidy up: read `ade overview`, then tell me which agents look finished, stale or duplicated and could be archived, and which need me. Don't archive anything until I say so.",
-    );
-    setBotTab("chat");
-  };
-  return (
-    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-6 px-6 pb-10 pt-6">
-      <View class="flex-row items-center gap-3 px-1" accessibilityLabel={herd().line}>
-        <ShepherdAvatar size={56} mood={herd().mood} />
-        <Text class="flex-1 text-[14px] leading-[20px] text-foreground">{herd().line}</Text>
-      </View>
-      <If when={lastNight(dream(), clock())}>
-        <View class="flex-row items-start gap-2 px-1" accessible accessibilityLabel={`Last night: ${lastNight(dream(), clock())}`}>
-          <View class="mt-[3px]">
-            <Icon name="moon" size={12} tint={tint("faint")} />
-          </View>
-          <Text class="min-w-0 flex-1 text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 2 }}>
-            {`Last night: ${lastNight(dream(), clock())}`}
-          </Text>
-        </View>
-      </If>
-      <View class="flex-row overflow-hidden rounded-[10px] border border-line bg-card" accessibilityLabel="Agents now">
-        <Stat label="Running" value={counts().running} />
-        <Stat label="Needs You" value={counts().needs} tone={counts().needs ? "warning" : undefined} />
-        <Stat label="Idle" value={counts().idle} />
-        <Stat label="Stale" value={counts().stale} tone={counts().stale ? "muted-strong" : undefined} last />
-      </View>
-      <If
-        when={groups().length}
-        else={<Text class="px-4 text-[13px] text-muted-foreground">No agent has worked today.</Text>}
-      >
-        {/* One quiet list, as the sidebar: repo names as headers, plain rows under them. */}
-        <View class="gap-3" role="list" accessibilityLabel="Today's agents">
-          <Each of={groups()} key={(g) => g.key}>
-            {(g) => (
-              <View class="gap-0.5">
-                <Text role="header" class="px-4 pb-0.5 text-[12px] font-semibold text-muted-foreground">
-                  {g().name}
-                </Text>
-                <Each of={g().list} key={(a) => a.id}>
-                  {(a) => (
-                    <View
-                      role="button"
-                      focusable
-                      onPress={() => select(a().id)}
-                      accessibilityLabel={`${a().title}, ${statusOf(a(), clock()) || "idle"}, ${listTime(a().activityMs)}`}
-                      class="h-[30px] flex-row items-center gap-2.5 rounded-[6px] px-4 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <ProviderGlyph provider={a().provider} size={13} active={a().state !== "ended"} />
-                      <Text class="min-w-0 flex-1 text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-                        {a().title}
-                      </Text>
-                      <If when={statusOf(a(), clock())}>
-                        <Text class={`text-[12px] ${a().state === "blocked" || a().state === "error" ? "text-warning-text" : "text-muted-foreground"}`}>
-                          {statusOf(a(), clock())}
-                        </Text>
-                      </If>
-                      <Text class="w-[64px] text-right text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}>
-                        {listTime(a().activityMs)}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-      <View class="flex-row">
-        <Button label="Ask Shepherd to Tidy Up" onPress={tidy} disabled={!botAgent() || botAgent()!.state === "ended" || botAgent()!.state === "error" || botAgent()!.state === "working" || isSending(botAgent()!.id)} />
-      </View>
-    </Scroll>
-  );
-}
-
-function Stat(props: { label: string; value: number; tone?: "warning" | "muted-strong"; last?: boolean }) {
-  return (
-    <View class={`flex-1 gap-0.5 px-4 py-3 ${props.last ? "" : "border-r border-line"}`} accessible accessibilityLabel={`${props.label}: ${props.value}`}>
-      <Text
-        class={`text-[26px] font-semibold leading-[30px] ${!props.value ? "text-faint" : props.tone === "warning" ? "text-warning-text" : props.tone === "muted-strong" ? "text-muted-foreground" : "text-foreground"}`}
-        style={{ fontVariant: ["tabular-nums"] }}
-      >
-        {String(props.value)}
-      </Text>
-      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
-    </View>
-  );
-}
-
-/** Idle is the usual state: only the others are said ("Working", "Needs you", "Stale"). */
-function statusOf(a: Agent, now: number): string {
-  if (isStale(a, now)) return "Stale";
-  if (a.state === "idle" || a.state === "done") return "";
-  return stateLabel(a.state);
 }
 
 /** A time as the Mac shows it (9:00 AM, or 09:00 on a 24-hour Mac), as the sidebar's. */
@@ -229,30 +72,32 @@ export function parseTime(text: string): string | null {
 
 /** "Today 09:00", "Tomorrow 09:00", "Mon 09:00", "in 25 min". */
 export function whenText(ms: number, now = Date.now()): string {
-  if (ms - now < 3_600_000 && ms > now) return `in ${Math.max(1, Math.round((ms - now) / 60_000))} min`;
+  if (ms - now < 3_600_000 && ms > now) return tr("in %{n} min", { n: Math.max(1, Math.round((ms - now) / 60_000)) });
   const d = new Date(ms);
   const day = new Date(now);
   day.setHours(0, 0, 0, 0);
   const diff = Math.floor((new Date(ms).setHours(0, 0, 0, 0) - day.getTime()) / DAY);
   const t = clock(ms);
-  if (diff === 0) return `Today ${t}`;
-  if (diff === 1) return `Tomorrow ${t}`;
-  if (diff === -1) return `Yesterday ${t}`;
+  if (diff === 0) return tr("Today %{time}", { time: t });
+  if (diff === 1) return tr("Tomorrow %{time}", { time: t });
+  if (diff === -1) return tr("Yesterday %{time}", { time: t });
   return `${d.toLocaleDateString([], diff > -7 && diff < 7 ? { weekday: "short" } : { month: "short", day: "numeric" })} ${t}`;
 }
 
 export function scheduleText(s: Schedule): string {
-  if (s.kind === "every") return s.minutes % 60 === 0 ? (s.minutes === 60 ? "Every hour" : `Every ${s.minutes / 60} hours`) : `Every ${s.minutes} minutes`;
-  return `${s.kind === "daily" ? "Daily" : "Weekdays"} at ${timeText(s.time)}`;
+  if (s.kind === "every") return s.minutes % 60 === 0 ? (s.minutes === 60 ? tr("Every hour") : tr("Every %{n} hours", { n: s.minutes / 60 })) : tr("Every %{n} minutes", { n: s.minutes });
+  return tr(s.kind === "daily" ? "Daily at %{time}" : "Weekdays at %{time}", { time: timeText(s.time) });
 }
 
+/** When it runs, and next. */
 export function routineLine(r: Routine, now = Date.now()): string {
   const parts = [scheduleText(r.schedule)];
-  if (r.enabled && r.next) parts.push(`Next: ${whenText(r.next, now)}`);
-  if (!r.enabled) parts.push("Off");
-  if (r.last) parts.push(`Last: ${r.last.ok ? "✓" : "Failed"} ${whenText(r.last.at, now)}`);
+  if (r.enabled && r.next) parts.push(tr("Next: %{when}", { when: whenText(r.next, now) }));
+  if (!r.enabled) parts.push(tr("Off"));
   return parts.join(" · ");
 }
+/** How its last run went, on a line of its own; "" before the first. */
+export const routineLast = (r: Routine, now = Date.now()): string => (r.last ? tr(r.last.ok ? "Last: ✓ %{when}" : "Last: failed · %{when}", { when: whenText(r.last.at, now) }) : "");
 
 const TEMPLATES: Omit<Routine, "id" | "createdAt" | "enabled">[] = [
   { title: "Morning summary", schedule: { kind: "weekdays", time: "09:00" }, prompt: "Read `ade overview` and tell me in a few lines what my agents did since yesterday and what needs me today." },
@@ -273,32 +118,32 @@ export function RoutinesView() {
   });
   const list = () => routines() ?? [];
   return (
-    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[640px] gap-3 px-6 pb-10 pt-6">
-      <View class="flex-row items-center px-1">
-        <Text class="flex-1 text-[12px] text-muted-foreground">The bot gets each prompt at its time, while Shepherd is open.</Text>
-        <Button label="New Routine" size="small" onPress={() => editRoutine({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
+    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 px-3 pb-6 pt-1">
+      <View class="flex-row items-center gap-3 px-1">
+        <Text class="min-w-0 flex-1 text-[12px] leading-[17px] text-muted-foreground">{tr("Shepherd gets each prompt at its time, while the app is open.")}</Text>
+        <Button label={tr("New Routine")} size="small" onPress={() => editRoutine({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
       </View>
       <If when={dream()}>
-        <View class="overflow-hidden rounded-[10px] border border-line bg-card" role="list" accessibilityLabel="Built in">
+        <View class="overflow-hidden rounded-[10px] border border-line bg-card" role="list" accessibilityLabel={tr("Built in")}>
           <DreamRow d={dream()!} />
         </View>
       </If>
       <If
         when={list().length}
         else={
-          <View class="items-center gap-3 rounded-[10px] border border-line bg-card px-6 py-8">
+          <View class="items-center gap-3 rounded-[10px] border border-line bg-card px-4 py-6">
             <Icon name="clock" size={22} tint={tint("muted-foreground")} />
-            <Text class="text-[13px] font-medium text-foreground">No routines yet</Text>
-            <Text class="max-w-[360px] text-center text-[12px] text-muted-foreground">A routine sends the bot a prompt on a schedule: a morning summary, or a check on its workers every hour.</Text>
-            <View class="flex-row gap-2">
+            <Text class="text-[13px] font-medium text-foreground">{tr("No routines yet")}</Text>
+            <Text class="max-w-[360px] text-center text-[12px] text-muted-foreground">{tr("A routine sends Shepherd a prompt on a schedule: a morning summary, or a check on its workers every hour.")}</Text>
+            <View class="flex-row flex-wrap justify-center gap-2">
               <Each of={TEMPLATES} key={(t) => t.title}>
-                {(t) => <Button label={t().title} size="small" onPress={() => editRoutine({ ...t(), enabled: true })} />}
+                {(t) => <Button label={tr(t().title)} size="small" onPress={() => editRoutine({ ...t(), enabled: true })} />}
               </Each>
             </View>
           </View>
         }
       >
-        <View class="overflow-hidden rounded-[10px] border border-line bg-card" role="list" accessibilityLabel="Routines">
+        <View class="overflow-hidden rounded-[10px] border border-line bg-card" role="list" accessibilityLabel={tr("Routines")}>
           <Each of={list()} key={(r) => r.id}>
             {(r, i) => <RoutineRow r={r()} first={i() === 0} />}
           </Each>
@@ -311,10 +156,10 @@ export function RoutinesView() {
 /** Delete a routine once the user says so. True when it went. */
 async function confirmRemoveRoutine(r: { id?: string; title?: string }) {
   const ans = await AlertDialog.show({
-    title: `Delete the routine “${r.title}”?`,
+    title: tr("Delete the routine “%{title}”?", { title: r.title ?? "" }),
     actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "delete", label: "Delete Routine", role: "destructive" },
+      { id: "cancel", label: tr("Cancel"), role: "cancel" },
+      { id: "delete", label: tr("Delete Routine"), role: "destructive" },
     ],
   });
   if (ans.action !== "delete") return false;
@@ -326,32 +171,38 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
   const r = () => props.r;
   const menu = (at?: { x: number; y: number }) =>
     Menu.popup([
-      { label: "Edit…", onSelect: () => editRoutine(r()) },
-      { label: "Run Now", onSelect: () => void runRoutineNow(r()) },
+      { label: tr("Edit…"), symbol: "pencil", onSelect: () => editRoutine(r()) },
+      { label: tr("Run Now"), symbol: "play", onSelect: () => void runRoutineNow(r()) },
       { type: "separator" as const },
-      { label: "Delete…", onSelect: () => void confirmRemoveRoutine(r()) },
+      { label: tr("Delete…"), symbol: "trash", destructive: true, onSelect: () => void confirmRemoveRoutine(r()) },
     ], at);
   return (
     <View
       class={`group min-h-[52px] flex-row items-center gap-3 px-3.5 py-2 ${props.first ? "" : "border-t border-line"}`}
       onContextMenu={(ev) => menu(ev.pagePosition)}
     >
+      <Icon name="clock" size={16} tint={tint(r().enabled ? "muted-foreground" : "faint")} />
       <View
         role="button"
         focusable
         onPress={() => editRoutine(r())}
-        accessibilityLabel={`${r().title}. ${routineLine(r())}. Edit`}
+        accessibilityLabel={`${r().title}. ${routineLine(r())}.${routineLast(r()) ? ` ${routineLast(r())}.` : ""} ${tr("Edit")}`}
         class="min-w-0 flex-1 gap-0.5 rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Text class={`text-[13px] ${r().enabled ? "text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
           {r().title}
         </Text>
-        <Text class={`text-[11px] ${r().last && !r().last!.ok ? "text-destructive" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
           {routineLine(r())}
         </Text>
+        <If when={routineLast(r())}>
+          <Text class={`text-[11px] ${r().last!.ok ? "text-faint" : "text-destructive"}`} style={{ numberOfLines: 1 }}>
+            {routineLast(r())}
+          </Text>
+        </If>
       </View>
       <View class="hidden group-hover:flex group-focus-within:flex">
-        <Button label="Run Now" size="small" onPress={() => void runRoutineNow(r())} />
+        <IconButton icon="play" label={tr("Run Now")} size="small" tone="muted" onPress={() => void runRoutineNow(r())} />
       </View>
       <Toggle checked={r().enabled} onChange={(e) => void saveRoutine({ id: r().id, enabled: e.checked })} accessibilityLabel={`${r().title} on`} />
     </View>
@@ -361,17 +212,17 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
 // ---- the nightly dream: built in, above the user's routines -------------------------------------
 
 /** "Nightly at 3:00 AM while you're away". */
-export const dreamWhen = (d: Dream) => `Nightly at ${timeText(d.time)} while you're away`;
+export const dreamWhen = (d: Dream) => tr("Nightly at %{time} while you're away", { time: timeText(d.time) });
 
 /** How the last dream went: its summary, a skip, or the error. */
 export function dreamResult(d: Dream, now = Date.now()): string | undefined {
   const l = d.last;
-  if (d.running) return "Dreaming…";
+  if (d.running) return tr("Dreaming…");
   if (!l) return undefined;
   const when = whenText(l.at, now);
-  if (l.skipped) return `Skipped: ${l.skipped === "busy" ? "you were busy" : "nothing new"} · ${when}`;
-  if (!l.ok) return `${l.error ?? "Failed"} · ${when}`;
-  if (!l.summary) return `Dreamt ${when}`;
+  if (l.skipped) return `${tr(l.skipped === "busy" ? "Skipped: you were busy" : "Skipped: nothing new")} · ${when}`;
+  if (!l.ok) return `${l.error ?? tr("Failed")} · ${when}`;
+  if (!l.summary) return tr("Dreamt %{when}", { when });
   const flat = l.summary.replace(/\s*\n\s*/g, " ").trim();
   return `${flat.charAt(0).toUpperCase()}${flat.slice(1)} · ${when}`;
 }
@@ -389,8 +240,8 @@ function DreamRow(props: { d: Dream }) {
   const menu = (at?: { x: number; y: number }) =>
     Menu.popup(
       [
-        { label: "Change Time…", symbol: "clock", onSelect: () => editDreamTime(d()) },
-        { label: "Dream Now", symbol: "moon.zzz", disabled: !!d().running, onSelect: () => void dreamNow() },
+        { label: tr("Change Time…"), symbol: "clock", onSelect: () => editDreamTime(d()) },
+        { label: tr("Dream Now"), symbol: "moon.zzz", disabled: !!d().running, onSelect: () => void dreamNow() },
       ],
       at,
     );
@@ -401,14 +252,14 @@ function DreamRow(props: { d: Dream }) {
         role="button"
         focusable
         onPress={() => editDreamTime(d())}
-        accessibilityLabel={`Dream. ${dreamWhen(d())}${dreamResult(d()) ? `. ${dreamResult(d())}` : ""}. Change time`}
+        accessibilityLabel={`${tr("Dream")}. ${dreamWhen(d())}${dreamResult(d()) ? `. ${dreamResult(d())}` : ""}. ${tr("Change time")}`}
         class="min-w-0 flex-1 gap-0.5 rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Text class={`text-[13px] ${d().enabled ? "text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
-          Dream
+          {tr("Dream")}
         </Text>
         <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-          {d().enabled ? dreamWhen(d()) : `${dreamWhen(d())} · Off`}
+          {d().enabled ? dreamWhen(d()) : `${dreamWhen(d())} · ${tr("Off")}`}
         </Text>
         <If when={dreamResult(d())}>
           <Text class={`text-[11px] ${d().last && !d().last!.ok && !d().running ? "text-destructive" : "text-faint"}`} style={{ numberOfLines: 2 }}>
@@ -417,7 +268,7 @@ function DreamRow(props: { d: Dream }) {
         </If>
       </View>
       <View class="hidden group-hover:flex group-focus-within:flex">
-        <Button label="Dream Now" size="small" disabled={!!d().running} onPress={() => void dreamNow()} />
+        <IconButton icon="play" label={tr("Dream Now")} size="small" tone="muted" disabled={!!d().running} onPress={() => void dreamNow()} />
       </View>
       <Toggle checked={d().enabled} onChange={(e) => void setDream({ enabled: e.checked })} accessibilityLabel="Dream on" />
     </View>
@@ -441,18 +292,18 @@ export function DreamSheet() {
       open={e()}
       onOpenChange={(ev) => !ev.open && close()}
       closeOnEscape
-      accessibilityLabel="Dream Time"
+      accessibilityLabel={tr("Dream Time")}
       animation="fade"
       backdropClass="bg-transparent"
       class="mx-auto mt-[12%] w-[360px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
     >
       <If when={e()}>
         <Text role="header" class="text-[15px] font-semibold text-foreground">
-          Dream Time
+          {tr("Dream Time")}
         </Text>
-        <Text class="text-[12px] text-muted-foreground">Shepherd tidies its memory once a night, when you've been away for half an hour.</Text>
+        <Text class="text-[12px] text-muted-foreground">{tr("Shepherd tidies its memory once a night, when you've been away for half an hour.")}</Text>
         <View class="min-h-[40px] flex-row items-center gap-2 rounded-[10px] border border-line bg-card px-3.5">
-          <Text class="flex-1 text-[13px] text-foreground">Nightly at</Text>
+          <Text class="flex-1 text-[13px] text-foreground">{tr("Nightly at")}</Text>
           <Input
             value={dreamTime()}
             onChange={({ value }) => dreamTime.set(value)}
@@ -460,15 +311,15 @@ export function DreamSheet() {
             submitBehavior="submit"
             autoFocus
             placeholder={timeText("03:00")}
-            accessibilityLabel="Time"
+            accessibilityLabel={tr("Time")}
             class={`h-[24px] w-[84px] rounded-[6px] border px-2 text-center text-[12px] text-foreground focus:outline-2 focus:outline-ring ${ok() ? "border-input" : "border-destructive"}`}
             style={{ fontVariant: ["tabular-nums"] }}
           />
         </View>
         <View class="-mx-4 h-px bg-line" />
         <View class="flex-row items-center justify-end gap-2">
-          <Button label="Cancel" onPress={close} />
-          <Button label="Save" variant="prominent" disabled={!ok()} onPress={() => void save()} />
+          <Button label={tr("Cancel")} onPress={close} />
+          <Button label={tr("Save")} variant="prominent" disabled={!ok()} onPress={() => void save()} />
         </View>
       </If>
     </Dialog>
@@ -499,44 +350,44 @@ export function RoutineSheet() {
   effect(() => {
     if (e()) return keymap.bind({ "mod+enter": () => void save() }, { when: "always" });
   });
-  const kindLabel = () => (s().kind === "daily" ? "Daily at" : s().kind === "weekdays" ? "Weekdays at" : "Every");
+  const kindLabel = () => tr(s().kind === "daily" ? "Daily at" : s().kind === "weekdays" ? "Weekdays at" : "Every");
   return (
     <Dialog
       open={!!e()}
       // Kept open while it saves: a close then would leave the answer to close the next one.
       onOpenChange={(ev) => !ev.open && !busy() && close()}
       closeOnEscape={!busy()}
-      accessibilityLabel={e()?.id ? "Edit Routine" : "New Routine"}
+      accessibilityLabel={tr(e()?.id ? "Edit Routine" : "New Routine")}
       animation="fade"
       backdropClass="bg-transparent"
       class="mx-auto mt-[12%] w-[460px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
     >
       <If when={e()}>
         <Text role="header" class="text-[15px] font-semibold text-foreground">
-          {e()!.id ? "Edit Routine" : "New Routine"}
+          {tr(e()!.id ? "Edit Routine" : "New Routine")}
         </Text>
         <View class="overflow-hidden rounded-[10px] border border-line bg-card">
           <View class="min-h-[40px] flex-row items-center gap-3 border-b border-line px-3.5">
-            <Text class="w-[64px] text-[13px] text-foreground">Title</Text>
+            <Text class="w-[64px] text-[13px] text-foreground">{tr("Title")}</Text>
             <Input
               value={e()!.title ?? ""}
               onChange={({ value }) => set({ title: value })}
               autoFocus={!e()!.id}
-              placeholder="Morning summary"
-              accessibilityLabel="Title"
+              placeholder={tr("Morning summary")}
+              accessibilityLabel={tr("Title")}
               class="h-[26px] flex-1 rounded-[6px] px-1 text-[13px] text-foreground focus:outline-2 focus:outline-ring"
             />
           </View>
           <View class="min-h-[40px] flex-row items-center gap-2 px-3.5">
-            <Text class="w-[64px] text-[13px] text-foreground">When</Text>
+            <Text class="w-[64px] text-[13px] text-foreground">{tr("When")}</Text>
             <PickDown
               placement="bottom"
               label={kindLabel()}
-              a11y={`Schedule: ${kindLabel()}`}
+              a11y={`${tr("Schedule")}: ${kindLabel()}`}
               items={() => [
-                    { label: "Daily at…", checked: s().kind === "daily", onSelect: () => set({ schedule: { kind: "daily", time: "time" in s() ? (s() as any).time : "09:00" } }) },
-                    { label: "Weekdays at…", checked: s().kind === "weekdays", onSelect: () => set({ schedule: { kind: "weekdays", time: "time" in s() ? (s() as any).time : "09:00" } }) },
-                    { label: "Every…", checked: s().kind === "every", onSelect: () => set({ schedule: { kind: "every", minutes: 60 } }) },
+                    { label: tr("Daily at…"), checked: s().kind === "daily", onSelect: () => set({ schedule: { kind: "daily", time: "time" in s() ? (s() as any).time : "09:00" } }) },
+                    { label: tr("Weekdays at…"), checked: s().kind === "weekdays", onSelect: () => set({ schedule: { kind: "weekdays", time: "time" in s() ? (s() as any).time : "09:00" } }) },
+                    { label: tr("Every…"), checked: s().kind === "every", onSelect: () => set({ schedule: { kind: "every", minutes: 60 } }) },
               ]}
             />
             <If
@@ -546,7 +397,7 @@ export function RoutineSheet() {
                   value={(s() as { time: string }).time ?? ""}
                   onChange={({ value }) => set({ schedule: { ...(s() as any), time: value } })}
                   placeholder={timeText("09:00")}
-                  accessibilityLabel="Time"
+                  accessibilityLabel={tr("Time")}
                   class={`h-[24px] w-[84px] rounded-[6px] border px-2 text-center text-[12px] text-foreground focus:outline-2 focus:outline-ring ${timeOk() ? "border-input" : "border-destructive"}`}
                   style={{ fontVariant: ["tabular-nums"] }}
                 />
@@ -554,27 +405,27 @@ export function RoutineSheet() {
             >
               <PickDown
               placement="bottom"
-                label={scheduleText(s()).replace(/^Every /, "")}
-                a11y="How often"
-                items={() => MINUTES.map((m) => ({ label: scheduleText({ kind: "every", minutes: m }).replace(/^Every /, ""), checked: (s() as any).minutes === m, onSelect: () => set({ schedule: { kind: "every", minutes: m } }) }))}
+                label={scheduleText(s()).replace(/^(Every |每 ?)/, "")}
+                a11y={tr("How often")}
+                items={() => MINUTES.map((m) => ({ label: scheduleText({ kind: "every", minutes: m }).replace(/^(Every |每 ?)/, ""), checked: (s() as any).minutes === m, onSelect: () => set({ schedule: { kind: "every", minutes: m } }) }))}
               />
             </If>
           </View>
         </View>
-        <Text class="-mb-1.5 px-1 text-[12px] font-semibold text-muted-foreground">Prompt</Text>
+        <Text class="-mb-1.5 px-1 text-[12px] font-semibold text-muted-foreground">{tr("Prompt")}</Text>
         <Input
           value={e()!.prompt ?? ""}
           onChange={({ value }) => set({ prompt: value })}
           multiline
-          placeholder="What should the bot do? It can read every agent with the ade overview command."
-          accessibilityLabel="Prompt"
+          placeholder={tr("What should the bot do? It can read every agent with the ade overview command.")}
+          accessibilityLabel={tr("Prompt")}
           class="min-h-[96px] max-h-[200px] rounded-[10px] border border-line bg-card px-3.5 py-2.5 text-[13px] leading-[19px] text-foreground focus:outline-2 focus:outline-ring"
         />
         <View class="-mx-4 h-px bg-line" />
         <View class="flex-row items-center gap-2">
           <If when={e()!.id}>
             <Button
-              label="Delete…"
+              label={tr("Delete…")}
               variant="destructive"
               disabled={busy()}
               onPress={async () => {
@@ -583,8 +434,8 @@ export function RoutineSheet() {
             />
           </If>
           <View class="flex-1" />
-          <Button label="Cancel" disabled={busy()} onPress={close} />
-          <Button label={e()!.id ? "Save" : "Add Routine"} variant="prominent" disabled={!ready() || busy()} onPress={() => void save()} />
+          <Button label={tr("Cancel")} disabled={busy()} onPress={close} />
+          <Button label={tr(e()!.id ? "Save" : "Add Routine")} variant="prominent" disabled={!ready() || busy()} onPress={() => void save()} />
         </View>
       </If>
     </Dialog>
@@ -596,7 +447,7 @@ export function RoutineSheet() {
  * ends, and on Reload. */
 const BOT_DOCS = [
   { value: "PROJECTS.md", label: "Projects" },
-  { value: "MEMORY.md", label: "Memory" },
+  { value: "MEMORY.md", label: "About you" },
 ] as const;
 type BotDoc = (typeof BOT_DOCS)[number]["value"];
 const botDocSig = signal<BotDoc>("PROJECTS.md");
@@ -607,7 +458,7 @@ export function BotDocsView() {
   const load = async () => {
     const id = botAgent()?.id;
     const want = doc();
-    if (!id) return text.set({ doc: want, error: "Start Shepherd to see its notes." });
+    if (!id) return text.set({ doc: want, error: tr("Start Shepherd to see its notes.") });
     loading.set(true);
     try {
       const r = await readProjectFile(id, want);
@@ -628,24 +479,34 @@ export function BotDocsView() {
   });
   const shown = () => (text()?.doc === doc() ? text() : null);
   return (
-    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="mx-auto w-full max-w-[720px] gap-3 px-6 pb-10 pt-6">
+    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 px-3 pb-6 pt-1">
       <View class="flex-row items-center gap-2 px-1">
-        <Segmented<BotDoc> label="Shepherd's notes" value={doc()} onChange={(v) => botDocSig.set(v)} options={BOT_DOCS.map((d) => ({ value: d.value, label: d.label }))} />
-        <Text class="flex-1 text-[12px] text-faint" style={{ numberOfLines: 1 }}>
-          {doc() === "MEMORY.md" ? "What Shepherd remembers; the nightly dream tidies it." : "What Shepherd has in flight and what is done."}
-        </Text>
-        <Button label={loading() ? "Reading…" : "Reload"} size="small" disabled={loading()} onPress={() => void load()} />
+        <View class="-ml-2">
+          <PickDown
+            keep
+            placement="bottom"
+            width={200}
+            label={tr(BOT_DOCS.find((d) => d.value === doc())!.label)}
+            a11y={`${tr("Shepherd's notes")}: ${tr(BOT_DOCS.find((d) => d.value === doc())!.label)}`}
+            items={() => BOT_DOCS.map((d) => ({ label: tr(d.label), detail: d.value, checked: d.value === doc(), onSelect: () => botDocSig.set(d.value) }))}
+          />
+        </View>
+        <View class="flex-1" />
+        <IconButton icon="refresh" label={tr("Reload")} size="small" tone="muted" disabled={loading()} onPress={() => void load()} />
       </View>
-      <View class="rounded-[10px] border border-line bg-card px-5 py-4" accessibilityLabel={doc()}>
+      <Text class="px-1 text-[12px] text-muted-foreground">
+        {tr(doc() === "MEMORY.md" ? "What Shepherd remembers; the nightly dream tidies it." : "What each project is for, what you decided, and what comes next.")}
+      </Text>
+      <View class="rounded-[10px] border border-line bg-card px-3.5 py-3" accessibilityLabel={doc()}>
         <If
           when={shown()?.text}
           else={
             <Text class="text-[13px] text-muted-foreground">
-              {!shown() ? "Reading…" : shown()!.error ?? (shown()!.missing ? `Shepherd hasn't written ${doc()} yet.` : `${doc()} is empty.`)}
+              {!shown() ? tr("Reading…") : shown()!.error ?? tr(shown()!.missing ? "Shepherd hasn't written %{file} yet." : "%{file} is empty.", { file: doc() })}
             </Text>
           }
         >
-          <TextView markdown={shown()!.text!} selectable classes={markdownClasses("text-[14px] leading-[22px]")} />
+          <TextView markdown={shown()!.text!} selectable classes={markdownClasses("text-[13px] leading-[19px]")} />
         </If>
       </View>
     </Scroll>

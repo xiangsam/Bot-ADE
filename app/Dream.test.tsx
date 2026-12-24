@@ -12,7 +12,7 @@ async function dreamt(app: App) {
   await app.waitFor("text:Two pull requests wait for review.");
 }
 
-test("in the Inbox, the dream's message is no bubble; its reply shows, tagged as the dream's", async () => {
+test("in the main chat, the dream's message is no bubble; its reply shows, tagged as the dream's", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await dreamt(app);
   await app.waitFor("text:Dream");
@@ -59,10 +59,9 @@ test("Routines: the Dream row above the routines; its switch, time and Dream Now
   await app.waitFor("text:Dreaming…");
 });
 
-test("Today: last night's summary as one quiet line", async () => {
+test("Work, beside the main chat: last night's summary as one quiet line", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await dreamt(app);
-  await app.press("Today");
   await app.waitFor("label:/^Last night: folded the login fix into one line/");
   const { lastNight } = await import("./src/features/BotHub");
   const now = Date.now();

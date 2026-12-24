@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, codexOpenRollout, codexRolloutPath, codexSegmentPrefix, discoverCodexRollout } from "./codex.ts";
 import { piTrustEnv } from "./pitrust.ts";
 import { clip, releaseOutputs, rowsShowing, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
@@ -31,7 +31,8 @@ import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look } from "./swarm.ts";
-import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, snippet, stripInboxFeed, threadPrompt, wakeNote, workerEvent, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
+import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -323,6 +324,12 @@ export interface AgentView {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot dispatched it. */
   dispatched?: boolean;
+  /** One of the bot's threads whose last reply asks the user to decide: the reply's key. */
+  asks?: string;
+  /** Which of the bot's threads started it. */
+  by?: string;
+  /** The project it was started for, as its thread's key (a worker in a subfolder is its repo's). */
+  workProject?: string;
   /** One of the bot's threads: which kind, and a project thread's key. */
   thread?: { kind: ThreadKind; project?: string };
 }
@@ -508,7 +515,7 @@ export class Session {
   /** Codex: lsof checks that found no open rollout (the time-window search waits for two). */
   lsofMisses = 0;
   /** An ended agent's long chat, put away until something needs it: what the sidebar shows of it. */
-  shelved?: { count: number; firstUser?: ChatItem; images: string[]; usage?: unknown; title?: string; lastText?: string };
+  shelved?: { count: number; firstUser?: ChatItem; images: string[]; usage?: unknown; title?: string; lastText?: string; asks?: string };
   /** A screen read, or a look for a new session, is under way. */
   reading = false;
   switchChecking = false;
@@ -1040,7 +1047,7 @@ export class AgentManager extends EventEmitter {
     if (s.shelved || s.term.state === "live" || this.openChats.has(s.id) || s.items.size < SHELVE_MIN) return;
     const images: string[] = [];
     for (const it of s.items.values()) for (const p of it.imagePaths ?? []) images.push(p);
-    const keep = { count: s.items.size, firstUser: s.firstUser(), images, usage: s.projector?.usage, title: s.title, lastText: s.lastText };
+    const keep = { count: s.items.size, firstUser: s.firstUser(), images, usage: s.projector?.usage, title: s.title, lastText: s.lastText, asks: s.term.labels?.[L.role] === "bot" ? this.lastAsk(s) : undefined };
     // Its outputs kept for Show All go too, giving their room to live agents.
     if (s.projector?.full) releaseOutputs(s.projector.full);
     s.clearChat();
@@ -1934,6 +1941,9 @@ export class AgentManager extends EventEmitter {
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
       role: (["setup", "service", "bot", "script"] as const).find((r) => r === s.term.labels?.[L.role]),
       dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
+      by: s.term.labels?.[L.dispatcher],
+      workProject: (s.term.labels?.[L.dispatcher] && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
+      asks: s.term.labels?.[L.role] === "bot" && !working ? this.asksNow(s) : undefined,
       thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
       title,
       blank: this.isBlank(s, firstUser) || undefined,
@@ -1964,7 +1974,7 @@ export class AgentManager extends EventEmitter {
       // Its first message waits (for a worktree's setup), or some message has gone to the CLI.
       firstWaiting: s.pendingPrompt ? true : undefined,
       // Its text, so the chat shows the message at once, before the CLI has it.
-      firstText: s.pendingPrompt && !s.sentAny ? swarmText(s.pendingPrompt).slice(0, 4000) : undefined,
+      firstText: s.pendingPrompt && !s.sentAny ? ownWords(s.pendingPrompt).slice(0, 4000) : undefined,
       sentAny: s.sentAny || !!s.firstUser() || !!s.shelved?.firstUser ? true : undefined,
     };
   }
@@ -2036,7 +2046,7 @@ export class AgentManager extends EventEmitter {
   }): Promise<AgentView> {
     const hc = this.needHc();
     // What the user asked, for the names of folders and branches.
-    const words = p.prompt ? swarmText(p.prompt).trim() : "";
+    const words = p.prompt ? ownWords(p.prompt).trim() : "";
     if (!isProvider(p.provider)) throw new Error(`unknown provider ${p.provider}`);
     if (p.scratch) {
       if (p.worktree) throw new Error("A scratch agent has no repository to make a worktree of.");
@@ -5047,7 +5057,7 @@ export class AgentManager extends EventEmitter {
       .sort((a, b) => rank(a.t.kind) - rank(b.t.kind) || b.v.activityMs - a.v.activityMs)
       .map(({ t, v }) => ({
         id: t.id,
-        title: t.kind === "general" ? "Inbox" : v.title,
+        title: t.kind === "general" ? "Shepherd" : v.title,
         kind: t.kind,
         project: t.project,
         state: v.state,
@@ -5094,7 +5104,7 @@ export class AgentManager extends EventEmitter {
     const title = String(p.title ?? "").trim().slice(0, 80);
     if (project) {
       const key = projectKey(project);
-      if (!key) throw new Error(`“${project}” isn't a project's name (work on it stays in the Inbox).`);
+      if (!key) throw new Error(`“${project}” isn't a project's name (work on it stays in the main chat).`);
       return this.view(await this.ensureProjectThread(key, project));
     }
     const key = title ? projectKey(title) : null;
@@ -5133,8 +5143,9 @@ export class AgentManager extends EventEmitter {
     const v: Partial<AgentView> & { machine?: string } = s ? this.view(s) : view ?? {};
     if (!v.id) throw new HcError("No such agent.", "not_found");
     if (v.role || v.provider === "shell") throw new Error("Only a coding agent can be handed over to Shepherd.");
-    const repo = v.worktree?.repo ?? v.cwd ?? "";
-    const key = projectKey(repo) ?? projectKey(v.project) ?? undefined;
+    // The project it works in, as a dispatch there finds it (a subfolder is its repo's); a scratch folder is none's.
+    const repo = v.worktree?.repo ?? this.repoAt(v.cwd ?? "", v.machine && v.machine !== "local" ? [] : undefined);
+    const key = v.scratch ? undefined : (projectKey(repo) ?? projectKey(v.project) ?? undefined);
     const thread = key ? await this.ensureProjectThread(key, basename(repo) || v.project) : this.bot();
     if (!thread) throw new Error("Shepherd isn't running. Start it first.");
     (this.state.state.managed ??= {})[id] = { since: Date.now(), project: key, title: v.title };
@@ -5147,9 +5158,13 @@ export class AgentManager extends EventEmitter {
     const busy = v.state === "working" || v.state === "starting";
     const note = `[ADE] The user handed “${v.title}” (${id.slice(id.lastIndexOf(":") + 1, id.lastIndexOf(":") + 9)}, ${where}) over to you. ${
       busy ? "It is working now: you'll be told when it finishes; report then." : `It is ${v.state ?? "idle"}: catch up on it (ade inspect) and say in one or two lines where it stands.`
-    } Manage it as your own worker until the user writes to it again. (ade inspect ${id})`;
+    } Manage it as your own worker until the user writes to it again. (ade inspect ${id})${
+      // A worker started by Shepherd has them in its task; this one never saw them.
+      key && this.projectRules()[key]?.text.trim() ? `\nIt hasn't seen the user's instructions for work in ${key}. Put what applies in your next message to it; don't interrupt it for them:\n${this.projectRules()[key]!.text.trim()}` : ""
+    }`;
     void this.deliverToThread(thread, note).catch((e) => this.emit("log", `handover note: ${e.message}`));
     this.emit("managed", this.managedState());
+    if (s) this.markDirty(s.id);
     return { managed: true, thread: thread.id, project: key };
   }
 
@@ -5179,10 +5194,26 @@ export class AgentManager extends EventEmitter {
         if (it.kind !== "assistant" || !isDecisionRequest(it.text)) continue;
         const key = `${t.id}:${it.id}`;
         if ((read[key] ?? 0) > 0) continue;
-        out.push({ key, thread: t.kind === "general" ? "inbox" : t.kind === "project" ? t.project ?? t.title : t.title, title: t.kind === "general" ? "Inbox" : t.title, text: snippet(it.text, 400), ts: it.ts });
+        out.push({ key, thread: t.kind === "general" ? "main" : t.kind === "project" ? t.project ?? t.title : t.title, title: t.kind === "general" ? "Shepherd" : t.title, text: snippet(it.text, 400), ts: it.ts });
       }
     }
     return out;
+  }
+
+  /** The reply a thread rests on, when it asks the user to decide and nobody has: its key. */
+  private asksNow(s: Session): string | undefined {
+    const key = s.shelved ? s.shelved.asks : this.lastAsk(s);
+    return key && !((this.state.state.decisionsRead?.[key] ?? 0) > 0) ? key : undefined;
+  }
+  private lastAsk(s: Session): string | undefined {
+    // From the end and in place: each view of the thread asks.
+    for (let i = s.order.length - 1; i >= 0; i--) {
+      const it = s.items.get(s.order[i]!);
+      if (!it) continue;
+      if (it.kind === "user") return undefined;
+      if (it.kind === "assistant") return isDecisionRequest(it.text) ? `${s.id}:${it.id}` : undefined;
+    }
+    return undefined;
   }
 
   /** The bot marks decisions handled: by key, or every open one of a thread. */
@@ -5225,6 +5256,8 @@ export class AgentManager extends EventEmitter {
     this.state.state.decisionsRead = map;
     this.state.save();
     this.emit("inbox.decisions", { read: map });
+    const thread = k.split(":")[0];
+    if (this.sessions.has(thread)) this.markDirty(thread);
     return map;
   }
 
@@ -5232,7 +5265,7 @@ export class AgentManager extends EventEmitter {
   async archiveThread(id: string) {
     const t = this.threadRefs().find((x) => x.id === id);
     if (!t) throw new HcError("That isn't one of Shepherd's threads.", "not_found");
-    if (t.kind === "general") throw new HcError("The Inbox can't be archived.", "refused");
+    if (t.kind === "general") throw new HcError("Shepherd's main chat can't be archived.", "refused");
     await this.archive(id);
     return { archived: true };
   }
@@ -5248,13 +5281,13 @@ export class AgentManager extends EventEmitter {
       .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
       .slice(-Math.max(1, Math.min(50, n)))
       .map((it) => ({ role: it.kind, text: it.kind === "user" && (it.dream || isDreamText(it.text)) ? "(ADE's nightly dream: a digest of the day, then the rewrite of MEMORY.md and PROJECTS.md)" : snippet(it.kind === "user" ? ownWords(it.text) : it.text, full ? Infinity : 2000), ts: it.ts }));
-    return { id: t.id, title: t.kind === "general" ? "Inbox" : v.title, kind: t.kind, project: t.project, state: v.state, messages };
+    return { id: t.id, title: t.kind === "general" ? "Shepherd" : v.title, kind: t.kind, project: t.project, state: v.state, messages };
   }
 
   /** Hand a note to a project's thread (made, or resumed, when needed); queued while it works. */
   async routeToProject(project: string, note: string, caller?: string) {
     const key = projectKey(project);
-    if (!key) throw new Error(`“${project}” isn't a project's name; keep it in the Inbox.`);
+    if (!key) throw new Error(`“${project}” isn't a project's name; keep it in the main chat.`);
     const text = String(note ?? "").trim();
     if (!text) throw new Error("Say what to hand over.");
     checkBotText(text);
@@ -5285,38 +5318,132 @@ export class AgentManager extends EventEmitter {
   private async deliverToThread(s: Session, text: string, caller?: string) {
     if (s.term.state !== "live") await this.resume(s.id);
     const from = caller && this.sessions.get(caller) ? this.threadRefs().find((t) => t.id === caller) : undefined;
-    const body = from ? `[From ${from.kind === "general" ? "the Inbox" : `“${from.title}”`}] ${text}` : text;
+    const body = from ? `[From ${from.kind === "general" ? "the main chat" : `“${from.title}”`}] ${text}` : text;
     const st = this.viewState(s);
     const queued = st === "working" || st === "blocked" || st === "starting";
     if (queued) this.queueMessage(s.id, body);
     else await this.send(s.id, body);
     const t = this.threadRefs().find((x) => x.id === s.id);
-    return { thread: s.id, title: t?.kind === "general" ? "Inbox" : this.view(s).title, queued };
+    return { thread: s.id, title: t?.kind === "general" ? "Shepherd" : this.view(s).title, queued };
   }
 
   /** The project key a dispatch into `repo` belongs to: its project thread is made if needed. A
    * repo whose name says nothing (tmp, a workspace folder) stays with the dispatching thread. */
   async dispatchThread(repo: string): Promise<string | undefined> {
-    const wt = this.worktreeAt(repo);
-    const key = projectKey(wt ? wt.repo : repo);
+    // A folder of work with no project is the main chat's (or the thread's that started it).
+    if (this.isScratch(repo)) return undefined;
+    const at = this.repoAt(repo);
+    const key = projectKey(at);
     if (!key) return undefined;
-    await this.ensureProjectThread(key, basename(wt ? wt.repo : repo)).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
+    await this.ensureProjectThread(key, basename(at)).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
     return key;
+  }
+
+  /** The project folder a folder is in: a worktree's repo, or the repository around it here; else
+   * itself. `trees`: another machine's worktrees, for a folder there. */
+  repoAt(path: string, trees?: readonly { path: string; repo: string }[]): string {
+    const p = (trees ? path : path.replace(/^~(?=\/|$)/, homedir())).replace(/(?<=.)[\\/]+$/, "");
+    // Another machine's home isn't known here: "~/x" is compared with what lies in a home folder there.
+    const home = trees && p.startsWith("~/");
+    const place = (x: string) => (home ? x.replace(/^(?:\/root|\/(?:home|Users)\/[^/]+)(?=\/)/, "~") : x);
+    const around = (dirs: string[]) => dirs.filter((d) => p === place(d) || p.startsWith(`${place(d)}/`)).sort((a, b) => b.length - a.length)[0];
+    const known = trees ?? this.state.state.worktrees ?? [];
+    const wt = around(known.map((w) => w.path));
+    if (wt) return known.find((w) => w.path === wt)!.repo;
+    if (trees) {
+      const repo = around(known.map((w) => w.repo));
+      return repo && projectKey(repo) ? repo : p;
+    }
+    if (!p.startsWith("/")) return p;
+    for (let d = p; d !== dirname(d) && d !== homedir(); d = dirname(d))
+      // (One whose name says nothing, a workspace folder kept in git, isn't the project.)
+      if (existsSync(join(d, ".git"))) return projectKey(d) ? d : p;
+    return p;
+  }
+
+  // ---- project instructions (see withRules): the user's, added to every task Shepherd dispatches there
+
+  /** Every project's instructions, by its thread's key. */
+  projectRules(): Record<string, ProjectRules> {
+    return this.state.state.projectRules ?? {};
+  }
+  private rulesKey(project: unknown): string {
+    const key = projectKey(String(project ?? ""));
+    if (!key) throw new Error(`“${project}” isn't a project's name.`);
+    return key;
+  }
+  private saveRules(key: string, r: ProjectRules) {
+    const { [key]: _, ...rest } = this.projectRules();
+    const suggested = r.suggested?.length ? r.suggested : undefined;
+    this.state.state.projectRules = r.text.trim() || suggested ? { ...rest, [key]: { text: r.text, ...(suggested ? { suggested } : {}) } } : rest;
+    this.state.save();
+    this.emit("projectRules", { rules: this.projectRules() });
+    return this.projectRules();
+  }
+  /** The user's change of a project's instructions. */
+  setProjectRules(project: unknown, text: unknown) {
+    const key = this.rulesKey(project);
+    // As typed: a line just ended stays ended while the user goes on (withRules trims what is sent).
+    const t = String(text ?? "");
+    if (t.length > RULES_MAX) throw new Error(`Instructions go with every task: keep them under ${RULES_MAX.toLocaleString("en-US")} characters (these are ${t.length.toLocaleString("en-US")}).`);
+    return this.saveRules(key, { ...this.projectRules()[key], text: t });
+  }
+  /** Shepherd's suggestion: the user adds or dismisses it. */
+  suggestRule(project: unknown, text: unknown) {
+    const key = this.rulesKey(project);
+    const t = String(text ?? "").trim();
+    if (!t) throw new Error("Say what rule to suggest.");
+    if (t.length > 500) throw new Error("Suggest one short rule (up to 500 characters).");
+    const now = this.projectRules()[key] ?? { text: "" };
+    const has = now.text.includes(t) || now.suggested?.some((x) => x.text === t);
+    if (!has) this.saveRules(key, { ...now, suggested: [...(now.suggested ?? []), { id: randomUUID(), text: t, ms: Date.now() }].slice(-5) });
+    return { project: key, suggested: !has, note: has ? "It is there already." : "The user adds or dismisses it in the project's Instructions." };
+  }
+  /** The user's answer to a suggestion: added as the last line, or gone. */
+  answerRule(project: unknown, id: string, add: boolean) {
+    const key = this.rulesKey(project);
+    const now = this.projectRules()[key];
+    const s = now?.suggested?.find((x) => x.id === id);
+    if (!now || !s) return this.projectRules();
+    const text = add ? [now.text.trimEnd(), s.text].filter(Boolean).join("\n") : now.text;
+    if (text.length > RULES_MAX) throw new Error("The instructions are full: shorten them first.");
+    return this.saveRules(key, { text, suggested: now.suggested!.filter((x) => x.id !== id) });
+  }
+  /** What the bot reads of a project's. */
+  readRules(project: unknown) {
+    const key = this.rulesKey(project);
+    const r = this.projectRules()[key];
+    return { project: key, instructions: r?.text || null, waiting: r?.suggested?.map((x) => x.text) };
+  }
+  /** The bot's dispatch, on any machine, with the instructions of the project `repo` is in
+   * (`trees`: that machine's worktrees, when it isn't this one). */
+  withProjectRules(p: Record<string, unknown>, trees?: readonly { path: string; repo: string }[]): Record<string, unknown> {
+    if (p.scratch === true) return p;
+    const key = projectKey(this.repoAt(String(p.repo ?? ""), p.machine && p.machine !== "local" ? (trees ?? []) : undefined));
+    const text = key ? this.projectRules()[key]?.text : undefined;
+    return key && text ? { ...p, task: withRules(String(p.task ?? ""), key, text) } : p;
   }
 
   /** A worker dispatched on another machine: which thread dispatched it and its project, so its
    * news is routed as a local worker's is. */
-  recordRemoteWorker(id: string, caller: string | undefined, repo: string) {
+  recordRemoteWorker(id: string, caller: string | undefined, repo: string, task?: string) {
     const by = this.agentOfTerminal(caller);
     const key = projectKey(repo) ?? undefined;
     const map = (this.state.state.remoteWorkers ??= {});
     delete map[id];
-    map[id] = { by, project: key };
+    map[id] = { by, project: key, ...(task ? { task: snippet(stripInboxFeed(task), 240) } : {}) };
     // The latest 200 are kept, as the hub keeps its list of the bot's workers.
     const ids = Object.keys(map);
     for (const old of ids.slice(0, Math.max(0, ids.length - 200))) delete map[old];
     this.state.save();
     if (key) void this.ensureProjectThread(key, repo).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
+  }
+
+  /** What is known here of a worker on another machine: who started it, for which project. */
+  remoteWorker(id: string): { by?: string; workProject?: string } | undefined {
+    const w = this.state.state.remoteWorkers?.[id];
+    const handed = this.state.state.managed?.[id];
+    return w ? { by: w.by, workProject: w.project } : handed?.project ? { workProject: handed.project } : undefined;
   }
 
   /** The user's message to the General thread, with what the other threads said lately before it
@@ -5353,7 +5480,7 @@ export class AgentManager extends EventEmitter {
       for (const s of this.botSessions()) {
         if (s.createdMs >= since || s.waking || s.resuming || !this.mayStop(s, now - GUIDE_REST_MS)) continue;
         // (The dream counts its turns, which start again with the CLI.)
-        if (this.dreaming || this.dreamState().pending?.id === s.id) continue;
+        if (this.dreaming || this.dreamState().pending?.id === s.id || this.state.state.notes?.pending?.id === s.id) continue;
         // A message sent meanwhile waits for it (see `send`).
         const again = this.restartIdle(s);
         s.waking = again.finally(() => (s.waking = undefined));
@@ -5467,6 +5594,7 @@ export class AgentManager extends EventEmitter {
       // today-only rule already stop a run twice or late.
       for (const r of due) await this.runRoutine(r.id, now);
       await this.tickResumes(now);
+      await this.tickNotes(now).catch((e) => this.emit("log", `notes: ${e.message}`));
       await this.tickDream(now).catch((e) => this.emit("log", `dream: ${e.message}`));
     } finally {
       this.ticking = false;
@@ -5589,7 +5717,7 @@ export class AgentManager extends EventEmitter {
       // Only the dream's own turn since then: nothing happened here.
       if (!after.length) continue;
       threads.push({
-        title: t.kind === "general" ? "Inbox" : (t.title ?? v.title),
+        title: t.kind === "general" ? "Shepherd" : (t.title ?? v.title),
         key: t.kind === "general" ? "inbox" : (t.project ?? t.title ?? t.id.slice(0, 8)),
         activityMs: v.activityMs,
         messages: after.slice(-4).map((it) => ({ role: it.kind, text: it.kind === "user" ? ownWords(it.text) : it.text })),
@@ -5607,9 +5735,97 @@ export class AgentManager extends EventEmitter {
     return { threads, workers };
   }
 
+  /** The notes' move under way, seen at work (as a dream's). */
+  private moveSawWork = false;
+  /** Each tick until it is done: move Shepherd's notes to the layout of today (see notes.ts). */
+  async tickNotes(now = Date.now()) {
+    const m = (this.state.state.notes ??= {});
+    if (m.tell) return this.tellNotes(now);
+    if (m.layout === NOTES_LAYOUT) return;
+    if (m.pending) return this.checkNotes(now);
+    const dir = botDir();
+    // Nothing written (or no Shepherd yet): what it writes from now on is as its guide says.
+    if (!hasNotes(readNotes(dir))) return this.notesMoved();
+    const s = this.bot();
+    if (!s || (m.retryAt ?? 0) > now || this.dreaming || this.dreamState().pending) return;
+    // Stopped by the user: when they start it. Asleep: the message wakes it.
+    if (s.term.state !== "live" && !this.state.state.asleep?.includes(s.id)) return;
+    // Its guide first (applyGuide restarts it): it says what goes where.
+    if (!this.guideWritten || (s.term.state === "live" && s.createdMs < guideMs())) return;
+    if (!this.botIdle() || s.waking || now - this.lastUserActivity < MOVE_QUIET_MS) return;
+    keepOldNotes(dir);
+    m.pending = { id: s.id, at: now, turn: s.term.turn ?? 0 };
+    m.tries = (m.tries ?? 0) + 1;
+    this.moveSawWork = false;
+    this.state.save();
+    try {
+      await this.send(s.id, moveMessage(cliPath()));
+    } catch (e) {
+      this.notesFailed(now, (e as Error).message);
+    }
+  }
+  private checkNotes(now: number) {
+    const m = this.state.state.notes!;
+    const p = m.pending!;
+    const s = this.sessions.get(p.id);
+    const st = s ? this.viewState(s) : "ended";
+    // Not typed in yet (its CLI still starts): it hasn't begun. A CLI started anew counts from 0.
+    const waits = !!s?.pendingPrompt || !!s?.waking || !!this.state.state.queue?.[p.id]?.some((q) => q.text.startsWith("[ADE] Your notes move"));
+    if (waits && now - p.at < DREAM_TIMEOUT_MS) return;
+    if (st === "working" || st === "starting") this.moveSawWork = true;
+    if ((s?.term.turn ?? 0) < p.turn) p.turn = s?.term.turn ?? 0;
+    const resting = !s || s.term.state !== "live" || ((st === "idle" || st === "done") && !s.prompt);
+    if (!(resting && (this.moveSawWork || (s?.term.turn ?? 0) !== p.turn)) && now - p.at < DREAM_TIMEOUT_MS) return;
+    const kept = this.state.state;
+    const known = [...(kept.projects ?? []).map((x) => x.path), ...(kept.worktrees ?? []).map((w) => w.repo), ...Object.values(kept.remoteWorkers ?? {}).map((w) => w.project ?? "")]
+      // (Throwaway folders in /tmp are no projects to keep notes on.)
+      .filter((x) => !/^\/(private\/)?tmp\//.test(x))
+      .filter((x) => !!projectKey(x))
+      .map((x) => basename(x));
+    const problem = moveProblem(readNotes(tryNotesDir(botDir())), readNotes(botDir()), [...new Set(known)]);
+    if (!problem) return this.notesMoved();
+    const files = restoreOldNotes(botDir(), now);
+    this.notesFailed(now, problem);
+    m.tell = { problem, files, again: m.layout !== NOTES_LAYOUT };
+    this.state.save();
+    this.tellNotes(now);
+  }
+  private notesToldMs = 0;
+  /** Shepherd hears that its move was undone, once it runs and rests. */
+  private tellNotes(now: number) {
+    const m = this.state.state.notes!;
+    const s = this.bot();
+    const tell = m.tell;
+    if (!tell || !s || s.term.state !== "live" || !this.botIdle() || s.waking) return;
+    m.tell = undefined;
+    this.notesToldMs = now;
+    this.state.save();
+    this.send(s.id, moveFailedMessage(tell.problem, tell.files, tell.again)).catch((e) => {
+      m.tell = tell;
+      this.state.save();
+      this.emit("log", `notes: ${e.message}`);
+    });
+  }
+  private notesMoved() {
+    this.state.state.notes = { layout: NOTES_LAYOUT };
+    this.state.save();
+  }
+  /** The old notes are in place: once more later, then they stay as they are. */
+  private notesFailed(now: number, error: string) {
+    const m = this.state.state.notes!;
+    m.pending = undefined;
+    m.error = error;
+    if ((m.tries ?? 0) >= MOVE_TRIES) m.layout = NOTES_LAYOUT;
+    else m.retryAt = now + MOVE_RETRY_MS;
+    this.state.save();
+    this.emit("log", `notes not moved: ${error}`);
+  }
+
   /** Each tick: end a dream under way, else dream when it's due and the user is away. */
   async tickDream(now = Date.now()) {
-    if (this.dreaming) return;
+    if (this.dreaming || this.state.state.notes?.pending) return;
+    // Just told that its move was undone: that turn isn't the dream's.
+    if (this.state.state.notes?.tell || now - this.notesToldMs < 60_000) return;
     const d = this.dreamState();
     if (d.pending) return this.checkDream(now);
     const step = dreamStep(d, now, { lastUserActivity: this.lastUserActivity, botIdle: this.botIdle(), retryAt: this.dreamRetryAt });
@@ -5631,7 +5847,7 @@ export class AgentManager extends EventEmitter {
   /** Dream now: the nightly pass, or the app's Dream Now (`force`: even with nothing new). */
   async runDream(now = Date.now(), o: { force?: boolean } = {}) {
     const d = this.dreamState();
-    if (d.pending || this.dreaming) throw new Error("Shepherd is dreaming already.");
+    if (d.pending || this.dreaming || this.state.state.notes?.pending) throw new Error("Shepherd is dreaming already.");
     if (!this.botIdle()) throw new Error("Shepherd is busy; it dreams once it rests.");
     this.dreaming = true;
     try {
@@ -5782,6 +5998,14 @@ export class AgentManager extends EventEmitter {
     return { answered: o.label };
   }
 
+  /** The project of the folder a worker is in: for one started before its project was kept with it. */
+  private placeKey(s: Session, handed?: string): string | undefined {
+    const wt = this.worktreeOf(s);
+    // (A scratch folder is no project, whatever an older version kept for one handed over.)
+    if (!wt && this.isScratch(s.term.cwd)) return undefined;
+    return handed ?? (projectKey(wt?.repo ?? s.term.cwd) ?? undefined);
+  }
+
   /** Tell the bot about its workers: a turn that ended, a question, a failure, an exit. Each change
    * once; the first look at a worker only records where it is. */
   private followWorkers() {
@@ -5797,7 +6021,7 @@ export class AgentManager extends EventEmitter {
       // Its transcript is still being read (a core just started): whether it waits isn't known yet.
       if (s.tail?.behind) continue;
       threads ??= this.threadRefs();
-      const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] ?? handed?.project }, threads);
+      const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] ?? this.placeKey(s, handed?.project) }, threads);
       this.followOne(s.id, this.waitsOnHelpers(s) ? "working" : this.viewState(s), s.term.turn ?? 0, to, (event) => {
         const v = this.view(s);
         return {
@@ -5806,6 +6030,7 @@ export class AgentManager extends EventEmitter {
           question: s.prompt?.question.split("\n")[0],
           reply: event === "blocked" ? undefined : s.lastText,
           shell: v.tasks?.some((t) => t.kind === "shell" && t.status === "running"),
+          asked: this.askedElsewhere(by, to?.s.id, s.term.turn ?? 0, ownWords(s.firstUser()?.text ?? s.shelved?.firstUser?.text ?? "")),
         };
       });
     }
@@ -5818,6 +6043,7 @@ export class AgentManager extends EventEmitter {
     if (view.machineState) return; // the hub's last copy, not news
     if (view.asleep) return; // snoozed there: not news either
     const w = this.state.state.remoteWorkers?.[view.id] ?? this.state.state.managed?.[view.id];
+    const from = w as { by?: string; task?: string } | undefined;
     const to = this.noteTarget({ dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
     this.followOne(view.id, view.waiting ? "working" : view.state, view.turn ?? 0, to, (event) => ({
       title: view.title,
@@ -5827,7 +6053,15 @@ export class AgentManager extends EventEmitter {
       shell: view.tasks?.some((t) => t.kind === "shell" && t.status === "running"),
       // A view carries only a preview (an older core on that machine cuts it without a mark).
       cut: (view.lastText?.length ?? 0) >= PREVIEW_MAX,
+      asked: this.askedElsewhere(from?.by, to?.s.id, view.turn ?? 0, from?.task),
     }), heard);
+  }
+
+  /** For a worker's first news, when it goes to a thread that didn't start it: who did, and the task. */
+  private askedElsewhere(by: string | undefined, to: string | undefined, turn: number, task: string | undefined) {
+    if (!by || !to || by === to || turn > 1 || !task?.trim()) return undefined;
+    const t = this.threadRefs().find((x) => x.id === by);
+    return t ? { from: t.kind === "general" ? "the main chat" : `“${t.title}”`, task } : undefined;
   }
 
   /** The thread a worker's note goes to (see routeThread), and whether it can read it now. */
@@ -5837,7 +6071,7 @@ export class AgentManager extends EventEmitter {
     return t ? { s: t.s, listening: !!t.listening } : undefined;
   }
 
-  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string; cut?: boolean; shell?: boolean }, heard?: () => void) {
+  private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string; cut?: boolean; shell?: boolean; asked?: { from: string; task: string } }, heard?: () => void) {
     const listening = !!to?.listening;
     const seen = (this.state.state.botSeen ??= {});
     const was = seen[id];
@@ -6125,18 +6359,27 @@ export class AgentManager extends EventEmitter {
 
   async repoState(id: string) {
     const s = this.need(id);
-    return existsSync(s.term.cwd) ? repoState(s.term.cwd) : null;
+    const cwd = s.term.cwd;
+    if (!existsSync(cwd)) return null;
+    const at = Date.now();
+    const st = await repoState(cwd);
+    this.repoRead.set(cwd, { at, st });
+    return st;
   }
+  /** The state last read of a folder: the app asks for its pull request right after. */
+  private repoRead = new Map<string, { at: number; st: Awaited<ReturnType<typeof repoState>> }>();
 
   async commit(id: string, paths: string[], message: string) {
     const s = this.need(id);
     const r = await commitFiles(s.term.cwd, paths, message);
+    this.repoRead.clear();
     this.emit("worktrees", {});
     return r;
   }
 
   async push(id: string) {
     const r = await push(this.need(id).term.cwd);
+    this.repoRead.clear();
     this.emit("worktrees", {});
     return r;
   }
@@ -6145,11 +6388,13 @@ export class AgentManager extends EventEmitter {
   /** The branch's pull request, asked of GitHub at most once a minute unless \`fresh\`. */
   async pullRequest(id: string, fresh = false): Promise<PullRequest | null> {
     const s = this.need(id);
-    const st = await repoState(s.term.cwd);
+    const read = this.repoRead.get(s.term.cwd);
+    const st = !fresh && read && Date.now() - read.at < 3_000 ? read.st : await repoState(s.term.cwd);
     if (!st?.branch || !st.upstream || !st.gh) return null;
     const key = `${await topOf(s.term.cwd)}#${st.branch}`;
     const hit = this.prCache.get(key);
-    if (hit && !fresh && Date.now() - hit.at < 60_000) return hit.pr;
+    // (A little under the minute the app asks at: a minute exactly would miss every other time.)
+    if (hit && !fresh && Date.now() - hit.at < 50_000) return hit.pr;
     const pr = await pullRequest(s.term.cwd).catch(() => hit?.pr ?? null);
     this.prCache.set(key, { at: Date.now(), pr });
     return pr;
@@ -6163,6 +6408,7 @@ export class AgentManager extends EventEmitter {
     const w = this.worktreeOf(s);
     const r = await createPullRequest(s.term.cwd, { ...p, base: w?.baseBranch });
     this.prCache.clear();
+    this.repoRead.clear();
     return r;
   }
 

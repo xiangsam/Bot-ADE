@@ -886,14 +886,15 @@ test("Resume Session…: a session id becomes an agent, on this Mac or another m
   expect(callList(app)).toContain("sessions.resume");
 });
 
-test("Shepherd's Memory tab shows its PROJECTS.md and MEMORY.md, and says when one isn't written yet", async () => {
+test("Shepherd's Notes tab shows its PROJECTS.md and MEMORY.md, and says when one isn't written yet", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.press("Play bot");
   await app.waitFor("text:Your personal bot, on Claude Code");
-  await app.press("Memory");
+  await app.press("Notes");
   await app.waitFor("text:In flight");
   expect(callList(app)).toContain("files.read");
-  await app.press("label:Shepherd's notes >> text:Memory");
+  await app.press("label:Shepherd's notes: Projects");
+  await app.press("text:About you");
   await app.waitFor("text:Shepherd hasn't written MEMORY.md yet.");
   await app.press("Chat");
   await app.waitFor("text:Question 22");
