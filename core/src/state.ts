@@ -121,6 +121,8 @@ export interface KeptTerm {
   created_ms?: number;
   finished_ms?: number;
   exit_code?: number | null;
+  /** It has had a message: never taken for a new agent nobody wrote to, whatever its transcript says now. */
+  used?: true;
 }
 
 export function adeHome(): string {

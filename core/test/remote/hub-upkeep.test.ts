@@ -191,3 +191,47 @@ test("a Remove that couldn't reach its machine leaves the command to run there, 
     await k.done();
   }
 });
+
+test("a machine that comes online while agents.list waits for a slower one is in the answer", async () => {
+  let answer: (v: unknown) => void = () => {};
+  const slow = new FakeMachine();
+  const quick = new FakeMachine({ "agents.list": () => [agent("q1")] });
+  quick.refuse = "route_offline";
+  slow.methods["agents.list"] = () => new Promise((r) => (answer = r));
+  const k = makeHub({ recs: [record("quickbox"), record("slowbox")], machines: { quickbox: quick, slowbox: slow }, timing: { baseBackoffMs: 30, maxBackoffMs: 30, quickMs: 1_500, stallMs: 60_000 } });
+  try {
+    await online(k, "slowbox");
+    const asked = k.hub.request("agents.list", {}, "app") as Promise<any[]>;
+    await tick(10);
+    quick.refuse = null;
+    await until(() => k.of("agents").some((d) => d.agents.some((a: any) => a.id === "quickbox:q1")));
+    answer([agent("s1")]);
+    const ids = (await asked).map((a) => a.id);
+    assert.ok(ids.includes("quickbox:q1"), ids.join(" "));
+  } finally {
+    await k.done();
+  }
+});
+
+test("on a connect, an event behind the agents' list isn't undone while the swarms are waited for; slow worktrees hold nothing up", async () => {
+  let swarms: (v: unknown) => void = () => {};
+  const box = new FakeMachine({ "agents.list": () => [{ ...agent("a1"), state: "ended", blank: true }], "worktrees.list": hang, "swarms.list": () => new Promise((r) => (swarms = r)) });
+  const hello = box.methods["tunnel.hello"]!;
+  box.methods["tunnel.hello"] = (p: any) => ({ ...(hello(p) as object), swarms: 1 });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box }, timing: { stallMs: 60_000 } });
+  try {
+    await online(k);
+    await until(() => box.names().includes("swarms.list") && box.names().includes("agents.list"));
+    await tick(20);
+    box.emit("agents", { agents: [agent("a1"), agent("a2")] });
+    await until(() => k.of("agents").some((d) => d.agents.some((a: any) => a.id === "buildbox:a2")));
+    const full = () => k.of("agents").filter((d) => d.full && d.agents.some((a: any) => a.machine === "buildbox"));
+    const n = full().length;
+    swarms([]);
+    await until(() => full().length > n);
+    const last = full().at(-1)!.agents.filter((a: any) => a.machine === "buildbox");
+    assert.deepEqual(last.map((a: any) => [a.id, a.state, a.blank]), [["buildbox:a1", "idle", undefined], ["buildbox:a2", "idle", undefined]]);
+  } finally {
+    await k.done();
+  }
+});

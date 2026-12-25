@@ -915,10 +915,9 @@ export class AgentManager extends EventEmitter {
       this.adopt(full);
     }
     // Agents herdr-core no longer has a terminal for: from Shepherd's own record.
-    if (all) {
-      this.recoverFromHooks();
-      this.restoreKept();
-    }
+    if (all) this.recoverFromHooks();
+    // (Also when that list failed: they show as ended, not as gone, until it is asked for again.)
+    this.restoreKept();
     // Agents whose terminals vanished while we were away (only when the full list came back):
     // ended, when Shepherd keeps their record; else gone.
     for (const s of all ? [...this.sessions.values()] : []) {
@@ -1347,7 +1346,7 @@ export class AgentManager extends EventEmitter {
     const kept = (this.state.state.kept ??= {});
     let changed = false;
     for (const s of this.sessions.values()) {
-      if (s.shelved && kept[s.id]) continue;
+      if (s.shelved && kept[s.id]?.used) continue;
       const t = s.term;
       const rec: KeptTerm = {
         address: t.address,
@@ -1355,6 +1354,7 @@ export class AgentManager extends EventEmitter {
         labels: { ...(t.labels ?? {}), [L.kind]: "agent", [L.id]: s.id, [L.provider]: s.provider, ...(s.sessionId ? { [L.session]: s.sessionId } : {}) },
         ...(t.created_ms != null ? { created_ms: t.created_ms } : {}),
         ...(t.state !== "live" ? { finished_ms: t.finished_ms ?? kept[s.id]?.finished_ms ?? Date.now(), exit_code: t.exit_code ?? null } : {}),
+        ...(kept[s.id]?.used || this.isUsed(s) ? { used: true as const } : {}),
       };
       if (JSON.stringify(kept[s.id]) !== JSON.stringify(rec)) {
         kept[s.id] = rec;
@@ -1443,8 +1443,7 @@ export class AgentManager extends EventEmitter {
       const ended = s.term.state !== "live";
       if (now - s.createdMs < (ended ? 10 * 60_000 : 24 * 3600_000)) continue;
       if (ended && now - (s.term.finished_ms ?? s.createdMs) < 10 * 60_000) continue;
-      s.discarding = true;
-      this.discardBlank(s.id).catch(() => (s.discarding = false));
+      this.discardBlank(s.id).catch(() => {});
     }
   }
 
@@ -1902,17 +1901,34 @@ export class AgentManager extends EventEmitter {
    * title, no first user message and nothing queued. */
   private isBlank(s: Session, firstUser = (s.firstUser() ?? s.shelved?.firstUser) as any): boolean {
     if (s.provider === "shell" || s.term.labels?.[L.role] || s.term.labels?.[L.dispatcher]) return false;
-    if (s.written || s.pendingPrompt || s.customTitle || s.title || firstUser) return false;
-    return !this.state.state.queue?.[s.id]?.length;
+    if (this.isUsed(s, firstUser) || this.state.state.kept?.[s.id]?.used) return false;
+    // Its transcript is still to be read (a core just started reads them one after another): not known yet.
+    return !s.tail?.unread;
+  }
+  /** It has had a message, as far as is known now: any sign will do, as a transcript may be gone, packed
+   * away by its CLI, or begin with what a compaction kept. */
+  private isUsed(s: Session, firstUser = (s.firstUser() ?? s.shelved?.firstUser) as any): boolean {
+    if ((s.term.turn ?? 0) > 0 || (this.state.state.seenTurn?.[s.id] ?? 0) > 0 || s.shelved || s.lastText || s.toolCount > 0) return true;
+    return !!(s.written || s.pendingPrompt || s.customTitle || s.title || firstUser || this.state.state.queue?.[s.id]?.length);
   }
 
   /** Drops an agent that never got a message (the user left it): no archive entry, its terminal
    * gone. One written to since, or asking something, stays. */
   async discardBlank(id: string) {
     const s = this.sessions.get(id);
-    if (!s || s.prompt || !this.isBlank(s)) return { discarded: false };
-    await this.archive(id, { forget: true });
-    return { discarded: true };
+    if (!s) return { discarded: false };
+    if (s.prompt || !this.isBlank(s)) {
+      // The app has taken it off its list already: it is told that it stays.
+      this.markDirty(id);
+      return { discarded: false };
+    }
+    s.discarding = true;
+    try {
+      await this.archive(id, { forget: true });
+    } finally {
+      s.discarding = false;
+    }
+    return { discarded: this.sessions.get(id) !== s };
   }
 
   view(s: Session): AgentView {
@@ -2386,6 +2402,8 @@ export class AgentManager extends EventEmitter {
     const argv = await this.withTrust(provider, cwd, [...base, ...resumeArgs(provider, launchOf(labels))]);
     const t: HcTerminal = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
     const s = this.adopt({ ...t, labels: { ...(t.labels ?? {}), ...labels }, cwd: t.cwd ?? cwd })!;
+    // It goes on with a conversation (an import, a fork): not a new one, also before that is read.
+    s.written = true;
     this.touchProject(project);
     this.markDirty(s.id);
     return this.view(s);
@@ -2484,7 +2502,8 @@ export class AgentManager extends EventEmitter {
     } else s.tail?.wake();
     s.lsofMisses = 0;
     s.sentAny = false;
-    // The new terminal counts turns from zero.
+    // The new terminal counts turns from zero (and that it had some is kept).
+    if (this.isUsed(s)) s.written = true;
     this.state.state.seenTurn[id] = 0;
     this.state.save();
     hc.call("terminal.rm", { terminal: old }).catch(() => {});
@@ -3873,6 +3892,8 @@ export class AgentManager extends EventEmitter {
     await hc.call("terminal.rm", { terminal: s.term.address }).catch(() => {});
     // Archived meanwhile, by a second request.
     if (this.sessions.get(id) !== s) return;
+    // Written to while its unused CLI was being stopped: it stays, ended, with that message to go on from.
+    if (s.discarding && !this.isBlank(s)) return this.markDirty(id);
     if (!o.forget) this.state.state.archived.unshift({
       id,
       provider: s.provider,
@@ -4824,6 +4845,8 @@ export class AgentManager extends EventEmitter {
     this.state.state.seenTurn[a.id] = 0;
     this.state.save();
     const s = this.adopt({ ...t, labels, cwd: t.cwd ?? a.cwd })!;
+    // (Only one that was used is in the archive.)
+    s.written = true;
     // Its swarm's workers come back with it.
     for (const w of this.swarms.restoring(a.id)) this.restoreArchived(w).catch((e) => this.emit("log", `restore ${w}: ${e.message}`));
     if (this.swarms.of(a.id)) this.swarmsChanged();

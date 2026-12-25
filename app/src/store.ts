@@ -488,7 +488,11 @@ export function select(id: string | null, under = false) {
   // A new session left without a message goes (the core keeps it if one arrived meanwhile).
   if (left && unlisted(left, null)) {
     agentsById.update(({ [left.id]: _, ...rest }) => rest);
-    core.call("agents.discard", { id: left.id }).catch(() => {});
+    core.call<{ discarded?: boolean } | null>("agents.discard", { id: left.id }).then(
+      // It was no new one after all: back on the list (unless it was removed meanwhile).
+      (r) => r?.discarded === false && coreAgents[left.id] && agentsById.update((m) => (m[left.id] ? m : { ...m, [left.id]: { ...(coreAgents[left.id] ?? left), blank: undefined } })),
+      () => {},
+    );
   }
   if (id) {
     // An agent the workspace filter hides (from ⌘K, a notification): the sidebar shows All again.
@@ -3496,7 +3500,10 @@ async function refreshAll() {
     if (Array.isArray(hello.pendingRevokes)) pendingRevokesSig.set(hello.pendingRevokes);
     core.call<UpdateState | null>("update.status").then((u) => u && updateSig.set(u), () => {});
     // (Together, so a swarm's workers aren't drawn first as rows of their own.)
-    const [list] = await Promise.all([core.call("agents.list") as Promise<Agent[]>, refreshSwarms()]);
+    // (And the agents last, taken as they come: held while the swarms were waited for, an update behind
+    // them would be lost.)
+    await refreshSwarms();
+    const list = (await core.call("agents.list")) as Agent[];
     forgetBoards();
     for (const k of Object.keys(coreAgents)) delete coreAgents[k];
     for (const a of list) coreAgents[a.id] = a;

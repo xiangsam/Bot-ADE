@@ -99,6 +99,11 @@ export class JsonlTail {
     return !!this.more;
   }
   private more?: NodeJS.Immediate;
+  /** There is a transcript, and it hasn't been read to its end yet (or can't be): what it holds isn't known. */
+  get unread(): boolean {
+    return (this.failed || !this.caught) && existsSync(this.path);
+  }
+  private caught = false;
 
   /** Read whatever was appended since last time. A failure (a file gone mid-read, a projector's
    * throw) is left for the next poll: it never stops the timer or the caller's connect. */
@@ -125,7 +130,9 @@ export class JsonlTail {
 
   private tryRead(some: boolean): boolean {
     try {
-      return this.read(some);
+      const done = this.read(some);
+      if (done && this.offset > 0) this.caught = true;
+      return done;
     } catch (e) {
       // Said once per tail: the lines of that read are skipped, as a projector's throw always did.
       if (!this.failed) this.onError?.(`transcript ${this.path}: ${(e as Error)?.message ?? e}`);
@@ -146,6 +153,7 @@ export class JsonlTail {
       const p = this.resolvePath();
       if (p !== this.path) {
         this.path = p;
+        this.caught = false;
         this.offset = 0;
         this.partial = "";
         this.decoder = new StringDecoder("utf8");
@@ -169,7 +177,7 @@ export class JsonlTail {
         this.partial = "";
         this.decoder = new StringDecoder("utf8");
       }
-      if (size === this.offset) return true;
+      if (size === this.offset) return (this.caught = true);
       const buf = Buffer.allocUnsafe(Math.min(some ? PIECE : CHUNK, size - this.offset));
       const until = Date.now() + TURN_MS;
       while (this.offset < size && !this.stopped) {

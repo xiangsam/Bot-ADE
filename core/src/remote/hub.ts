@@ -621,6 +621,9 @@ export class Hub {
     // The local answer and the machines' together: the slower of them, not the sum.
     const links = [...this.#links.values()].filter((l) => l.state !== "removing");
     const [local, ...parts] = await Promise.all([this.#local(m, { ...p }, via), ...links.map((l) => this.#fanoutOne(l, m, p, spec))]);
+    // As they are by now: a machine that came online while a slower one was waited for has sent its agents
+    // to the app already, and this answer takes the place of that list.
+    if (m === "agents.list") return [...((await this.#local(m, { ...p }, via)) as any[]), ...[...this.#links.values()].flatMap((l) => this.#slice(l))];
     // Whose a remote agent is, this Mac knows: Shepherd runs here.
     if (m === "bot.overview") parts.forEach((rows, i) => (parts[i] = rows.map((a: any) => ({ ...a, yours: this.#shepherds(links[i]!, a.id) }))));
     return [...(Array.isArray(local) ? local : []), ...parts.flat()];
@@ -1126,13 +1129,20 @@ export class Hub {
           },
           (e: any) => this.#o.log(`${slug} swarms.list: ${e?.message ?? e}`),
         );
-    const [agents, trees] = await Promise.all([t.call("agents.list"), t.call("worktrees.list").catch(() => null), swarms]);
+    // Held as soon as they come, for the same reason: what an event says behind them stays.
+    const agents = t.call("agents.list").then((r) => {
+      if (link.tunnel === t) link.agents = METHODS["agents.list"].reply!(r, slug, link.rec.name) as any[];
+    });
+    // (A slow list of worktrees holds nothing else up.)
+    void t.call("worktrees.list").catch(() => null).then((trees) => {
+      if (link.tunnel !== t) return;
+      if (trees) link.cache.set("worktrees.list", METHODS["worktrees.list"].reply!(trees, slug, link.rec.name) as any[]);
+      this.#o.emit("worktrees", { machine: slug });
+    });
+    await Promise.all([agents, swarms]);
     if (link.tunnel !== t) return;
-    link.agents = METHODS["agents.list"].reply!(agents, slug, link.rec.name) as any[];
-    if (trees) link.cache.set("worktrees.list", METHODS["worktrees.list"].reply!(trees, slug, link.rec.name) as any[]);
     this.#emitAgents();
-    this.#o.emit("worktrees", { machine: slug });
-    this.#followWorkers(link, link.agents);
+    this.#followWorkers(link, link.agents ?? []);
     // Cut off or too slow: kept, to be reopened on the next connect; only a real refusal drops it.
     // Once one is cut off, nothing more is asked of this tunnel.
     let cut = false;
