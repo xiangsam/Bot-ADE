@@ -31,7 +31,7 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
   "agents.create": { keep: ["provider", "cwd", "prompt", "title", "model", "mode", "effort", "fast", "worktree", "scratch", "machine"] },
   "agents.send": { keep: ["id", "text", "mid"], act: true },
   // A prompt card's answer: its option's keys (and the typed text of an input row).
-  "agents.keys": { keep: ["id", "keys", "option", "text"], act: true },
+  "agents.keys": { keep: ["id", "keys", "option", "text", "question"], act: true },
   "agents.queue": { keep: ["id", "text", "mid"], act: true },
   "agents.unqueue": { keep: ["id", "key"] },
   "agents.sendQueued": { keep: ["id", "key"], act: true },

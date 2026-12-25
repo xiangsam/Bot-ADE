@@ -382,8 +382,8 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} message <id> "<text>"\` — say something to a worker (it queues while the worker works): how
   its work goes on, also after it has finished a turn. It remembers all of it, and a message wakes one
   that is \`ended\` (ADE stops idle workers).
-- \`${bin} answer <id> <option number>\` — answer the question a worker is blocked on (see
-  \`inspect\`: \`prompt.options\`). When the question is a permission prompt (run this command, edit
+- \`${bin} answer <id> <option number> --question <key>\` — answer the question a worker is blocked on (see
+  \`inspect\`: \`prompt.options\`, and \`prompt.key\`, which says which question you mean). When the question is a permission prompt (run this command, edit
   that file), answering it IS the approval: the worker's own prompt no longer protects the user.
   Approve only what is plainly part of the task and safe (tests, builds, reading, edits in its
   worktree). Anything else (deleting, network, credentials, pushing, outside the repo): ask the user.
@@ -448,6 +448,7 @@ one they answered. Ask for a decision only in the shape "Telling the user" gives
 this thread waits on them, and the options as buttons.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
+MEMORY.md is at the end of this file as it was when this conversation began.
 
 ## Notes and instructions
 
@@ -586,6 +587,10 @@ still: only what is new. If the user wrote a long, exact request, pass it on who
 - PROJECTS.md has one \`## <project>\` section per project, named as its thread is (\`## app\` for
   \`#app\`): the user sees it beside that thread. A project thread edits its own section only. No worker ids, branches or
   states: \`overview\` has them, always current.
+
+## What you know about the user
+
+@MEMORY.md
 `;
 }
 

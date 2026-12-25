@@ -107,7 +107,9 @@ const hhmm = (ms: number) => {
 export function dreamDigest(threads: DigestThread[], workers: DigestWorker[], max = DIGEST_MAX): string | null {
   if (!threads.length && !workers.length) return null;
   const out: string[] = [];
-  let room = max;
+  // (Room kept to say what was left out.)
+  let room = max - 120;
+  let shown = 0;
   const add = (line: string) => {
     if (room - line.length - 1 < 0) return false;
     out.push(line);
@@ -117,6 +119,7 @@ export function dreamDigest(threads: DigestThread[], workers: DigestWorker[], ma
   if (threads.length) add("Threads:");
   for (const t of [...threads].sort((a, b) => b.activityMs - a.activityMs)) {
     if (!add(`- #${flat(t.title, 60)} (thread=${flat(t.key, 40)}, last ${localDate(t.activityMs)} ${hhmm(t.activityMs)})`)) break;
+    shown++;
     const lastUser = [...t.messages].reverse().find((m) => m.role === "user");
     const lastBot = [...t.messages].reverse().find((m) => m.role === "assistant");
     for (const m of [lastUser, lastBot]) if (m && m.text.trim()) add(`  ${m.role === "user" ? "user" : "you"}: ${flat(m.text, 220)}`);
@@ -125,7 +128,10 @@ export function dreamDigest(threads: DigestThread[], workers: DigestWorker[], ma
   for (const w of workers) {
     const head = `- “${flat(w.title, 60)}”${w.project ? ` (${flat(w.project, 40)})` : ""}: ${w.started ? "started, " : ""}${w.state}`;
     if (!add(w.reply?.trim() ? `${head}. Last: ${flat(w.reply, 160)}` : head)) break;
+    shown++;
   }
+  const left = threads.length + workers.length - shown;
+  if (left > 0) out.push(`(${left} more left out here: \`ade threads\` and \`ade overview\` list all.)`);
   return out.length ? out.join("\n") : null;
 }
 

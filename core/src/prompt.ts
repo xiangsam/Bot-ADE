@@ -25,6 +25,10 @@ export interface PromptCard {
   submit?: { label: string; keys: string[] };
 }
 
+/** Claude Code's menu when a usage limit is hit: wait for the reset, or pay for more. By its
+ * own words: an agent may ask about some other limit. */
+export const isLimitMenu = (p: PromptCard) => p.options.some((o) => /^(?:stop and )?wait for limit to reset\b/i.test(o.label));
+
 const NUMBERED = /^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
 const MARKED = /^\s*([❯›>])\s+(.+?)\s*$/;
 const CHECKBOX = /^\[([ ✔✓xX×])\]\s+(.+)$/;

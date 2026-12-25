@@ -87,7 +87,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     // The user's message to Shepherd's General thread takes the other threads' latest with it.
     // (A CLI's own command, like /compact, says nothing to a swarm.)
     "agents.send": (p, c) => (/^\s*\/(?!(?:tmp|usr|etc|var|opt|home|bin|dev|private)\b)[\w:-]+(?:\s|$)/.test(String(p.text ?? "")) ? user(c) : wrote(c, p.id), sends.run(String(p.id), p.mid, () => mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images)))),
-    "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined)),
+    "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined, typeof p.question === "string" ? p.question : undefined)),
     "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
     "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
     // Effort (Claude Code's /effort), /goal, and Codex's Plan mode: typed into the CLI as a message is.
@@ -234,7 +234,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     // The personal bot, and what its `ade` command calls (see bot.ts and cli.ts).
     "bot.overview": () => mgr.overview(),
     "agents.inspect": (p) => mgr.inspect(String(p.id), Number(p.items) || 20, p.full === true),
-    "agents.answer": (p) => mgr.answer(String(p.id), Number(p.option)),
+    "agents.answer": (p) => mgr.answer(String(p.id), Number(p.option), typeof p.question === "string" ? p.question : undefined),
     "cli.dispatch": async (p, c) => {
       // The bot runs `ade` without asking, so `ade` must not be a way to a shell: workers are
       // coding agents with their own permission prompts, never a plain terminal.

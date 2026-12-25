@@ -101,7 +101,7 @@ test("ade's arguments become core requests", () => {
     { repo: d.p.repo, task: d.p.task, worktree: d.p.worktree, provider: d.p.provider, caller: d.p.caller },
     { repo: "/r", task: "Fix the bug", worktree: true, provider: "codex", caller: "t7" },
   );
-  assert.deepEqual(toRequest(["answer", "abcd1234", "2"]), { m: "agents.answer", p: { id: "abcd1234", option: 2 } });
+  assert.deepEqual(toRequest(["answer", "abcd1234", "2", "--question", "1a2b3c4d"]), { m: "agents.answer", p: { id: "abcd1234", option: 2, question: "1a2b3c4d" } });
   assert.deepEqual(toRequest(["message", "abcd", "go", "on"]), { m: "cli.message", p: { id: "abcd", text: "go on" } });
   assert.deepEqual(toRequest(["inspect", "abcd", "--items", "5"]), { m: "agents.inspect", p: { id: "abcd", items: 5 } });
   assert.deepEqual(toRequest(["inspect", "--full", "abcd"]), { m: "agents.inspect", p: { id: "abcd", items: 20, full: true } });

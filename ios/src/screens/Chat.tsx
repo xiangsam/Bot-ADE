@@ -195,11 +195,11 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
   const answer = async (o: { label: string; keys: string[] }, text?: string) => {
     if (answered()) return;
     answered.set(o.label);
-    const r = await pressKeys(props.agent().id, o.keys, o.label, text);
+    const r = await pressKeys(props.agent().id, o.keys, o.label, text, card().question);
     if (r === undefined) answered.set(null);
   };
   const choose = (o: PromptOption) => {
-    if (card().submit) return void pressKeys(props.agent().id, o.keys, o.label);
+    if (card().submit) return void pressKeys(props.agent().id, o.keys, o.label, undefined, card().question);
     if (o.input) return typingRow.set(o.label);
     void answer(o);
   };

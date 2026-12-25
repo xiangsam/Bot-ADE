@@ -2,7 +2,8 @@
 // One live CLI per agent; the chat view is projected from its transcript and
 // the terminal view attaches to the same terminal.
 import { conversationMarkdown, toClipboard } from "./markdown.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { codexHasNoDaemon } from "./installed.ts";
 import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -11,7 +12,7 @@ import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, 
 import { piTrustEnv } from "./pitrust.ts";
 import { clip, releaseOutputs, rowsShowing, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HC_MISSING, HC_TOO_OLD, HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
-import { parsePrompt, type PromptCard } from "./prompt.ts";
+import { isLimitMenu, parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, resumeArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { bareModel, claudeWindow, codexEfforts, knownModels, listModels, wholePiModel } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type KeptTerm, type QueuedMessage } from "./state.ts";
@@ -2368,7 +2369,12 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Pi in a worktree of a project: the user's own trust answer for the project (see pitrust.ts). */
+  /** (Replaced in tests.) */
+  codexAlone: () => Promise<boolean> = codexHasNoDaemon;
   private async withTrust(provider: ProviderId, cwd: string, argv: string[]): Promise<string[]> {
+    // Its own process, never the background server all Codexes share: that one runs their commands with
+    // the first one's environment, so `ade` would take one agent for another.
+    if (provider === "codex" && argv[0] === "codex" && (await this.codexAlone())) return [argv[0], "--no-daemon", ...argv.slice(1)];
     if (provider !== "pi" || argv[0] !== "env") return argv;
     return ["env", ...(await piTrustEnv(cwd, this.state.state.worktrees ?? [])), ...argv.slice(1)];
   }
@@ -3621,13 +3627,18 @@ export class AgentManager extends EventEmitter {
 
   /** Answer the prompt on screen (`option`), or press keys. Answers go in one at a time, each only
    * into the question it was given for: a second press must not answer the one that comes next. */
-  async keys(id: string, keys: string[], option?: string, text?: string) {
+  /** `question`: the one the answer was given to, as its card showed it. Another is up by now (answered
+   * elsewhere, a slow link): refused, so a "Yes" never reaches a command nobody saw. */
+  async keys(id: string, keys: string[], option?: string, text?: string, question?: string) {
     const s = this.need(id);
-    if (!option || s.rewinding) return this.keysNow(id, keys, option, text);
+    if (question && !option && s.rewinding && !(s.prompt && sameQuestion(s.prompt.question, question))) throw staleQuestion();
+    if ((!option && !question) || s.rewinding) return this.keysNow(id, keys, option, text);
     const before = s.answering;
     const mine = (async () => {
       await before?.catch(() => {});
-      return this.keysNow(id, await this.keysFor(s, option), option, text);
+      if (option) return this.keysNow(id, await this.keysFor(s, option, question), option, text);
+      await this.stillAsks(s, question!);
+      return this.keysNow(id, keys, option, text);
     })();
     s.answering = mine;
     try {
@@ -3637,11 +3648,28 @@ export class AgentManager extends EventEmitter {
     }
   }
 
+  /** Cancel (Escape) for `question`: refused once it is gone, as the same key would then stop the
+   * agent's work, or cancel a question the core hasn't read yet. */
+  private async stillAsks(s: Session, question: string) {
+    const hc = this.needHc();
+    for (let tries = 0; s.prompt && sameQuestion(s.prompt.question, question) && tries < 3; tries++) {
+      if (tries) await new Promise((r) => setTimeout(r, 150));
+      const screen = await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null);
+      // It can't be read: the card as it was last seen.
+      if (!screen) return;
+      const now = parsePrompt(screen.text ?? "");
+      if (now && sameQuestion(now.question, question)) return;
+    }
+    void this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus);
+    throw staleQuestion();
+  }
+
   /** The keys for `option` as the screen stands now (the terminal may have moved the selection).
    * Refused when the question is no longer there. */
-  private async keysFor(s: Session, option: string): Promise<string[]> {
+  private async keysFor(s: Session, option: string, question?: string): Promise<string[]> {
     const hc = this.needHc();
     const card = s.prompt;
+    if (card && question && !sameQuestion(card.question, question)) throw staleQuestion();
     const find = (c: PromptCard | null) => (c?.submit?.label === option ? c.submit : c?.options.find((o) => o.label === option));
     for (let tries = 0; card && tries < 3; tries++) {
       // A screen caught mid-redraw is looked at again.
@@ -3653,7 +3681,7 @@ export class AgentManager extends EventEmitter {
       if (o) return o.keys;
     }
     void this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus);
-    throw new HcError("That question is no longer on screen.", "stale_prompt");
+    throw staleQuestion();
   }
 
   private async keysNow(id: string, keys: string[], option?: string, text?: string) {
@@ -3696,10 +3724,21 @@ export class AgentManager extends EventEmitter {
     return r;
   }
 
-  async interrupt(id: string) {
+  /** Stop its turn. The first Escape can go to a menu or a list over the prompt: while Claude Code or Pi
+   * works on, it is pressed again, twice at most. Never again for a CLI that reports no status (Codex):
+   * its key is Ctrl+C, and a second one quits it. `outcome`: "still_working" when it didn't stop. */
+  async interrupt(id: string): Promise<{ outcome?: string }> {
     const hc = this.needHc();
     const s = this.need(id);
-    return hc.call("terminal.interrupt", { terminal: s.term.address, timeout: 3 });
+    const turn = s.term.turn ?? 0;
+    let r: { outcome?: string } = {};
+    for (let n = 0; n < 3; n++) {
+      r = (await hc.call("terminal.interrupt", { terminal: s.term.address, timeout: 3 })) ?? {};
+      if (r.outcome !== "still_working" || !PROVIDERS[s.provider].reportsStatus) break;
+      // Stopped a moment later, asking something, or in another turn by now: not that one's to stop.
+      if (this.viewState(s) !== "working" || (s.term.turn ?? 0) !== turn) return { ...r, outcome: "stopped" };
+    }
+    return r;
   }
 
   async stop(id: string) {
@@ -3755,6 +3794,8 @@ export class AgentManager extends EventEmitter {
     if (this.state.state.queue?.[s.id]?.length || this.state.state.resumeAt?.[s.id]) return false;
     if ([...this.streams.values()].some((t) => t.agentId === s.id)) return false;
     if (this.turnJobs.has(s.id) || this.busyEarly.has(s.id)) return false;
+    // So would a wakeup or a cron job it set for itself: it goes on by itself then.
+    if (s.projector?.scheduled?.pending(Date.now(), s.term.created_ms)) return false;
     // Its background sub-agents and shells would end with the CLI.
     for (const id of s.tasks) if (s.items.get(id)?.kind === "tool" && (s.items.get(id) as { status: string }).status === "running") return false;
     if (Math.max(this.view(s).activityMs, s.lastSendMs ?? 0) > cutoff) return false;
@@ -3986,7 +4027,12 @@ export class AgentManager extends EventEmitter {
       if (!s || due === "stale") continue;
       const state = this.viewState(s);
       try {
-        if (state === "working" || state === "blocked" || state === "starting") this.queueMessage(id, r.text);
+        // The CLI's own "You've hit your limit: wait, or upgrade?" menu is still up: nothing can be typed
+        // under it, and the time it waits for has come.
+        if (state === "blocked" && s.prompt && isLimitMenu(s.prompt)) {
+          await this.keys(id, ["esc"], undefined, undefined, s.prompt.question);
+          this.queueMessage(id, r.text);
+        } else if (state === "working" || state === "blocked" || state === "starting") this.queueMessage(id, r.text);
         // Ended: a snoozed or resumable one is woken by it, as a message the user sent would.
         else if (state !== "ended" || this.wakes(s)) await this.send(id, r.text);
       } catch (e) {
@@ -5971,9 +6017,16 @@ export class AgentManager extends EventEmitter {
     const ended = !queued && resting && (this.dreamSawWork || (s?.term.turn ?? 0) !== p.turn);
     if (!ended && now - p.at < DREAM_TIMEOUT_MS) return;
     const back = restoreShrunk(botDir(), p.date);
-    const summary = dreamSummary(s?.lastText);
-    d.last = { at: p.at, ok: !back.length, summary, ...(back.length ? { error: `${back.join(" and ")} shrank too much; restored` } : {}) };
-    d.since = now;
+    // (In any reply since it began: a worker's note may have been answered after it. One from another
+    // night is no sign that this one did anything.)
+    const summary = s
+      ?.list()
+      .flatMap((it) => (it.kind === "assistant" && !(it.ts && Date.parse(it.ts) < p.at) ? [dreamSummary(it.text)] : []))
+      .findLast(Boolean);
+    const done = !back.length && !!summary;
+    d.last = { at: p.at, ok: done, summary, ...(back.length ? { error: `${back.join(" and ")} shrank too much; restored` } : done ? {} : { error: "It ended before the notes were done" }) };
+    // Only a dream that was done moves on: the next one goes through this day again.
+    if (done) d.since = now;
     d.pending = undefined;
     this.dreamSawWork = false;
     this.state.save();
@@ -6046,7 +6099,7 @@ export class AgentManager extends EventEmitter {
       note: v.waiting ? WAITING_NOTE : undefined,
       folder: v.cwd,
       worktree: v.worktree ? { branch: v.worktree.branch, repo: v.worktree.repo } : undefined,
-      prompt: s.prompt ? { question: s.prompt.question, options: s.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
+      prompt: s.prompt ? { key: questionKey(s.prompt), question: s.prompt.question, options: s.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,
       shortened: cut ? (full ? "Long step output is shortened." : "Text with “… [N chars] …” is shortened here; add --full for all of it.") : false,
       items,
     };
@@ -6063,12 +6116,16 @@ export class AgentManager extends EventEmitter {
     checkBotText(text);
   }
 
-  /** Answer a worker's question by its option's number. */
-  async answer(id: string, option: number) {
+  /** Answer a worker's question by its option's number. `key`: which question, as `inspect` gave it.
+   * Empty: the command was given none, and is told to. Missing: a command from before there were keys
+   * (a Mac not updated yet), answered as it always was. */
+  async answer(id: string, option: number, key?: string) {
     const s = this.need(this.resolve(id));
     const o = s.prompt?.options[option - 1];
     if (!o) throw new Error(s.prompt ? `There is no option ${option}.` : "It isn't waiting for an answer.");
-    await this.keys(s.id, o.keys, o.label);
+    const now = questionKey(s.prompt!);
+    if (key !== undefined && key !== now) throw new HcError(key ? "It asks something else now. `ade inspect` it again before you answer." : "Say which question you answer: `ade answer <id> <option number> --question <key>`, with prompt.key from `ade inspect`.", "stale_prompt");
+    await this.keys(s.id, o.keys, o.label, undefined, s.prompt!.question);
     return { answered: o.label };
   }
 
@@ -6504,8 +6561,15 @@ export const onOtherMachine = (address: string | undefined) => !!address && addr
 
 /** The same question, read twice: a status line caught above it may have ticked ("✻ Working (12s)"). */
 export function sameQuestion(a: string, b: string): boolean {
-  const still = (q: string) => q.replace(/^[^\p{L}\p{N}$]+/gmu, "").replace(/\b\d+(\.\d+)?\s?(ms|s|m|h)\b/g, "#");
-  return still(a) === still(b);
+  return stillText(a) === stillText(b);
+}
+/** Without what ticks: a spinner at a line's start, and times ("59s" and "1m 0s" alike). */
+const stillText = (q: string) => q.replace(/^[^\p{L}\p{N}$]+/gmu, "").replace(/\b\d+(\.\d+)?\s?(ms|s|m|h)\b( \d+(\.\d+)?\s?(ms|s|m|h)\b)*/g, "#");
+
+const staleQuestion = () => new HcError("That question is no longer on screen.", "stale_prompt");
+/** A question and its options in a few characters: the same while it only redraws. */
+export function questionKey(p: PromptCard): string {
+  return createHash("sha256").update([stillText(p.question), ...p.options.map((o) => o.label)].join("\n")).digest("hex").slice(0, 8);
 }
 
 /** A planned resume: not yet, send now, or too long past to send (over 12 hours: ADE was closed). */

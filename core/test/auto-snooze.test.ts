@@ -366,3 +366,56 @@ test("an answer pressed twice goes in once, and never into the question that cam
   assert.ok(sameQuestion("✻ Working (12s)\n\nRun ls?", "✽ Working (14s)\n\nRun ls?"));
   assert.ok(!sameQuestion("$ rm 1\n\nProceed?", "$ rm 2\n\nProceed?"));
 });
+
+test("an agent with a wakeup or a cron job coming isn't snoozed; one whose job is over, or whose wakeup died with its CLI, is", async () => {
+  const { ClaudeProjector } = await import("../src/claude.ts");
+  const T = Date.now();
+  const iso = (ago: number) => new Date(T - ago).toISOString();
+  const use = (id: string, name: string, input: object, ago: number) => ({ type: "assistant", uuid: `a${id}`, timestamp: iso(ago), message: { id: `m${id}`, content: [{ type: "tool_use", id, name, input }] } });
+  const res = (id: string, content: string, ago: number, is_error = false) => ({ type: "user", uuid: `r${id}`, timestamp: iso(ago), message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error }] } });
+  const carry = (a: object, ago: number) => ({ type: "attachment", uuid: "c", timestamp: iso(ago), attachment: { type: "session_cron_carry", ...a } });
+  const MIN = 60_000;
+  const ONCE = "Scheduled one-shot task 3f8702e1 (0 9 28 12 *). Next run: Dec 28 9:00am. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.";
+  const cronAt = (t: number) => ((d) => `${d.getMinutes()} ${d.getHours()} ${d.getDate()} ${d.getMonth() + 1} *`)(new Date(t));
+  const JOB = "Scheduled recurring job ab12cd (Every day at 9am). Session-only.";
+  for (const [name, stays, ...lines] of [
+    ["wakeup", true, use("1", "ScheduleWakeup", { delaySeconds: 1200 }, 11 * MIN), res("1", "ok", 11 * MIN)],
+    ["late", false, use("1", "ScheduleWakeup", { delaySeconds: 60 }, 30 * MIN), res("1", "ok", 30 * MIN)],
+    ["stopped", false, use("1", "ScheduleWakeup", { delaySeconds: 3600 }, 20 * MIN), use("2", "ScheduleWakeup", { stop: true }, 19 * MIN)],
+    ["refused", false, use("1", "ScheduleWakeup", { delaySeconds: 3600 }, 20 * MIN), res("1", "no", 20 * MIN, true)],
+    ["cron", true, use("1", "CronCreate", { cron: "0 9 * * *" }, 5 * HOUR), res("1", JOB, 5 * HOUR)],
+    ["deleted", false, use("1", "CronCreate", {}, 5 * HOUR), res("1", JOB, 5 * HOUR), use("2", "CronDelete", { id: "ab12cd" }, 4 * HOUR), res("2", "ok", 4 * HOUR)],
+    ["resumed", true, use("1", "CronCreate", {}, 30 * HOUR), res("1", JOB, 30 * HOUR)],
+    ["a week, unsaid", false, use("1", "CronCreate", {}, 200 * HOUR), res("1", JOB, 200 * HOUR)],
+    ["30 days", true, use("1", "CronCreate", {}, 200 * HOUR), res("1", `${JOB} Auto-expires after 30 days.`, 200 * HOUR)],
+    ["30 days, carried", true, carry({ tasks: [{ id: "ab12cd", recurring: true, createdAt: T - 200 * HOUR, maxAgeMs: 2_592_000_000 }] }, 190 * HOUR)],
+    ["30 days, over", false, carry({ tasks: [{ id: "ab12cd", recurring: true, createdAt: T - 730 * HOUR, maxAgeMs: 2_592_000_000 }] }, 20 * HOUR)],
+    ["a wakeup of the CLI before", false, use("1", "ScheduleWakeup", { delaySeconds: 3600 }, 20 * MIN), res("1", "ok", 20 * MIN), { created: T - 10 * MIN }],
+    ["once, days ahead", true, use("1", "CronCreate", { cron: cronAt(T + 48 * HOUR), recurring: false }, 30 * HOUR), res("1", ONCE, 30 * HOUR), carry({ tasks: [{ id: "3f8702e1", cron: cronAt(T + 48 * HOUR) }] }, 23 * HOUR)],
+    ["once, over", false, use("1", "CronCreate", { cron: cronAt(T - 2 * HOUR), recurring: false }, 5 * HOUR), res("1", ONCE, 5 * HOUR)],
+    ["carried", true, use("1", "CronCreate", {}, 30 * HOUR), res("1", JOB, 30 * HOUR), carry({ tasks: [{ id: "ab12cd", recurring: true, createdAt: T - 30 * HOUR }] }, 5 * HOUR)],
+    ["emptied", false, use("1", "ScheduleWakeup", { delaySeconds: 3600 }, 20 * MIN), carry({ tasks: [] }, 10 * MIN)],
+  ] as [string, boolean, ...object[]][]) {
+    const r = rig();
+    const s = r.add("a");
+    const at = lines.findIndex((l) => "created" in l);
+    s.term.created_ms = at < 0 ? T - 24 * HOUR : (lines.splice(at, 1)[0] as any).created;
+    s.projector = new ClaudeProjector();
+    for (const l of lines) s.projector.push(JSON.stringify({ isSidechain: false, ...l }));
+    assert.deepEqual(await r.mgr.tickSnooze(now), stays ? [] : ["a"], name);
+  }
+});
+
+test("when a cron expression comes next", async () => {
+  const { nextRun } = await import("../src/scheduled.ts");
+  const from = new Date(2026, 11, 25, 17, 30).getTime();
+  const at = (...a: [number, number, number, number, number]) => new Date(...a).getTime();
+  assert.equal(nextRun("0 9 28 12 *", from), at(2026, 11, 28, 9, 0));
+  assert.equal(nextRun("*/20 * * * *", from), at(2026, 11, 25, 17, 40));
+  assert.equal(nextRun("30 17 * * *", from), at(2026, 11, 26, 17, 30));
+  assert.equal(nextRun("0 9 * * 1-5", from), at(2026, 11, 28, 9, 0));
+  assert.equal(nextRun("0 9 * * 7", from), at(2026, 11, 27, 9, 0));
+  assert.equal(nextRun("0 9 1 * 6", from), at(2026, 11, 26, 9, 0));
+  assert.equal(nextRun("0 9 1 1 *", from), at(2027, 0, 1, 9, 0));
+  for (const bad of [undefined, "", "@daily", "x 9 * * *", "*/0 * * * *", "0 9 31 2 *"]) assert.equal(nextRun(bad, from), undefined, String(bad));
+});

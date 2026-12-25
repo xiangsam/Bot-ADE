@@ -16,7 +16,7 @@ const USAGE = `usage:
   ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
   ade inspect <id> [--items 20] [--full]
   ade message <id> "<text>"
-  ade answer <id> <option number>
+  ade answer <id> <option number> --question <key>
   ade archive <id>
   ade worktrees
   ade projects [--machine <slug>]
@@ -112,7 +112,7 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
     case "message":
       return { m: "cli.message", p: { id: need(rest[0], "the id"), text: need(rest.slice(1).join(" ").trim(), "the text") } };
     case "answer":
-      return { m: "agents.answer", p: { id: need(rest[0], "the id"), option: Number(need(rest[1], "the option number")) } };
+      return { m: "agents.answer", p: { id: need(rest[0], "the id"), option: Number(need(rest[1], "the option number")), question: typeof flags.question === "string" ? flags.question : "" } };
     case "archive":
       return { m: "cli.archive", p: { id: need(rest[0], "the id") } };
     case "worktrees":

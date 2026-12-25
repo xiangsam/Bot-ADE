@@ -67,7 +67,7 @@ test("a permission prompt is answered with a tap", async () => {
   expect(app.texts()).toContain("Run this command?");
   expect(app.texts()).toContain("$ npm test");
   await app.press("label:Yes, and don't ask again");
-  expect(JSON.parse(readout(app, "keys"))).toEqual({ id: "a2", keys: ["2"], option: "Yes, and don't ask again" });
+  expect(JSON.parse(readout(app, "keys"))).toEqual({ id: "a2", keys: ["2"], option: "Yes, and don't ask again", question: "Run this command?\n\n$ npm test" });
   // The Mac's next update has no prompt: the card goes.
   await app.waitUntil(() => !app.shows("label:The agent asks"));
 });

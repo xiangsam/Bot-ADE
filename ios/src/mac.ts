@@ -84,7 +84,7 @@ export class MacApi {
   interrupt = (id: string) => this.link.call("agents.interrupt", { id });
   /** A prompt card's option (permission prompts and questions alike): its keys, and the label so
    * the core re-reads an arrow menu before moving; `text` for a row that takes a typed answer. */
-  pressKeys = (id: string, keys: string[], option?: string, text?: string) => this.link.call("agents.keys", { id, keys, option, text });
+  pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => this.link.call("agents.keys", { id, keys, option, text, question });
 
   seen = (id: string) => this.link.call("agents.seen", { id });
   unread = (id: string) => this.link.call("agents.unread", { id });

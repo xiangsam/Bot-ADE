@@ -1,6 +1,7 @@
 // Which of the three CLIs are installed, and their versions: found as the user's own shell finds
 // them (a login shell, as agents are started), once a minute at most.
 import { execFile } from "node:child_process";
+import { defaultShell } from "./remote/platform.ts";
 
 export type CliId = "claude" | "codex" | "pi";
 export interface CliInstall {
@@ -37,7 +38,7 @@ export function installedClis(fresh = false): Promise<CliInstall[] | null> {
   if (!fresh && cached && Date.now() - cached.at < 60_000) return cached.list;
   // The names are fixed above, never taken from input.
   const script = CLIS.map((c) => `p=$(command -v ${c} 2>/dev/null) && printf '%s\\t%s\\t%s\\n' ${c} "$p" "$(${c} --version 2>/dev/null </dev/null | head -1)"`).join("\n");
-  const shell = process.env.SHELL || "/bin/zsh";
+  const shell = defaultShell();
   const list = new Promise<CliInstall[] | null>((res) =>
     execFile(shell, ["-ilc", `${script}\nprintf '%s\\n' ${DONE}`], { timeout: 20_000 }, (_err, out) => res(parseInstalled(String(out ?? "")))),
   );
@@ -47,4 +48,21 @@ export function installedClis(fresh = false): Promise<CliInstall[] | null> {
     if (!l && cached?.list === list) cached = null;
   });
   return list;
+}
+
+let noDaemon: { at: number; has: Promise<boolean> } | null = null;
+/** Whether this machine's Codex can run without the background server they share (0.172 on). An older one
+ * refuses the flag, so it is asked, as the user's own shell finds it; again after ten minutes, or the
+ * next time when the check didn't get to its end (a slow shell). */
+export function codexHasNoDaemon(): Promise<boolean> {
+  if (noDaemon && Date.now() - noDaemon.at < 600_000) return noDaemon.has;
+  const has = new Promise<boolean>((res) =>
+    execFile(defaultShell(), ["-ilc", `codex --help 2>/dev/null </dev/null\nprintf '%s\\n' ${DONE}`], { timeout: 8_000 }, (_err, out) => {
+      const text = String(out ?? "");
+      if (!text.includes(DONE) && noDaemon?.has === has) noDaemon = null;
+      res(/--no-daemon\b/.test(text));
+    }),
+  );
+  noDaemon = { at: Date.now(), has };
+  return has;
 }

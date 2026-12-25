@@ -2295,7 +2295,8 @@ const bumpSending = (id: string, by: 1 | -1) =>
     return n > 0 ? { ...m, [id]: n } : rest;
   });
 /** A Stop pressed while a send was on its way: it goes once the core has sent it. */
-const stopAfterSend = new Set<string>();
+/** Whether one of the messages being sent then got there. */
+const stopAfterSend = new Map<string, boolean>();
 let pendingKeys = 0;
 /** A message's own id (`mid`): sent again under it (Retry, or Send once more after a failure), the
  * core sends it only if the first one never reached it, as when a slow link gave out before the
@@ -2468,6 +2469,7 @@ export async function sendMessage(id: string, text: string, images: string[] = [
     // Sent from a window around an old message: back to the end, where the reply will come.
     void reopenLatest(id);
     const r = await run("Couldn't send", () => core.call("agents.send", { id, text, images, mid }), id);
+    if (r !== undefined && stopAfterSend.has(id)) stopAfterSend.set(id, true);
     if (r === undefined) {
       const p = key ? untracked(pendingSends)[id]?.find((x) => x.key === key) : undefined;
       // (No bubble any more: its row came meanwhile, so it did get there.)
@@ -2475,7 +2477,6 @@ export async function sendMessage(id: string, text: string, images: string[] = [
       // Kept, marked as not sent (the error is in the toast): a message is never just gone.
       if (key) failPending(id, key, "Couldn't send it.");
       dropPick(id, hold);
-      stopAfterSend.delete(id);
     } else if ((r as { queued?: boolean; key?: string } | null)?.queued || (r as { key?: string } | null)?.key) {
       // The core queued it behind a message still waiting for the CLI (one that woke it): its queue shows it.
       if (key) dropPending(id, key);
@@ -2490,10 +2491,16 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   } finally {
     clearTimeout(slow);
     bumpSending(id, -1);
-    // Stop was pressed while it was on its way: now there is a turn to stop.
-    if (stopAfterSend.has(id) && !isSending(id)) {
+    // Stop was pressed while it was on its way: now there is a turn to stop, unless nothing went.
+    const went = stopAfterSend.get(id);
+    if (went !== undefined && !isSending(id)) {
       stopAfterSend.delete(id);
-      setTimeout(() => void core.call("agents.interrupt", { id }).catch(() => {}), 300);
+      if (!went && untracked(agentsById)[id]?.state !== "working") endStopping(id);
+      else {
+        const stop = markStopping(id, 12_000);
+        // (Pressed again meanwhile: that one stops it.)
+        setTimeout(() => (!stops.has(id) || stops.get(id) === stop) && void pressStop(id), 300);
+      }
     }
   }
 }
@@ -2797,9 +2804,10 @@ export const RUNNING_MODES: Partial<Record<string, string[]>> = {
 export const cyclesMode = (a: { provider: string; state: string }) => (a.provider === "claude" || a.provider === "pi") && a.state !== "ended";
 
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
-/** Presses a prompt option's keys; `text`, for a row that takes a typed answer, follows with Return. */
-export const pressKeys = (id: string, keys: string[], option?: string, text?: string) =>
-  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text }), id);
+/** Presses a prompt option's keys; `text`, for a row that takes a typed answer, follows with Return.
+ * `question`: the card's, so that the core refuses when another is up by now. */
+export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) =>
+  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text, question }), id);
 // ---- whole tool outputs (a chat row carries the first 4,000 characters) -------
 const fullOutputs = signal<Record<string, string>>({});
 export const fullOutputOf = (agent: string, item: string): string | undefined => fullOutputs()[`${agent}\n${item}`];
@@ -2905,21 +2913,41 @@ export const putFile = (id: string, name: string, data: string) =>
  * Code may take for something else) waits until the CLI has stopped or 3 s pass. */
 const stoppingSig = signal<Record<string, true>>({});
 export const isStopping = (id: string) => !!stoppingSig()[id];
+/** Each one's own timer: an earlier Stop's never ends a later one. */
+const stops = new Map<string, { timer: ReturnType<typeof setTimeout> }>();
+function endStopping(id: string) {
+  clearTimeout(stops.get(id)?.timer);
+  stops.delete(id);
+  if (untracked(stoppingSig)[id]) stoppingSig.update(({ [id]: _, ...rest }) => rest);
+}
+function markStopping(id: string, ms: number) {
+  clearTimeout(stops.get(id)?.timer);
+  const stop = { timer: setTimeout(() => endStopping(id), ms) };
+  stops.set(id, stop);
+  if (!untracked(stoppingSig)[id]) stoppingSig.update((m) => ({ ...m, [id]: true }));
+  return stop;
+}
 export async function interrupt(id: string) {
   if (untracked(stoppingSig)[id]) return undefined;
-  stoppingSig.update((m) => ({ ...m, [id]: true }));
-  const done = () => stoppingSig.update(({ [id]: _, ...rest }) => rest);
-  const timer = setTimeout(done, 3000);
   // The message is still on its way (the CLI hasn't a turn yet): stopped once it has one.
   if (untracked(() => isSending(id))) {
-    stopAfterSend.add(id);
+    markStopping(id, 12_000);
+    stopAfterSend.set(id, false);
     return null;
   }
+  return pressStop(id);
+}
+async function pressStop(id: string) {
+  // (The core tries up to three times, 3 s each.)
+  const stop = markStopping(id, 12_000);
   const r = await run("Couldn't interrupt", () => core.call("agents.interrupt", { id }), id);
-  if (r === undefined) {
-    clearTimeout(timer);
-    done();
-  }
+  // Over already (its turn ended), or another Stop's by now.
+  if (stops.get(id) !== stop) return r;
+  if (r === undefined) endStopping(id);
+  else if ((r as { outcome?: string } | null)?.outcome === "still_working") {
+    endStopping(id);
+    toast(tr("%{name} is still working: it didn't take Stop. Try its terminal.", { name: untracked(agentsById)[id]?.title || "The agent" }), "error", { label: tr("Open Terminal"), run: () => (select(id), setViewMode(id, "terminal")) });
+  } else markStopping(id, 1500);
   return r;
 }
 export const stopAgent = (id: string) => run("Couldn't stop", () => core.call("agents.stop", { id }), id);
@@ -3607,7 +3635,7 @@ export function startStore() {
       let changed = !!d.full && Object.keys(m).length !== d.agents.length;
       for (const a of d.agents) {
         if (archiving.has(a.id)) continue;
-        if (a.state !== "working" && a.state !== "starting" && untracked(stoppingSig)[a.id]) stoppingSig.update(({ [a.id]: _, ...rest }) => rest);
+        if (a.state !== "working" && a.state !== "starting" && !stopAfterSend.has(a.id)) endStopping(a.id);
         next[a.id] = sameAgent(m[a.id], withPicks(a));
         if (next[a.id] !== m[a.id]) changed = true;
       }

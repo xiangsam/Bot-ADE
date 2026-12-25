@@ -311,6 +311,8 @@ export interface Projector {
   mateSince?(row: string): number | undefined;
   /** Claude Code: Workflow rows settled from their run's final file. */
   finalized?: Set<string>;
+  /** Claude Code: wakeups and cron jobs of its own, which end with its CLI. */
+  scheduled?: { pending(now: number, since?: number): boolean };
   /** The goal (/goal) as the transcript last set it: none once cleared. */
   goal?: Goal;
   /** Claude Code: the level the latest /effort set, as its reply said. */

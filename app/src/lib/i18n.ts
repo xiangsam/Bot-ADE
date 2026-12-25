@@ -654,6 +654,7 @@ const ZH: Record<string, string> = {
   "Choose Again": "重新选择",
   "What should we work on?": "接下来做什么？",
   "Look over the request, then send it. Nothing runs until you do.": "先看看这段请求，再发送。发送之前不会运行任何东西。",
+  "%{name} is still working: it didn't take Stop. Try its terminal.": "%{name} 还在运行：没有响应停止。请到它的终端里试试。",
   "Answer in Your Own Words": "用自己的话回答",
   "Answer the permission below first.": "请先回答下方的权限请求。",
   "Full Report": "完整报告",

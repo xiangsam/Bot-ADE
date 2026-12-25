@@ -508,7 +508,7 @@ export async function sendMessage(id: string, text: string): Promise<boolean> {
 }
 
 export const interrupt = (id: string) => run("Couldn't stop", () => api!.interrupt(id));
-export const pressKeys = (id: string, keys: string[], option?: string, text?: string) => run("Couldn't answer", () => api!.pressKeys(id, keys, option, text));
+export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => run("Couldn't answer", () => api!.pressKeys(id, keys, option, text, question));
 export const stopAgent = (id: string) => run("Couldn't stop", () => api!.stop(id));
 export const resumeAgent = (id: string) => run("Couldn't resume", () => api!.resume(id));
 export const markUnread = (id: string) => run("Couldn't mark as unread", () => api!.unread(id));

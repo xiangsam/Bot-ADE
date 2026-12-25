@@ -48,7 +48,7 @@ function parseClock(s: string, now: Date): number | null {
 export function isLimitNotice(text: string): boolean {
   const lead = /^[\W_]*(?:error:\s*)?/i.exec(text)![0].length;
   const head = text.slice(lead);
-  return !/^context\b/i.test(head) && /^(?:(?!(?:the|a|an|our|my|your|its|this|that|their)\b)[\w-]+ ){0,3}limit reached|^you['’]ve hit your (?:usage )?limit/i.test(head);
+  return !/^context\b/i.test(head) && /^(?:(?!(?:the|a|an|our|my|your|its|this|that|their)\b)[\w-]+ ){0,3}limit reached|^you(?:['’]ve| have) hit your (?:[\w.-]+ ){0,3}limit\b/i.test(head);
 }
 
 /** When the limit that ran out resets, from Codex's own usage windows (their `resets_at`): the

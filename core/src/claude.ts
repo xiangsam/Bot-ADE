@@ -8,6 +8,7 @@ import { inlineImage } from "./images.ts";
 import { isPeerMessage, isTaskNotification, parsePeerMessages, parseTaskNotification, type PeerMessage, type TaskNotification } from "./notifications.ts";
 import { nameFromScriptPath, parseWorkflowMeta } from "./workflows.ts";
 import type { Goal } from "./providers.ts";
+import { Scheduled } from "./scheduled.ts";
 
 /** Claude Code keeps a long paste (a message ADE typed in, too) as
  * `<pasted_content id="e30c">…</pasted_content id="e30c">`: the chat shows what was pasted. */
@@ -161,6 +162,8 @@ export class ClaudeProjector {
   title?: string;
   /** The goal /goal set: active until Claude's Stop hook finds it met (achieved, shown until the
    * next message) or /goal clear takes it away. */
+  /** Wakeups and cron jobs it has coming. */
+  scheduled = new Scheduled();
   goal?: Goal;
   /** The main thread's lines in order, each with the items it first made: a prompt whose parent is
    * an earlier line (Claude Code's /rewind) drops what came after that line. */
@@ -271,6 +274,7 @@ export class ClaudeProjector {
           const texts: string[] = [];
           for (const b of c) {
             if (b?.type === "tool_result") {
+              this.scheduled.result(b.tool_use_id, !!b.is_error, resultText(b.content));
               const t = this.tools.get(b.tool_use_id);
               if (t) {
                 const text = resultText(b.content);
@@ -356,6 +360,10 @@ export class ClaudeProjector {
           else this.goal = { text: at.condition, status: "achieved" };
           break;
         }
+        if (this.ours(o) && at?.type === "session_cron_carry") {
+          this.scheduled.carried(at, ts);
+          break;
+        }
         // A message typed while Claude was working: it waits in Claude's queue.
         if (!this.ours(o) || at?.type !== "queued_command" || typeof at.prompt !== "string") break;
         // A background task ended while Claude was busy: it settles its row, it isn't a message.
@@ -380,6 +388,7 @@ export class ClaudeProjector {
           } else if (b?.type === "thinking" && b.thinking?.trim()) {
             upserts.push({ id, kind: "thinking", text: b.thinking, ts });
           } else if (b?.type === "tool_use") {
+            this.scheduled.call(b.id, b.name, b.input, ts);
             const { title, detail, diff } = toolTitle(b.name, b.input);
             const workflow = b.name === "Workflow" ? workflowOf(b.input) : undefined;
             const item: Extract<ChatItem, { kind: "tool" }> = {

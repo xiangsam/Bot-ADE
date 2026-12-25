@@ -194,7 +194,8 @@ test("dream.run: a quiet night skips; with news, the memory is copied, the messa
   assert.equal(mgr.dream().running, true);
   g.term.status = { state: "idle" };
   g.term.turn = (g.term.turn ?? 0) + 1;
-  g.lastText = "Rewrote the memory.\n\nDreamt: folded the login fix into one line.";
+  const says = (id: string, text: string, at: number) => g.upsert({ id, kind: "assistant", text, ts: new Date(at).toISOString() });
+  says("n1", "Rewrote the memory.\n\nDreamt: folded the login fix into one line.", now + 40_000);
   writeFileSync(join(bot, "MEMORY.md"), "");
   await mgr.tickDream(now + 60_000);
   const after = mgr.dream();
@@ -203,7 +204,21 @@ test("dream.run: a quiet night skips; with news, the memory is copied, the messa
   assert.match(after.last.error, /MEMORY\.md shrank too much; restored/);
   assert.equal(after.last.summary, "folded the login fix into one line.");
   assert.match(readFileSync(join(bot, "MEMORY.md"), "utf8"), /likes short replies/);
-  assert.equal(mgr.state.state.dream.since, now + 60_000);
+  // Put back: what it learned is lost, so the next one goes through this day again.
+  assert.equal(mgr.state.state.dream.since, now - 60_000);
+  // One that ends without its "Dreamt:" line did nothing either (another night's doesn't count); one that
+  // has it moves on, also when a worker's note was answered after it.
+  for (const [k, said, since] of [[1, "API error", now - 60_000], [2, "Dreamt: noted the fix.", now + 260_000]] as const) {
+    await mgr.runDream(now + k * 100_000);
+    g.term.status = { state: "working" };
+    await mgr.tickDream(now + k * 100_000 + 30_000);
+    g.term.status = { state: "idle" };
+    says(`k${k}`, said, now + k * 100_000 + 40_000);
+    says(`w${k}`, "Merged.", now + k * 100_000 + 50_000);
+    await mgr.tickDream(now + k * 100_000 + 60_000);
+    assert.equal(mgr.dream().last.ok, k === 2);
+    assert.equal(mgr.state.state.dream.since, since);
+  }
   // The thread read and search leave the dream's digest out.
   g.upsert({ id: "d1", kind: "user", text: sent!.text, ts: new Date(now + 1000).toISOString() });
   const read = mgr.readThread("inbox");
@@ -213,6 +228,7 @@ test("dream.run: a quiet night skips; with news, the memory is copied, the messa
 
 test("dream.set and dream.get; the tick waits for the user to be away", async () => {
   const { mgr, typed } = await world();
+  mgr.state.state.dream = undefined;
   await mgr.ensureBot();
   assert.deepEqual(mgr.setDream({ time: "4:15" }).time, "04:15");
   assert.throws(() => mgr.setDream({ time: "noon" }), /like 03:00/);

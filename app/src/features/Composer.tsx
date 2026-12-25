@@ -120,6 +120,11 @@ export function codeSpans(s: string): Array<{ text: string; code: boolean }> {
   return parts.map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text);
 }
 
+/** When each agent's last question was answered here: the next one takes no answer for a moment, so a
+ * second press on "Yes" isn't its answer. */
+const answeredAt = new Map<string, number>();
+const PAUSE_MS = 700;
+
 /** `beside`: in the pane beside Shepherd's chat, for one of its workers. Pressed only: a number typed
  * at Shepherd must never approve what a worker asks. */
 export function PromptCard(props: { agent: Agent; card: Card | null | undefined; leaving?: boolean; beside?: boolean }) {
@@ -149,19 +154,27 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // A new prompt (a different card, or the same one asked again after the card went away) is answerable.
   let hadCard = !!props.card;
   let lastKey = props.card ? JSON.stringify(props.card) : "";
+  // The question and its options, without what else a redraw changes (a hint line, the selected row).
+  const askedBy = (c: Card) => JSON.stringify([c.question, c.options.map((o) => o.label)]);
+  let lastAsked = props.card ? askedBy(props.card) : "";
   effect(() => {
     const key = props.card ? JSON.stringify(props.card) : "";
     // The same card sent again (any update of the agent) keeps an answer being typed.
     const fresh = !!key && (!hadCard || (key !== lastKey && key !== answeredKey));
     // Agent updates re-send an unchanged card; only a different card resets what was scrolled.
     if (key && (!hadCard || key !== lastKey)) readToEnd.set({});
+    const again = hadCard && !!props.card && askedBy(props.card) === lastAsked;
+    if (props.card) lastAsked = askedBy(props.card);
     hadCard = !!key;
     if (key) lastKey = key;
     if (fresh) {
       answered.set(false);
       chosen.set(null);
-      typingRow.set(null);
-      typedAnswer.set("");
+      // (Only redrawn: an answer being typed stays.)
+      if (!again) {
+        typingRow.set(null);
+        typedAnswer.set("");
+      }
     }
     // The CLI redrew its checkboxes: what was ticked here is now on screen.
     // (A card missing for a moment, between reads of the screen, keeps them.)
@@ -174,7 +187,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     chosen.set(o.label);
     typingRow.set(null);
     answeredKey = JSON.stringify(props.card);
-    pressKeys(props.agent.id, o.keys, o.label, text).then((r) => {
+    answeredAt.set(props.agent.id, Date.now());
+    pressKeys(props.agent.id, o.keys, o.label, text, card()?.question).then((r) => {
       // The keys never reached the CLI: let the user try again.
       if (r === undefined) {
         answered.set(false);
@@ -185,18 +199,20 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   };
   // Its machine away: the keys couldn't reach the CLI.
   const inert = () => answered() || fresh() || !!props.leaving || agentOffline(props.agent);
-  // Beside another chat, a worker's next question comes in the last one's place: it takes no answer
-  // for a moment, so a second press on "Yes" isn't its answer.
+  // A question that comes right after an answer waits a moment (see answeredAt); beside another chat,
+  // where a worker's next one comes in the last one's place, every new one does.
   const fresh = signal(false);
   // (By its words: the same question drawn again, a new card each time, doesn't end the pause.)
   const question = computed(() => props.card?.question);
   let asked = untracked(question);
   effect(() => {
     const q = question();
-    if (!props.beside || !q || q === asked) return;
+    if (!q) return;
+    const wait = Math.max(props.beside && q !== asked ? PAUSE_MS : 0, (answeredAt.get(untracked(() => props.agent.id)) ?? 0) + PAUSE_MS - Date.now());
     asked = q;
+    if (wait <= 0) return;
     fresh.set(true);
-    const t = setTimeout(() => fresh.set(false), 700);
+    const t = setTimeout(() => fresh.set(false), wait);
     return () => (clearTimeout(t), fresh.set(false));
   });
   // A multi-select question: the numbers tick options, and the submit row sends them.
@@ -205,7 +221,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const toggle = (o: Card["options"][number]) => {
     if (inert()) return;
     toggled.set({ ...toggled(), [o.label]: !isChecked(o) });
-    void pressKeys(props.agent.id, o.keys, o.label).then((r) => {
+    void pressKeys(props.agent.id, o.keys, o.label, undefined, card()?.question).then((r) => {
       // The keys never reached the CLI: the tick goes back to what its screen shows.
       if (r === undefined) {
         const t = { ...toggled() };
@@ -433,7 +449,8 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
               answered.set(true);
               chosen.set(null);
               answeredKey = JSON.stringify(props.card);
-              void pressKeys(props.agent.id, ["esc"]).then((r) => {
+              answeredAt.set(props.agent.id, Date.now());
+              void pressKeys(props.agent.id, ["esc"], undefined, undefined, card()?.question).then((r) => {
                 if (r === undefined) {
                   answered.set(false);
                   answeredKey = "";
