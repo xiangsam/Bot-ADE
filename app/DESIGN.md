@@ -136,6 +136,10 @@ One Claude Code agent that runs the others. It lives in `~/.ade/bot` (ADE_BOT_DI
 - **Sidebar:** the bot sits pinned above the workspaces, outside the time sections and above the project line. Before it exists, the row reads "Start Bot".
 - **Bot chat:**
   - `[ADE]` messages are quiet notices: a bolt and 12 pt muted text, not a bubble.
+  - Each `ade thread ask` step is a line: chat icon, "Asked #app", the question (whole in the tooltip), how it stands
+    (Waiting with a spinner while that thread works, Needs you, Answered, No answer, Stopped waiting; nothing when
+    its end isn't loaded), and Stop Waiting. It opens the thread at the question. In the main chat the lines sit under the reply. What
+    comes back is a quiet note, "From #app", or that label over the main chat's reply, its name a link.
   - Each `ade dispatch` step carries a card for its worker: glyph, title, "repo · branch", live state (spinner, "Needs you", "Done"). Pressing the card opens the worker.
   - A dispatch step never folds, so its card stays in sight.
 

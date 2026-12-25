@@ -514,6 +514,10 @@ async function handle(m: string, p: any): Promise<unknown> {
       emit("swarms", { swarms: state.swarms });
       return null;
     }
+    case "threads.stopAsk":
+      state.agents = state.agents.map((a) => (a.asking?.some((x) => x.id === p.id) ? { ...a, asking: a.asking.filter((x) => x.id !== p.id), unasked: [p.id] } : a));
+      emit("agents", { agents: state.agents, full: true });
+      return { stopped: true };
     case "threads.archive":
       if (state.agents.find((a) => a.id === p.id)?.thread?.kind === "general") throw fail("refused", "The Inbox can't be archived.");
       state.agents = state.agents.filter((x) => x.id !== p.id);
@@ -754,6 +758,43 @@ export const play = {
     ];
     CHATS.bot = [u("rb-u1", 9, "Find me a hotel in Kyoto"), r("rb-r1", 8, "Two are left.\n\n**Needs your call: Which hotel?**\n- **Option A**: The one by the station — 90 a night\n- **Option B** (recommended): The quiet one — 110, with breakfast")];
     for (const id of ["bot-app", "bot", "w-review"]) emit("chat.reset", { id, items: CHATS[id] });
+  },
+  /** The main chat asked #app twice (answered with a choice to make, still waiting), and #web, which couldn't say. */
+  asks() {
+    const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const u = (id: string, m: number, text: string) => ({ id, kind: "user" as const, text, ts: at(m) });
+    const r = (id: string, m: number, text: string) => ({ id, kind: "assistant" as const, text, ts: at(m) });
+    const ask = (id: string, m: number, key: string, to: string, title: string, question: string) => ({ id, kind: "tool" as const, name: "Bash", title: "ade thread ask", detail: `ade thread ask ${title} "${question}"`, result: JSON.stringify({ asked: key, question, thread: to, title, queued: false }, null, 2), status: "done" as const, ts: at(m) });
+    const DECIDE = "**app signs people out after 30 days**\n\n**Needs your call: Do the same on web?**\n- **Option A** (recommended): Yes — one rule everywhere\n- **Option B**: No — web keeps 7 days";
+    CHATS.bot = [
+      u("k-u1", 30, "Should web keep people signed in as long as app does?"),
+      ask("k-t1", 30, "aaaa1111", "bot-app", "app", "How long does a sign-in last, and why?"),
+      r("k-r1", 30, "I asked #app."),
+      u("k-n1", 28, `[ADE] Answer aaaa1111 from #app (0a1b2c3d): 30 days, decided in May.\n\n(You asked: “How long does a sign-in last, and why?”)`),
+      r("k-r2", 28, DECIDE),
+      u("k-u2", 9, "And who set up the mail server?"),
+      ask("k-t2", 9, "bbbb2222", "bot-web", "web", "Who set up the mail server?"),
+      ask("k-t3", 9, "cccc3333", "bot-app", "app", "Who set up the mail server?"),
+      r("k-r3", 9, "I asked #web and #app."),
+      u("k-n2", 8, "[ADE] No answer bbbb2222 from #web (9e8d7c6b): it was archived before it answered.\n\n(You asked: “Who set up the mail server?”)"),
+      r("k-r4", 8, "#web's thread is gone, so only #app can still tell."),
+    ];
+    CHATS["bot-app"] = [
+      u("k-a1", 30, "[ADE] Question aaaa1111 from the main chat: How long does a sign-in last, and why?\n\n(ADE takes your reply back there: see “Questions between threads”.)"),
+      r("k-a2", 28, "30 days, decided in May."),
+      ask("k-a3", 5, "dddd4444", "bot", "Shepherd", "Which plan did the user pick?"),
+      r("k-a4", 5, "I asked the main chat."),
+      u("k-a5", 4, "[ADE] Answer dddd4444 from the main chat: The yearly one.\n\n(You asked: “Which plan did the user pick?”)"),
+      r("k-a6", 4, "It is the yearly plan, says the main chat."),
+    ];
+    CHATS.bot.push(
+      u("k-u3", 3, "Which of the two is older?"),
+      ask("k-t4", 3, "eeee5555", "bot-app", "#app", "When was app begun?"),
+      r("k-r5", 3, "**web is from 2024**\n\n**Needs your call: Wait for app's date?**\n- **Option A** (recommended): Wait — it is on its way\n- **Option B**: Go on — with web's alone"),
+    );
+    state.agents = state.agents.map((a) => (a.id === "bot" ? { ...a, asking: [{ id: "cccc3333" }, { id: "eeee5555", workers: ["w-ask"] }] } : a));
+    emit("agents", { agents: state.agents, full: true });
+    for (const id of ["bot-app", "bot"]) emit("chat.reset", { id, items: CHATS[id] });
   },
   /** Three questions, and much said since. */
   manyQuestions() {

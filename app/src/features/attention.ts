@@ -42,7 +42,7 @@ export function attentionNotes(
       out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
     } else if (a.state === "error") {
       out.push({ id, title: `${title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
-    } else if (a.state === "done" && (was === "working" || was === "blocked") && !isManagedAgent(a) && !a.swarm?.quiet) {
+    } else if (a.state === "done" && (was === "working" || was === "blocked") && !isManagedAgent(a) && !a.swarm?.quiet && !a.answering) {
       // Shepherd's workers (dispatched, or handed over) finish quietly: it reports them in the Inbox.
       out.push({ id, title: `${title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
     }

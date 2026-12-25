@@ -110,6 +110,12 @@ export interface Agent {
   dispatched?: boolean;
   /** One of the bot's threads whose last reply asks the user to decide: the reply's key. */
   asks?: string;
+  /** A thread of Shepherd's: its questions to other threads that are still open, and the workers one of them waits for. */
+  asking?: { id: string; workers?: string[] }[];
+  /** Those the user stopped waiting for. */
+  unasked?: string[];
+  /** Its latest turn is for another thread's question: no news for the user. */
+  answering?: boolean;
   /** Which of the bot's threads did (this Mac's workers). */
   by?: string;
   /** The project it was started for, as its thread's key. */

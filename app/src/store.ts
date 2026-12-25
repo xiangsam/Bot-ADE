@@ -1,4 +1,5 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
+import { askNote } from "./lib/asks";
 import { loadTranslate, originalOf, type TranslateSettings } from "./translate";
 import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
 import { Application, windowState } from "nsh/desktop";
@@ -795,6 +796,34 @@ export async function goToItem(agent: string, item: string) {
   await loadUntil(agent, item);
   jumps.set({ agent, item, n: ++jumpN });
 }
+
+/** Another thread, at the question put to it (the main chat, which shows no notes, at its answer). */
+export async function openQuestion(thread: string, ask: string) {
+  closeSettings();
+  select(thread);
+  if (viewModeOf(thread) !== "chat") setViewMode(thread, "chat");
+  await chatOpening.get(thread);
+  const here = () => untracked(selectedId) === thread;
+  const items = () => untracked(() => chatOf(thread));
+  const isIt = (text: string | undefined) => askNote(text)?.kind === "question" && askNote(text)!.id === ask;
+  const at = () => items().findLastIndex((it) => it.kind === "user" && isIt(it.text));
+  let id: string | undefined = items()[at()]?.id;
+  if (!id && here()) {
+    // Further back than what is loaded: every message's place, from the core.
+    const r = await core.call<{ users: UserMark[] }>("chat.users", { id: thread }).catch(() => null);
+    id = r?.users.findLast((u) => u.text.includes(`[ADE] Question ${ask} from `))?.id;
+    if (id) await loadUntil(thread, id);
+  }
+  if (id && threadKind(untracked(() => agentById(thread))) === "general") {
+    // Its turn's last words: "Let me look." comes before them.
+    const from = at();
+    const next = from < 0 ? -1 : items().findIndex((x, i) => i > from && x.kind === "user");
+    id = from < 0 ? undefined : items().slice(from, next < 0 ? undefined : next).findLast((x) => x.kind === "assistant")?.id;
+  }
+  if (id && here()) await goToItem(thread, id);
+}
+/** The user won't wait for that answer: nothing comes back. */
+export const stopAsk = (id: string) => run("Couldn't stop waiting", () => core.call("threads.stopAsk", { id }));
 
 /** A message in some agent's chat that matches a search. */
 export interface MessageHit {

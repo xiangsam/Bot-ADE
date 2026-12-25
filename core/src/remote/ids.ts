@@ -401,6 +401,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "inbox.markDecision": LOCAL,
   "threads.create": LOCAL,
   "threads.archive": LOCAL,
+  "threads.stopAsk": LOCAL,
   // Project instructions: the user's, kept with the bot.
   "projects.rules": LOCAL,
   "projects.setRules": LOCAL,
@@ -412,6 +413,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "cli.threadRead": { route: "L", cli: true },
   "cli.threadRoute": { route: "L", cli: true },
   "cli.threadSend": { route: "L", cli: true },
+  "cli.threadAsk": { route: "L", cli: true },
   "cli.decisions": { route: "L", cli: true },
   "cli.profiles": { route: "L", cli: true },
   "cli.decisionsRead": { route: "L", cli: true },

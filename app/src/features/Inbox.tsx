@@ -13,24 +13,25 @@ import { newsOf, shapeOf, type News } from "../lib/report";
 import { NewsLine, quoteFor, ReportBody } from "./Report";
 import { splitAttached } from "../lib/attached";
 import { quotedIn, quoteOf, splitQuote } from "../lib/quotes";
+import { askNote, asksOf, askStates, type Asked } from "../lib/asks";
 import { linkFolderFiles } from "../lib/filelinks";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { inTurn, jumpRequest, setInSight, agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
+import { laterCount, inTurn, jumpRequest, setInSight, agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
 import { tr } from "../lib/i18n";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
-import { AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
+import { askHead, AskLine, askThread, AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
 import { Presence } from "../ui/Presence";
 import { autoTranslate, languageLabel, originalOf, shownText as readText } from "../translate";
 
 /** `working`: its last turn isn't over. */
-export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[]; working?: boolean };
+export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[]; working?: boolean; /** How its questions to other threads stand. */ asked?: ReturnType<typeof askStates> };
 export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[]; attached?: number }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
+  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
 const MOVING = /^\s*\[ADE\] Your notes move/;
@@ -43,6 +44,9 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
   sources.forEach((src, si) => {
     let last = 0;
     let workers: string[] = [];
+    let asks: Asked[] = [];
+    const asked = src.asked ?? askStates(src.items, undefined, true);
+    let from: { name: string; thread?: string } | undefined;
     let tag: string | undefined;
     let n = 0;
     const push = (b: InboxBubble) => {
@@ -64,14 +68,24 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     };
     for (const it of src.items) {
       if (it.kind === "user") {
+        // Its turn ended with nothing said: what it asked isn't the next reply's.
+        if (asks.length) push({ kind: "reply", key: `${src.id}:${it.id}:asks`, ...base, text: "", workers: [], asks });
+        asks = [];
         settle();
         news = newsOf(it);
+        from = undefined;
         // The nightly dream: its digest is a result, tagged as the dream's.
         if (isDreamItem(it)) {
           tag = "Dream";
           continue;
         }
         // A worker's news or a routine the core typed in: a tag on the reply it brings.
+        const between = askNote(it.text);
+        if (between) {
+          tag = askHead(between);
+          from = { name: between.name, ...(between.thread ? { thread: between.thread } : {}) };
+          continue;
+        }
         if (isAdeNote(it.text)) {
           tag = MOVING.test(it.text) ? "Notes moved" : /^\s*\[ADE\] Your notes are back/.test(it.text) ? "Notes put back" : /routine/i.test(it.text) ? "Routine" : "Worker update";
           continue;
@@ -87,17 +101,20 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
         lastItem = it;
-        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
+        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(asks.length ? { asks } : {}), ...(tag ? { tag } : {}), ...(from ? { from } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
         workers = [];
-        tag = undefined;
+        asks = [];
+        tag = from = undefined;
       } else if (it.kind === "tool") {
         const w = dispatchOf(it);
         if (w && !workers.includes(w)) workers = [...workers, w];
+        const put = asksOf(it);
+        if (put.length) asks = [...asks, ...put.map((x) => ({ ...x, ...asked(x.id) }))];
       }
     }
     if (!src.working) settle();
     // Workers dispatched in a turn that hasn't replied yet: their own bubble.
-    if (workers.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers });
+    if (workers.length || asks.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers, ...(asks.length ? { asks } : {}) });
   });
   all.sort((x, y) => x.at - y.at || x.src - y.src || x.n - y.n);
   return all.map((x) => x.b);
@@ -121,7 +138,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   const threads = computed(() => botThreads().filter((t) => t.id === props.agentId));
   const bubbles = computed(() =>
     inboxBubbles(
-      threads().map((t) => ({ id: t.id, title: threadLabel(t), general: t.id === props.agentId, items: chatOf(t.id), working: inTurn(t.id) })),
+      threads().map((t) => ({ id: t.id, title: threadLabel(t), general: t.id === props.agentId, items: chatOf(t.id), working: inTurn(t.id), asked: askStates(chatOf(t.id), t, !laterCount(t.id)) })),
     ),
   );
   // The decisions still open, by thread: an answer sent to one clears it (see answeredIn).
@@ -333,6 +350,35 @@ export function InboxView(props: { agentId: string; inset?: number }) {
 }
 
 /** A thread's name over a bubble from it: press to open the thread. */
+/** The questions a reply's turn put to other threads, under it. */
+const AsksPart = (props: { asks: Asked[] }) => (
+  <View class="gap-0.5 border-t border-line pt-1.5">
+    <Each of={props.asks} key={(x) => x.id}>
+      {(x) => <AskLine ask={x()} />}
+    </Each>
+  </View>
+);
+
+/** "From #app" over what its answer brought: the thread's name opens it. */
+function FromTag(props: { b: Extract<InboxBubble, { kind: "reply" }> }) {
+  const to = () => (props.b.from ? askThread(props.b.from) : undefined);
+  const name = () => (props.b.from?.name === "the main chat" ? tr("the main chat") : (props.b.from?.name ?? ""));
+  const parts = () => {
+    const [before, ...after] = (props.b.tag ?? "").split(name());
+    return { before: `${props.b.general ? "" : "· "}${before ?? ""}`, after: after.join(name()) };
+  };
+  return (
+    <View role={to() ? "link" : undefined} focusable={!!to()} onPress={() => to() && select(to()!)} accessibilityLabel={`${props.b.tag ?? ""}${to() ? `. ${tr("Open the thread")}` : ""}`} class={`min-w-0 shrink rounded-[4px] ${to() ? "hover:bg-hover" : ""} focus-visible:outline-2 focus-visible:outline-ring`}>
+      {/* One text: apart, the space before the name isn't drawn. */}
+      <Text class="text-[12px] text-faint" style={{ numberOfLines: 1 }}>
+        {parts().before}
+        <Text class={to() ? "font-medium text-primary" : "text-faint"}>{name()}</Text>
+        {parts().after}
+      </Text>
+    </View>
+  );
+}
+
 function ThreadTag(props: { thread: string; title: string }) {
   return (
     <View role="link" focusable onPress={() => select(props.thread)} accessibilityLabel={`Open ${props.title}`} class="min-w-0 shrink rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
@@ -406,10 +452,15 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
   );
   return (
     <If when={!shape() || props.b.workers.length > 0} else={
-      <If when={shape() === "card"} else={<NewsLine thread={props.b.thread} text={readText(props.b.key, props.b.text)} news={props.b.news!} ts={props.b.ts} onLink={onLink} />}>
+      <If when={shape() === "card" || !!props.b.asks?.length} else={<NewsLine thread={props.b.thread} text={readText(props.b.key, props.b.text)} news={props.b.news!} ts={props.b.ts} onLink={onLink} />}>
         <View class={`overflow-hidden rounded-[14px] border ${replying() ? "border-primary" : "border-border"} bg-card`}>
           <Flash id={props.b.key} />
-          <ReportBody thread={props.b.thread} item={item()} text={props.b.text} news={props.b.news} ts={props.b.ts} onLink={onLink} end={end()} />
+          <If when={props.b.from}>
+            <View class="flex-row px-3.5 pt-2.5">
+              <FromTag b={props.b} />
+            </View>
+          </If>
+          <ReportBody thread={props.b.thread} item={item()} text={props.b.text} news={props.b.news} under={!!props.b.from} ts={props.b.ts} onLink={onLink} before={props.b.asks?.length ? <View class="px-3.5 pb-1"><AsksPart asks={props.b.asks!} /></View> : undefined} end={end()} />
         </View>
       </If>
     }>
@@ -421,7 +472,9 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
             <ThreadTag thread={props.b.thread} title={props.b.title} />
           </If>
           <If when={props.b.tag}>
-            <Text class="text-[12px] text-faint">{`${props.b.general ? "" : "· "}${props.b.tag}`}</Text>
+            <If when={!props.b.from} else={<FromTag b={props.b} />}>
+              <Text class="text-[12px] text-faint">{`${props.b.general ? "" : "· "}${props.b.tag}`}</Text>
+            </If>
           </If>
         </View>
       </If>
@@ -443,8 +496,11 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           </Each>
         </View>
       </If>
+      <If when={props.b.asks?.length}>
+        <AsksPart asks={props.b.asks!} />
+      </If>
       <If when={props.b.text}>
-        <View class="flex-row items-center justify-between border-t border-line pt-1.5">
+        <View class={`flex-row items-center justify-between ${props.b.asks?.length || props.b.workers.length ? "" : "border-t border-line pt-1.5"}`}>
           <View class="flex-row items-center gap-2">
             {/* A reply asking the user to decide: waiting until read (here, on a phone, or by the bot). */}
             <If when={props.b.decision}>

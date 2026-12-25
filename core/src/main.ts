@@ -122,6 +122,7 @@ const CLI_METHODS = new Set([
   "cli.threadRead",
   "cli.threadRoute",
   "cli.threadSend",
+  "cli.threadAsk",
   "cli.rules",
   "cli.suggestRule",
   "cli.decisions",

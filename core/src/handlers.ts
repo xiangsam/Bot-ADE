@@ -86,7 +86,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "agents.create": (p, c) => (user(c), mgr.create(p)),
     // The user's message to Shepherd's General thread takes the other threads' latest with it.
     // (A CLI's own command, like /compact, says nothing to a swarm.)
-    "agents.send": (p, c) => (/^\s*\/(?!(?:tmp|usr|etc|var|opt|home|bin|dev|private)\b)[\w:-]+(?:\s|$)/.test(String(p.text ?? "")) ? user(c) : wrote(c, p.id), sends.run(String(p.id), p.mid, () => mgr.send(p.id, c.via === "app" ? mgr.withInboxFeed(String(p.id), String(p.text ?? "")) : p.text, strings(p.images)))),
+    "agents.send": (p, c) => (/^\s*\/(?!(?:tmp|usr|etc|var|opt|home|bin|dev|private)\b)[\w:-]+(?:\s|$)/.test(String(p.text ?? "")) ? user(c) : wrote(c, p.id), sends.run(String(p.id), p.mid, () => (c.via === "app" ? mgr.sendFed(String(p.id), String(p.text ?? ""), strings(p.images)) : mgr.send(p.id, p.text, strings(p.images))))),
     "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined, typeof p.question === "string" ? p.question : undefined)),
     "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
     "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
@@ -265,6 +265,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       // Pi's level is its thinking level (its mode), one of the levels Pi offers.
       const piLevel = provider === "pi" && level && MODES.pi?.options.some((m) => m.id === level) ? level : undefined;
       const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project, provider === "pi" ? undefined : level, piLevel));
+      if (c.via === "cli") mgr.noteAskWorker?.(o.dispatcher(p, c), a.id);
       return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state, profile: p.profile, harness: provider, model: a.model };
     },
     "cli.message": (p) => {

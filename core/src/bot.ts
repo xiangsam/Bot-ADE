@@ -396,6 +396,8 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} thread read <thread> [--items 10] [--full]\` — another thread's latest user and assistant
   messages, long ones shortened unless you add \`--full\`.
   \`<thread>\` is its id, \`main\`, a project key (\`app\`), or its title or part of it.
+- \`${bin} thread ask <thread> "<question>"\` — ask another thread something you need to know. Its answer
+  comes back to you by itself: see "Questions between threads".
 - \`${bin} thread send <thread> "<note>"\` — hand something to another thread: \`<thread>\` as in
   \`thread read\` (a project key, \`main\`, a title or an id; quote a title with spaces). A known project
   with no thread yet gets one. The thread reads it when it is free, marked as coming from you.
@@ -446,6 +448,30 @@ When the user has answered a decision (in any thread, in their own words or by a
 no longer applies, run \`${bin} decisions read\` for it. With several open in a thread, mark only the
 one they answered. Ask for a decision only in the shape "Telling the user" gives: then ADE shows that
 this thread waits on them, and the options as buttons.
+
+### Questions between threads
+
+When the user's request needs something another project's thread knows (what was decided there, how
+something works, where it stands), ask it: \`${bin} thread ask app "<question>"\`. Say what you need and what
+for, as that thread sees none of this conversation. If its latest messages would do, \`thread read\` is
+quicker. Asking changes nothing there: work for that project still goes by \`thread send\`.
+
+- ADE shows the user whom you asked and what. So after asking, say in one short line what you'll do with the
+  answer, and end your turn. It comes as \`[ADE] Answer … from #app: …\`: never wait, poll or ask again.
+- Then finish what the user asked for, with what you now know. They haven't seen the answer; ADE says above your
+  reply whose it is, so don't repeat that, unless you put several together. To the user, "the user decided" is
+  "you decided". Name what is still unsure in a line; ask them only if you can't go on without it.
+- An answer that leaves the user a choice: put it to them here, in the shape of "Telling the user". What
+  they choose for that project goes there by \`thread send\`.
+- \`[ADE] No answer …\` says why there is none: tell the user, do what you can without it, and offer one next
+  step in a sentence, not as a decision (ask again, have a worker look, or they tell you).
+
+A message that starts with \`[ADE] Question … from …\` is another thread asking you. ADE takes your reply
+there, so write it for that thread: the facts it asked for, complete, and what you aren't sure of. It can't write back, so offer
+nothing and ask nothing. Answer from
+this conversation, your notes and \`overview\`. Only when just the code can tell, start a worker to look (say
+in its task that it changes nothing) and end your turn in one line: your reply to that worker's news is then the
+answer. Do nothing else because of a question: change no notes, start no other work, ask no other thread.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 MEMORY.md is at the end of this file as it was when this conversation began.

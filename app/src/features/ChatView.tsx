@@ -1,6 +1,7 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
 import { tr } from "../lib/i18n";
+import { askNote, asksOf, askStates, type Asked } from "../lib/asks";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
 import { fileName, splitAttached } from "../lib/attached";
@@ -19,10 +20,11 @@ import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
 import { NewsLine, ReportBody } from "./Report";
 import { newsRows, shapeOf, type NewsRow } from "../lib/report";
-import { selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
+import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
 import { isLoopback, openPage } from "../lib/web";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
+import { language } from "../lib/i18n";
 import { Button, IconButton } from "../ui/Button";
 import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Presence } from "../ui/Presence";
@@ -243,24 +245,93 @@ export function noteParts(text: string): { head: string; rest: string } {
   return { head: `${m[1]} ${waiting ? "is waiting for an answer." : m[3]}`, rest: [m[2], waiting ? tail.replace(/^/, "Asks: ") : tail].filter(Boolean).join("\n") };
 }
 
+/** The thread a question or an answer came from, if it is still there (the main chat goes by its name). */
+export const askThread = (n: { name: string; thread?: string }) =>
+  n.thread ? agents().find((a) => a.id.startsWith(n.thread!))?.id : n.name === "the main chat" ? botAgent()?.id : undefined;
+const askName = (name: string) => (name === "the main chat" ? tr("the main chat") : name);
+/** Words around a thread's name: Chinese takes no spaces between its own characters. */
+const named = (text: string, name: string) => tr(text, { name }).replace(/([\u4e00-\u9fff]) (?=[\u4e00-\u9fff])/g, "$1");
+/** "From #app", for an answer; what else a note between threads is. */
+export const askHead = (n: { kind: "question" | "answer" | "none"; name: string }) =>
+  named(n.kind === "question" ? "Question from %{name}" : n.kind === "answer" ? "From %{name}" : "No answer from %{name}", askName(n.name));
+/** A thread as its chat is called. */
+const threadLabel = (a: Agent) => (threadKind(a) === "project" ? `#${a.thread?.project ?? a.title}` : threadKind(a) === "general" ? tr("the main chat") : a.title);
+
+/** A question put to another thread: whom, what, and how it stands. Opens that thread at it. */
+export function AskLine(props: { ask: Asked }) {
+  const a = () => agentById(props.ask.thread);
+  const head = () => named("Asked %{name}", a() ? threadLabel(a()!) : askName(props.ask.title));
+  const waits = () => props.ask.state === "waiting";
+  /** The thread itself, or a worker it gave the question to, waits on the user. */
+  const worker = () => (waits() ? props.ask.workers?.find((w) => agentById(w)?.state === "blocked") : undefined);
+  const stuck = () => waits() && (a()?.state === "blocked" || !!worker());
+  const works = () => waits() && !stuck() && (a()?.state === "working" || a()?.state === "starting");
+  const state = () => {
+    // (Its own word: elsewhere "Answered" is a question the user has dealt with.)
+    if (props.ask.state === "answered") return language() === "zh" ? "已答复" : "Answered";
+    if (props.ask.state === "none") return tr("No answer");
+    if (props.ask.state === "stopped") return tr("Stopped waiting");
+    if (!waits()) return "";
+    return stuck() ? tr("Needs you") : a()?.state === "error" ? tr("Stopped with an error") : tr("Waiting");
+  };
+  return (
+    <View class="-mx-1.5 flex-row items-center">
+      <View
+        role={a() ? "button" : undefined}
+        focusable={!!a()}
+        accessibilityLabel={[`${head()}: ${props.ask.question}`, waits() && state() === tr("Waiting") ? tr("Waiting for its answer") : state()].filter(Boolean).join(", ") + (a() ? `. ${tr(worker() ? "Open the worker" : "Open the thread")}` : "")}
+        onPress={() => (worker() ? select(worker()!) : a() && void openQuestion(props.ask.thread, props.ask.id))}
+        tooltip={tip(`${head()}\n${props.ask.question}`)}
+        class={`min-h-[24px] min-w-0 flex-1 flex-row items-center gap-2 rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 ${a() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
+      >
+        <Icon name="chat" size={12} tint={tint("faint")} />
+        <Text class="max-w-[45%] shrink-0 text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{head()}</Text>
+        <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{props.ask.question}</Text>
+        <If when={works()}>
+          <Spinner size={10} role="faint" />
+        </If>
+        <Text class={`shrink-0 text-[12px] ${stuck() ? "text-warning-text" : "text-muted-foreground"}`}>{state()}</Text>
+      </View>
+      <If when={waits()}>
+        <IconButton icon="close" label={tr("Stop Waiting")} tone="muted" size="small" onPress={() => void stopAsk(props.ask.id)} />
+      </If>
+    </View>
+  );
+}
+/** The same in a thread's own chat. */
+function AskRows(props: { agent: string; item: ChatItem }) {
+  const state = computed(() => askStates(chatOf(props.agent), agentById(props.agent), !laterCount(props.agent)));
+  return (
+    <View class={`${COLUMN()} py-0.5`}>
+      <Each of={asksOf(props.item)} key={(x) => x.id}>{(x) => <AskLine ask={{ ...x(), ...state()(x().id) }} />}</Each>
+    </View>
+  );
+}
+
 function NoteRow(props: { text: string }) {
+  const between = computed(() => askNote(props.text));
   // A computed: the note's row redraws only when its worker comes or goes, not on every agent update.
-  const worker = computed(() => noteWorker(props.text, agents().map((x) => x.id)));
+  const worker = computed(() => (between() ? askThread(between()!) : noteWorker(props.text, agents().map((x) => x.id))));
   // One line: what happened. The detail (where, its last reply) opens below on request.
-  const parts = computed(() => noteParts(props.text));
+  const parts = computed(() => {
+    const n = between();
+    if (!n) return noteParts(props.text);
+    return { head: `${askHead(n)}${n.kind === "answer" ? "" : `${language() === "zh" ? "：" : ": "}${n.text.replace(/\s+/g, " ")}`}`, rest: n.kind === "none" ? "" : n.text };
+  });
+  const opens = () => tr(between() ? "Open the thread" : "Open the worker");
   const open = signal(false);
   return (
-    <View class={`${COLUMN()} py-0.5`} onContextMenu={copyMenu([["Copy Note", noteBody(props.text), "Note"]])}>
+    <View class={`${COLUMN()} py-0.5`} onContextMenu={copyMenu([["Copy Note", between()?.text ?? noteBody(props.text), "Note"]])}>
       <View class="-ml-1.5 flex-row items-center gap-1">
         <View
           role={worker() ? "button" : undefined}
           focusable={!!worker()}
-          accessibilityLabel={`From Shepherd: ${parts().head}${worker() ? ". Open the worker" : ""}`}
+          accessibilityLabel={`${between() ? "" : "From Shepherd: "}${parts().head}${worker() ? `. ${opens()}` : ""}`}
           onPress={() => worker() && select(worker()!)}
-          tooltip={tip(worker() ? "Open the worker" : undefined)}
+          tooltip={tip(worker() ? opens() : undefined)}
           class={`min-w-0 shrink flex-row items-center gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
         >
-          <Icon name="bolt" size={12} tint={tint("faint")} />
+          <Icon name={between() ? "chat" : "bolt"} size={12} tint={tint("faint")} />
           <Text class="min-w-0 shrink text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 1 }}>
             {parts().head}
           </Text>
@@ -1075,6 +1146,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
   return (
     <If when={!isWorkflow()} else={<WorkflowCard agent={props.agent} item={props.item} find={props.find} />}>
     <If when={!dispatchOf(props.item())} else={<View class={COLUMN()}><DispatchCard id={dispatchOf(props.item())!} /></View>}>
+    <If when={!asksOf(props.item()).length} else={<AskRows agent={props.agent} item={props.item()} />}>
     <View class={`${COLUMN()} py-[2px]`}>
       <View class="max-w-full flex-row items-center gap-1 self-start">
       <View
@@ -1168,6 +1240,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         </View>
       </If>
     </View>
+    </If>
     </If>
     </If>
   );
@@ -1623,7 +1696,7 @@ const foldsSeen = new WeakMap<ChatItem, { head?: Fold; rest?: Fold; tail?: Fold 
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
   // A dispatched worker's card, or a workflow's, stays in sight: it ends a stretch instead of folding into it.
-  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !it.workflow) || it.kind === "thinking";
+  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !asksOf(it).length && !it.workflow) || it.kind === "thinking";
   for (let i = 0; i < items.length; ) {
     if (!isStep(items[i])) {
       i++;
@@ -1984,7 +2057,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
   const replies = computed(() => replyEnds(items(), turnOpen(), agent()?.cwd));
   // Shepherd's: a worker's note and the reply it brought are one.
-  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it)) : NO_NEWS));
+  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!asksOf(it).length) : NO_NEWS));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();

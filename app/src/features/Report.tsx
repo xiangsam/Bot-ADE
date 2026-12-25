@@ -355,7 +355,7 @@ async function loadReport(key: string, worker: string, ts: string | undefined) {
 }
 
 /** Everything of the card but its frame: `head` is what the main chat puts over it. */
-export function ReportBody(props: { thread: string; item: string; text: string; news?: News; ts?: string; onLink: OnLink; end?: JSX.Element }) {
+export function ReportBody(props: { thread: string; item: string; text: string; news?: News; /** Under a line of its own that says whose it is. */ under?: boolean; ts?: string; onLink: OnLink; /** Between what it says and its actions. */ before?: JSX.Element; end?: JSX.Element }) {
   const key = () => `${props.thread}:${props.item}`;
   const own = computed(() => parseReport(props.text));
   // Translated: only when it still has the same parts, else as Shepherd wrote it.
@@ -387,7 +387,7 @@ export function ReportBody(props: { thread: string; item: string; text: string; 
         </View>
       </If>
       <If when={shown().headline || shown().facts.length || shown().body}>
-        <View class={`gap-1.5 px-3.5 pb-3 ${props.news ? "pt-1" : "pt-3"}`}>
+        <View class={`gap-1.5 px-3.5 pb-3 ${props.news || props.under ? "pt-1" : "pt-3"}`}>
           <If when={shown().headline}>
             <Said text={shown().headline!} onLink={props.onLink} size="text-[15px] leading-[22px]" strong />
           </If>
@@ -418,6 +418,7 @@ export function ReportBody(props: { thread: string; item: string; text: string; 
           <Said text={shown().after!} onLink={props.onLink} size="text-[13px] leading-[20px]" />
         </View>
       </If>
+      <If when={props.before}>{props.before!}</If>
       <If when={(props.news && w()) || props.end}>
         <View class="min-h-[34px] flex-row flex-wrap items-center gap-1 px-2 pb-1.5">
           <If when={props.news && w()}>

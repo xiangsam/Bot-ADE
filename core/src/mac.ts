@@ -191,6 +191,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "cli.decisionsRead": (p) => mgr.markDecisionsRead(String(p?.which ?? "")),
     "inbox.markDecision": (p) => mgr.markDecision(String(p?.key ?? ""), p?.read !== false),
     "threads.create": (p) => mgr.createThread({ title: p?.title == null ? undefined : String(p.title), project: p?.project == null ? undefined : String(p.project) }),
+    "threads.stopAsk": (p) => mgr.stopAsk(String(p?.id ?? "")),
     "threads.archive": (p) => mgr.archiveThread(String(p.id)),
     // What the user wrote for every worker in a project; Shepherd only reads and suggests.
     "projects.rules": () => mgr.projectRules(),
@@ -202,6 +203,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "cli.threads": () => mgr.threads(),
     "cli.threadRead": (p) => mgr.readThread(String(p.thread ?? ""), Number(p.items) || 10, p.full === true),
     "cli.threadSend": (p) => mgr.routeToThread(String(p.thread ?? ""), String(p.note ?? ""), mgr.agentOfTerminal(p.caller)),
+    "cli.threadAsk": (p) => mgr.askThread(String(p.thread ?? ""), String(p.question ?? ""), mgr.agentOfTerminal(p.caller)),
     "cli.threadRoute": (p) => mgr.routeToProject(String(p.project ?? ""), String(p.note ?? ""), mgr.agentOfTerminal(p.caller)),
   };
 }

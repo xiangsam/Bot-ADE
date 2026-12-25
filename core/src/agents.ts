@@ -12,6 +12,7 @@ import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, 
 import { piTrustEnv } from "./pitrust.ts";
 import { clip, releaseOutputs, rowsShowing, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HC_MISSING, HC_TOO_OLD, HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
+import { answerNote, ASK_HOLD_MS, ASK_MAX_MS, bringsAnswer, isAnswer, isQuestion, newsFrom, noAnswerNote, questionId, questionNote, replyTo, sameWorker, type Ask } from "./asks.ts";
 import { isLimitMenu, parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, resumeArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
 import { bareModel, claudeWindow, codexEfforts, knownModels, listModels, wholePiModel } from "./models.ts";
@@ -33,7 +34,7 @@ import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
-import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -327,6 +328,12 @@ export interface AgentView {
   dispatched?: boolean;
   /** One of the bot's threads whose last reply asks the user to decide: the reply's key. */
   asks?: string;
+  /** A thread of Shepherd's: its questions to other threads that are still open, and the workers one of them waits for. */
+  asking?: { id: string; workers?: string[] }[];
+  /** Those the user stopped waiting for. */
+  unasked?: string[];
+  /** Its latest turn is for another thread's question: no news for the user. */
+  answering?: boolean;
   /** Which of the bot's threads started it. */
   by?: string;
   /** The project it was started for, as its thread's key (a worker in a subfolder is its repo's). */
@@ -1455,6 +1462,7 @@ export class AgentManager extends EventEmitter {
     // Before the workers: one that only waits on its helpers hasn't finished.
     this.followBackgroundWaits();
     this.followWorkers();
+    this.followAsks();
     this.followTurns();
     this.followForks();
     this.followQueues();
@@ -1948,6 +1956,7 @@ export class AgentManager extends EventEmitter {
       s.workingSince = !Number.isNaN(t) && Date.now() - t < 6 * 3600_000 ? t : Date.now();
     }
     const scratch = !wt && this.isScratch(s.term.cwd);
+    const answering = s.term.labels?.[L.role] === "bot" && this.answersAsk(s);
     // The bot is Shepherd (one started before it had that name is still labelled "Bot").
     const botTitle = s.term.labels?.[L.role] === "bot" && s.customTitle === "Bot" ? "Shepherd" : undefined;
     const title =
@@ -1981,7 +1990,10 @@ export class AgentManager extends EventEmitter {
       dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
       by: s.term.labels?.[L.dispatcher],
       workProject: (s.term.labels?.[L.dispatcher] && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
-      asks: s.term.labels?.[L.role] === "bot" && !working ? this.asksNow(s) : undefined,
+      asks: s.term.labels?.[L.role] === "bot" && !working && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined,
+      answering: answering || undefined,
+      asking: this.state.state.asks?.some((a) => a.from === s.id) ? this.state.state.asks.filter((a) => a.from === s.id).map((a) => ({ id: a.id, ...(a.workers ? { workers: a.workers } : {}) })) : undefined,
+      unasked: this.state.state.stoppedAsks?.some((a) => a.from === s.id) ? this.state.state.stoppedAsks.filter((a) => a.from === s.id).map((a) => a.id) : undefined,
       thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
       title,
       blank: this.isBlank(s, firstUser) || undefined,
@@ -1995,7 +2007,7 @@ export class AgentManager extends EventEmitter {
       turn,
       // Shepherd's workers (dispatched, or handed over) report to it: their turns aren't news for
       // the user, only a Mark as Unread is.
-      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s) && !swarm?.quiet) || !!this.state.state.markedUnread?.includes(s.id),
+      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s) && !swarm?.quiet && !answering) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
       asleep: (state === "ended" && this.state.state.asleep?.includes(s.id)) || undefined,
       resumeAtMs: this.state.state.resumeAt?.[s.id]?.at,
@@ -2247,7 +2259,7 @@ export class AgentManager extends EventEmitter {
     const m = this.unqueue(id, key);
     if (!m) throw new Error("That message was already sent.");
     try {
-      return await this.send(id, m.feed ? this.withInboxFeed(id, m.text) : m.text, m.images);
+      return await (m.feed ? this.sendFed(id, m.text, m.images) : this.send(id, m.text, m.images));
     } catch (e) {
       this.requeue(id, m);
       throw e;
@@ -2348,10 +2360,12 @@ export class AgentManager extends EventEmitter {
       }
       s.restSince ??= Date.now();
       if (s.flushingQueue || Date.now() - s.restSince < 1500 || !list.length) continue;
-      const m = list[0];
+      // Another thread's question waits for a command of the last turn; the messages behind it needn't.
+      const m = list.some((x) => isQuestion(x.text)) && this.waitsOnHelpers(s) ? list.find((x) => !isQuestion(x.text)) : list[0];
+      if (!m) continue;
       s.flushingQueue = true;
       this.unqueue(id, m.key);
-      this.send(id, m.feed ? this.withInboxFeed(id, m.text) : m.text, m.images)
+      (m.feed ? this.sendFed(id, m.text, m.images) : this.send(id, m.text, m.images))
         .catch((e) => {
           this.requeue(id, m);
           this.emit("log", `queue ${id}: ${e.message}`);
@@ -2551,6 +2565,7 @@ export class AgentManager extends EventEmitter {
 
   async send(id: string, text: string, images: string[] = []) {
     const s = this.need(id);
+    this.keepUnread(s, text);
     s.written = true;
     // Another message is waking it: this one goes after it.
     if (s.waking) {
@@ -5433,15 +5448,258 @@ export class AgentManager extends EventEmitter {
   /** The note typed into the thread (resumed first if it ended), or queued while it works; it
    * says which thread it came from. */
   private async deliverToThread(s: Session, text: string, caller?: string) {
-    if (s.term.state !== "live") await this.resume(s.id);
     const from = caller && this.sessions.get(caller) ? this.threadRefs().find((t) => t.id === caller) : undefined;
-    const body = from ? `[From ${from.kind === "general" ? "the main chat" : `“${from.title}”`}] ${text}` : text;
+    return this.typeIntoThread(s, from ? `[From ${from.kind === "general" ? "the main chat" : `“${from.title}”`}] ${text}` : text);
+  }
+
+  private async typeIntoThread(s: Session, body: string) {
+    if (s.term.state !== "live") await this.resume(s.id);
     const st = this.viewState(s);
-    const queued = st === "working" || st === "blocked" || st === "starting";
+    // (A question has its turn to itself: not while a command of the last one still runs.)
+    const queued = st === "working" || st === "blocked" || st === "starting" || (isQuestion(body) && this.waitsOnHelpers(s));
     if (queued) this.queueMessage(s.id, body);
     else await this.send(s.id, body);
     const t = this.threadRefs().find((x) => x.id === s.id);
     return { thread: s.id, title: t?.kind === "general" ? "Shepherd" : this.view(s).title, queued };
+  }
+
+  /** A thread as notes name it, with the id the app opens it by. */
+  private threadName(id: string): string {
+    const t = this.threadRefs().find((x) => x.id === id);
+    return !t ? "a thread that is gone" : t.kind === "general" ? "the main chat" : `${t.kind === "project" ? `#${t.title}` : `“${t.title}”`} (${id.slice(0, 8)})`;
+  }
+
+  /** Put a question to another thread: its reply comes back to the one that asked, as a note. A thread
+   * neither passes a question on nor asks again over an answer, so none go round by themselves. */
+  async askThread(query: string, question: string, caller?: string) {
+    const text = String(question ?? "").trim();
+    if (!text) throw new Error("Say what to ask.");
+    if (text.length > 4_000) throw new Error("Keep a question under 4,000 characters.");
+    const me = this.threadRefs().find((t) => t.id === caller);
+    if (!me) throw new HcError("Only one of Shepherd's threads can ask another.", "refused");
+    const last = me.s.list().findLast((it) => it.kind === "user") as { text: string } | undefined;
+    if (last && isQuestion(last.text)) throw new HcError("You are answering another thread's question: say what you know, and what you don't. A question isn't passed on.", "refused");
+    if (last && isAnswer(last.text)) throw new HcError("This is the answer you asked for: tell the user what it says. Ask again only when they want to know more.", "refused");
+    // The same once a worker's news is the latest: only the user's own message starts something new.
+    if (last && /^\s*\[ADE\]/.test(last.text) && this.state.state.asks?.some((a) => a.to === me.id && !a.note)) throw new HcError("You still have another thread's question to answer: say what you know. A question isn't passed on.", "refused");
+    let to = matchThread(query, this.threadRefs())?.s;
+    const key = projectKey(query);
+    if (!to && key && this.knownProject(key)) to = await this.ensureProjectThread(key, query);
+    if (!to) throw new HcError(`No thread “${query}”. \`ade threads\` lists them.`, "not_found");
+    if (to.id === me.id) throw new Error("That is this thread.");
+    const asks = (this.state.state.asks ??= []);
+    if (asks.some((a) => a.from === me.id && a.to === to.id && !a.note)) throw new HcError(`${this.threadName(to.id)} still has a question of yours: its answer comes here by itself.`, "refused");
+    const ask: Ask = { id: randomUUID().slice(0, 8), from: me.id, to: to.id, name: this.threadName(to.id), question: text, at: Date.now() };
+    asks.push(ask);
+    this.askChanged(ask);
+    try {
+      const r = await this.typeIntoThread(to, questionNote(ask.id, this.threadName(me.id), text));
+      return { asked: ask.id, question: snippet(text, 500), ...r, title: ask.name!.replace(/ \([0-9a-f]{8}\)$/, ""), note: r.queued ? "It is busy and answers after that. The answer comes here by itself." : "The answer comes here by itself." };
+    } catch (e) {
+      this.dropAsk(ask);
+      throw e;
+    }
+  }
+
+  private askChanged(ask: Ask) {
+    this.state.save();
+    this.markDirty(ask.from);
+    this.markDirty(ask.to);
+  }
+  private dropAsk(ask: Ask) {
+    const rest = (this.state.state.asks ?? []).filter((a) => a.id !== ask.id);
+    this.state.state.asks = rest.length ? rest : undefined;
+    this.askFound.delete(ask.id);
+    this.returnAt.delete(ask.id);
+    this.askChanged(ask);
+  }
+
+  /** The user doesn't want to wait for an answer any more: nothing comes back. The thread that asked hears
+   * of it with the user's next message (see withInboxFeed). */
+  stopAsk(id: string) {
+    const ask = this.state.state.asks?.find((a) => a.id === id);
+    if (!ask) return { stopped: false };
+    const q = this.state.state.queue ?? {};
+    for (const [at, is] of [[ask.to, (x: string) => questionId(x) === id], [ask.from, (x: string) => bringsAnswer(x, id)]] as const)
+      for (const m of q[at]?.filter((m) => is(m.text)) ?? []) this.unqueue(at, m.key);
+    this.state.state.stoppedAsks = [...(this.state.state.stoppedAsks ?? []), { id, from: ask.from, name: (ask.name ?? "").replace(/ \([0-9a-f]{8}\)$/, ""), question: snippet(ask.question, 240) }].slice(-100);
+    this.dropAsk(ask);
+    return { stopped: true };
+  }
+
+  /** A worker a thread has just started: for the question it is answering, if it is. Not one the user asked
+   * for there meanwhile, once the question has workers of its own. */
+  noteAskWorker(thread: string | undefined, worker: string) {
+    const s = thread ? this.sessions.get(thread) : undefined;
+    const open = this.state.state.asks?.filter((a) => a.to === s?.id && !a.note) ?? [];
+    if (!s || !open.length) return;
+    const items = s.list();
+    const last = items.findLast((it) => it.kind === "user") as { text: string } | undefined;
+    const theirs = !!last && !/^\s*\[ADE\]/.test(last.text);
+    const at = (a: Ask) => items.findLastIndex((it) => it.kind === "user" && questionId(it.text) === a.id);
+    const news = newsFrom(last?.text ?? "");
+    const hears = (a: Ask) => !!news && !!a.workers?.some((w) => sameWorker(w, news));
+    const ask = open
+      .filter((a) => at(a) >= 0 && !(theirs && a.workers?.length) && replyTo(a.id, items, false, isDecisionRequest, a.workers).state === "waiting")
+      // The one whose worker's news it is at, else the latest put.
+      .sort((a, b) => Number(hears(b)) - Number(hears(a)) || at(b) - at(a))[0];
+    if (!ask) return;
+    if (theirs) ask.mixed = true;
+    ask.workers = [...(ask.workers ?? []), worker];
+    this.askChanged(ask);
+  }
+
+  /** Its turn is over, and no command of it goes on. */
+  private atRest(s: Session): boolean {
+    const st = this.viewState(s);
+    return s.term.state !== "live" || ((st === "idle" || st === "done" || st === "error") && !s.prompt && !this.waitsOnHelpers(s));
+  }
+
+  /** Before a turn that is no news for the user: a reply to them they haven't seen stays marked. */
+  private keepUnread(s: Session, text: string) {
+    if (s.term.labels?.[L.role] !== "bot" || (s.term.turn ?? 0) <= (this.state.state.seenTurn[s.id] ?? 0) || this.answersAsk(s)) return;
+    if (isQuestion(text) || this.awaited(s.id, newsFrom(text))) this.markUnread(s.id);
+  }
+  private awaited(thread: string, worker: string | undefined): boolean {
+    return !!worker && !!this.state.state.asks?.some((a) => a.to === thread && a.workers?.some((x) => sameWorker(x, worker)));
+  }
+
+  /** The thread's latest turn is for another thread's question (put to it, or news of a worker it gave one
+   * to): no news for the user, who asked elsewhere. */
+  private answersAsk(s: Session): boolean {
+    const last = s.lastUser(400) as { text?: string } | undefined;
+    if (!last?.text) return false;
+    if (isQuestion(last.text)) return true;
+    return this.awaited(s.id, newsFrom(last.text));
+  }
+
+  /** Answers on their way back, and when to try one again that didn't get there. */
+  private returning = new Set<string>();
+  private returnAt = new Map<string, number>();
+  /** What the last look at a question found, and since when it is so. */
+  private askFound = new Map<string, { what: string; since: number }>();
+
+  /** Look for the replies to the questions between threads, and take each back once. */
+  private followAsks(now = Date.now()) {
+    for (const ask of [...(this.state.state.asks ?? [])]) {
+      if (this.returning.has(ask.id) || (this.returnAt.get(ask.id) ?? 0) > now) continue;
+      const from = this.sessions.get(ask.from);
+      // Whoever asked is archived: nobody to tell.
+      if (!from) {
+        this.dropAsk(ask);
+        continue;
+      }
+      if (!ask.note) {
+        const r = this.askResult(ask, now);
+        if (!r) continue;
+        if ("revive" in r) {
+          ask.revived = true;
+          this.returning.add(ask.id);
+          this.resume(ask.to)
+            .catch((e) => this.emit("log", `question ${ask.id}: ${(e as Error)?.message ?? e}`))
+            .finally(() => (this.returning.delete(ask.id), this.state.save()));
+          continue;
+        }
+        if ("again" in r) {
+          ask.again = now;
+          // It says what it found out so far itself.
+          ask.workers = ask.mixed = undefined;
+          this.typeAsk(ask, this.sessions.get(ask.to)!, questionNote(ask.id, this.threadName(ask.from), ask.question), () => {}, () => (ask.again = undefined));
+          continue;
+        }
+        const s = this.sessions.get(ask.to);
+        const name = s ? this.threadName(ask.to) : (ask.name ?? this.threadName(ask.to));
+        ask.note = "why" in r ? noAnswerNote(ask.id, name, ask.question, r.why) : answerNote(ask.id, name, ask.question, r.text);
+        ask.item = "item" in r ? r.item : undefined;
+        // Its turn was for the one that asked: read, unless the user wrote there since.
+        if (s && this.answersAsk(s)) this.state.state.seenTurn[s.id] = s.term.turn ?? 0;
+        this.askChanged(ask);
+      }
+      // In the asker's chat, or on its way there: also when the core ended right after it was typed.
+      if (from.tail?.unread) continue;
+      this.unshelve(from);
+      if (from.list().some((it) => it.kind === "user" && bringsAnswer(it.text, ask.id))) {
+        // It asks the user to decide: that is put where they asked, not in both.
+        if (ask.item && this.sessions.has(ask.to)) this.markDecision(`${ask.to}:${ask.item}`, true);
+        this.dropAsk(ask);
+        continue;
+      }
+      if (this.state.state.queue?.[ask.from]?.some((m) => bringsAnswer(m.text, ask.id)) || from.pendingPrompt) continue;
+      if (ask.sent) {
+        // Taken off its queue by the user: a choice in it still waits in the thread that has it.
+        if (now - ask.sent > ASK_HOLD_MS.missing && !this.isBusy(from)) this.dropAsk(ask);
+        continue;
+      }
+      this.typeAsk(ask, from, ask.note, () => (ask.sent = now));
+    }
+  }
+  private typeAsk(ask: Ask, to: Session, note: string, done: () => void, failed?: () => void) {
+    this.returning.add(ask.id);
+    this.typeIntoThread(to, note)
+      .then(done, (e) => {
+        failed?.();
+        this.returnAt.set(ask.id, Date.now() + 15_000);
+        this.emit("log", `question ${ask.id} to ${to.id}: ${(e as Error)?.message ?? e}`);
+      })
+      .finally(() => {
+        this.returning.delete(ask.id);
+        this.state.save();
+      });
+  }
+
+  /** A worker whose news can still come: there, and Shepherd's. */
+  private canReport(worker: string): boolean {
+    const st = this.state.state;
+    const known = worker.includes(":") ? [...Object.keys(st.remoteWorkers ?? {}), ...Object.keys(st.managed ?? {})] : [...this.sessions.keys()];
+    return known.some((id) => sameWorker(id, worker) && !this.isReleased(id));
+  }
+
+  /** What there is to take back by now: a reply, or why there is none. `again`: it is to be asked once more. */
+  private askResult(ask: Ask, now: number): { text: string; item?: string } | { why: string } | { again: true } | { revive: true } | undefined {
+    const s = this.sessions.get(ask.to);
+    if (!s) return { why: "it was archived before it answered." };
+    const old = now - ask.at > ASK_MAX_MS;
+    if (this.state.state.queue?.[ask.to]?.some((m) => questionId(m.text) === ask.id)) return old ? { why: "it was busy for a whole day." } : undefined;
+    // Its transcript is still being read (a core just started).
+    if (s.tail?.behind || s.tail?.unread) return undefined;
+    this.unshelve(s);
+    const st = this.viewState(s);
+    const live = s.term.state === "live";
+    const resting = this.atRest(s);
+    const items = s.list();
+    const r = replyTo(ask.id, items, resting, isDecisionRequest, ask.workers);
+    if (r.state !== "missing" && !ask.seen) {
+      ask.seen = true;
+      this.state.save();
+    }
+    const workers = r.state === "waiting" && r.workers.length ? r.workers : undefined;
+    // (Those it only wrote to again are found here.)
+    const more = workers?.filter((w) => !ask.workers?.some((x) => sameWorker(x, w)));
+    if (more?.length) {
+      ask.workers = [...(ask.workers ?? []), ...more];
+      this.askChanged(ask);
+    }
+    const given = (x: { text: string; item: string }) => ({ text: x.text, item: isDecisionRequest(x.text) ? x.item : undefined });
+    const gone = resting && !!workers && !workers.some((w) => this.canReport(w));
+    const what = r.state === "answered" ? `${r.item}:${r.text.length}` : gone ? "gone" : `${r.state}:${resting}:${live}`;
+    if (this.askFound.get(ask.id)?.what !== what) this.askFound.set(ask.id, { what, since: now });
+    const held = (ms: number) => now - this.askFound.get(ask.id)!.since >= ms;
+    if (r.state === "answered") return !held(ASK_HOLD_MS.answered) ? undefined : !ask.mixed ? given(r) : ask.again ? { why: "other work came first, twice." } : { again: true };
+    if (old) return { why: "it hasn't answered in a day." };
+    if (gone && held(ASK_HOLD_MS.gone)) return r.state === "waiting" && r.soFar ? given(r.soFar) : { why: "the worker it gave this to was archived or taken over before it reported." };
+    // Ended while they work: their news couldn't be told to it.
+    if (workers && !live && held(ASK_HOLD_MS.gone)) return !ask.revived ? { revive: true } : r.state === "waiting" && r.soFar ? given(r.soFar) : { why: "it ended before its worker reported." };
+    if (r.state === "stopped" && held(ASK_HOLD_MS.stopped)) return { why: "it was stopped before it had answered." };
+    if (r.state === "skipped" && resting && held(ASK_HOLD_MS.skipped)) {
+      if (!ask.again) return { again: true };
+      // Put again, and not in its chat yet.
+      if (items.filter((it) => it.kind === "user" && questionId(it.text) === ask.id).length < 2 && now - ask.again < ASK_HOLD_MS.missing) return undefined;
+      return { why: "other messages came first, twice." };
+    }
+    if (r.state === "silent" && held(ASK_HOLD_MS.silent)) return r.said ? given(r.said) : { why: st === "error" ? "it stopped with an error." : live || this.state.state.asleep?.includes(s.id) ? "it said nothing." : "it ended before it had answered." };
+    // Taken off its queue, or its CLI ended with it.
+    if (r.state === "missing" && held(ASK_HOLD_MS.missing) && st !== "starting" && st !== "working" && !s.pendingPrompt) return { why: ask.seen ? "its conversation was cleared." : "the question didn't reach it." };
+    return undefined;
   }
 
   /** The project key a dispatch into `repo` belongs to: its project thread is made if needed. A
@@ -5568,6 +5826,7 @@ export class AgentManager extends EventEmitter {
     const key = projectKey(repo) ?? undefined;
     const map = (this.state.state.remoteWorkers ??= {});
     delete map[id];
+    this.noteAskWorker(by, id);
     map[id] = { by, project: key, ...(task ? { task: snippet(stripInboxFeed(task), 240) } : {}) };
     // The latest 200 are kept, as the hub keeps its list of the bot's workers.
     const ids = Object.keys(map);
@@ -5586,8 +5845,34 @@ export class AgentManager extends EventEmitter {
   /** The user's message to the General thread, with what the other threads said lately before it
    * (a feed block the chat leaves out). Any other thread's, or a slash command, as it is. */
   withInboxFeed(id: string, text: string, now = Date.now()): string {
+    if (!text.trim() || text.trimStart().startsWith("/")) return text;
+    const stopped = this.state.state.stoppedAsks?.filter((a) => a.from === id && !a.told) ?? [];
+    for (const a of stopped) a.told = true;
+    if (stopped.length) this.state.save();
+    // (One that was being typed in just then did come.)
+    const came = (a: { id: string }) => this.sessions.get(id)?.list().some((it) => it.kind === "user" && bringsAnswer(it.text, a.id));
+    const heard = stopped
+      .filter((a) => !came(a))
+      .map((a) => `The user stopped waiting for the answer of ${a.name || "that thread"} to “${a.question.replace(/<\/?shepherd-[^>]*>/g, "").replace(/\s+/g, " ")}”: it won't come.`)
+      .join("\n");
+    const fed = this.feedFor(id, text, now);
+    if (!heard) return fed;
+    return fed.startsWith(FEED_START) ? fed.replace(FEED_START, () => `${FEED_START}\n${heard}`) : `${FEED_START}\n${heard}\n${FEED_END}\n\n${text}`;
+  }
+  /** The user's message with what goes before it; when it can't be sent, that goes with the next one. */
+  async sendFed(id: string, text: string, images: string[] = []) {
+    const untold = this.state.state.stoppedAsks?.filter((a) => a.from === id && !a.told) ?? [];
+    try {
+      return await this.send(id, this.withInboxFeed(id, text), images);
+    } catch (e) {
+      for (const a of untold) delete a.told;
+      this.state.save();
+      throw e;
+    }
+  }
+  private feedFor(id: string, text: string, now: number): string {
     const general = this.bot();
-    if (!general || general.id !== id || !text.trim() || text.trimStart().startsWith("/")) return text;
+    if (!general || general.id !== id) return text;
     const items = this.threadRefs()
       .filter((t) => t.kind !== "general")
       .map((t) => {
@@ -6175,7 +6460,7 @@ export class AgentManager extends EventEmitter {
       // Its transcript is still being read (a core just started): whether it waits isn't known yet.
       if (s.tail?.behind) continue;
       threads ??= this.threadRefs();
-      const to = this.noteTarget({ dispatcher: by, project: s.term.labels?.[L.project] ?? this.placeKey(s, handed?.project) }, threads);
+      const to = this.noteTarget({ worker: s.id, dispatcher: by, project: s.term.labels?.[L.project] ?? this.placeKey(s, handed?.project) }, threads);
       this.followOne(s.id, this.waitsOnHelpers(s) ? "working" : this.viewState(s), s.term.turn ?? 0, to, (event) => {
         const v = this.view(s);
         return {
@@ -6198,7 +6483,7 @@ export class AgentManager extends EventEmitter {
     if (view.asleep) return; // snoozed there: not news either
     const w = this.state.state.remoteWorkers?.[view.id] ?? this.state.state.managed?.[view.id];
     const from = w as { by?: string; task?: string } | undefined;
-    const to = this.noteTarget({ dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
+    const to = this.noteTarget({ worker: view.id, dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
     this.followOne(view.id, view.waiting ? "working" : view.state, view.turn ?? 0, to, (event) => ({
       title: view.title,
       where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,
@@ -6219,10 +6504,14 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The thread a worker's note goes to (see routeThread), and whether it can read it now. */
-  private noteTarget(w: { dispatcher?: string; project?: string }, threads: (ThreadRef & { s: Session })[]): { s: Session; listening: boolean } | undefined {
-    const id = routeThread(w, threads);
+  private noteTarget(w: { worker?: string; dispatcher?: string; project?: string }, threads: (ThreadRef & { s: Session })[]): { s: Session; listening: boolean } | undefined {
+    // Started to answer another thread's question: that answer waits for it, whichever project it is in.
+    const asked = this.state.state.asks?.find((a) => !a.note && a.workers?.some((x) => sameWorker(x, w.worker ?? "")))?.to;
+    const id = threads.some((x) => x.id === asked) ? asked : routeThread(w, threads);
     const t = threads.find((x) => x.id === id);
-    return t ? { s: t.s, listening: !!t.listening } : undefined;
+    // While it answers another thread's question, news waits for the end of its turn: each has its own.
+    const answers = this.state.state.asks?.some((a) => a.to === id && a.seen && !a.note);
+    return t ? { s: t.s, listening: !!t.listening && !(answers && !this.atRest(t.s)) } : undefined;
   }
 
   private followOne(id: string, state: string, turn: number, to: { s: Session; listening: boolean } | undefined, describe: (e: WorkerEvent) => { title: string; where: string; question?: string; reply?: string; cut?: boolean; shell?: boolean; asked?: { from: string; task: string } }, heard?: () => void) {

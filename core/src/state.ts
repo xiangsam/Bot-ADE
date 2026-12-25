@@ -1,4 +1,5 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
+import type { Ask } from "./asks.ts";
 import type { NotesMove } from "./notes.ts";
 import type { ProjectRules } from "./bot.ts";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -77,6 +78,10 @@ export interface AdeState {
   /** Workers the bot dispatched on other machines: the thread that dispatched each and its
    * project thread's key, for routing their news. */
   remoteWorkers?: Record<string, { by?: string; project?: string; task?: string }>;
+  /** Questions between Shepherd's threads whose answer hasn't got back yet (see asks.ts). */
+  asks?: Ask[];
+  /** Those the user stopped waiting for (the latest 100). `told`: the thread that asked has heard. */
+  stoppedAsks?: { id: string; from: string; name: string; question: string; told?: true }[];
   /** What the user wrote for every worker Shepherd starts in a project, by its thread's key. */
   projectRules?: Record<string, ProjectRules>;
   /** Agents the user handed over to Shepherd (any agent, on any machine): its project thread

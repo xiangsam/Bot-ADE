@@ -84,8 +84,16 @@ export const workerOfLink = (url: string) => (url.startsWith(WORKER_LINK) ? deco
 
 /** A note the core typed into a thread for the bot (a worker's news, a routine). */
 export const isAdeNote = (text: string | undefined) => !!text && /^\s*\[ADE\]/.test(text);
+/** A question or an answer from another thread: "From #app" (its id left out). */
+const BETWEEN = /^\s*\[ADE\] (Question|Answer|No answer) [0-9a-f]{8} from (the main chat|a thread that is gone|#.+?|“[\s\S]*?”)(?: \([0-9a-f]{8}\))?: /;
+const betweenHead = (text: string) => {
+  const m = BETWEEN.exec(text);
+  return m ? `${m[1] === "Answer" ? "From" : `${m[1]} from`} ${m[2]}` : undefined;
+};
 /** A worker note's one line: "Worker “Fix login” finished its turn." (its id, place and reply left out). */
 export function noteHead(text: string): string {
+  const between = betweenHead(text);
+  if (between) return between;
   const body = text.replace(/^\s*\[ADE\]\s*/, "");
   const m = /^(Worker “[^”]*”) \([^)]*\) (finished its turn\.|stopped with an error\.|ended\.|is waiting for an answer)/.exec(body);
   return m ? `${m[1]} ${m[2].startsWith("is waiting") ? "is waiting for an answer." : m[2]}` : body.split("\n")[0];
@@ -125,7 +133,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           continue;
         }
         if (isAdeNote(it.text)) {
-          tag = /^\s*\[ADE\] Your notes move/.test(it.text) ? "Notes moved" : /^\s*\[ADE\] Your notes are back/.test(it.text) ? "Notes put back" : /routine/i.test(it.text) ? "Routine" : "Worker update";
+          tag = betweenHead(it.text) ?? (/^\s*\[ADE\] Your notes move/.test(it.text) ? "Notes moved" : /^\s*\[ADE\] Your notes are back/.test(it.text) ? "Notes put back" : /routine/i.test(it.text) ? "Routine" : "Worker update");
           continue;
         }
         const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images);
