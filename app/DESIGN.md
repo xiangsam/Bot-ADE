@@ -20,7 +20,9 @@ Colours come only from tokens, never from literal hex in components. Icons are c
 - **Look (v0.11.1):** Alma's, not Material. A quiet light-grey sidebar (`sidebar` ≈ #f3f3f4, nearly opaque) beside a white content area, hairlines instead of fills, and line glyphs instead of tiles. A harness is a small monochrome `ProviderGlyph` (Claude's asterisk, Codex's hexagon, π, `>_`). It takes the harness's colour only when the row is selected, unread, working or waiting, and is faint grey otherwise. `ProviderMark` tiles are no longer used in the UI.
 - **Sidebar (260 pt):**
   - **Title row:** after the traffic lights, Hide Sidebar and Search (⌘K), with New Agent (⌘N) at the right.
-  - **Workspaces:** the repos agents work in, shown as text chips ("All", then each repo, most recent first). The chosen one sits on a white pill with a soft shadow, and a repo with an agent that needs you carries an orange dot. A workspace's worktrees list under "Worktrees" at the bottom, as branch rows with their status and actions.
+  - **Project line** (v0.18.119, in place of the chips and the Architecture row): one 30 pt line between Shepherd and the agents. "All Projects ⌄", or the one chosen, in 13 pt semibold; pressed, every project by machine, amber where one needs the user, with a filter field over ten. While one is chosen, a dot beside it says another needs the user. At its end, the map of the project in view (blocks icon). Shepherd's own workers don't count here: its threads say so.
+  - **Agent rows:** 44 pt, two lines: the title with the row's whole width, under it (11 pt, faint) the project and its machine, or in one project how the work stands (the question, the step, the last words). At the right only what needs the user, that it works, a new reply, or the time. Mode, branch and sleep are in the tooltip; a sleeping agent's title is muted. A swarm's second line has its number of workers. Workers under a coordinator and threads stay one line.
+  - A project's worktrees list under "Worktrees" at the bottom, as branch rows with their status and actions.
   - **Sections:** Needs You (with a count) and Working, then Today, Yesterday, Previous 7 Days and Older by last activity.
   - **Rows:** one line, 30 pt: glyph, then the title (semibold when unread, muted when ended).
     - The right end shows a faint branch glyph for a worktree agent, then exactly one of: a faint spinning ring while it works, an orange dot when it needs you, a red dot when it failed, a green dot when unread, or else the time as Mail lists it (8:28 PM, Yesterday, Wed, 12/3).
@@ -126,7 +128,7 @@ One Claude Code agent that runs the others. It lives in `~/.ade/bot` (ADE_BOT_DI
 - **Driving ADE:** it uses the `ade` command (`~/.ade/bin/ade`): overview, dispatch, inspect, message, answer, archive and worktrees. The command talks to the running core over `~/.ade/core.sock`, a user-only (0600) socket that accepts only those methods. The bot may run `ade` without asking, through `--allowedTools` on its command line. A settings file in its folder would make Claude Code ask to trust the folder again.
 - **Dispatching:** `ade dispatch --repo … --worktree "<task>"` starts a worker labelled with the bot's id, usually in its own worktree. The bot's terminal is found from `HC_TERMINAL_ID`.
 - **Wake notes:** when a dispatched worker finishes a turn, asks a question, fails or ends, ADE types one line into the bot's terminal: `[ADE] Worker "Fix login" (0fe8e488, app · ade/fix-login) finished its turn. Its last reply: … (ade inspect 0fe8e488)`. What the bot last heard about each worker is kept in state.json. A worker that finished while ADE or the bot was away is still reported when it comes back. A long reply is shortened in the note, which says so; `ade inspect` gives everything the worker said since its last prompt whole (`--full`: older messages too), so the bot never has to ask a worker to repeat itself.
-- **Sidebar:** the bot sits pinned above the workspaces, outside the time sections and the workspace chips. Before it exists, the row reads "Start Bot".
+- **Sidebar:** the bot sits pinned above the workspaces, outside the time sections and above the project line. Before it exists, the row reads "Start Bot".
 - **Bot chat:**
   - `[ADE]` messages are quiet notices: a bolt and 12 pt muted text, not a bubble.
   - Each `ade dispatch` step carries a card for its worker: glyph, title, "repo · branch", live state (spinner, "Needs you", "Done"). Pressing the card opens the worker.
@@ -139,7 +141,7 @@ One Claude Code agent that runs the others. It lives in `~/.ade/bot` (ADE_BOT_DI
 - **Composer footer:** a paperclip first (the standard Open panel), then the model and mode. The context meter reads "34.8k".
 - **New Agent:** the harness is one segmented row (glyph and name, the chosen one on a white pill). Chosen project and model chips sit on `selection`, with no blue outline. Projects are listed once per real folder, and the bot's folder and ADE's worktree checkouts are left out.
 - **Sidebar:**
-  - Workspace chips stay on one line: All, the two latest repos, then More ⌄. A chosen workspace with no agents left falls back to All.
+  - A chosen project with no agents left falls back to All.
   - A worktree's setup and servers never count as Working. A running server shows a steady green dot.
   - The footer says nothing while herdr-core is healthy.
 - **Chat:**
@@ -310,10 +312,10 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   An agent the user hands over goes to its repo's project the same way; the thread is given the project's
   instructions with it and passes on what applies, since the agent never had them in its task.
 - **Sidebar:** Shepherd's row is the main chat, with a chevron that folds the threads (a dot for what
-  that hides) and a + for New Thread. Under it 28 pt rows: projects (#), then topics (chat glyph), each by
+  that hides) and a + for New Thread, both shown under the pointer or the keyboard (folded, how many stays). Under it 28 pt rows: projects (#), then topics (chat glyph), each by
   name so a row keeps its place; six at rest plus any that needs the user, works or has news, then "N
   more". One cue each: red (failed), amber with a count (needs you, its workers' needs too), spinner, green
-  (new reply), "N to review", else the time; a reply behind another cue is in bold and in the label. Folded, amber
+  (new reply), "N to review", else nothing; a reply behind another cue is in bold and in the label. Folded, amber
   has the number of threads that need the user, else the row says how many are folded. A worker open in the chat shows under its thread.
   "Shepherd's Workers" is there only without a Shepherd.
 - **Work pane** (340 pt, resizable; toolbar list button, amber dot while hidden and something needs the
@@ -647,7 +649,7 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - **Sidebar:** workers sit under their coordinator on tree lines, by their name in the swarm. The coordinator's row
   stands where the swarm does (a question or a blocked worker: Needs You; anyone at work: Working). Its chevron, ← and →
   fold it. It is folded until opened (a swarm has 12 workers or more), and what the user opened is kept across
-  launches (`openSwarms`). Folded, its row has the number of workers, or in amber "2/8" for how
+  launches (`openSwarms`). Folded, its row has in amber "2/8" for how
   many need the user; the selected worker and the first two that need the user show under it.
 - **Strip:** one 38 pt card over the composer of every member's chat: dots that take turns while someone works, the title,
   "1 working · 2 waiting", "profiler needs you" (orange, opens that chat), "waiting for your reply" (orange, with the question under it, "1 of 2" when more wait, Reply and Dismiss), a ring of tasks done.

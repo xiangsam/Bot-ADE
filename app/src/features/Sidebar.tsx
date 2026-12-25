@@ -1,13 +1,13 @@
-// The sidebar, in the manner of Alma and Mail: a quiet grey column of one-line rows. Workspace
-// chips narrow it to one repo; sections say what needs you, what works, then when the rest last moved.
+// The sidebar, in the manner of Alma and Mail: a quiet grey column. Shepherd and its threads; one line
+// that says which project the list is of (all of them, or one) and opens its map; then the agents, two
+// lines each: the title with the row's whole width, and under it where it is or how it stands.
 import { tr } from "../lib/i18n";
-import { computed, createMotion, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { computed, createMotion, effect, keymap, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { Agent, Worktree } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
 import { keyLabel } from "../lib/commands";
 import { agentMenu, confirmArchive, worktreeMenu } from "./actions";
-import { modeIcon } from "../lib/modeicons";
 import { steady, stopAgent,
   updateState,
   downloadUpdate,
@@ -68,11 +68,11 @@ import { steady, stopAgent,
   machineBySlug,
   type MachineNote,
   type FoldKey,
-  type TimeKey, archShown, archTarget, showArch, mapped, placeOf, startNewAgent } from "../store";
+  type TimeKey, archProjects, projectNameOf, repoKey, archShown, archTarget, showArch, mapped, placeOf, startNewAgent } from "../store";
 import { countsText, leadsSwarm, setSwarmUnfolded, swarmAsks, swarmCounts, swarmOf, swarmUnfolded, workerIn } from "../lib/swarms";
 import { machineDotClass, machineStateText } from "./Machines";
 import { IconButton } from "../ui/Button";
-import { PickDown } from "../ui/PickMenu";
+import { PickDown, type PickItem } from "../ui/PickMenu";
 import { newMenuItems } from "./NewMenu";
 import { newThreadMenu, threadMenu } from "./Threads";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
@@ -91,6 +91,42 @@ function detail(a: Agent): string {
   if (a.state === "working" && a.statusMsg) return `${where} · ${a.statusMsg}`;
   return `${a.providerLabel} · ${where}`;
 }
+/** What a row's marks used to say, in its tooltip: the mode, and that its CLI sleeps. */
+function quietly(a: Agent): string {
+  if (a.role || a.provider === "shell") return "";
+  return [
+    a.provider === "claude" || a.provider === "codex" ? tr("Mode: %{mode}", { mode: a.modeLabel ?? tr("Default permissions") }) : "",
+    a.asleep ? tr("Snoozed: a message wakes it") : a.state === "ended" ? tr("Stopped: Resume goes on") : "",
+  ].filter(Boolean).join(" · ");
+}
+/** Its CLI sleeps: snoozed by Shepherd (a message wakes it), or stopped with a session to resume. */
+const sleeps = (a: Agent) => !!a.asleep || (a.state === "ended" && !a.role && a.provider !== "shell");
+
+const firstLine = (s: string | undefined) => (s ?? "").split("\n").find((l) => l.trim())?.replace(/[*_`#>]+/g, "").trim() ?? "";
+/** What a swarm's row says of its workers: how many need the user (in amber), else how many there are;
+ * `one`, where there is room, what the others do too. */
+function teamLine(a: Agent, one: boolean): { needs: string; rest: string } | undefined {
+  const s = leadsSwarm(a) && swarmWorkers(a).length ? swarmOf(a) : undefined;
+  if (!s) return undefined;
+  const c = swarmCounts(s, agentById);
+  const needs = c.needs && !agentOffline(a) ? tr("%{n}/%{of} need you", { n: c.needs, of: c.total }) : "";
+  const all = tr(c.total === 1 ? "%{n} worker" : "%{n} workers", { n: c.total });
+  const doing = one ? [c.working ? tr("%{n} working", { n: c.working }) : "", c.behind ? tr("%{n} in the background", { n: c.behind }) : ""].filter(Boolean) : [];
+  return { needs, rest: [needs ? "" : all, ...(agentOffline(a) ? [] : doing)].filter(Boolean).join(" · ") };
+}
+const projectName = (a: Agent) => (a.scratch ? tr("No project") : (projectNameOf(repoKey(a)) ?? a.worktree?.repoName ?? a.project));
+/** A row's second line, but for a swarm's (`teamLine`). In all projects: which one, and on which machine;
+ * in one project: how the work stands. */
+function under(a: Agent, one: boolean): string {
+  if (!one) return [projectName(a), isRemote(a) ? machineName(a.machine) : ""].filter(Boolean).join(" · ");
+  if (a.role && a.role !== "bot") return detail(a).split(" · ").slice(1).join(" · ") || detail(a);
+  if (agentOffline(a)) return offlineText(a);
+  if (leadsSwarm(a) && swarmWorkers(a).length) return "";
+  if (a.state === "blocked") return firstLine(a.prompt?.question ?? a.statusMsg ?? undefined) || tr("Waiting for your answer");
+  if (a.state === "error") return tr("Stopped with an error");
+  if (a.state === "working" || a.state === "starting") return a.step || a.activity || tr("Working…");
+  return firstLine(a.lastText) || a.worktree?.branch || a.providerLabel;
+}
 
 // Rows that already played their entrance: only an agent new to the sidebar rises in.
 const seen = new Set<string>();
@@ -98,27 +134,12 @@ let primed = false;
 const sidebarFocused = isListActive;
 export const deactivateSidebar = () => setListActive(false);
 
-/** A coding agent's permission mode as a glyph, as Alma's rows show it, quiet like the rest of the
- * row (the "asks nothing" modes are a bolt, not an alarm); the selected row's in the accent. */
-function ModeMark(props: { agent: Agent; selected: boolean }) {
-  const icon = computed(() => modeIcon(props.agent.provider, props.agent.modeLabel));
-  return (
-    <View tooltip={tip(props.agent.modeLabel ?? "Default permissions")} accessible accessibilityLabel={`Mode: ${props.agent.modeLabel ?? "Default permissions"}`}>
-      <Icon name={icon()} size={12} tint={tint(props.selected ? "primary" : "faint")} />
-    </View>
-  );
-}
-
-/** The right end of a row: what it needs (a dot), that it works (a ring), else when it last moved;
- * before it, its mode, its worktree, and a leaf while its CLI sleeps. Hovered, Archive and Stop
- * take the time's place. */
+/** The right end of a row: what it needs (a dot), that it works (a ring), else when it last moved.
+ * Hovered, Archive and Stop take the time's place. (Its mode, branch and sleep are in the tooltip.) */
 function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) {
   // As shown: a turn that just ended keeps its spinner a moment (see `shownState`).
   const a = () => steady(props.agent)!;
   const quiet = () => !a().unread && (a().state === "idle" || a().state === "done" || a().state === "ended");
-  const coding = () => !a().role && (a().provider === "claude" || a().provider === "codex");
-  // A leaf while its CLI sleeps: snoozed by Shepherd (a message wakes it), or stopped with a session to resume.
-  const asleep = () => !!a().asleep || (a().state === "ended" && !a().role && a().provider !== "shell");
   const live = () => a().state !== "ended";
   // Its machine away: nothing it says is current, so nothing turns or counts, and nothing that
   // needs the machine is offered on hover.
@@ -132,12 +153,6 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
   const own = () => !asks() && !teamBusy().length;
   return (
     <View class="flex-row items-center gap-1.5">
-      <If when={coding() && (props.hovered || !leadsSwarm(a()) || !swarmWorkers(a()).length)}>
-        <ModeMark agent={a()} selected={props.selected} />
-      </If>
-      <If when={a().worktree && !a().role}>
-        <Icon name="branch" size={11} tint={tint("faint")} />
-      </If>
       <If when={props.hovered && a().role !== "bot" && !away()}>
         <View class="flex-row items-center">
           <IconButton icon="archive" label="Archive" tone="muted" size="small" onPress={() => void confirmArchive(a().id, a().title, live())} />
@@ -155,15 +170,6 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
           {elapsed(clock() - since())}
         </Text>
         <Spinner size={11} role="faint" />
-      </If>
-      <If when={own() && asleep() && quiet()}>
-        <View
-          tooltip={tip(a().asleep ? "Snoozed: its CLI was stopped to save memory. Send a message to wake it." : "Stopped: its CLI isn't running. Open it and press Resume to go on.")}
-          accessible
-          accessibilityLabel={a().asleep ? "Snoozed" : "Stopped"}
-        >
-          <Icon name="leaf" size={11} tint={tint("success")} />
-        </View>
       </If>
       <If when={busy() && away()}>
         <View tooltip={tip(offlineCue(a()))} accessible accessibilityLabel={offlineCue(a())}>
@@ -191,7 +197,7 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       <If when={own() && !a().asks && a().unread && !busy() && a().state !== "blocked" && a().state !== "error"}>
         <View class="h-[7px] w-[7px] rounded-full bg-success" />
       </If>
-      <If when={own() && quiet() && !a().asks && a().role !== "service"}>
+      <If when={own() && quiet() && !a().asks && a().role !== "service" && a().role !== "bot"}>
         <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
           {listTime(a().activityMs)}
         </Text>
@@ -241,16 +247,11 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
   const active = () => selected() || a().unread || a().state === "working" || a().state === "blocked";
   // Its machine out of reach: dimmed, and the tooltip says since when.
   const offline = () => agentOffline(a());
-  // One list for every machine: a remote row names its machine, small, after its title.
-  // (Under its coordinator, whose row says it.)
-  const badge = () => isRemote(a()) && !props.nested;
   const hovered = signal(false);
   // In a swarm: a worker goes by its name there; the coordinator's row folds and unfolds them.
   const title = () => (props.nested ? (a().swarm?.name ?? a().title) : a().title);
   const team = () => (props.nested ? undefined : leadsSwarm(a()) && swarmWorkers(a()).length ? swarmOf(a()) : undefined);
   const open = () => !!team() && swarmUnfolded(team()!);
-  // Folded, the row says how many need the user (that they work, its own end says for all).
-  const teamNeeds = () => swarmWorkers(a()).filter((w) => w.state === "blocked" || w.state === "error").length;
   const swarmWords = () => {
     const s = props.nested ? undefined : team();
     // (Its machine away, the row says that; how the swarm stood isn't current.)
@@ -260,15 +261,22 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
     return w ? `in the swarm “${w.title}”` : "";
   };
   const says = () => [detail(a()), swarmWords()].filter(Boolean).join(" · ");
+  /** Two lines, but Shepherd's own row and a worker's under its coordinator. */
+  const tall = () => !props.nested && a().role !== "bot";
+  const line = () => (tall() ? under(steady(a())!, !!selectedWorkspace()) : "");
+  const workers = () => (tall() ? teamLine(a(), !!selectedWorkspace()) : undefined);
+  /** The title and the machine's name whole: the row may have cut them. */
+  const whole = () => (a().role === "bot" ? tr("Shepherd's main chat") : [title(), detail(a()), [workers()?.needs, workers()?.rest].filter(Boolean).join(" · "), isRemote(a()) ? machineName(a().machine) : "", quietly(a())].filter(Boolean).join(" · "));
   return (
     <View
       ref={(r: ViewRef) => (ref = r)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       role="option"
-      accessibilityLabel={`${title()}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${says()}, ${offline() && (a().state === "working" || a().state === "starting") ? "Was working" : stateLabel(a().state, a().unread)}`}
+      accessibilityLabel={`${title()}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${says()}, ${offline() && (a().state === "working" || a().state === "starting") ? "Was working" : stateLabel(a().state, a().unread)}${a().asleep ? `, ${tr("Snoozed")}` : ""}`}
+      accessibilityHint={quietly(a()) || undefined}
       accessibilityState={{ selected: selected(), ...(team() ? { expanded: open() } : {}) }}
-      tooltip={tip(offline() ? offlineCue(a()) : says())}
+      tooltip={tip(offline() ? `${title()} · ${offlineCue(a())}` : whole())}
       focusable
       onPress={() => {
         // The selected row pressed again (Return on it, or a second click) goes on to the composer.
@@ -278,7 +286,7 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
       }}
       onContextMenu={(e) => Menu.popup(agentMenu(a()), e.pagePosition)}
       style={m.style}
-      class={`mx-2 h-[30px] flex-row items-center rounded-[7px] px-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`group mx-2 ${tall() ? "h-[44px]" : "h-[30px]"} flex-row items-center rounded-[7px] px-2 transition-colors duration-150 ${selected() ? "bg-selection" : "hover:bg-hover"} active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
     >
       {/* Dimmed inside the row: the row's own opacity is its entrance motion's. */}
       <View class={`min-w-0 flex-1 flex-row items-center gap-2 ${offline() ? "opacity-50" : ""}`}>
@@ -288,12 +296,23 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
       <If when={a().role === "bot"} else={<ProviderGlyph provider={a().provider} size={13} active={active()} />}>
         <ShepherdAvatar size={20} mood={moodOf(steady(a()))} />
       </If>
-      <Text
-        class={`min-w-0 flex-1 text-[13px] ${a().unread ? "font-semibold text-foreground" : a().state === "ended" ? "text-muted-foreground" : "text-foreground"}`}
-        style={{ numberOfLines: 1 }}
-      >
-        {title()}
-      </Text>
+      <View class="min-w-0 flex-1 gap-[1px]">
+        <Text
+          class={`text-[13px] leading-[17px] ${a().unread || a().role === "bot" ? "font-semibold text-foreground" : a().state === "ended" || sleeps(a()) ? "text-muted-foreground" : "text-foreground"}`}
+          style={{ numberOfLines: 1 }}
+        >
+          {title()}
+        </Text>
+        <If when={line() || workers()}>
+          <Text class={`text-[11px] leading-[14px] ${a().state === "error" && selectedWorkspace() ? "text-destructive" : "text-muted-foreground"}`} style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }}>
+            {/* (A swarm's workers first: in a narrow row the machine's name gives way, not they.) */}
+            <If when={workers()?.needs}>
+              <Text class="text-[11px] text-warning-text">{`${workers()!.needs}${workers()!.rest || line() ? " · " : ""}`}</Text>
+            </If>
+            {[workers()?.rest, line()].filter(Boolean).join(" · ")}
+          </Text>
+        </If>
+      </View>
       <If when={team()}>
         <View
           role="button"
@@ -301,23 +320,14 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
           accessibilityLabel={open() ? `Hide ${title()}'s workers` : `Show ${title()}'s workers`}
           accessibilityValue={{ text: countsText(swarmCounts(team()!, agentById)) }}
           onPress={() => setSwarmUnfolded(team()!.id, !open())}
-          class="h-[18px] shrink-0 flex-row items-center gap-1 rounded-[5px] px-1 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+          // Folded, it leaves the title its room until the pointer or the keyboard is on the row.
+          class={`h-[18px] w-[18px] shrink-0 flex-row items-center justify-center rounded-[5px] hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring ${open() ? "" : "-ml-[26px] opacity-0 focus-visible:ml-0 focus-visible:opacity-100 group-hover:ml-0 group-hover:opacity-100"}`}
         >
-          <If when={!open()}>
-            <Text class={`text-[11px] ${teamNeeds() && !offline() ? "text-warning-text" : "text-faint"}`} style={{ fontVariant: ["tabular-nums"] }}>
-              {teamNeeds() && !offline() ? `${teamNeeds()}/${swarmWorkers(a()).length}` : String(swarmWorkers(a()).length)}
-            </Text>
-          </If>
           <Icon name={open() ? "chevron-down" : "chevron-right"} size={10} tint={tint("faint")} />
         </View>
       </If>
       <If when={a().role === "bot"}>
         <ThreadsFold />
-      </If>
-      <If when={badge()}>
-        <Text class="max-w-[64px] shrink-0 text-[10px] text-faint" style={{ numberOfLines: 1 }} tooltip={tip(`On ${machineName(a().machine)}`)}>
-          {machineName(a().machine)}
-        </Text>
       </If>
       {/* ⌘ held: its number (⌘1–⌘9) in place of its time or state. */}
       <If when={isCmdHeld() && agentNumberOf(a().id)} else={<Trailing agent={a()} selected={selected()} hovered={hovered()} />}>
@@ -348,7 +358,7 @@ function Section(props: { k: TimeKey; list: () => Agent[] }) {
   return (
     <If when={list().length > 0}>
       <View class="gap-[1px]">
-        <SectionTitle title={TIME_TITLES[props.k]} count={props.k === "needs" ? list().length : undefined} />
+        <SectionTitle title={tr(TIME_TITLES[props.k])} count={props.k === "needs" ? list().length : undefined} />
         <Each of={list()} key={(a) => a.id}>
           {(a) => <AgentRows agent={a} />}
         </Each>
@@ -365,9 +375,9 @@ function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
       <Each of={OPEN_SECTIONS} key={(k) => k}>
         {(k) => <Section k={k()} list={() => props.of()[k()]} />}
       </Each>
-      <Fold k="earlier" title="Earlier" list={() => [...props.of().week, ...props.of().older]} />
+      <Fold k="earlier" title={tr("Earlier")} list={() => [...props.of().week, ...props.of().older]} />
       {/* With Shepherd running, they are beside its threads. */}
-      <Fold k="shepherd" title={TIME_TITLES.shepherd} list={() => (workersApart() ? [] : props.of().shepherd)} />
+      <Fold k="shepherd" title={tr(TIME_TITLES.shepherd)} list={() => (workersApart() ? [] : props.of().shepherd)} />
     </View>
   );
 }
@@ -460,7 +470,7 @@ function WorktreesSection() {
   return (
     <If when={list().length > 0}>
       <View class="gap-[1px]">
-        <If when={all()} else={<SectionTitle title="Worktrees" />}>
+        <If when={all()} else={<SectionTitle title={tr("Worktrees")} />}>
           <View
             role="button"
             focusable
@@ -469,7 +479,7 @@ function WorktreesSection() {
             accessibilityState={{ expanded: worktreesOpen() }}
             class="mx-2 flex-row items-center gap-1 rounded-[6px] px-2 pb-1 pt-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <Text class="text-[11px] font-medium text-faint">Worktrees</Text>
+            <Text class="text-[11px] font-medium text-faint">{tr("Worktrees")}</Text>
             <Icon name={worktreesOpen() ? "chevron-down" : "chevron-right"} size={9} tint={tint("faint")} />
             <View class="flex-1" />
             <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
@@ -510,43 +520,8 @@ function WorktreeRow(props: { tree: () => Worktree; repo?: boolean }) {
   );
 }
 
-/** One workspace as a tag: its name, a dot while one of its agents needs you. Its machine is the
- * line above its group, so a long machine name is written once, not on every tag. */
-function Chip(props: { k: string | null; name: string; attention?: number; machine?: string }) {
-  const on = () => selectedWorkspace() === props.k;
-  return (
-    <View
-      role="radio"
-      focusable
-      accessibilityLabel={props.k ? `Workspace ${props.name}${props.machine ? ` on ${machineName(props.machine)}` : ""}${props.attention ? `, ${props.attention} need you` : ""}` : "All workspaces"}
-      accessibilityState={{ checked: on() }}
-      tooltip={tip(props.k ? (props.machine ? `${machineName(props.machine)}: ${props.k.slice(props.machine.length + 1)}` : shortPath(props.k)) : undefined)}
-      onPress={() => setWorkspace(on() && props.k ? null : props.k)}
-      onContextMenu={(e) =>
-        props.k && mapped().some((w) => w.key === props.k) &&
-        Menu.popup(
-          [
-            { label: "Show Architecture", symbol: "square.grid.2x2", onSelect: () => showArch(props.k) },
-            { label: "New Agent Here", symbol: "square.and.pencil", onSelect: () => startNewAgent(placeOf(props.k!)) },
-          ],
-          e.pagePosition,
-        )
-      }
-      class={`h-[22px] max-w-[150px] shrink-0 flex-row items-center gap-1.5 overflow-hidden rounded-[6px] px-2 transition-colors duration-150 ${on() ? "bg-selection" : "bg-hover/60 hover:bg-hover active:bg-pressed"} focus-visible:outline-2 focus-visible:outline-ring`}
-    >
-      <Text class={`min-w-0 shrink text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
-        {props.name}
-      </Text>
-      <If when={(props.attention ?? 0) > 0}>
-        <View class="h-[6px] w-[6px] rounded-full bg-warning" />
-      </If>
-    </View>
-  );
-}
-
 type WorkspaceTag = ReturnType<typeof workspaces>[number];
-/** The tags that show, grouped by machine: this Mac's first (with All), then each other machine's
- * in the order its latest workspace comes. */
+/** The projects by machine: this Mac's first, then each other machine's in the order its latest comes. */
 function groupByMachine(list: WorkspaceTag[]) {
   const groups: { machine?: string; tags: WorkspaceTag[] }[] = [{ tags: [] }];
   for (const w of list) {
@@ -554,96 +529,92 @@ function groupByMachine(list: WorkspaceTag[]) {
     if (!g) groups.push((g = { machine: w.machine, tags: [] }));
     g.tags.push(w);
   }
-  return groups;
+  return groups.filter((g) => g.tags.length);
 }
 
-/** How many workspace tags show before "+N" (the most recent; the one chosen always shows). */
-const WORKSPACE_TAGS = 8;
-/** Workspaces as quiet tags that wrap, a group per machine under its name: All, then the latest,
- * then "+N" for the rest. */
-function Workspaces() {
-  const shown = () => {
-    const all = workspaces();
-    const top = all.slice(0, WORKSPACE_TAGS);
-    const sel = selectedWorkspace();
-    const chosen = sel && !top.some((w) => w.key === sel) ? all.find((w) => w.key === sel) : undefined;
-    return chosen ? [...top, chosen] : top;
+/** Which project the list below is of: all, or the one chosen; pressed, every project by machine. At its
+ * end, the map of the project in view. */
+function ProjectBar() {
+  const chosen = () => workspaces().find((w) => w.key === selectedWorkspace());
+  const nameOf = (w: WorkspaceTag) => (/(?:^|:)scratch:/.test(w.key) ? tr("No project") : (projectNameOf(w.key) ?? w.name));
+  const name = () => (chosen() ? nameOf(chosen()!) : tr("All Projects"));
+  /** Another project needs the user, which the list of this one doesn't show. */
+  const elsewhere = () => !!chosen() && workspaces().some((w) => w.key !== chosen()!.key && w.attention > 0);
+  /** The order as the menu opened: what needs the user first, its machine and it in there. Kept while
+   * it is open (only the dots change), so no row moves under the pointer. */
+  let order: string[] = [];
+  const arrange = () => {
+    const first = (x: { attention: number }, y: { attention: number }) => Number(y.attention > 0) - Number(x.attention > 0);
+    order = groupByMachine([...untracked(workspaces)].sort(first)).sort((x, y) => first(x.tags[0]!, y.tags[0]!)).flatMap((g) => g.tags.map((w) => w.key));
   };
-  const groups = () => groupByMachine(shown());
-  const more = () => workspaces().filter((w) => !shown().some((s) => s.key === w.key));
-  const isLast = (machine?: string) => groups()[groups().length - 1].machine === machine;
+  const items = (): PickItem[] => {
+    // (Those that come meanwhile go last, as they come.)
+    for (const w of workspaces()) if (!order.includes(w.key)) order.push(w.key);
+    const at = (w: WorkspaceTag) => order.indexOf(w.key);
+    const groups = groupByMachine([...workspaces()].sort((x, y) => at(x) - at(y))).sort((x, y) => at(x.tags[0]!) - at(y.tags[0]!));
+    return [
+      { label: tr("All Projects"), checked: !chosen(), onSelect: () => setWorkspace(null) },
+      ...groups.flatMap((g) => [
+        { type: "separator" as const },
+        ...(groups.length > 1 || g.machine ? [{ label: g.machine ? machineName(g.machine) : tr("This Mac"), disabled: true }] : []),
+        ...g.tags.map((w) => ({ id: w.key, label: nameOf(w), checked: w.key === selectedWorkspace(), dot: w.attention > 0, onSelect: () => setWorkspace(w.key) })),
+      ]),
+    ];
+  };
+  // The chosen project's own map: it is named beside the icon. In all projects, the one last looked at.
+  const map = () => (chosen() ? archProjects().find((p) => p.key === chosen()!.key) : archTarget());
+  const where = () => `${map()!.name}${map()!.machine ? ` · ${machineName(map()!.machine)}` : ""}`;
   return (
-    <If when={workspaces().length > 1 || !!selectedWorkspace()}>
-      <View class="gap-1.5 pb-1" role="radiogroup" accessibilityLabel="Workspaces">
-        <SectionTitle title="Workspaces" />
-        <Each of={groups()} key={(g) => g.machine ?? "local"}>
-          {(g) => (
-            <View class="mx-2 gap-1 px-1">
-              <If when={g().machine}>
-                <View class="flex-row items-center gap-1 pt-0.5" tooltip={tip(machineName(g().machine))}>
-                  <Icon name="laptop" size={11} tint={tint("faint")} />
-                  <Text class="min-w-0 shrink text-[11px] text-faint" style={{ numberOfLines: 1 }}>
-                    {machineName(g().machine)}
-                  </Text>
-                </View>
-              </If>
-              <View class="flex-row flex-wrap items-center gap-1">
-                <If when={!g().machine}>
-                  <Chip k={null} name="All" />
-                </If>
-                <Each of={g().tags} key={(w) => w.key}>
-                  {(w) => <Chip k={w().key} name={w().name} attention={w().attention} machine={w().machine} />}
-                </Each>
-                <If when={isLast(g().machine) && more().length > 0}>
-                  <PickDown
-                    label=""
-                    a11y=""
-                    placement="bottom"
-                    items={() => more().map((w) => ({ label: `${w.name}${w.attention ? " ●" : ""}`, detail: w.machine ? machineName(w.machine) : undefined, onSelect: () => setWorkspace(w.key) }))}
-                    trigger={
-                      <View
-                        role="button"
-                        focusable
-                        accessibilityLabel={`${more().length} more workspaces`}
-                        class="h-[22px] shrink-0 flex-row items-center rounded-[6px] px-2 hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <Text class="text-[12px] text-faint">{`+${more().length}`}</Text>
-                      </View>
-                    }
-                  />
-                </If>
-              </View>
-            </View>
-          )}
-        </Each>
-      </View>
-    </If>
-  );
-}
-
-/** The map of the workspace in view: chosen below, or else the open agent's. It names which. */
-function ArchRow() {
-  const on = () => !!archShown();
-  const where = () => `${archTarget()!.name}${archTarget()!.machine ? ` · ${machineName(archTarget()!.machine)}` : ""}`;
-  return (
-    <If when={archTarget()}>
+    <If when={workspaces().length > 0 || map()}>
       <View
-        role="button"
-        focusable
-        accessibilityLabel={tr("Architecture of %{name}", { name: where() })}
-        accessibilityState={{ selected: on() }}
-        tooltip={tip(tr("The parts of %{name}, and what changed in them", { name: where() }))}
-        onPress={() => !on() && showArch(archTarget()!.key, false)}
-        class={`mx-2 mb-1 h-[30px] flex-row items-center gap-2 rounded-[7px] px-2 focus-visible:outline-2 focus-visible:outline-ring ${on() ? "bg-selection" : "hover:bg-hover active:bg-pressed"}`}
+        class="mx-2 mb-0.5 mt-3 h-[30px] flex-row items-center gap-1"
+        onContextMenu={(e) =>
+          chosen() && mapped().some((w) => w.key === chosen()!.key) &&
+          Menu.popup([{ label: tr("New Agent Here"), symbol: "square.and.pencil", onSelect: () => startNewAgent(placeOf(chosen()!.key)) }], e.pagePosition)
+        }
       >
-        {/* As wide as Shepherd's face above it, so the two names line up. */}
-        <View class="w-[20px] items-center">
-          <Icon name="blocks" size={15} tint={tint(on() ? "foreground" : "muted-foreground")} />
-        </View>
-        <Text class="shrink-0 text-[13px] text-foreground">{tr("Architecture")}</Text>
-        <Text class="min-w-0 flex-1 text-right text-[11px] text-faint" style={{ numberOfLines: 1 }}>
-          {where()}
-        </Text>
+        <If when={workspaces().length > 0} else={<View class="flex-1" />}>
+          <View class="min-w-0 flex-1 flex-row">
+            <PickDown
+              label=""
+              a11y=""
+              placement="bottom"
+              width={232}
+              tall
+              onOpen={arrange}
+              searchLabel={tr("Filter projects")}
+              items={items}
+              trigger={
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel={`${tr("Agents in %{name}. Change", { name: chosen()?.machine ? `${name()} · ${machineName(chosen()!.machine)}` : name() })}${elsewhere() ? `, ${tr("another needs you")}` : ""}`}
+                  tooltip={tip(chosen() ? (chosen()!.machine ? `${machineName(chosen()!.machine)}: ${placeOf(chosen()!.key).path}` : shortPath(chosen()!.key)) : undefined)}
+                  class="h-[28px] min-w-0 max-w-full flex-row items-center gap-1.5 rounded-[7px] px-2 hover:bg-hover active:bg-pressed aria-expanded:bg-selection focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Text class="min-w-0 shrink text-[13px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>{name()}</Text>
+                  <If when={chosen()?.machine}>
+                    <Text class="min-w-0 text-[11px] text-muted-foreground" style={{ numberOfLines: 1, flexShrink: 1000 }}>{machineName(chosen()!.machine)}</Text>
+                  </If>
+                  <Icon name="chevron-down" size={9} tint={tint("faint")} />
+                  <If when={elsewhere()}>
+                    <View class="h-[6px] w-[6px] rounded-full bg-warning" />
+                  </If>
+                </View>
+              }
+            />
+          </View>
+        </If>
+        <If when={map()}>
+          <IconButton
+            icon="blocks"
+            label={tr("Architecture of %{name}", { name: where() })}
+            shortcut={keyLabel("arch")}
+            tone="muted"
+            selected={archShown() === map()!.key}
+            onPress={() => archShown() !== map()!.key && showArch(map()!.key, !!chosen())}
+          />
+        </If>
       </View>
     </If>
   );
@@ -652,8 +623,14 @@ function ArchRow() {
 /** At the end of Shepherd's row: fold its threads (a dot for what that hides), and New Thread. */
 function ThreadsFold() {
   const open = () => threadsOpen();
+  /** Nothing at the row's end: the + stands where the rows under it have their dots. */
+  const bare = () => {
+    const b = steady(botRowAgent());
+    return !!b && (b.state === "idle" || b.state === "done" || b.state === "ended") && !b.unread && !b.asks;
+  };
   return (
-    <View class="flex-row items-center">
+    // Folded, how many (or how many need the user) stays; the rest shows under the pointer or the keyboard.
+    <View class={`flex-row items-center transition-opacity duration-150 ${bare() ? "-mr-[13px]" : ""} ${open() ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" : ""}`}>
       <If when={threadRows().total > 0}>
         <View
           role="button"
@@ -699,7 +676,7 @@ function ThreadRow(props: { agent: () => Agent }) {
   const needs = () => needsIn(a());
   const ready = () => workOf(a()).ready.length;
   const cue = () =>
-    a().state === "error" ? "error" : needs() ? "needs" : a().state === "working" || a().state === "starting" ? "working" : a().unread ? "unread" : workOf(a()).working.length ? "working" : ready() ? "ready" : "time";
+    a().state === "error" ? "error" : needs() ? "needs" : a().state === "working" || a().state === "starting" ? "working" : a().unread ? "unread" : workOf(a()).working.length ? "working" : ready() ? "ready" : "rest";
   const says = () => {
     switch (cue()) {
       case "error": return tr("Failed");
@@ -743,8 +720,9 @@ function ThreadRow(props: { agent: () => Agent }) {
       <If when={cue() === "working"}>
         <Spinner size={11} role="faint" />
       </If>
-      <If when={cue() === "ready" || cue() === "time"}>
-        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{cue() === "ready" ? says() : listTime(a().activityMs)}</Text>
+      {/* At rest, nothing: when a thread last spoke is in its chat. */}
+      <If when={cue() === "ready"}>
+        <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{says()}</Text>
       </If>
     </View>
   );
@@ -928,12 +906,11 @@ export function Sidebar() {
         />
       </View>
       <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="pb-3">
-        {/* Shepherd's row is an option too (first in ↑ ↓ order), in its own list above the chips. */}
+        {/* Shepherd's row is an option too (first in ↑ ↓ order), in its own list above the project line. */}
         <View role="listbox" accessibilityLabel="Shepherd" onFocusIn={() => setListActive(true)}>
           <BotRow />
         </View>
-        <ArchRow />
-        <Workspaces />
+        <ProjectBar />
         {/* The agent rows alone are the list: ↑ ↓ and Return work once one has the focus. */}
         <View role="listbox" accessibilityLabel="Agents" onFocusIn={() => setListActive(true)}>
         <If
@@ -943,9 +920,9 @@ export function Sidebar() {
               when={!selectedWorkspace()}
               else={
                 <View class="items-center gap-1 px-6 pt-6">
-                  <Text class="text-center text-[13px] font-medium text-muted-foreground">No agents in {workspaces().find((w) => w.key === selectedWorkspace())?.name ?? "this workspace"}</Text>
+                  <Text class="text-center text-[13px] font-medium text-muted-foreground">{tr("No agents in %{name}", { name: workspaces().find((w) => w.key === selectedWorkspace())?.name ?? tr("this project") })}</Text>
                   <View role="button" focusable accessibilityLabel="Show All" onPress={() => setWorkspace(null)} class="rounded-[5px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
-                    <Text class="text-[12px] text-primary">Show All</Text>
+                    <Text class="text-[12px] text-primary">{tr("Show All")}</Text>
                   </View>
                 </View>
               }

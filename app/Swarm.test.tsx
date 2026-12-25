@@ -249,10 +249,10 @@ test("a big swarm takes one row, two more at most when many need the user, and s
   const app = await start();
   const rows = () => readout(app, "needs").split("order: ")[1].split(",").length;
   await app.press("label:Play many");
-  await app.waitFor("text:9");
+  await app.waitFor("text:10 workers · app");
   expect(rows()).toBe(2);
   await app.press("label:Play all blocked");
-  await app.waitFor("text:9/9");
+  await app.waitFor("text:/9\\/10 need you/");
   expect(rows()).toBe(4);
   await app.press("label:Show Speed up the test suite's workers");
   await app.waitUntil(() => rows() === 11);

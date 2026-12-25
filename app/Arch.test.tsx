@@ -24,11 +24,14 @@ test("the page belongs to the workspace: from its row, over the chat, and back; 
   expect(read(app, "page")).toBe("/home/ade/app");
   expect(app.shows("label:/^Message/")).toBe(false);
   // The sidebar's filter is the sidebar's: the page stays on its project.
-  await app.press("label:/^Workspace app on buildbox/");
+  await app.press("label:Agents in All Projects. Change");
+  await choose(app, "app", 1);
+  await app.waitFor("label:Agents in app · buildbox. Change");
   await app.wait(100);
   expect(read(app, "page")).toBe("/home/ade/app");
   // The agent whose chat lies under it, pressed again: the chat.
-  await app.press("label:All workspaces");
+  await app.press("label:Agents in app · buildbox. Change");
+  await choose(app, "All Projects");
   await pick(app, "Fix the login form");
   await app.waitUntil(() => read(app, "page") === null);
   await app.waitFor("label:/^Message/");
@@ -55,10 +58,50 @@ test("the page has its own project switcher, and opens on the one last looked at
   await app.waitFor("text:Storefront");
 });
 
+test("the icon beside a chosen project opens that project's map, whichever was looked at last", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  // Another one is the last looked at.
+  await app.press("label:/^Architecture of/");
+  await app.press("label:Project: app. Switch");
+  await choose(app, "blog");
+  await app.waitUntil(() => read(app, "page") === "/home/ade/blog");
+  await app.press("label:Agents in All Projects. Change");
+  await choose(app, "app", 0);
+  // Its own, also while the other's is open.
+  await app.press("label:Architecture of app");
+  await app.waitUntil(() => read(app, "page") === "/home/ade/app");
+  await app.press("label:Agents in app. Change");
+  await choose(app, "app", 1);
+  await app.waitFor("label:Architecture of app · buildbox");
+});
+
+test("the open list of projects keeps its order while one starts to need the user; opened again, that one is first", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  const order = () => app.texts().filter((t) => t === "This Mac" || t === "buildbox");
+  await app.press("label:Play remote asks soon");
+  await app.press("label:Agents in All Projects. Change");
+  await app.waitFor("text:This Mac");
+  expect(order()).toEqual(["This Mac", "buildbox"]);
+  await app.waitFor("text:Needs You");
+  expect(order()).toEqual(["This Mac", "buildbox"]);
+  await app.keyboard.press("Escape");
+  await app.waitFor("text:This Mac", { state: "gone" });
+  await app.press("label:Agents in All Projects. Change");
+  await app.waitFor("text:This Mac");
+  expect(order()).toEqual(["buildbox", "This Mac"]);
+});
+
 test("two projects of one name are told apart wherever one is named, and found by their folder", async () => {
   const app = await open("test/ArchHarness.tsx", OPTS);
   await pick(app, "Fix the login form");
   await app.press("label:Play twin");
+  // So in the sidebar: under its agents' titles, and in the list of projects (the other has no agents).
+  await app.waitFor("text:ade/app");
+  await app.press("label:Agents in All Projects. Change");
+  offers(app, "ade/app");
+  await app.keyboard.press("Escape");
   await app.press("label:/^Architecture of ade.app/");
   await app.press("label:Project: ade/app. Switch");
   offers(app, "ade/app", "client/app", "blog");
@@ -87,7 +130,8 @@ test("a folder reached through a link is one project: one tag, one entry, its ag
   await app.press("label:Close Architecture");
   await app.press("label:Play kept by link");
   await app.waitFor("label:Architecture of app");
-  expect(app.shows("label:/^Workspace app$/")).toBe(true);
+  await app.press("label:Agents in All Projects. Change");
+  offers(app, "app");
 });
 
 test("the project kept isn't lost for one opened in its place while its machine is away", async () => {

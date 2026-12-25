@@ -2,7 +2,8 @@
 // menu, not the system's plain list, which is for right-clicks and the menu bar. Each choice can say what it does under its name, sections have titles, and a note at
 // the end explains the setting. The items are given as the system menus take them (separators,
 // checked, disabled, submenu), so the same lists serve both.
-import { computed, effect, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
+import { windowState } from "nsh/desktop";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { WHEEL_LINE } from "./motion";
 import { Input, Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import type { ProviderId } from "../lib/core";
@@ -13,6 +14,8 @@ import { tip } from "./Tip";
 import { tr } from "../lib/i18n";
 
 export interface PickItem {
+  /** What it is, when another may have the same label: a list that changes while open keeps them apart. */
+  id?: string;
   label?: string;
   type?: "separator";
   /** A line under the label: what choosing it does. */
@@ -20,6 +23,8 @@ export interface PickItem {
   icon?: IconName;
   glyph?: ProviderId;
   checked?: boolean;
+  /** An amber dot before the check: something in it needs the user. */
+  dot?: boolean;
   disabled?: boolean;
   /** Red, as a menu's Remove… is: last, after a separator. */
   destructive?: boolean;
@@ -102,7 +107,7 @@ const ITEM =
 function keyed(items: readonly (PickItem | null | undefined | false)[]) {
   const seen = new Map<string, number>();
   return pickRows(items).map((r) => {
-    const what = r.kind === "item" ? `item:${r.item.label ?? ""}` : r.kind === "sep" ? "sep" : `${r.kind}:${r.text}`;
+    const what = r.kind === "item" ? `item:${r.item.id ?? r.item.label ?? ""}` : r.kind === "sep" ? "sep" : `${r.kind}:${r.text}`;
     const n = seen.get(what) ?? 0;
     seen.set(what, n + 1);
     return { ...r, key: `${what}#${n}` };
@@ -155,6 +160,9 @@ function Face(props: { item: PickItem; lead: boolean; more?: boolean }) {
           <Text class="text-[11px] leading-[14px] text-muted-foreground">{props.item.detail}</Text>
         </If>
       </View>
+      <If when={props.item.dot}>
+        <View class="h-[6px] w-[6px] rounded-full bg-warning" />
+      </If>
       <View class="w-[14px] items-center">
         <If when={props.more} else={<If when={props.item.checked}><Icon name="check" size={12} weight={2.2} tint={tint("primary")} /></If>}>
           <Icon name="chevron-right" size={9} tint={tint("faint")} />
@@ -179,7 +187,7 @@ function Choice(props: { item: PickItem; lead: boolean; width: number; at?: bool
           closeOnSelect={!props.item.stay}
           role={props.item.checked === undefined ? undefined : props.item.stay ? "menuitemcheckbox" : "menuitemradio"}
           accessibilityLabel={props.item.label}
-          accessibilityDescription={props.item.detail}
+          accessibilityDescription={props.item.dot ? tr("Needs you") : props.item.detail}
           onSelect={props.item.onSelect}
         >
           <Face item={props.item} lead={props.lead} />
@@ -208,16 +216,23 @@ const MOST = 100;
 const isAlways = (it: PickItem | null | undefined | false) => !!it && !!it.always;
 /** What a PickDown's popup holds, made on each opening. Its lists are kept here, not in PickDown: a
  * closed one then makes nothing while agents work. */
-function Opened(props: { items: () => readonly (PickItem | null | undefined | false)[]; width: number; search?: boolean; searchLabel?: string; foot?: string; close: () => void }) {
+function Opened(props: { items: () => readonly (PickItem | null | undefined | false)[]; width: number; search?: boolean; searchLabel?: string; foot?: string; tall?: boolean; close: () => void }) {
   const query = signal("");
   const items = computed(() => props.items());
-  const searching = computed(() => props.search ?? choices(items()).length > 10);
+  // Once there, the field stays until the list closes: a choice that goes away mustn't take what is typed.
+  let long = false;
+  const searching = computed(() => props.search ?? (long ||= choices(items()).length > 10));
   const shown = computed(() => filterPicks(items().filter((it) => !isAlways(it)), query()));
   const drawn = computed(() => (shown().length > MOST ? shown().slice(0, MOST) : shown()));
   const tail = computed(() => items().filter(isAlways));
   // The field has the keys, so ↑ and ↓ are bound here: they move a mark, by the row's key (a list
   // that changes meanwhile never puts another under it). Typed and not moved, it is on the first match.
   const typing = signal(false);
+  // In a window with much to draw, the menu takes the keys after the field asked for them: it asks again
+  // until it has them (or the user went to a row themselves).
+  let field: any;
+  const asks = [30, 120, 300, 600].map((ms) => setTimeout(() => !untracked(typing) && untracked(moved) === null && field?.focus?.(), ms));
+  cleanup(() => asks.forEach(clearTimeout));
   const moved = signal<string | null>(null);
   const stops = computed(() => {
     const of = (list: readonly (PickItem | null | undefined | false)[], pre: string) => keyed(list).flatMap((r) => (r.kind === "item" ? [{ key: `${pre}${r.key}`, item: r.item }] : []));
@@ -257,6 +272,7 @@ function Opened(props: { items: () => readonly (PickItem | null | undefined | fa
       <View class="mx-1 mb-1 mt-0.5 h-[28px] flex-row items-center gap-1.5 rounded-[7px] bg-field px-2">
         <Icon name="search" size={12} tint={tint("muted-foreground")} />
         <Input
+          ref={(r: any) => (field = r)}
           value={query()}
           onChange={({ value }) => (query.set(value), moved.set(null))}
           onFocus={() => typing.set(true)}
@@ -270,7 +286,7 @@ function Opened(props: { items: () => readonly (PickItem | null | undefined | fa
         />
       </View>
       {/* A long list scrolls under the field, which stays put. */}
-      <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[340px]">
+      <Scroll wheelLineHeight={WHEEL_LINE} style={{ maxHeight: props.tall ? Math.max(260, Math.min(620, (windowState()?.contentBounds.size.height ?? 820) - 420)) : 340 }}>
         <If when={choices(shown()).length > 0} else={<Text class="px-2 py-2 text-[12px] text-muted-foreground">{tr("No matches")}</Text>}>
           <Rows items={drawn()} width={props.width} at={typing() ? at()?.key : undefined} />
         </If>
@@ -311,6 +327,8 @@ export function PickDown(props: {
   searchLabel?: string;
   /** A line that stays under the list, typed in or not: why some can't be chosen. */
   foot?: string;
+  /** As much of the list as the window has room for (under a trigger near its top), not a short one that scrolls. */
+  tall?: boolean;
   /** As it opens: what it lists is asked for again. */
   onOpen?: () => void;
   /** What opens it, in place of the pill (a toolbar's icon button). */
@@ -358,7 +376,7 @@ export function PickDown(props: {
         )
       }
     >
-      <Opened items={props.items} width={width()} search={props.search} searchLabel={props.searchLabel} foot={props.foot} close={() => open.set(false)} />
+      <Opened items={props.items} width={width()} search={props.search} searchLabel={props.searchLabel} foot={props.foot} tall={props.tall} close={() => open.set(false)} />
     </Menu>
   );
 }

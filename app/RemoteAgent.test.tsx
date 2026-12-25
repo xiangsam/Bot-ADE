@@ -16,13 +16,16 @@ test("the sidebar is one list for every machine: a remote row names its machine;
   expect(app.shows("label:Machine Studio, This Mac")).toBe(false);
   expect(app.shows("label:Machine buildbox, Online")).toBe(false);
   expect(app.shows("label:/^Port the parser, on buildbox, /")).toBe(true);
-  // The same folder on two machines is two workspaces.
-  expect(app.shows("label:Workspace app")).toBe(true);
-  expect(app.shows("label:Workspace app on buildbox")).toBe(true);
-  // The remote row's machine follows its title; this Mac's row names none.
+  // Under its title, the project and, elsewhere than here, the machine.
   const texts = app.texts();
-  expect(texts[texts.indexOf("Port the parser") + 1]).toBe("buildbox");
-  expect(texts[texts.indexOf("Fix the login form") + 1]).not.toBe("Studio");
+  expect(texts[texts.indexOf("Port the parser") + 1]).toBe("app · buildbox");
+  expect(texts[texts.indexOf("Fix the login form") + 1]).toBe("app");
+  // The same folder on two machines is two projects, each under its machine.
+  await app.press("label:Agents in All Projects. Change");
+  await app.waitFor("text:This Mac");
+  const list = app.texts();
+  const at = list.indexOf("This Mac");
+  expect([list[at + 1], list.slice(at).includes("buildbox")]).toEqual(["app", true]);
 });
 
 test("an offline machine's agents are dimmed, say since when, and can't be sent to", async () => {
@@ -156,31 +159,36 @@ test("an agent on a revoked or out-of-date machine says so, without a spinner or
   expect(app.shows("label:Reconnecting to buildbox")).toBe(false);
 });
 
-test("the sidebar: a machine with nothing listed has no header; the same folder's tags sit under their machine's name", async () => {
+test("the sidebar: a machine with nothing listed has no header; one project chosen lists only its agents, and says how they stand", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
   await app.press("Play pair lab");
   await app.waitFor("text:Port the parser");
   // lab has no agents: no header under All.
   expect(app.texts()).not.toContain("lab");
-  // The tags: the remote one sits under its machine's name, written once.
+  // One line between Shepherd and the agents: the project, and the map of the one in view.
   const t = app.texts();
-  // Between Shepherd and them, the map of the workspace in view.
-  expect(t.slice(t.indexOf("Architecture"), t.indexOf("Today"))).toEqual(["Architecture", "app · buildbox", "Workspaces", "All", "app", "buildbox", "app"]);
-  // In buildbox's workspace, only its agents.
-  await app.press("label:Workspace app on buildbox");
+  expect(t[t.indexOf("Today") - 1]).toBe("All Projects");
+  expect(app.shows("label:Architecture of app · buildbox")).toBe(true);
+  // In buildbox's project, only its agents.
+  await app.press("label:Agents in All Projects. Change");
+  await choose(app, "app", 1);
   await app.waitFor("text:Fix the login form", { state: "gone" });
   expect(app.shows("text:Port the parser")).toBe(true);
-  await app.press("label:Workspace app on buildbox");
+  // Its project is said above, so the row doesn't.
+  expect(app.texts()[app.texts().indexOf("Port the parser") + 1]).not.toBe("app · buildbox");
+  await app.press("label:Agents in app · buildbox. Change");
+  await choose(app, "All Projects");
+  await app.waitFor("text:Fix the login form");
 });
 
 test("a long machine name gives way in the header before the agent's title", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Port the parser");
   await app.press("Play long name");
-  await app.waitFor("text:gpu-workstation-in-the-basement-rack-02 >> nth=0");
-  // The header's copy of the name (the sidebar's comes first) is held to a short width.
-  expect(app.layout("text:gpu-workstation-in-the-basement-rack-02 >> nth=1")!.width).toBeLessThanOrEqual(160);
+  // The header's copy of the name is held to a short width (the sidebar's is on the row's second line).
+  await app.waitFor("text:gpu-workstation-in-the-basement-rack-02");
+  expect(app.layout("text:gpu-workstation-in-the-basement-rack-02")!.width).toBeLessThanOrEqual(160);
   expect(app.layout("label:Port the parser. Agent actions")!.width).toBeGreaterThan(100);
 });
 
@@ -213,7 +221,7 @@ test("New Agent is a short menu: the workspace in view, then each CLI; nothing r
   await app.press("label:/^Project /");
   // The pull-down lists the workspaces.
   await app.waitFor("text:No Project");
-  await app.press("text:app · buildbox >> nth=1");
+  await choose(app, "app · buildbox");
   await app.waitFor("label:/on buildbox\\. Change$/");
   await app.type("label:First message for Claude Code", "Port the lexer");
   await app.press("label:Start Claude Code");
@@ -543,22 +551,18 @@ test("Pin moves the agent under Pinned at once, before the core has answered", a
   expect(app.shows("text:Pinned")).toBe(true);
 });
 
-test("a row shows its mode, a leaf while its CLI sleeps, and Archive and Stop on hover", async () => {
+test("a row shows Archive and Stop on hover, and no Stop once its CLI has ended", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", { platform: "macos", width: 1100, height: 760 });
   await app.waitFor("text:Port the parser");
-  // Claude Code's mode as a glyph, by default the plain shield.
-  await app.waitFor("label:Mode: Default permissions");
-  await app.press("Play plan mode");
-  await app.waitFor("label:Mode: Plan mode");
   // Hovered: Archive and Stop take the time's place.
   await app.hover("label:/^Fix the login form, /");
   await app.waitFor("label:Archive");
   expect(app.shows("label:Stop Claude Code")).toBe(true);
   await app.press("label:Stop Claude Code");
   expect(callList(app)).toContain("agents.stop");
-  // Stopped: a leaf, and no Stop to offer.
+  // Stopped: no Stop to offer.
   await app.hover("text:Port the parser");
-  await app.waitFor("label:Stopped");
+  await app.waitFor("label:/^Fix the login form, .*(Ended|ended)/");
   await app.hover("label:/^Fix the login form, /");
   await app.waitFor("label:Archive");
   expect(app.shows("label:Stop Claude Code")).toBe(false);
@@ -799,12 +803,11 @@ test("New Workspace offers only the CLIs the machine has; with none, a terminal 
   await app.press("Cancel");
 });
 
-test("a snoozed agent keeps its place with a leaf; its chat shows, its composer says a message wakes it, and one does", async () => {
+test("a snoozed agent keeps its place, dimmed; its chat shows, its composer says a message wakes it, and one does", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Fix the login form");
   await app.press("Play snoozed");
-  await app.waitFor("label:Snoozed");
-  expect(app.shows("label:Stopped")).toBe(false);
+  await app.waitFor("label:/^Fix the login form, .*, Snoozed$/");
   // Opened: its chat, no Resume bar, and nothing resumed by looking.
   await opened(app, "Fix the login form");
   await app.waitFor("text:Snoozed · send a message to wake it");

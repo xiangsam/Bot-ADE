@@ -1,4 +1,4 @@
-import { tr } from "./i18n";
+import { language, tr } from "./i18n";
 
 export function relativeTime(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
@@ -72,7 +72,7 @@ export function listTime(ms: number, now = Date.now()): string {
   const day = 86_400_000;
   if (ms >= today.getTime()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   if (ms >= today.getTime() - day) return tr("Yesterday");
-  if (ms >= today.getTime() - 6 * day) return d.toLocaleDateString(undefined, { weekday: "short" });
+  if (ms >= today.getTime() - 6 * day) return language() === "zh" ? `周${"日一二三四五六"[d.getDay()]}` : d.toLocaleDateString(undefined, { weekday: "short" });
   return d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 }
 

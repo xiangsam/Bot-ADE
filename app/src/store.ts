@@ -1614,7 +1614,8 @@ export const workspaces = computed(() => {
     // Reached both by a link and by its own path: called as the folder itself is, whoever worked last.
     if (!a.worktree && a.cwd === placeOf(key).path) w.name = a.project;
     w.activityMs = Math.max(w.activityMs, a.activityMs);
-    if (needsUser(a)) w.attention++;
+    // (Shepherd's workers are under its threads, which say so themselves.)
+    if (needsUser(a) && !(workersApart() && isManagedAgent(a) && !a.pinned)) w.attention++;
     m.set(key, w);
   }
   // A repo with only a kept worktree left: its chip stays, as selectedWorkspace keeps it chosen.
@@ -3150,6 +3151,9 @@ export const archTarget = computed((): ArchProject | undefined => {
   const keys = [settings().archProject && keyNow(settings().archProject!), selectedWorkspace(), a && a.role !== "bot" ? repoKey(a) : null];
   return keys.map((k) => all.find((p) => p.key === k)).find(Boolean) ?? all[0];
 });
+/** Each project's name as it is told apart from another of the same name ("client/app"), by its key. */
+const projectNames = computed(() => new Map(archProjects().map((p) => [p.key, p.name])));
+export const projectNameOf = (key: string) => projectNames().get(key);
 /** The workspace whose map is open over the chat. */
 export const archShown = () => archSig();
 /** `chosen`: this project, by name. Opening the page alone (false) keeps the one kept, which may be

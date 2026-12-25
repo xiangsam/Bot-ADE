@@ -3,7 +3,7 @@
 import { effect, mount, setColorScheme, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { calls, installFakeCore, play, state } from "./fake-core";
+import { calls, emit, installFakeCore, play, state } from "./fake-core";
 import { LIBRARY } from "./library-map";
 import { SHEPHERD } from "./shepherd-map";
 
@@ -97,6 +97,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play Chinese" run={() => store.setSetting("language", "zh")} />
         </View>
         <View class="h-[14px] flex-row gap-1">
+          <Control label="Play remote asks soon" run={() => void setTimeout(() => { state.agents = state.agents.map((a: any) => (a.id === "buildbox:b1" ? { ...a, state: "blocked", statusMsg: "Run npm test?" } : a)); emit("agents", { agents: state.agents, full: true }); }, 700)} />
           <Control label="Play twin" run={() => { state.projects = [...state.projects, { path: "/work/client/app", name: "app" }]; void store.refreshProjects(); }} />
           <Control label="Play linked" run={() => play.add({ id: "ln", title: "By the link", cwd: "/work/link/app", realCwd: "/home/ade/app", createdMs: Date.now() })} />
           <Control label="Play kept by link" run={() => store.setSetting("archProject", "/work/link/app")} />
