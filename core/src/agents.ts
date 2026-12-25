@@ -2112,7 +2112,7 @@ export class AgentManager extends EventEmitter {
     if (p.mode && MODES[p.provider]?.options.some((m) => m.id === p.mode)) labels[L.mode] = p.mode;
     if (typeof p.effort === "string" && effortOffered(p.provider, p.effort, labels[L.model])) labels[L.effort] = p.effort;
     if (p.fast === true && p.provider === "codex") labels[L.fast] = "1";
-    const argv = await this.withTrust(p.provider, cwd, [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))], fresh);
+    const argv = await this.withTrust(p.provider, cwd, [...def.startArgv(sid, id), ...launchArgs(p.provider, launchOf(labels))]);
     let t: HcTerminal;
     try {
       t = await hc.call("terminal.run", { argv, cwd, labels, no_parent: true, size: { cols: 120, rows: 36 } });
@@ -2365,10 +2365,10 @@ export class AgentManager extends EventEmitter {
     }
   }
 
-  /** Pi in one of ADE's worktrees: the user's own trust answer for the project (see pitrust.ts). */
-  private async withTrust(provider: ProviderId, cwd: string, argv: string[], fresh = false): Promise<string[]> {
+  /** Pi in a worktree of a project: the user's own trust answer for the project (see pitrust.ts). */
+  private async withTrust(provider: ProviderId, cwd: string, argv: string[]): Promise<string[]> {
     if (provider !== "pi" || argv[0] !== "env") return argv;
-    return ["env", ...(await piTrustEnv(this.worktreeAt(cwd), this.state.state.worktrees ?? [], fresh)), ...argv.slice(1)];
+    return ["env", ...(await piTrustEnv(cwd, this.state.state.worktrees ?? [])), ...argv.slice(1)];
   }
 
   /** Start a CLI on a session it has (a fork, an import) in a new terminal with these labels, and adopt it. */

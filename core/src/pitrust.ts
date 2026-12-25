@@ -4,10 +4,12 @@
 // Pi asked again in each. This finds that answer; ADE never gives one of its own: trust lets a
 // repo's extensions run. ADE's Pi extension (ext/ade-pi-session.ts) gives it to Pi for that one
 // folder. Not --approve: that holds for every folder the Pi process goes to later (/resume).
-import { readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
-import { git, type Worktree } from "./worktrees.ts";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { piFiles } from "../ext/pi-files.ts";
+import { git, repoOf, worktreesRoot, type Worktree } from "./worktrees.ts";
 
 type Answers = Record<string, boolean | null>;
 const real = (p: string) => {
@@ -52,47 +54,98 @@ const isAncestor = (cwd: string, commit: string, of: string) => git(cwd, ["merge
 /** On a branch ADE made from the user's checkout: not a pull request or a branch from elsewhere. */
 const fromCheckout = async (w: Worktree) => w.newBranch && (await isAncestor(w.repo, w.base, "HEAD"));
 
-/** Everything in the worktree is the checkout's own: its commit is in the checkout's history, no
- * file differs from it, and nothing git ignores is among what Pi loads (a Mac's disk finds ".PI"
- * as ".pi"). What it holds can be anyone's
- * by the time it is started again (a pull request checked out or merged there). */
-async function holdsOnlyOurs(w: Worktree): Promise<boolean> {
+const within = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+const zlist = (s: string) => s.split("\0").filter(Boolean);
+
+/** Is what is on disk git's file `id`, byte for byte? (Not git's word for it: an index flag or a filter
+ * can hide a change.) */
+function isBlob(file: string, id: string): boolean {
+  const data = lstatSync(file).isSymbolicLink() ? Buffer.from(readlinkSync(file)) : readFileSync(file);
+  return createHash(id.length === 64 ? "sha256" : "sha1").update(`blob ${data.length}\0`).update(data).digest("hex") === id;
+}
+
+/** Does the worktree `top` bring Pi nothing but the project's own for `cwd`? Each file Pi finds there is
+ * as in the project's folder, or as it was when the two parted; and none it had then is gone. (Settings
+ * may name a file elsewhere in the repo; that one isn't looked at.) */
+async function bringsOnlyOurs(repo: string, top: string, cwd: string): Promise<boolean> {
   try {
-    const head = (await git(w.path, ["rev-parse", "HEAD"])).trim();
-    if (!(await isAncestor(w.repo, head, "HEAD"))) return false;
-    if ((await git(w.path, ["status", "--porcelain", "--untracked-files=all"])).trim()) return false;
-    return !(await git(w.path, ["status", "--porcelain", "--untracked-files=all", "--ignored", "--", ":(icase).pi", ":(icase).agents"])).trim();
+    const tracked = async (d: string) => zlist(await git(d, ["ls-files", "-z"]));
+    const theirs = piFiles(top, cwd, await tracked(top));
+    const ours = piFiles(repo, join(repo, relative(top, cwd)), await tracked(repo));
+    const differ = [...theirs].filter(([f, x]) => ours.get(f)?.mark !== x.mark).map(([, x]) => x);
+    const gone = [...ours].filter(([f]) => !theirs.has(f)).map(([, x]) => x);
+    if (!differ.length && !gone.length) return true;
+    const parted = (await git(top, ["merge-base", "HEAD", (await git(repo, ["rev-parse", "HEAD"])).trim()])).trim();
+    const then = new Map(zlist(await git(top, ["ls-tree", "-r", "-z", "--full-tree", parted])).map((l) => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t")).split(" ")[2]]));
+    return !gone.some((x) => then.has(x.at)) && differ.every((x) => x.plain && then.has(x.at) && isBlob(join(top, x.at), then.get(x.at)!));
   } catch {
     return false;
   }
 }
 
-/** What ADE's extension answers Pi for the worktree `w`, as a variable for its start: the user's own
- * answer for the project (the repo's, else its other worktrees' when they agree). Nothing, and so
- * Pi's question, when there is none, and instead of a "yes" for work that isn't all from the user's
- * checkout. `fresh`: ADE made the worktree just now (its setup may have written files there).
- * `all`: ADE's worktrees. */
-export async function piTrustEnv(w: Worktree | undefined, all: readonly Worktree[] = [], fresh = false): Promise<string[]> {
-  if (!w) return [];
+/** The worktree `cwd` is in and its project's folder, whoever made it. The project must list it: a
+ * folder that only says it is a worktree of a trusted project isn't one. */
+async function worktreeOf(cwd: string): Promise<{ repo: string; top: string; all: string[] } | undefined> {
+  try {
+    const top = real((await git(cwd, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""));
+    const found = await repoOf(cwd);
+    if (!found || real(found) === top) return undefined;
+    const repo = real(found);
+    const all = (await git(repo, ["worktree", "list", "--porcelain"]))
+      .split("\n")
+      .filter((l) => l.startsWith("worktree "))
+      .map((l) => real(l.slice(9)))
+      .filter((p) => p !== repo);
+    return all.includes(top) ? { repo, top, all } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What ADE's extension answers Pi in `cwd`, a worktree of a project, as a variable for its start: the
+ * user's own answer for the project, else what they said in its other worktrees. A "yes" goes to every
+ * worktree of the project that brings Pi nothing else (see bringsOnlyOurs). Nothing, and so Pi's
+ * question, when there is no answer or it does. `made`: ADE's worktrees. */
+export async function piTrustEnv(cwd: string, made: readonly Worktree[] = []): Promise<string[]> {
   const a = answers();
-  const path = real(w.path);
+  if (!Object.keys(a).length) return [];
+  const w = await worktreeOf(cwd);
+  if (!w) return [];
+  const path = real(cwd);
+  // git can be told of a top that isn't above the folder (a made-up .git).
+  if (!within(path, w.top)) return [];
+  const rel = relative(w.top, path);
   const say = (trusted: "yes" | "no") => [`ADE_PI_TRUST=${JSON.stringify({ path, trusted })}`];
   // Answered for this very folder: Pi's to follow.
   if (typeof a[path] === "boolean") return [];
-  let yes = answerFor(a, w.repo);
+  let yes = answerFor(a, join(w.repo, rel));
   // A folder both are in may be trusted, and the repo not: its own answer counts.
   if (yes === false) return say("no");
   if (answerFor(a, path) !== undefined) return [];
   if (yes === undefined) {
-    // An answer about someone else's work says nothing about the user's own.
-    const said: boolean[] = [];
-    for (const o of all) {
-      const v = o.repo === w.repo ? a[real(o.path)] : undefined;
-      if (typeof v === "boolean" && (await fromCheckout(o))) said.push(v);
+    // Said in its other worktrees, those of ADE's since removed too, for this folder or one it is in.
+    // One "no" anywhere in them beside a "yes", and Pi asks.
+    const root = real(worktreesRoot(w.repo));
+    const said: { p: string; top: string; there: boolean; here: boolean }[] = [];
+    for (const p of Object.keys(a)) {
+      if (typeof a[p] !== "boolean") continue;
+      let top = w.all.find((t) => within(p, t));
+      const there = !!top;
+      if (!top && p !== root && within(p, root)) top = join(root, relative(root, p).split(sep)[0]);
+      if (!top || (!there && existsSync(top))) continue;
+      said.push({ p, top, there, here: within(join(top, rel), p) });
     }
-    if (said.length && said.every((v) => v === said[0])) yes = said[0];
+    if (said.every((x) => a[x.p])) {
+      for (const x of said) if (x.here && (!x.there || (await bringsOnlyOurs(w.repo, x.top, x.p)))) yes = true;
+    } else if (said.every((x) => !a[x.p])) {
+      // A "no" to someone else's work says nothing about the user's own.
+      const mine = (top: string) => made.find((m) => real(m.path) === top);
+      const own = mine(w.top);
+      for (const x of said) {
+        const m = x.here ? mine(x.top) : undefined;
+        if (m && own && (await fromCheckout(m)) && (await fromCheckout(own))) return say("no");
+      }
+    }
   }
-  if (yes === undefined || !(await fromCheckout(w))) return [];
-  if (!yes) return say("no");
-  return fresh || (await holdsOnlyOurs(w)) ? say("yes") : [];
+  return yes && (await bringsOnlyOurs(w.repo, w.top, path)) ? say("yes") : [];
 }

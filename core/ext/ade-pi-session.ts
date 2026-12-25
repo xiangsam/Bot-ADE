@@ -9,6 +9,7 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { piFiles } from "./pi-files.ts";
 
 /** Read once, then gone: what this Pi starts (another Pi among it) doesn't get it. */
 function trustAnswer(): { path: string; trusted: "yes" | "no" } | undefined {
@@ -22,22 +23,22 @@ function trustAnswer(): { path: string; trusted: "yes" | "no" } | undefined {
   }
 }
 
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
-/** What this Pi was told of its worktree, and the commit it had then (kept through /reload). */
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 10_000, maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "ignore"] }).trim();
+/** What the folder brings that Pi loads by itself, as one text (see pi-files.ts). */
+function brings(cwd: string): string {
+  const top = fs.realpathSync(git(cwd, "rev-parse", "--show-toplevel"));
+  return JSON.stringify([...piFiles(top, cwd, git(top, "ls-files", "-z").split("\0").filter(Boolean))].sort());
+}
+/** What this Pi was told of its worktree, and what that brought then (kept through /reload). */
 const TRUSTED = Symbol.for("ade.pi.trusted");
 
 /** The same answer for a sub-agent started in `cwd`: only in that very worktree, and a "yes" only
- * on the commit it had with nothing changed since (Pi's settings may name any file in it).
- * Otherwise that Pi asks. */
+ * while what Pi loads there is as it was. Otherwise that Pi asks. */
 export function trustForChild(cwd: string): string[] {
-  const t = (globalThis as any)[TRUSTED] as { path: string; trusted: "yes" | "no"; head: string } | undefined;
+  const t = (globalThis as any)[TRUSTED] as { path: string; trusted: "yes" | "no"; brings: string } | undefined;
   try {
     if (!t || fs.realpathSync(cwd) !== t.path) return [];
-    if (t.trusted === "yes") {
-      if (git(t.path, "rev-parse", "HEAD") !== t.head) return [];
-      if (git(t.path, "status", "--porcelain", "--untracked-files=all")) return [];
-      if (git(t.path, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", ":(icase).pi", ":(icase).agents")) return [];
-    }
+    if (t.trusted === "yes" && brings(t.path) !== t.brings) return [];
     return [`ADE_PI_TRUST=${JSON.stringify({ path: t.path, trusted: t.trusted })}`];
   } catch {
     return [];
@@ -50,7 +51,7 @@ export default function (pi: any) {
     pi.on("project_trust", (e: any) => {
       try {
         if (fs.realpathSync(String(e?.cwd)) === trust.path) {
-          (globalThis as any)[TRUSTED] = { ...trust, head: trust.trusted === "yes" ? git(trust.path, "rev-parse", "HEAD") : "" };
+          (globalThis as any)[TRUSTED] = { ...trust, brings: trust.trusted === "yes" ? brings(trust.path) : "" };
           return { trusted: trust.trusted };
         }
       } catch {}
