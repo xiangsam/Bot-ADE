@@ -1,7 +1,7 @@
 // Shepherd's own things, tabs of the pane beside its main chat (features/Work.tsx). Routines: the
 // built-in nightly dream, then prompts it gets on a schedule, as Reminders lists them. Notes: what
 // it wrote down, about the projects and about the user.
-import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import { markdownClasses } from "../ui/markdown";
@@ -11,7 +11,11 @@ import { Menu } from "nsh/desktop";
 import { tr } from "../lib/i18n";
 import {
   botAgent,
+  botThreads,
   readProjectFile,
+  projectNotesOf,
+  readProjectNotes,
+  rulesProject,
   dream,
   dreamNow,
   refreshDream,
@@ -442,7 +446,7 @@ export function RoutineSheet() {
   );
 }
 
-/** Shepherd's own notes, as it keeps them in its folder: PROJECTS.md (what is in flight) and
+/** Shepherd's own notes, as it keeps them in its folder: PROJECTS.md (a section per project) and
  * MEMORY.md (what it remembers, tidied by the nightly dream). Read again when shown, when its turn
  * ends, and on Reload. */
 const BOT_DOCS = [
@@ -507,6 +511,54 @@ export function BotDocsView() {
           }
         >
           <TextView markdown={shown()!.text!} selectable classes={markdownClasses("text-[13px] leading-[19px]")} />
+        </If>
+      </View>
+    </Scroll>
+  );
+}
+
+/** One project's notes, beside its thread: its section of PROJECTS.md. Read again when shown, when a turn
+ * of its thread or of the main chat (the dream) ends, and on Reload. */
+export function ProjectNotesView(props: { project: string }) {
+  const project = props.project;
+  const text = () => projectNotesOf(project);
+  const failed = signal(false);
+  const loading = signal(false);
+  let asked = 0;
+  const load = async () => {
+    const mine = ++asked;
+    loading.set(true);
+    try {
+      await readProjectNotes(project);
+      if (mine === asked) failed.set(false);
+    } catch {
+      if (mine === asked) failed.set(true);
+    } finally {
+      if (mine === asked) loading.set(false);
+    }
+  };
+  const turns = computed(() => botThreads().filter((t) => t.id === botAgent()?.id || rulesProject(t) === project).map((t) => `${t.id} ${t.turn} ${t.state === "working"}`).join("\n"));
+  effect(() => {
+    turns();
+    untracked(() => void load());
+  });
+  return (
+    <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 px-3 pb-6 pt-1">
+      <View class="flex-row items-start gap-2 px-1">
+        <Text class="min-w-0 flex-1 text-[12px] leading-[17px] text-muted-foreground">
+          {tr("What Shepherd knows about this project. It tells a worker only what its task needs. To change something, tell Shepherd.")}
+        </Text>
+        <IconButton icon="refresh" label={tr("Reload")} size="small" tone="muted" disabled={loading()} onPress={() => void load()} />
+      </View>
+      <If when={failed() && text()}>
+        <Text class="px-1 text-[12px] leading-[17px] text-destructive">{tr("Couldn't read the notes again. This is how they were last read.")}</Text>
+      </If>
+      <View class="rounded-[10px] border border-line bg-card px-3.5 py-3" accessibilityLabel={tr("Project notes")}>
+        <If
+          when={text()}
+          else={<Text class="text-[13px] leading-[19px] text-muted-foreground">{tr(failed() ? "Couldn't read the notes. Try Reload." : text() === undefined ? "Reading…" : "Nothing yet. Decisions you make in this thread are kept here.")}</Text>}
+        >
+          <TextView markdown={text()!} selectable classes={markdownClasses("text-[13px] leading-[19px]")} />
         </If>
       </View>
     </Scroll>

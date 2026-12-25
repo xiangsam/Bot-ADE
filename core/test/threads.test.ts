@@ -110,6 +110,8 @@ test("each thread is told which one it is, on Claude Code's command line; the in
   assert.deepEqual(launchArgs("codex", { systemPrompt: "You are X." }), []);
   const md = instructions("/home/ade/.ade/bin/ade");
   for (const s of ["ade threads", "ade thread read", "ade thread send", "ade thread route --project", "never tell the user", "MEMORY.md", "<shepherd-feed>"]) assert.ok(md.includes(s), s);
+  // What every task needs is an instruction; the rest is a note, passed on where it applies.
+  for (const s of ["## Notes and instructions", "read the project's notes", "it is a note"]) assert.ok(md.includes(s), s);
 });
 
 test("ade threads, thread read and thread route become core requests", () => {

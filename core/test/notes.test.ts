@@ -2,7 +2,7 @@
 // happens when something was lost.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { lstatSync, statSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -180,4 +180,93 @@ test("a new Shepherd has nothing to move", async () => {
   assert.deepEqual(mgr.state.state.notes, { layout: NOTES_LAYOUT });
   assert.equal(typed.length, 0);
   assert.equal(existsSync(oldNotesDir(bot)), false);
+});
+
+test("a project's notes: its own section, whatever its heading adds, and never another project's", async () => {
+  const { projectNotes, withProjectNote } = await import("../src/notes.ts");
+  const text = "# Projects\n\n## web app\nnot it\n\n## `App` (Mac)\n\n- Purpose: x\n```sh\n## app\n# not a heading\n```\n\n### Next\n- ship\n\n## app-ios\nnor this\n";
+  assert.equal(projectNotes(text, "app"), "- Purpose: x\n```sh\n## app\n# not a heading\n```\n\n### Next\n- ship");
+  assert.equal(projectNotes(text, "ios"), "");
+  assert.equal(projectNotes("", "app"), "");
+  // Added before the section's subheadings; everything else stays as it was.
+  const more = withProjectNote(text, "app", "Films: the original first.");
+  assert.equal(more, text.replace("```\n\n### Next", "```\n- Films: the original first.\n\n### Next"));
+  assert.equal(withProjectNote("# Projects\n\n## a\n\n- x\n\n## b\n\n- y\n", "a", "z"), "# Projects\n\n## a\n\n- x\n- z\n\n## b\n\n- y\n");
+  assert.equal(withProjectNote("# Projects\n\n## a\n", "a", "one\ntwo"), "# Projects\n\n## a\n\n- one\n  two\n");
+  assert.equal(withProjectNote("# Projects\n\n## a\n\n- x\n", "b", "z"), "# Projects\n\n## a\n\n- x\n\n## b\n\n- z\n");
+  assert.equal(withProjectNote("", "b", "z"), "# Projects\n\n## b\n\n- z\n");
+});
+
+test("a suggested rule kept as a note goes to the project's section, not to every task", async () => {
+  const { mgr } = await world();
+  write("# Projects\n\n## app\n\n- Purpose: x\n", "# Memory\n");
+  mgr.setProjectRules("app", "Branch from dev.");
+  mgr.suggestRule("app", "Films: the original first.");
+  mgr.answerRule("app", mgr.projectRules().app.suggested[0].id, false, true);
+  assert.deepEqual(mgr.projectRules(), { app: { text: "Branch from dev." } });
+  assert.deepEqual(mgr.projectNotes("app"), { project: "app", text: "- Purpose: x\n- Films: the original first." });
+});
+
+test("a project's section by the name of its folder; code blocks, links and permissions stay as they are", async () => {
+  const { projectNotes, withProjectNote, addProjectNote, readProjectNotes } = await import("../src/notes.ts");
+  for (const [h, key] of [["My App", "my-app"], ["app - the web app", "app"], ["app – x", "app"], ["[app](https://x.y/z)", "app"], ["app/", "app"], ["#app", "app"], ["~/work/app", "app"], ["app: web", "app"]]) assert.equal(projectNotes(`## ${h}\nyes\n`, key), "yes", h);
+  for (const h of ["app web", "web/app", "app-ios", "app.js"]) assert.equal(projectNotes(`## ${h}\nyes\n`, "app"), "", h);
+  // A block that never ends hides nothing; "```js" ends no block.
+  assert.equal(projectNotes("## web\n```\nx\n\n## app\nyes\n", "app"), "yes");
+  assert.equal(projectNotes("## web\n```\n```js\n## app\nno\n```\n", "app"), "");
+  assert.equal(withProjectNote("## app\n\n```\n### x\n```\n", "app", "z"), "## app\n\n```\n### x\n```\n- z\n");
+  const open = withProjectNote("## app\n\n- x\n\n## web\n\n```\ny\n```\n", "app", "Run:\n```sh\nmake");
+  assert.equal(projectNotes(open, "app"), "- x\n- Run:\n  ```sh\n  make\n  ```");
+  assert.equal(projectNotes(open, "web"), "```\ny\n```");
+  // A heading inside a kept note starts no section.
+  const inner = withProjectNote("## app\n\n- x\n", "app", "a\n## web\nb");
+  assert.equal(projectNotes(inner, "web"), "");
+  assert.equal(projectNotes(inner, "app"), "- x\n- a\n  \\## web\n  b");
+  // Part of a longer note isn't the note; the same one is kept once.
+  const long = "## app\n\n- Run the tests on Linux only before a release.\n- Run the tests\n  on Linux\n";
+  const one = withProjectNote(long, "app", "Run the tests");
+  assert.equal(one, `${long}- Run the tests\n`);
+  assert.equal(withProjectNote(one, "app", "Run the tests"), one);
+  assert.equal(withProjectNote("## app\r\n\r\n- x\r\n", "app", "z"), "## app\r\n\r\n- x\r\n- z\r\n");
+  const real = join(bot, "real.md");
+  rmSync(join(bot, "PROJECTS.md"), { force: true });
+  writeFileSync(real, "## app\n", { mode: 0o600 });
+  symlinkSync(real, join(bot, "PROJECTS.md"));
+  addProjectNote(bot, "app", "z");
+  assert.ok(lstatSync(join(bot, "PROJECTS.md")).isSymbolicLink());
+  assert.match(readFileSync(real, "utf8"), /- z/);
+  assert.equal(statSync(real).mode & 0o777, 0o600);
+  assert.equal(readProjectNotes(bot, "app"), "- z");
+  rmSync(join(bot, "PROJECTS.md"));
+});
+
+test("a note kept while the dream runs is in the copy it may put back; no suggestion pushes out another", async () => {
+  const { restoreShrunk, backupMemory } = await import("../src/dream.ts");
+  const { mgr } = await world();
+  write(`# Projects\n\n## app\n\n${"- a decision\n".repeat(30)}`, "# Memory\n");
+  backupMemory(bot, "2026-12-25");
+  mgr.dreamState().pending = { id: "x", at: Date.now(), turn: 0, date: "2026-12-25" };
+  mgr.suggestRule("app", "Films: the original first.");
+  mgr.answerRule("app", mgr.projectRules().app.suggested[0].id, false, true);
+  writeFileSync(join(bot, "PROJECTS.md"), "# Projects\n");
+  assert.deepEqual(restoreShrunk(bot, "2026-12-25"), ["PROJECTS.md"]);
+  assert.match(mgr.projectNotes("app").text, /Films: the original first\./);
+  mgr.dreamState().pending = undefined;
+  for (let i = 0; i < 10; i++) mgr.suggestRule("web", `Rule ${i}.`);
+  assert.throws(() => mgr.suggestRule("web", "Rule 10."), /keep this one in the project's notes/);
+  assert.equal(mgr.projectRules().web.suggested.length, 10);
+});
+
+test("a folder named as another with more after it keeps its own notes", async () => {
+  const { projectNotes, withProjectNote } = await import("../src/notes.ts");
+  const text = "## app (copy)\n\n- c\n\n## app\n\n- a\n";
+  const known = ["app", "app-copy"];
+  assert.equal(projectNotes(text, "app", known), "- a");
+  assert.equal(projectNotes(text, "app-copy", known), "- c");
+  assert.equal(withProjectNote(text, "app", "z"), "## app (copy)\n\n- c\n\n## app\n\n- a\n- z\n", "the section with just its name, known or not");
+  assert.equal(projectNotes("## app (web) ##\nyes\n", "app", known), "yes");
+  // A long odd file is read at once.
+  const at = Date.now();
+  projectNotes("```x\n".repeat(10_000) + `## a${" ".repeat(50_000)}b\n`, "app", known);
+  assert.ok(Date.now() - at < 1000);
 });

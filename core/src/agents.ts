@@ -29,10 +29,10 @@ import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropA
 import { findSession, listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
-import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
+import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
-import { hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
-import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
+import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -5415,18 +5415,38 @@ export class AgentManager extends EventEmitter {
     if (t.length > 500) throw new Error("Suggest one short rule (up to 500 characters).");
     const now = this.projectRules()[key] ?? { text: "" };
     const has = now.text.includes(t) || now.suggested?.some((x) => x.text === t);
-    if (!has) this.saveRules(key, { ...now, suggested: [...(now.suggested ?? []), { id: randomUUID(), text: t, ms: Date.now() }].slice(-5) });
-    return { project: key, suggested: !has, note: has ? "It is there already." : "The user adds or dismisses it in the project's Instructions." };
+    // Never one pushed out by another: a rule the notes no longer have would be lost.
+    if (!has && (now.suggested?.length ?? 0) >= RULES_WAITING) throw new Error(`${RULES_WAITING} suggestions wait for the user in ${key} already: keep this one in the project's notes.`);
+    if (!has) this.saveRules(key, { ...now, suggested: [...(now.suggested ?? []), { id: randomUUID(), text: t, ms: Date.now() }] });
+    return { project: key, suggested: !has, note: has ? "It is there already." : "The user adds it to the project's Instructions, keeps it as a note, or dismisses it." };
   }
-  /** The user's answer to a suggestion: added as the last line, or gone. */
-  answerRule(project: unknown, id: string, add: boolean) {
+  /** The user's answer to a suggestion: added as the last line, kept in the project's notes (for
+   * Shepherd to pass on where it applies), or gone. */
+  answerRule(project: unknown, id: string, add: boolean, note = false) {
     const key = this.rulesKey(project);
     const now = this.projectRules()[key];
     const s = now?.suggested?.find((x) => x.id === id);
     if (!now || !s) return this.projectRules();
     const text = add ? [now.text.trimEnd(), s.text].filter(Boolean).join("\n") : now.text;
     if (text.length > RULES_MAX) throw new Error("The instructions are full: shorten them first.");
+    // Written first: if that fails, the suggestion is still there.
+    if (note && !add) {
+      const others = this.projectKeys();
+      addProjectNote(botDir(), key, s.text, others);
+      // The copy a dream or the move under way may put back has it too.
+      const dream = this.dreamState().pending;
+      for (const copy of [dream && join(dreamsDir(botDir()), dream.date), this.state.state.notes?.pending && tryNotesDir(botDir())]) if (copy && existsSync(copy)) addProjectNote(copy, key, s.text, others);
+    }
     return this.saveRules(key, { text, suggested: now.suggested!.filter((x) => x.id !== id) });
+  }
+  /** A project's own notes, as its thread keeps them. */
+  projectNotes(project: unknown) {
+    const key = this.rulesKey(project);
+    return { project: key, text: readProjectNotes(botDir(), key, this.projectKeys()) };
+  }
+  /** The projects with a thread or instructions. */
+  private projectKeys(): string[] {
+    return [...new Set([...this.threadRefs().flatMap((t) => (t.kind === "project" && t.project ? [t.project] : [])), ...Object.keys(this.projectRules())])];
   }
   /** What the bot reads of a project's. */
   readRules(project: unknown) {

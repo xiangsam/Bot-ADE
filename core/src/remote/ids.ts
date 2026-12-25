@@ -405,6 +405,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "projects.rules": LOCAL,
   "projects.setRules": LOCAL,
   "projects.answerRule": LOCAL,
+  "projects.notes": LOCAL,
   "cli.rules": { route: "L", cli: true },
   "cli.suggestRule": { route: "L", cli: true },
   "cli.threads": { route: "L", cli: true },

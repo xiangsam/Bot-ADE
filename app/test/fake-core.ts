@@ -105,6 +105,8 @@ export const state = {
   revokes: [] as { slug: string; name: string; device: string; command: string; atMs: number }[],
   agents: AGENTS.map((a) => ({ ...a })),
   worktrees: [] as any[],
+  /** Each project's section of the notes (projects.notes). */
+  projectNotes: { app: "- **Purpose:** the web app\n- **Decisions:**\n  - Films with several languages: the original first, then Mandarin." } as Record<string, string>,
   /** The projects' instructions (projects.rules). */
   rules: { app: { text: "Branch from dev." } } as Record<string, { text: string; suggested?: { id: string; text: string; ms: number }[] }>,
   /** The browser pane: what listens where each agent runs, the port here its pages come through
@@ -249,10 +251,14 @@ async function handle(m: string, p: any): Promise<unknown> {
       if (play.slowRules) await new Promise((r) => setTimeout(r, play.slowRules));
       if (play.failRules) throw new Error("The disk is full.");
       return (state.rules = { ...state.rules, [p.project]: { ...state.rules[p.project], text: p.text } });
+    case "projects.notes":
+      if (play.failNotes) throw new Error("EACCES");
+      return { project: p.project, text: state.projectNotes[p.project] ?? "" };
     case "projects.answerRule": {
       const r = state.rules[p.project];
       const s = r?.suggested?.find((x: any) => x.id === p.id);
-      return (state.rules = { ...state.rules, [p.project]: { text: p.add && s ? [r.text, s.text].filter(Boolean).join("\n") : r.text, suggested: [] } });
+      if (p.note && s) state.projectNotes[p.project] = [state.projectNotes[p.project], `- ${s.text}`].filter(Boolean).join("\n");
+      return (state.rules = { ...state.rules, [p.project]: { text: p.add && s ? [r.text, s.text].filter(Boolean).join("\n") : r.text, suggested: (r?.suggested ?? []).filter((x: any) => x.id !== p.id) } });
     }
     case "projects.list":
       return state.projects;
@@ -745,11 +751,21 @@ export const play = {
   notesMove() {
     state.agents = state.agents.map((a) => (a.id === "bot" ? { ...a, state: "working" as const } : a));
     emit("agents", { agents: state.agents, full: true });
-    emit("chat.items", { id: "bot", items: [{ id: "bot-move", kind: "user", text: "[ADE] Your notes move to a new layout, once.", ts: new Date().toISOString() }] });
+    // Kept as the core keeps it: the app may ask for the chat again just after.
+    const row = { id: "bot-move", kind: "user" as const, text: "[ADE] Your notes move to a new layout, once.", ts: new Date().toISOString() };
+    CHATS.bot = [...(CHATS.bot ?? []), row];
+    emit("chat.items", { id: "bot", items: [row] });
   },
   /** Saving the instructions takes this long, or fails. */
   slowRules: 0,
   failRules: false,
+  /** Reading a project's notes fails. */
+  failNotes: false,
+  /** Shepherd suggests two rules for app. */
+  suggestTwo() {
+    state.rules = { ...state.rules, app: { text: "Branch from dev.", suggested: [{ id: "s1", text: "Run the Safari tests before you finish.", ms: 1 }, { id: "s2", text: "Films: the original first.", ms: 2 }] } };
+    emit("projectRules", { rules: state.rules });
+  },
   /** Shepherd suggests a rule for app. */
   suggestRule() {
     state.rules = { ...state.rules, app: { text: state.rules.app?.text ?? "Branch from dev.", suggested: [{ id: "s1", text: "Run the Safari tests before you finish.", ms: Date.now() }] } };

@@ -1,6 +1,6 @@
 // The pane beside a Shepherd thread's chat. Work: the thread's workers by what the user does next
 // (answer, review, or nothing yet), one opened in place to read, answer and write to. Beside the
-// main chat also its routines and notes; beside a project's thread, the project's instructions.
+// main chat also its routines and notes; beside a project's thread, the project's instructions and notes.
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -68,7 +68,7 @@ import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { tip } from "../ui/Tip";
 import { agentMenu } from "./actions";
-import { BotDocsView, lastNight, RoutinesView } from "./BotHub";
+import { BotDocsView, lastNight, ProjectNotesView, RoutinesView } from "./BotHub";
 import { PromptCard } from "./Composer";
 
 const TAB_TITLES: Record<WorkTab, string> = { work: "Work", rules: "Instructions", routines: "Routines", memory: "Notes" };
@@ -114,7 +114,9 @@ export function WorkPane(props: { id: string }) {
         <RoutinesView />
       </If>
       <If when={tab() === "memory"}>
-        <BotDocsView />
+        <If when={rulesProject(thread())} else={<BotDocsView />}>
+          <Each of={[rulesProject(thread())!]} key={(p) => p}>{(p) => <ProjectNotesView project={untracked(p)} />}</Each>
+        </If>
       </If>
     </View>
   );
@@ -528,15 +530,16 @@ function RulesView(props: { project: string }) {
     over() > 0 ? tr("%{n} characters too long to save", { n: over() }) : rulesFailed(project) ? tr("Not saved") : rulesTyped(project) !== undefined ? tr("Saving…") : text().trim() ? tr("Saved") : "";
   return (
     <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 px-3 pb-6 pt-1">
-      <Text class="px-1 text-[12px] leading-[17px] text-muted-foreground">{tr("Added to every task Shepherd gives a worker in this project. Shepherd can suggest rules; only you change them.")}</Text>
+      <Text class="px-1 text-[12px] leading-[17px] text-muted-foreground">{tr("Every worker Shepherd starts here gets these. Only you change them. For a rule that fits only some tasks, tell Shepherd, and it goes in Notes.")}</Text>
       <Each of={suggestedRules(project)} key={(s) => s.id}>
         {(s) => (
           <View class="gap-2 rounded-[10px] border border-line bg-card p-3" accessibilityLabel={tr("Shepherd suggests: %{text}", { text: s().text })}>
             <Text class="text-[11px] font-medium text-faint">{tr("Shepherd suggests")}</Text>
             <Text class="select-text text-[13px] leading-[18px] text-foreground">{s().text}</Text>
             <View class="flex-row justify-end gap-2">
-              <Button label={tr("Dismiss")} size="small" onPress={() => void answerRule(project, s().id, false)} />
-              <Button label={tr("Add")} size="small" variant="prominent" onPress={() => void answerRule(project, s().id, true)} />
+              <Button label={tr("Dismiss")} size="small" onPress={() => void answerRule(project, s().id, "dismiss")} />
+              <Button label={tr("Keep as Note")} size="small" onPress={() => void answerRule(project, s().id, "note")} />
+              <Button label={tr("Add")} accessibilityLabel={tr("Add to Instructions")} size="small" variant="prominent" onPress={() => void answerRule(project, s().id, "add")} />
             </View>
           </View>
         )}

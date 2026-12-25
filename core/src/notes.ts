@@ -4,8 +4,9 @@
 // standing rule for a project's workers is one of its instructions. Sorting the words takes judgement,
 // so Shepherd does it, once, when it rests; the core decides when, keeps a copy of both files for
 // good, checks what comes back, and puts back what each try began with if something was lost.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { projectKey } from "./bot.ts";
 import { MEMORY_FILES } from "./dream.ts";
 
 export const NOTES_LAYOUT = 2;
@@ -42,6 +43,126 @@ export const readNotes = (dir: string): Notes => ({ "MEMORY.md": read(join(dir, 
 export function hasNotes(n: Notes): boolean {
   const own = (t: string) => t.split("\n").filter((l) => l.trim() && !/^#{1,2} /.test(l) && !/^(One section per project:|What every thread should know|What is in flight|Nothing in flight yet\.)/.test(l.trim()));
   return MEMORY_FILES.some((f) => own(n[f]).length > 0);
+}
+
+// ---- one project's notes: its section of PROJECTS.md ---------------------------------------------
+
+/** Is this heading the project's (by its thread's key)? "name": it is just that ("My App" for my-app,
+ * "`App`", "#app"). "more": with more after it ("app (web)", "app - the web app"), unless that is another
+ * project's whole name (`others`: "app (copy)" when there is an app-copy). Never another name that
+ * starts the same ("app web", "app-ios"). */
+function headingIs(title: string, key: string, others: readonly string[]): "name" | "more" | undefined {
+  const plain = title.slice(0, 300).replace(/\s+/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*]/g, "").trim().replace(/^# ?/, "").replace(/\/+$/, "");
+  const keyOf = (name: string) => {
+    // "web/app" is a folder in web, not app; a whole path is the project's place.
+    return name.includes("/") && !/^[/~]/.test(name) ? null : projectKey(name);
+  };
+  const whole = keyOf(plain);
+  if (whole === key) return "name";
+  if (keyOf(plain.split(/ ?[(（:：·—]| [-–|/] /)[0]) !== key) return undefined;
+  return whole && others.includes(whole) ? undefined : "more";
+}
+/** Which lines are in a code block. A block that never ends is no block: its opening line is text. */
+function codeLines(lines: readonly string[]): { code: boolean[]; open?: string } {
+  const code = lines.map(() => false);
+  let open: string | undefined;
+  /** No end was found for a fence this long: nor is there one for the next. */
+  const endless: Record<string, number> = {};
+  for (let i = 0; i < lines.length; i++) {
+    const f = /^\s*(?:[-*+]\s+)*(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i])?.[1];
+    if (!f) continue;
+    const ends = new RegExp(`^\\s*${f[0]}{${f.length},}\\s*$`);
+    const end = f.length >= (endless[f[0]] ?? Infinity) ? -1 : lines.findIndex((l, n) => n > i && ends.test(l));
+    if (end < 0) {
+      endless[f[0]] = Math.min(endless[f[0]] ?? Infinity, f.length);
+      open ??= f;
+      continue;
+    }
+    code.fill(true, i, end + 1);
+    i = end;
+  }
+  return { code, open };
+}
+/** The lines of a project's sections, each from its heading to the next of its level or above:
+ * [heading, end, headed by just its name]. A "#" line in a code block is no heading. */
+function sectionsOf(lines: readonly string[], key: string, others: readonly string[], code = codeLines(lines).code): [number, number, boolean][] {
+  const out: [number, number, boolean][] = [];
+  let from = -1;
+  let name = false;
+  lines.forEach((l, i) => {
+    const h = code[i] ? null : /^\uFEFF? {0,3}(#{1,2})\s+(.*)$/.exec(l);
+    if (!h) return;
+    if (from >= 0) out.push([from, i, name]);
+    const is = h[1] === "##" ? headingIs(h[2].trim().replace(/\s#+$/, ""), key, others) : undefined;
+    from = is ? i : -1;
+    name = is === "name";
+  });
+  if (from >= 0) out.push([from, lines.length, name]);
+  return out;
+}
+/** What the notes say of a project, without its heading; "" when they say nothing. (`others`: the keys of
+ * the projects ADE knows.) */
+export function projectNotes(text: string, key: string, others: readonly string[] = []): string {
+  const lines = text.split(/\r?\n/);
+  return sectionsOf(lines, key, others)
+    .map(([a, b]) => lines.slice(a + 1, b).join("\n").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+/** A note as a list item; a code block it leaves open is closed, or it would take in what follows. */
+function noteItem(note: string): string {
+  const lines = note.trim().split(/\r?\n/);
+  const { code, open } = codeLines(lines);
+  // A "#" line of its own would start a section.
+  const text = lines.map((l, i) => (code[i] ? l : l.replace(/^(\s*)(#{1,6}\s)/, "$1\\$2")));
+  return `- ${[...text, ...(open ? [open] : [])].join("\n  ")}`;
+}
+/** Is this very item there? Part of a longer one ("Run the tests" in "Run the tests on Linux only")
+ * says something else. */
+function hasNote(notes: string, item: string): boolean {
+  const all = `\n${notes}\n`;
+  for (let at = all.indexOf(`\n${item}\n`); at >= 0; at = all.indexOf(`\n${item}\n`, at + 1)) {
+    const next = all.slice(at + item.length + 2).split("\n")[0];
+    if (!next.trim() || /^([-*+]\s|#)/.test(next)) return true;
+  }
+  return false;
+}
+/** The notes with a line added to a project's section (made at the end if it has none), unless it is
+ * there. It goes before the section's own subheadings, so it never looks like part of one. */
+export function withProjectNote(text: string, key: string, note: string, others: readonly string[] = []): string {
+  const item = noteItem(note);
+  if (hasNote(projectNotes(text, key, others), item)) return text;
+  const lines = text.split(/\r?\n/);
+  const { code } = codeLines(lines);
+  const all = sectionsOf(lines, key, others, code);
+  const at = all.find((x) => x[2]) ?? all[0];
+  const done = (t: string) => (text.includes("\r\n") ? t.replace(/\n/g, "\r\n") : t);
+  if (!at) return done(`${lines.join("\n").trimEnd() || "# Projects"}\n\n## ${key}\n\n${item}\n`);
+  const [a, b] = at;
+  const subheading = lines.findIndex((l, i) => i > a && i < b && !code[i] && /^ {0,3}#{3,6}\s/.test(l));
+  let end = subheading > 0 ? subheading : b;
+  while (end > a + 1 && !lines[end - 1].trim()) end--;
+  const rest = lines.slice(end);
+  while (rest.length && !rest[0].trim()) rest.shift();
+  return done([...lines.slice(0, end), ...(end === a + 1 ? [""] : []), item, "", ...rest].join("\n").trimEnd() + "\n");
+}
+/** The file's text, "" when there is none. One that is there and can't be read is an error: it must
+ * neither look empty nor be written over. */
+const readProjects = (dir: string) => (existsSync(join(dir, "PROJECTS.md")) ? readFileSync(join(dir, "PROJECTS.md"), "utf8") : "");
+export const readProjectNotes = (dir: string, key: string, others: readonly string[] = []) => projectNotes(readProjects(dir), key, others);
+/** Written aside and moved into place, so a thread never reads half a file. A link stays a link, and
+ * the file keeps its permissions. */
+export function addProjectNote(dir: string, key: string, note: string, others: readonly string[] = []) {
+  const text = readProjects(dir);
+  const next = withProjectNote(text, key, note, others);
+  if (next === text) return;
+  const link = join(dir, "PROJECTS.md");
+  if (!existsSync(link)) return writeFileSync(link, next);
+  const path = realpathSync(link);
+  const mode = statSync(path).mode & 0o777;
+  writeFileSync(`${path}.new`, next, { mode });
+  chmodSync(`${path}.new`, mode);
+  renameSync(`${path}.new`, path);
 }
 
 /** Where the old notes are kept: beside the dreams' copies, and never tidied away with them. */
@@ -101,6 +222,6 @@ Read PROJECTS.md and MEMORY.md, then rewrite both:
 - PROJECTS.md: one \`## <project>\` section per project, named as its folder is. In it: what the project is for, where it is (machine and path), what the user decided and why, what comes next. Leave out what isn't known. No "In flight" or "Done" headings, worker ids, branches or states. Finished work becomes a short line in its project's section.
 - MEMORY.md: only what holds everywhere: the user, how they like to work, their machines. Move facts about one project from here into its section.
 - Drop no project and no decision, but leave out throwaway folders (in /tmp) with nothing worth keeping. If this conversation holds a decision about a project that the notes lack, add it. Write dates as absolute dates.
-- A standing rule for every worker in a project ("always branch from dev") is no note any more: \`${bin} instructions <project> suggest "<rule>"\`, and the user adds it or not. Only rules the user gave.
+- A rule of the user's that every task in a project needs, whatever it is ("always branch from dev"), is no note any more: \`${bin} instructions <project> suggest "<rule>"\`, and the user adds it or not. A rule for some tasks only (one kind of data, releases, one part of the code) stays in the project's section, with when it applies.
 Don't edit CLAUDE.md, and don't dispatch, message or start anything. ADE keeps a copy of the old files in .dreams/old-layout. When done, tell the user in one or two lines what moved and which rules wait for them, in their language.`;
 }

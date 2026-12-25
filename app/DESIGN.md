@@ -330,14 +330,18 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **Small window** (under 760 pt beside the sidebar): the pane takes the chat's place while it is open,
   until closed or another thread is chosen; that isn't kept.
 - Beside the main chat: what needs the user anywhere, its own work, then a line per project with work
-  going on. Tabs Routines and Notes (projects, about you) are there too; a project's thread has Instructions.
+  going on. Tabs Routines and Notes (projects, about you) are there too; a project's thread has Instructions and Notes (its own section only).
 - **A worker opened in the pane:** its state, Open Pull Request / Review Changes, Open Full Chat as an icon by its
   title, its last reply whole, its question, and a field whose draft is kept per worker. Escape goes back. A message from there leaves it Shepherd's; one from its full
   chat takes it over.
 - **Instructions:** the user's text for a project, at most 8,000 characters, saved as typed (what isn't saved
   yet is kept per project in the store, so leaving the thread or a failed save loses nothing); the core
   adds it to every task dispatched there, on any machine. Shepherd only suggests rules (counted on
-  the tab): Add or Dismiss.
+  the tab): Add, Keep as Note or Dismiss.
+- **Instructions or notes:** instructions reach every worker, whatever the task, and only the user changes
+  them. Notes are Shepherd's: background, decisions, and rules for some tasks with when they apply. It
+  reads them before each task and passes on what that task needs; in doubt a rule is a note. Keep as Note
+  puts a suggested rule in the project's section (`projects.answerRule` with `note`).
 - **Routines:** a Reminders-style list: title, "Weekdays at 09:00 · Next: Tomorrow 09:00", then how the last run
   went on its own line (red only when it failed), Run Now (an icon) on hover, a switch; a press edits, a right-click offers Edit, Run Now,
   Delete. Empty, it offers two templates (Morning summary, Check on workers). New Routine is a

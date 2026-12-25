@@ -170,7 +170,7 @@ export function dreamSummary(reply: string | undefined): string | undefined {
 
 // ---- the safety net ---------------------------------------------------------------------------
 
-const dreamsDir = (botDir: string) => join(botDir, ".dreams");
+export const dreamsDir = (botDir: string) => join(botDir, ".dreams");
 
 /** Copy MEMORY.md and PROJECTS.md to .dreams/<date>/, and keep the latest 14 nights. */
 export function backupMemory(botDir: string, date: string, keep = KEEP_NIGHTS): string {

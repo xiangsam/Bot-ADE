@@ -29,6 +29,8 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play notes move" run={play.notesMove} />
           <Control label="Play slow rules" run={() => void (play.slowRules = 1500)} />
           <Control label="Play failing rules" run={() => void (play.failRules = !play.failRules)} />
+          <Control label="Play failing notes" run={() => void (play.failNotes = !play.failNotes)} />
+          <Control label="Play suggest two" run={play.suggestTwo} />
           <Control label="Play dream" run={() => (play.dream(), play.work())} />
           <Control label="Play Chinese" run={() => void store.setSetting("language", "zh")} />
           <Control label="Play select worker" run={() => store.select("w-busy")} />

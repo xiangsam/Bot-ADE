@@ -97,7 +97,7 @@ test("a project's instructions: saved as typed, and a suggestion added after the
   await app.waitUntil(() => app.value("Instructions") === "Branch from dev.");
   await app.type("Instructions", " Not main.");
   // Added at once: what was typed is saved first.
-  await app.press("label:Add");
+  await app.press("label:Add to Instructions");
   await app.waitUntil(() => app.value("Instructions") === "Branch from dev. Not main.\nRun the Safari tests before you finish.");
   const rules = sent(app).filter(([m]) => m.startsWith("projects."));
   expect(rules.map(([m]) => m)).toEqual(["projects.setRules", "projects.answerRule"]);
@@ -188,10 +188,80 @@ test("Add waits for a save on its way, and answers once", async () => {
   await app.press("label:Play slow rules");
   await app.type("Instructions", " Not main.");
   await new Promise((r) => setTimeout(r, 1200));
-  await app.press("label:Add");
+  await app.press("label:Add to Instructions");
   await app.waitUntil(() => !app.shows("text:Shepherd suggests"));
   await app.waitUntil(() => app.value("Instructions") === "Branch from dev. Not main.\nRun the Safari tests before you finish.");
   expect(sent(app).filter(([m]) => m === "projects.answerRule").length).toBe(1);
+});
+
+test("a project's notes are its own, beside its thread; a suggested rule can be kept as one", async () => {
+  const app = await page();
+  await app.press("label:/^app, Project thread/");
+  await app.press("label:Notes");
+  await app.waitFor("text:/the original first, then Mandarin/");
+  await app.press("label:/^web, Project thread/");
+  await app.waitFor("text:/^Nothing yet/");
+  expect(app.shows("text:/then Mandarin/")).toBe(false);
+  await app.press("label:/^app, Project thread/");
+  await app.press("label:Play suggest rule");
+  await app.press("Instructions · 1");
+  await app.press("label:Keep as Note");
+  await app.waitUntil(() => !app.shows("text:Shepherd suggests"));
+  expect(sent(app).filter(([m]) => m === "projects.answerRule")).toEqual([["projects.answerRule", { project: "app", id: "s1", add: false, note: true }]]);
+  expect(app.value("Instructions")).toBe("Branch from dev.");
+  await app.press("label:Notes");
+  await app.waitFor("text:/Run the Safari tests/");
+});
+
+test("Show on the toast goes back to the project whose note it is, from anywhere", async () => {
+  const app = await page();
+  await app.press("label:/^app, Project thread/");
+  await app.press("label:Play suggest rule");
+  await app.press("Instructions · 1");
+  await app.press("label:Keep as Note");
+  await app.waitFor("text:Kept in the notes of #app");
+  await app.press("label:/^web, Project thread/");
+  await app.press("label:Hide Work");
+  await app.press("Show");
+  await app.waitFor("text:/Run the Safari tests/");
+  expect(app.shows("label:Project notes")).toBe(true);
+});
+
+test("a second press never answers the next suggestion; in a small window a kept note is shown at once", async () => {
+  const app = await page();
+  await app.press("label:/^app, Project thread/");
+  await app.press("label:Play suggest two");
+  await app.press("Instructions · 2");
+  await app.press("label:Dismiss >> nth=0");
+  await app.press("label:Dismiss").catch(() => {});
+  await new Promise((r) => setTimeout(r, 800));
+  expect(sent(app).filter(([m]) => m === "projects.answerRule").map(([, p]) => p.id)).toEqual(["s1"]);
+  await app.press("label:Dismiss");
+  await app.waitUntil(() => sent(app).filter(([m]) => m === "projects.answerRule").length === 2);
+  const small = await page({ width: 800 });
+  await small.press("label:/^app, Project thread/");
+  await small.press("label:Play suggest rule");
+  await small.press("label:/^Show Work/");
+  await small.press("Instructions · 1");
+  await small.press("label:Keep as Note");
+  await small.waitFor("text:/Run the Safari tests/");
+  await small.waitFor("label:Project notes");
+});
+
+test("notes that can't be read again stay, with a line that says so", async () => {
+  const app = await page();
+  await app.press("label:/^app, Project thread/");
+  await app.press("label:Notes");
+  await app.waitFor("text:/then Mandarin/");
+  await app.press("label:Play failing notes");
+  await app.press("label:Reload");
+  await app.waitFor("text:/Couldn't read the notes again/");
+  expect(app.shows("text:/then Mandarin/")).toBe(true);
+  await app.press("label:/^web, Project thread/");
+  await app.waitFor("text:/Try Reload/");
+  await app.press("label:Play failing notes");
+  await app.press("label:Reload");
+  await app.waitFor("text:/^Nothing yet/");
 });
 
 test("a suggested rule shows where the user looks, also for a project with no thread", async () => {
@@ -208,7 +278,7 @@ test("a suggested rule shows where the user looks, also for a project with no th
   await app.press("label:#site, 1 suggested rule. Open");
   await app.waitUntil(() => sent(app).some(([m, p]) => m === "threads.create" && p.project === "site"));
   await app.waitFor("text:Never push to main.");
-  await app.press("label:Add");
+  await app.press("label:Add to Instructions");
   await app.waitUntil(() => app.value("Instructions") === "Never push to main.");
 });
 

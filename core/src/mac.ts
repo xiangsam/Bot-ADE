@@ -195,7 +195,8 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     // What the user wrote for every worker in a project; Shepherd only reads and suggests.
     "projects.rules": () => mgr.projectRules(),
     "projects.setRules": (p) => mgr.setProjectRules(p?.project, p?.text),
-    "projects.answerRule": (p) => mgr.answerRule(p?.project, String(p?.id ?? ""), p?.add === true),
+    "projects.answerRule": (p) => mgr.answerRule(p?.project, String(p?.id ?? ""), p?.add === true, p?.note === true),
+    "projects.notes": (p) => mgr.projectNotes(p?.project),
     "cli.rules": (p) => mgr.readRules(p.project),
     "cli.suggestRule": (p) => mgr.suggestRule(p.project, p.text),
     "cli.threads": () => mgr.threads(),

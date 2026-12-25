@@ -1068,8 +1068,8 @@ export async function runScript(id: string, name: string) {
 // ---- the pane beside Shepherd's chat: its workers, a project's instructions, routines, memory ---
 export type WorkTab = "work" | "rules" | "routines" | "memory";
 const workTabSig = signal<WorkTab>("work");
-/** The tabs a thread has: Shepherd's own things are beside its main chat; a project's, its instructions. */
-export const workTabs = (a: Agent | undefined): WorkTab[] => (threadKind(a) === "general" ? ["work", "routines", "memory"] : rulesProject(a) ? ["work", "rules"] : ["work"]);
+/** The tabs a thread has: Shepherd's own things are beside its main chat; a project's, its instructions and its notes. */
+export const workTabs = (a: Agent | undefined): WorkTab[] => (threadKind(a) === "general" ? ["work", "routines", "memory"] : rulesProject(a) ? ["work", "rules", "memory"] : ["work"]);
 /** The tab in view: the one chosen, where this thread has it. */
 export const workTab = (a: Agent | undefined): WorkTab => (workTabs(a).includes(workTabSig()) ? workTabSig() : "work");
 export const setWorkTab = (t: WorkTab) => workTabSig.set(t);
@@ -1145,18 +1145,51 @@ export async function saveRules(project: string, text: string): Promise<boolean>
   putRules(r);
   return !!r;
 }
+/** A project's section of Shepherd's notes ("" when there is none). */
+export async function readProjectNotes(project: string) {
+  const mine = (notesAsked.get(project) ?? 0) + 1;
+  notesAsked.set(project, mine);
+  const r = await core.call<{ text: string }>("projects.notes", { project });
+  // An older read that comes late says nothing new.
+  if (notesAsked.get(project) === mine) projectNotesSig.update((m) => ({ ...m, [project]: r.text }));
+}
+const notesAsked = new Map<string, number>();
+/** As last read, shown at once while they are read again; undefined: not read yet. */
+export const projectNotesOf = (project: string): string | undefined => projectNotesSig()[project];
+const projectNotesSig = signal<Record<string, string>>({});
+/** A project's thread, with this tab open beside it (made if there is none yet). */
+async function openProjectTab(project: string, tab: WorkTab) {
+  const t = untracked(botThreads).find((x) => rulesProject(x) === project);
+  if (t) select(t.id);
+  else if (!(await createThread("", project))) return;
+  setWorkTab(tab);
+  setWorkShown(true);
+}
+/** An answered card's place is taken by the next one: a second press this soon was meant for the first. */
+const NEXT_RULE_MS = 700;
+let ruleAnsweredAt = 0;
 /** Suggestions answered and on their way: their cards are gone at once, and back if it failed. */
 const rulesAnswered = signal<readonly string[]>([]);
 /** What Shepherd suggests for a project and the user hasn't answered. */
 export const suggestedRules = (project: string | undefined) => (rulesOf(project).suggested ?? []).filter((s) => !rulesAnswered().includes(s.id));
-export async function answerRule(project: string, id: string, add: boolean) {
-  if (untracked(rulesAnswered).includes(id)) return;
+/** Added to the instructions, kept in the project's notes, or dismissed. */
+export async function answerRule(project: string, id: string, answer: "add" | "note" | "dismiss") {
+  const add = answer === "add";
+  if (untracked(rulesAnswered).includes(id) || Date.now() - ruleAnsweredAt < NEXT_RULE_MS) return;
+  ruleAnsweredAt = Date.now();
   rulesAnswered.update((l) => [...l, id]);
   try {
     // What is typed goes first: the rule is added after it. (Dismissing changes no text.)
     if (add && !(await flushRules(project))) return void toast(untracked(() => rulesTyped(project) ?? "").length > RULES_MAX ? tr("Shorten the instructions first: they are too long to save.") : tr("The instructions couldn't be saved. Try again."), "error");
     const rule = untracked(() => rulesOf(project)).suggested?.find((s) => s.id === id)?.text;
-    const r = await run("Couldn't change the instructions", () => core.call<Record<string, ProjectRules>>("projects.answerRule", { project, id, add }));
+    const r = await run(tr(answer === "note" ? "Couldn't keep the note" : "Couldn't change the instructions"), () => core.call<Record<string, ProjectRules>>("projects.answerRule", { project, id, add, ...(answer === "note" ? { note: true } : {}) }));
+    if (r && answer === "note") {
+      // The pane covers the chat, and its toasts, in a small window: the note itself is shown.
+      if (untracked(() => isWorkOver() && isWorkShown() && workTabSig() === "rules" && rulesProject(agentById(selectedAgentId() ?? "")) === project)) setWorkTab("memory");
+      else toast(tr("Kept in the notes of #%{project}", { project }), "info", { label: tr("Show"), run: () => void openProjectTab(project, "memory") });
+    }
+    // It failed and the card is back: pressed again, that is meant.
+    if (!r) ruleAnsweredAt = 0;
     putRules(r);
     // Typed on while it was added: that text would be saved over the rule, so it gets it too.
     const typed = untracked(() => rulesTyped(project));
@@ -1227,13 +1260,7 @@ export const ruleAsks = computed(() =>
     .sort((x, y) => x.project.localeCompare(y.project)),
 );
 /** A project's instructions, beside its thread (made if there is none yet). */
-export async function openRules(project: string) {
-  const t = untracked(botThreads).find((x) => rulesProject(x) === project);
-  if (t) select(t.id);
-  else if (!(await createThread("", project))) return;
-  setWorkTab("rules");
-  setWorkShown(true);
-}
+export const openRules = (project: string) => openProjectTab(project, "rules");
 
 export type Schedule = { kind: "daily"; time: string } | { kind: "weekdays"; time: string } | { kind: "every"; minutes: number };
 export interface Routine {

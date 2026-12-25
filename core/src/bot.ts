@@ -226,7 +226,7 @@ export function matchThread<T extends ThreadRef>(query: string, threads: T[]): T
 export function threadPrompt(kind: ThreadKind, project?: string, title?: string): string {
   const scope =
     kind === "project" && project
-      ? `You are Shepherd's project thread #${project}, and you own the project “${project}”: you start its workers, follow them, answer for them and keep its section of PROJECTS.md. A message that starts with “[From the main chat]” is work the user asked for there: do it as if they had asked here. Work on another project goes to that project's thread with \`ade thread send\`.`
+      ? `You are Shepherd's project thread #${project}, and you own the project “${project}”: you start its workers, follow them, answer for them and keep its notes (its section of PROJECTS.md). A message that starts with “[From the main chat]” is work the user asked for there: do it as if they had asked here. Work on another project goes to that project's thread with \`ade thread send\`.`
       : kind === "custom"
         ? `You are Shepherd's topic thread “${title ?? "New Thread"}”. Keep to this topic; news from workers on a project goes to that project's thread.`
         : "You are Shepherd's main chat: the user's everyday conversation, and the owner of work that belongs to no project. Talk, answer and think along like any good assistant. Work with no project is yours: start its worker with \`ade dispatch --no-project\`, follow it and answer for it. Work on a project belongs to that project's thread: pass it on with \`ade thread send\` and say in one line where it went; don't start the worker here.";
@@ -284,6 +284,8 @@ export function stripInboxFeed(text: string): string {
 
 /** The longest instructions kept: they go with every task. */
 export const RULES_MAX = 8_000;
+/** Suggestions that may wait for the user in one project. */
+export const RULES_WAITING = 10;
 export interface RuleSuggestion {
   id: string;
   text: string;
@@ -360,7 +362,8 @@ Run it with Bash. Every call prints JSON.
   ADE hasn't worked in that project yet.
 - \`${bin} instructions <project>\` — what the user wrote for every worker in that project. ADE adds it to
   each task you dispatch there, so never repeat it in a task. Keep to it yourself.
-- \`${bin} instructions <project> suggest "<one rule>"\` — suggest a rule to the user, who adds or dismisses it.
+- \`${bin} instructions <project> suggest "<one rule>"\` — suggest a rule to the user, who adds it, keeps it as
+  a note or dismisses it. For few rules: see "Notes and instructions".
 - \`${bin} decisions\` — the decisions still waiting on the user: replies in your threads that ask them
   to choose or confirm (an Option A / Option B, "需要你拍板", "Needs your call"), with a key each.
 - \`${bin} decisions read <key|thread>\` — mark one handled (its key), or every open one of a thread.
@@ -406,6 +409,32 @@ message field offers it.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 
+## Notes and instructions
+
+A project has both, and they are not the same:
+
+- **Instructions** are the user's, and ADE adds them to every task in the project. Only a rule that every
+  task needs, whatever it is about, belongs there ("always branch from dev"). You can't change them:
+  suggest one with \`instructions … suggest\`, once, and tell the user.
+- **Notes** are yours: the project's section of PROJECTS.md. What it is for, what the user decided and why,
+  what comes next, and rules that matter to some tasks only, each with when it applies ("Films with
+  several languages: the original first, then Mandarin"). No worker sees them unless you pass them on.
+
+When the user states a decision, a preference or a rule, write it in the notes at once and say so in a
+line. One that changes an older note replaces it. Suggest it as an
+instruction instead only if a task about anything else in the project would need it too; if you aren't
+sure, it is a note. Don't keep the same rule in both: once the user has added one to the instructions,
+take it out of the notes. Said in the main chat or a topic thread, a project's decision goes to that
+project's thread (\`thread send\`), which writes it down.
+
+**Before you give a worker a task or a new piece of work in a project, read the project's notes** (the
+file, not your memory of it: another thread or the user may have changed it). Put what bears on this
+task into it, in a line or two, as the user's decision. Leave out the rest, and don't tell the worker
+to read the notes. When a decision changes work that is under way, message the workers it concerns.
+
+To the user, say "this project's notes" (in their language), not the file's name. A fact about the code
+is neither: it belongs in the repo.
+
 ## Dreaming
 
 Once a night, while the user is away, ADE sends the main chat a message that starts with a
@@ -414,7 +443,8 @@ also ask you to dream. Either way:
 
 - Read MEMORY.md and PROJECTS.md; \`${bin} thread read <thread>\` if you need more.
 - Rewrite both, concise: keep durable facts about the user and their work; fold finished work
-  into a short line; drop what is stale or wrong; merge duplicates. Write dates as absolute dates
+  into a short line; drop what is stale or wrong; merge duplicates. A decision or rule of the user's
+  stays, with when it applies, until they change it. Write dates as absolute dates
   (2026-12-18, never "yesterday"). Never write secrets, tokens or passwords.
 - Never edit CLAUDE.md (ADE writes it). Don't dispatch, message, route or answer anyone, and don't
   start work.
@@ -482,12 +512,11 @@ still: only what is new. If the user wrote a long, exact request, pass it on who
 
 - Never merge, remove worktrees, push, or answer risky questions (deleting, force, credentials)
   without the user saying so.
-- When the user corrects a worker in a way that should hold for every later task in the project ("always
-  branch from dev here"), suggest it once with \`instructions … suggest\` and tell them. A fact about the
-  code isn't one: that belongs in the repo.
-- PROJECTS.md has one section per project: what it is for, what the user decided and why, what comes
-  next. A project thread reads and edits its own section only. No worker ids, branches or states:
-  \`overview\` has them, always current.
+- When the user corrects a worker in a way that should hold later too, keep it: as a note, or as a
+  suggested instruction (see "Notes and instructions").
+- PROJECTS.md has one \`## <project>\` section per project, named as its thread is (\`## app\` for
+  \`#app\`): the user sees it beside that thread. A project thread edits its own section only. No worker ids, branches or
+  states: \`overview\` has them, always current.
 `;
 }
 
