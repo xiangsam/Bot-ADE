@@ -117,19 +117,29 @@ export async function refreshArch(ws: string, o: { quiet?: boolean; fresh?: bool
   }
 }
 
-/** A press on the page that is work for an agent: sent to `to` as the user's message, or to a new
- * agent (`start` makes it), in a chat to see. */
-export async function askArch(ws: string, kind: ArchAsk, to: { id: string } | { start: (text: string) => Promise<{ id: string } | undefined> }) {
+/** The agent `id` is at what was asked for: said on the page while it works. */
+function atIt(ws: string, kind: ArchAsk, id: string) {
+  // (Its first moments: not yet shown as working.)
+  put(ws, { asked: { kind, agent: id, fresh: true } });
+  setTimeout(() => untracked(held)[ws]?.asked?.agent === id && put(ws, { asked: { kind, agent: id } }), 8000);
+}
+/** A press on the page that is work for an agent: sent to `to` as the user's message, or written on a new
+ * agent's start screen (`open`), which the user looks over and sends. */
+export async function askArch(ws: string, kind: ArchAsk, to: { id: string } | { open: (text: string, started: (id: string, text: string) => void) => void }) {
   if (untracked(() => archAsked(ws))) return;
   put(ws, { asked: { kind, fresh: true, ...("id" in to ? { agent: to.id } : {}) } });
   const { path, machine } = placeOf(ws);
   try {
     const { text } = await core.call<{ text: string }>("arch.ask", { cwd: path, machine, kind });
-    // (Neither throws when it fails: each has said so itself.)
-    const id = "id" in to ? ((await sendMessage(to.id, text)) !== undefined ? to.id : undefined) : (await to.start(text))?.id;
-    // (Its first moments: not yet shown as working.)
-    put(ws, { asked: id ? { kind, agent: id, fresh: true } : undefined });
-    if (id) setTimeout(() => untracked(held)[ws]?.asked?.agent === id && put(ws, { asked: { kind, agent: id } }), 8000);
+    // (It doesn't throw when it fails: it has said so itself.)
+    if ("open" in to) {
+      put(ws, { asked: undefined });
+      // (Rewritten into something else before it went: that isn't this.)
+      const start = text.trim().split("\n")[0]!.slice(0, 60);
+      return to.open(text, (id, sent) => sent.includes(start) && atIt(ws, kind, id));
+    }
+    if ((await sendMessage(to.id, text)) !== undefined) atIt(ws, kind, to.id);
+    else put(ws, { asked: undefined });
   } catch (e) {
     put(ws, { asked: undefined });
     toast(tr("Couldn't ask for it: %{why}", { why: errorText(e, undefined, machine) }), "error");

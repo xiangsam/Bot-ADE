@@ -112,9 +112,13 @@ test("New Workspace on buildbox: its projects, a path checked there, and a brows
   expect(app.value("label:Folder on buildbox")).toBe("/home/ade/notes");
   await app.waitUntil(() => !app.texts().some((t) => t.startsWith("No folder")));
   for (const m of ["fs.listDirs", "fs.isDir", "projects.list", "projects.recent"]) expect(callList(app)).toContain(m);
-  // Create starts the CLI chosen there, on buildbox, once the folder is checked (typing pauses).
-  await app.waitUntil(() => app.enabled("Create"));
-  await app.press("Create");
+  // Its start screen opens there once the folder is checked (typing pauses): nothing runs before the first message.
+  await app.waitUntil(() => app.enabled("Continue"));
+  await app.press("Continue");
+  await app.waitFor("label:/^Project \\/home\\/ade\\/notes on buildbox\\. Change$/");
+  expect(callList(app)).not.toContain("agents.create");
+  await app.type("label:First message for Claude Code", "Sort them");
+  await app.press("label:Start Claude Code");
   await app.waitUntil(() => lastCreate(app) !== null);
   expect(lastCreate(app)).toMatchObject({ machine: "buildbox", cwd: "/home/ade/notes", provider: "claude" });
 });
@@ -202,7 +206,7 @@ test("a bad folder on buildbox: the picker says so, and nothing starts", async (
   await app.clear("label:Folder on buildbox");
   await app.type("label:Folder on buildbox", "~/nope");
   await app.waitFor("text:No folder ~/nope on buildbox.");
-  expect(app.accessibility("Create")?.disabled).toBe(true);
+  expect(app.accessibility("Continue")?.disabled).toBe(true);
   expect(callList(app)).not.toContain("agents.create");
 });
 
@@ -739,6 +743,23 @@ test("an image the hub never fetches gives up after a while, naming the machine"
   expect(app.shows("label:Image from another machine, loading")).toBe(false);
 });
 
+test("Escape over the start screen: New Workspace closes first, then it goes back", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("text:Fix the login form");
+  await app.press("label:New Agent");
+  await app.waitFor("text:New Workspace…");
+  await app.press("text:Claude Code");
+  await app.waitFor("text:What should we work on?");
+  await app.press("Play new workspace");
+  await app.waitFor("text:Cancel");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("text:Cancel"));
+  expect(app.shows("text:What should we work on?")).toBe(true);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("text:What should we work on?"));
+});
+
 test("New Workspace starts on the machine in view; Cancel works while starting; a machine going offline is said", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Port the parser");
@@ -746,11 +767,11 @@ test("New Workspace starts on the machine in view; Cancel works while starting; 
   await app.press("Play new workspace");
   await app.waitFor("label:Machine: buildbox. Change");
   await app.waitUntil(() => app.value("label:Folder on buildbox") === "/home/ade/app");
-  await app.waitUntil(() => app.accessibility("Create")?.disabled === false);
+  await app.waitUntil(() => app.accessibility("Continue")?.disabled === false);
   expect(app.enabled("Cancel")).toBe(true);
   // The machine drops once its folder was checked (not on a timer: a slow runner's sheet took longer).
   await app.waitFor("text:buildbox is offline.");
-  expect(app.accessibility("Create")?.disabled).toBe(true);
+  expect(app.accessibility("Continue")?.disabled).toBe(true);
   await app.press("Cancel");
   await app.waitFor("label:New workspace", { state: "gone" });
 });

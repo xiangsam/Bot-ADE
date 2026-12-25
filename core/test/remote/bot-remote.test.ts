@@ -258,7 +258,8 @@ test("workerEvent: the rules both the local and the remote path follow; remote i
   assert.equal(workerEvent({ state: "idle", turn: 1 }, "idle", 2), "finished");
   assert.equal(workerEvent({ state: "idle", turn: 1 }, "blocked", 1), "blocked");
   assert.equal(workerEvent({ state: "idle", turn: 1 }, "error", 1), "failed");
-  assert.equal(workerEvent({ state: "idle", turn: 1 }, "ended", 1), "ended");
+  assert.equal(workerEvent({ state: "idle", turn: 1 }, "ended", 1), "record", "told of already: its CLI stopping is no news");
+  assert.equal(workerEvent({ state: "working", turn: 1 }, "ended", 1), "ended");
   assert.equal(workerEvent({ state: "idle", turn: 1 }, "working", 2), "record");
   assert.equal(shortId("0123456789abcdef"), "01234567");
   assert.equal(shortId("buildbox:0123456789abcdef"), "buildbox:01234567");

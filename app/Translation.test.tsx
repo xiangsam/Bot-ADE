@@ -110,6 +110,34 @@ test("a new agent's first message goes translated", async () => {
   expect(readout(app, "create")).toEqual(["English: 加个深色模式"]);
 });
 
+test("another request opened while the first is translated or starts: each keeps its own place, text and files", async () => {
+  for (const when of ["translating", "starting"]) {
+    const app = await start(when === "translating" ? "Do sending" : "Do new app");
+    await app.press("Do new app");
+    await app.waitFor("text:What should we work on?");
+    await app.press("Do attach");
+    await app.type("First message for Claude Code", "My draft");
+    await app.press("Do slow start");
+    await app.press("label:Start Claude Code");
+    await app.wait(100);
+    if (when === "starting") await app.type("First message for Claude Code", " and more");
+    await app.press("Do ask blog");
+    await app.waitUntil(() => readout(app, "field")[0] === "[create] blog map");
+    expect(readout(app, "field")[1]).toEqual([]);
+    await app.waitUntil(() => readout(app, "made").length === 1);
+    await app.wait(1600);
+    const [cwd, prompt] = readout(app, "made")[0];
+    expect(cwd).toBe("/home/ade/app");
+    expect(/My draft/.test(prompt) && !/more|blog/.test(prompt)).toBe(true);
+    expect(/notes\.txt/.test(JSON.stringify(readout(app, "made")[0]))).toBe(true);
+    expect(readout(app, "field")).toEqual(["[create] blog map", []]);
+    // Another place: the request goes, what was typed on is back; what was sent isn't.
+    await app.press("Do new app");
+    await app.waitUntil(() => readout(app, "field")[0] === (when === "starting" ? "and more" : ""));
+    expect(readout(app, "made").length).toBe(1);
+  }
+});
+
 for (const scheme of ["light", "dark"] as const)
   test(`Settings: the engine, its key, model and languages (${scheme})`, async () => {
     const app = await start("Do settings", scheme);

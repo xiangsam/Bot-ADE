@@ -16,6 +16,7 @@ import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/Segmented";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { TopFade } from "../ui/TopFade";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 
 export interface FileChange {
@@ -294,12 +295,11 @@ export function ChangesPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Changes"
-      class="h-full border-l border-sidebar-border bg-sidebar"
+      class="h-full bg-background"
       style={{ width: shownPaneWidth("changes") }}
-      macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
     >
       <PaneResizer pane="changes" label="Changes width" />
-      <View class="gap-2 border-b border-line px-3 pb-2.5 pt-2.5">
+      <View class="gap-2 px-3 pb-2 pt-2.5">
         <View class="flex-row items-center gap-2">
           <View class="flex-1">
             <Segmented<ChangeScope>
@@ -353,7 +353,8 @@ export function ChangesPanel(props: { id: string }) {
           </View>
         }
       >
-        <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[38%] shrink-0 border-b border-line" contentClass="py-1.5" role="listbox" accessibilityLabel="Changed files">
+        <TopFade low />
+        <Scroll wheelLineHeight={WHEEL_LINE} class="max-h-[38%] shrink-0" contentClass="py-1.5" role="listbox" accessibilityLabel="Changed files">
           <Each of={files() ?? []} key={(f) => f.path}>
             {(f) => (
               <FileRow
@@ -369,6 +370,7 @@ export function ChangesPanel(props: { id: string }) {
             )}
           </Each>
         </Scroll>
+        <View class="mx-3 h-px shrink-0 bg-line" />
         <View class="min-h-0 flex-1 gap-2 p-3">
           <If when={file()}>
             <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>

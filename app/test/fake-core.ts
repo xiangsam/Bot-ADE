@@ -285,6 +285,7 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "providers.modes":
       return { claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "acceptEdits", label: "Accept edits" }] } };
     case "agents.create": {
+      if ((state as any).slowCreate) await new Promise((r) => setTimeout(r, (state as any).slowCreate));
       // With a first message: starting, the message waiting for the CLI (see play.firstSent).
       const a = agent({ id: p.machine ? `${p.machine}:n${state.agents.length}` : `n${state.agents.length}`, title: p.prompt || "New agent", cwd: p.cwd, machine: p.machine ?? "local", items: 0, ...(p.prompt ? { state: "starting" as const, firstText: p.prompt, firstWaiting: true } : { blank: true }) });
       state.agents.push(a);
@@ -348,8 +349,14 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, pinned: p.pinned || undefined } : x));
       emit("agents", { agents: state.agents, full: true });
       return { pinned: p.pinned };
-    case "agents.queue":
-      return { key: `q${calls().length}` };
+    case "agents.queue": {
+      const key = `q${calls().length}`;
+      if (p.id === "bot-app") {
+        state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, queued: [...(x.queued ?? []), { key, text: p.text, images: [], ms: Date.now() }] } : x));
+        emit("agents", { agents: state.agents, full: true });
+      }
+      return { key };
+    }
     // Handing an agent over to Shepherd, and taking it back.
     case "agents.managed":
       return [...((state as any).managed ?? [])];
@@ -722,6 +729,43 @@ export const play = {
     CHATS["w-letter"] = [{ id: "y1", kind: "assistant", text: "**Drafted.** It is in `letter.md`, about one page." }];
     emit("agents", { agents: state.agents, full: true });
     emit("worktrees", {});
+  },
+  /** Shepherd's threads with workers' news: a result with a question, routine news, and one in the main chat. */
+  reports() {
+    const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const u = (id: string, m: number, text: string) => ({ id, kind: "user" as const, text, ts: at(m) });
+    const r = (id: string, m: number, text: string) => ({ id, kind: "assistant" as const, text, ts: at(m) });
+    const step = (id: string, m: number) => ({ id, kind: "tool" as const, name: "Bash", title: "inspect", detail: "ade inspect", result: "{}", status: "done" as const, ts: at(m) });
+    CHATS["bot-app"] = [
+      u("ra-u1", 60, "Login fails on Safari. Fix it, and the typos in the docs"),
+      r("ra-r1", 59, "Two workers are on it."),
+      u("ra-n1", 30, "[ADE] Worker “Fix login on Safari” (w-review, app · ade/login) finished its turn. Its last reply: Fixed. (ade inspect w-review)"),
+      step("ra-s1", 30),
+      step("ra-s2", 30),
+      r("ra-r2", 29, "**Safari login is fixed, not merged yet**\n- Cause: the session cookie had no `SameSite`, so Safari dropped it\n- Checks: all 128 tests pass, one new for Safari\n- Risk: the payment callback may ask people to sign in once more\n\n**Needs your call: Merge now?**\n- **Option A** (recommended): Merge now — the payment callback keeps its own `None; Secure`\n- **Option B**: Not yet — wait until the callback is checked, then ship both"),
+      u("ra-n2", 12, "[ADE] Worker “Fix typos in the docs” (w-done, app · ade/typos) finished its turn. Its last reply: All fixed. (ade inspect w-done)"),
+      step("ra-s3", 12),
+      r("ra-r3", 12, "Merged; 6 files changed."),
+    ];
+    CHATS["w-review"] = [
+      { ...u("x1", 60, "Fix login on Safari") },
+      { ...r("x2", 31, "**Fixed.** The session cookie had no `SameSite` setting.\n\n- Set it to Lax in `session.ts`\n- Added a test") },
+      { ...r("x3", 5, "A later turn.") },
+    ];
+    CHATS.bot = [u("rb-u1", 9, "Find me a hotel in Kyoto"), r("rb-r1", 8, "Two are left.\n\n**Needs your call: Which hotel?**\n- **Option A**: The one by the station — 90 a night\n- **Option B** (recommended): The quiet one — 110, with breakfast")];
+    for (const id of ["bot-app", "bot", "w-review"]) emit("chat.reset", { id, items: CHATS[id] });
+  },
+  /** Three questions, and much said since. */
+  manyQuestions() {
+    const ts = new Date().toISOString();
+    const ask = (id: string, q: string) => ({ id, kind: "assistant" as const, text: `**${q} part is done**\n\n**Needs your call: ${q}?**\n- **Option A**: Yes\n- **Option B**: No`, ts });
+    CHATS["bot-app"] = [ask("q1", "First"), ask("q2", "Second"), ask("q3", "Third"), ...Array.from({ length: 12 }, (_, i) => [{ id: `mu${i}`, kind: "user" as const, text: `And this ${i}?`, ts }, { id: `ma${i}`, kind: "assistant" as const, text: "Some words.\n\nMore words.\n\nThe last words.", ts }]).flat()];
+    emit("chat.reset", { id: "bot-app", items: CHATS["bot-app"] });
+  },
+  /** #app's Shepherd at work: what is sent waits in its queue. */
+  threadWorks() {
+    state.agents = state.agents.map((a) => (a.id === "bot-app" ? { ...a, state: "working" as const, workingSinceMs: Date.now() } : a));
+    emit("agents", { agents: state.agents, full: true });
   },
   /** Another worker asks, after w-ask did: a command nobody should approve by accident. */
   secondAsk() {

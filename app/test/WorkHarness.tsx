@@ -3,7 +3,7 @@
 import { mount, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { calls, installFakeCore, play } from "./fake-core";
+import { calls, installFakeCore, play, state } from "./fake-core";
 
 installFakeCore();
 
@@ -31,6 +31,11 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play failing rules" run={() => void (play.failRules = !play.failRules)} />
           <Control label="Play failing notes" run={() => void (play.failNotes = !play.failNotes)} />
           <Control label="Play suggest two" run={play.suggestTwo} />
+          <Control label="Play reports" run={play.reports} />
+          <Control label="Play send fails" run={() => (state.fail = { "agents.send": "failed" })} />
+          <Control label="Play sends work" run={() => (state.fail = {})} />
+          <Control label="Play many questions" run={play.manyQuestions} />
+          <Control label="Play thread works" run={play.threadWorks} />
           <Control label="Play dream" run={() => (play.dream(), play.work())} />
           <Control label="Play Chinese" run={() => void store.setSetting("language", "zh")} />
           <Control label="Play select worker" run={() => store.select("w-busy")} />

@@ -99,8 +99,6 @@ export interface Attachment {
 }
 const attachments = signal<Record<string, Attachment[]>>({});
 let attachKey = 1;
-// Agents whose chat has scrolled away from the top (the toolbar shows its separator).
-const scrolled = signal<Record<string, boolean>>({});
 let toastId = 1;
 
 // ---- reads ---------------------------------------------------------------
@@ -395,9 +393,18 @@ export const toggleSidebar = () => {
   if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
   sidebarShown.set(!sidebarShown());
 };
-export const isScrolled = (id: string) => !!scrolled()[id];
-export function setScrolled(id: string, on: boolean) {
-  if (!!scrolled()[id] !== on) scrolled.update((s) => ({ ...s, [id]: on }));
+/** What the chat in view shows now: its items' ids (`<thread>:<item>` in the main chat). Undefined
+ * until its list has said. */
+const inSightSig = signal<{ chat: string; ids: ReadonlySet<string> } | undefined>(undefined);
+export const inSight = (chat: string) => (inSightSig()?.chat === chat ? inSightSig()!.ids : undefined);
+let sightTimer: ReturnType<typeof setTimeout> | undefined;
+/** (A little later, so nothing comes and goes while the chat scrolls.) */
+export function setInSight(chat: string, ids: readonly string[]) {
+  clearTimeout(sightTimer);
+  sightTimer = setTimeout(() => {
+    const was = untracked(() => inSight(chat));
+    if (!was || was.size !== ids.length || ids.some((x) => !was.has(x))) inSightSig.set({ chat, ids: new Set(ids) });
+  }, 150);
 }
 export const draftOf = (id: string) => drafts()[id] ?? "";
 
@@ -921,13 +928,114 @@ export async function restoreArchived(id: string) {
 const startFocus = signal(0);
 export const startFocusRequest = () => startFocus();
 /** Where the start screen's agent goes: a workspace's folder (on a machine), or a scratch folder. */
-export type StartPlace = { path: string; machine?: string; scratch?: boolean };
+export type StartPlace = {
+  path: string;
+  machine?: string;
+  scratch?: boolean;
+  /** In that very folder, whatever New Worktree says: a worktree's own, or work on the folder itself. */
+  here?: boolean;
+  /** Told once its agent has started, with the first message as it went. */
+  started?: (id: string, text: string) => void;
+};
 const startPlaceSig = signal<StartPlace | null>(null);
 /** The place New Agent opened the start screen for (null: the latest project). */
 export const startPlace = () => startPlaceSig();
 
-/** New Agent: the start screen, for `place` when given. Nothing runs until its first message. */
-export function startNewAgent(place?: StartPlace) {
+/** Its agent has started: what was asked for with that place is done (another opened since stays). */
+export const startPlaceUsed = (used: StartPlace | null) =>
+  startPlaceSig.update((p) => (p && p === used ? { path: p.path, machine: p.machine, scratch: p.scratch } : p));
+
+/** A request ADE wrote on the start screen for one place, and the draft and files it set aside. */
+const startAskSig = signal<{ text: string; had: string } | null>(null);
+/** The request waits there as it was written or changed: nothing has run yet. */
+export const startAsk = () => startAskSig();
+const ASIDE = "__aside__";
+const joined = (...parts: string[]) => parts.map((x) => x.trim()).filter(Boolean).join("\n");
+/** A message on its way to its new agent, with its files. `left` once another request or page took the
+ * field from it; `taken`: its files, out of the field since. */
+type Going = { text: string; files: readonly number[]; left?: true; taken: Attachment[] };
+let going: Going | undefined;
+/** The start screen's message goes, with `files`. What it returns is told how it went, with the files the
+ * caller took out of the field itself, and says whether the field still is that message's. */
+export function startGoes(text: string, files: readonly number[]): (started: boolean, went?: readonly Attachment[]) => boolean {
+  const mine: Going = (going = { text, files, taken: [] });
+  return (started, went = []) => {
+    if (going === mine) going = undefined;
+    // Not started: all of it comes back, behind what the field was given to meanwhile.
+    if (!started) {
+      const back = [...mine.taken, ...went];
+      const aside = !!mine.left && !!untracked(startAskSig);
+      if (back.length) restoreAttachments(aside ? ASIDE : NEW_DRAFT, back);
+      if (aside) startAskSig.update((a) => a && { ...a, had: joined(a.had, text) });
+      else if (mine.left) emptyDraft.set(joined(untracked(emptyDraft), text));
+    }
+    return !mine.left;
+  };
+}
+/** What the field holds that isn't on its way already: from here on the field is no longer that message's. */
+function fieldText(): string {
+  const now = untracked(emptyDraft).trim();
+  if (!going || going.left) return now;
+  going.left = true;
+  // (Typed on after it: that stays.)
+  return now.startsWith(going.text) ? now.slice(going.text.length).trim() : now;
+}
+function backFromAside() {
+  const files = untracked(() => attachmentsOf(ASIDE));
+  if (!files.length) return;
+  setAttachments(ASIDE, () => []);
+  restoreAttachments(NEW_DRAFT, files);
+}
+/** The request goes with its place: left as it was it is dropped, and the draft from before is back. One
+ * the user changed is theirs, and stays with that draft. */
+export function dropStartAsk() {
+  const ask = untracked(startAskSig);
+  if (!ask) return;
+  const now = fieldText();
+  startAskSig.set(null);
+  emptyDraft.set(joined(ask.had, now === ask.text.trim() ? "" : now));
+  backFromAside();
+}
+/** Its agent started with it: the draft from before is back, with what was typed since. */
+export function startAskSent() {
+  const ask = untracked(startAskSig);
+  if (!ask) return;
+  startAskSig.set(null);
+  emptyDraft.set(joined(ask.had, untracked(emptyDraft)));
+  backFromAside();
+}
+
+/** Where the start screen was opened from: Back goes there. */
+type CameFrom = { agent?: string; arch?: string };
+const cameFromSig = signal<CameFrom | null>(null);
+export const canGoBack = () => {
+  const f = cameFromSig();
+  return !!f && (!!f.arch || !!agentsById()[f.agent!]);
+};
+export function goBack() {
+  const f = untracked(cameFromSig);
+  if (!f) return;
+  dropStartAsk();
+  if (f.agent) select(f.agent);
+  if (f.arch) showArch(f.arch);
+}
+
+/** New Agent: the start screen, for `place` when given, with `ask` written there when it is for some
+ * work. Nothing runs until its first message. */
+export function startNewAgent(place?: StartPlace, ask?: string) {
+  dropStartAsk();
+  const arch = untracked(archSig) ?? undefined, agent = untracked(selectedId) ?? undefined;
+  // (New Agent again while here: Back still goes where it did.)
+  if (arch || agent) cameFromSig.set({ arch, agent });
+  if (ask) {
+    startAskSig.set({ text: ask, had: fieldText() });
+    const files = untracked(() => attachmentsOf(NEW_DRAFT));
+    // (Those on their way with a message are that message's.)
+    const theirs = files.filter((f) => going?.files.includes(f.key));
+    going?.taken.push(...theirs);
+    if (files.length) setAttachments(NEW_DRAFT, () => []), setAttachments(ASIDE, () => files.filter((f) => !theirs.includes(f)));
+    emptyDraft.set(ask);
+  }
   startPlaceSig.set(place ?? null);
   newAsSwarmSig.set(false);
   paletteOpen.set(false);
@@ -1985,6 +2093,8 @@ export function followChats(ids: readonly string[]) {
   }
 }
 
+export const isFollowed = (id: string) => followed.has(id);
+
 /** Where the Inbox's composer sends: a thread picked with "#", or the one a reply quotes (with
  * its text; `bubble` is that bubble's key). Null: the Inbox's own agent. */
 export type InboxTarget = { id: string; title: string; quote?: string; bubble?: string; decision?: string };
@@ -2022,6 +2132,8 @@ function backToDraft(id: string, text: string, images = false, was?: { original:
 // Read by the user (here or on a phone) or by the bot (`ade decisions read`); the core keeps which.
 const decisionsReadSig = signal<Record<string, number>>({});
 export const isDecisionRead = (key: string) => (decisionsReadSig()[key] ?? 0) > 0;
+/** As marked: above 0 read, below 0 put back by the user, 0 not marked. */
+export const decisionSetTo = (key: string) => decisionsReadSig()[key] ?? 0;
 export function markDecision(key: string, read: boolean) {
   decisionsReadSig.update((m) => ({ ...m, [key]: read ? Date.now() : -Date.now() }));
   core.call<Record<string, number>>("inbox.markDecision", { key, read }).then((m) => m && decisionsReadSig.set(m), () => {});
@@ -2032,6 +2144,7 @@ export const openDecisions = () => openDecisionsSig();
 export const setOpenDecisions = (m: Record<string, string[]>) => openDecisionsSig.set(m);
 /** The user answered in a thread: the decision quoted, else the thread's only open one, is read.
  * (With several open and none quoted, the bot marks the one it was.) */
+export const decisionMarks = () => decisionsReadSig();
 export function answeredIn(thread: string, quoted?: string) {
   if (quoted) return markDecision(quoted, true);
   const open = untracked(openDecisionsSig)[thread] ?? [];
@@ -2163,6 +2276,12 @@ export type PendingSend = { key: string; text: string; images: number; paths: st
 const pendingSends = signal<Record<string, PendingSend[]>>({});
 // (One empty list: who keeps what they made of it sees that nothing changed.)
 const NO_SENDS: PendingSend[] = [];
+/** One of Shepherd's threads is in a turn whose reply isn't whole yet. (Not while a message of the user's is
+ * on its way: the turn before it is over, and its reply stays the card it is.) */
+export const inTurn = (id: string) => {
+  const st = agentsById()[id]?.state;
+  return (st === "working" || st === "starting") && !isSending(id) && !pendingSendsOf(id).some((p) => !p.failed);
+};
 export const pendingSendsOf = (id: string) => pendingSends()[id] ?? NO_SENDS;
 /** Those still on their way (not the ones that failed). */
 export const inFlightSendsOf = (id: string) => pendingSendsOf(id).filter((p) => !p.failed);
@@ -2405,6 +2524,8 @@ async function queueMessage(id: string, text: string, images: string[], again?: 
 /** Queued messages the user took off the list (Edit, Remove, Send Now): not shown again as sent
  * on when they leave it. */
 const takenQueued = new Set<string>();
+/** Told when a queued message was taken back before it went. */
+export const onTakenBack = new Set<(id: string, text: string) => void>();
 /** A queued message taken off the list at once (Edit, Remove, Send Now); back on it if the core
  * couldn't. */
 async function takeQueued<T>(id: string, key: string, failure: string, call: () => Promise<T>): Promise<T | undefined> {
@@ -2431,7 +2552,7 @@ export async function editQueued(id: string, key: string) {
   setDraft(id, composed);
   focusComposer();
   const r = await takeQueued(id, key, "Couldn't edit the message", () => core.call<QueuedMessage | null>("agents.unqueue", { id, key }));
-  if (r) return;
+  if (r) return onTakenBack.forEach((f) => f(id, m.text));
   if (draftOf(id) === composed) {
     setDraft(id, before);
     if (text !== m.text) {
@@ -2441,7 +2562,13 @@ export async function editQueued(id: string, key: string) {
   }
   if (r === null) toast("That message was already sent.", "hint");
 }
-export const removeQueued = (id: string, key: string) => takeQueued(id, key, "Couldn't remove the message", () => core.call("agents.unqueue", { id, key }));
+export async function removeQueued(id: string, key: string) {
+  const m = (agentsById()[id]?.queued ?? []).find((q) => q.key === key);
+  const r = await takeQueued(id, key, "Couldn't remove the message", () => core.call<QueuedMessage | null>("agents.unqueue", { id, key }));
+  // (Null: it had gone already.)
+  if (r && m) onTakenBack.forEach((f) => f(id, m.text));
+  return r;
+}
 /** Send it now: into the CLI's own queue, which runs it after the current turn; shown as on its
  * way until the transcript has it. */
 export async function sendQueuedNow(id: string, key: string) {
@@ -3663,8 +3790,10 @@ async function upload(id: string, key: number, name: string, file: File) {
     id === NEW_DRAFT
       ? await run("Couldn't attach the file", () => core.call<{ path: string }>("files.stage", { name, data }))
       : await putFile(id, name, data);
-  if (r?.path) setAttachments(id, (l) => l.map((a) => (a.key === key ? { ...a, path: r.path } : a)));
-  else dropFailed(id, key);
+  // (Or set aside meanwhile with its draft.)
+  const at = id === NEW_DRAFT && attachmentsOf(ASIDE).some((a) => a.key === key) ? ASIDE : id;
+  if (r?.path) setAttachments(at, (l) => l.map((a) => (a.key === key ? { ...a, path: r.path } : a)));
+  else dropFailed(at, key);
 }
 
 /** What one `agents.putChunk` carries (raw bytes; the daemon takes up to 1 MiB), and the most one

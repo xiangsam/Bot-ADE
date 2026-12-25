@@ -92,6 +92,8 @@ import { PickDown } from "../ui/PickMenu";
 import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
 import { splitQuote, withQuote } from "../lib/quotes";
 import { recommendedAnswer } from "../lib/decisions";
+import { decides } from "../lib/report";
+import { answering, answerSent, AsksStrip } from "./Report";
 import { cancelOut, clearOut, noteSent, originalOf, translateOut, translatesOut, translatingOut } from "../translate";
 import { SendingNote, SendsIn } from "./Translation";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
@@ -698,12 +700,16 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     if (to && !another && inbox) setInboxTarget(null);
     else if (to && !another) setReplyQuote(id, undefined);
     // In the Inbox, an answer clears the decision it answers.
-    if (inbox) answeredIn(to?.id ?? id, to?.decision);
+    const thread = to?.id ?? id;
+    const question = agentById(thread)?.role === "bot" ? answering(thread, text) : undefined;
+    const answered = question ? answerSent(thread, question, text) : undefined;
+    if (!question && inbox && decides(words)) answeredIn(thread, to?.decision);
     noteSent(to?.id ?? id, words, sentIn ? typed : undefined, sentIn);
     const r = await sendMessage(to?.id ?? id, text, images);
+    answered?.(r !== undefined);
     if (r !== undefined && to && to.id !== id) toast(`Sent to ${to.title}`, "info", { label: "Open", run: () => select(to.id) });
     if (r === undefined) {
-      if (to?.decision) markDecision(to.decision, false);
+      if (to?.decision && !answered) markDecision(to.decision, false);
       // (Whichever agent shows now: the Inbox's target, or the thread's own.)
       const newer = inbox ? inboxTarget() : null;
       if (to && to.id !== id && newer && (newer.id !== to.id || newer.quote !== to.quote)) {
@@ -933,6 +939,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   return (
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
       <View class="overflow-hidden rounded-[12px] border border-input bg-card">
+      <AsksStrip thread={props.agent.id} />
       {/* As in Alma, the running step sits on the composer's top edge, part of the same box. */}
       <If when={shownBusy()}>
         <RunningStrip agent={props.agent} />

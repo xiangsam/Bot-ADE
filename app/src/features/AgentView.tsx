@@ -5,7 +5,7 @@ import { Menu } from "nsh/desktop";
 import { shortPath } from "../lib/format";
 import type { Agent } from "../lib/core";
 import { modelLabel } from "../ui/Meter";
-import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, interrupt, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isWorkShown, isWorkOver, setWorkShown, needsBeside, isBrowserShown, toggleBrowser, isScrolled, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
+import { steady, threadKind, agentById, agents, attachPaths, isRemote, machineName, agentOffline, machineBySlug, offlineText, openWebUrl, toast, interrupt, refreshScripts, runScript, scriptsOf, stopScriptRun, type ProjectScript, isChangesShown, isFilesShown, toggleFiles, isSwarmShown, toggleSwarm, isWorkShown, isWorkOver, setWorkShown, needsBeside, isBrowserShown, toggleBrowser, isSidebarShown, refreshGit, select, setViewMode, toggleChanges, toggleSidebar, viewModeOf, worktreeById, rerunSetup, gitStateOf } from "../store";
 import { PrPill } from "./Git";
 import { IconButton } from "../ui/Button";
 import { PickIcon, type PickItem } from "../ui/PickMenu";
@@ -78,7 +78,7 @@ function Toolbar(props: { id: string }) {
   return (
     <View
       desktop={{ windowDrag: true }}
-      class={`h-[52px] flex-row items-center gap-1 border-b bg-background pr-3 transition-colors duration-150 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"} ${chat() && !isScrolled(props.id) ? "border-transparent" : "border-line"}`}
+      class={`h-[52px] flex-row items-center gap-1 bg-background pr-3 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"}`}
     >
       <If when={!isSidebarShown()}>
         <IconButton icon="sidebar" label="Show Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />

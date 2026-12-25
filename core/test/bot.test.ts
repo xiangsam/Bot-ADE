@@ -247,3 +247,13 @@ test("ade reads and sends text with U+2028 and U+2029 whole", async () => {
     server.close();
   }
 });
+
+test("a worker that rested and then ended is no news; one that ended at work, or after a turn not told of, is", async () => {
+  const { workerEvent } = await import("../src/bot.ts");
+  assert.equal(workerEvent({ state: "done", turn: 2 }, "ended", 2), "record");
+  assert.equal(workerEvent({ state: "idle", turn: 2 }, "ended", 0), "record", "a new terminal counts from zero");
+  assert.equal(workerEvent({ state: "done", turn: 2 }, "ended", 3), "ended");
+  assert.equal(workerEvent({ state: "idle", turn: 0 }, "ended", 0), "ended", "it never took its task");
+  assert.equal(workerEvent({ state: "working", turn: 2 }, "ended", 2), "ended");
+  assert.equal(workerEvent({ state: "blocked", turn: 2 }, "ended", 2), "ended");
+});

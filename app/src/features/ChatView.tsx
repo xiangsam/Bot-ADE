@@ -17,7 +17,9 @@ import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { codeSpans, effortText, modelText } from "./Composer";
 import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
-import { selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setScrolled, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
+import { NewsLine, ReportBody } from "./Report";
+import { newsRows, shapeOf, type NewsRow } from "../lib/report";
+import { selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
 import { isLoopback, openPage } from "../lib/web";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
@@ -26,12 +28,13 @@ import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
-import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
+import { WHEEL_LINE, dur, glides, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
 import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
 import { markdownClasses } from "../ui/markdown";
 import { tip } from "../ui/Tip";
+import { TopFade } from "../ui/TopFade";
 
 // Expanded tool / thinking rows, keyed by item id (cells are recycled).
 export const expanded = signal<Record<string, boolean>>({});
@@ -225,7 +228,7 @@ export function noteBody(text: string): string {
 }
 /** The worker a note is about: the id (or its first characters) in "(0fe8e488, …)". */
 export function noteWorker(text: string, ids: readonly string[]): string | undefined {
-  const m = /\(([0-9a-f]{8})[,)]/.exec(text) ?? /ade inspect ([0-9a-f]{8,})/.exec(text);
+  const m = /\(((?:[a-z0-9][a-z0-9-]*:)?[0-9a-f]{8})[,)]/.exec(text) ?? /ade inspect ((?:[a-z0-9][a-z0-9-]*:)?[0-9a-f]{8,})/.exec(text);
   return m ? ids.find((id) => id.startsWith(m[1])) : undefined;
 }
 
@@ -620,7 +623,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   );
 }
 
-function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind; reply?: Reply }) {
+function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind; reply?: Reply; news?: NewsRow }) {
   // Paths of the project's files become links that open in Shepherd's viewer (at the line, if given).
   // In a sub-agent's sheet the files are its agent's: its chat key starts with that agent's id.
   const owner = () => ownerOf(props.agent);
@@ -651,8 +654,22 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     // A link the reply wrote itself, to a file: `[a.ts](src/a.ts:42)`.
     openLinkedFile(owner(), url);
   };
+  // Shepherd's: a worker's news, or a question with options, as a card or a line (lib/report.ts), once
+  // the reply is whole. A find match shows in the text itself.
+  const shape = computed(() => (bot() && props.reply && !props.find?.ranges.length ? shapeOf(props.item(), props.news?.news) : undefined));
+  const stepsMenu = () => (props.news ? [{ label: expanded()[`steps:${props.item().id}`] ? tr("Hide Steps") : tr("Show Steps"), onSelect: () => toggle(`steps:${props.item().id}`) }] : []);
   return (
+    <If when={shape() !== "line"} else={
+      <View class={`${COLUMN()} py-1`}>
+        <NewsLine thread={owner()} text={said()} news={props.news!.news} ts={props.item().ts} onLink={onLink} onMenu={(e) => copyMenu([["Copy Message", said(), "Message"]], stepsMenu())(e)} />
+      </View>
+    }>
     <View class={`${COLUMN()} group py-2`}>
+      <If when={!shape()} else={
+        <View class="overflow-hidden rounded-[14px] border border-border bg-card" onContextMenu={(e) => copyMenu([["Copy Message", said(), "Message"]], stepsMenu())(e)}>
+          <ReportBody thread={owner()} item={props.item().id} text={props.item().text} news={props.news?.news} ts={props.item().ts} onLink={onLink} />
+        </View>
+      }>
       <View class="min-w-0" onContextMenu={(e) =>
           // Built when the menu opens: scanning for code blocks on every streamed chunk costs a reply's length each time.
           copyMenu([["Copy Message", said(), "Message"], ...codeBlocks(said()).map((c, i, all) => [all.length > 1 ? `Copy Code Block ${i + 1}` : "Copy Code Block", c, "Code"] as [string, string, string])])(e)
@@ -674,13 +691,15 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
           }}
         />
       </View>
-      <If when={props.reply?.files.length}>
+      </If>
+      <If when={props.reply?.files.length && !(shape() && props.news)}>
         <EditedFiles agent={owner()} id={props.reply!.prompt?.id ?? props.reply!.parts[0]?.id ?? props.item().id} files={props.reply!.files} cwd={cwd()} />
       </If>
       <If when={props.reply}>
-        <ReplyActions agent={props.agent} reply={props.reply!} />
+        <ReplyActions agent={props.agent} reply={props.reply!} first={stepsMenu()} />
       </If>
     </View>
+    </If>
   );
 }
 
@@ -1716,7 +1735,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply }) {
+export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply; news?: NewsRow }) {
   // Through computeds: the chat's folds and replies are worked out again on each streamed chunk,
   // but a row whose own fold or reply is the same object isn't touched.
   const fold = computed(() => props.fold);
@@ -1727,13 +1746,16 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   // summary stays the same view as the fold opens and closes; only the rows under it come and go.
   // A quiet command (a setting the composer shows) isn't drawn at all.
   const quiet = () => kind() === "command" && quietCommand((props.item() as Extract<ChatItem, { kind: "command" }>).text);
-  const hidden = () => quiet() || (!!fold() && !fold()!.open && !fold()!.head && !fold()!.tail);
+  // What a worker's news made needless: its note and the steps to the reply, until asked for.
+  const news = computed(() => props.news);
+  const needless = () => !!news() && news()!.at !== "reply" && !expanded()[`steps:${news()!.reply}`] && !props.find;
+  const hidden = () => quiet() || needless() || (!!fold() && !fold()!.open && !fold()!.head && !fold()!.tail);
   const body = () => (
           <>
             {kind() === "user" ? (
               <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
             ) : kind() === "assistant" ? (
-              <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={reply()} />
+              <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={reply()} news={news()} />
             ) : kind() === "thinking" ? (
               <ThinkingRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
             ) : kind() === "tool" ? (
@@ -1775,6 +1797,7 @@ const readingAt = new Map<string, { item: string; offset: number }>();
 const HOLD_END_MS = 1500;
 /** ...or this long after opening at most; the user's own scroll lets go at once. */
 const HOLD_END_MAX_MS = 15_000;
+const NO_NEWS: Map<number, NewsRow> = new Map();
 export function ChatView(props: { agentId: string; inset?: number }) {
   const agent = () => agentById(props.agentId);
   const items = () => chatOf(props.agentId);
@@ -1872,7 +1895,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     atId = undefined;
     // In a window opened around an old message: the latest first, then to its end.
     if (laterCount(props.agentId)) await reopenLatest(props.agentId);
-    list?.scrollToEnd({ animated: !reduced() });
+    list?.scrollToEnd({ animated: glides(untracked(firstSeen), untracked(items).length - 1) });
     away.set(false);
     missed.set(false);
     seenCount = items().length;
@@ -1886,7 +1909,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // The bot's face stays at the top: past its profile (or with the profile not loaded), a small
   // bar with it pins there, still acting out its state.
   const pastProfile = signal(false);
-  const pinnedBot = computed(() => agent()?.role === "bot" && items().length > 0 && (pastProfile() || earlierCount(props.agentId) > 0));
+  const pinnedBot = computed(() => agent()?.role === "bot" && threadKind(agent()!) !== "project" && items().length > 0 && (pastProfile() || earlierCount(props.agentId) > 0));
   // The ruler: which of the user's messages is in view (the turn the top of the view is in).
   const width = signal(0);
   const firstSeen = signal(-1);
@@ -1918,7 +1941,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     // Its own scroll, which doesn't count as the user's.
     stepping = Date.now() + 800;
     letGo();
-    list?.scrollToIndex({ index, animated: !reduced(), viewPosition: 0.1 });
+    list?.scrollToIndex({ index, animated: glides(untracked(firstSeen), index), viewPosition: 0.1 });
   };
   keymap.bind(
     {
@@ -1957,8 +1980,11 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   });
   // Find: matches follow the items and the query; the current one is scrolled to and tinted.
   const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));
+  const turnOpen = computed(() => (agent()?.role === "bot" ? (agentState() === "working" || agentState() === "starting") && inTurn(props.agentId) : agentState() === "working" || agentState() === "starting"));
   // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
-  const replies = computed(() => replyEnds(items(), agentState() === "working" || agentState() === "starting", agent()?.cwd));
+  const replies = computed(() => replyEnds(items(), turnOpen(), agent()?.cwd));
+  // Shepherd's: a worker's note and the reply it brought are one.
+  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it)) : NO_NEWS));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();
@@ -1969,7 +1995,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     const it = items()[m[i].index];
     if (it?.kind === "tool" && m[i].start === undefined && !untracked(expanded)[it.id] && !it.title.toLowerCase().includes(findText().trim().toLowerCase())) toggle(it.id);
     letGo();
-    list?.scrollToIndex({ index: m[i].index, animated: !reduced(), viewPosition: 0.3 });
+    list?.scrollToIndex({ index: m[i].index, animated: glides(untracked(firstSeen), m[i].index), viewPosition: 0.3 });
   };
   // A new query starts from the latest match, as chats are read from the end.
   let lastQuery = "";
@@ -2018,6 +2044,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
       <If when={isFindOpen()}>
         <FindBar count={matches().length} current={current()} agentId={props.agentId} />
       </If>
+      <TopFade />
       <List wheelLineHeight={WHEEL_LINE}
         ref={(r: ListRef) => {
           list = r;
@@ -2045,9 +2072,9 @@ export function ChatView(props: { agentId: string; inset?: number }) {
         onViewableItemsChange={(v) => {
           const first = v.viewableItems.reduce((a, t) => Math.min(a, t.index), Infinity);
           firstSeen.set(Number.isFinite(first) ? first : -1);
+          if (untracked(agent)?.role === "bot") setInSight(props.agentId, v.viewableItems.map((t) => (t.item as ChatItem).id));
         }}
         onScroll={(e) => {
-          setScrolled(props.agentId, e.offset.y > 4);
           if (pastProfile() !== e.offset.y > 150) pastProfile.set(e.offset.y > 150);
           const gap = e.contentSize.height - (e.offset.y + e.size.height);
           // Just opened at the end and moved off it by the list itself (rows measured, the window
@@ -2175,7 +2202,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
           </View>
         }
       >
-        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} news={news().get(index())} />}
       </List>
       <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={pinnedBot()} rise={-6}>
@@ -2206,7 +2233,7 @@ function FindBar(props: { count: number; current: number; agentId: string }) {
   });
   keymap.bind({ escape: closeFind }, { when: "notEditing" });
   return (
-    <View class="h-[40px] flex-row items-center gap-2 border-b border-line bg-background px-3" role="search" accessibilityLabel="Find in chat">
+    <View class="h-[40px] flex-row items-center gap-2 bg-background px-3" role="search" accessibilityLabel="Find in chat">
       <View class="h-[26px] max-w-[520px] flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-selection px-2 focus-within:outline-2 focus-within:outline-ring">
         <Icon name="search" size={13} tint={tint("muted-foreground")} />
         <Input
@@ -2405,7 +2432,7 @@ export function TextAction(props: { label: string; onPress: () => void }) {
 
 /** Under a reply: Copy, Retry (the latest, while the agent rests) and More, then when it ended and
  * how long the turn took. More has the other copies and the conversation's actions. */
-function ReplyActions(props: { agent: string; reply: Reply }) {
+function ReplyActions(props: { agent: string; reply: Reply; first?: { label: string; onSelect: () => void }[] }) {
   const a = () => agentById(props.agent);
   const resting = () => a()?.state === "idle" || a()?.state === "done";
   // The prompt's images go again with it; a prompt whose images aren't all here as files can't be retried whole.
@@ -2418,6 +2445,7 @@ function ReplyActions(props: { agent: string; reply: Reply }) {
   // Copy takes what is shown.
   const shown = () => (translated() === "translated" || translated() === "partial" ? parts().map((p) => readText(p.key, p.text)).join("\n\n") : props.reply.text);
   const more = (): PickItem[] => [
+    ...(props.first ?? []).map((m) => ({ ...m, icon: "list" as const })),
     { label: "Copy as Markdown", icon: "copy", onSelect: () => copy(shown(), "Reply") },
     { label: "Copy as Plain Text", icon: "doc", onSelect: () => copy(replyPlain(shown()), "Reply") },
     { type: "separator" },

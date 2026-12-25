@@ -89,6 +89,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play usage" run={openUsage} />
           <Control label="Play broken" run={() => (state.archFails = "git is busy")} />
           <Control label="Play mended" run={() => (state.archFails = "")} />
+          <Control label="Play slow start" run={() => void ((state as any).slowCreate = 1200)} />
           <Control label="Play slow" run={() => (state.archSlow = 300)} />
           <Control label="Play busy" run={play.busy} />
           <Control label="Play send fails" run={() => (state.fail = { "agents.send": "failed" })} />

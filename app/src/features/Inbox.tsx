@@ -4,29 +4,33 @@
 // tools or thinking (each thread's own chat has them); the workers a reply dispatched sit in its
 // bubble. Reply on a bubble answers in its thread, quoting it.
 import { cleanup, computed, effect, List, openUrl, signal, Text, untracked, View, type ListRef } from "nsh";
-import { reduced, WHEEL_LINE } from "../ui/motion";
+import { glides, reduced, WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isDecisionRequest } from "../lib/decisions";
+import { newsOf, shapeOf, type News } from "../lib/report";
+import { NewsLine, quoteFor, ReportBody } from "./Report";
 import { splitAttached } from "../lib/attached";
 import { quotedIn, quoteOf, splitQuote } from "../lib/quotes";
 import { linkFolderFiles } from "../lib/filelinks";
 import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
+import { inTurn, jumpRequest, setInSight, agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
 import { tr } from "../lib/i18n";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { TopFade } from "../ui/TopFade";
 import { AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
 import { Presence } from "../ui/Presence";
 import { autoTranslate, languageLabel, originalOf, shownText as readText } from "../translate";
 
-export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
+/** `working`: its last turn isn't over. */
+export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[]; working?: boolean };
 export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[]; attached?: number }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
+  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
 const MOVING = /^\s*\[ADE\] Your notes move/;
@@ -47,8 +51,21 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       all.push({ b, at: last, src: si, n: n++ });
     };
     const base = { thread: src.id, title: src.title, general: src.general };
+    // A worker's news goes to the reply that ends its turn; two notes answered at once stay a plain update.
+    let news: News | undefined;
+    let last_: Extract<InboxBubble, { kind: "reply" }> | undefined;
+    let lastItem: Extract<ChatItem, { kind: "assistant" }> | undefined;
+    let waiting = false;
+    const settle = () => {
+      if (last_) last_.whole = true;
+      if (news && last_ && !waiting && shapeOf(lastItem!, news)) (last_.news = news), delete last_.tag;
+      waiting = !!news && !last_;
+      news = last_ = undefined;
+    };
     for (const it of src.items) {
       if (it.kind === "user") {
+        settle();
+        news = newsOf(it);
         // The nightly dream: its digest is a result, tagged as the dream's.
         if (isDreamItem(it)) {
           tag = "Dream";
@@ -69,7 +86,8 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(images.length ? { images } : {}), ...(attached ? { attached } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
-        push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) });
+        lastItem = it;
+        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
         workers = [];
         tag = undefined;
       } else if (it.kind === "tool") {
@@ -77,6 +95,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         if (w && !workers.includes(w)) workers = [...workers, w];
       }
     }
+    if (!src.working) settle();
     // Workers dispatched in a turn that hasn't replied yet: their own bubble.
     if (workers.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers });
   });
@@ -102,7 +121,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   const threads = computed(() => botThreads().filter((t) => t.id === props.agentId));
   const bubbles = computed(() =>
     inboxBubbles(
-      threads().map((t) => ({ id: t.id, title: threadLabel(t), general: t.id === props.agentId, items: chatOf(t.id) })),
+      threads().map((t) => ({ id: t.id, title: threadLabel(t), general: t.id === props.agentId, items: chatOf(t.id), working: inTurn(t.id) })),
     ),
   );
   // The decisions still open, by thread: an answer sent to one clears it (see answeredIn).
@@ -120,6 +139,11 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   let near = true;
   // Shepherd's face stays at the top once its profile has scrolled away.
   const pastProfile = signal(false);
+  /** (Not over a card, whose words fill the width.) */
+  const cardShows = signal(false);
+  let cardTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(cardTimer));
+  let firstSeen = -1;
   // Only the latest bubbles are laid out: the timeline of every thread is long. Reaching the top
   // shows the step before (all held already, so at once); a list draws only the rows in view.
   const shown = signal(INBOX_STEP);
@@ -175,7 +199,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
         near = false;
         setTimeout(() => {
           const index = untracked(visible).findIndex((x) => x.key === key);
-          if (index >= 0) list?.scrollToIndex({ index, animated: !reduced(), viewPosition: 0.2 });
+          if (index >= 0) list?.scrollToIndex({ index, animated: glides(firstSeen, index), viewPosition: 0.2 });
           setTimeout(() => flash(key), reduced() ? 60 : 350);
         }, 50);
         return true;
@@ -186,12 +210,29 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     }
     return false;
   };
+  // Sent to one of its messages (a question that waits, a search).
+  let jumped = untracked(jumpRequest)?.n;
+  effect(() => {
+    const j = jumpRequest();
+    if (!j || j.agent !== props.agentId || j.n === jumped) return;
+    const all = bubbles();
+    const at = all.findIndex((b) => b.key === `${j.agent}:${j.item}`);
+    if (at < 0) return;
+    jumped = j.n;
+    if (all.length - at > untracked(shown)) shown.set(all.length - at + 5);
+    near = false;
+    setTimeout(() => {
+      const index = untracked(visible).findIndex((b) => b.key === all[at]!.key);
+      if (index >= 0) list?.scrollToIndex({ index, animated: glides(firstSeen, index), viewPosition: 0.2 });
+    }, 50);
+  });
   const reply = (b: InboxBubble) => {
-    setInboxTarget({ id: b.thread, title: b.general ? "Shepherd" : b.title, quote: quoteOf(b.text) || undefined, bubble: b.key, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
+    setInboxTarget({ id: b.thread, title: b.general ? "Shepherd" : b.title, quote: (b.kind === "reply" ? quoteFor(b.text) : quoteOf(b.text)) || undefined, bubble: b.key, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
     focusComposer();
   };
   return (
     <View class="flex-1">
+    <TopFade />
     <List
       ref={(r: ListRef) => (list = r)}
       wheelLineHeight={WHEEL_LINE}
@@ -201,6 +242,14 @@ export function InboxView(props: { agentId: string; inset?: number }) {
       contentClass="pb-4 pt-2"
       each={visible()}
       keyExtractor={(b) => b.key}
+      onViewableItemsChange={(v) => {
+        const now = v.viewableItems.map((t) => t.item as InboxBubble);
+        setInSight(props.agentId, now.map((b) => b.key));
+        firstSeen = v.viewableItems.reduce((a, t) => Math.min(a, t.index), Infinity);
+        // (Once the view rests: the face doesn't blink as cards pass.)
+        clearTimeout(cardTimer);
+        cardTimer = setTimeout(() => cardShows.set(now.some((b) => b.kind === "reply" && !!b.whole && shapeOf(b.text, b.news) === "card")), 150);
+      }}
       estimatedItemSize={90}
       initialScrollAtEnd
       maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120, animated: true }}
@@ -275,7 +324,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
       )}
     </List>
     <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
-      <Presence when={pastProfile() && bubbles().length > 0} rise={-6}>
+      <Presence when={pastProfile() && !cardShows() && bubbles().length > 0} rise={-6}>
         <BotBar agentId={props.agentId} />
       </Presence>
     </View>
@@ -344,7 +393,26 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
     if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
     openLinkedFile(props.b.thread, url);
   };
+  const item = () => props.b.key.slice(props.b.thread.length + 1);
+  const shape = computed(() => (props.b.whole ? shapeOf(props.b.text, props.b.news) : undefined));
+  const end = () => (
+    <View class="flex-row items-center">
+      <TranslateButton parts={[{ key: props.b.key, text: props.b.text }]} />
+      <View role="button" focusable accessibilityLabel={`Reply${props.b.general ? "" : ` in ${props.b.title}`}`} onPress={() => props.onReply(props.b)} class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring">
+        <Icon name="chat" size={12} tint={tint("muted-foreground")} />
+        <Text class="text-[12px] text-muted-foreground">{tr("Reply")}</Text>
+      </View>
+    </View>
+  );
   return (
+    <If when={!shape() || props.b.workers.length > 0} else={
+      <If when={shape() === "card"} else={<NewsLine thread={props.b.thread} text={readText(props.b.key, props.b.text)} news={props.b.news!} ts={props.b.ts} onLink={onLink} />}>
+        <View class={`overflow-hidden rounded-[14px] border ${replying() ? "border-primary" : "border-border"} bg-card`}>
+          <Flash id={props.b.key} />
+          <ReportBody thread={props.b.thread} item={item()} text={props.b.text} news={props.b.news} ts={props.b.ts} onLink={onLink} end={end()} />
+        </View>
+      </If>
+    }>
     <View class={`max-w-[92%] gap-2 self-start rounded-[14px] border px-4 py-3 ${replying() ? "border-primary" : "border-border"} bg-card`}>
       <Flash id={props.b.key} />
       <If when={!props.b.general || props.b.tag}>
@@ -408,6 +476,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
         </View>
       </If>
     </View>
+    </If>
   );
 }
 

@@ -230,16 +230,15 @@ export function BrowserPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Browser"
-      class="h-full border-l border-sidebar-border bg-sidebar"
+      class="h-full border-l border-line bg-background"
       style={{ width: shownPaneWidth("browser") }}
-      macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
     >
       <PaneResizer pane="browser" label="Browser width" />
       <View class="flex-row items-center gap-0.5 border-b border-line px-2 pb-2.5 pt-2.5">
         <IconButton icon="chevron-left" label="Back" size="small" tone="muted" disabled={!showing() || !page()?.back} onPress={() => view?.goBack()} />
         <IconButton icon="chevron-right" label="Forward" size="small" tone="muted" disabled={!showing() || !page()?.forward} onPress={() => view?.goForward()} />
         <IconButton icon={showing() && page()?.loading ? "close" : "refresh"} label={showing() && page()?.loading ? "Stop Loading" : "Reload"} size="small" tone="muted" disabled={!page() || off()} onPress={reload} />
-        <View class="mx-1 h-[26px] min-w-0 flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-field px-2">
+        <View class="mx-1 h-[26px] min-w-0 flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-selection px-2">
           {/* Whose localhost it is, always said for another machine's. */}
           <If when={remote()}>
             <Text class="max-w-[90px] shrink-0 text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={tip(`Pages open from ${machine()}`)}>

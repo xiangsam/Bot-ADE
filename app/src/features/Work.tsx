@@ -66,6 +66,7 @@ import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 import { Segmented } from "../ui/Segmented";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { TopFade } from "../ui/TopFade";
 import { tip } from "../ui/Tip";
 import { agentMenu } from "./actions";
 import { BotDocsView, lastNight, ProjectNotesView, RoutinesView } from "./BotHub";
@@ -91,14 +92,13 @@ export function WorkPane(props: { id: string }) {
   return (
     <View
       accessibilityLabel={tr("Work")}
-      class={`h-full bg-sidebar ${isWorkOver() ? "min-w-0 flex-1" : "border-l border-sidebar-border"}`}
+      class={`h-full bg-background ${isWorkOver() ? "min-w-0 flex-1" : ""}`}
       style={{ width: isWorkOver() ? undefined : shownPaneWidth("work") }}
-      macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
     >
       <If when={!isWorkOver()}>
         <PaneResizer pane="work" label={tr("Work width")} />
       </If>
-      <View class="h-[40px] flex-row items-center px-3">
+      <View class="h-[44px] flex-row items-center px-3">
         <If when={tabs().length > 1} else={<Text role="header" class="px-1 text-[13px] font-semibold text-foreground">{tr("Work")}</Text>}>
           <Segmented<WorkTab> label={tr("Work")} value={tab()} onChange={setWorkTab} options={tabs().map((t) => ({ value: t, label: tr(TAB_TITLES[t]) + (t === "rules" && suggested() ? ` · ${suggested()}` : "") }))} />
         </If>
@@ -171,7 +171,8 @@ function WorkTabView(props: { id: string }) {
     void sendMessage(bot()!.id, "Tidy up: read `ade overview`, then tell me which agents look finished, stale or duplicated and could be archived, and which need me. Don't archive anything until I say so.");
   return (
     <If when={!open()} else={<Peek thread={props.id} agent={open()!} />}>
-      <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 pb-6">
+      <TopFade />
+      <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 pb-6 pt-1">
         <If when={none()}>
           <View class="gap-1 px-4 pt-4">
             <Text class="text-[13px] font-medium text-foreground">{tr("No work yet")}</Text>
@@ -462,6 +463,7 @@ function Peek(props: { thread: string; agent: Agent }) {
         </View>
         <IconButton icon="chat" label={tr("Open Full Chat")} size="small" tone="muted" onPress={() => select(a().id)} />
       </View>
+      <TopFade />
       <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 px-4 pb-4 pt-1">
         <View class="gap-0.5">
           <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }} tooltip={tip(shortPath(a().cwd))}>{meta()}</Text>
@@ -492,7 +494,7 @@ function Peek(props: { thread: string; agent: Agent }) {
           </View>
         </If>
       </Scroll>
-      <View class="gap-1 border-t border-line px-3 pb-3 pt-2.5">
+      <View class="gap-1 px-3 pb-3 pt-1">
         <If when={waiting()}>
           <Text class="px-1 text-[11px] text-faint">{tr("Sent when its turn ends: %{n}", { n: waiting() })}</Text>
         </If>

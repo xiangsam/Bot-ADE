@@ -64,6 +64,8 @@ export interface Place {
   /** Another machine's slug; undefined on this Mac. */
   machine?: string;
   scratch?: boolean;
+  /** Start in that very folder (a worktree's), never in a new worktree of it. */
+  here?: boolean;
 }
 
 /** The workspace in view: the selected agent's (its repository, not its worktree), else the chosen
@@ -113,7 +115,7 @@ export function newIn(provider: ProviderId, place: Place | undefined) {
   if (place?.machine && machineBySlug(place.machine)?.state !== "online") return void toast(`${machineName(place.machine)}: ${awayWord(place.machine)}`);
   lastProvider.set(provider);
   if (provider === "shell" && place) return void startIn(provider, place);
-  startNewAgent(place && installedOn(provider, place.machine) ? { path: place.path, machine: place.machine, scratch: place.scratch } : undefined);
+  startNewAgent(place && installedOn(provider, place.machine) ? { path: place.path, machine: place.machine, scratch: place.scratch, here: place.here } : undefined);
 }
 
 /** ⌘N: the last CLI, in the workspace in view. */
@@ -176,11 +178,11 @@ export function newMenuItems(): PickItem[] {
   ];
 }
 
-/** A worktree's row: each CLI, started in that worktree. */
+/** A worktree's row: each CLI, its start screen for that worktree. */
 export function startInWorktreeItems(w: { path: string; repoName: string; machine?: string }): PickItem[] {
-  const place: Place = { path: w.path, name: w.repoName, machine: isLocalSlug(w.machine) ? undefined : w.machine };
+  const place: Place = { path: w.path, name: w.repoName, machine: isLocalSlug(w.machine) ? undefined : w.machine, here: true };
   const offline = !!place.machine && machineBySlug(place.machine)?.state !== "online";
-  return PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({ label: p.label, disabled: offline, onSelect: () => void startIn(p.id, place) }));
+  return PROVIDERS.filter((p) => installedOn(p.id, place.machine)).map((p) => ({ label: p.label, disabled: offline, onSelect: () => newIn(p.id, place) }));
 }
 
 /** A dialog's field that opens a list of choices, as wide as the field. */
@@ -220,7 +222,8 @@ export function FieldSelect(props: { a11y: string; label: string; icon?: IconNam
   );
 }
 
-/** New Workspace: a folder on this Mac or on a paired machine, and the CLI to start there. */
+/** New Workspace: a folder on this Mac or on a paired machine, and the CLI whose start screen opens
+ * there (a terminal opens at once). */
 export function NewWorkspaceDialog() {
   // On the machine of the agent in view, when it can start there now.
   const inView = placeInView();
@@ -259,8 +262,13 @@ export function NewWorkspaceDialog() {
   const ready = () => !busy() && !machineAway() && (remote() ? remoteDir().ok : !!folder());
   const create = async () => {
     if (!ready()) return;
-    busy.set(true);
     const path = remote() ? remoteDir().path : folder();
+    // A coding agent: its start screen there. Nothing runs until its first message.
+    if (provider() !== "shell") {
+      lastProvider.set(provider());
+      return startNewAgent({ path, machine: remote() ? machine() : undefined });
+    }
+    busy.set(true);
     // Cancel may close the dialog meanwhile: the agent still starts (or its failure is toasted).
     const a = await startIn(provider(), { path, name: path.split("/").pop() ?? path, machine: remote() ? machine() : undefined });
     if (gone) return;
@@ -348,7 +356,7 @@ export function NewWorkspaceDialog() {
       </View>
       <View class="flex-row items-center justify-end gap-2">
         <Button label="Cancel" onPress={() => setNewWorkspaceOpen(false)} />
-        <Button label={busy() ? "Starting…" : "Create"} variant="prominent" disabled={!ready()} onPress={() => void create()} />
+        <Button label={busy() ? "Starting…" : provider() === "shell" ? "Create" : "Continue"} variant="prominent" disabled={!ready()} onPress={() => void create()} />
       </View>
     </Dialog>
   );

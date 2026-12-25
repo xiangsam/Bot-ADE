@@ -264,16 +264,74 @@ test("no map: a press starts it with whom you pick, once, and the diagram shows 
   await app.waitFor("text:None of 11 blocks");
 });
 
-test("Update Map by a new agent: started in that folder, the page stays", async () => {
+test("Update Map by a new agent: its start screen, the request written, in that folder; the page knows who is at it", async () => {
   const app = await open("test/ArchHarness.tsx", OPTS);
   await show(app, "Fix the login form");
   await app.waitFor("text:2 things to fix in the map");
   await app.press("label:Update Map…");
   await choose(app, "New Agent");
+  await app.waitUntil(() => read(app, "empty") === "[update] the architecture map");
+  expect(read(app, "page")).toBe(null);
+  expect(read(app, "creates")).toEqual([]);
+  // In the folder itself: no choice of a new worktree.
+  expect(app.shows("label:/^Starts in /")).toBe(false);
+  expect(app.shows("text:Look over the request, then send it. Nothing runs until you do.")).toBe(true);
+  await app.type("label:First message for Claude Code", " Keep it short.");
+  await app.press("label:Start Claude Code");
   await app.waitUntil(() => read(app, "creates").length === 1);
-  expect(read(app, "creates")[0]).toEqual(["/home/ade/app", "", "[update] the architecture map"]);
-  await app.waitFor("text:Claude Code is at it");
+  expect(read(app, "creates")[0]).toEqual(["/home/ade/app", "", "[update] the architecture map Keep it short."]);
+});
+
+test("a request left on the start screen goes with its place; Back returns, and a draft from before is back", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await show(app, "Fix the login form");
+  const ask = async () => {
+    await app.press("label:Update Map…");
+    await choose(app, "New Agent");
+    await app.waitUntil(() => read(app, "empty") === "[update] the architecture map");
+  };
+  await app.waitFor("text:2 things to fix in the map");
+  await ask();
+  await app.press("label:Back");
+  await app.waitUntil(() => read(app, "page") === "/home/ade/app");
+  expect(read(app, "empty")).toBe("");
+  // Changed by the user: theirs, kept.
+  await ask();
+  await app.type("label:First message for Claude Code", " Mine.");
+  await app.press("label:Back");
+  await app.waitUntil(() => read(app, "page") === "/home/ade/app");
+  expect(read(app, "empty")).toBe("[update] the architecture map Mine.");
+  // Set aside while another request is there, back once that one is dropped.
+  await ask();
+  await app.press("label:Back");
+  await app.waitUntil(() => read(app, "empty") === "[update] the architecture map Mine.");
+  expect(read(app, "creates")).toEqual([]);
+});
+
+test("Back while the request's agent starts: what was sent doesn't come back, the page stays, the draft does", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await show(app, "Fix the login form");
+  await app.waitFor("text:2 things to fix in the map");
+  const ask = async () => {
+    await app.press("label:Update Map…");
+    await choose(app, "New Agent");
+    await app.waitUntil(() => read(app, "empty") === "[update] the architecture map");
+  };
+  // A draft of the user's, set aside.
+  await ask();
+  await app.type("label:First message for Claude Code", " Mine.");
+  await app.press("label:Back");
+  await app.waitUntil(() => read(app, "empty") === "[update] the architecture map Mine.");
+  await ask();
+  await app.type("label:First message for Claude Code", " Short.");
+  await app.press("label:Play slow start");
+  await app.press("label:Start Claude Code");
+  await app.press("label:Back");
+  await app.waitUntil(() => read(app, "creates").length === 1);
+  await new Promise((r) => setTimeout(r, 1800));
+  expect(read(app, "creates")[0][2]).toBe("[update] the architecture map Short.");
   expect(read(app, "page")).toBe("/home/ade/app");
+  expect(read(app, "empty")).toBe("[update] the architecture map Mine.");
 });
 
 test("the layout: who uses stands above who is used, nothing overlaps, at any width", () => {

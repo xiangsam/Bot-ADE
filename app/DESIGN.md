@@ -7,6 +7,11 @@ ADE should feel like a native Mac app: quiet chrome, content first, and system m
 - **Surfaces:** `background` (content), `sidebar` (vibrant `sidebar` material behind it), `popover` (dialogs), `popover-glass` over an AppKit material (the command palette: `popover`; toasts: `hudWindow`), `card`, `well`, `field`, `code`, `terminal`. In-process test screenshots draw no materials, so glass surfaces look flatter and more see-through there than on screen.
 - **Text:** `foreground`, `muted-foreground` (secondary), `faint` (tertiary/placeholder).
 - **Lines:** `border` (control edges), `line` (hairline separators), `sidebar-border`.
+- **No crossing lines (v0.18.122):** the one full-length line in the window is the sidebar's edge. A page's header has
+  none under it: what scrolls beneath fades out over 16 pt (`ui/TopFade.tsx`). The side panes stand on the chat's own ground
+  (`background`, no material) with no line at their edge, header or field; space sets them apart, and their edge shows under
+  the pointer, where it can be dragged. Only the Browser keeps its edge and header line, since a web page needs a frame. Lines
+  are for inside a card, or between two lists that scroll apart.
 - **Interaction:** `hover`, `pressed`, `selection`, `ring`, `primary` (#007aff / #0a84ff).
 - **State:** `success` (done), `warning` (needs you), `info` (working), `destructive` (error), plus a `-tint` for each; `merged` (a merged pull request, purple as on GitHub).
 - **Radii:** 6 for controls and rows, 8 for fields and tiles, 10 for toasts, 14 for cards and dialogs, 18 for bubbles, 20 for the composer, and full for pills.
@@ -32,7 +37,7 @@ Colours come only from tokens, never from literal hex in components. Icons are c
   - A breadcrumb: the project in muted 13 pt, a faint "/", then the title in medium 13 pt with a ⌄. The title is a pull-down with the agent's actions, and its tooltip gives harness · model · mode · path.
   - A worktree agent's branch follows (glyph and name), as a pull-down with the worktree's actions. "Needs you" or "Failed" appears as plain coloured text.
   - At the right: Interrupt while working, then Chat and Terminal as two line icons (the current one sits on a soft square), then Changes (±).
-  - The hairline under it appears once the chat scrolls.
+  - No hairline under it: the chat fades out as it scrolls beneath (`TopFade`).
 - **Chat column:** max 780 pt with 28 pt padding, centred and shared by the composer, prompt card and ended bar so their edges line up. User messages are right-aligned light-grey bubbles (`bubble` #f0f0f2) with dark text. Assistant messages are plain left-aligned markdown with no mark, as in Alma. Tool and thinking rows are plain muted 13 pt lines (faint glyph, text, chevron) with no frame, aligned with the text, and open in place. Once a stretch of two or more tool and thinking rows is over (text, a message or the end of the turn followed it), it folds into one such line: "Ran 4 commands, edited 2 files, 1 other step · 1m 12s ›", with "· 1 failed" in red when a step failed. The stretch the agent is still in stays open while it grows. The chevron opens a fold in place (the summary line stays at its head), and Find opens one when it lands on a match inside. Tools, thinking, commands and system notes are compact rows that expand.
 - **Composer:** Alma's plain box: a 12 pt-radius rectangle with a 1 px `input` border on white, and a two-line 14 pt field ("Message Claude Code"). Its 36 pt footer shows the model and mode in muted 12 pt at the left (the harness name when no model was chosen), then the context meter, then a 26 pt round send button: dark when there is something to send or something to stop, otherwise a soft grey disc with a faint arrow. When the CLI is blocked, the prompt card shows above it and the composer dims to 60 %.
 - **Prompt card:** the question's first line is the semibold title. Its context lines (environment, reason) sit 4 pt below it as muted 12/16 pt text, clamped at 4 lines. A `$ command` gets its own monospaced block tinted 5 % foreground (visible on the card in both schemes). The block is never clamped. Past 124 pt it scrolls, with the last visible line cut through so it reads as partial, and a muted "N lines · scroll to see all" caption shows until it has been scrolled to the end, so an approval never looks shorter than what will run. Backtick-quoted parts of option labels render monospaced.
@@ -51,7 +56,7 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 | Sidebar row (new agent only, not launch or search) | fade + rise 6 pt | base |
 | Status dot (working) | breathing opacity 1 → .45 loop | 1.6 s |
 | Disclosure chevron | rotate 0 → 90° | fast |
-| Toolbar hairline | colour fade on scroll | 150 ms |
+| Side pane edge | fade in under the pointer | 150 ms |
 | Terminal attaching overlay | appears after a 150 ms delay | — |
 | Composer dim (blocked) | opacity 1 → .6 | 200 ms |
 | Spinner (tool running) | rotating arc | 0.9 s/turn |
@@ -115,7 +120,7 @@ An agent can work in its own git worktree: its own checkout and branch beside th
   - **Merge** is offered only when the branch has commits, nothing uncommitted and isn't merged. It confirms, then merges `--no-ff` in the repo's own checkout. That checkout must have the base checked out, with no uncommitted tracked changes. A merge that conflicts is aborted, leaving everything as it was, with a message to have the agent merge the base first.
   - **Remove** confirms with what is at stake ("2 uncommitted files and 3 commits not merged"). It archives the worktree's agents, ends its terminals, runs teardown and deletes the folder. The branch is deleted only when ADE made it and it is merged (`git branch -d`). If teardown fails, the folder is kept and the reason shown.
 - **Archive:** archiving the last agent in a worktree says what the worktree holds and offers **Keep Worktree** or **Remove Worktree**. An archived agent remembers its worktree. Restoring it after the worktree was removed makes it again on the same branch at the same path, so the CLI finds its conversation.
-- **Changes inspector (⌥⌘0, the ± toolbar button, View ▸ Show Changes):** a 360 pt panel on the `sidebar` material to the right of chat or terminal. A worktree agent gets a **Branch / Uncommitted** segmented control (default Branch: everything since it started, committed or not); others show "Uncommitted Changes".
+- **Changes inspector (⌥⌘0, the ± toolbar button, View ▸ Show Changes):** a 360 pt panel to the right of chat or terminal. A worktree agent gets a **Branch / Uncommitted** segmented control (default Branch: everything since it started, committed or not); others show "Uncommitted Changes".
   - A summary line ("2 files · +5 −1 · since main").
   - A file list: an A/M/D/R mark (green added, red deleted), name, muted folder, and +n −n in tabular figures. Its context menu offers Open, Reveal in Finder and Copy Path.
   - Below the list, the selected file's diff in the chat's diff style, capped at 4,000 lines.
@@ -379,6 +384,20 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   reply taken back to edit has its quote in the reply bar again. The composer's top edge says "Replying to
   <thread>" over one line of the quote. The message ruler and ↑ use the user's own words, without the quote.
 
+- **Reports as cards** (lib/report.ts, features/Report.tsx; in threads and the main chat): Shepherd writes a
+  worker's news in a fixed Markdown shape (core `bot.ts`, "Telling the user"): the outcome in bold on its own
+  line, up to three "Label: fact" lines, then "Needs your call: …" with Option A / B lines. The app draws it as
+  a card: worker and state, outcome (15/22 semibold), facts in two columns, the question with its options as
+  buttons (recommended: blue edge and tag), then Full Report (the worker's reply as it was then), Open Pull
+  Request, Review Changes. One plain sentence is routine news: a small row, no card. A reply not in the shape
+  stays text, and parts that don't fit show as text in the card. Find shows the text itself.
+- The note and steps that led to a card or row are hidden; Show Steps (More, or a right-click) has them. Two
+  notes answered by one reply keep both. A worker that rested and then ended sends no note.
+- **Answering:** a press sends "Option A: …" at once, with the outcome quoted if more was said since; the card
+  then says what was chosen, with Choose Again. It ignores presses in its first 0.35 s, and gives the options
+  back if sending failed. Commands a worker asks to run are never here, only in the Work pane.
+- **Waiting questions** have a strip on the message field's top edge (the oldest, up to 7 days) while they
+  aren't the last thing in view: a press goes there, × marks it answered.
 - **Notes:** PROJECTS.md has a section per project, kept by its thread; MEMORY.md is about the user.
   Notes from before that layout are moved once (core/src/notes.ts): when Shepherd runs today's guide and
   it and the user have rested for two minutes, ADE asks it to sort them, standing rules becoming suggested
@@ -732,3 +751,29 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - All its words are in the Chinese dictionary, what the core finds wrong in the map too (each problem carries its wording and values,
   `say`); `core/test/words.test.ts` fails on one that isn't. Names and descriptions show as the map has them.
 - Work is asked of an agent **you pick** (a new one, or one already here). **Change…** writes into a message field and sends nothing.
+
+## Starting an agent
+
+- **A new coding agent always begins on its start screen**, where the CLI, model, mode and first message are
+  seen before anything runs: from New Agent, New Workspace (Continue), New Agent in This Worktree, and the
+  architecture page's Create, Update, Convert and Tidy with New Agent (the request is written in the field, to
+  look over and send). Work on the architecture and in a worktree starts in that very folder: the New
+  Worktree choice isn't offered. A terminal opens at once. An agent that is there already is asked directly.
+- **Back** (and Escape) returns to the agent or map it was opened from. A request ADE wrote there says so ("Nothing runs until you
+  do") and goes with its place: left as it was, it is dropped with another place or on the way back, and the draft it set aside
+  returns. One the user changed is kept.
+
+## Whose answer it is (v0.18.122)
+
+- An answer belongs to the question it quotes, else to the one right above, else, when it names an option, to the only one open.
+  A command and a question back settle nothing. "Answer in Your Own Words" quotes the question, so it always finds its card.
+- Closed at once when sent; open again if it can't be sent or is taken out of the queue. Choose Again takes a queued answer back; one
+  already read is followed by "Option B … (instead of Option A)".
+- The strip over the field names only questions that are out of sight. Outside the thread its amber dot stays for a question with
+  options whatever news follows, for seven days (`lastAsk` in the core).
+- Pressing an option clears a reply begun to that question. Files wait with the draft that is set aside.
+
+## Jumps (v0.18.122)
+
+- A list glides to a row only over six rows or fewer; further, it is there at once (`glides` in `ui/motion.ts`). After a long
+  glide nsh 0.10 leaves words of the rows it passed painted over those it lands on. Every jump in a chat goes by it.

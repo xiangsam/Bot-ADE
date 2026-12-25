@@ -648,3 +648,34 @@ test("ade overview --project keeps one project's rows", () => {
   assert.equal(ofProject(rows, undefined), rows);
   assert.throws(() => ofProject(rows, true), /needs a project's name/);
 });
+
+test("a thread's question with options stays pointed out behind workers' news, until it is answered", async () => {
+  const { mgr } = await world();
+  const general = await mgr.ensureBot();
+  const s = mgr.sessions.get(general.id);
+  const ts = new Date().toISOString();
+  const ASK = (q: string) => `**${q} is done**\n\n**Needs your call: Merge ${q}?**\n- **Option A** (recommended): Merge\n- **Option B**: Wait`;
+  const say = (...rows: [string, string, string?][]) => {
+    const items = rows.map(([kind, text, at], i) => ({ id: `i${i}`, kind, text, ts: at ?? ts }));
+    s.order = items.map((x) => x.id);
+    s.items = new Map(items.map((x) => [x.id, x]));
+    return (mgr.lastAsk(s) as string | undefined)?.split(":").at(-1);
+  };
+  const NEWS: [string, string][] = [["user", "[ADE] Worker “x” (1a2b3c4d, app) finished its turn."], ["assistant", "Merged; 6 files changed."]];
+  assert.equal(say(["assistant", ASK("one")]), "i0");
+  assert.equal(say(["assistant", ASK("one")], ...NEWS), "i0");
+  assert.equal(say(["assistant", ASK("one")], ["user", "What does that mean?"], ["assistant", "It is safe."]), "i0");
+  assert.equal(say(["assistant", ASK("one")], ["user", "go ahead"], ["assistant", "Merged."]), undefined);
+  assert.equal(say(["assistant", ASK("one")], ["user", "Option A: Merge"], ["assistant", "Merged."]), undefined);
+  // One of two answered: the other still waits.
+  assert.equal(say(["assistant", ASK("one")], ["assistant", ASK("two")], ["user", "Option A: Merge"], ...NEWS), "i0");
+  // The older of two answered by its quote: the newer still waits.
+  assert.equal(say(["assistant", ASK("one")], ["assistant", ASK("two")], ["user", "> one is done\n\nOption A: Merge"], ...NEWS), "i1");
+  // What the app shows as no card: in a code block, without a colon, an option twice.
+  for (const t of ["```\n" + ASK("one") + "\n```", "Needs your call: pick\nOption A is fast\nOption B is not", "Needs your call: pick\n- Option A: x\n- Option A: y", "Needs your call: pick\n```\nx\n```\n- Option A: x\n- Option B: y"]) assert.equal(say(["assistant", t], ...NEWS), undefined, t);
+  // Old, or only words that sound like a question: not behind later news.
+  assert.equal(say(["assistant", ASK("one"), "2020-01-01T00:00:00Z"], ...NEWS), undefined);
+  assert.equal(say(["assistant", "Option A: ship now. Option B: wait."], ...NEWS), undefined);
+  mgr.markDecision(`${general.id}:i0`, true);
+  assert.equal(say(["assistant", ASK("one")], ...NEWS), undefined);
+});

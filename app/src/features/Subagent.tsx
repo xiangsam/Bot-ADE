@@ -82,7 +82,7 @@ export function SubagentSheet() {
       style={{ height: windowState()?.contentBounds.size.height ?? 820 }}
     >
       {/* One row, as the agent's own toolbar: its state, the way back and its name, what it is. */}
-      <View desktop={{ windowDrag: true }} class="h-[52px] flex-row items-center gap-2 border-b border-line pl-4 pr-3">
+      <View desktop={{ windowDrag: true }} class="h-[52px] flex-row items-center gap-2 pl-4 pr-3">
         <View class="w-[14px] items-center">
           <If when={status() === "running"} else={<Icon name={status() === "stopped" ? "close" : "check"} size={12} weight={2} tint={tint(status() === "stopped" ? "destructive" : "success")} />}>
             <Spinner size={11} />

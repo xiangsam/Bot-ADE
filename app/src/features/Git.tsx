@@ -119,7 +119,7 @@ export function GitBar(props: { agent: Agent }) {
     else if (!busy()) void doPush();
   });
   return (
-    <View class="min-h-[44px] flex-row items-center gap-2 border-t border-line px-3 py-2">
+    <View class="min-h-[44px] flex-row items-center gap-2 px-3 py-2">
       <View class="min-w-0 flex-1">
         <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
           {next().reason ??

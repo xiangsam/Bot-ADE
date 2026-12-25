@@ -1,18 +1,18 @@
 // Empty state, command palette and toasts.
-import { openUsage } from "./Usage";
+import { isUsageOpen, openUsage } from "./Usage";
 import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { installedOn, lastProvider, newScratch, startHere } from "./NewMenu";
-import { createSwarm, newAsSwarm, noSwarmsText, swarmsOn, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm } from "../store";
+import { createSwarm, newAsSwarm, noSwarmsText, swarmsOn, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm, isArchiveOpen, isNewWorkspaceOpen, isResumeOpen } from "../store";
 import { swarmTask } from "../lib/swarms";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, mentionText } from "../lib/mentions";
 import { keyLabel, shortcutOf } from "../lib/commands";
 import { modelItems, modelPickLabel } from "./ModelPicker";
 import { gitStep } from "./Git";
-import { setShortcutsOpen } from "./Shortcuts";
+import { isShortcutsOpen, setShortcutsOpen } from "./Shortcuts";
 import { AttachmentChips } from "./Composer";
 import { cancelOut, clearOut, noteSent, translateOut, translatesOut, translatingOut } from "../translate";
 import { SendingNote, SendsIn } from "./Translation";
@@ -57,7 +57,7 @@ import { steady,
   type SettingsPane,
   toastList,
   viewModeOf,
-  stageOn, startingNew, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, isWorkShown, setWorkShown, toggleBrowser, toggleArch, archShown, archTarget, archProjects, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, placeKey, workspaces, machineName, type StartPlace } from "../store";
+  stageOn, startingNew, startPlaceUsed, startAsk, startAskSent, startGoes, dropStartAsk, canGoBack, goBack, worktreeList, selectedAgentId, type ToastAction, isSidebarShown, toggleSidebar, emptyDraft, setMessageFocus, branchesOf, lastWhere, setLastWhere, openFind, pinAgent, showChanges, isWorkShown, setWorkShown, toggleBrowser, toggleArch, archShown, archTarget, archProjects, showArch, cycleMode, cyclesMode, loadModels, launchModelOf, launchModeOf, setLaunchFor, modesOn, machineLists, loadMachineLists, closeSettings, launchEffortOf, launchFastOf, effortsFor, fastOffered, type ToastTone, dockToasts, toastsDocked, agentOffline, startPlace, placeKey, workspaces, machineName, type StartPlace } from "../store";
 import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
@@ -65,8 +65,9 @@ import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { archiveAsks, confirmArchive, isInbox } from "./actions";
 import { modeIcon } from "../lib/modeicons";
-import { cliMissing, showInstall, Welcome } from "./Welcome";
+import { cliMissing, isInstallOpen, showInstall, Welcome } from "./Welcome";
 import { tip } from "../ui/Tip";
+import { tr } from "../lib/i18n";
 
 export function EmptyState() {
   const m = createMotion(reduced() ? undefined : { initial: { opacity: 0, translateY: 8 } });
@@ -103,7 +104,28 @@ export function EmptyState() {
   const folder = () => place()?.path ?? "";
   const machine = () => place()?.machine;
   const scratch = () => !!place()?.scratch;
-  const placeName = () => (scratch() ? "No Project" : folder() ? shortName(folder()) : "Choose a project");
+  /** A worktree by its project and branch, as the sidebar has it: its folder's name says neither. */
+  const treeName = () => {
+    const w = worktreeList().find((x) => x.path === folder() && (x.machine === "local" ? undefined : x.machine) === machine());
+    return w && `${w.repoName} · ${w.branch}`;
+  };
+  const placeName = () => (scratch() ? "No Project" : folder() ? treeName() ?? shortName(folder()) : "Choose a project");
+  /** Another place picked by the user: a request written for the one before doesn't go along. */
+  const pick = (p: StartPlace): void => {
+    if (placeKey(p.path, p.machine) !== placeKey(folder(), machine())) {
+      // On its way already: it is for the project it was written for.
+      if (busy() && startAsk()) return void toast("Wait until this request's agent has started", "info");
+      dropStartAsk();
+    }
+    chosen.set(p);
+  };
+  // Escape: back to where New Agent was pressed (what is typed stays here).
+  effect(() => {
+    if (!canGoBack() || translating()) return;
+    // (What lies over the page has it first.)
+    if (isShortcutsOpen() || isPaletteOpen() || isArchiveOpen() || isNewWorkspaceOpen() || isResumeOpen() || isUsageOpen() || isInstallOpen()) return;
+    return keymap.bind({ escape: goBack }, { when: focused() ? "always" : "notEditing" });
+  });
   const provider = () => lastProvider();
   const label = () => PROVIDER_LABEL[provider()];
   loadModels();
@@ -182,6 +204,39 @@ export function EmptyState() {
     busy.set(true);
     // New Swarm… opened again while this one starts: that screen is the next one's.
     const opened = startFocusRequest();
+    const opener = startPlace();
+    // The place, the choices and the files as they are now. They can be changed while the message is
+    // translated, but only on this screen: another one opened meanwhile has its own.
+    const same = () => startFocusRequest() === opened;
+    const choices = () => {
+      const shell = provider() === "shell";
+      const at_ = place();
+      return {
+        at_,
+        // A terminal keeps them: they stay here for the next agent.
+        sent: shell ? [] : files().filter((f) => f.path),
+        p: {
+          provider: provider(),
+          cwd: scratch() ? "" : folder(),
+          scratch: scratch() || undefined,
+          machine: machine(),
+          model: shell ? undefined : model().trim() || undefined,
+          mode: shell ? undefined : mode() || undefined,
+          effort: shell ? undefined : effort() || undefined,
+          fast: shell ? undefined : fast() || undefined,
+          // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
+          worktree: !shell && inRepo() && !at_?.here && lastWhere() === "worktree" ? {} : undefined,
+        },
+      };
+    };
+    const pressed = choices();
+    // (A terminal takes no message: what is typed isn't on its way.)
+    const theirs = pressed.sent.map((f) => f.key);
+    const settle = provider() === "shell" ? () => true : startGoes(typedText, theirs);
+    let settled = false, still = true;
+    let went: typeof pressed.sent = [];
+    // Another place opened meanwhile: that screen stays.
+    const elsewhere = () => startFocusRequest() !== opened && placeKey(startPlace()?.path ?? "", startPlace()?.machine) !== placeKey(opener?.path ?? "", opener?.machine);
     const again = () => startFocusRequest() !== opened && newAsSwarm();
     try {
       // A terminal takes no first message: what was typed is kept, to paste or send later.
@@ -189,50 +244,41 @@ export function EmptyState() {
       // Its message stays in the field until its translation is here; one that fails starts nothing.
       // First of all: the files and choices below are then taken as they show when it goes.
       const lostFiles = failedAttachments(NEW_DRAFT);
-      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !uploading(), typedText);
+      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !same() || !uploading(), typedText);
       if (!said) return;
-      if (swarm && !swarmsOn(machine())) return void toast(noSwarmsText(machine()), "info");
-      if (failedAttachments(NEW_DRAFT) !== lostFiles) {
+      if (swarm && !swarmsOn(same() ? machine() : pressed.p.machine)) return void toast(noSwarmsText(same() ? machine() : pressed.p.machine), "info");
+      if (same() && failedAttachments(NEW_DRAFT) !== lostFiles) {
         clearOut(NEW_DRAFT);
         return void toast("Not started: a file couldn't be attached. Your message is still in the field.", "error");
       }
       // A terminal was picked meanwhile: it takes no message, so nothing starts by itself.
-      if (!shell && provider() === "shell") return;
+      if (same() && !shell && provider() === "shell") return;
       clearOut(NEW_DRAFT);
-      // New Worktree, as New Agent last started (in a repository only; a terminal stays in the folder).
-      const tree = !shell && inRepo() && lastWhere() === "worktree";
-      // A terminal keeps them too: they stay here for the next agent.
-      const sent = shell ? [] : files().filter((f) => f.path);
-      // As chosen now: the row can change while the files are on their way.
-      const p = {
-        provider: provider(),
-        cwd: scratch() ? "" : folder(),
-        scratch: scratch() || undefined,
-        machine: machine(),
-        model: shell ? undefined : model().trim() || undefined,
-        mode: shell ? undefined : mode() || undefined,
-        effort: shell ? undefined : effort() || undefined,
-        fast: shell ? undefined : fast() || undefined,
-        worktree: tree ? {} : undefined,
-      };
+      const { at_, sent, p } = same() ? choices() : pressed;
+      // (Files added meanwhile go too.)
+      theirs.splice(0, theirs.length, ...sent.map((f) => f.key));
       // On another machine: the files, which are on this Mac, go there first.
       const there = p.machine && sent.length ? await stageOn(p.machine, sent) : sent;
       if (!there || (!shell && !prompt && !there.length)) return;
       const first = withAttachments(said.text, there);
-      const went = sent.filter((f) => files().some((x) => x.key === f.key));
+      went = sent.filter((f) => files().some((x) => x.key === f.key));
       for (const f of sent) removeAttachment(NEW_DRAFT, f.key);
       const at = Date.now();
       const extra = { images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) };
       const a = swarm ? await createSwarm({ ...p, ...extra }, first.text, JSON.stringify([p, prompt, sent.map((f) => f.path)])) : await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
+      settled = true;
+      still = settle(!!a, went);
+      if (a) at_?.started?.(a.id, first.text), startPlaceUsed(opener);
       if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
       // Gone to another agent while it started: they stay there.
-      if (a && !selectedAgentId() && !again()) select(a.id);
+      if (a && !selectedAgentId() && !archShown() && !again() && !elsewhere()) select(a.id);
       else if (a) toast(`Started ${a.title || label()}`, "info", { label: "Open", run: () => (closeSettings(), select(a.id)) });
       // (Typed on meanwhile: that stays.)
-      if (a && !shell) text.set(text().trim().startsWith(typedText) ? text().trim().slice(typedText.length).trim() : text());
+      if (a && !shell && still) text.set(text().trim().startsWith(typedText) ? text().trim().slice(typedText.length).trim() : text());
+      if (a && !shell && still) startAskSent();
       if (a && swarm) again() || setNewAsSwarm(false);
-      else if (!a) restoreAttachments(NEW_DRAFT, went);
     } finally {
+      if (!settled) settle(false, went);
       busy.set(false);
     }
   };
@@ -258,20 +304,20 @@ export function EmptyState() {
           .slice(0, 10)
           .map((w) => {
             const path = w.machine ? w.key.slice(w.machine.length + 1) : w.key;
-            return { label: w.machine ? `${w.name} · ${machineName(w.machine)}` : w.name, icon: w.machine ? "globe" : "folder", checked: !scratch() && w.key === placeKey(folder(), machine()), onSelect: () => chosen.set({ path, machine: w.machine }) };
+            return { label: w.machine ? `${w.name} · ${machineName(w.machine)}` : w.name, icon: w.machine ? "globe" : "folder", checked: !scratch() && w.key === placeKey(folder(), machine()), onSelect: () => pick({ path, machine: w.machine }) };
           }),
         ...projects()
           .filter((p) => !workspaces().some((w) => !w.machine && w.key === (p.real ?? p.path)))
           .slice(0, 6)
-          .map((p) => ({ label: p.name, icon: "folder", checked: !machine() && !scratch() && p.path === folder(), onSelect: () => chosen.set({ path: p.path }) })),
-        { label: "No Project", icon: "sparkle", checked: scratch(), onSelect: () => chosen.set({ path: "", scratch: true }) },
+          .map((p) => ({ label: p.name, icon: "folder", checked: !machine() && !scratch() && p.path === folder(), onSelect: () => pick({ path: p.path }) })),
+        { label: "No Project", icon: "sparkle", checked: scratch(), onSelect: () => pick({ path: "", scratch: true }) },
         { type: "separator" as const },
         {
           label: "Choose Folder…",
           icon: "plus",
           onSelect: async () => {
             const r = await chooseFolder();
-            if (r?.path) chosen.set({ path: r.path });
+            if (r?.path) pick({ path: r.path });
           },
         },
       ];
@@ -295,15 +341,18 @@ export function EmptyState() {
         <If when={!isSidebarShown()}>
           <IconButton icon="sidebar" label="Show Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
         </If>
+        <If when={canGoBack()}>
+          <View class="pl-3"><IconButton icon="chevron-left" label={tr("Back")} tone="muted" onPress={goBack} /></View>
+        </If>
       </View>
       {/* Scrolls when the window is short, or the draft or Welcome's cards are tall. */}
       <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="grow">
       <View class="grow items-center justify-center gap-6 px-8 pb-20" style={m.style}>
         <HarnessHero provider={provider()} size={64} engaged={typed()} />
         <View class="items-center gap-2">
-          <Text class="text-[26px] font-semibold text-foreground">What should we work on?</Text>
+          <Text class="text-[26px] font-semibold text-foreground">{tr("What should we work on?")}</Text>
           <Text class="max-w-[460px] text-center text-[14px] leading-[20px] text-muted-foreground">
-            {swarming() ? `${label()} coordinates: it splits the task, adds workers and brings their results together.` : `${label()} runs as the real CLI, as a chat or in its terminal.`}
+            {startAsk() ? tr("Look over the request, then send it. Nothing runs until you do.") : swarming() ? `${label()} coordinates: it splits the task, adds workers and brings their results together.` : `${label()} runs as the real CLI, as a chat or in its terminal.`}
           </Text>
         </View>
         <View class="w-[680px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
@@ -360,7 +409,7 @@ export function EmptyState() {
               a11y={folder() || scratch() ? `Project ${scratch() ? "No Project" : folder()}${machine() ? ` on ${machineName(machine()!)}` : ""}. Change` : "Choose a project"}
               items={projectItems}
             />
-            <If when={inRepo() && provider() !== "shell"}>
+            <If when={inRepo() && provider() !== "shell" && !place()?.here}>
               <PickDown
                 label=""
                 tooltip={lastWhere() === "worktree" ? "New Worktree" : "Project Folder"}
@@ -433,7 +482,7 @@ export function EmptyState() {
             </View>
           </View>
         </View>
-        <Welcome folder={folder()} onPick={(path) => (chosen.set({ path }), focusField.set(focusField() + 1))} />
+        <Welcome folder={folder()} onPick={(path) => (pick({ path }), focusField.set(focusField() + 1))} />
       </View>
       </Scroll>
     </View>

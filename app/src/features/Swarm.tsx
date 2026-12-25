@@ -19,6 +19,7 @@ import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 import { Segmented } from "../ui/Segmented";
 import { Spinner, StatusDot } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { TopFade } from "../ui/TopFade";
 import { tip } from "../ui/Tip";
 
 const working = (a: Agent | undefined) => (a?.state === "working" || a?.state === "starting") && !agentOffline(a);
@@ -302,12 +303,11 @@ export function SwarmPanel(props: { swarm: Swarm }) {
   return (
     <View
       accessibilityLabel="Swarm"
-      class="h-full border-l border-sidebar-border bg-sidebar"
+      class="h-full bg-background"
       style={{ width: shownPaneWidth("swarm") }}
-      macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
     >
       <PaneResizer pane="swarm" label="Swarm width" />
-      <View class="gap-2.5 border-b border-line px-3 pb-2.5 pt-2.5">
+      <View class="gap-2.5 px-3 pb-2 pt-2.5">
         <View class="flex-row items-start gap-2">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-[13px] font-semibold leading-[18px] text-foreground" style={{ numberOfLines: 2 }} role="header" tooltip={tip(s().goal)}>
@@ -496,6 +496,7 @@ function Board(props: { swarm: Swarm }) {
         <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{rows().length ? `${rows().length} post${rows().length === 1 ? "" : "s"}` : ""}</Text>
       </View>
       <View class="min-h-0 flex-1">
+        <TopFade />
         <List
           ref={(r: ListRef) => (list = r)}
           wheelLineHeight={WHEEL_LINE}
@@ -664,7 +665,7 @@ function BoardField(props: { swarm: Swarm; onPosted: () => void }) {
     }
   };
   return (
-    <View class="gap-1.5 border-t border-line p-2.5">
+    <View class="gap-1.5 p-2.5">
       <If when={going()}>
         <View class="flex-row items-center gap-1.5 px-1" role="status">
           <Spinner size={10} role="faint" />
@@ -737,6 +738,8 @@ function Members(props: { swarm: Swarm }) {
   const now = () => props.swarm.members.filter((m) => !m.removed);
   const gone = () => props.swarm.members.filter((m) => m.removed);
   return (
+    <View class="min-h-0 flex-1">
+    <TopFade low />
     <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="gap-[1px] px-1.5 pb-3 pt-2">
       <Each of={now()} key={(m) => m.name}>
         {(m) => <MemberRow member={m()} swarm={props.swarm} />}
@@ -748,6 +751,7 @@ function Members(props: { swarm: Swarm }) {
         </Each>
       </If>
     </Scroll>
+    </View>
   );
 }
 

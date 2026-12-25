@@ -32,7 +32,7 @@ import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
-import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
+import { cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
  * ("!cmd"), which runs without the permission prompt the bot's own commands get. */
@@ -659,6 +659,8 @@ export const CHAT_WINDOW = 120;
 /** An ended agent's chat this long is put away while it isn't open (see `shelve`). */
 /** A bot thread rests this long before it is restarted for new instructions. */
 const GUIDE_REST_MS = 20_000;
+/** A question older than this is no longer pointed out (as in the app). */
+const ASK_AGE_MS = 7 * 86_400_000;
 /** Auto-snooze's default: an agent idle four hours has its CLI stopped. */
 export const SNOOZE_IDLE_DEFAULT = 240;
 /** A worker of Shepherd's whose result the bot already heard rests after ten idle minutes (or the
@@ -5219,18 +5221,45 @@ export class AgentManager extends EventEmitter {
     return out;
   }
 
-  /** The reply a thread rests on, when it asks the user to decide and nobody has: its key. */
+  /** The question a thread waits on, when nobody has answered: its key. */
   private asksNow(s: Session): string | undefined {
     const key = s.shelved ? s.shelved.asks : this.lastAsk(s);
     return key && !((this.state.state.decisionsRead?.[key] ?? 0) > 0) ? key : undefined;
   }
   private lastAsk(s: Session): string | undefined {
     // From the end and in place: each view of the thread asks.
-    for (let i = s.order.length - 1; i >= 0; i--) {
+    const read = this.state.state.decisionsRead ?? {};
+    const since = Date.now() - ASK_AGE_MS;
+    // The last reply that asks; else, behind the news of workers, one with options that still waits.
+    let last = true;
+    let answered = 0;
+    const quoted: string[] = [];
+    for (let i = s.order.length - 1, seen = 0; i >= 0 && seen < 400; i--) {
       const it = s.items.get(s.order[i]!);
       if (!it) continue;
-      if (it.kind === "user") return undefined;
-      if (it.kind === "assistant") return isDecisionRequest(it.text) ? `${s.id}:${it.id}` : undefined;
+      if (it.kind === "user") {
+        seen++;
+        last = false;
+        const whole = stripInboxFeed(it.text);
+        const said = whole.replace(/^> [^\n]*\n\n/, "");
+        if (/^\s*\[(ADE\]|From )/.test(whole) || /^\s*\//.test(said) || (/[?？]\s*$/.test(said) && !/^\s*(?:Option|方案|选项)\s*(?:[A-H]|[1-9])\s*[.,:;。，：；]/i.test(said))) continue;
+        // An answer that says to which: the ones before it may still wait. Other words end the search.
+        if (said === whole && !/^\s*(?:Option|方案|选项)\s*(?:[A-H]|[1-9])(?![A-Za-z0-9])/i.test(said)) return undefined;
+        if (said === whole) answered++;
+        else quoted.push(whole.slice(2, whole.indexOf("\n")));
+      } else if (it.kind === "assistant") {
+        seen++;
+        const key = `${s.id}:${it.id}`;
+        const to = quoted.findIndex((q) => quotes(q, it.text));
+        if (to >= 0) quoted.splice(to, 1);
+        const asks = last ? isDecisionRequest(it.text) : asksWithOptions(it.text) && !(it.ts && Date.parse(it.ts) < since);
+        last = false;
+        if (!asks) continue;
+        const open = !((read[key] ?? 0) > 0);
+        if (to >= 0) continue;
+        if (answered) answered--;
+        else if (open) return key;
+      }
     }
     return undefined;
   }

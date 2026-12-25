@@ -91,12 +91,17 @@ Promise.all([import("../src/store"), import("../src/translate"), import("../src/
             <Text class="text-[1px] opacity-0">{`sends: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").map((c) => c.p.text))}`}</Text>
             <Text class="text-[1px] opacity-0">{`to: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.queue").map((c) => c.p.id))}`}</Text>
             <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").map((c) => c.p.prompt))}`}</Text>
+            <Text class="text-[1px] opacity-0">{`made: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").map((c) => [c.p.cwd, c.p.prompt, c.p.files ?? []]))}`}</Text>
+            <Text class="text-[1px] opacity-0">{`field: ${JSON.stringify([store.emptyDraft(), store.attachmentsOf(store.NEW_DRAFT).map((f) => f.name)])}`}</Text>
             <Text class="text-[1px] opacity-0">{`took: ${took()}`}</Text>
             <Text class="text-[1px] opacity-0">{`draft: ${store.draftOf("a1")}`}</Text>
             <Text class="text-[1px] opacity-0">{`saved: ${JSON.stringify(store.settings().translate ?? null)}`}</Text>
             <Control label="Do login" run={() => (store.closeSettings(), store.select("a1"))} />
             <Control label="Do settings" run={() => store.openSettings("translation")} />
             <Control label="Do new" run={() => (store.closeSettings(), store.startNewAgent())} />
+            <Control label="Do new app" run={() => store.startNewAgent({ path: "/home/ade/app" })} />
+            <Control label="Do ask blog" run={() => store.startNewAgent({ path: "/home/ade/blog", here: true }, "[create] blog map")} />
+            <Control label="Do slow start" run={() => void ((state as any).slowCreate = 1200)} />
             <Control label="Do inbox" run={() => (play.bot(), emit("agents", { agents: (state.agents = state.agents.map((a) => (a.id === "bot" ? { ...a, thread: { kind: "general" } } : a))), full: true }), play.round(), setTimeout(() => store.select("bot"), 50))} />
             <Control label="Do engine" run={() => on({})} />
             <Control label="Do sending" run={() => on({ autoSend: true })} />

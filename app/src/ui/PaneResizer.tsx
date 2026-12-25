@@ -27,7 +27,7 @@ export function PaneResizer(props: { pane: SidePane; label: string }) {
   });
   return (
     <View
-      class="absolute bottom-0 top-0 z-10 w-[6px]"
+      class="group absolute bottom-0 top-0 z-10 w-[6px]"
       style={{ left: -3, cursor: "col-resize" }}
       pan={{ x: drag }}
       accessible
@@ -52,6 +52,9 @@ export function PaneResizer(props: { pane: SidePane; label: string }) {
         // A drag adds to the value it finds: leave it at 0 for the next one.
         drag.set(0);
       }}
-    />
+    >
+      {/* The pane stands on the chat's ground with no line between: its edge shows where it can be dragged. */}
+      <View class="absolute bottom-3 left-[2px] top-3 w-[2px] rounded-full bg-faint opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-active:opacity-100" style={{ pointerEvents: "none" }} />
+    </View>
   );
 }

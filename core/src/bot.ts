@@ -159,6 +159,47 @@ export function isDecisionRequest(text: string | undefined): boolean {
   return STRONG_DECISION_RE.test(t);
 }
 
+/** A question put as Shepherd is told to put it (see "Telling the user"): with options to press. The app
+ * shows it until it is answered, whatever comes after it. */
+const withOptions = new Map<string, boolean>();
+/** A quote of `reply` as the app makes them ("> its outcome", or the start of its text)? */
+export function quotes(quote: string, reply: string): boolean {
+  const bare = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+  const q = bare(quote.slice(0, 400));
+  const start = reply.trim().slice(0, 4000);
+  const first = bare(start.split("\n", 1)[0]!);
+  return !!q && (q === first || (q.length > first.length && bare(start).startsWith(q)));
+}
+export function asksWithOptions(text: string): boolean {
+  const hit = withOptions.get(text);
+  if (hit !== undefined) return hit;
+  if (withOptions.size > 2000) withOptions.clear();
+  // As the app's card reads it (app/src/lib/report.ts): outside code blocks, each option once and set off by
+  // a colon, dash or full stop.
+  const keys: string[] = [];
+  let code = false, asked = false, twice = false;
+  for (const l of text.split("\n")) {
+    if (/^[ \t]{0,8}(```|~~~)/.test(l)) {
+      if (asked) break;
+      code = !code;
+      continue;
+    }
+    if (code) continue;
+    if (!asked) {
+      asked = /^[ \t#*_]{0,12}(?:Needs your call|需要你(?:拍板|决定|决策|确认)|请拍板|待拍板)[ \t*_]{0,8}[:：]/i.test(l);
+      continue;
+    }
+    const m = /^[ \t]{0,8}(?:[-*+]|\d+[.)])?[ \t]{0,8}(?:\*\*|__)?(?:Option|方案|选项)[ \t]{0,4}([A-H]|[1-9])(?![A-Za-z0-9])[ \t*_]{0,8}(?:[(（][^)）\n]{1,16}[)）])?[ \t*_]{0,8}[:：.、—–-]/i.exec(l);
+    if (m) {
+      if (keys.includes(m[1]!.toUpperCase())) twice = true;
+      keys.push(m[1]!.toUpperCase());
+    } else if (keys.length && /^\S/.test(l)) break;
+  }
+  const asks = keys.length >= 2 && !twice;
+  withOptions.set(text, asks);
+  return asks;
+}
+
 /** Names that say nothing about a project: work with them stays in the Inbox. */
 const GENERIC_KEYS = new Set(["", "general", "inbox", "收件箱", "tmp", "temp", "private", "home", "users", "root", "workspace", "workspaces", "projects", "src", "bot", "scratch", ".ade", "shepherd"]);
 /** Ids rather than names (a UUID, a long hex hash, a prefixed id): never a thread's key. */
@@ -403,9 +444,8 @@ latest replies, context only (the user didn't write it, so don't quote it back).
 
 When the user has answered a decision (in any thread, in their own words or by acting on it), or it
 no longer applies, run \`${bin} decisions read\` for it. With several open in a thread, mark only the
-one they answered. When you ask the user to decide, say so plainly ("需要你拍板", "Option A / Option
-B") so ADE shows that this thread waits on them, and mark the option you'd take "(recommended)", if you have one: the
-message field offers it.
+one they answered. Ask for a decision only in the shape "Telling the user" gives: then ADE shows that
+this thread waits on them, and the options as buttons.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: write to them so the others know.
 
@@ -461,15 +501,44 @@ of reach is marked \`machineOffline\`.
 ## Notes from ADE
 
 Messages that start with \`[ADE]\` come from ADE, not the user: a worker you dispatched finished,
-failed, ended or needs an answer. Look (\`inspect\`), then tell the user in a sentence or two what
-happened and what, if anything, they need to do. Don't repeat the whole worker reply. The user
-sees every worker beside your chat, sorted by what it needs (needs them, ready for review, working,
-idle): never list workers or their states unless they ask. Say what a list can't: the result, a
-risk, the choice to make.
+failed, ended or needs an answer. Look (\`inspect\`), then tell the user as "Telling the user" says.
+The user sees every worker beside your chat, sorted by what it needs (needs them, ready for review,
+working, idle): never list workers or their states unless they ask. Say what a list can't: the
+result, a risk, the choice to make.
 
 A note, and \`overview\`, give only the gist of a long reply. The worker did write all of it: read it
 with \`inspect\` (\`--full\` for older messages). Never message a worker to repeat, resend or finish a
 reply that only looks cut off, unless \`inspect\`'s \`shortened\` says its machine runs an older core.
+
+## Telling the user
+
+ADE shows a worker's news as a card, with the worker's name, its whole report and its changes a press
+away. So say only what the user needs to know or decide, in their language and in plain words, in
+this shape:
+
+\`\`\`
+**<the outcome, in one short sentence>**
+- <Label>: <one short fact>
+
+**Needs your call: <the question, in one sentence>**
+- **Option A** (recommended): <what happens> — <what follows from it>
+- **Option B**: <what happens> — <what follows from it>
+\`\`\`
+
+- The outcome first, on its own line, in bold: what is true now ("Safari login is fixed, not merged yet").
+- Then at most three facts, one line each, with a label of a word or two: Cause, Checks, Risk, Next. Only
+  those that matter to the user; none is fine.
+- The question only when the user must decide. One question in a reply, two to four options, each on its
+  own line. Mark the one you'd take, if there is one. In Chinese: \`**需要你拍板：…？**\`, then
+  \`- **方案 A**（推荐）：… — …\`. The options are buttons; an answer comes as "Option A: …" or in the
+  user's own words. Say in the option what you will do, so that the answer is all you need to start.
+- Routine news (it did what was asked, nothing to know or decide): one plain sentence and nothing else.
+  Don't say that no action is needed.
+- Leave out worker names and ids, branches, commit ids, lists of files, and that you updated your notes.
+  A file or a command belongs there only if the user needs it to decide.
+
+Use the shape for your own results too (an answer you worked out, a choice to make). Conversation stays
+conversation: no headline over a short answer.
 
 ## How to work
 
@@ -568,6 +637,9 @@ export function workerEvent(was: { state: string; turn: number } | undefined, st
   if (!was) return "record";
   if (state === "blocked" && was.state !== "blocked") return "blocked";
   if (state === "error" && was.state !== "error") return "failed";
+  // One that rested and was told of: that its CLI has now stopped too is no news. (Before its first turn
+  // nothing was told: it never took its task.)
+  if (state === "ended" && (was.state === "idle" || was.state === "done") && was.turn > 0 && turn <= was.turn) return "record";
   if (state === "ended" && was.state !== "ended") return "ended";
   if ((state === "idle" || state === "done") && (was.state === "working" || turn > was.turn)) return "finished";
   return was.state === state && was.turn === turn ? undefined : "record";

@@ -4,9 +4,11 @@
 import { Canvas, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import {
-  agentById, agents, archProjects, archShown, archTarget, createAgent, draftOf, emptyDraft, focusComposer, isSidebarShown, launchEffortOf, launchFastOf, launchModelOf, launchModeOf, machineBySlug, machineName,
+  agentById, agents, archProjects, archShown, archTarget, draftOf, focusComposer, isSidebarShown, machineBySlug, machineName,
   fileSheet, isArchiveOpen, isNewWorkspaceOpen, isPaletteOpen, isResumeOpen, openLinkedFile, placeOf, realFolder, repoKey, select, setDraft, setSetting, settings, showArch, startNewAgent, toast, toggleSidebar, turnTick,
 } from "../store";
+import type { ProviderId } from "../lib/core";
+import { installedOn } from "./NewMenu";
 import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, askArch, chooseBlock, chosenBlock, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks, type ArchProblem, type ArchSay } from "../lib/arch";
 import { HEAD, layOut, planAreas, route, star, TILE_H, type Point } from "../lib/archlayout";
 import type { Agent } from "../lib/core";
@@ -18,6 +20,7 @@ import { PickDown, PickIcon, type PickItem } from "../ui/PickMenu";
 import { language, tr } from "../lib/i18n";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { TopFade } from "../ui/TopFade";
 import { tip } from "../ui/Tip";
 import { lastProvider } from "./NewMenu";
 import { isShortcutsOpen } from "./Shortcuts";
@@ -210,7 +213,7 @@ export function ArchPage(props: { ws: string }) {
   /** Into a message field, ready to be finished: what is sent is what is read there. */
   const write = (text: string) => {
     const add = (had: string) => (had.trimEnd().endsWith(text.trimEnd()) ? had : `${had.trimEnd()}${had.trim() ? "\n" : ""}${text}`);
-    const go = () => (startNewAgent(place()), emptyDraft.set(add(emptyDraft())));
+    const go = () => startNewAgent(place(), text);
     return { go, items: () => whom(go, (a) => (setDraft(a.id, add(draftOf(a.id))), select(a.id), focusComposer())) };
   };
   // By its files, not by the map: the agent goes to the code, and needs nothing else to start.
@@ -220,13 +223,21 @@ export function ArchPage(props: { ws: string }) {
       ? write(tr("Build %{name}: %{purpose} Then, in %{file}, give it a “- Paths:” line in place of its “- Status: planned”. ", { name: b.name, purpose: b.purpose, file: view()?.file ?? "" }))
       : write(tr("Change %{name} (%{files}): ", { name: b.name, files: files(b) }));
   const planNew = () => write(tr("Add a block to %{file} with “Status: planned” and no code yet. What it is for: ", { file: view()?.file ?? "" }));
-  const provider = () => (lastProvider() === "shell" ? "claude" : lastProvider());
-  const start = (text: string) => {
-    const p = provider(), machine = place().machine, model = launchModelOf(p);
-    return createAgent({ provider: p, cwd: place().path, machine, prompt: text, model: model.trim() || undefined, mode: launchModeOf(p) || undefined, effort: launchEffortOf(p, model, machine) || undefined, fast: launchFastOf(p, model, machine) || undefined }, { select: false });
-  };
   const ask = (kind: ArchAsk) => {
-    const go = () => void askArch(ws(), kind, { start });
+    const go = () => {
+      const from = ws();
+      void askArch(from, kind, {
+        open: (text, started) => {
+          // (Left the page meanwhile: nothing opens over what is there now.)
+          if (untracked(archShown) !== from) return;
+          const { machine } = place();
+          const can = (p: ProviderId) => p !== "shell" && installedOn(p, machine);
+          if (!can(lastProvider())) lastProvider.set((["claude", "codex", "pi"] as const).find(can) ?? "claude");
+          // The map is written in the folder itself, not in some new worktree.
+          startNewAgent({ ...place(), here: true, started }, text);
+        },
+      });
+    };
     return { go, items: () => whom(go, (a) => void askArch(ws(), kind, { id: a.id }), true) };
   };
   const asked = () => archAsked(ws());
@@ -512,7 +523,10 @@ export function ArchPage(props: { ws: string }) {
 
   /** Beside the diagram: what changed and what to put right, or the block chosen. */
   const Side = () => (
-    <View class={`${wide() ? "h-full border-l" : "h-[42%] border-t"} shrink-0 border-line`} style={{ width: wide() ? SIDE : size().w }}>
+    <View class={`${wide() ? "h-full" : "h-[42%]"} shrink-0`} style={{ width: wide() ? SIDE : size().w }}>
+      <If when={!wide()}>
+        <View class="mx-3 h-px shrink-0 bg-line" />
+      </If>
       <If when={chosen()} else={<Overview />}>
         <View class="flex-row items-center gap-2 px-4 pt-3">
           <View class="min-w-0 flex-1">
@@ -681,7 +695,7 @@ export function ArchPage(props: { ws: string }) {
       accessibilityLabel={tr("Architecture")}
       class="flex-1 bg-background"
     >
-      <View desktop={{ windowDrag: true }} class={`h-[52px] flex-row items-center gap-1 border-b border-line pr-3 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"}`}>
+      <View desktop={{ windowDrag: true }} class={`h-[52px] flex-row items-center gap-1 pr-3 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"}`}>
         <If when={!isSidebarShown()}>
           <IconButton icon="sidebar" label={tr("Show Sidebar")} shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
         </If>
@@ -715,6 +729,7 @@ export function ArchPage(props: { ws: string }) {
         >
           <If when={view()?.state === "map"} else={<Empty />}>
             <If when={size().w}>
+              <TopFade />
               <View class={`min-h-0 flex-1 ${wide() ? "flex-row" : ""}`}>
                 <Diagram />
                 <Side />

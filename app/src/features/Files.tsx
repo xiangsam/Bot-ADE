@@ -13,6 +13,7 @@ import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
+import { TopFade } from "../ui/TopFade";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 import { markdownClasses } from "../ui/markdown";
 import { Segmented } from "../ui/Segmented";
@@ -227,13 +228,12 @@ export function FilesPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Files"
-      class="h-full border-l border-sidebar-border bg-sidebar"
+      class="h-full bg-background"
       style={{ width: shownPaneWidth("files") }}
-      macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}
     >
       <PaneResizer pane="files" label="Files width" />
-      <View class="flex-row items-center gap-2 border-b border-line px-3 pb-2.5 pt-2.5">
-        <View class="h-[26px] min-w-0 flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-field px-2">
+      <View class="flex-row items-center gap-2 px-3 pb-2 pt-2.5">
+        <View class="h-[26px] min-w-0 flex-1 flex-row items-center gap-1.5 rounded-[7px] bg-selection px-2">
           <Icon name="search" size={12} tint={tint("muted-foreground")} />
           <Input
             value={query()}
@@ -257,7 +257,8 @@ export function FilesPanel(props: { id: string }) {
           </View>
         }
       >
-        <Scroll wheelLineHeight={WHEEL_LINE} class={`${chosen() ? "max-h-[42%]" : "flex-1"} shrink-0 border-b border-line`} contentClass="py-1.5" role="tree" accessibilityLabel="Project files">
+        <TopFade low />
+        <Scroll wheelLineHeight={WHEEL_LINE} class={`${chosen() ? "max-h-[42%]" : "flex-1"} shrink-0`} contentClass="py-1.5" role="tree" accessibilityLabel="Project files">
           <If when={rows().length > 0} else={<Text class="px-4 py-3 text-[12px] text-muted-foreground">{query().trim() ? "No files match." : "No files."}</Text>}>
             <Each of={rows()} key={rowKey}>
               {(r) => (
@@ -294,6 +295,7 @@ export function FilesPanel(props: { id: string }) {
           </If>
         </Scroll>
         <If when={chosen()}>
+          <View class="mx-3 h-px shrink-0 bg-line" />
           <View class="min-h-0 flex-1">
             <View class="flex-row items-center gap-2 px-3 pb-1.5 pt-2">
               <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
