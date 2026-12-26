@@ -56,6 +56,18 @@ test("while it works, Stop interrupts and a message is queued", async () => {
   expect(readout(app, "calls").split(" ")).toContain("agents.queue");
 });
 
+test("a plan is there to read on the card that asks for its approval", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("Play plan");
+  await app.press("label:Release script, Needs you");
+  await app.waitFor("label:The agent asks");
+  expect(app.texts()).toContain("PLAN");
+  expect(app.texts().join("\n")).toContain("Push it.");
+  await app.press("label:Approve and start");
+  await app.waitUntil(() => JSON.parse(readout(app, "keys"))?.option === "Approve and start");
+});
+
 test("a permission prompt is answered with a tap", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("text:Connected to Studio");

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectPath } from "../src/projectfiles.ts";
@@ -27,7 +27,7 @@ test("only a regular file inside the agent's folder may be opened", () => {
   }
 });
 
-test("the Files pane reads text, cut at its cap; binary files and others' files are refused", async () => {
+test("the Files pane reads text, cut at its cap; any file the account can read, wherever it is", async () => {
   const { readProjectFile, READ_MAX } = await import("../src/projectfiles.ts");
   const top = mkdtempSync(join(tmpdir(), "ade-rf-"));
   const cwd = join(top, "repo");
@@ -38,13 +38,36 @@ test("the Files pane reads text, cut at its cap; binary files and others' files 
   writeFileSync(join(cwd, "big.txt"), "x".repeat(READ_MAX - 1) + "€€");
   writeFileSync(join(top, "secret.txt"), "s");
   try {
-    assert.deepEqual(readProjectFile(cwd, "a.ts"), { path: "a.ts", size: 13, text: "const a = 1;\n" });
-    assert.deepEqual(readProjectFile(cwd, "pic.png"), { path: "pic.png", size: 4, binary: true });
-    const big = readProjectFile(cwd, "big.txt");
+    assert.deepEqual((await readProjectFile(cwd, "a.ts")), { path: "a.ts", size: 13, text: "const a = 1;\n" });
+    assert.deepEqual((await readProjectFile(cwd, "pic.png")), { path: "pic.png", size: 4, binary: true });
+    const big = await readProjectFile(cwd, "big.txt");
     assert.equal(big.truncated, true);
     assert.equal(big.text, "x".repeat(READ_MAX - 1));
-    assert.throws(() => readProjectFile(cwd, "../secret.txt"), /isn't one of this project's files/);
-    assert.throws(() => readProjectFile(cwd, "nope.ts"), /isn't one of this project's files/);
+    // Outside the project: the system's permissions decide, nothing else.
+    assert.equal((await readProjectFile(cwd, "../secret.txt")).text, "s");
+    assert.equal((await readProjectFile(cwd, join(top, "secret.txt"))).text, "s");
+    symlinkSync(join(top, "secret.txt"), join(cwd, "link.txt"));
+    assert.equal((await readProjectFile(cwd, "link.txt")).text, "s");
+    const home = process.env.HOME;
+    process.env.HOME = top;
+    try {
+      assert.equal((await readProjectFile(cwd, "~/secret.txt")).text, "s");
+    } finally {
+      process.env.HOME = home;
+    }
+    await assert.rejects(() => readProjectFile(cwd, "nope.ts"), /There is no file nope\.ts/);
+    await assert.rejects(() => readProjectFile(cwd, top), /is a folder/);
+    await assert.rejects(() => readProjectFile(cwd, ""), /Say which file/);
+    symlinkSync("loop", join(cwd, "loop"));
+    await assert.rejects(() => readProjectFile(cwd, "loop"), /leads back to itself/);
+    await assert.rejects(() => readProjectFile(cwd, "x".repeat(5000)), /There is no file x+…/);
+    await assert.rejects(() => readProjectFile(cwd, "a\0b"), /There is no file/);
+    // (It would never end.)
+    await assert.rejects(() => readProjectFile(cwd, "/dev/zero"), /isn't a file that can be shown/);
+    if (process.getuid?.() !== 0) {
+      chmodSync(join(top, "secret.txt"), 0);
+      await assert.rejects(() => readProjectFile(cwd, "../secret.txt"), /isn't allowed to read/);
+    }
   } finally {
     rmSync(top, { recursive: true, force: true });
   }
@@ -82,4 +105,18 @@ test("files.list with the hash of the list the caller has: {same:true} while it'
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("files that never answer are given up on, and only two are waited for at once", async () => {
+  const { inTime } = await import("../src/projectfiles.ts");
+  const ends: (() => void)[] = [];
+  let started = 0;
+  const stuck = () => (started++, new Promise<void>((r) => ends.push(r)));
+  const all = [1, 2, 3].map((n) => inTime(`f${n}`, stuck, 40));
+  for (const p of all) await assert.rejects(p, /takes too long/);
+  assert.equal(started, 2);
+  ends.forEach((f) => f());
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await inTime("ok", async () => 7, 1000), 7);
+  assert.equal(started, 2, "the one given up on never starts");
 });

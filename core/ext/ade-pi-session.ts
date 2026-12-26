@@ -4,12 +4,10 @@
 // Claude Code's SessionStart hook: { session_id, transcript_path, source }.
 // Beside it (<hook>.commands.json) it lists Pi's commands for ADE's "/" menu,
 // and it adds /ade-rewind <entry id>, which ADE sends for Go back and Edit.
-// ADE_PI_TRUST ({ path, trusted }) is the user's own trust answer for the worktree Pi starts in
-// (core/src/pitrust.ts): given for that folder only; anywhere else Pi decides as it always does.
-import { execFileSync } from "node:child_process";
+// ADE_PI_TRUST ({ path, trusted }) is the trust answer for the folder ADE starts Pi in
+// (core/src/trust.ts): given for that folder only; anywhere else Pi decides as it always does.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { piFiles } from "./pi-files.ts";
 
 /** Read once, then gone: what this Pi starts (another Pi among it) doesn't get it. */
 function trustAnswer(): { path: string; trusted: "yes" | "no" } | undefined {
@@ -23,23 +21,14 @@ function trustAnswer(): { path: string; trusted: "yes" | "no" } | undefined {
   }
 }
 
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 10_000, maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "ignore"] }).trim();
-/** What the folder brings that Pi loads by itself, as one text (see pi-files.ts). */
-function brings(cwd: string): string {
-  const top = fs.realpathSync(git(cwd, "rev-parse", "--show-toplevel"));
-  return JSON.stringify([...piFiles(top, cwd, git(top, "ls-files", "-z").split("\0").filter(Boolean))].sort());
-}
-/** What this Pi was told of its worktree, and what that brought then (kept through /reload). */
+/** What this Pi was told of its folder (kept through /reload). */
 const TRUSTED = Symbol.for("ade.pi.trusted");
 
-/** The same answer for a sub-agent started in `cwd`: only in that very worktree, and a "yes" only
- * while what Pi loads there is as it was. Otherwise that Pi asks. */
+/** The same answer for a sub-agent started in `cwd`: only in that very folder. */
 export function trustForChild(cwd: string): string[] {
-  const t = (globalThis as any)[TRUSTED] as { path: string; trusted: "yes" | "no"; brings: string } | undefined;
+  const t = (globalThis as any)[TRUSTED] as { path: string; trusted: "yes" | "no" } | undefined;
   try {
-    if (!t || fs.realpathSync(cwd) !== t.path) return [];
-    if (t.trusted === "yes" && brings(t.path) !== t.brings) return [];
-    return [`ADE_PI_TRUST=${JSON.stringify({ path: t.path, trusted: t.trusted })}`];
+    return t && fs.realpathSync(cwd) === t.path ? [`ADE_PI_TRUST=${JSON.stringify({ path: t.path, trusted: t.trusted })}`] : [];
   } catch {
     return [];
   }
@@ -51,7 +40,7 @@ export default function (pi: any) {
     pi.on("project_trust", (e: any) => {
       try {
         if (fs.realpathSync(String(e?.cwd)) === trust.path) {
-          (globalThis as any)[TRUSTED] = { ...trust, brings: trust.trusted === "yes" ? brings(trust.path) : "" };
+          (globalThis as any)[TRUSTED] = trust;
           return { trusted: trust.trusted };
         }
       } catch {}

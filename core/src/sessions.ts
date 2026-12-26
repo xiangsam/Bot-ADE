@@ -1,12 +1,13 @@
 // The CLIs' own recent sessions, ADE's or not, so one started in a terminal can be picked up in ADE.
-// Read from their transcripts: Claude Code (~/.claude/projects), Codex (~/.codex/sessions) and Pi
-// (~/.pi/agent/sessions). Only the start of each file is read.
+// Read from their transcripts: Claude Code (~/.claude/projects), Codex (~/.codex/sessions), Pi
+// (~/.pi/agent/sessions) and Antigravity (~/.gemini/antigravity-cli/brain). Only the start of each file is read.
 import { closeSync, createReadStream, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { claudeProjectsDir } from "./claude.ts";
 import { codexIdFromPath, codexSessionsDir } from "./codex.ts";
 import { piSessionsDir } from "./pi.ts";
+import { agyDir, agyFolders, agyIdFromPath, agyTranscriptPath } from "./agy.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
 import { firstLine, releaseOutputs } from "./chat.ts";
 
@@ -40,7 +41,7 @@ function head(path: string): { lines: string[]; cut: string } {
 }
 
 /** Does this (cut) transcript line start a message from the user? */
-const userLine = (l: string) => /"type":"user"|"role":"user"|"UserMessage"|"user_message"/.test(l.slice(0, 4000));
+const userLine = (l: string) => /"type":"user"|"type":"USER_INPUT"|"role":"user"|"UserMessage"|"user_message"/.test(l.slice(0, 4000));
 
 /** Newest files first, from `dirs`, at most `max`. */
 function newest(files: string[], max: number): { path: string; mtimeMs: number }[] {
@@ -65,7 +66,12 @@ const list = (dir: string) => {
 export function readSession(provider: ProviderId, path: string, mtimeMs: number): CliSession | null {
   const { lines, cut } = head(path);
   let cwd = "";
-  let sessionId = provider === "claude" ? (path.split("/").pop() ?? "").replace(/\.jsonl$/, "") : provider === "codex" ? codexIdFromPath(path) ?? "" : "";
+  let sessionIdOf = "";
+  if (provider === "agy") {
+    sessionIdOf = agyIdFromPath(path) ?? "";
+    cwd = agyFolders().get(sessionIdOf) ?? "";
+  }
+  let sessionId = sessionIdOf || (provider === "claude" ? (path.split("/").pop() ?? "").replace(/\.jsonl$/, "") : provider === "codex" ? codexIdFromPath(path) ?? "" : "");
   for (const l of lines.slice(0, 400)) {
     if (cwd && sessionId) break;
     try {
@@ -151,8 +157,11 @@ export function listSessions(o: { perProvider?: number; days?: number } = {}): C
   take("codex", codex);
   const pdir = piSessionsDir();
   take("pi", existsSync(pdir) ? list(pdir).flatMap((d) => list(join(pdir, d)).filter((f) => f.endsWith(".jsonl")).map((f) => join(pdir, d, f))) : []);
+  // Antigravity: a folder per conversation, its sub-agents' too: only those it says a user was in.
+  take("agy", agyTranscripts());
   return found.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
+const agyTranscripts = () => [...agyFolders().keys()].flatMap((id) => agyTranscriptPath(id) ?? []);
 
 /** A CLI session by its id (or the first 8 characters of it, or more), from any time: each CLI's
  * transcript file is named by it (Claude `<id>.jsonl`, Codex `rollout-…-<id>.jsonl`, Pi
@@ -181,6 +190,8 @@ export function findSession(id: string, provider?: ProviderId): { provider: Prov
     const pdir = piSessionsDir();
     for (const d of list(pdir)) for (const f of list(join(pdir, d))) if (ends(f)) add("pi", join(pdir, d, f));
   }
+  if (!provider || provider === "agy")
+    for (const id of list(join(agyDir(), "brain"))) if (id.toLowerCase().startsWith(want)) add("agy", agyTranscriptPath(id)!);
   const found = hits
     .map((h) => {
       try {

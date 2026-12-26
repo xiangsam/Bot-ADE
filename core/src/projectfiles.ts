@@ -3,7 +3,9 @@
 // the folder asked about, "/"-separated.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { open, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 
 const MAX = 20_000;
@@ -84,7 +86,8 @@ export async function listFiles(cwd: string, p: { fresh?: unknown; hash?: unknow
 }
 
 /** The real path of `rel` when it is a regular file inside `cwd` (following links on both sides), else
- * null: a reply's link may name anything, and only the agent's own files are opened. */
+ * null. For the pages served to the browser pane (pages.ts): what a page's scripts may read. A file the
+ * user opens has no such limit (`filePath`). */
 export function projectPath(cwd: string, rel: string): string | null {
   if (!rel || isAbsolute(rel)) return null;
   try {
@@ -100,23 +103,95 @@ export function projectPath(cwd: string, rel: string): string | null {
 /** The most of a file the Files pane is sent: past it the text is cut (`truncated`). */
 export const READ_MAX = 512 * 1024;
 
-/** One of the agent's files, for the Files pane: its text (cut at `READ_MAX`), or `binary` when it
- * isn't text (a NUL in its first 8 KiB). Only a regular file inside `cwd` (`projectPath`). */
-export function readProjectFile(cwd: string, rel: string): { path: string; size: number; text?: string; binary?: true; truncated?: true } {
-  const real = projectPath(cwd, String(rel ?? ""));
-  if (!real) throw Object.assign(new Error("That isn't one of this project's files."), { kind: "not_found" });
-  const size = statSync(real).size;
-  const fd = openSync(real, "r");
+const refused = (message: string, kind = "not_found") => Object.assign(new Error(message), { kind });
+
+/** The file `path` names, from `cwd` unless it is written in full or from "~". Any file this account can
+ * read: the system's permissions decide, and Shepherd adds none. (Not a pipe or a device: reading one
+ * may never end.) */
+export const filePath = (cwd: string, path: string): Promise<string> => inTime(path, () => resolved(cwd, path));
+async function resolved(cwd: string, path: string): Promise<string> {
+  if (!path) throw refused("Say which file.", "bad_request");
+  const at = resolve(cwd, path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path);
   try {
+    const real = await realpath(at);
+    plain(await stat(real), path);
+    return real;
+  } catch (e: any) {
+    throw unreadable(e, path);
+  }
+}
+function plain(st: { isDirectory(): boolean; isFile(): boolean }, path: string) {
+  if (st.isDirectory()) throw refused(`${path} is a folder.`, "bad_request");
+  if (!st.isFile()) throw refused(`${path} isn't a file that can be shown.`, "bad_request");
+}
+/** Why a file couldn't be read, in words. */
+function unreadable(e: any, path: string): Error {
+  const short = path.length > 200 ? `${path.slice(0, 200)}…` : path;
+  if (e?.code === "ENOENT" || e?.code === "ENOTDIR" || e?.code === "ENAMETOOLONG" || e?.code === "ERR_INVALID_ARG_VALUE") return refused(`There is no file ${short}.`);
+  if (e?.code === "EACCES" || e?.code === "EPERM") return refused(`This account isn't allowed to read ${short}.`, "forbidden");
+  if (e?.code === "ELOOP") return refused(`${short} is a link that leads back to itself.`);
+  return e;
+}
+
+export interface FileRead { path: string; size: number; text?: string; binary?: true; truncated?: true }
+/** Before the app stops waiting for another machine (hub.ts). */
+const READ_MS = 15_000;
+
+/** A file, for the Files pane and the file sheet: its text (cut at `READ_MAX`), or `binary` when it
+ * isn't text (a NUL in its first 8 KiB). See `filePath`. Never read in the core's own thread: a file in the
+ * cloud, or on a drive that went away, may take minutes. */
+export const readProjectFile = (cwd: string, rel: string): Promise<FileRead> => inTime(String(rel ?? ""), () => readIt(cwd, String(rel ?? "")));
+
+/** At most two at once, given up on after `ms`. One whose disk doesn't answer keeps its place until it does:
+ * each holds one of Node's four threads, which the rest of the core needs too. */
+const AT_ONCE = 2;
+let busy = 0;
+const waiting: (() => void)[] = [];
+export function inTime<T>(name: string, go: () => Promise<T>, ms = READ_MS): Promise<T> {
+  return new Promise<T>((res, no) => {
+    const start = () => {
+      busy++;
+      go().then(res, no).finally(() => {
+        clearTimeout(timer);
+        busy--;
+        waiting.shift()?.();
+      });
+    };
+    const timer = setTimeout(() => {
+      const i = waiting.indexOf(start);
+      if (i >= 0) waiting.splice(i, 1);
+      no(refused(`Reading ${name} takes too long: a disk doesn't answer.`, "slow"));
+    }, ms);
+    if (busy < AT_ONCE) start();
+    else waiting.push(start);
+  });
+}
+async function readIt(cwd: string, rel: string): Promise<FileRead> {
+  const real = await resolved(cwd, rel);
+  // (Not blocking, and looked at again once open: it may have been swapped for a pipe.)
+  const file = await open(real, constants.O_RDONLY | constants.O_NONBLOCK).catch((e) => {
+    throw unreadable(e, rel);
+  });
+  try {
+    const st = await file.stat();
+    plain(st, rel);
+    const size = st.size;
     const buf = Buffer.alloc(Math.min(size, READ_MAX));
-    const n = readSync(fd, buf, 0, buf.length, 0);
+    let n = 0;
+    while (n < buf.length) {
+      const { bytesRead } = await file.read(buf, n, buf.length - n, n);
+      if (!bytesRead) break;
+      n += bytesRead;
+    }
     const bytes = buf.subarray(0, n);
     if (bytes.subarray(0, 8192).includes(0)) return { path: rel, size, binary: true };
     let text = bytes.toString("utf8");
     // A cut through a character: drop its broken end.
     if (size > n) text = text.replace(/\uFFFD+$/, "");
     return { path: rel, size, text, ...(size > n ? { truncated: true as const } : {}) };
+  } catch (e) {
+    throw unreadable(e, rel);
   } finally {
-    closeSync(fd);
+    await file.close().catch(() => {});
   }
 }

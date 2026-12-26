@@ -1,17 +1,17 @@
-// Resume Session…: paste a Claude Code, Codex or Pi session id and it goes on as a new agent, on this
+// Resume Session…: paste a Claude Code, Codex, Pi or Antigravity session id and it goes on as a new agent, on this
 // Mac or another machine. Its CLI and folder come from the session's own transcript; either can be
 // given (a folder given is where it resumes).
 import { cleanup, signal, Text, View } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
+import { HARNESSES, PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { isLocalSlug, isResumeOpen, localName, machineBySlug, machineName, machines, resumeSessionById, setResumeOpen } from "../store";
 import { Button } from "../ui/Button";
 import { FieldSelect } from "./NewMenu";
 import { Icon } from "../ui/Icon";
 import { tint } from "../ui/theme";
 
-const CLIS: ProviderId[] = ["claude", "codex", "pi"];
+const CLIS = HARNESSES;
 
 export function ResumeSessionDialog() {
   const machine = signal("local");
@@ -56,7 +56,7 @@ export function ResumeSessionDialog() {
           autoCapitalize="none"
           class="h-[34px] rounded-[8px] border border-input bg-field px-3 font-mono text-[12px] text-foreground focus:outline-2 focus:outline-ring"
         />
-        <Text class="text-[11px] leading-[15px] text-faint">The id from claude --resume, codex resume or pi --session. Its first 8 characters are enough.</Text>
+        <Text class="text-[11px] leading-[15px] text-faint">The id from claude --resume, codex resume, pi --session or agy --conversation. Its first 8 characters are enough.</Text>
       </View>
       <View class="flex-row gap-3">
         <View class="flex-1 gap-2">

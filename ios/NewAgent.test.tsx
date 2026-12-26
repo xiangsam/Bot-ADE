@@ -40,6 +40,34 @@ test("on buildbox: its folders and Codex's models and efforts from there", async
   expect(JSON.parse(readout(app, "create"))).toEqual({ provider: "codex", cwd: "/home/ade/parser", machine: "buildbox", model: "gpt-5.5-codex", effort: "medium" });
 });
 
+test("Antigravity: its models, modes and the model's efforts; not on a machine whose core doesn't know it", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Agent: Antigravity");
+  await app.press("label:Agent: Antigravity");
+  await app.waitFor("label:Effort: Medium");
+  await app.press("label:Model: Orchestrator (Carbon)");
+  await app.waitUntil(() => !app.shows("label:Effort: Medium"));
+  await app.press("label:Model: Gemini Carbon");
+  await app.press("label:Mode: Auto");
+  await app.press("label:Effort: High");
+  await app.press("Start");
+  await app.waitFor("text:Antigravity · Studio · Starting");
+  expect(JSON.parse(readout(app, "create"))).toEqual({ provider: "agy", cwd: "/Users/me/src/app", model: "gemini-4-carbon", mode: "auto", effort: "high" });
+  await app.press("label:Home");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Agent: Antigravity");
+  await app.press("label:Agent: Antigravity");
+  await app.press("label:Machine: buildbox");
+  await app.waitUntil(() => !app.shows("label:Agent: Antigravity") && app.shows("label:Agent: Codex"));
+  // Not started there though it was chosen here.
+  await app.waitFor("label:Mode: Manual");
+  await app.press("Start");
+  await app.waitFor("text:Claude Code · buildbox · Starting");
+  expect(JSON.parse(readout(app, "create")).provider).toBe("claude");
+});
+
 test("an agent started with no message is listed only while its chat is open; left so, it goes", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("text:Connected to Studio");

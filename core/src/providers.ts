@@ -3,6 +3,7 @@ import { resolveHcBinary } from "./hc.ts";
 import { ClaudeProjector, claudeTranscriptPath } from "./claude.ts";
 import { CodexProjector, codexRolloutPath, discoverCodexRollout } from "./codex.ts";
 import { PiProjector, piSessionPath } from "./pi.ts";
+import { AgyProjector, agySettings, agyTranscriptPath } from "./agy.ts";
 import type { ChatItem, ProjectionUpdate, Usage } from "./chat.ts";
 import type { Todos } from "./todos.ts";
 import { join } from "node:path";
@@ -72,7 +73,21 @@ function codexNotifyArgs(adeId: string): string[] {
   return ["-c", `notify=${JSON.stringify([CODEX_NOTIFY, codexNotifyDir(adeId), ...user])}`];
 }
 
-export type ProviderId = "claude" | "codex" | "pi" | "shell";
+/** Antigravity: a per-launch settings layer whose status line reports the session to the hook file. */
+function agyArgs(adeId: string): string[] {
+  return ["agy", "--settings", JSON.stringify(agySettings(sessionHookFile(adeId)))];
+}
+
+export type ProviderId = "claude" | "codex" | "pi" | "agy" | "shell";
+/** The CLIs that are agents (a terminal isn't): who can be a worker, coordinate a swarm, and so on. */
+export type HarnessId = Exclude<ProviderId, "shell">;
+export const HARNESSES: readonly HarnessId[] = ["claude", "codex", "pi", "agy"];
+export const isHarness = (p: unknown): p is HarnessId => HARNESSES.includes(p as HarnessId);
+/** "Claude Code, Codex, Pi or Antigravity", for a refusal. */
+export const harnessNames = (last = "or") => {
+  const all = HARNESSES.map((h) => PROVIDERS[h].label);
+  return `${all.slice(0, -1).join(", ")} ${last} ${all.at(-1)}`;
+};
 
 /** How an agent was started, beyond its provider: kept as terminal labels and in the archive,
  * so Resume and Restore start the CLI the same way. */
@@ -84,7 +99,7 @@ export interface LaunchOptions {
   allow?: string[];
   /** Claude Code: text appended to its system prompt (which of Shepherd's threads it is). */
   systemPrompt?: string;
-  /** Reasoning effort, a level id ("high"): Claude Code's --effort, Codex's model_reasoning_effort. */
+  /** Reasoning effort, a level id ("high"): Claude Code's and Antigravity's --effort, Codex's model_reasoning_effort. */
   effort?: string;
   /** Codex: the fast service tier, for a model whose catalog offers it. */
   fast?: boolean;
@@ -96,10 +111,12 @@ export const effortLabel = (id: string) => id[0]!.toUpperCase() + id.slice(1);
 export const validEffort = (e: string | undefined): e is string => !!e && /^[a-z]{1,16}$/.test(e);
 
 /** The effort levels each CLI offers at start. Claude Code's are fixed; Codex's depend on the
- * model (its catalog, see models.ts), and this list is only for a model the catalog says nothing of. */
-export const EFFORTS: Record<"claude" | "codex", { id: string; label: string }[]> = {
+ * model (its catalog, see models.ts), as Antigravity's do, and this list is only for a model the catalog
+ * says nothing of. */
+export const EFFORTS: Record<"claude" | "codex" | "agy", { id: string; label: string }[]> = {
   claude: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: effortLabel(id) })),
   codex: ["minimal", "low", "medium", "high", "xhigh"].map((id) => ({ id, label: effortLabel(id) })),
+  agy: ["low", "medium", "high"].map((id) => ({ id, label: effortLabel(id) })),
 };
 
 /** The modes each CLI offers at start, with the labels the CLIs use themselves. Claude Code's
@@ -129,6 +146,17 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
   pi: {
     label: "Thinking",
     options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((l) => ({ id: l, label: l === "off" ? "Thinking off" : effortLabel(l), args: ["--thinking", l] })),
+  },
+  agy: {
+    label: "Mode",
+    options: [
+      // (Asking is the mode with no name of its own: only the settings layer can choose it at start.)
+      { id: "default", label: "Request review", args: ["--settings", '{"agentMode":""}'] },
+      { id: "plan", label: "Plan", args: ["--mode", "plan"] },
+      { id: "auto", label: "Auto", args: ["--mode", "auto"] },
+      { id: "accept-edits", label: "Accept edits", args: ["--mode", "accept-edits"] },
+      { id: "always-proceed", label: "Always proceed", args: ["--dangerously-skip-permissions"] },
+    ],
   },
 };
 
@@ -218,6 +246,14 @@ export function activityOnScreen(provider: ProviderId, screen: string, sent = ""
     }
     return undefined;
   }
+  if (provider === "agy") {
+    // "⣯ Editing files..." above its input.
+    for (const l of lines) {
+      const m = l.match(/^\s*[\u2801-\u28ff]\s+(\S.{0,80}?)(?:\.{3}|…)/);
+      if (m) return `${m[1]!.trim()}…`;
+    }
+    return undefined;
+  }
   if (provider === "claude") {
     for (const l of lines) {
       const m = l.match(/^\s*[·✢✳✶✻✽*]\s+([A-Z][^…\n()]{0,60}…)/);
@@ -278,7 +314,7 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
   if (provider === "claude" && o.systemPrompt) out.push("--append-system-prompt", o.systemPrompt);
   if (provider === "claude" && o.allow?.length) out.push("--allowedTools", ...o.allow);
   if (validEffort(o.effort)) {
-    if (provider === "claude" && EFFORTS.claude.some((e) => e.id === o.effort)) out.push("--effort", o.effort);
+    if (provider === "agy" || (provider === "claude" && EFFORTS.claude.some((e) => e.id === o.effort))) out.push("--effort", o.effort);
     // Codex takes any level unchecked: which ones a model has is checked when the agent is made.
     if (provider === "codex") out.push("-c", `model_reasoning_effort="${o.effort}"`);
   }
@@ -328,6 +364,11 @@ export interface Projector {
   settingsSeq?: number;
   /** Codex: its /stop ended the background shells; their rows, settled. */
   stopShells?(): ChatItem[];
+  /** Antigravity: its turn ended with calls that never got a result (Esc): those rows, settled. */
+  endTurn?(): ChatItem[];
+  unanswered?: boolean;
+  /** Antigravity: a line has been read. */
+  begun?: boolean;
 }
 
 export interface ProviderDef {
@@ -382,6 +423,20 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     forkArgv: (sid, adeId) => piArgs(adeId, ["--fork", sid]),
     transcriptPath: (cwd, sid) => (sid ? piSessionPath(cwd, sid) : undefined),
     projector: () => new PiProjector(),
+  },
+  agy: {
+    id: "agy",
+    label: "Antigravity",
+    reportsStatus: true,
+    // (Its id comes with the first message, through the status line.)
+    presetSession: false,
+    sessionHook: true,
+    startArgv: (_sid, adeId) => agyArgs(adeId),
+    resumeArgv: (sid, adeId) => [...agyArgs(adeId), "--conversation", sid],
+    // It has no flag for one: the source is opened, and Shepherd types /fork before anything else.
+    forkArgv: (sid, adeId) => [...agyArgs(adeId), "--conversation", sid],
+    transcriptPath: (_cwd, sid) => agyTranscriptPath(sid),
+    projector: () => new AgyProjector(),
   },
   shell: {
     id: "shell",

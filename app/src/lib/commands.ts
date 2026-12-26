@@ -30,7 +30,7 @@ export const COMMANDS: readonly Command[] = [
   { id: "focusComposer", label: "Go to the message field", group: "Agent", key: "" },
   { id: "pin", label: "Pin or unpin", group: "Agent", key: "" },
   { id: "interrupt", label: "Interrupt", group: "Agent", key: "" },
-  { id: "cycleMode", label: "Next mode (Claude Code, Pi)", group: "Agent", key: "" },
+  { id: "cycleMode", label: "Next mode (all but Codex)", group: "Agent", key: "" },
   { id: "reveal", label: "Reveal in Finder", group: "Agent", key: "" },
   { id: "openEditor", label: "Open in editor", group: "Agent", key: "" },
   { id: "archive", label: "Archive", group: "Agent", key: "" },

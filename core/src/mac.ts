@@ -10,7 +10,7 @@ import { extname, join } from "node:path";
 import type { AgentManager } from "./agents.ts";
 import { within, type Handler } from "./handlers.ts";
 import { pruneImages } from "./images.ts";
-import { projectPath } from "./projectfiles.ts";
+import { filePath } from "./projectfiles.ts";
 import { adeHome } from "./state.ts";
 import type { Updater } from "./update.ts";
 import { Translator, type TranslatePrefs } from "./translate.ts";
@@ -132,10 +132,9 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     },
     // Settings ▸ Appearance: the monospaced fonts installed here, of those a terminal is set in.
     "fs.fonts": () => monoFonts(),
-    "fs.openAt": (p) => {
-      // Only a regular file inside the agent's folder: the path comes from a link in a reply.
-      const path = projectPath(mgr.cwdOf(String(p.id)), String(p.path ?? ""));
-      if (!path) throw new Error("That isn't a file in this project.");
+    "fs.openAt": async (p) => {
+      // Any file, opened as text in an editor: never run.
+      const path = await filePath(mgr.cwdOf(String(p.id)), String(p.path ?? ""));
       return openAt(path, Number(p.line) || 0, typeof mgr.state.state.prefs.editor === "string" ? mgr.state.state.prefs.editor : undefined);
     },
     // Settings → Advanced: where ADE keeps its things, and what they take.

@@ -1,6 +1,7 @@
 // File paths in an agent's replies, as links: a path in `code` or in prose that is one of the
 // project's files (relative to the agent's folder, or absolute inside it) becomes a link to
-// "ade-file:<relative path>#L<line>", which the chat opens in the editor at that line.
+// "ade-file:<relative path>#L<line>", which the chat opens in the editor at that line. So does a file
+// elsewhere on the disk, written in full or from "~".
 
 export const FILE_SCHEME = "ade-file:";
 
@@ -50,14 +51,27 @@ export function folderOf(path: string, folders: readonly string[]): { folder: st
 }
 
 /** Shepherd's replies name its workers' files in full: an absolute path of a file in one of
- * `folders` (the agents') becomes a file:// link, looked up when it is pressed. */
+ * `folders` (the agents'), or elsewhere on the disk, becomes a link, looked up when it is pressed. */
 export function linkFolderFiles(markdown: string, folders: readonly string[]): string {
-  if (!folders.length || !markdown.includes("/")) return markdown;
+  if (!markdown.includes("/")) return markdown;
   return linkPaths(markdown, (path, line) => {
     // With an extension: a folder isn't opened.
-    if (!path.startsWith("/") || !/\.[A-Za-z0-9]+$/.test(path) || !folderOf(path, folders)) return null;
-    return `file://${path.split("/").map(encode).join("/")}${line ? `#L${line}` : ""}`;
+    if (!onDisk(path) && !(path.startsWith("/") && /\.[A-Za-z0-9]+$/.test(path) && folderOf(path, folders))) return null;
+    return `${path.startsWith("/") ? "file://" : ""}${path.split("/").map(encode).join("/")}${line ? `#L${line}` : ""}`;
   });
+}
+
+const DISK = /^(~|\/(Users|Volumes|private|tmp|var|etc|opt|usr|home|root|mnt|srv|data|Applications|Library))\//;
+/** With an extension (not a version, "python3.11", nor an app, which is a folder), or a dotfile known to be a file (~/.zshrc, .env; ~/.config is a folder). */
+const FILE_NAME = /(?:[^\s/]\.(?!(?:app|framework)$)\d*[A-Za-z][A-Za-z0-9]*|\/\.(?:env[\w.-]*|\w*rc|\w*profile|git(?:config|ignore|attributes)))$/;
+/** A file outside the project, written in full or from "~": by where a disk's folders are ("/api/users.json"
+ * is a web address's path). Not a pattern or a placeholder. */
+function onDisk(path: string): boolean {
+  if (!DISK.test(path) || !FILE_NAME.test(path) || /[*?<>{}$|"'\n]|\.\.\./.test(path)) return false;
+  if (!/\s/.test(path)) return true;
+  // With spaces (in a code span): a folder's name has them, or it is a command and what it is given.
+  const first = path.split(/\s/, 1)[0]!;
+  return !/\s[-/~&;]/.test(path) && !/\/s?bin\//.test(first) && !/\.\w+$/.test(first);
 }
 
 /** The link's file and line. */
@@ -71,14 +85,15 @@ export function parseFileLink(url: string): { path: string; line?: number } | nu
 /** A path in prose, after and before a space, punctuation or quotes, Chinese, Japanese and Korean
  * text (which has no spaces) included. */
 const WIDE = "\\u2014\\u2018-\\u201D\\u2026\\u2E80-\\u9FFF\\uAC00-\\uD7AF\\uF900-\\uFAFF\\uFF00-\\uFFEF";
-const PROSE_PATH = new RegExp(`(^|[\\s(*"'${WIDE}])((?:\\.?\\/?[\\w@.-]+\\/)*[\\w@.-]+\\.[A-Za-z0-9]+(?::\\d+(?:[-–]\\d+|:\\d+)?|#L\\d+(?:-L?\\d+)?)?)(?=$|[\\s),.;:!?*"'${WIDE}])`, "g");
+const PROSE_PATH = new RegExp(`(^|[\\s(*"'${WIDE}])((?:~\\/|\\.?\\/?)(?:[\\w@.-]+\\/)*[\\w@.-]*\\.[A-Za-z0-9]+(?::\\d+(?:[-–]\\d+|:\\d+)?|#L\\d+(?:-L?\\d+)?)?)(?=$|[\\s),.;:!?*"'${WIDE}])`, "g");
 
 /** The markdown with known file paths made links; code blocks and existing links stay as they are. */
 export function linkFiles(markdown: string, cwd: string, files: ReadonlySet<string>): string {
-  if (!files.size) return markdown;
+  if (!files.size && !markdown.includes("/")) return markdown;
   return linkPaths(markdown, (path, line) => {
     const rel = known(path, cwd, files);
-    return rel ? href(rel, line) : null;
+    // (In the project but not on its list, as one git ignores: from its folder all the same.)
+    return rel ? href(rel, line) : onDisk(path) ? href(folderOf(path, [cwd])?.rel ?? path, line) : null;
   });
 }
 

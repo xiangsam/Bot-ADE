@@ -665,7 +665,7 @@ function BoardField(props: { swarm: Swarm; onPosted: () => void }) {
     }
   };
   return (
-    <View class="gap-1.5 p-2.5">
+    <View class="gap-1.5 px-3 py-2.5">
       <If when={going()}>
         <View class="flex-row items-center gap-1.5 px-1" role="status">
           <Spinner size={10} role="faint" />

@@ -2,10 +2,14 @@
 // line-delimited JSON. One instance per app.
 import process from "process";
 
-export type ProviderId = "claude" | "codex" | "pi" | "shell";
+export type ProviderId = "claude" | "codex" | "pi" | "agy" | "shell";
+/** The coding agents: everything but a terminal. */
+export type HarnessId = Exclude<ProviderId, "shell">;
+/** In the order menus list them. */
+export const HARNESSES: readonly HarnessId[] = ["claude", "codex", "pi", "agy"];
 
 /** Each harness's name, as the core also reports it (`providerLabel`). */
-export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", shell: "Terminal" };
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", agy: "Antigravity", shell: "Terminal" };
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
 export interface PromptOption {
@@ -462,6 +466,6 @@ export interface Usage {
   output?: number;
   lastCache?: number;
   tools?: number;
-  /** Codex: its plan's usage windows: share used (0–100), the window's length, when it resets (ms). */
+  /** Codex and Antigravity: the plan's usage windows: share used (0–100), the window's length, when it resets (ms). */
   limits?: { usedPercent: number; windowMinutes?: number; resetsAt?: number }[];
 }

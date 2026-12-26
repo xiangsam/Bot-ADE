@@ -302,4 +302,4 @@ else
   echo "  ade-core serve pair --wait"
 fi
 grep -qs '\.local/bin' "$HOME/.profile" "$HOME/.bashrc" 2>/dev/null || echo "(Add ~/.local/bin to your PATH to type ade-core and hc directly.)"
-echo "Install the agent CLIs you want here (Claude Code, Codex, Pi) and log in to each yourself."
+echo "Install the agent CLIs you want here (Claude Code, Codex, Pi, Antigravity) and log in to each yourself."

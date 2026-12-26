@@ -4,7 +4,7 @@
 // - entrance: each stroke draws itself in, staggered (a pen, not a fade); Claude's rays grow
 //   out of the centre with a small twist;
 // - idle: Claude's rays breathe in counter-phase and the burst turns very slowly; Codex's and
-//   the shell's cursor blinks; Pi's π floats;
+//   the shell's cursor blinks; Pi's π floats, and Antigravity's arch floats higher;
 // - a new harness: the old mark undraws, the new one draws in, on a small scale dip;
 // - the first character typed: a small nod.
 // Every moving number is a native animated value the canvas reads while it draws (no JS per
@@ -43,6 +43,17 @@ const quad = (a: Pt, k: Pt, b: Pt, n = 14): Pt[] => {
     const t = i / n;
     const u = 1 - t;
     out.push([u * u * a[0] + 2 * u * t * k[0] + t * t * b[0], u * u * a[1] + 2 * u * t * k[1] + t * t * b[1]]);
+  }
+  return out;
+};
+
+const cubic = (a: Pt, k: Pt, l: Pt, b: Pt, n = 26): Pt[] => {
+  const out: Pt[] = [];
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    const u = 1 - t;
+    const at = (j: 0 | 1) => u * u * u * a[j] + 3 * u * u * t * k[j] + 3 * u * t * t * l[j] + t * t * t * b[j];
+    out.push([at(0), at(1)]);
   }
   return out;
 };
@@ -136,6 +147,16 @@ const MARKS: Record<string, Mark> = {
     ],
     width: 1.85,
     color: () => (colorScheme() === "dark" ? "#8f8ff2" : "#5b5bd6"),
+    loops: ["breath"],
+  },
+  // An arch, drawn from both feet up to where they meet.
+  agy: {
+    strokes: [
+      { pts: [[7.4, 32], ...cubic([7.4, 32], [13.6, 26.4], [13.4, 8.2], [20, 8.2])], span: [0, 0.9] },
+      { pts: [[32.6, 32], ...cubic([32.6, 32], [26.4, 26.4], [26.6, 8.2], [20, 8.2])], span: [0.1, 1] },
+    ],
+    width: 2,
+    color: () => (colorScheme() === "dark" ? "#78a7ff" : "#3b78e7"),
     loops: ["breath"],
   },
   shell: {
@@ -255,7 +276,8 @@ export function HarnessHero(props: {
   let switching = false;
   const drawIn = () => {
     switching = false;
-    void m.play({ keyframes: { scale: [0.88, 1] }, spring: { stiffness: 220, damping: 18, mass: 1 } });
+    // (Opaque too: a switch as the page opens takes over from the entrance, which was still fading in.)
+    void m.play({ keyframes: { opacity: [1, 1], scale: [0.88, 1] }, spring: { stiffness: 220, damping: 18, mass: 1 } });
     void penTo(1, 820, settle);
   };
   effect(() => {
@@ -321,10 +343,11 @@ export function HarnessHero(props: {
     });
     const turnNode = spin.mul(Math.PI * 2).add(pen.interpolate({ inputRange: [0, 1], outputRange: [-0.6, 0] }));
     const float = breath.interpolate({ inputRange: [0, 1], outputRange: [0.7, -0.7] }).add(pen.interpolate({ inputRange: [0, 1], outputRange: [2.4, 0] }));
+    const lift = breath.interpolate({ inputRange: [0, 1], outputRange: [1.2, -1.2] }).add(pen.interpolate({ inputRange: [0, 1], outputRange: [3, 0] }));
     const glow = pen
       .mul(breath.interpolate({ inputRange: [0, 1], outputRange: [0.66, 0.86] }))
       .mul(energy.interpolate({ inputRange: [0, 1], outputRange: [1, 1.16] }));
-    return { mark, strokes, rays, turnNode, float, glow };
+    return { mark, strokes, rays, turnNode, float, lift, glow };
   };
   const nodesOf = (p: string) => nodes.get(p) ?? (nodes.set(p, build(p)), nodes.get(p)!);
 
@@ -347,7 +370,7 @@ export function HarnessHero(props: {
 
     // A soft halo of the mark's colour behind the coloured marks, breathing with them (faint: no
     // tile). The monochrome marks have none: grey haze reads as dirt.
-    if (p === "claude" || p === "pi") {
+    if (p === "claude" || p === "pi" || p === "agy") {
       const halo = c.createRadialGradient(C, C, 0, C, C, 19.5);
       halo.addColorStop(0, withAlpha(color, p === "claude" ? 0.18 : dark ? 0.14 : 0.12));
       halo.addColorStop(1, withAlpha(color, 0));
@@ -378,7 +401,7 @@ export function HarnessHero(props: {
     }
 
     c.save();
-    if (p === "pi") c.translate(0, n.float);
+    if (p === "pi" || p === "agy") c.translate(0, p === "agy" ? n.lift : n.float);
     c.lineWidth = n.mark.width;
     for (const st of n.strokes) {
       c.save();

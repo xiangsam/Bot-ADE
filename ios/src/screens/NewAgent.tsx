@@ -1,5 +1,5 @@
 // New Agent, in a bottom sheet: which machine (the Mac or one it reaches), which folder (that
-// machine's projects), which CLI (Claude Code, Codex, Pi; never a terminal), its model, mode and
+// machine's projects), which CLI (Claude Code, Codex, Pi, Antigravity; never a terminal), its model, mode and
 // effort (that machine's own lists), and the first message.
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Input, Sheet } from "nsh/base";
@@ -9,7 +9,7 @@ import { createAgent, loadProviders, machineName, machines, projectsOn, provider
 import { Button, Pill } from "../ui/kit";
 
 type Cli = Exclude<ProviderId, "shell">;
-const CLIS: Cli[] = ["claude", "codex", "pi"];
+const CLIS: Cli[] = ["claude", "codex", "pi", "agy"];
 
 function Choices<T extends string>(props: { title: string; options: { id: T; label: string }[]; value: T | undefined; onChange: (v: T | undefined) => void; allowNone?: string }) {
   return (
@@ -69,14 +69,23 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
   const lists = () => providerLists(machine());
   const models = () => (lists()?.models[cli()]?.models ?? []).map((m) => ({ id: m.id, label: m.label }));
   const modes = () => lists()?.modes[cli()]?.options ?? [];
+  // A Mac or machine from before Antigravity doesn't list its modes, and can't start it.
+  const clis = () => CLIS.filter((id) => id !== "agy" || !!lists()?.modes.agy);
   const efforts = () => {
-    const chosen = lists()?.models[cli()]?.models.find((m) => m.id === model());
+    const known = lists()?.models[cli()];
+    const chosen = known?.models.find((m) => m.id === (model() ?? (cli() === "agy" ? known.default : undefined)));
+    // (An Antigravity model listed without levels takes none.)
+    if (cli() === "agy" && chosen && !chosen.efforts?.length) return [];
     if (chosen?.efforts?.length) return chosen.efforts.map((id) => ({ id, label: id === "xhigh" ? "Extra High" : id.charAt(0).toUpperCase() + id.slice(1) }));
     return lists()?.efforts[cli()] ?? [];
   };
+  // Known only once that machine's lists are here.
+  effect(() => {
+    if (lists() && !clis().includes(cli())) cli.set("claude");
+  });
   const start = async () => {
     const cwd = folder();
-    if (!cwd || busy()) return;
+    if (!cwd || busy() || !clis().includes(cli())) return;
     busy.set(true);
     const p: CreateParams = { provider: cli(), cwd, machine: isLocalSlug(machine()) ? undefined : machine() };
     if (model()) p.model = model();
@@ -140,7 +149,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
             </If>
           </View>
         </View>
-        <Choices title="Agent" options={CLIS.map((id) => ({ id, label: PROVIDER_LABEL[id] }))} value={cli()} onChange={(v) => v && cli.set(v)} />
+        <Choices title="Agent" options={clis().map((id) => ({ id, label: PROVIDER_LABEL[id] }))} value={cli()} onChange={(v) => v && cli.set(v)} />
         <If when={models().length}>
           <Choices title="Model" options={models()} value={model()} onChange={(v) => model.set(v)} allowNone="Default" />
         </If>
@@ -163,7 +172,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
             class="min-h-[88px] rounded-[12px] bg-field border border-input px-3.5 py-2.5 text-[16px] text-foreground"
           />
         </View>
-        <Button label="Start" busy={busy()} disabled={!folder() || status().state !== "online"} onPress={() => void start()} />
+        <Button label="Start" busy={busy()} disabled={!folder() || !clis().includes(cli()) || status().state !== "online"} onPress={() => void start()} />
       </Scroll>
     </Sheet>
   );

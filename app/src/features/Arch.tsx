@@ -7,7 +7,7 @@ import {
   agentById, agents, archProjects, archShown, archTarget, draftOf, focusComposer, isSidebarShown, machineBySlug, machineName,
   fileSheet, isArchiveOpen, isNewWorkspaceOpen, isPaletteOpen, isResumeOpen, openLinkedFile, placeOf, realFolder, repoKey, select, setDraft, setSetting, settings, showArch, startNewAgent, toast, toggleSidebar, turnTick,
 } from "../store";
-import type { ProviderId } from "../lib/core";
+import { HARNESSES, type ProviderId } from "../lib/core";
 import { installedOn } from "./NewMenu";
 import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, askArch, chooseBlock, chosenBlock, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks, type ArchProblem, type ArchSay } from "../lib/arch";
 import { HEAD, layOut, planAreas, route, star, TILE_H, type Point } from "../lib/archlayout";
@@ -232,7 +232,7 @@ export function ArchPage(props: { ws: string }) {
           if (untracked(archShown) !== from) return;
           const { machine } = place();
           const can = (p: ProviderId) => p !== "shell" && installedOn(p, machine);
-          if (!can(lastProvider())) lastProvider.set((["claude", "codex", "pi"] as const).find(can) ?? "claude");
+          if (!can(lastProvider())) lastProvider.set(HARNESSES.find(can) ?? "claude");
           // The map is written in the folder itself, not in some new worktree.
           startNewAgent({ ...place(), here: true, started }, text);
         },

@@ -818,7 +818,7 @@ test("New Workspace offers only the CLIs the machine has; with none, a terminal 
   await app.press("Play new workspace");
   await app.waitFor("label:Machine: buildbox. Change");
   await app.waitFor("label:Start Terminal. Change");
-  await app.waitFor("text:No Claude Code, Codex or Pi on buildbox yet: install one there, for the account its daemon runs as. A terminal starts meanwhile.");
+  await app.waitFor("text:No Claude Code, Codex, Pi or Antigravity on buildbox yet: install one there, for the account its daemon runs as. A terminal starts meanwhile.");
   // The folder's suggestions are labelled, and there is no empty line under the field.
   await app.waitFor("text:Recent");
   await app.press("Cancel");

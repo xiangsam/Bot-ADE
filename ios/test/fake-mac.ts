@@ -73,6 +73,10 @@ const CHATS: Record<string, ChatItem[]> = {
     { id: "t1", kind: "tool", name: "Read", title: "Read src/login.tsx", detail: "src/login.tsx", status: "done", result: "export function Login() {}" },
     { id: "r1", kind: "assistant", text: "The **submit** button never enabled. Fixed in `login.tsx`." },
   ],
+  a4: [
+    { id: "u1", kind: "user", text: "Plan a release script" },
+    { id: "t1", kind: "tool", name: "ExitPlanMode", title: "Proposed a plan", detail: "# Release script\n\n1. Tag it.\n2. Push it.", status: "done" },
+  ],
   a2: [
     { id: "u1", kind: "user", text: "Deploy the site" },
     { id: "sw1", kind: "user", text: "@parser: Lexer done.", swarm: { kind: "posts", posts: [{ seq: 3, from: "parser", text: "Lexer **done**." }] } },
@@ -135,6 +139,11 @@ export class FakeMac implements MacLink {
   goOnline() {
     this.#set({ state: "online", since: Date.now() });
     this.emit("link.open", null);
+  }
+  /** An Antigravity agent whose plan waits for approval. */
+  plan() {
+    this.agents.push(agent({ id: "a4", title: "Release script", provider: "agy", providerLabel: "Antigravity" }));
+    this.#update("a4", { state: "blocked", statusMsg: "Approve plan", prompt: { question: "Approve this plan?", options: [{ label: "Approve and start", keys: ["plan:approve"] }, { label: "Ask for changes", keys: ["plan:change"], input: true }] } });
   }
   goOffline() {
     this.#set({ state: "offline", since: Date.now(), error: "Couldn't reach the relay.", retryAt: Date.now() + 8_000 });
@@ -240,7 +249,7 @@ export class FakeMac implements MacLink {
             id: p.machine ? `${p.machine}:n${this.agents.length}` : `n${this.agents.length}`,
             title: String(p.prompt ?? "New agent").slice(0, 40),
             provider: p.provider as Agent["provider"],
-            providerLabel: p.provider === "codex" ? "Codex" : p.provider === "pi" ? "Pi" : "Claude Code",
+            providerLabel: p.provider === "codex" ? "Codex" : p.provider === "pi" ? "Pi" : p.provider === "agy" ? "Antigravity" : "Claude Code",
             cwd: String(p.cwd),
             machine: (p.machine as string) ?? "local",
             model: p.model as string | undefined,
@@ -261,9 +270,10 @@ export class FakeMac implements MacLink {
         case "providers.models":
           return p.machine === "buildbox"
             ? { codex: { models: [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "medium", "high"] }] } }
-            : { claude: { models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }] }, codex: { models: [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "high"] }] } };
+            : { claude: { models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }] }, codex: { models: [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "high"] }] }, agy: { models: [{ id: "gemini-4-carbon", label: "Gemini Carbon", efforts: ["low", "medium", "high"] }, { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" }], default: "gemini-4-carbon" } };
         case "providers.modes":
-          return { claude: { label: "Mode", options: [{ id: "default", label: "Manual" }, { id: "plan", label: "Plan" }] } };
+          // (buildbox's core is from before Antigravity: it doesn't name it.)
+          return { claude: { label: "Mode", options: [{ id: "default", label: "Manual" }, { id: "plan", label: "Plan" }] }, ...(p.machine === "buildbox" ? {} : { agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "auto", label: "Auto" }] } }) };
         case "providers.efforts":
           return { claude: [{ id: "high", label: "High" }, { id: "max", label: "Max" }] };
       }

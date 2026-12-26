@@ -10,6 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { ChatItem } from "./chat.ts";
 import { snippet } from "./bot.ts";
+import { isHarness, type HarnessId } from "./providers.ts";
 import { adeHome } from "./state.ts";
 
 // ---- what is kept -----------------------------------------------------------------------------
@@ -73,7 +74,7 @@ export interface SwarmMember {
 /** A model the user lets a swarm's workers run on, besides the coordinator's own (Settings ▸ Swarms).
  * What for isn't said: the coordinator knows the task, and decides worker by worker. */
 export interface SwarmModel {
-  provider: "claude" | "codex" | "pi";
+  provider: HarnessId;
   model: string;
 }
 export interface Swarm {
@@ -246,7 +247,7 @@ export function cleanModels(raw: unknown): SwarmModel[] {
   const out: SwarmModel[] = [];
   for (const m of Array.isArray(raw) ? raw.slice(0, 40) : []) {
     // (On a command line: a word of its own, never a flag.)
-    if (!["claude", "codex", "pi"].includes(m?.provider) || typeof m.model !== "string" || !/^[\w][\w.:/@[\]-]{0,119}$/.test(m.model)) continue;
+    if (!isHarness(m?.provider) || typeof m.model !== "string" || !/^[\w][\w.:/@[\]-]{0,119}$/.test(m.model)) continue;
     if (!out.some((x) => x.provider === m.provider && x.model === m.model)) out.push({ provider: m.provider, model: m.model });
   }
   return out.slice(0, MODELS_MAX);
@@ -272,7 +273,7 @@ const commands = (bin: string, lead: boolean) =>
 
 const WAITING = "Never wait, sleep or poll for the others: end your turn. Posts that name you arrive here as your next message, and waiting costs nothing.";
 
-const CLI_NAME = { claude: "Claude Code", codex: "Codex", pi: "Pi" } as const;
+const CLI_NAME = { claude: "Claude Code", codex: "Codex", pi: "Pi", agy: "Antigravity" } as const;
 /** What is known of a model, in its CLI's own words: never what it is good for, which no list says. */
 export interface ModelFacts {
   label?: string;
@@ -294,7 +295,7 @@ function runsOn(models: SwarmModel[], lead: { provider?: string; model?: string 
 ${
     others.length
       ? `The user also lets workers run on these, with \`--model\`:\n${others.map(line).join("\n")}\nUse one where it helps this task: a lighter one for simple work, a different one for a second opinion that doesn't share your blind spots. If you don't know what a model is good at, don't guess: use your own. Others only when the user names them.`
-      : "Another model (`--model <m>`, with `--provider claude|codex|pi` for another CLI) only when the user asked for it."
+      : "Another model (`--model <m>`, with `--provider claude|codex|pi|agy` for another CLI) only when the user asked for it."
   }`;
 }
 
@@ -934,7 +935,7 @@ export class Swarms {
     // A model the user allows says its CLI by itself.
     const allowed = model ? sw.models?.filter((x) => x.model === model && (p.provider == null || x.provider === p.provider)) ?? [] : [];
     const provider = p.provider != null ? String(p.provider) : (allowed.find((x) => x.provider === lead?.provider) ?? allowed[0])?.provider;
-    if (provider && !["claude", "codex", "pi"].includes(provider)) throw err(`A worker can be claude, codex or pi, not “${provider}”.`);
+    if (provider && !isHarness(provider)) throw err(`A worker can be claude, codex, pi or agy, not “${provider}”.`);
     const effort = p.effort == null ? undefined : String(p.effort).trim().toLowerCase();
     if (effort !== undefined) {
       const cli = provider ?? lead?.provider ?? "claude";

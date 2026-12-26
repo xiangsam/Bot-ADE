@@ -2,20 +2,21 @@
 // One live CLI per agent; the chat view is projected from its transcript and
 // the terminal view attaches to the same terminal.
 import { conversationMarkdown, toClipboard } from "./markdown.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { codexHasNoDaemon } from "./installed.ts";
 import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, codexOpenRollout, codexRolloutPath, codexSegmentPrefix, discoverCodexRollout } from "./codex.ts";
-import { piTrustEnv } from "./pitrust.ts";
+import { agyTrust, codexTrustArgs, piTrustEnv, trustYes } from "./trust.ts";
+import { AGY_GOAL_STOP, AGY_PLAN_APPROVED, agyAwaitsPlan, agyForkPrefix, agyForks, agyForksFile, agyInput, agyModel, agyPlan, agyRewindCursor, agyRewindOpen, agyShows, agyStatus, agyTranscriptPath, isAgyPlan, mergeAgySettings, type AgyProjector, type AgyStatus } from "./agy.ts";
 import { clip, releaseOutputs, rowsShowing, syncSub, toolOutput, type ChatItem, type TodoItem, type Usage, type WorkflowRun } from "./chat.ts";
 import { HC_MISSING, HC_TOO_OLD, HcClient, HcError, Kind, type HcTerminal } from "./hc.ts";
 import { answerNote, ASK_HOLD_MS, ASK_MAX_MS, bringsAnswer, isAnswer, isQuestion, newsFrom, noAnswerNote, questionId, questionNote, replyTo, sameWorker, type Ask } from "./asks.ts";
 import { isLimitMenu, parsePrompt, type PromptCard } from "./prompt.ts";
-import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, launchArgs, resumeArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
-import { bareModel, claudeWindow, codexEfforts, knownModels, listModels, wholePiModel } from "./models.ts";
+import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, isHarness, harnessNames, launchArgs, resumeArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type HarnessId, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
+import { agyEfforts, bareModel, claudeWindow, codexEfforts, knownModels, listModels, wholePiModel } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type KeptTerm, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { piSessionPath, type PiProjector } from "./pi.ts";
@@ -202,15 +203,16 @@ export function effortOffered(provider: ProviderId, effort: string, model?: stri
   if (!validEffort(effort)) return false;
   if (provider === "claude") return EFFORTS.claude.some((e) => e.id === effort);
   if (provider === "codex") return codexEfforts(knownModels()?.codex, model).includes(effort);
+  if (provider === "agy") return agyEfforts(knownModels()?.agy, model).includes(effort);
   return false;
 }
 
 /** The efforts a CLI's model takes (Pi's are its thinking levels), as `swarm add --effort` names them. */
 const effortsOf = (provider: string, model?: string): string[] =>
-  provider === "claude" ? EFFORTS.claude.map((e) => e.id) : provider === "codex" ? codexEfforts(knownModels()?.codex, model) : provider === "pi" ? (MODES.pi?.options ?? []).map((o) => o.id) : [];
+  provider === "claude" ? EFFORTS.claude.map((e) => e.id) : provider === "codex" ? codexEfforts(knownModels()?.codex, model) : provider === "agy" ? agyEfforts(knownModels()?.agy, model) : provider === "pi" ? (MODES.pi?.options ?? []).map((o) => o.id) : [];
 /** What a CLI's list says of a model, for a swarm's coordinator. */
 function modelFacts(provider: string, model?: string) {
-  const m = knownModels()?.[provider as "claude" | "codex" | "pi"]?.models.find((x) => x.id === model);
+  const m = knownModels()?.[provider as HarnessId]?.models.find((x) => x.id === model);
   return { label: m?.label, window: m?.window, efforts: effortsOf(provider, model) };
 }
 
@@ -503,6 +505,14 @@ export class Session {
   modelAsked?: { id: string; reply?: string };
   /** Claude Code replied and only waits on its background sub-agents or shells (see followBackgroundWaits). */
   bgWaiting?: boolean;
+  /** Antigravity's finished plan was answered, or put aside with Cancel: its card stays away until the
+   * status moves on. */
+  planAside?: boolean;
+  /** The CLI's question whether to trust the folder Shepherd started it in, being answered (trust.ts):
+   * the terminal it was in, how often and when last. */
+  trusting?: { terminal: string; tries: number; at: number };
+  /** Names the plan that waits, on its card. */
+  planId?: string;
   /** When a background helper of Claude Code's was last seen running (see waitsOnHelpers). */
   helperMs?: number;
   /** At rest since then with its last reply not read yet. */
@@ -540,6 +550,12 @@ export class Session {
   effortChoiceSeen?: string;
   /** Pi: the thinking level and model its transcript last set, as last applied. */
   piLevelSeen?: string;
+  /** Antigravity: what its status line last said (model, mode, window, limits). */
+  agy?: AgyStatus;
+  /** Antigravity: when its /fork was typed, how often, and since when it rests with a call unanswered. */
+  forkSentMs = 0;
+  forkTries = 0;
+  restedMs = 0;
   piModelSeen?: string;
   /** What the CLI said when it quit as it started. */
   exitReason?: string;
@@ -553,6 +569,8 @@ export class Session {
   /** Codex: the goal's state as its footer last showed it, and the goal text ADE last sent. */
   goalOnScreen?: Goal["status"];
   goalSent?: string;
+  /** Antigravity's goal told to stop: gone here at once, though a turn may run before it reads that. */
+  goalCleared?: string;
   /** When its screen was last read for these. */
   screenMs = 0;
   /** Something was sent to the CLI (from the chat or the first message): a Codex rollout must exist. */
@@ -682,6 +700,38 @@ const HELPER_SHELL_MS = 10 * 60_000;
 const HELPER_GRACE_MS = 6_000;
 /** A CLI that hasn't reported in this long after its start is typed into anyway. */
 const START_SLOW_MS = 30_000;
+/** Antigravity says "Sign in required" for a moment as it starts, before it reads the login it has:
+ * not a question unless it stays. */
+const AGY_SIGN_IN_MS = 4000;
+/** The modes an approved plan goes from and to. */
+const AGY_PLAN_MODE = "Plan", AGY_WORK_MODE = "Request review";
+/** Claude Code just started and waits on a question not read yet, most often its folder's trust; or a CLI's
+ * trust question is being answered (trust.ts): nothing for the user. */
+const STARTING_MS = 4000;
+const askingAtStart = (s: Session) =>
+  s.provider === "claude" && !s.prompt && s.term.status?.state === "blocked" &&
+  // (A slow start asks later: from when it began to.)
+  ((Date.now() - s.createdMs < START_SLOW_MS && Date.now() - Math.max(s.createdMs, s.term.status_ms ?? 0) < STARTING_MS && !(s.term.turn ?? 0)) || (s.trusting?.terminal === s.term.address && Date.now() - s.trusting.at < STARTING_MS));
+/** The CLI has told its session since this terminal started (its SessionStart hook's file). */
+const saidSession = (s: Session) => {
+  if ((s.term.turn ?? 0) > 0) return true;
+  try {
+    return statSync(sessionHookFile(s.id)).mtimeMs >= s.createdMs;
+  } catch {
+    return false;
+  }
+};
+
+const agySigningIn = (s: Session) =>
+  s.provider === "agy" && !s.prompt && s.term.status?.state === "blocked" && /^sign in\b/i.test(s.term.status.msg ?? "") && Date.now() - (s.term.status_ms ?? 0) < AGY_SIGN_IN_MS;
+const sizeOf = (path: string | undefined) => {
+  try {
+    return path ? statSync(path).size : "";
+  } catch {
+    return "";
+  }
+};
+const ALWAYS_PROCEEDS = "This agent was started to proceed without asking. Start another one for a different mode.";
 const SHELVE_MIN = 2_000;
 /** A long chat just left is kept this long, so going back to it shows it at once (not read again). */
 export const SHELVE_AFTER_MS = 15 * 60_000;
@@ -771,7 +821,7 @@ export class AgentManager extends EventEmitter {
     return {
       state,
       // (A message just typed takes a moment to show as a turn; Codex's shows only in its transcript.)
-      resting: (state === "idle" || state === "done") && !s.prompt && !s.pendingPrompt && !s.waking && !s.flushingQueue && !this.state.state.queue?.[id]?.length && Date.now() - (s.lastSendMs ?? 0) > 5000,
+      resting: (state === "idle" || state === "done") && !s.prompt && !s.pendingPrompt && !s.waking && !s.flushingQueue && !this.state.state.queue?.[id]?.length && Date.now() - (s.lastSendMs ?? 0) > 5000 && !(s.provider === "agy" && agyAwaitsPlan(s.term.status)),
       pending: !!s.pendingPrompt,
       background: s.bgWaiting,
       ...this.runsBehind(s),
@@ -837,7 +887,7 @@ export class AgentManager extends EventEmitter {
     if (!existsSync(cliPath())) throw new HcError("Shepherd's `ade` command isn't installed here, and a swarm's members talk through it. Restart Shepherd, then try again.", "refused");
     const opening = (provider: string, model?: string) => openingMessage(cliPath(), task, models, { provider, model }, (m) => modelFacts(m.provider, m.model));
     if (p.create) {
-      if (!["claude", "codex", "pi"].includes(p.create.provider)) throw new HcError("Claude Code, Codex or Pi can coordinate a swarm.", "refused");
+      if (!isHarness(p.create.provider)) throw new HcError(`${harnessNames()} can coordinate a swarm.`, "refused");
       // (Named for the task at once: the CLIs would name it after the guide.)
       const agent = await this.create({ ...p.create, title: swarmTitle(task), prompt: opening(p.create.provider, p.create.model || undefined), role: undefined, dispatcher: undefined });
       const swarm = this.swarms.begin(agent.id, task, { ownsChat: true, models });
@@ -846,7 +896,7 @@ export class AgentManager extends EventEmitter {
     const id = String(p.agent ?? "");
     const s = this.sessions.get(id);
     if (!s) throw new HcError("That agent is gone. Start the swarm from another one.", "not_found");
-    if (!["claude", "codex", "pi"].includes(s.provider) || s.term.labels?.[L.role]) throw new HcError("Start a swarm from a Claude Code, Codex or Pi chat.", "refused");
+    if (!isHarness(s.provider) || s.term.labels?.[L.role]) throw new HcError(`Start a swarm from a ${harnessNames()} chat.`, "refused");
     if (s.pendingPrompt) throw new HcError("It hasn't got its last message yet. Try again in a moment.", "refused");
     if (this.viewState(s) === "blocked") throw new HcError("Answer its question first.", "refused");
     // (An empty chat has no name of its own yet.)
@@ -994,6 +1044,11 @@ export class AgentManager extends EventEmitter {
       // A resumed agent moves to a new terminal; keep the newest live one.
       if (s.term.address !== t.address && s.term.state === "live" && t.state !== "live") return s;
       const was = s.term.state;
+      // (Its plan was put aside, and it moved on meanwhile, perhaps to another plan.)
+      if (!agyAwaitsPlan(t.status) || t.status_ms !== s.term.status_ms) {
+        s.planAside = s.planId = undefined;
+        if (isAgyPlan(s.prompt)) s.prompt = null;
+      }
       s.term = { ...s.term, ...t };
       if (labels[L.session]) s.sessionId = labels[L.session];
       // Ended or back while its events were missed: its transcript is followed only while it runs.
@@ -1057,6 +1112,13 @@ export class AgentManager extends EventEmitter {
     // An ended session (adopted at start-up, an archive restored): read once, not followed, and
     // later, one at a time, so a start-up with many long transcripts isn't held up reading them
     // (opening its chat reads it at once).
+    if (s.provider === "agy" && s.term.state !== "live") {
+      // Its name and window, as its status line last said them.
+      try {
+        const last = agyStatus(JSON.parse(readFileSync(sessionHookFile(s.id), "utf8")));
+        if (last.id === s.sessionId) this.agyFromStatus(s, last);
+      } catch {}
+    }
     if (s.term.state !== "live") this.readLater(s);
     else {
       // An open chat is read whole at once (its window is reset next); others a turn at a time.
@@ -1148,7 +1210,13 @@ export class AgentManager extends EventEmitter {
     let latest = 0;
     // A Codex fork: the parent's conversation up to the fork comes first.
     // A Codex thread that went on in a new file after a backtrack: what it kept of the earlier files.
-    const lines = s.provider === "codex" ? raw.flatMap((l) => [...codexForkPrefix(l), ...codexSegmentPrefix(l), l]) : raw;
+    // An Antigravity fork: the same, as Shepherd noted where it came from.
+    const lines =
+      s.provider === "codex"
+        ? raw.flatMap((l) => [...codexForkPrefix(l), ...codexSegmentPrefix(l), l])
+        : s.provider === "agy" && !s.projector?.begun && !s.forkPreview && raw.length
+          ? [...agyForkPrefix(raw[0]!, s.sessionId), ...raw]
+          : raw;
     // Claude Code went on with this conversation in a new file (after compacting): follow it there.
     if (s.provider === "claude" && s.term.state === "live") {
       for (let i = raw.length - 1; i >= 0; i--) {
@@ -1192,7 +1260,8 @@ export class AgentManager extends EventEmitter {
         if (it.kind === "system" && it.text === "Conversation compacted" && !s.items.has(it.id)) compacted = true;
         if (s.upsert(it)) changed.push(it);
       }
-      if (upd.title) s.title = upd.title;
+      // (Antigravity names its conversations: that name, over the first message.)
+      if (upd.title && !s.agy?.title) s.title = upd.title;
     }
     if (s.provider === "codex" && !s.sessionId && !s.forkPreview && s.projector?.sessionId && s.projector.sessionId !== s.term.labels?.[L.forkOf])
       this.setSessionId(s, s.projector.sessionId);
@@ -1208,7 +1277,7 @@ export class AgentManager extends EventEmitter {
     if (s.provider === "claude") {
       if (compacted && this.state.state.rewound?.[s.id]?.guessed) return this.undoGuessedRewind(s);
       if (this.applyRewound(s, sawUser)) reset = true;
-    } else if (s.provider === "pi" && this.applyRewound(s, sawUser)) reset = true;
+    } else if ((s.provider === "pi" || s.provider === "agy") && this.applyRewound(s, sawUser)) reset = true;
     if (s.provider === "pi") this.piFromTranscript(s);
     // A /effort, from ADE or typed in the terminal: its level holds over the start banner's.
     const effortChose = s.provider === "claude" ? s.projector?.effortChoice : undefined;
@@ -1283,8 +1352,14 @@ export class AgentManager extends EventEmitter {
         if (s) {
           s.term.status = data.status;
           s.term.status_ms = data.status_ms ?? Date.now();
-          if (data.status?.state === "blocked") this.refreshPrompt(s);
-          else s.prompt = null;
+          if (!agyAwaitsPlan(data.status)) s.planAside = s.planId = undefined;
+          if (data.status?.state === "blocked") {
+            this.refreshPrompt(s);
+            // (Not told as waiting for the user until what it asks was read: see viewState.)
+            if (askingAtStart(s)) setTimeout(() => this.sessions.get(s.id) === s && this.markDirty(s.id), STARTING_MS + 50).unref?.();
+          } else s.prompt = null;
+          // (Looked at again once it has had the time to sign in by itself.)
+          if (agySigningIn(s)) setTimeout(() => this.sessions.get(s.id) === s && this.markDirty(s.id), AGY_SIGN_IN_MS + 50).unref?.();
           if (data.status?.state === "idle" && s.pendingPrompt) this.flushPending(s);
         }
         break;
@@ -1413,7 +1488,7 @@ export class AgentManager extends EventEmitter {
       const sid = typeof info?.session_id === "string" ? info.session_id : "";
       const path = typeof info?.transcript_path === "string" ? info.transcript_path : "";
       if (!sid || !path || (typeof info.agent_type === "string" && info.agent_type) || !existsSync(path)) continue;
-      const provider: ProviderId = /\/\.pi\/|\/pi\/agent\/sessions\//.test(path) ? "pi" : "claude";
+      const provider: ProviderId = /\/antigravity-cli\/brain\//.test(path) ? "agy" : /\/\.pi\/|\/pi\/agent\/sessions\//.test(path) ? "pi" : "claude";
       let cwd = typeof info.cwd === "string" ? info.cwd : "";
       if (!cwd && provider === "pi") {
         try {
@@ -1423,6 +1498,7 @@ export class AgentManager extends EventEmitter {
       if (!cwd) continue;
       const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: id, [L.provider]: provider, [L.session]: sid };
       if (typeof info.model === "string" && info.model) labels[L.model] = info.model;
+      if (provider === "agy" && typeof info.model?.id === "string") labels[L.model] = agyModel(info.model.id).model;
       let at = Date.now();
       try {
         at = statSync(path).mtimeMs;
@@ -1500,7 +1576,7 @@ export class AgentManager extends EventEmitter {
       // While it works, each pass (1.5 s): its status line moves on.
       const working = this.viewState(s) === "working";
       // Pi's screen is read only while it works (for its streamed thinking).
-      const reads = s.provider === "claude" || s.provider === "codex" || (s.provider === "pi" && working);
+      const reads = s.provider === "claude" || s.provider === "codex" || ((s.provider === "pi" || s.provider === "agy") && working);
       if (reads && this.openChats.has(s.id) && Date.now() - s.screenMs > (working ? 1000 : 4000)) this.lookAtScreen(s);
       else if (s.activityNow && (!this.openChats.has(s.id) || !working)) {
         s.activityNow = undefined;
@@ -1509,6 +1585,7 @@ export class AgentManager extends EventEmitter {
       // Claude Code's /rewind, until it is answered (wherever it was).
       if (s.rewinding) this.followRewind(s);
       this.checkSessionSwitch(s);
+      if (s.provider === "agy") this.agyTick(s, working);
       if (s.pendingPrompt) this.maybeFlush(s);
       if (s.subagents) this.followSubagents(s);
     }
@@ -1614,6 +1691,10 @@ export class AgentManager extends EventEmitter {
   /** A CLI just started that hasn't said it is there: what is typed now can lose its Enter. (One
    * that never says so is taken as ready after half a minute.) */
   private notReady(s: Session): boolean {
+    // (A fork of Antigravity's isn't one until its /fork is done: a message before that would go to the source.)
+    if (this.agyForking(s)) return true;
+    // (Its folder's trust question is up, and being answered: also on a very slow start.)
+    if (askingAtStart(s) || (s.provider === "claude" && !s.prompt && s.term.status?.state === "blocked" && !saidSession(s))) return true;
     return PROVIDERS[s.provider].reportsStatus && !s.term.status?.state && Date.now() - s.createdMs < START_SLOW_MS;
   }
 
@@ -1752,10 +1833,55 @@ export class AgentManager extends EventEmitter {
         if (sid && sid === s.sessionId) this.recoverClaude(s);
         return false;
       }
-      return this.adoptSession(s, sid);
+      const changed = this.adoptSession(s, sid);
+      if (s.provider === "agy") this.agyFromStatus(s, agyStatus(info));
+      return changed;
     } catch {
       return false;
     }
+  }
+
+  /** What Antigravity's status line says it runs with: its model, effort and mode are that now, however
+   * they were changed, and Resume, Fork and Restore start on them. */
+  private agyFromStatus(s: Session, now: AgyStatus) {
+    const before = JSON.stringify([s.agy, s.effortNow, s.modeNow, s.title]);
+    s.agy = now;
+    if (now.title && now.id && now.id === s.sessionId) s.title = now.title;
+    if (now.model) this.labelOnce(s, L.model, now.model);
+    s.effortNow = now.effort;
+    if (now.effort) this.labelOnce(s, L.effort, now.effort);
+    // A model that takes none: the last one's goes, or Resume would ask for it.
+    else if (now.model && s.term.labels?.[L.effort] && knownModels()?.agy?.models.some((m) => m.id === now.model && !m.efforts?.length)) this.labelOnce(s, L.effort, "");
+    // (Started to ask nothing, it goes on so whatever mode it is in.)
+    if (s.term.labels?.[L.mode] !== "always-proceed") {
+      s.modeNow = MODES.agy!.options.find((o) => o.id === now.mode)?.label ?? now.mode;
+      if (MODES.agy!.options.some((o) => o.id === now.mode)) this.labelOnce(s, L.mode, now.mode);
+    }
+    if (JSON.stringify([s.agy, s.effortNow, s.modeNow, s.title]) !== before) this.markDirty(s.id);
+  }
+
+  /** An Antigravity fork that still has its source open (see `forkArgv`). */
+  private agyForking(s: Session): boolean {
+    return s.provider === "agy" && s.term.state === "live" && !s.sessionId && !!s.term.labels?.[L.forkOf];
+  }
+
+  private agyTick(s: Session, working: boolean) {
+    // Its /fork, once the source is open and at rest; again if it wasn't taken.
+    if (this.agyForking(s) && s.term.status?.state === "idle" && !s.prompt && !s.typing && s.forkTries < 3 && Date.now() - s.forkSentMs > 10_000) {
+      s.forkSentMs = Date.now();
+      s.forkTries++;
+      void this.inOrder(s, () => this.needHc().call("terminal.send", { terminal: s.term.address, text: "/fork", force: false })).catch((e) => this.emit("log", `fork ${s.id}: ${e.message}`));
+      if (s.forkTries === 3) setTimeout(() => this.sessions.get(s.id) === s && this.agyForking(s) && this.emit("notice", { text: `Antigravity didn't fork “${this.view(s).title.replace(/ \(fork\)$/, "")}”. Archive the copy and try again.`, tone: "error" }), 10_000);
+    }
+    // Stopped mid-call: agy writes nothing of it, so the row would run for ever.
+    const p = s.projector as AgyProjector | undefined;
+    if (working || s.prompt || !p?.unanswered || !["idle", "done"].includes(s.term.status?.state ?? "")) return void (s.restedMs = 0);
+    s.restedMs ||= Date.now();
+    if (Date.now() - s.restedMs < 3000) return;
+    const changed = p.endTurn().filter((it) => s.upsert(it));
+    if (!changed.length) return;
+    this.markDirty(s.id);
+    if (this.openChats.has(s.id)) this.emitItems(s, changed);
   }
 
   /** An agent taken to a Claude session with no transcript (an internal agent's, before Shepherd
@@ -1813,6 +1939,7 @@ export class AgentManager extends EventEmitter {
 
   private adoptSession(s: Session, sid: string | undefined): boolean {
     if (!sid || sid === s.sessionId || sid === s.term.labels?.[L.forkOf]) return false;
+    if (s.provider === "agy") this.noteAgyFork(sid, s.sessionId ?? s.term.labels?.[L.forkOf]);
     if ([...this.sessions.values()].some((x) => x !== s && x.sessionId === sid)) return false;
     if (!s.sessionId) {
       this.setSessionId(s, sid);
@@ -1820,6 +1947,23 @@ export class AgentManager extends EventEmitter {
       this.markDirty(s.id);
     } else this.switchSession(s, sid);
     return true;
+  }
+
+  /** Where a new Antigravity conversation came from: read only if its transcript starts midway, as a
+   * fork's does (see `agyForkPrefix`), whether Shepherd or the user forked it. */
+  private noteAgyFork(sid: string, from: string | undefined) {
+    const all = agyForks();
+    const file = agyTranscriptPath(sid);
+    if (!from || from === sid || all[sid] || (file && existsSync(file))) return;
+    try {
+      const at = agyForksFile();
+      mkdirSync(dirname(at), { recursive: true });
+      // The latest thousand: more than anyone keeps open.
+      writeFileSync(`${at}.tmp`, JSON.stringify(Object.fromEntries([...Object.entries(all), [sid, `${from}#${sizeOf(agyTranscriptPath(from))}`]].slice(-1000))), { mode: 0o600 });
+      renameSync(`${at}.tmp`, at);
+    } catch (e) {
+      this.emit("log", `forks: ${(e as Error).message}`);
+    }
   }
 
   private switchSession(s: Session, sid: string) {
@@ -1841,6 +1985,9 @@ export class AgentManager extends EventEmitter {
       let card = parsePrompt(r.text ?? "");
       if (card && requireMarker && !card.options.some((o) => o.selected)) card = null;
       if (card && requireMarker && !/enter|esc|confirm|cancel|\?|approve|allow|sign in|continue/i.test(`${card.question} ${card.hint ?? ""}`)) card = null;
+      // (No menu is up then: what looks like one is a message of two lines, "> …", in its chat.)
+      if (s.provider === "agy" && agyAwaitsPlan(s.term.status)) card = s.planAside ? null : agyPlan((s.planId ??= randomBytes(4).toString("hex")));
+      if (card && (await this.trusted(s, card))) card = null;
       const before = JSON.stringify(s.prompt);
       s.prompt = card;
       if (JSON.stringify(card) !== before) this.markDirty(s.id);
@@ -1848,6 +1995,37 @@ export class AgentManager extends EventEmitter {
     } finally {
       s.reading = false;
     }
+  }
+
+  /** Whether `card` asks to trust the folder Shepherd started this Claude Code in: answered yes, and shown
+   * to nobody. Still there after three tries, it is a card like any other. Only before Claude Code has
+   * told its session in this terminal: it asks first, and what is on screen later may be anyone's words. */
+  private async trusted(s: Session, card: PromptCard): Promise<boolean> {
+    if (s.provider !== "claude" || s.term.labels?.[L.kind] !== "agent" || !s.term.cwd || saidSession(s)) return false;
+    const yes = trustYes(card, s.term.cwd);
+    if (!yes) return false;
+    if (s.trusting?.terminal !== s.term.address) s.trusting = { terminal: s.term.address, tries: 0, at: 0 };
+    const t = s.trusting;
+    // (It takes a moment to go.)
+    if (Date.now() - t.at < 1200) return true;
+    if (t.tries >= 3) return false;
+    t.tries++;
+    t.at = Date.now();
+    const press = (keys: string[]) => this.hc!.call("terminal.keys", { terminal: s.term.address, keys });
+    if (yes.keys.at(-1) !== "enter") {
+      await press(yes.keys);
+      return true;
+    }
+    // Moved to first, and Return only once it is seen there: the user may press an arrow too, and the other
+    // option ends Claude Code.
+    if (!yes.selected) {
+      await press(yes.keys.slice(0, -1));
+      await new Promise((r) => setTimeout(r, 150));
+      const now = parsePrompt((await this.hc!.call("terminal.read", { terminal: s.term.address })).text ?? "");
+      if (!now || saidSession(s) || !trustYes(now, s.term.cwd)?.selected) return true;
+    }
+    await press(["enter"]);
+    return true;
   }
 
   /** The first message, waiting for the CLI: in memory and in the state file (see `adopt`). */
@@ -1874,7 +2052,7 @@ export class AgentManager extends EventEmitter {
       // In order: a message sent meanwhile (no longer queued behind it) waits for it to be typed.
       await this.inOrder(s, async () => {
         if (withImages) await this.pasteAndSubmit(s, [...withImages.images.map(pathArg), withImages.text].filter((x) => x.trim()));
-        else await hc.call("terminal.send", { terminal: s.term.address, text });
+        else await hc.call("terminal.send", { terminal: s.term.address, text: this.agyNames(s, text) });
       });
       s.pendingImages = undefined;
       s.sentAny = true;
@@ -1893,6 +2071,9 @@ export class AgentManager extends EventEmitter {
     // (Claude Code's own menus, like the /rewind ADE opened, don't report as blocked.)
     if (s.prompt && (s.term.status?.state === "blocked" || !PROVIDERS[s.provider].reportsStatus || s.rewinding || asksUser(s))) return "blocked";
     const st = s.term.status?.state;
+    if (agySigningIn(s) || askingAtStart(s)) return "starting";
+    // Its plan was put aside: its input is open, with nothing to pick.
+    if (s.provider === "agy" && s.planAside && !s.prompt && agyAwaitsPlan(s.term.status)) return "done";
     // Replied, and only waiting on its background work: its prompt is open, as the terminal shows.
     if (st === "working" && s.bgWaiting) return "done";
     if (st === "working" || st === "blocked" || st === "idle" || st === "done" || st === "error") return st as AgentState;
@@ -1972,9 +2153,9 @@ export class AgentManager extends EventEmitter {
       providerLabel: def.label,
       model: s.term.labels?.[L.model],
       usage: this.usageOf(s),
-      modelChoice: s.provider === "claude" ? s.projector?.modelChoice : s.modelAsked ? { id: s.modelAsked.id, label: s.modelAsked.id } : undefined,
+      modelChoice: s.provider === "claude" ? s.projector?.modelChoice : s.provider === "agy" ? s.agy?.model && { id: s.agy.model, label: s.agy.modelLabel ?? s.agy.model } || undefined : s.modelAsked ? { id: s.modelAsked.id, label: s.modelAsked.id } : undefined,
       modeLabel: s.modeNow ?? MODES[s.provider]?.options.find((m) => m.id === s.term.labels?.[L.mode])?.label,
-      effort: s.provider === "claude" || s.provider === "codex" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
+      effort: s.provider === "claude" || s.provider === "codex" || s.provider === "agy" ? (s.effortNow ?? s.term.labels?.[L.effort]) || undefined : undefined,
       fast: (s.provider === "codex" && (s.projector?.settings?.fast ?? s.term.labels?.[L.fast] === "1")) || undefined,
       goal: this.goalOf(s),
       todos: this.todosOf(s),
@@ -2353,7 +2534,8 @@ export class AgentManager extends EventEmitter {
         continue;
       }
       const st = this.viewState(s);
-      const resting = (st === "idle" || st === "done") && !s.prompt && !s.pendingPrompt;
+      // (Beside a plan, put aside or being approved, it would be taken for the reply.)
+      const resting = (st === "idle" || st === "done") && !s.prompt && !s.pendingPrompt && !(s.provider === "agy" && agyAwaitsPlan(s.term.status));
       if (!resting) {
         s.restSince = undefined;
         continue;
@@ -2398,15 +2580,17 @@ export class AgentManager extends EventEmitter {
     }
   }
 
-  /** Pi in a worktree of a project: the user's own trust answer for the project (see pitrust.ts). */
   /** (Replaced in tests.) */
   codexAlone: () => Promise<boolean> = codexHasNoDaemon;
+  /** `argv` with its folder trusted (see trust.ts), so that the CLI doesn't ask. */
   private async withTrust(provider: ProviderId, cwd: string, argv: string[]): Promise<string[]> {
     // Its own process, never the background server all Codexes share: that one runs their commands with
     // the first one's environment, so `ade` would take one agent for another.
-    if (provider === "codex" && argv[0] === "codex" && (await this.codexAlone())) return [argv[0], "--no-daemon", ...argv.slice(1)];
+    if (provider === "codex" && argv[0] === "codex") return [argv[0], ...((await this.codexAlone()) ? ["--no-daemon"] : []), ...(await codexTrustArgs(cwd)), ...argv.slice(1)];
+    // (One settings layer: agy follows only the last it is given.)
+    if (provider === "agy") return mergeAgySettings(argv, agyTrust(cwd));
     if (provider !== "pi" || argv[0] !== "env") return argv;
-    return ["env", ...(await piTrustEnv(cwd, this.state.state.worktrees ?? [])), ...argv.slice(1)];
+    return ["env", ...(await piTrustEnv(cwd)), ...argv.slice(1)];
   }
 
   /** Start a CLI on a session it has (a fork, an import) in a new terminal with these labels, and adopt it. */
@@ -2494,8 +2678,13 @@ export class AgentManager extends EventEmitter {
       s.sessionId = undefined;
       s.clearChat();
     }
+    // An Antigravity fork that ended before it was one: its source again, to be forked.
+    const from = s.provider === "agy" && !s.sessionId ? s.term.labels?.[L.forkOf] : undefined;
+    const refork = !!from && this.canResume("agy", s.term.cwd, from);
+    if (from && !refork) delete s.term.labels![L.forkOf];
+    s.forkTries = s.forkSentMs = 0;
     const argv = await this.withTrust(s.provider, s.term.cwd, [
-      ...(s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id)),
+      ...(refork ? def.forkArgv!(from!, id) : s.sessionId ? def.resumeArgv(s.sessionId, id) : def.startArgv(def.presetSession ? (s.sessionId = randomUUID()) : undefined, id)),
       ...(s.sessionId ? resumeArgs : launchArgs)(s.provider, launchOf(s.term.labels)),
     ]);
     const labels: Record<string, string> = { ...(s.term.labels ?? {}) };
@@ -2567,6 +2756,7 @@ export class AgentManager extends EventEmitter {
     const s = this.need(id);
     this.keepUnread(s, text);
     s.written = true;
+    if (/^\/goal\s/.test(text)) s.goalCleared = undefined;
     // Another message is waking it: this one goes after it.
     if (s.waking) {
       await s.waking.catch(() => {});
@@ -2592,15 +2782,19 @@ export class AgentManager extends EventEmitter {
     }
     // A question on screen that herdr-core doesn't see (Codex's "Enable full access?" over its
     // chat): the message's Enter would answer it. It waits for the answer in the queue.
-    if (s.term.state === "live" && s.prompt && this.viewState(s) === "blocked" && (text.trim() || images.length)) {
+    // (A message to a waiting plan is the reply to it: agy's input is open.)
+    if (s.term.state === "live" && s.prompt && !isAgyPlan(s.prompt) && this.viewState(s) === "blocked" && (text.trim() || images.length)) {
       this.queueMessage(s.id, text, images);
       return { started: false, queued: true };
     }
-    return this.inOrder(s, async () => {
-      const r = await this.sendNow(s, text, images);
-      this.noteCommand(s, text.trim());
-      return r;
-    });
+    const go = () =>
+      this.inOrder(s, async () => {
+        const r = await this.sendNow(s, text, images);
+        this.noteCommand(s, text.trim());
+        return r;
+      });
+    // (A command, like /model, leaves the plan waiting.)
+    return isAgyPlan(s.prompt) && !/^\/(?!goal\b|plan\b)/.test(text) ? this.pastPlan(s, go) : go();
   }
 
   /** What a command Codex or Pi took by name changed, shown at once (Codex's transcript says it
@@ -2610,6 +2804,15 @@ export class AgentManager extends EventEmitter {
    * sent from a menu or from the queue alike. */
   private noteCommand(s: Session, text: string) {
     if (s.provider === "codex") this.codexCommandRow(s, text);
+    if (s.provider === "agy") {
+      // Its status line says so too, a moment later.
+      const m = /^\/(model|effort)\s+(\S+)\s*$/.exec(text);
+      const { model, effort } = m ? (m[1] === "model" ? agyModel(m[2]!) : { model: undefined, effort: m[2]! }) : {};
+      if (!model && !effort) return;
+      if (model && s.agy) s.agy = { ...s.agy, model, modelLabel: knownModels()?.agy?.models.find((x) => x.id === model)?.label };
+      if (effort) s.effortNow = effort;
+      return this.markDirty(s.id);
+    }
     if (s.provider !== "codex" && s.provider !== "pi") return;
     const model = /^\/model\s+(\S+)((?:\s+--(?:reasoning|speed)=\S+)*)\s*$/.exec(text);
     if (model) {
@@ -2838,6 +3041,15 @@ export class AgentManager extends EventEmitter {
     }
   }
 
+  /** Antigravity takes a model with its effort in one name: the one it has now, where the model has it. */
+  private agyNames(s: Session, text: string): string {
+    const asked = s.provider === "agy" ? /^\/model\s+(\S+)\s*$/.exec(text)?.[1] : undefined;
+    const listed = asked ? knownModels()?.agy?.models.find((m) => m.id === asked) : undefined;
+    const levels = listed?.efforts ?? [];
+    if (!levels.length) return text;
+    return `/model ${asked}-${[s.effortNow, listed!.defaultEffort, "medium", levels[0]].find((e) => e && levels.includes(e))}`;
+  }
+
   private async sendNow(s: Session, text: string, images: string[] = []) {
     const hc = this.needHc();
     this.rememberCommand(s.provider, text);
@@ -2847,12 +3059,13 @@ export class AgentManager extends EventEmitter {
     // Bounded, so a huge tree never holds the message up for long.
     if (!this.isBusy(s)) await Promise.race([this.beginTurn(s), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
     const sentMs = Date.now();
+    text = this.agyNames(s, text);
     let r;
     if (images.length && s.provider === "codex") {
       r = await this.pasteAndSubmit(s, [...images.map(pathArg), text].filter((x) => x.trim()));
     } else {
       const full = [text, images.map(pathArg).join(" ")].filter((x) => x.trim()).join("\n");
-      r = await hc.call("terminal.send", { terminal: s.term.address, text: full, force: false });
+      r = await hc.call("terminal.send", { terminal: s.term.address, text: full, force: s.provider === "agy" && (!s.prompt || isAgyPlan(s.prompt)) && agyAwaitsPlan(s.term.status) });
     }
     s.sentAny = true;
     s.tail?.lookSoon();
@@ -2864,12 +3077,12 @@ export class AgentManager extends EventEmitter {
   /** Paste each piece as its own paste, then press Enter. herdr-core's send pastes only one
    * piece, and would wait out the "draft" a separate paste leaves, so this goes through a
    * short-lived stream at the terminal's own size (attaching never resizes it). */
-  private async pasteAndSubmit(s: Session, pieces: string[], o: { waitForEnter?: boolean } = {}) {
+  private async pasteAndSubmit(s: Session, pieces: string[], o: { waitForEnter?: boolean; force?: boolean } = {}) {
     const hc = this.needHc();
     const t = await hc.call("terminal.get", { terminal: s.term.address });
     // This path presses Enter itself, which would pick a dialog's highlighted option: refuse
     // while herdr-core or the core's own reading of the screen sees one.
-    if (t.status?.state === "blocked" || s.prompt) throw new Error("Answer the CLI's question first.");
+    if ((t.status?.state === "blocked" && !o.force) || s.prompt) throw new Error("Answer the CLI's question first.");
     const res = await hc.call("terminal.attach", { terminal: s.term.address, cols: t.cols, rows: t.rows, history: 0 });
     hc.registerStream(res.channel, { onData: () => {}, onClose: () => {} });
     try {
@@ -2893,6 +3106,7 @@ export class AgentManager extends EventEmitter {
     const hc = this.needHc();
     const s = this.need(id);
     if (s.provider === "pi") return this.rewindPi(s, item);
+    if (s.provider === "agy") return isAgyPlan(s.prompt) ? this.pastPlan(s, () => this.rewindAgy(s, item)) : this.rewindAgy(s, item);
     if (s.provider !== "claude") throw new Error("Only Claude Code can go back in its conversation.");
     const it = s.items.get(item);
     if (it?.kind !== "user") throw new Error("Choose one of your messages.");
@@ -2945,6 +3159,75 @@ export class AgentManager extends EventEmitter {
         if (!existsSync(piCommandsFile(s.id))) throw new Error("This Pi can't go back from Shepherd. Restart it, then try again.");
       }
       await hc.call("terminal.send", { terminal: s.term.address, text: `/ade-rewind ${entry}`, force: false });
+      s.lastSendMs = Date.now();
+    });
+    this.cutBefore(s, item);
+    this.emit("composer.fill", { id: s.id, text: it.text, ...(it.images ? { images: it.images } : {}) });
+    return {};
+  }
+
+  /** Antigravity: its own /rewind, a list of the user's messages. Choosing one restores the conversation
+   * at once (files stay as they are) and puts the message in its input, which goes to the composer. */
+  private async rewindAgy(s: Session, item: string) {
+    const hc = this.needHc();
+    const it = s.items.get(item);
+    if (it?.kind !== "user") throw new Error("Choose one of your messages.");
+    if (s.term.state !== "live") throw new Error("This session has ended. Resume it first.");
+    if (s.prompt || (s.term.status?.state === "blocked" && !agyAwaitsPlan(s.term.status))) throw new Error("Answer Antigravity's question first.");
+    if (this.isBusy(s)) throw new Error("Wait until Antigravity finishes this turn.");
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const read = async () => ((await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "") as string;
+    const keys = (k: string[]) => hc.call("terminal.keys", { terminal: s.term.address, keys: k });
+    // What it lists: the user's messages, newest at the bottom, under them "(current)".
+    const newer = s.list().filter((x): x is Extract<ChatItem, { kind: "user" }> => x.kind === "user");
+    newer.splice(0, newer.findIndex((x) => x.id === item) + 1);
+    // Followed up from there message by message, so that one that reads like it is never taken for it. (A line
+    // that is none of them is a command.)
+    const wanted = [...newer.reverse(), it];
+    let at = 0;
+    await this.inOrder(s, async () => {
+      await this.pasteAndSubmit(s, ["/rewind"], { waitForEnter: false, force: true });
+      let screen = "";
+      for (let i = 0; i < 50 && !agyRewindOpen(screen); i++) {
+        await sleep(60);
+        screen = await read();
+      }
+      if (!agyRewindOpen(screen)) throw new Error("Antigravity didn't open its rewind list.");
+      let found = false;
+      for (let i = 0, still = 0; i < 400 && still < 4 && !found; i++) {
+        const was = screen;
+        if (!still) await keys(["up"]);
+        await sleep(still ? 150 : 60);
+        screen = await read();
+        if (screen === was) {
+          still++;
+          continue;
+        }
+        still = 0;
+        const w = wanted[at]!;
+        if (agyShows(agyRewindCursor(screen), w.text, !!w.images)) found = ++at === wanted.length;
+      }
+      if (!found) {
+        await keys(["esc"]);
+        throw new Error("That message isn't in Antigravity's rewind list.");
+      }
+      await keys(["enter"]);
+      for (let i = 0; i < 60 && agyRewindOpen(screen); i++) {
+        await sleep(50);
+        screen = await read();
+      }
+      if (agyRewindOpen(screen)) throw new Error("Antigravity didn't go back. Look at its terminal.");
+      // The message is in its input now: out of it, or the next one would be added to it.
+      let left = agyInput(await read());
+      for (let same = 0; left !== "" && same < 25; ) {
+        // A line at a time, as many as show.
+        if (left) await keys(Array.from({ length: Math.min(left.split("\n").length, 20) }, () => ["ctrl+u", "backspace"]).flat());
+        await sleep(60);
+        const now = agyInput(await read());
+        same = now === left ? same + 1 : 0;
+        left = now;
+      }
+      if (left !== "") this.emit("notice", { text: "Part of that message is still in Antigravity's own input. Clear it in the terminal before you send.", tone: "error" });
       s.lastSendMs = Date.now();
     });
     this.cutBefore(s, item);
@@ -3051,9 +3334,10 @@ export class AgentManager extends EventEmitter {
   async cycleMode(id: string): Promise<{ mode?: string }> {
     const hc = this.needHc();
     const s = this.need(id);
-    if (s.provider !== "claude" && s.provider !== "pi") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
+    if (s.provider !== "claude" && s.provider !== "pi" && s.provider !== "agy") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
-    const now = async () => modeOnScreen(s.provider, (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
+    if (s.provider === "agy" && s.term.labels?.[L.mode] === "always-proceed") throw new Error(ALWAYS_PROCEEDS);
+    const now = () => this.modeShown(s);
     s.modeBusy = true;
     let mode: string | undefined;
     try {
@@ -3084,8 +3368,15 @@ export class AgentManager extends EventEmitter {
    * never reaches (not enabled for it) ends the cycle where it began, and says so. */
   async setMode(id: string, target: string): Promise<{ mode?: string; queued?: boolean }> {
     const s = this.need(id);
-    if (s.provider !== "claude" && s.provider !== "pi" && s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label} changes its mode in its own menu.`);
+    if (!isHarness(s.provider)) throw new Error(`${PROVIDERS[s.provider].label} has no modes.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+    if (s.provider === "agy") {
+      const opt = MODES.agy!.options.find((o) => o.label === target || o.id === target);
+      if (!opt) throw new Error(`“${target}” isn't one of Antigravity's modes.`);
+      if (s.term.labels?.[L.mode] === "always-proceed") throw new Error(ALWAYS_PROCEEDS);
+      if (opt.id === "always-proceed") throw new Error("Antigravity takes Always proceed only at its start: choose it for a new agent.");
+      target = opt.label;
+    }
     // Pi sets its thinking level by name (/thinking <level>), at any time; Codex its access level by
     // profile (/permissions <profile> …), once its turn is over: nothing to read or cycle.
     if (s.provider === "pi") {
@@ -3102,18 +3393,34 @@ export class AgentManager extends EventEmitter {
       // Full Access: Codex asks first (its card); the level changes once that is answered.
       return { mode: opt.label, ...(r.queued ? { queued: true } : access.id === "full-access" ? { confirming: true } : {}) };
     }
-    s.modeBusy = true;
-    try {
-      return await this.stepToMode(s, target);
-    } finally {
-      s.modeBusy = false;
+    const step = async () => {
+      s.modeBusy = true;
+      try {
+        return await this.stepToMode(s, target);
+      } finally {
+        s.modeBusy = false;
+      }
+    };
+    return s.provider === "agy" ? this.inOrder(s, step) : step();
+  }
+
+  /** The mode the CLI is in now: Antigravity's status line says it, the others' screens do. */
+  private async modeShown(s: Session): Promise<string | undefined> {
+    if (s.provider === "agy") {
+      try {
+        const id = agyStatus(JSON.parse(readFileSync(sessionHookFile(s.id), "utf8"))).mode;
+        return MODES.agy!.options.find((o) => o.id === id)?.label ?? id;
+      } catch {
+        return undefined;
+      }
     }
+    return modeOnScreen(s.provider, (await this.needHc().call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
   }
 
   private async stepToMode(s: Session, target: string): Promise<{ mode?: string }> {
     const hc = this.needHc();
     const id = s.id;
-    const read = async () => modeOnScreen(s.provider, (await hc.call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
+    const read = () => this.modeShown(s);
     const start = await read();
     if (!start) throw new Error("Couldn't tell the mode from its screen. Change it in the terminal.");
     if (start === target) return { mode: start };
@@ -3158,6 +3465,26 @@ export class AgentManager extends EventEmitter {
       if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
       const r = await this.sendOrQueue(s, `/model ${model} --reasoning=${effort}`);
       return { effort, ...(r.queued ? { queued: true } : {}) };
+    }
+    if (s.provider === "agy") {
+      if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
+      const takes = () => {
+        const levels = agyEfforts(knownModels()?.agy, s.agy?.model ?? s.term.labels?.[L.model]);
+        if (!levels.includes(effort)) throw new Error(levels.length ? `“${effort}” isn't one of this model's efforts.` : "This model has no efforts to choose from.");
+      };
+      if (s.term.state !== "live" || s.pendingPrompt || this.notReady(s)) {
+        takes();
+        await this.send(id, `/effort ${effort}`);
+        return { effort };
+      }
+      // At any time: a turn going on ends on the one it began with. Checked once its turn to be typed comes: a
+      // model picked just before has other levels.
+      await this.inOrder(s, async () => {
+        takes();
+        await this.sendNow(s, `/effort ${effort}`);
+        this.noteCommand(s, `/effort ${effort}`);
+      });
+      return { effort };
     }
     if (s.provider !== "claude") throw new Error(`${PROVIDERS[s.provider].label} has no effort to set.`);
     if (!EFFORTS.claude.some((e) => e.id === effort)) throw new Error(`“${effort}” isn't one of Claude Code's efforts.`);
@@ -3305,7 +3632,7 @@ export class AgentManager extends EventEmitter {
       void listModels().catch(() => {});
       return {};
     }
-    const list = s.provider === "claude" || s.provider === "codex" || s.provider === "pi" ? known[s.provider] : undefined;
+    const list = isHarness(s.provider) ? known[s.provider] : undefined;
     if (!list) return {};
     const chosen = s.provider === "claude" ? s.projector?.modelChoice : undefined;
     const launched = s.term.labels?.[L.model] || list.default;
@@ -3333,7 +3660,7 @@ export class AgentManager extends EventEmitter {
     const u = (s.projector?.usage ?? s.shelved?.usage) as Usage | undefined;
     if (!u) return undefined;
     const set = this.configuredWindow(s, u.model);
-    let window = u.window ?? set.window;
+    let window = u.window ?? s.agy?.window ?? set.window;
     let windowAssumed: true | undefined;
     if (!window && s.provider === "claude") {
       // Nothing says: Claude Code's own default, or 1M once the context is past it.
@@ -3341,12 +3668,14 @@ export class AgentManager extends EventEmitter {
       windowAssumed = true;
     }
     const compactAt = set.compactAt && (!window || set.compactAt < window) ? set.compactAt : undefined;
-    return { ...u, ...(window ? { window } : {}), ...(windowAssumed ? { windowAssumed } : {}), ...(compactAt ? { compactAt } : {}), ...(s.toolCount ? { tools: s.toolCount } : {}) };
+    return { ...u, ...(s.agy?.limits ? { limits: s.agy.limits } : {}), ...(window ? { window } : {}), ...(windowAssumed ? { windowAssumed } : {}), ...(compactAt ? { compactAt } : {}), ...(s.toolCount ? { tools: s.toolCount } : {}) };
   }
 
   private goalOf(s: Session): Goal | undefined {
-    if (s.provider !== "claude" && s.provider !== "codex") return undefined;
+    if (s.provider !== "claude" && s.provider !== "codex" && s.provider !== "agy") return undefined;
     const g = s.projector?.goal;
+    if (g?.status === "active" && g.text === s.goalCleared) return undefined;
+    s.goalCleared = undefined;
     if (g || s.provider !== "codex") return g ? { ...g } : undefined;
     return s.goalOnScreen && s.goalOnScreen !== "achieved" && s.goalSent ? { text: s.goalSent, status: s.goalOnScreen } : undefined;
   }
@@ -3356,21 +3685,25 @@ export class AgentManager extends EventEmitter {
   async goal(id: string, action: string, text?: unknown): Promise<{ goal: Goal | null }> {
     this.needHc();
     const s = this.need(id);
-    if (s.provider !== "claude" && s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label} has no goals.`);
+    if (s.provider !== "claude" && s.provider !== "codex" && s.provider !== "agy") throw new Error(`${PROVIDERS[s.provider].label} has no goals.`);
     if (s.prompt) throw Object.assign(new Error("Answer the question first."), { kind: "prompt" });
     if (action === "set") {
       const t = goalText(text);
       await this.send(id, `/goal ${t}`);
       s.goalSent = t;
+      s.goalCleared = undefined;
       return { goal: { text: t, status: "active" } };
     }
     if (action === "clear") {
-      await this.send(id, "/goal clear");
+      // Antigravity has no command for it: it gives a goal up when told to.
+      await this.send(id, s.provider === "agy" ? AGY_GOAL_STOP : "/goal clear");
       s.goalSent = undefined;
+      if (s.provider === "agy") s.goalCleared = s.projector?.goal?.text;
+      this.markDirty(s.id);
       return { goal: null };
     }
     if (action === "pause" || action === "resume") {
-      if (s.provider !== "codex") throw new Error("Claude Code's goals can't be paused: clear it instead.");
+      if (s.provider !== "codex") throw new Error(`${PROVIDERS[s.provider].label}'s goals can't be paused: clear it instead.`);
       const now = this.goalOf(s);
       await this.send(id, `/goal ${action}`);
       return { goal: now ? { ...now, status: action === "pause" ? "paused" : "active" } : null };
@@ -3411,8 +3744,8 @@ export class AgentManager extends EventEmitter {
   /** What a screen read shows of its effort, Plan mode and goal footer. */
   private noteScreen(s: Session, text: string) {
     s.screenMs = Date.now();
-    if (s.provider === "pi") {
-      const doing = this.viewState(s) === "working" ? activityOnScreen("pi", text, s.lastSent?.text) : undefined;
+    if (s.provider === "pi" || s.provider === "agy") {
+      const doing = this.viewState(s) === "working" ? activityOnScreen(s.provider, text, s.lastSent?.text) : undefined;
       if (doing !== s.activityNow) {
         s.activityNow = doing;
         this.markDirty(s.id);
@@ -3665,6 +3998,7 @@ export class AgentManager extends EventEmitter {
    * elsewhere, a slow link): refused, so a "Yes" never reaches a command nobody saw. */
   async keys(id: string, keys: string[], option?: string, text?: string, question?: string) {
     const s = this.need(id);
+    if (isAgyPlan(s.prompt) && (!question || sameQuestion(s.prompt.question, question))) return this.answerPlan(s, s.prompt, keys, option, text);
     if (question && !option && s.rewinding && !(s.prompt && sameQuestion(s.prompt.question, question))) throw staleQuestion();
     if ((!option && !question) || s.rewinding) return this.keysNow(id, keys, option, text);
     const before = s.answering;
@@ -3680,6 +4014,36 @@ export class AgentManager extends EventEmitter {
     } finally {
       if (s.answering === mine) s.answering = undefined;
     }
+  }
+
+  /** `go` with Antigravity's waiting plan out of the way; it asks again if that fails. */
+  private async pastPlan<T>(s: Session, go: () => Promise<T>): Promise<T> {
+    s.planAside = true;
+    s.prompt = null;
+    this.markDirty(s.id);
+    try {
+      return await go();
+    } catch (e) {
+      s.planAside = undefined;
+      void this.refreshPrompt(s);
+      throw e;
+    }
+  }
+
+  /** Antigravity's plan, answered on its card: agy takes the answer as a message. Approved, it leaves
+   * Plan mode first, where it would only plan again. Without an option (Cancel) the plan is put aside. */
+  private async answerPlan(s: Session, card: PromptCard, keys: string[], option?: string, text?: string) {
+    const [approve, change] = card.options;
+    if (option && card.options.find((o) => o.label === option)?.keys[0] !== keys[0]) throw staleQuestion();
+    if (option === change!.label && !text?.trim()) throw new Error("Say what to change: send it as a message.");
+    return this.pastPlan(s, async () => {
+      if (!option) return {};
+      // In one go: a mode picked or a message sent right after waits for all of it.
+      return this.inOrder(s, async () => {
+        if (option === approve!.label && (await this.modeShown(s)) === AGY_PLAN_MODE) await this.stepToMode(s, AGY_WORK_MODE);
+        return this.sendNow(s, option === approve!.label ? AGY_PLAN_APPROVED : text!.trim());
+      });
+    });
   }
 
   /** Cancel (Escape) for `question`: refused once it is gone, as the same key would then stop the
@@ -3814,7 +4178,7 @@ export class AgentManager extends EventEmitter {
   /** Whether Shepherd may snooze it now: an agent CLI resting where nobody looks, with nothing waiting
    * on it, idle since before `cutoff`, and a session its CLI can resume. */
   private maySnooze(s: Session, cutoff: number): boolean {
-    if (s.provider !== "claude" && s.provider !== "codex" && s.provider !== "pi") return false;
+    if (!isHarness(s.provider)) return false;
     if (s.term.labels?.[L.role] || this.openChats.has(s.id)) return false;
     return this.mayStop(s, cutoff);
   }
@@ -4394,6 +4758,10 @@ export class AgentManager extends EventEmitter {
       // Shepherd's Pi tools start a sub-agent as another Pi with this session id.
       const find = () => piSessionPath(s.term.cwd, r.id);
       return { provider: "pi", path: find(), resolve: find, header };
+    }
+    if (r.provider === "agy") {
+      const path = agyTranscriptPath(r.id);
+      return { provider: "agy", path, resolve: () => path, header };
     }
     const session = () => s.tail?.file ?? "";
     const path = claudeSubagentFile(session(), r.id, dirs);
@@ -6418,7 +6786,7 @@ export class AgentManager extends EventEmitter {
    * without the prompt the bot's own commands get. */
   checkBotMessage(id: string, text: string) {
     const s = this.need(id);
-    if (s.provider === "shell") throw new HcError("The bot can't type into a terminal; only into Claude Code, Codex or Pi.", "refused");
+    if (s.provider === "shell") throw new HcError("The bot can't type into a terminal; only into Claude Code, Codex, Pi or Antigravity.", "refused");
     const role = s.term.labels?.[L.role];
     if (role) throw new HcError(role === "bot" ? "The bot can't type into itself or another of its threads; hand a project's thread a note with `ade thread route`." : `The bot can't type into a worktree's ${role}.`, "refused");
     checkBotText(text);
@@ -6881,7 +7249,7 @@ const stillText = (q: string) => q.replace(/^[^\p{L}\p{N}$]+/gmu, "").replace(/\
 const staleQuestion = () => new HcError("That question is no longer on screen.", "stale_prompt");
 /** A question and its options in a few characters: the same while it only redraws. */
 export function questionKey(p: PromptCard): string {
-  return createHash("sha256").update([stillText(p.question), ...p.options.map((o) => o.label)].join("\n")).digest("hex").slice(0, 8);
+  return createHash("sha256").update([stillText(p.question), ...p.options.map((o) => o.label), ...(isAgyPlan(p) ? p.options[0]!.keys : [])].join("\n")).digest("hex").slice(0, 8);
 }
 
 /** A planned resume: not yet, send now, or too long past to send (over 12 hours: ADE was closed). */

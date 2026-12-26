@@ -1,6 +1,6 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
-import { Animated, AnimatedValue, Canvas, computed, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
+import { Animated, AnimatedValue, Canvas, colorScheme, computed, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
 import { drawShepherd, shepherdPose, type Mood, type ShepherdMotion } from "./shepherd";
 import { reduced } from "./motion";
 import { tint } from "./theme";
@@ -690,6 +690,18 @@ export function ProviderMark(props: { provider: string; size?: number }) {
             line(c, [10.8, 12, 12.8, 12]);
             break;
           }
+          case "agy": {
+            tile("#3b78e7");
+            c.strokeStyle = "#ffffff";
+            c.lineWidth = 1.9;
+            // An arch lifting off its two feet.
+            c.beginPath();
+            c.moveTo(5, 14.8);
+            c.bezierCurveTo(7.3, 12.6, 7.4, 5.4, 10, 5.4);
+            c.bezierCurveTo(12.6, 5.4, 12.7, 12.6, 15, 14.8);
+            c.stroke();
+            break;
+          }
           case "pi": {
             tile("#5b5bd6");
             c.strokeStyle = "#ffffff";
@@ -717,7 +729,9 @@ export function ProviderMark(props: { provider: string; size?: number }) {
 }
 
 /** The brand colour each harness's glyph takes when it is active (selected, working, unread). */
-export const PROVIDER_COLOR: Record<string, string> = { claude: "#d97757", codex: "#1d1d1f", pi: "#5b5bd6", shell: "#6e6e73" };
+export const PROVIDER_COLOR: Record<string, string> = { claude: "#d97757", codex: "#1d1d1f", pi: "#5b5bd6", agy: "#3b78e7", shell: "#6e6e73" };
+/** On a dark ground, where those two would sink in (as ui/HarnessHero.tsx has them). */
+const PROVIDER_DARK: Record<string, string> = { pi: "#8f8ff2", agy: "#78a7ff" };
 
 /** A harness as a small line glyph, no tile: the sidebar's and header's mark (Alma's style).
  * `tone` "active" draws it in the harness's colour, else in the faint grey of a quiet row. */
@@ -725,7 +739,7 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
   const size = () => props.size ?? 14;
   // Redrawn only when its CLI or color changes, not on every update of the agent it stands for.
   const provider = computed(() => props.provider);
-  const color = computed(() => (props.active ? (props.provider === "codex" ? tint("foreground") : PROVIDER_COLOR[props.provider] ?? tint("foreground")) : tint("faint")));
+  const color = computed(() => (props.active ? (props.provider === "codex" ? tint("foreground") : ((colorScheme() === "dark" ? PROVIDER_DARK[props.provider] : undefined) ?? PROVIDER_COLOR[props.provider] ?? tint("foreground"))) : tint("faint")));
   return (
     <Canvas
       style={{ pointerEvents: "none", width: size(), height: size() }}
@@ -759,6 +773,16 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
             c.stroke();
             line(c, [6.8, 7.6, 9.4, 10, 6.8, 12.4]);
             line(c, [11, 12.6, 13.6, 12.6]);
+            break;
+          }
+          case "agy": {
+            c.lineWidth = 2.3;
+            // An arch lifting off its two feet.
+            c.beginPath();
+            c.moveTo(2.8, 16.2);
+            c.bezierCurveTo(6.6, 13.2, 6.6, 3.8, 10, 3.8);
+            c.bezierCurveTo(13.4, 3.8, 13.4, 13.2, 17.2, 16.2);
+            c.stroke();
             break;
           }
           case "pi": {

@@ -5,12 +5,14 @@
 // - Codex: `codex debug models` (the catalog as Codex resolves it, custom providers included),
 //   the listed ones only; its default from config.toml's top-level `model` (read, never written).
 // - Pi: `pi --list-models` (provider and model columns); its default from settings.json.
+// - Antigravity: `agy models` (each model once, with its efforts); its default from settings.json.
 // Each is read in the user's login shell, as agents start, at most once every five minutes.
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { EFFORTS, validEffort } from "./providers.ts";
+import { agyDir, agyModel, agyModelLabel } from "./agy.ts";
 
 export interface ModelChoice {
   /** What the CLI is started with (`--model`, `-m`). */
@@ -41,7 +43,7 @@ export interface ModelList {
   /** Claude Code: what its aliases run (ANTHROPIC_DEFAULT_OPUS_MODEL, …), by alias. */
   aliases?: Record<string, string>;
 }
-export type ModelsByCli = Partial<Record<"claude" | "codex" | "pi", ModelList>>;
+export type ModelsByCli = Partial<Record<"claude" | "codex" | "pi" | "agy", ModelList>>;
 
 const readText = (p: string) => {
   try {
@@ -177,17 +179,65 @@ export function piModels(table: string, settings: any): ModelList {
   return { models, default: def };
 }
 
+const LEVEL_ORDER = ["none", "low", "medium", "high", "xhigh", "max"];
+/** `agy models` ("gemini-4-carbon-low<TAB>Gemini Carbon (Low)") → each model once, with its efforts. The
+ * settings name the default as the list labels it. */
+export function agyModels(table: string, settings: any): ModelList {
+  const by = new Map<string, ModelChoice>();
+  const labelled = new Map<string, { model: string; effort?: string }>();
+  for (const line of table.split("\n")) {
+    const [id, label] = line.split("\t").map((x) => x.trim());
+    if (!id || !label || !/^[A-Za-z0-9][\w.:/@-]*$/.test(id)) continue;
+    const { model, effort } = agyModel(id);
+    labelled.set(label, { model, effort });
+    const m = by.get(model) ?? { id: model, label: agyModelLabel(label), group: /^gemini/.test(model) ? "Google" : /^claude/.test(model) ? "Anthropic" : /^gpt/.test(model) ? "OpenAI" : "Other" };
+    if (effort) m.efforts = [...(m.efforts ?? []), effort].sort((a, b) => LEVEL_ORDER.indexOf(a) - LEVEL_ORDER.indexOf(b));
+    by.set(model, m);
+  }
+  const def = typeof settings?.model === "string" ? (labelled.get(settings.model.trim()) ?? agyModel(settings.model.trim())) : undefined;
+  const chosen = def && by.get(def.model);
+  if (chosen && def.effort && chosen.efforts?.includes(def.effort)) chosen.defaultEffort = def.effort;
+  return { models: [...by.values()], default: chosen?.id };
+}
+
+/** The efforts `model` has in Antigravity (its default when none is given); none for one without levels. */
+export function agyEfforts(list: ModelList | undefined, model?: string): string[] {
+  const m = list?.models.find((x) => x.id === (model?.trim() || list.default));
+  return m ? (m.efforts ?? []) : EFFORTS.agy.map((e) => e.id);
+}
+
 const DONE = "ade-models-done";
-/** Runs `cmd` in the login shell; its output, or "" when it fails or doesn't finish. */
+/** Runs `cmd` in the login shell; its output, or "" when it fails or doesn't finish. In a process group
+ * of its own: an interactive shell ignores SIGTERM, and what it started would hold the pipe open. */
 function inShell(cmd: string): Promise<string> {
   const shell = process.env.SHELL || "/bin/zsh";
-  return new Promise((res) =>
-    execFile(shell, ["-ilc", `${cmd} </dev/null 2>/dev/null\nprintf '\\n%s\\n' ${DONE}`], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (_e, out) => {
-      const s = String(out ?? "");
+  return new Promise((res) => {
+    const p = spawn(shell, ["-ilc", `${cmd} </dev/null 2>/dev/null\nprintf '\\n%s\\n' ${DONE}`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const parts: Buffer[] = [];
+    let size = 0;
+    const kill = () => {
+      try {
+        process.kill(-p.pid!, "SIGKILL");
+      } catch {}
+    };
+    const timer = setTimeout(() => (kill(), p.stdout.destroy()), 30_000);
+    p.stdout.on("data", (b: Buffer) => ((size += b.length) > 16 * 1024 * 1024 ? kill() : parts.push(b)));
+    p.on("error", () => (clearTimeout(timer), res("")));
+    p.on("close", () => {
+      clearTimeout(timer);
+      const s = Buffer.concat(parts).toString("utf8");
       const i = s.lastIndexOf(DONE);
       res(i < 0 ? "" : s.slice(0, i));
-    }),
-  );
+    });
+  });
+}
+
+/** `slow`'s answer, or what `others` have without it once it has kept them waiting `ms`. */
+export async function unheld<T>(others: Promise<unknown>, slow: Promise<T>, ms: number, instead: () => T | undefined): Promise<T | undefined> {
+  await Promise.race([slow, others]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T | undefined>((r) => (timer = setTimeout(() => r(instead()), ms)));
+  return Promise.race([slow, late]).finally(() => clearTimeout(timer));
 }
 
 let cached: { at: number; list: Promise<ModelsByCli> } | null = null;
@@ -223,11 +273,21 @@ export function listModels(fresh = false): Promise<ModelsByCli> {
   const codexDir = process.env.CODEX_HOME || join(home, ".codex");
   const piDir = join(home, ".pi", "agent");
   // The commands are fixed here, never taken from input.
-  const list = Promise.all([
-    Promise.resolve(claudeModels(readJson(join(claudeDir, "settings.json")))),
-    inShell("command -v codex >/dev/null && codex debug models").then((out) => codexModels(out.trim(), readText(join(codexDir, "config.toml")))),
-    inShell("command -v pi >/dev/null && pi --list-models").then((out) => piModels(out, readJson(join(piDir, "settings.json")))),
-  ]).then(([claude, codex, pi]) => (last = { claude, codex, pi }));
+  const claude = claudeModels(readJson(join(claudeDir, "settings.json")));
+  const codex = inShell("command -v codex >/dev/null && codex debug models").then((out) => codexModels(out.trim(), readText(join(codexDir, "config.toml"))));
+  const pi = inShell("command -v pi >/dev/null && pi --list-models").then((out) => piModels(out, readJson(join(piDir, "settings.json"))));
+  // Asked over the network by agy: slow or offline, the others don't wait for it, and it is in the next answer.
+  const agy = inShell("command -v agy >/dev/null && agy models").then((out) => {
+    const now = agyModels(out, readJson(join(agyDir(), "settings.json")));
+    // (Offline it says nothing: what it said before stays.)
+    return !now.models.length && last?.agy?.models.length ? last.agy : now;
+  });
+  const list = Promise.all([codex, pi, unheld(Promise.all([codex, pi]), agy, 3000, () => last?.agy)]).then(([codex, pi, agy]) => (last = { claude, codex, pi, agy }));
+  void Promise.all([list, agy]).then(([l, a]) => {
+    if (l.agy === a || cached?.list !== list) return;
+    last = { ...l, agy: a };
+    cached = { at: cached.at, list: Promise.resolve(last) };
+  });
   cached = { at: Date.now(), list };
   return list;
 }

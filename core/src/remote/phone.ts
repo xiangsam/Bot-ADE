@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { WebSocket } from "ws";
 import { expandHome, within } from "../handlers.ts";
+import { harnessNames } from "../providers.ts";
 import { b64url, CLOSE, fingerprint, fromB64url, generateKeypair, respond, routeId, wsSocket, type ClientAuth, type FrameChannel, type Keypair } from "./channel.ts";
 import { CORE_VERSION, MAX_HANDSHAKES, rowsFor } from "./daemon.ts";
 import { DEFAULT_TTL_MS, MAX_TTL_MS, cleanName, createPairing, deviceByKey, encodeLink, enrollDevice, ensurePairingDir, openPairings, readDevices, redeem, revokeDevice } from "./pairing.ts";
@@ -440,7 +441,7 @@ export class PhoneHost {
   /** A phone starts coding agents only, and on this Mac only in the home folder or a known project. */
   #guardCreate(q: any): void {
     const provider = String(q.provider ?? "");
-    if (!PHONE_PROVIDERS.has(provider)) throw fail(`A phone can start Claude Code, Codex or Pi, not “${provider || "nothing"}”.`, "phone_refused");
+    if (!PHONE_PROVIDERS.has(provider)) throw fail(`A phone can start ${harnessNames()}, not “${provider || "nothing"}”.`, "phone_refused");
     const local = q.machine == null || q.machine === "" || q.machine === "local";
     if (local && !q.scratch) q.cwd = this.#folder(q.cwd);
     if (q.worktree !== undefined && !obj(q.worktree)) delete q.worktree;

@@ -6,6 +6,7 @@
 // Deny by default: a method that isn't a row here is refused, and a row forwards only its `keep`
 // params (the rest are dropped before the hub sees them). An event that isn't in PHONE_EVENTS
 // never reaches a phone.
+import { HARNESSES } from "../providers.ts";
 
 export interface PhoneMethod {
   /** The params passed on; anything else the phone sends is dropped. */
@@ -65,7 +66,7 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
 });
 
 /** The harnesses a phone may start: coding agents with their own permission prompts, never a shell. */
-export const PHONE_PROVIDERS: ReadonlySet<string> = new Set(["claude", "codex", "pi"]);
+export const PHONE_PROVIDERS: ReadonlySet<string> = new Set<string>(HARNESSES);
 
 /** "all": every phone hears it; "chat": only phones holding that chat open. */
 export const PHONE_EVENTS: Record<string, "all" | "chat"> = table<"all" | "chat">({

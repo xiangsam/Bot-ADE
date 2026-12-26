@@ -60,6 +60,7 @@ import { shownState,
   cyclesMode,
   setMode,
   setEffort,
+  planWaits,
   pickModel,
   queueText,
   isStopping,
@@ -132,6 +133,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   let lastCard: Card | null | undefined;
   const card = () => (props.card ? (lastCard = props.card) : props.leaving ? lastCard : null);
   // One answer per card: options go inert once pressed, until the CLI shows a new prompt.
+  const cardWidth = signal(1000);
   const answered = signal(false);
   const chosen = signal<string | null>(null);
   /** The row taking a typed answer ("Type something else") while its field is open, and the text. */
@@ -267,7 +269,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   // What it asks about, from the tool it waits on; a plan shows as a document.
   const tool = () => waitingTool(chatOf(props.agent.id));
   const kind = () => (card()?.submit ? "question" : promptKind(card()?.question ?? props.agent.statusMsg ?? "", tool()));
-  // Claude Code's waits on its ExitPlanMode call; Codex's plan came before its menu.
+  // Claude Code's waits on its ExitPlanMode call; Codex's and Antigravity's plan came before the question.
   const plan = () => (kind() !== "plan" ? undefined : tool()?.name === "ExitPlanMode" ? tool()?.detail : proposedPlan(chatOf(props.agent.id)));
   // 1–9 choose an option while the card shows: also from the message field (which keeps its focus
   // after a send) while it is empty, since a CLI with a menu open takes no message anyway. Typed
@@ -282,6 +284,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   return (
     <View
       class="w-full gap-2.5 rounded-[14px] border border-border bg-card px-4 py-3.5 shadow-md"
+      onLayout={(e) => cardWidth.set(Math.round(e.bounds.size.width))}
       role="group"
       accessibilityLabel={tr("The agent is waiting for you")}
     >
@@ -433,7 +436,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             when={answered()}
             else={
               <Text class="flex-1 text-[11px] text-muted-foreground">
-                {props.beside ? "" : `${multi() ? `Press 1–${Math.min(9, card()?.options.length ?? 1)} to tick, then ${card()?.submit?.label}` : `Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}${typing() ? " (once the message field is empty)" : ""}`}
+                {props.beside || (cardWidth() < 420 && !multi()) ? "" : `${multi() ? `Press 1–${Math.min(9, card()?.options.length ?? 1)} to tick, then ${card()?.submit?.label}` : `Press 1–${Math.min(9, card()?.options.length ?? 1)} to choose`}${typing() ? " (once the message field is empty)" : ""}`}
               </Text>
             }
           >
@@ -469,7 +472,9 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
             class="flex-row items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
           >
             <Icon name="terminal" size={12} tint={tint("muted-foreground")} />
-            <Text class="text-[11px] text-muted-foreground">{tr("Answer in terminal")}</Text>
+            <If when={cardWidth() >= 300}>
+              <Text class="text-[11px] text-muted-foreground">{tr("Answer in terminal")}</Text>
+            </If>
           </BaseButton>
           <If when={multi()}>
             <Button label={card()?.submit?.label ?? "Submit"} variant="prominent" size="small" disabled={inert()} onPress={submit} />
@@ -634,6 +639,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const footerWidth = signal(1000);
   /** No room for every label: the ones a glyph says are glyphs alone. */
   const narrow = () => footerWidth() < 680;
+  /** Beside a pane in a small window: the model keeps its name, the rest are glyphs (Hand Over is in the ⋯ menu). */
+  const tiny = () => footerWidth() < 420;
   const translating = () => !!translatingOut(props.agent.id);
   const canSend = () => hasContent() && !uploading() && !offline() && !translating();
   // Stop only while nothing waits to be sent: an upload in progress keeps it a (disabled) Send.
@@ -1066,7 +1073,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />
       <If when={busy() && modelAfter()[props.agent.id]}>
-        <Text class="px-3.5 pb-0.5 text-[12px] leading-[16px] text-muted-foreground">{`Switches to ${modelAfter()[props.agent.id]} after this turn`}</Text>
+        <Text class="px-3.5 pb-0.5 text-[12px] leading-[16px] text-muted-foreground">{`Switches to ${modelAfter()[props.agent.id]!.label} after this turn`}</Text>
       </If>
       {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
       <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5" onLayout={(e) => footerWidth.set(Math.round(e.bounds.size.width))}>
@@ -1104,15 +1111,15 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           />
         </If>
         <If when={props.agent.provider !== "shell"}>
-          <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => offlineInert(offline(), modelMenu(props.agent))} searchLabel={tr("Filter models")} />
+          <PickDown label={modelText(props.agent)} a11y={`Model: ${modelText(props.agent)}. Change`} items={() => offlineInert(offline(), (snoozed(props.agent) ? inertItems(modelMenu(props.agent)) : modelMenu(props.agent)))} searchLabel={tr("Filter models")} />
         </If>
         <If when={hasEffort(props.agent)}>
           <PickDown
             keep
             icon="bars"
-            label={props.agent.fast ? `${effortText(props.agent)} · Fast` : effortText(props.agent)}
+            label={tiny() ? "" : props.agent.fast ? `${effortText(props.agent)} · Fast` : effortText(props.agent)}
             a11y={`Reasoning effort: ${effortText(props.agent)}${props.agent.fast ? ", fast mode" : ""}. Change`}
-            tooltip={"Reasoning effort"}
+            tooltip={tiny() ? `Reasoning effort: ${effortText(props.agent)}` : "Reasoning effort"}
             items={() => offlineInert(offline(), effortMenu(props.agent))}
           />
         </If>
@@ -1131,7 +1138,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           <SendsIn short={narrow()} />
         </If>
         {/* Hand it over to Shepherd ("托管"), or see that it is: writing to it takes it back. */}
-        <If when={!props.agent.role && props.agent.provider !== "shell"}>
+        <If when={!props.agent.role && props.agent.provider !== "shell" && !tiny()}>
           <View
             role="button"
             focusable
@@ -1182,8 +1189,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
 
 /** A footer menu while its machine is out of reach: shown, but nothing in it can be chosen. */
 function offlineInert(offline: boolean, items: any[]): any[] {
-  return offline ? items.map((it) => (it && it.type !== "separator" ? { ...it, disabled: true } : it)) : items;
+  return offline ? inertItems(items) : items;
 }
+const inertItems = (items: any[]): any[] => items.map((it) => (it && it.type !== "separator" ? { ...it, disabled: true } : it));
 
 /** The model it runs. Pi's replies name it without its provider, which two providers may share:
  * the label the core keeps says whose it is. */
@@ -1195,11 +1203,11 @@ function runsModel(a: Pick<Agent, "model" | "usage" | "provider">): string | und
 /** The model in the footer: one chosen since the last reply (/model), else what the CLI last
  * answered with, else what it was started with. */
 export function modelText(a: Pick<Agent, "model" | "usage" | "modelChoice" | "machine"> & { provider?: Agent["provider"] }): string {
-  const p = a.provider === "codex" || a.provider === "pi" ? a.provider : "claude";
+  const p = a.provider === "codex" || a.provider === "pi" || a.provider === "agy" ? a.provider : "claude";
   const c = a.modelChoice;
   if (c) return (c.id && modelName(p, c.id, a.machine)) || c.label;
   if (p === "claude") return modelLabel(a.usage?.model) ?? modelLabel(a.model) ?? "Default model";
-  // Codex and Pi: the name their model list gives it (Pi's replies name the model without its provider).
+  // The others: the name their model list gives it (Pi's replies name the model without its provider).
   const id = runsModel(a as Agent);
   const listed = id ? modelsOf(p, a.machine).find((m) => m.id === id || m.id.endsWith(`/${id}`)) : undefined;
   return listed?.label ?? modelLabel(id) ?? "Default model";
@@ -1220,9 +1228,15 @@ function inTerminal(a: Agent, hint: string, command?: string) {
 }
 
 /** A model chosen while a turn runs, by agent: shown until the turn ends. */
-const modelAfter = signal<Record<string, string>>({});
+const modelAfter = signal<Record<string, { id: string; label: string }>>({});
+/** Noted while it is sent; not sent, it isn't promised. */
+function noteModelAfter(a: Agent, model: string, label: string, sent: Promise<unknown>) {
+  const next = { id: model, label };
+  modelAfter.set({ ...untracked(modelAfter), [a.id]: next });
+  void sent.then((r) => r === undefined && untrackedModelAfter(a.id) === next && modelAfter.set(without(untracked(modelAfter), a.id)));
+}
 const untrackedModelAfter = (id: string) => untracked(() => modelAfter()[id]);
-const without = (r: Record<string, string>, id: string) => {
+const without = <T,>(r: Record<string, T>, id: string) => {
   const { [id]: _, ...rest } = r;
   return rest;
 };
@@ -1242,16 +1256,16 @@ export function modelMenu(a: Agent) {
     const items = modelItems("claude", now, (m) => {
       if (!m) return;
       if (a.state === "working" || a.state === "starting") {
-        void sendMessage(a.id, `/model ${m}`);
-        modelAfter.set({ ...modelAfter(), [a.id]: modelName("claude", m, a.machine) ?? m });
+        noteModelAfter(a, m, modelName("claude", m, a.machine) ?? m, sendMessage(a.id, `/model ${m}`));
       } else void pickModel(a.id, m, modelName("claude", m, a.machine) ?? m);
     }, () => inTerminal(a, "Choose a model in Claude Code's menu.", "/model"), a.machine);
     // Its first row is "Default": a running session has a model already, so that row goes.
     return items.slice(items[1]?.type === "separator" ? 2 : 1);
   }
   if (a.provider === "shell") return [{ label: "A terminal has no model", disabled: true }];
-  // Codex ("/model <slug>") and Pi ("/model provider/model") switch at once by name; neither takes
-  // it mid-turn, so a pick then waits in the queue for the turn's end.
+  // Codex ("/model <slug>"), Pi ("/model provider/model") and Antigravity switch at once by name. The
+  // first two don't take it mid-turn, so a pick then waits in the queue for the turn's end;
+  // Antigravity takes it, for the next turn.
   const p = a.provider;
   const listed = modelsOf(p, a.machine);
   const now = listed.find((m) => m.id.toLowerCase() === current)?.id ?? (current ? listed.find((m) => m.id.toLowerCase().endsWith(`/${current}`))?.id : undefined);
@@ -1265,19 +1279,21 @@ export function modelMenu(a: Agent) {
   const items = modelItems(p, now, (m) => {
     if (!m) return;
     const label = modelName(p, m, a.machine) ?? m;
-    if (a.state === "working" || a.state === "starting" || a.state === "blocked") {
-      void queueText(a.id, `/model ${m}`);
-      modelAfter.set({ ...modelAfter(), [a.id]: label });
+    // (While its plan waits, Antigravity takes it at once: plan with one, build with another.)
+    if (!planWaits(a) && (a.state === "working" || a.state === "starting" || a.state === "blocked")) {
+      noteModelAfter(a, m, label, p === "agy" && a.state === "working" ? sendMessage(a.id, `/model ${m}`) : queueText(a.id, `/model ${m}`));
     } else void pickModel(a.id, m, label);
   }, terminal, a.machine);
-  return items.slice(items[1]?.type === "separator" ? 2 : 1);
+  return [...items.slice(items[1]?.type === "separator" ? 2 : 1), ...(p === "agy" ? [{ type: "separator" as const }, KEPT] : [])];
 }
+/** Claude Code (its effort) and Antigravity keep what is picked as the user's own default. */
+const KEPT = { label: "Also used for new sessions.", disabled: true };
 
 /** Snoozed by Shepherd: its terminal is gone until a message wakes it. */
 const snoozed = (a: Agent) => !!a.asleep && a.state === "ended";
 
-/** Claude Code and Codex take an effort level (Pi's thinking is its mode). */
-const hasEffort = (a: Agent) => a.provider === "claude" || a.provider === "codex";
+/** All but Pi take an effort level (Pi's thinking is its mode), and goals. */
+const hasEffort = (a: Agent) => a.provider === "claude" || a.provider === "codex" || a.provider === "agy";
 const hasGoals = hasEffort;
 
 /** The effort in the footer: the level its screen or launch names, else "Effort". */
@@ -1287,7 +1303,7 @@ export function effortText(a: Agent): string {
 }
 
 /** Claude Code switches effort by /effort (and keeps it as its default: the menu says so); Codex
- * picks it after the model in its own /model menu. */
+ * picks it after the model in its own /model menu; Antigravity has /effort, with the model's levels. */
 export function effortMenu(a: Agent): any[] {
   const sep = { type: "separator" as const };
   if (a.provider === "claude")
@@ -1304,11 +1320,15 @@ export function effortMenu(a: Agent): any[] {
       ...(/opus/i.test(a.modelChoice?.id ?? a.usage?.model ?? a.model ?? "")
         ? [sep, { label: "Fast Mode…", icon: "bolt", disabled: snoozed(a), onSelect: () => inTerminal(a, "Turn fast mode on or off in Claude Code's panel.", "/fast") }]
         : []),
+      sep,
+      KEPT,
     ];
-  if (a.provider === "codex") {
-    // The levels the model it runs lists; picked with "/model <slug> --reasoning=<level>".
-    const model = a.modelChoice?.id ?? a.usage?.model ?? a.model ?? "";
-    const levels = effortsFor("codex", model, a.machine);
+  if (a.provider === "codex" || a.provider === "agy") {
+    // The levels the model it runs lists; Codex's picked with "/model <slug> --reasoning=<level>".
+    // (Antigravity picked another for its next turn: that one's.)
+    const next = a.provider === "agy" && a.state === "working" ? modelAfter()[a.id]?.id : undefined;
+    const model = next ?? a.modelChoice?.id ?? a.usage?.model ?? a.model ?? "";
+    const levels = effortsFor(a.provider, model, a.machine);
     return [
       { label: "Reasoning effort", disabled: true },
       ...(levels.length
@@ -1323,8 +1343,11 @@ export function effortMenu(a: Agent): any[] {
           ]
         : [{ label: a.effort ? effortText(a) : "Model default", checked: true, disabled: true }]),
       ...(a.fast ? [{ label: "Fast mode", icon: "bolt", checked: true, disabled: true }] : []),
-      sep,
-      { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") },
+      ...(a.provider === "codex"
+        ? [sep, { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, "Choose the effort after the model in Codex's menu.", "/model") }]
+        : levels.length
+          ? [sep, KEPT]
+          : []),
     ];
   }
   return [];
@@ -1337,28 +1360,32 @@ const CODEX_ACCESS_LEVELS = ["Read Only", "Ask for approval", "Approve for me", 
 export function modeMenu(a: Agent): any[] {
   const set = modesOn(a.machine, a.provider);
   const hint =
-    a.provider === "claude"
-      ? ["Press ⇧⇥ in the terminal to cycle the permission mode.", undefined]
+    a.provider === "claude" || a.provider === "agy"
+      ? ["Press ⇧⇥ in the terminal to cycle the mode.", undefined]
       : a.provider === "codex"
         ? ["Choose the access level in Codex's menu.", "/permissions"]
         : ["Press ⇧⇥ in the terminal to cycle the thinking level.", undefined];
   const current = a.modeLabel ?? `Default ${(set?.label ?? "mode").toLowerCase()}`;
-  // Claude Code and Pi: pick one (the core steps ⇧⇥ to it, or sends Pi's /thinking); Codex: one of
+  // Claude Code, Antigravity and Pi: pick one (the core steps ⇧⇥ to it, or sends Pi's /thinking); Codex: one of
   // its access levels. The one it's on stays listed even if it's not among them (Default access).
   // Codex: its access levels, set by /permissions <profile> (the core waits for the turn's end).
   const names = cyclesMode(a) ? RUNNING_MODES[a.provider] ?? [] : a.provider === "codex" && a.state !== "ended" ? CODEX_ACCESS_LEVELS : [];
   const list = names.includes(current) || !names.length ? names : [current, ...names];
+  // Antigravity started to always proceed stays so until its next start.
+  const fixed = a.provider === "agy" && current === "Always proceed";
   return [
     { label: set?.label ?? "Mode", disabled: true },
     ...(list.length
-      ? list.map((m) => ({ label: m, icon: modeIcon(a.provider, m), checked: m === current, disabled: !!a.prompt || snoozed(a), onSelect: () => m !== current && void setMode(a.id, m) }))
+      ? list.map((m) => ({ label: m, icon: modeIcon(a.provider, m), checked: m === current, disabled: !!a.prompt || snoozed(a) || (fixed && m !== current), onSelect: () => m !== current && void setMode(a.id, m) }))
       : [{ label: current, icon: modeIcon(a.provider, current), checked: true, onSelect: () => {} }]),
     { type: "separator" as const },
     // Codex's Plan mode sits beside its access level, toggled in place.
     ...(a.provider === "codex" && a.state !== "ended"
       ? [{ label: "Plan Mode", icon: modeIcon("codex", "plan"), checked: !!a.plan, disabled: !!a.prompt, onSelect: () => void setPlan(a.id, !a.plan) }, { type: "separator" as const }]
       : []),
-    { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
+    fixed
+      ? { label: "Set when it started. Start a new agent for another mode.", disabled: true }
+      : { label: "Change in Terminal…", icon: "terminal", disabled: snoozed(a), onSelect: () => inTerminal(a, hint[0]!, hint[1]) },
   ];
 }
 

@@ -6,6 +6,7 @@ test("versions from each CLI's --version line", () => {
   assert.equal(parseVersion("2.1.351 (Claude Code)"), "2.1.351");
   assert.equal(parseVersion("codex-cli 0.174.0"), "0.174.0");
   assert.equal(parseVersion("1.5.2"), "1.5.2");
+  assert.equal(parseVersion("1.6.4"), "1.6.4");
   assert.equal(parseVersion(""), undefined);
 });
 
@@ -15,6 +16,7 @@ test("installed CLIs: shell noise ignored, missing ones without a path", () => {
     { id: "claude", path: "/Users/x/.local/bin/claude", version: "2.1.351" },
     { id: "codex" },
     { id: "pi", path: "/opt/bin/pi", version: undefined },
+    { id: "agy" },
   ]);
 });
 

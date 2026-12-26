@@ -28,13 +28,13 @@ export function waitingTool(items: readonly ChatItem[]): Extract<ChatItem, { kin
   return undefined;
 }
 
-/** The plan the agent proposed this turn: Codex's (its Plan mode writes a plan, then asks whether
- * to implement it), the latest since the last user message. */
+/** The plan the agent proposed this turn: Codex's and Antigravity's (written first, then asked
+ * about), the latest since the last user message. */
 export function proposedPlan(items: readonly ChatItem[]): string | undefined {
   for (let i = items.length - 1; i >= 0 && i >= items.length - 60; i--) {
     const it = items[i];
     if (it.kind === "user") return undefined;
-    if (it.kind === "tool" && it.name === "proposed_plan") return it.detail;
+    if (it.kind === "tool" && (it.name === "proposed_plan" || it.name === "ExitPlanMode")) return it.detail;
   }
   return undefined;
 }
@@ -48,10 +48,10 @@ export function promptKind(question: string, tool?: { name: string }): PromptKin
   if (n === "ExitPlanMode") return "plan";
   // Codex's menu after Plan mode's plan: "Implement this plan?"
   if (/implement this plan|stay in plan mode|fresh thread with this plan/i.test(question)) return "plan";
-  if (n === "AskUserQuestion") return "question";
-  if (/^(Bash|shell|exec_command|local_shell|bash)$/.test(n)) return "command";
-  if (/^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|edit|write)$/.test(n)) return "edit";
-  if (/^(Read|Glob|Grep|WebFetch|WebSearch|read|ls|find|grep)$/.test(n)) return "read";
+  if (n === "AskUserQuestion" || n === "ask_question") return "question";
+  if (/^(Bash|shell|exec_command|local_shell|bash|run_command)$/.test(n)) return "command";
+  if (/^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|edit|write|(write|edit)_file|write_to_file|(multi_)?replace_file_content)$/.test(n)) return "edit";
+  if (/^(Read|Glob|Grep|WebFetch|WebSearch|read|ls|find|grep|(read|view)_file|list_dir|grep_search|find_by_name|read_url_content|search_web)$/.test(n)) return "read";
   const q = question.toLowerCase();
   if (/\bplan\b/.test(q) && /(proceed|approve|accept|implement)/.test(q)) return "plan";
   if (/^\$ /m.test(question) || /run (this|the following) command|allow .*command|execute/.test(q)) return "command";

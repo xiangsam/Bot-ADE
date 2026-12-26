@@ -3,7 +3,7 @@ import { isUsageOpen, openUsage } from "./Usage";
 import { cleanup, computed, createMotion, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Command, Dialog, Input, type CommandEntry } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
+import { HARNESSES, PROVIDER_LABEL, type HarnessId, type ProviderId } from "../lib/core";
 import { installedOn, lastProvider, newScratch, startHere } from "./NewMenu";
 import { createSwarm, newAsSwarm, noSwarmsText, swarmsOn, setNewAsSwarm, setNewWorkspaceOpen, setResumeOpen, startNewSwarm, isArchiveOpen, isNewWorkspaceOpen, isResumeOpen } from "../store";
 import { swarmTask } from "../lib/swarms";
@@ -179,9 +179,9 @@ export function EmptyState() {
   const swarming = () => canSwarm() && (newAsSwarm() || swarmTask(text()) !== undefined);
   // New Swarm… after a terminal, or a CLI that isn't here: one that can coordinate.
   effect(() => {
-    const lacks = (p: "claude" | "codex" | "pi") => (machine() ? !installedOn(p, machine()) : cliMissing(p));
-    if (!newAsSwarm() || (provider() !== "shell" && !lacks(provider() as "claude" | "codex" | "pi"))) return;
-    const can = (["claude", "codex", "pi"] as const).find((p) => !lacks(p));
+    const lacks = (p: HarnessId) => (machine() ? !installedOn(p, machine()) : cliMissing(p));
+    if (!newAsSwarm() || (provider() !== "shell" && !lacks(provider() as HarnessId))) return;
+    const can = HARNESSES.find((p) => !lacks(p));
     if (can) lastProvider.set(can);
   });
   /** `original`: the first message as typed (its translation failed). */
@@ -194,7 +194,7 @@ export function EmptyState() {
     const prompt = swarm ? asked ?? typedText : typedText;
     if (swarm && !prompt) return toast("Say what the swarm should do", "info");
     if (uploading()) return toast("Wait for the files to finish attaching", "info");
-    if (missing()) return machine() ? toast(`${label()} isn't installed on ${machineName(machine()!)}`, "info") : showInstall(provider() as "claude" | "codex" | "pi");
+    if (missing()) return machine() ? toast(`${label()} isn't installed on ${machineName(machine()!)}`, "info") : showInstall(provider() as HarnessId);
     // Without a folder (a first run), the folder picker asks for one right here; what was typed stays.
     if (!folder() && !scratch()) {
       const r = await chooseFolder();
@@ -543,7 +543,7 @@ export function CommandPalette() {
       { id: "scratch", label: "New Scratch Agent", group: "Actions", shortcut: shortcutOf("newScratch"), keywords: ["no project", "scratch", "temporary"] },
       { id: "archived", label: "Archived Sessions…", group: "Actions", shortcut: shortcutOf("archived") },
       { id: "usage", label: "Usage", group: "Actions", shortcut: shortcutOf("usage"), keywords: ["tokens", "cost", "limits"] },
-      { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi"] },
+      { id: "sessions", label: "Open Session from a CLI…", group: "Actions", keywords: ["import", "resume", "claude", "codex", "pi", "antigravity", "agy"] },
       { id: "shortcuts", label: "Keyboard Shortcuts", group: "Actions", shortcut: shortcutOf("shortcuts"), keywords: ["keys", "keyboard", "help"] },
       ...SETTINGS_PANES.map((p) => ({ id: `settings:${p.id}`, label: `${p.label} Settings`, group: "Settings", keywords: ["settings", "preferences", ...p.keywords] })),
     ];
@@ -671,7 +671,7 @@ export function CommandPalette() {
 /** Settings' panes in ⌘K, with words people look for them by. */
 const SETTINGS_PANES: { id: SettingsPane; label: string; keywords: string[] }[] = [
   { id: "general", label: "General", keywords: ["editor", "default agent", "open in", "worktree", "branch prefix", "cleanup"] },
-  { id: "agents", label: "Agents", keywords: ["model", "mode", "claude", "codex", "pi"] },
+  { id: "agents", label: "Agents", keywords: ["model", "mode", "claude", "codex", "pi", "antigravity", "agy"] },
   { id: "notifications", label: "Notifications", keywords: ["notify", "badge", "dock"] },
   { id: "appearance", label: "Appearance", keywords: ["text size", "font", "terminal"] },
   { id: "shortcuts", label: "Shortcuts", keywords: ["keys", "keyboard", "rebind"] },

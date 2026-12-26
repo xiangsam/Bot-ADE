@@ -48,7 +48,7 @@ A phone is you, away from the Mac. It can:
 - open a chat, page back through it, and get its new rows as they come;
 - send a message, queue one, take it back or send it now, interrupt, and answer a permission prompt or a question;
 - mark an agent seen or unread, rename it, pin it, stop it, and resume it;
-- start Claude Code, Codex or Pi on this Mac or another machine, with the model, mode and effort you choose, as the Mac's New Agent does;
+- start Claude Code, Codex, Pi or Antigravity on this Mac or another machine, with the model, mode and effort you choose, as the Mac's New Agent does;
 - start a thread.
 
 It can't:

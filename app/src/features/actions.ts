@@ -38,7 +38,7 @@ import {
   stopAgent,
   toast,
   worktreeById,
-  worktreeList, promoteScratch, cycleMode, cyclesMode, threadKind, agentOffline, offlineText, handOver, isManaged, takeBack, swarmWorkers } from "../store";
+  worktreeList, promoteScratch, cycleMode, cyclesMode, goesBack, threadKind, agentOffline, offlineText, handOver, isManaged, takeBack, swarmWorkers } from "../store";
 import { isBoardItem, leadsSwarm, swarmOf } from "../lib/swarms";
 import { swarmMenu } from "./Swarm";
 import { startInWorktreeItems } from "./NewMenu";
@@ -299,7 +299,7 @@ function goToMenu(a: Agent) {
   };
 }
 
-/** Claude Code: go back to before one of your messages (newest first, as its own /rewind lists them). */
+/** Go back to before one of your messages (newest first, as Claude Code's own /rewind lists them). */
 function goBackMenu(a: Agent) {
   const users = chatOf(a.id).filter((it): it is Extract<ChatItem, { kind: "user" }> => it.kind === "user" && !isBoardItem(it)).slice(-25).reverse();
   return {
@@ -360,7 +360,7 @@ export function agentMenu(a: Agent, bar = false) {
     bar
       ? [
           ...(a.provider === "shell" ? [] : [goToMenu(a)]),
-          ...(a.provider === "claude" && live ? [goBackMenu(a)] : []),
+          ...(live && goesBack(a) ? [goBackMenu(a)] : []),
           ...(a.provider !== "shell" && !a.role ? [{ label: "Fork Conversation", disabled: !a.sessionId, onSelect: () => forkAgent(a.id) }] : []),
           ...(a.provider === "shell" ? [] : [{ label: "Copy Conversation as Markdown", onSelect: () => void copyConversation(a.id) }]),
         ]

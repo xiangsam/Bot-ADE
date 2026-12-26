@@ -1,9 +1,9 @@
 // The Mac core's data model, copied from app/src/lib/core.ts (types only: the phone never spawns a
 // core). Keep in step with the Mac app; the phone reads these over the relay.
-export type ProviderId = "claude" | "codex" | "pi" | "shell";
+export type ProviderId = "claude" | "codex" | "pi" | "agy" | "shell";
 
 /** Each harness's name, as the core also reports it (`providerLabel`). */
-export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", shell: "Terminal" };
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", agy: "Antigravity", shell: "Terminal" };
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "done" | "error" | "ended";
 
 export interface PromptOption {

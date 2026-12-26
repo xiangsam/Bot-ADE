@@ -13,7 +13,7 @@ import { mailCall } from "./swarm.ts";
 const USAGE = `usage:
   ade overview [--project <name>]
   ade dispatch --no-project [--profile <id>] [--title <t>] [--machine <slug>] "<task>"
-  ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>] [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
+  ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>] [--provider claude|codex|pi|agy] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
   ade inspect <id> [--items 20] [--full]
   ade message <id> "<text>"
   ade answer <id> <option number> --question <key>
@@ -41,7 +41,7 @@ const SWARM_USAGE = `usage (for the agents of a swarm; the user starts one with 
   ade swarm done "<summary>"
 the coordinator also:
   ade swarm title "<short title>"
-  ade swarm add <name> [--task "<a few words>"] [--n <count>] [--later] [--effort <level>] [--model <m>] [--provider claude|codex|pi] [--worktree] "<brief>"
+  ade swarm add <name> [--task "<a few words>"] [--n <count>] [--later] [--effort <level>] [--model <m>] [--provider claude|codex|pi|agy] [--worktree] "<brief>"
   ade swarm remove <name>
 A text of - is read from stdin.`;
 

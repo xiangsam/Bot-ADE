@@ -95,7 +95,7 @@ function detail(a: Agent): string {
 function quietly(a: Agent): string {
   if (a.role || a.provider === "shell") return "";
   return [
-    a.provider === "claude" || a.provider === "codex" ? tr("Mode: %{mode}", { mode: a.modeLabel ?? tr("Default permissions") }) : "",
+    a.provider !== "pi" ? tr("Mode: %{mode}", { mode: a.modeLabel ?? tr(a.provider === "agy" ? "Default mode" : "Default permissions") }) : "",
     a.asleep ? tr("Snoozed: a message wakes it") : a.state === "ended" ? tr("Stopped: Resume goes on") : "",
   ].filter(Boolean).join(" · ");
 }

@@ -70,7 +70,7 @@ export function SubagentSheet() {
   const tasks = computed(() => agentById(state()?.agent ?? "")?.tasks);
   const status = computed(() => (top() ? subStatus(top()!, chatOf(from()), tasks()) : undefined));
   const items = () => chatOf(key());
-  const provider = () => (top()?.ref.startsWith("codex:") ? "codex" : "claude");
+  const provider = () => (/^(codex|pi|agy):/.exec(top()?.ref ?? "")?.[1] ?? "claude");
   return (
     <Dialog
       open={!!top()}

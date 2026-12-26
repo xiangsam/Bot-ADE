@@ -4,7 +4,7 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button as BaseButton, Dialog } from "nsh/base";
-import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
+import { HARNESSES, PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { shortPath } from "../lib/format";
 import {
   chooseFolder,
@@ -49,9 +49,7 @@ import { cliMissing, showInstall } from "./Welcome";
 /** The CLIs, as the menu lists them: the terminal first, as Alma's. */
 export const PROVIDERS: { id: ProviderId; label: string }[] = [
   { id: "shell", label: PROVIDER_LABEL.shell },
-  { id: "claude", label: PROVIDER_LABEL.claude },
-  { id: "codex", label: PROVIDER_LABEL.codex },
-  { id: "pi", label: PROVIDER_LABEL.pi },
+  ...HARNESSES.map((id) => ({ id, label: PROVIDER_LABEL[id] })),
 ];
 
 /** The CLI started last: ⌘N starts it again, and the empty window's composer opens on it. */
@@ -130,14 +128,13 @@ export function newScratch() {
 }
 
 /** Whether a CLI can start there: what the machine says it has installed (`clis.installed`). One
- * that can't say (an older daemon, or not asked yet) is taken to have them all: a start then
- * explains what is missing. */
+ * that can't say (not asked yet) is taken to have them all: a start then explains what is missing. A
+ * CLI its list doesn't name is one an older daemon can't start. */
 export const installedOn = (id: ProviderId, machine?: string) => {
   if (id === "shell") return true;
   if (!machine) return !cliMissing(id);
   const l = clisOn(machine);
-  const c = l?.find((x) => x.id === id);
-  return !c || !!c.path;
+  return !l || !!l.find((x) => x.id === id)?.path;
 };
 
 /** "Offline", "Access revoked", "Needs an update": why a machine's CLIs can't start now. */
@@ -350,7 +347,7 @@ export function NewWorkspaceDialog() {
         />
         <If when={remote() && noAgents()}>
           <Text class="text-[11px] leading-[15px] text-muted-foreground">
-            {`No Claude Code, Codex or Pi on ${machineName(machine())} yet: install one there, for the account its daemon runs as. A terminal starts meanwhile.`}
+            {`No Claude Code, Codex, Pi or Antigravity on ${machineName(machine())} yet: install one there, for the account its daemon runs as. A terminal starts meanwhile.`}
           </Text>
         </If>
       </View>

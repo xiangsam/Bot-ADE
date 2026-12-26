@@ -695,8 +695,17 @@ test("file paths in replies: Chinese text and quotes around them, line ranges, #
   expect(linkedFile("file:///w/a%20b.ts#L3")).toEqual({ path: "/w/a b.ts", line: 3 });
   expect(linkedFile("100%-done.md")).toEqual({ path: "100%-done.md" });
   for (const u of ["https://a.b", "mailto:a@b.c", "javascript:x", "#top", ""]) expect(linkedFile(u)).toBe(null);
-  // Shepherd's replies: full paths in its agents' folders, not folders or files elsewhere.
-  expect(linkFolderFiles("Wrote /w/src/new.ts:4, not /w/src or /etc/hosts.txt", ["/w"])).toBe("Wrote [/w/src/new.ts:4](file:///w/src/new.ts#L4), not /w/src or /etc/hosts.txt");
+  // Shepherd's replies: full paths in its agents' folders and elsewhere on the disk, not folders.
+  expect(linkFolderFiles("Wrote /w/src/new.ts:4, not /w/src or /api/users.json", ["/w"])).toBe("Wrote [/w/src/new.ts:4](file:///w/src/new.ts#L4), not /w/src or /api/users.json");
+  expect(linkFolderFiles("See ~/a.md and /tmp/b.log:2", [])).toBe("See [~/a.md](~/a.md) and [/tmp/b.log:2](file:///tmp/b.log#L2)");
+  // A dotfile, a folder with a space; in the project though not on its list: from its folder.
+  expect(link("~/.zshrc and `~/Library/Application Support/a/b.json`")).toBe("[~/.zshrc](ade-file:~%2F.zshrc) and [`~/Library/Application Support/a/b.json`](ade-file:~%2FLibrary%2FApplication%20Support%2Fa%2Fb.json)");
+  expect(linkFiles("/tmp/w/dist/r.html", "/tmp/w", files)).toBe("[/tmp/w/dist/r.html](ade-file:dist%2Fr.html)");
+  const { linkedPath } = await import("./src/features/Files");
+  for (const [from, to, at] of [["~/notes.md", "../shared/x.md", ""], ["../w/a.md", "../../b.md", ""], ["/a.md", "../b.md", ""], ["/tmp/d/a.md", "../b.md", "/tmp/b.md"], ["docs/a.md", "../b.md", "b.md"]] as const) expect(linkedPath(from, to)).toBe(at);
+  // Outside the project: in full or from "~"; not a web address's path, nor a command.
+  expect(link("`/tmp/out (1).log` `~/n/plan.md:3` /etc/hosts.conf")).toBe("[`/tmp/out (1).log`](ade-file:%2Ftmp%2Fout%20%281%29.log) [`~/n/plan.md:3`](ade-file:~%2Fn%2Fplan.md#L3) [/etc/hosts.conf](ade-file:%2Fetc%2Fhosts.conf)");
+  for (const s of ["GET /api/users.json", "https://a.b/tmp/x.log", "`/usr/bin/x.sh --y z.txt`", "/src/none.ts", "~/notes", "~/.config", "`/tmp/*.log`", "`/Users/<you>/a.txt`", "`/usr/bin/python3 a/b.py`", "`~/x.sh a/b.txt`", "/usr/lib/python3.11", "/Applications/Safari.app"]) expect(link(s)).toBe(s);
 });
 
 test("a prompt says what it asks about", async () => {

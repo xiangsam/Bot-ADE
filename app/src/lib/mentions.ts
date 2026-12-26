@@ -42,8 +42,8 @@ export function matchFiles(query: string, files: readonly string[], max = 8): st
   return out;
 }
 
-/** What a chosen file becomes in the message: "@path" for Claude Code and Codex, which read
- * mentions; the plain path for Pi. A path with spaces is quoted. */
+/** What a chosen file becomes in the message: "@path" for Claude Code, Codex and Antigravity, which
+ * read mentions; the plain path for Pi. A path with spaces is quoted. */
 export function mentionText(provider: string, path: string): string {
   const p = /\s/.test(path) ? `"${path}"` : path;
   return provider === "pi" ? p : `@${p}`;

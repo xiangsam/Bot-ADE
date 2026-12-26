@@ -14,7 +14,7 @@ import { Pages } from "./pages.ts";
 import { listening, webPorts } from "./ports.ts";
 import { listFiles, readProjectFile } from "./projectfiles.ts";
 import { hasGit } from "./worktrees.ts";
-import { EFFORTS, MODES, piCommandsFile } from "./providers.ts";
+import { EFFORTS, harnessNames, isHarness, MODES, piCommandsFile } from "./providers.ts";
 import { searchArchived } from "./sessions.ts";
 import { slashCommands } from "./slash.ts";
 import { adeHome } from "./state.ts";
@@ -244,7 +244,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       const macEffort = c.via === "remote" && typeof p.profileEffort === "string" && p.profileEffort ? p.profileEffort : undefined;
       if (!p.profile && typeof mgr.applyWorkerProfile === "function") p = mgr.applyWorkerProfile(p);
       const provider = String(p.provider ?? "claude");
-      if (!["claude", "codex", "pi"].includes(provider)) throw new Error(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`);
+      if (!isHarness(provider)) throw new Error(`The bot can start ${harnessNames()}, not “${provider}”.`);
       checkBotText(String(p.task ?? ""));
       // No project: a new folder of its own, and the thread that asked keeps it.
       const scratch = p.scratch === true;

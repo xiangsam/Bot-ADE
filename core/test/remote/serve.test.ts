@@ -151,7 +151,7 @@ test("pair through the relay, reconnect with the relay token, drive a shell agen
   assert.ok(dirs.dirs.includes(".ade"));
   await assert.rejects(s.t.call("fs.reveal", { path: "/" }), (e: any) => e.kind === "unknown_method");
   await assert.rejects(s.t.call("agents.create", { provider: "shell", cwd: "/no/such/folder" }), (e: any) => e.kind === "not_found");
-  await assert.rejects(s.t.call("cli.dispatch", { provider: "shell", repo: "~", task: "x" }), /Claude Code, Codex or Pi/);
+  await assert.rejects(s.t.call("cli.dispatch", { provider: "shell", repo: "~", task: "x" }), /Claude Code, Codex, Pi or Antigravity/);
   await s.t.call("agents.stop", { id: a.id });
   assert.match(logs.join("\n"), new RegExp(`remote ${hello.device} agents.create`));
   assert.ok(!logs.join("\n").includes("hi-from"), "params are never logged");

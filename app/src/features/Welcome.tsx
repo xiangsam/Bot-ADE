@@ -1,10 +1,11 @@
 // Under the empty state's composer (W6): the folders the CLIs were used in lately, one press to
-// pick one in the composer; and, only while one of the three CLIs is missing, which are installed
-// with a way to get the others. One screen, no wizard.
+// pick one in the composer; and, only while no CLI is installed or the one
+// chosen is missing, which are, with a way to get the others. One screen, no wizard.
 import { Clipboard, openUrl, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { PROVIDER_LABEL } from "../lib/core";
 import { relativeTime, shortPath } from "../lib/format";
+import { lastProvider } from "./NewMenu";
 import { installedClis, recentFolders, refreshWelcome, toast, type CliInstall } from "../store";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -15,6 +16,7 @@ const INSTALL: Record<CliId, { command?: string; alt?: string; docs: string; not
   claude: { command: "curl -fsSL https://claude.ai/install.sh | bash", docs: "https://docs.claude.com/en/docs/claude-code/setup" },
   codex: { command: "npm install -g @openai/codex", alt: "brew install --cask codex", docs: "https://github.com/openai/codex" },
   pi: { command: "curl -fsSL https://pi.dev/install.sh | sh", docs: "https://pi.dev" },
+  agy: { command: "curl -fsSL https://antigravity.google/cli/install.sh | bash", docs: "https://antigravity.google/docs/cli" },
 };
 
 /** Whether a CLI can be started: unknown (not looked yet) counts as installed. */
@@ -30,7 +32,11 @@ export const showInstall = (id: CliId) => installing.set(id);
 
 export function Welcome(props: { folder: string; onPick: (path: string) => void }) {
   void refreshWelcome();
-  const missing = () => (installedClis() ?? []).some((c) => !c.path);
+  // (A CLI the user never chose isn't missing.)
+  const missing = () => {
+    const l = installedClis() ?? [];
+    return l.length > 0 && (l.every((c) => !c.path) || cliMissing(lastProvider()));
+  };
   return (
     <View class="w-[600px] max-w-full gap-6">
       <If when={recentFolders().length > 0}>

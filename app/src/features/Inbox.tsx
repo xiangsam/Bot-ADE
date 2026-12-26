@@ -437,7 +437,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
     const w = workerOfLink(url);
     if (w) return agentById(w) && select(w);
     if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
-    openLinkedFile(props.b.thread, url);
+    openLinkedFile(props.b.thread, url, props.b.news?.short);
   };
   const item = () => props.b.key.slice(props.b.thread.length + 1);
   const shape = computed(() => (props.b.whole ? shapeOf(props.b.text, props.b.news) : undefined));

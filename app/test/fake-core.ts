@@ -283,7 +283,7 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "fs.apps":
       return { editors: ["Zed"], terminals: ["Terminal"] };
     case "providers.modes":
-      return { claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "acceptEdits", label: "Accept edits" }] } };
+      return { claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "acceptEdits", label: "Accept edits" }] }, agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "plan", label: "Plan" }, { id: "auto", label: "Auto" }, { id: "accept-edits", label: "Accept edits" }, { id: "always-proceed", label: "Always proceed" }] } };
     case "agents.create": {
       if ((state as any).slowCreate) await new Promise((r) => setTimeout(r, (state as any).slowCreate));
       // With a first message: starting, the message waiting for the CLI (see play.firstSent).
@@ -304,6 +304,8 @@ async function handle(m: string, p: any): Promise<unknown> {
       // A message the CLI never gets.
       if (String(p.text).includes("[lost]")) throw new Error("The terminal went away.");
       state.agents = state.agents.map((x) => (x.id === p.id && x.blank ? { ...x, blank: undefined } : x));
+      const picked = /^\/model (\S+)$/.exec(String(p.text))?.[1];
+      if (picked && state.agents.find((x) => x.id === p.id)?.provider === "agy") play.patch(p.id, { modelChoice: { id: picked, label: picked } });
       if (!String(p.text).startsWith("/")) {
         // A snoozed agent wakes: its CLI resumed, the message given it once ready.
         state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1, asleep: undefined } : x));
@@ -437,7 +439,7 @@ async function handle(m: string, p: any): Promise<unknown> {
       if (p.path === "README.md") return { path: p.path, size: README.length, text: README };
       if (p.id === "bot" && p.path === "PROJECTS.md") return { path: p.path, size: 60, text: "# Projects\n\n## In flight\n\n- **app**: login fix, worker 1a2b3c4d\n" };
       if (p.path === "src/parse.ts") return { path: p.path, size: 58, text: "export function parse(src: string) {\n  return lex(src);\n}\n" };
-      throw Object.assign(new Error("That isn't one of this project's files."), { kind: "not_found" });
+      throw Object.assign(new Error(`There is no file ${p.path}.`), { kind: "not_found" });
     case "changes.diff":
       if (p.id === "buildbox:s1") return { diff: null, noGit: true };
       return { diff: "diff --git a/src/parse.ts b/src/parse.ts\n--- a/src/parse.ts\n+++ b/src/parse.ts\n@@ -1,3 +1,3 @@\n export function parse(src: string) {\n-  return tokens(src);\n+  return lex(src);\n }\n" };
@@ -458,6 +460,14 @@ async function handle(m: string, p: any): Promise<unknown> {
             // buildbox's Claude Code has one of its own, which this Mac's lacks.
             ...(p.machine === "buildbox" ? [{ id: "box-coder", label: "Box Coder", group: "Your models" }] : []),
           ],
+        },
+        agy: {
+          models: [
+            { id: "gemini-4-neon", label: "Gemini Neon", group: "Google", efforts: ["low", "medium", "high", "xhigh"] },
+            { id: "gemini-4-carbon", label: "Gemini Carbon", group: "Google", efforts: ["low", "medium", "high"] },
+            { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", group: "Google" },
+          ],
+          default: "gemini-4-carbon",
         },
       };
     // Shepherd's threads: a project's name opens that project's thread; any other a new topic one.
@@ -576,6 +586,37 @@ function setBuildbox(m: Partial<Machine>) {
 
 /** The scripted changes a harness's buttons play. */
 export const play = {
+  /** What the core says of an agent now. */
+  patch(id: string, a: Partial<Agent>) {
+    state.agents = state.agents.map((x) => (x.id === id ? { ...x, ...a } : x));
+    emit("agents", { agents: state.agents, full: true });
+  },
+  /** An Antigravity agent on this Mac, with two messages sent. */
+  agy(a: Partial<Agent> = {}) {
+    CHATS.g1 = [
+      { id: "a0", kind: "user", text: "Add a changelog" },
+      { id: "a1:0", kind: "tool", name: "read_file", title: "Read package.json", status: "done" },
+      { id: "a3:0", kind: "tool", name: "write_file", title: "Write CHANGELOG.md", detail: "/home/ade/app/CHANGELOG.md", diff: "+# Changelog\n+\n+## 1.0", status: "done" },
+      { id: "a5:t", kind: "assistant", text: "Added [CHANGELOG.md](file:///home/ade/app/CHANGELOG.md) with the first release." },
+      { id: "a6", kind: "user", text: "Now date it" },
+      { id: "a7:t", kind: "assistant", text: "Dated." },
+    ];
+    this.add({ id: "g1", title: "Add a changelog", provider: "agy", providerLabel: "Antigravity", modeLabel: "Request review", effort: "medium", sessionId: "01a28100", modelChoice: { id: "gemini-4-carbon", label: "Gemini Carbon" }, usage: { context: 15_200, window: 1_048_576, model: "gemini-4-carbon", limits: [{ usedPercent: 12, windowMinutes: 300 }] }, activityMs: Date.now(), ...a });
+  },
+  /** It wrote a plan, which waits: the core's card for it (core/src/agy.ts AGY_PLAN). */
+  agyPlan() {
+    const items = [
+      { id: "a8", kind: "user" as const, text: "Plan a release script" },
+      { id: "a9:0", kind: "tool" as const, name: "ExitPlanMode", title: "Proposed a plan", detail: "# Release script\n\n1. Read the version from `package.json`.\n2. Tag and push it.\n3. Write the notes from the changelog.", status: "done" as const },
+      { id: "a11:t", kind: "assistant" as const, text: "The plan is ready for your review." },
+    ];
+    CHATS.g1 = [...CHATS.g1!, ...items];
+    emit("chat.items", { id: "g1", items });
+    this.patch("g1", {
+      state: "blocked", statusMsg: "Approve plan", modeLabel: "Plan",
+      prompt: { question: "Approve this plan?", options: [{ label: "Approve and start", keys: ["plan:approve"], selected: true }, { label: "Ask for changes", keys: ["plan:change"], input: true }] },
+    });
+  },
   /** One more agent on this Mac, in the login agent's folder. */
   add(a: Partial<Agent> & Pick<Agent, "id" | "title">) {
     state.agents = [...state.agents, agent(a)];

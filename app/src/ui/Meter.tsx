@@ -6,7 +6,7 @@ import { tokens, usageText } from "../lib/format";
 import { wakeText } from "../lib/when";
 
 /** How full the model's context is: a slim gauge and the share when the window is known
- * (Codex reports it), the token count otherwise. The tooltip has the numbers and Pi's cost. */
+ * (the CLI reports it), the token count otherwise. The tooltip has the numbers and Pi's cost. */
 /** Claude Code's model aliases read as names ("Haiku"); other model ids stay as typed. */
 /** A model as people say it: "opus" → "Opus", "claude-opus-5-5" → "Opus 5.5",
  * "claude-sonnet-4-5-20250929" → "Sonnet 4.5"; "anthropic/x" keeps only "x"; others as they are. */
@@ -34,7 +34,7 @@ export function limitLabel(minutes: number | undefined): string {
 }
 
 /** The meter's rows past the context: what the session sent and got back, the latest reply's cache
- * hits, its cost and its tool calls, then Codex's plan limits ("42% · resets 3:10 PM"). Each row
+ * hits, its cost and its tool calls, then the plan's limits (Codex, Antigravity) ("42% · resets 3:10 PM"). Each row
  * only when the transcript gives it. */
 export function usageRows(u: Usage, now = Date.now()): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];

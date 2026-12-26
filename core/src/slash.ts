@@ -1,10 +1,10 @@
 // The commands each CLI offers after "/", for the composer's suggestions. Built-ins as the
-// installed CLIs listed them (Claude Code, Codex 0.174, Pi 1.5); skills, custom commands and
+// installed CLIs listed them (Claude Code, Codex 0.174, Pi 1.5, Antigravity 1.6); skills, custom commands and
 // prompts are read from disk (`slashCommands`), so they follow what the user has installed.
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { ProviderId } from "./providers.ts";
+import type { HarnessId, ProviderId } from "./providers.ts";
 
 export interface SlashCommand {
   name: string;
@@ -13,7 +13,7 @@ export interface SlashCommand {
   kind: "builtin" | "skill" | "custom" | "recent";
 }
 
-const BUILTIN: Record<"claude" | "codex" | "pi", [string, string][]> = {
+const BUILTIN: Record<HarnessId, [string, string][]> = {
   claude: [
     ["add-dir", "Add a working directory"],
     ["advisor", "Let Claude consult a stronger model at key moments"],
@@ -165,6 +165,56 @@ const BUILTIN: Record<"claude" | "codex" | "pi", [string, string][]> = {
     ["resume", "Resume another session"],
     ["reload", "Reload keybindings, extensions, skills, prompts, themes, and context files"],
     ["quit", "Quit pi"],
+  ],
+  agy: [
+    ["add-dir", "Add a folder to work in"],
+    ["agents", "See and manage sub-agents"],
+    ["artifact", "Open a plan or another document it made"],
+    ["boost", "Think a task through with several agents"],
+    ["browser", "Hand a task to the browser agent"],
+    ["btw", "Ask a side question without interrupting"],
+    ["changelog", "What's new in the CLI"],
+    ["clear", "Start a new conversation"],
+    ["compact", "Summarize the conversation to free up context"],
+    ["config", "Open the settings"],
+    ["context", "Show what fills the context"],
+    ["copy", "Copy the last response"],
+    ["credits", "Show the AI credits left"],
+    ["diff", "View the changes"],
+    ["effort", "Set the model's effort; also the default for new sessions"],
+    ["exit", "Close the CLI"],
+    ["feedback", "Send feedback"],
+    ["fork", "Branch this conversation"],
+    ["goal", "Keep going until a goal is met"],
+    ["grill-me", "Be interviewed about a task before it starts"],
+    ["help", "Show commands and shortcuts"],
+    ["hooks", "View the active hooks"],
+    ["keybindings", "Edit the keyboard shortcuts"],
+    ["learn", "Keep a correction as a rule or skill"],
+    ["logout", "Sign out"],
+    ["mcp", "Manage MCP servers"],
+    ["migrate-agent-settings", "Bring over settings from other coding agents"],
+    ["model", "Choose the model; also the default for new sessions"],
+    ["open", "Open a file in your editor"],
+    ["permissions", "Manage tool permissions"],
+    ["plan", "Plan a task for you to review first"],
+    ["plugin", "Manage plugins"],
+    ["projects", "Manage projects"],
+    ["remote-control", "Turn Remote Control on or off"],
+    ["rename", "Rename this conversation"],
+    ["resume", "Go back to an earlier conversation"],
+    ["rewind", "Go back to an earlier message"],
+    ["schedule", "Run a task later, or again and again"],
+    ["skills", "Browse the skills it has loaded"],
+    ["statusline", "Set up the status line"],
+    ["swarm", "Run a swarm of workers"],
+    ["tasks", "See background commands and their output"],
+    ["teamwork", "Start a team of agents on a long project"],
+    ["theme", "Change the colours"],
+    ["thinking", "Show or hide the model's thinking"],
+    ["title", "Turn terminal title updates on or off"],
+    ["usage", "Show how much of the plan is used"],
+    ["voice", "Talk to it, or dictate"],
   ],
 };
 
@@ -322,6 +372,10 @@ export function slashCommands(provider: ProviderId, cwd: string, home = homedir(
     // Pi also loads the shared skills folder other agents use.
     found.push(...skills(join(home, ".agents", "skills"), "skill:"));
     if (piFile) found.push(...piLoaded(piFile));
+  } else if (provider === "agy") {
+    const own = join(home, ".gemini");
+    for (const d of [".agents", ".agent"]) found.push(...skills(join(cwd, d, "skills")));
+    for (const d of ["antigravity-cli/skills", "config/skills", "skills"]) found.push(...skills(join(own, d)));
   }
   const builtin = (provider === "pi" && piBuiltins(home)) || BUILTIN[provider];
   // Commands sent before that no list has (a CLI newer than the lists here): kept as they were used.

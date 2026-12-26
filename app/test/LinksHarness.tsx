@@ -14,9 +14,10 @@ const steps: ChatItem[] = Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, k
 const fake = core.call;
 core.call = (async (m: string, p: any = {}) => {
   if (m === "files.list" && p.id === "a1") return listed++ ? ["src/old.ts", "src/new.ts"] : ["src/old.ts"];
+  if (m === "files.read" && p.path === "src/gone.ts") throw Object.assign(new Error("There is no file src/gone.ts."), { kind: "not_found" });
   if (m === "files.read" && p.id === "a1") return { path: p.path, size: 9, text: `// text of ${p.path}\n` };
   if (m === "chat.open" && p.id === "a1")
-    return { items: [{ id: "u", kind: "user", text: "go" }, { id: "r", kind: "assistant", text: "[NEWFILE](src/new.ts:1)\n\n[GONEFILE](src/gone.ts)" }], more: 0, agent: state.agents.find((a) => a.id === "a1") };
+    return { items: [{ id: "u", kind: "user", text: "go" }, { id: "r", kind: "assistant", text: "[NEWFILE](src/new.ts:1)\n\n[GONEFILE](src/gone.ts)\n\n[OUTSIDE](/Users/me/notes/plan.md:3)\n\n~/other/log.txt" }], more: 0, agent: state.agents.find((a) => a.id === "a1") };
   if (m === "chat.open" && p.id === "bot") return { items: [...steps, { id: "last", kind: "assistant", text: "[WORKERFILE](/home/ade/app/src/new.ts)" }], more: 30, agent: state.agents.find((a) => a.id === "bot") };
   if (m === "chat.page" && p.id === "bot") return { items: page, more: 0 };
   return fake(m, p);

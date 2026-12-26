@@ -20,6 +20,7 @@ export function Controls() {
       <Text class="text-[1px] opacity-0">{`keys: ${JSON.stringify(calls().filter((c) => c.m === "agents.keys").pop()?.p ?? null)}`}</Text>
       <Text class="text-[1px] opacity-0">{`paired: ${pairedWith() ?? "-"}`}</Text>
       <Control label="Play offline" run={() => mac?.goOffline()} />
+      <Control label="Play plan" run={() => mac?.plan()} />
       <Control label="Play online" run={() => mac?.goOnline()} />
       <Control label="Play stream a1" run={() => mac?.stream("a1")} />
       <Text class="text-[1px] opacity-0">{`vault: ${vaultHas()}`}</Text>

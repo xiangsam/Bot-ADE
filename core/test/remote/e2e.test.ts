@@ -310,7 +310,7 @@ test("a Mac pairs with a machine through the relay, drives it, survives a relay 
     assert.ok(machines.out.includes(slug), machines.out);
     const shell = a.ade(A, ["dispatch", "--machine", slug, "--provider", "shell", "--repo", "~/", "list files"]);
     assert.notEqual(shell.code, 0, shell.out);
-    assert.match(shell.out, /Claude Code, Codex or Pi/);
+    assert.match(shell.out, /Claude Code, Codex, Pi or Antigravity/);
     const typed = a.ade(A, ["message", `${slug}:${agentId.slice(slug.length + 1, slug.length + 9)}`, "rm -rf ~"]);
     assert.notEqual(typed.code, 0, typed.out);
     assert.match(typed.out, /can't type into a terminal/);

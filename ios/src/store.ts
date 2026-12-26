@@ -487,7 +487,9 @@ export async function sendMessage(id: string, text: string): Promise<boolean> {
     forgetArrived(id);
   };
   const a = untracked(agentsById)[id];
-  if (a && (a.state === "working" || a.state === "starting" || (a.queued?.length ?? 0) > 0)) {
+  // (Antigravity's waiting plan, put aside or not: a message is the reply to it, and its queue waits for that.)
+  const planWaits = a?.provider === "agy" && (a.state === "blocked" || a.state === "done") && /^Approve plan\b/i.test(a.statusMsg ?? "");
+  if (a && !planWaits && (a.state === "working" || a.state === "starting" || (a.queued?.length ?? 0) > 0)) {
     const r = await run("Couldn't queue the message", () => api!.queue(id, t, mid));
     if (r === undefined) failed();
     if (r !== undefined) toast("Queued: it goes when the turn ends.");

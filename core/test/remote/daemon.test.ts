@@ -257,7 +257,7 @@ test("agents.create loses role, dispatcher and scratch; any folder the account c
 test("cli.dispatch: no shell, no mode, and the hub's device as dispatcher", async () => {
   const { mgr, connect } = setup();
   const A = connect("d_aaaaaaaa");
-  await assert.rejects(A.hub.call("cli.dispatch", { provider: "shell", repo: "~/proj", task: "x" }), /Claude Code, Codex or Pi/);
+  await assert.rejects(A.hub.call("cli.dispatch", { provider: "shell", repo: "~/proj", task: "x" }), /Claude Code, Codex, Pi or Antigravity/);
   await assert.rejects(A.hub.call("cli.dispatch", { provider: "claude", repo: "~/proj", task: "!rm -rf /" }), (e: any) => e.kind === "refused");
   await A.hub.call("cli.dispatch", { provider: "claude", repo: "~/proj", task: "fix it", mode: "bypass", effort: "max", fast: true, caller: "t9" });
   assert.equal(mgr.created.length, 1);

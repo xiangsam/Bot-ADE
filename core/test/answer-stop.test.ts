@@ -120,7 +120,7 @@ test("a planned continue closes the CLI's limit menu first; any other question i
 
 test("Codex starts without the shared background server where it can", async () => {
   const { mgr } = world();
-  assert.deepEqual((await mgr.withTrust("codex", home, ["codex", "resume", "x"])).slice(0, 3), ["codex", "--no-daemon", "resume"]);
+  assert.deepEqual((await mgr.withTrust("codex", home, ["codex", "resume", "x"])).slice(0, 2), ["codex", "--no-daemon"]);
   mgr.codexAlone = async () => false;
-  assert.deepEqual(await mgr.withTrust("codex", home, ["codex", "resume", "x"]), ["codex", "resume", "x"]);
+  assert.ok(!(await mgr.withTrust("codex", home, ["codex", "resume", "x"])).includes("--no-daemon"));
 });

@@ -4,7 +4,7 @@ import { cleanup, effect, keymap, Scroll, signal, Text, untracked, View } from "
 import { reduced, WHEEL_LINE } from "../ui/motion";
 import { AlertDialog, Button as BaseButton, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { PROVIDER_LABEL, type ProviderId } from "../lib/core";
+import { HARNESSES, PROVIDER_LABEL, type ProviderId } from "../lib/core";
 import { formatBytes, shortPath } from "../lib/format";
 import { core } from "../lib/core";
 import {
@@ -80,7 +80,7 @@ const PANES: { id: SettingsPane; label: string; icon: IconName }[] = [
   { id: "shortcuts", label: "Shortcuts", icon: "command" },
   { id: "advanced", label: "Advanced", icon: "tool" },
 ];
-const AGENT_CLIS: ProviderId[] = ["claude", "codex", "pi"];
+const AGENT_CLIS = HARNESSES;
 
 export function SettingsView() {
   const pane = () => settingsWindow().pane;
@@ -461,7 +461,7 @@ function General() {
             label={tr(PROVIDER_LABEL[provider()])}
             glyph={provider()}
             a11y={tr("Default agent")}
-            items={() => choicesOf((["claude", "codex", "pi", "shell"] as ProviderId[]).map((p) => ({ value: p, label: tr(PROVIDER_LABEL[p]), glyph: p })),
+            items={() => choicesOf(([...HARNESSES, "shell"] as ProviderId[]).map((p) => ({ value: p, label: tr(PROVIDER_LABEL[p]), glyph: p })),
                 provider(),
                 (v) => setSetting("defaultProvider", v),
               )

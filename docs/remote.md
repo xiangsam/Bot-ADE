@@ -24,7 +24,7 @@ By hand:
 
 1. Install Node 24 or later and herdr-core (`hc`) in `~/.local`.
 2. Unpack the core into `~/.local/share/ade-core`. `scripts/pack-core.sh` builds the tarball, and each release has it as `ade-core.tar.gz`.
-3. **Install the agent CLIs you want (Claude Code, Codex, Pi) and log in to each one on that machine yourself.** Shepherd uses whatever is installed and logged in there. Terminal agents need nothing extra.
+3. **Install the agent CLIs you want (Claude Code, Codex, Pi, Antigravity) and log in to each one on that machine yourself.** Shepherd uses whatever is installed and logged in there. Terminal agents need nothing extra.
 4. Point the daemon at your relay. The relay's operator token goes in a file or on stdin, never on the command line:
 
    ```sh

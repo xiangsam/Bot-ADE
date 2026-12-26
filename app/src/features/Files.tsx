@@ -5,8 +5,9 @@ import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, 
 import { WHEEL_LINE } from "../ui/motion";
 import { Dialog, Input, TextView } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
+import { linkedFile } from "../lib/filelinks";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { openLinkedFile, agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
+import { openLinkedFile, agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileErrorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
 import { openPage } from "../lib/web";
 import { Button, IconButton } from "../ui/Button";
 import { PickIcon, type PickItem } from "../ui/PickMenu";
@@ -30,7 +31,8 @@ export function linkedPath(from: string, href: string): string {
   const parts = target.startsWith("/") ? [] : from.split("/").slice(0, -1);
   for (const seg of target.replace(/^\/+/, "").split("/")) {
     if (seg === "..") {
-      if (!parts.length) return "";
+      // (Above where it starts: the machine's to work out.)
+      if (["", "~", "..", undefined].includes(parts.at(-1))) return "";
       parts.pop();
     } else if (seg && seg !== ".") {
       // A literal "%" ("100%-done.md") isn't an escape: kept as written.
@@ -304,6 +306,11 @@ export function FilesPanel(props: { id: string }) {
               <If when={loading()}>
                 <Spinner size={11} />
               </If>
+              <PickIcon icon="more" label="More" size="small" width={200} items={() => (chosen() ? fileItems(chosen()!) : [])} />
+              <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={() => chosen.set(null)} />
+            </View>
+            {/* On a line of their own: beside them a narrow pane had no room for the name. */}
+            <View class="flex-row items-center gap-2 px-3 pb-1.5">
               <If when={isMarkdownPath(chosen() ?? "")}>
                 <Segmented
                   label="Show"
@@ -316,8 +323,6 @@ export function FilesPanel(props: { id: string }) {
                 />
               </If>
               <Button label="Add to Message" size="small" onPress={() => mention(chosen()!)} />
-              <PickIcon icon="more" label="More" size="small" width={200} items={() => (chosen() ? fileItems(chosen()!) : [])} />
-              <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={() => chosen.set(null)} />
             </View>
             <If
               when={shown()?.path === chosen() && shown()?.text !== undefined}
@@ -328,7 +333,7 @@ export function FilesPanel(props: { id: string }) {
               }
             >
               <If when={rendered()}>
-                <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-4 pb-4 pt-2">
+                <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-3 pb-4 pt-2">
                   <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} classes={markdownClasses("text-[13px] leading-[20px]", { compact: true })} />
                   <If when={shown()?.truncated}>
                     <Text class="pt-3 text-[11px] text-muted-foreground">{`Showing the first ${sizeText(shown()!.text!.length)}.`}</Text>
@@ -363,7 +368,7 @@ export function FilesPanel(props: { id: string }) {
 // ---- the file viewer: a file the agent's reply names, opened over the window ---------------------
 const LINE_H = 17;
 
-/** A project file in a sheet over the window (a reply's file link, ⌘K's files): Markdown rendered
+/** A file in a sheet over the window (a reply's file link, ⌘K's files): Markdown rendered
  * with its source a switch away, other text with line numbers, scrolled to the line named. The
  * file is read through the core, so a remote agent's file shows the same. */
 export function FileSheet() {
@@ -382,14 +387,14 @@ export function FileSheet() {
       source.set(false);
     });
     if (!at) return;
-    readProjectFile(at.id, at.path).then(
+    (at.read ? Promise.resolve(at.read) : readProjectFile(at.id, at.path)).then(
       (r) => {
         if (my !== seq) return;
         shown.set(r);
         // The line named: a few lines of context above it.
         if (at.line && !isMarkdownPath(at.path)) queueMicrotask(() => scroll?.scrollTo({ y: Math.max(0, (at.line! - 4) * LINE_H), animated: false }));
       },
-      (e) => my === seq && error.set(errorText(e, at.id)),
+      (e) => my === seq && error.set(fileErrorText(e, at.id)),
     );
   });
   const rendered = () => isMarkdownPath(f()?.path ?? "") && !source();
@@ -401,7 +406,9 @@ export function FileSheet() {
   const name = () => (f()?.path ?? "").slice((f()?.path ?? "").lastIndexOf("/") + 1);
   const where = () => {
     const p = f()?.path ?? "";
-    const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+    const all = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+    // Cut in its middle: the folder it is in says the most.
+    const dir = all.length > 64 ? `${all.slice(0, 20)}…${all.slice(-43)}` : all;
     const m = remote() ? machineName(agentById(f()!.id)?.machine) : "";
     return [dir, m].filter(Boolean).join(" · ");
   };
@@ -409,10 +416,17 @@ export function FileSheet() {
     if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
     const at = f();
     if (!at || url.startsWith("#")) return;
-    // From the file's own folder, or, written in full (or with a line), as a reply's links are.
-    const to = linkedPath(at.path, url);
-    if (to && (filesOf(at.id) ?? []).includes(to)) showProjectFile(at.id, to, Number(/#L(\d+)/.exec(url)?.[1]) || undefined);
-    else openLinkedFile(at.id, url);
+    // Written in full: the project's ("/docs/a.md"), or the disk's. Else from the file's own folder.
+    const link = linkedFile(url.replace(/\?[^#]*/, ""));
+    if (!link) return;
+    if (/^[~/]/.test(link.path)) {
+      const to = linkedPath(at.path, url);
+      return void ((filesOf(at.id) ?? []).includes(to) ? showProjectFile(at.id, to, link.line) : openLinkedFile(at.id, url));
+    }
+    const to = linkedPath(at.path, link.path.split("/").map(encodeURIComponent).join("/"));
+    const dir = at.path.includes("/") ? at.path.slice(0, at.path.lastIndexOf("/") + 1) : "";
+    // ("": it leads above the project.)
+    showProjectFile(at.id, to || `${dir}${link.path}`, link.line);
   };
   const more = (): PickItem[] => {
     const at = f();
@@ -462,7 +476,8 @@ export function FileSheet() {
             ]}
           />
         </If>
-        <If when={isPagePath(f()?.path ?? "")}>
+        {/* (Of the project only: a page's scripts can read what is served beside it.) */}
+        <If when={isPagePath(f()?.path ?? "") && !/^[~/]|^\.\.\//.test(f()!.path)}>
           <Button
             label="Open Page"
             size="small"

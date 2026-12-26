@@ -14,7 +14,16 @@ test("a link a reply wrote to a file opens it, one just made too; a missing one 
   await app.keyboard.press("escape");
   await app.waitUntil(() => line(app, "sheet").startsWith("sheet: none"));
   await app.press("text:GONEFILE");
-  await app.waitUntil(() => line(app, "toasts").includes("That isn't one of this project's files."));
+  await app.waitFor("text:There is no file src/gone.ts.");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => line(app, "sheet").startsWith("sheet: none"));
+  // Outside the project, and one git ignores: the account's permissions decide, not Shepherd.
+  await app.press("text:OUTSIDE");
+  await app.waitUntil(() => line(app, "sheet") === "sheet: a1 /Users/me/notes/plan.md 3");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => line(app, "sheet").startsWith("sheet: none"));
+  await app.press("text:~/other/log.txt");
+  await app.waitUntil(() => line(app, "sheet").startsWith("sheet: a1 ~/other/log.txt"));
 });
 
 test("Shepherd's Inbox: its worker's file opens; the messages before the ones held page in", async () => {

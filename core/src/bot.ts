@@ -5,6 +5,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isHarness, type HarnessId } from "./providers.ts";
 import { adeHome } from "./state.ts";
 
 /** Where the bot works (ADE_BOT_DIR overrides it, for tests). */
@@ -33,7 +34,7 @@ export function installCli(): string {
  * (never one the bot sent). */
 export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefined, project?: string, effort?: string, mode?: string) {
   return {
-    provider: String(p.provider ?? "claude") as "claude" | "codex" | "pi",
+    provider: String(p.provider ?? "claude") as HarnessId,
     cwd,
     ...(p.scratch === true ? { scratch: true } : {}),
     prompt: String(p.task ?? ""),
@@ -64,7 +65,7 @@ export type WorkerProfileId = string;
 export interface WorkerProfile {
   id?: string;
   name?: string;
-  provider?: "claude" | "codex" | "pi";
+  provider?: HarnessId;
   model?: string;
   effort?: string;
   useWhen?: string;
@@ -78,7 +79,6 @@ export const WORKER_PROFILES: { id: WorkerProfileId; name: string; useWhen: stri
   { id: "standard", name: "Main work", useWhen: "features, bug fixes, tests and docs" },
   { id: "deep", name: "Deep work", useWhen: "architecture, hard bugs, risky refactors, deep reviews" },
 ];
-const PROVIDERS_OK = new Set(["claude", "codex", "pi"]);
 const profileId = (s: unknown) => (typeof s === "string" ? s.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) : "");
 
 /** The profiles as the user set them (Settings ▸ Shepherd): a list of their own (any number, in
@@ -97,7 +97,7 @@ export function workerProfiles(prefs: Record<string, unknown>) {
     out.push({
       id: u.id,
       name: (typeof u.name === "string" && u.name.trim()) || d?.name || u.id,
-      provider: (PROVIDERS_OK.has(String(u.provider)) ? u.provider : "claude") as "claude" | "codex" | "pi",
+      provider: isHarness(u.provider) ? u.provider : ("claude" as HarnessId),
       model: u.model || undefined,
       effort: u.effort || undefined,
       useWhen: (typeof u.useWhen === "string" ? u.useWhen : "").trim() || d?.useWhen || "",
@@ -356,7 +356,7 @@ export function stripRules(text: string): string {
 export function instructions(bin: string): string {
   return `# You are the user's ADE bot
 
-ADE runs coding agents (Claude Code, Codex, Pi) as real CLIs in herdr-core terminals. You are the
+ADE runs coding agents (Claude Code, Codex, Pi, Antigravity) as real CLIs in herdr-core terminals. You are the
 one agent that runs the others: the user tells you what they want done, and you hand the work to
 workers, watch them, and report back. Keep your own replies short; the user reads them in a chat.
 
@@ -367,7 +367,7 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} overview [--project <name>]\` — every agent (or one project's): id, title, harness, state (working, idle, done, blocked, error,
   ended), project, worktree branch and its status, what it last said, what it waits for.
 - \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>]
-  [--provider claude|codex|pi] [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task.
+  [--provider claude|codex|pi|agy] [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task.
   Say what kind of task it is with \`--profile\`: \`${bin} profiles\` lists the user's profiles, each with what it is for; the user's
   settings pick the harness, model and effort for it. Name \`--provider\` / \`--model\` only when the user
   asked for them. With \`--worktree\` it works on its

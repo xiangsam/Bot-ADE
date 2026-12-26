@@ -43,7 +43,7 @@ const allGroups = (): { title: string; rows: [string, string][] }[] => [
       ["Go to the message field", k("focusComposer")],
       ["Pin or unpin", k("pin")],
       ["Interrupt", k("interrupt")],
-      ["Next mode (Claude Code, Pi)", k("cycleMode")],
+      ["Next mode (all but Codex)", k("cycleMode")],
       ["Reveal in Finder", k("reveal")],
       ["Open in editor", k("openEditor")],
       ["Archive", k("archive")],

@@ -7,10 +7,12 @@ ADE should feel like a native Mac app: quiet chrome, content first, and system m
 - **Surfaces:** `background` (content), `sidebar` (vibrant `sidebar` material behind it), `popover` (dialogs), `popover-glass` over an AppKit material (the command palette: `popover`; toasts: `hudWindow`), `card`, `well`, `field`, `code`, `terminal`. In-process test screenshots draw no materials, so glass surfaces look flatter and more see-through there than on screen.
 - **Text:** `foreground`, `muted-foreground` (secondary), `faint` (tertiary/placeholder).
 - **Lines:** `border` (control edges), `line` (hairline separators), `sidebar-border`.
-- **No crossing lines (v0.18.122):** the one full-length line in the window is the sidebar's edge. A page's header has
+- **No crossing lines (v0.18.122):** the window's long lines are upright: the sidebar's edge and a side pane's. A page's header has
   none under it: what scrolls beneath fades out over 16 pt (`ui/TopFade.tsx`). The side panes stand on the chat's own ground
-  (`background`, no material) with no line at their edge, header or field; space sets them apart, and their edge shows under
-  the pointer, where it can be dragged. Only the Browser keeps its edge and header line, since a web page needs a frame. Lines
+  (`background`, no material) with no line at their header or field. One hairline (`border`) divides each of them from the
+  chat, the same on all (`ui/PaneResizer.tsx`): it fades in over 20 pt under the toolbar, so it meets no other line, and
+  thickens to 2 pt under the pointer, where it is dragged. (v0.18.122 had none: the pane's text then ran into the chat's.)
+  Only the Browser keeps a header line, since a web page needs a frame. Lines
   are for inside a card, or between two lists that scroll apart.
 - **Interaction:** `hover`, `pressed`, `selection`, `ring`, `primary` (#007aff / #0a84ff).
 - **State:** `success` (done), `warning` (needs you), `info` (working), `destructive` (error), plus a `-tint` for each; `merged` (a merged pull request, purple as on GitHub).
@@ -22,7 +24,7 @@ Colours come only from tokens, never from literal hex in components. Icons are c
 ## Layout
 
 - The window is 1280×820 by default with a hidden title bar 52 pt tall. The traffic lights sit over the sidebar.
-- **Look (v0.11.1):** Alma's, not Material. A quiet light-grey sidebar (`sidebar` ≈ #f3f3f4, nearly opaque) beside a white content area, hairlines instead of fills, and line glyphs instead of tiles. A harness is a small monochrome `ProviderGlyph` (Claude's asterisk, Codex's hexagon, π, `>_`). It takes the harness's colour only when the row is selected, unread, working or waiting, and is faint grey otherwise. `ProviderMark` tiles are no longer used in the UI.
+- **Look (v0.11.1):** Alma's, not Material. A quiet light-grey sidebar (`sidebar` ≈ #f3f3f4, nearly opaque) beside a white content area, hairlines instead of fills, and line glyphs instead of tiles. A harness is a small monochrome `ProviderGlyph` (Claude's asterisk, Codex's hexagon, π, Antigravity's arch, `>_`). It takes the harness's colour only when the row is selected, unread, working or waiting, and is faint grey otherwise. `ProviderMark` tiles are no longer used in the UI.
 - **Sidebar (260 pt):**
   - **Title row:** after the traffic lights, Hide Sidebar and Search (⌘K), with New Agent (⌘N) at the right.
   - **Project line** (v0.18.119, in place of the chips and the Architecture row): one 30 pt line between Shepherd and the agents. "All Projects ⌄", or the one chosen, in 13 pt semibold; pressed, every project by machine, amber where one needs the user, with a filter field over ten. While one is chosen, a dot beside it says another needs the user. At its end, the map of the project in view (blocks icon). Shepherd's own workers don't count here: its threads say so.
@@ -50,13 +52,13 @@ Durations are `instant 120`, `fast 180`, `base 240`, `slow 340` and `slower 480`
 |---|---|---|
 | Empty state | fade + rise 8 pt | slower |
 | Empty state's harness hero (`ui/HarnessHero.tsx`, 64 pt) | strokes draw themselves in, staggered (Claude's rays grow from the centre with a 0.6 rad twist), with fade + scale .9 → 1 | 1.1 s pen, slower scale |
-| Hero idle | Claude: rays breathe in counter-phase (±5 %) and the burst turns once in 150 s; Codex and Terminal: the cursor blinks; Pi: the π floats ±1 pt; the halo warms a little while something is typed. Native values, ≤ 30 fps, only the shown mark's loops | 5.2 s breath, 1.2 s blink |
+| Hero idle | Claude: rays breathe in counter-phase (±5 %) and the burst turns once in 150 s; Codex and Terminal: the cursor blinks; Pi: the π floats ±1 pt; Antigravity: the arch floats ±2 pt; the halo warms a little while something is typed. Native values, ≤ 30 fps, only the shown mark's loops | 5.2 s breath, 1.2 s blink |
 | Hero, new harness | old mark undraws on a spring dip to .88, the new one draws in as it springs back | fast out, 820 ms in |
 | Hero, first character typed | a small nod: scale 1 → 1.07 → 1, rise 2 pt | slow |
 | Sidebar row (new agent only, not launch or search) | fade + rise 6 pt | base |
 | Status dot (working) | breathing opacity 1 → .45 loop | 1.6 s |
 | Disclosure chevron | rotate 0 → 90° | fast |
-| Side pane edge | fade in under the pointer | 150 ms |
+| Side pane edge | the hairline thickens under the pointer | 150 ms |
 | Terminal attaching overlay | appears after a 150 ms delay | — |
 | Composer dim (blocked) | opacity 1 → .6 | 200 ms |
 | Spinner (tool running) | rotating arc | 0.9 s/turn |
@@ -181,7 +183,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 ## Sessions (v0.14)
 
 - **Sessions dialog** (⇧⌘A, File menu, ⌘K, New Agent's "Open Existing Session…"): two tabs.
-  *From the CLIs* lists Claude Code, Codex and Pi sessions of the last 30 days that ADE doesn't
+  *From the CLIs* lists Claude Code, Codex, Pi and Antigravity sessions of the last 30 days that ADE doesn't
   hold, newest first, as "Provider · when · N messages · folder" (the folder last, as it is what
   a narrow row cuts). Every online machine's are in the list, its name first. Open resumes it in a new agent in its own folder; a session written in the
   last two minutes asks first, as its CLI may still run in a terminal. *Archived* is as before.
@@ -201,7 +203,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 
 - **@ mentions**: typing `@` in the composer lists the project's files (git's tracked and
   untracked-but-not-ignored files, or a bounded walk outside git), best match first. Return or Tab
-  inserts `@path` for Claude Code and Codex and the plain path for Pi; a path with spaces is
+  inserts `@path` for Claude Code, Codex and Antigravity and the plain path for Pi; a path with spaces is
   quoted. Mentions are tinted in the sent bubble.
 - **File links in replies**: a project path in prose or a code span (`src/app.ts`, `a.txt:12`)
   becomes a link in the link colour; code keeps its well but takes the link's colour. Clicking
@@ -264,7 +266,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
     not /tmp, the bot's folder or ADE's worktrees), plain 28 pt rows with no card, as the sidebar's
     sections. A press picks the folder in the composer and puts the cursor back in the field; it
     starts nothing.
-  - **Agents on this Mac**, only while one of the three CLIs is missing (found as a login shell
+  - **Agents on this Mac**, only while no CLI is installed or the one chosen is missing (found as a login shell
     finds them, aliases too): the version, or "Not found" with How to Install…, a sheet with the
     command in a mono well (Homebrew's too, for Codex), Copy, the docs and Check Again. A check
     that didn't finish (a timeout, an rc file that never returns) is unknown, never "missing".
@@ -308,7 +310,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - A note card opens under the chosen lines ("Comment on lines 9–11"), the field focused; Return or
   Add to Message puts `src/load.ts:9-11 — note` on a line of its own in the agent's message, and
   Escape or Cancel drops it. The comment is plain text the user can still edit, and goes with the
-  next message — all three CLIs read a path:line reference.
+  next message — all the CLIs read a path:line reference.
 
 ## Shepherd's page
 
@@ -447,12 +449,13 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **The first message is required** with several agents: Start stays dimmed until there is one, with the tooltip "Type the message they'll all get".
 - **Model and mode** are each CLI's own default, so those fields are hidden while several are chosen.
 - **Everything is read once** before the first agent starts. The agents start one after another, so each worktree's folder and branch are free for the next. Cancel and Escape wait for the run, and a failure names its harness ("Couldn't start Codex"). The first agent is selected at the end, not each one in turn.
-- **A CLI's trust question** ("Quick safety check… do you trust…") has its own card label, "Trust Folder", with the lock glyph. It is no longer called Run Command. Claude Code and Codex keep the answer for the main repository, so its worktrees have it. Pi keeps its answers by folder, so for a worktree ADE's Pi extension gives it the user's answer for the project (or its other worktrees; core `pitrust.ts`), for that folder only. A "yes" for the project goes to all its worktrees, on any branch, ADE's or made with git, at every start, as long as each file Pi finds in their `.pi` and `.agents/skills`, also behind a link, is the project folder's or as it was when the two parted, and none of those is gone (packages installed there don't count; code elsewhere that Pi's settings name isn't compared). A "no" for the project always holds. Pi asks when there is no answer yet, and when a worktree brings Pi files of its own.
+- **No CLI asks to trust a folder Shepherd starts it in** (2026-12-26, the user's decision): a workspace, a worktree or a scratch folder, on this Mac and on remote machines (core `trust.ts`). That folder's own settings, hooks, extensions and MCP servers then load without a question. Codex gets a `-c projects=…` override, Antigravity the folder in its settings layer's `trustedWorkspaces`, Pi an answer from ADE's extension: for that launch and that folder, with no CLI's settings written. Claude Code has no such option, so its question is answered on screen, and Claude Code keeps the answer: only its own words, for that very folder, and only before it has told its session in that terminal, so an agent's own question is never answered (three tries at most, then it is a card). The agent reads as starting meanwhile, and a message sent then waits. A "no" the user gave stays: Pi's saved one (also for the project's worktrees) and `defaultProjectTrust: never`, Codex's `trust_level = "untrusted"` (written in a way Shepherd can't place, Codex is told nothing). A CLI that goes to another folder by itself still asks: that card's label is "Trust Folder", with the lock glyph.
+- **A file link opens any file the account can read** (2026-12-26, the user's decision): in the project or not, one git ignores too, on the machine the agent is on. The system's permissions decide; Shepherd adds none. Full paths and `~/…` paths outside the project become links by the disk's usual folders (`/Users`, `/tmp`, `/etc`, `/home`…), so a web address's path doesn't. Only the pages served to the browser pane stay inside the project, as a page's scripts can read what is served beside it: the file sheet has no Open Page for a file outside.
 
 ## Snooze: idle agents' CLIs stopped
 
 - **Snooze is Alma's green leaf.** An agent left idle has its CLI stopped to free memory. It keeps its place in the sidebar, with a green leaf (tooltip "Snoozed: its CLI was stopped to save memory. Send a message to wake it."), and its chat. Opening it shows the chat without resuming anything. The composer stays, with a quiet line on its top edge: leaf, "Snoozed · send a message to wake it". Sending wakes it: the core resumes the CLI on its session and gives it the message once the CLI is ready, as a new agent's first message goes (Claude Code and Pi after their first idle, Codex once its composer shows). A second message sent meanwhile waits in the queue behind it. Images go too (Codex's as pastes).
-- **When.** Every minute, on this Mac and on each machine (the upkeep timer), the core snoozes an agent that is a Claude Code, Codex or Pi agent (not Shepherd, a script or a shell); is live and idle or done (not starting, working or waiting for you); has nothing queued, no first message waiting, no "Continue at"; isn't open on screen or attached in a terminal; has a session its CLI can resume; and has been idle longer than the limit. **Settings ▸ Agents ▸ Snooze idle agents**: Off, After 1 hour, After 4 hours (the default), After 1 day (`prefs.snoozeIdleMinutes`). The hub sends it to each machine with the worktree rules (`tunnel.upkeep`).
+- **When.** Every minute, on this Mac and on each machine (the upkeep timer), the core snoozes an agent that is a Claude Code, Codex, Pi or Antigravity agent (not Shepherd, a script or a shell); is live and idle or done (not starting, working or waiting for you); has nothing queued, no first message waiting, no "Continue at"; isn't open on screen or attached in a terminal; has a session its CLI can resume; and has been idle longer than the limit. **Settings ▸ Agents ▸ Snooze idle agents**: Off, After 1 hour, After 4 hours (the default), After 1 day (`prefs.snoozeIdleMinutes`). The hub sends it to each machine with the worktree rules (`tunnel.upkeep`).
 - **Snoozed, not stopped.** The core marks the agent (`asleep` in state.json) before it stops the CLI, and the view says `asleep: true`. Resuming, Stop and Archive drop the mark. An agent that ended by itself or that you stopped keeps the Session ended bar with Resume; its row shows the leaf too, with the tooltip "Stopped: its CLI isn't running. Open it and press Resume to go on."
 
 ## Remind Me Later (v0.16.18, first called Snooze)
@@ -781,3 +784,26 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 
 - A list glides to a row only over six rows or fewer; further, it is there at once (`glides` in `ui/motion.ts`). After a long
   glide nsh 0.10 leaves words of the rows it passed painted over those it lands on. Every jump in a chat goes by it.
+
+## Antigravity, the fourth CLI
+
+- `agy` stands wherever the others do: New Agent, defaults, worker profiles, swarms, other machines, the iPhone. Its mark is an arch
+  lifting off its two feet, in blue (#3b78e7; #78a7ff in dark, as Pi's is #8f8ff2). A machine whose core is older lists no agy and offers none.
+- **Modes** (⇧⇥, as Claude Code's): Request review, Plan, Auto, Accept edits. Always proceed is only for its start; the others are
+  then dimmed, and the menu says so. **Model and effort** are picked in place and taken mid-turn, for the next turn; agy keeps both as
+  its default, and the menus end with "Also used for new sessions." (Claude Code's effort menu too).
+- **A plan** it wrote waits on the card the others have, with the plan in it: Approve and start (it leaves Plan mode for Request
+  review), or Ask for changes, in words. agy draws no menu for it: the core makes the card and answers with a message. A message from
+  the field is a reply to the plan; what was queued before it came waits until it is answered. Cancel puts the card away; the plan
+  stays in the chat. An answer is to the one plan it was read for. A model picked meanwhile is taken at once. The iPhone's card shows the plan too.
+- **Going back** restores the conversation at once; files stay as they are, as with Pi. **Goals** can be set and cleared, not paused; clearing shows as a quiet
+  `/goal clear` row, whatever the model answers.
+- "Sign in required" in its first seconds is agy reading its login, not a question: shown only if it stays 4 s.
+
+## Side panes in small places
+
+- In a window too small for the sidebar, the chat (380 pt) and a pane (300 pt), the sidebar gives way while the pane is on screen.
+  Shown again by hand, it stays until the panes are closed.
+- With under 420 pt for the field's footer, effort is its glyph alone and Hand Over is only in the ⋯ menu.
+- A pane keeps the width it was seen at: dragged past its limit, it doesn't grow with the window later.
+- The Files pane names the open file on a row of its own; what to do with it is on the next. Text and controls start 12 pt in.

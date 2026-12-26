@@ -12,7 +12,7 @@ import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
-import { core, type Agent, type ChatItem, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
+import { core, type Agent, type ChatItem, type HarnessId, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
 import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
 import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setOpenSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
 
@@ -88,6 +88,8 @@ const toasts = signal<Array<{ id: number; title: string; tone: ToastTone; leavin
 const recentProjects = signal<Array<{ path: string; name: string; real?: string }>>([]);
 const drafts = signal<Record<string, string>>({});
 const sidebarShown = signal(true);
+/** Shown by the user beside a side pane it had given way to: it stays until the panes are closed. */
+const sidebarKept = signal(false);
 export interface Attachment {
   key: number;
   name: string;
@@ -377,7 +379,9 @@ export const sidebarFilter = () => filter();
 export const toastList = () => toasts();
 export const projects = () => recentProjects();
 export const attachmentsOf = (id: string) => attachments()[id] ?? [];
-export const isSidebarShown = () => sidebarShown();
+/** A window too small for the sidebar, the chat and the side pane on screen: the sidebar gives way. */
+const sidebarGivesWay = () => !sidebarKept() && paneOnScreen() && (windowState()?.contentBounds.size.width ?? 1280) - sidebarWidth() < CHAT_MIN + PANE_MIN;
+export const isSidebarShown = () => sidebarShown() && !sidebarGivesWay();
 /** The sidebar list is active (a row was clicked or arrowed to): it keeps the keys, so the composer doesn't take focus. */
 const listActive = signal(false);
 export const isListActive = () => listActive();
@@ -392,7 +396,11 @@ export const focusComposer = () => {
 /** Shows or hides the sidebar; the layout change slides (the sidebar, the toolbar inset and the content together). */
 export const toggleSidebar = () => {
   if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
-  sidebarShown.set(!sidebarShown());
+  const on = !untracked(isSidebarShown);
+  batch(() => {
+    if (on) sidebarKept.set(untracked(paneOnScreen));
+    sidebarShown.set(on);
+  });
 };
 /** What the chat in view shows now: its items' ids (`<thread>:<item>` in the main chat). Undefined
  * until its list has said. */
@@ -597,7 +605,7 @@ export const setSessionsTab = (t: SessionsTab) => sessionsTab.set(t);
 
 /** A session a CLI has that ADE doesn't: started in a terminal, or before ADE. */
 export interface CliSession {
-  provider: "claude" | "codex" | "pi";
+  provider: HarnessId;
   sessionId: string;
   cwd: string;
   title: string;
@@ -729,54 +737,87 @@ export function fileSetOf(id: string): Set<string> {
   return set;
 }
 
-/** Open one of an agent's project files (a path relative to its folder) in the editor, at a line
- * when given. Anything else is refused here and again by the core: links come from replies. */
-/** The file open in Shepherd's own viewer (a sheet over the window): one of an agent's project
- * files, read through the core, so it is the same for a remote agent's. */
-const fileSheetSig = signal<{ id: string; path: string; line?: number } | null>(null);
+/** The file open in Shepherd's own viewer (a sheet over the window): a path from an agent's folder, or
+ * written in full (or from "~"), read through the core of the machine the agent is on. Any file the
+ * account there can read: its permissions decide, Shepherd adds none. */
+const fileSheetSig = signal<{ id: string; path: string; line?: number; read?: FileText } | null>(null);
 export const fileSheet = () => fileSheetSig();
 export const showProjectFile = (id: string, rel: string, line?: number) => void showFileOf([id], rel, line);
-/** The file from the first of these agents that has it. Not on the lists held, it may be new since,
- * or a list not here yet: each is asked again before it is refused. */
-async function showFileOf(ids: string[], rel: string, line?: number) {
+let fileAsk = 0;
+/** The file from the first of these agents that has it: by the lists held, else each one's machine is
+ * asked for it (one git ignores, one just made, one outside the project). With one to ask, the sheet
+ * opens at once and says what comes of it. `its`: the first is where the file was written, so it is asked
+ * before any list is looked at, and no other machine's is shown when it can't be reached. */
+async function showFileOf(ids: string[], rel: string, line?: number, its = false) {
   const holds = (id: string) => untracked(() => !!agentsById()[id] && fileSetOf(id).has(rel));
-  const open = (id: string) => fileSheetSig.set({ id, path: rel, line });
-  const now = ids.find(holds);
+  const open = (id: string, read?: FileText) => fileSheetSig.set({ id, path: rel, line, read });
+  const my = ++fileAsk;
+  const from = untracked(selectedId);
+  // (Another link was pressed meanwhile, or the user went elsewhere.)
+  const current = () => my === fileAsk && untracked(selectedId) === from;
+  ids = ids.filter((id) => untracked(agentsById)[id]);
+  const now = (its ? ids.slice(0, 1) : ids).find(holds) ?? (ids.length === 1 ? ids[0] : undefined);
   if (now) return open(now);
+  const slow = setTimeout(() => current() && toast(`Looking for ${rel}…`, "hint"), 600);
+  const why = new Set<string>();
+  let missing: string | undefined;
   for (const id of ids) {
-    if (!untracked(agentsById)[id]) continue;
-    await askFiles(id, true);
-    if (holds(id)) return open(id);
+    try {
+      const read = await readProjectFile(id, rel);
+      clearTimeout(slow);
+      if (current()) open(id, read);
+      return;
+    } catch (e) {
+      if ((e as { kind?: string }).kind === "not_found") missing ??= fileErrorText(e, id);
+      else {
+        why.add(fileErrorText(e, id));
+        if (its && id === ids[0]) break;
+      }
+    }
+    if (!current()) break;
   }
-  toast(untracked(() => ids.map(filesError).find(Boolean)) ?? "That isn't one of this project's files.", "error");
+  clearTimeout(slow);
+  // (A machine that couldn't be asked may have it.)
+  if (current()) toast([missing, ...why].filter(Boolean).join(" · ") || `There is no file ${rel}.`, "error");
 }
+/** Why a file can't be shown. An older Shepherd there opens only the project's files. */
+export const fileErrorText = (e: unknown, id: string) =>
+  /isn't one of this project's files/.test((e as { message?: string })?.message ?? "") && isRemote(untracked(agentsById)[id]) ? `Update Shepherd on ${machineName(untracked(agentsById)[id]?.machine)} to open this file` : errorText(e, id);
 /** The folders agents work in (not Shepherd's own), one per line: where its replies' paths point. */
 export const agentFolders = computed(() => [...new Set(agents().filter((a) => a.role !== "bot" && a.cwd).map((a) => a.cwd))].sort().join("\n"));
+const onePerMachine = (list: Agent[]) => list.filter((x, i) => list.findIndex((y) => (y.machine ?? "local") === (x.machine ?? "local")) === i).map((x) => x.id);
 /** A file link written in `id`'s reply, opened: from its own folder, or, when Shepherd wrote it,
- * from the folder of the agent that holds it. False when the link names no file. */
-export function openLinkedFile(id: string, url: string): boolean {
+ * from the folder of the agent that holds it. `worker`: the one the reply is about, as its note names it
+ * ("<machine>:<id>" for a remote one): its machine is asked first. False when the link names no file. */
+export function openLinkedFile(id: string, url: string, worker?: string): boolean {
   const f = linkedFile(url);
   if (!f) return false;
   const a = agentsById()[id];
+  const its = worker?.includes(":") ? worker.slice(0, worker.indexOf(":")) : "local";
+  const far = (x: Agent) => ((x.machine ?? "local") === its ? 0 : isRemote(x) ? 2 : 1);
+  const near = (list: Agent[]) => [...list].sort((x, y) => far(x) - far(y));
   let ids = [id];
   let path = f.path.replace(/^\.\//, "");
-  if (a && path.startsWith("/")) {
+  if (a && /^[~/]/.test(path)) {
     const own = folderOf(path, [a.cwd]);
     const at = own ?? (a.role === "bot" ? folderOf(path, agentFolders().split("\n").filter(Boolean)) : null);
     if (at) path = at.rel;
     if (at && !own) {
-      // The same folder may be on several machines: one agent of each, this Mac's first.
-      const there = agents().filter((x) => x.role !== "bot" && x.cwd === at.folder).sort((x, y) => Number(isRemote(x)) - Number(isRemote(y)));
-      ids = there.filter((x, i) => there.findIndex((y) => (y.machine ?? "local") === (x.machine ?? "local")) === i).map((x) => x.id);
+      // The same folder may be on several machines: one agent of each.
+      ids = onePerMachine(near(agents().filter((x) => x.role !== "bot" && x.cwd === at.folder)));
+    } else if (!at && a.role === "bot") {
+      // In no agent's folder: on this Mac, or on a machine one of its workers is on.
+      ids = onePerMachine(near([a, ...agents().filter((x) => isRemote(x))]));
     }
   }
-  void showFileOf(ids, path, f.line);
+  void showFileOf(ids, path, f.line, !!worker && (agentsById()[ids[0]!]?.machine ?? "local") === its);
   return true;
 }
 export const closeFileSheet = () => fileSheetSig.set(null);
 
+/** A file in the editor chosen in Settings, at a line when given. */
 export function openProjectFile(id: string, rel: string, line?: number) {
-  if (!agentsById()[id] || !fileSetOf(id).has(rel)) return toast("That isn't one of this project's files.", "error");
+  if (!agentsById()[id]) return;
   // Its files are on that machine, where no editor of this Mac's can open them.
   if (isRemote(agentsById()[id])) return toast(`${rel} is on ${machineName(agentsById()[id].machine)}.`, "hint");
   void run("Couldn't open the file", () => core.call("fs.openAt", { id, path: rel, line }));
@@ -896,6 +937,8 @@ const rewindingSig = signal<Record<string, string>>({});
 export const rewindingTo = (id: string) => rewindingSig()[id];
 /** What the user wrote in the message being gone back to, when it was sent translated. */
 const goneBack = new Map<string, { original: string; text: string }>();
+/** The draft each agent's last Edit left in its field. */
+const filled = new Map<string, string>();
 export async function rewindTo(id: string, item: string) {
   if (untracked(rewindingSig)[id]) return;
   if (viewModeOf(id) !== "chat") setViewMode(id, "chat");
@@ -1477,7 +1520,7 @@ export async function dreamNow() {
 
 // ---- the welcome screen: which CLIs are installed, and where the CLIs were used lately --------
 export interface CliInstall {
-  id: "claude" | "codex" | "pi";
+  id: HarnessId;
   path?: string;
   version?: string;
 }
@@ -2470,6 +2513,9 @@ export async function retryUnsent(id: string, key: string, how: "retry" | "edit"
   }
 }
 
+/** Antigravity's plan waits for its answer, on its card or put aside, with its input open. */
+export const planWaits = (a: Agent | undefined) => a?.provider === "agy" && (a.state === "blocked" || a.state === "done") && /^Approve plan\b/i.test(a.statusMsg ?? "");
+
 /** `steer`: a word to one of Shepherd's workers from the pane beside its chat; it stays Shepherd's. */
 export async function sendMessage(id: string, text: string, images: string[] = [], o: { steer?: boolean } = {}) {
   // The user writing to an agent takes it back from Shepherd.
@@ -2479,7 +2525,8 @@ export async function sendMessage(id: string, text: string, images: string[] = [
   const a = agentsById()[id];
   const command = text.startsWith("/");
   const again = takeLost(id, text, images);
-  if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0 || isSending(id)) && !command) {
+  // (A waiting plan's reply doesn't queue: what waits there waits for the plan too.)
+  if ((a?.state === "working" || (a?.queued?.length ?? 0) > 0 || isSending(id)) && !command && !planWaits(a)) {
     void reopenLatest(id);
     return queueMessage(id, text, images, again);
   }
@@ -2668,7 +2715,7 @@ export async function cycleMode(id: string) {
  * cycle to it; the core's word again if it can't get there. */
 export async function setMode(id: string, mode: string) {
   const hold = holdName("mode");
-  holdPick(id, hold, { modeLabel: mode }, (a) => a.modeLabel === mode, 20_000);
+  holdPick(id, hold, { modeLabel: mode }, (a) => a.modeLabel === mode, 20_000, true);
   const r = await inModeOrder(id, () => run("Couldn't change the mode", () => core.call<{ mode?: string; queued?: boolean; confirming?: boolean }>("agents.setMode", { id, mode }), id));
   // Codex's "Enable full access?" comes up as its card: the button shows the level once it's taken.
   if (r?.confirming) {
@@ -2682,7 +2729,7 @@ export async function setMode(id: string, mode: string) {
     toast(`Switches to ${mode} after this turn`);
     return;
   }
-  if (r?.mode === mode) return;
+  if (r?.mode === mode) return landed(id, hold);
   dropPick(id, hold);
   if (r?.mode) patchAgent(id, { modeLabel: r.mode });
 }
@@ -2711,23 +2758,34 @@ const patchAgent = (id: string, patch: Partial<Agent>) => {
 /** A pick the user just made (an effort, a mode, a queued message): shown at once, and held over the
  * core's updates until they agree with it or `ms` pass. A patch may be a function of the core's
  * agent, to add or take one item of a list rather than replace it. */
-type Hold = { patch: Partial<Agent> | ((a: Agent) => Partial<Agent>); agrees: (a: Agent) => boolean; until: number };
+type Hold = { patch: Partial<Agent> | ((a: Agent) => Partial<Agent>); agrees: (a: Agent) => boolean; until: number; ms: number; under?: boolean };
 const held = new Map<string, Hold>();
 let holdSeq = 0;
 /** A name for a hold of its own (one call's), so another call's drop leaves it. */
 const holdName = (what: string) => `${what}#${++holdSeq}`;
-function holdPick(id: string, what: string, patch: Hold["patch"], agrees: (a: Agent) => boolean, ms = 8000) {
+/** `under`: its call is still on its way, until `landed`. Agreeing before then says nothing: back to what the
+ * core still has (A, B, A), B is yet to come. */
+function holdPick(id: string, what: string, patch: Hold["patch"], agrees: (a: Agent) => boolean, ms = 8000, under = false) {
   // A newer pick of the same kind replaces an older one still held (Set, then Clear: Clear shows,
   // though it already agrees with a core that hasn't caught up with Set). Steps (a function) stack.
   if (typeof patch !== "function") {
     const kind = `${id}\n${what.split("#")[0]}#`;
     for (const [key, h] of held) if (key.startsWith(kind) && typeof h.patch !== "function") held.delete(key);
   }
-  held.set(`${id}\n${what}`, { patch, agrees, until: Date.now() + ms });
+  held.set(`${id}\n${what}`, { patch, agrees, until: Date.now() + (under ? 60_000 : ms), ms, under });
   if (coreAgents[id]) showAgent(id);
   else agentsById.update((m) => (m[id] ? { ...m, [id]: { ...m[id], ...(typeof patch === "function" ? patch(m[id]) : patch) } } : m));
   // When it runs out with no update to show it: the core's value comes back by itself.
   setTimeout(() => showAgent(id), ms + 20);
+}
+function landed(id: string, what: string) {
+  const h = held.get(`${id}\n${what}`);
+  if (!h) return;
+  h.under = false;
+  // The core has a moment from now to say it, however long the call took.
+  h.until = Date.now() + h.ms;
+  setTimeout(() => showAgent(id), h.ms + 20);
+  showAgent(id);
 }
 function dropPick(id: string, what: string) {
   if (held.delete(`${id}\n${what}`)) showAgent(id);
@@ -2745,27 +2803,30 @@ function withPicks(a: Agent): Agent {
   let out = a;
   for (const [key, h] of held) {
     if (!key.startsWith(`${a.id}\n`)) continue;
-    if (Date.now() > h.until || h.agrees(a)) held.delete(key);
+    if (Date.now() > h.until || (!h.under && h.agrees(a))) held.delete(key);
     else out = { ...out, ...(typeof h.patch === "function" ? h.patch(out) : h.patch) };
   }
   return out;
 }
-/** The model, by /model while the agent rests (Claude Code, Codex, Pi): the footer names it at once. */
+/** The model, by /model while the agent rests (Claude Code, Codex, Pi, Antigravity): the footer names it at once. */
 export async function pickModel(id: string, model: string, label: string) {
   const hold = holdName("model");
-  holdPick(id, hold, { modelChoice: { id: model, label } }, (a) => a.modelChoice?.id?.toLowerCase() === model.toLowerCase());
+  holdPick(id, hold, { modelChoice: { id: model, label } }, (a) => a.modelChoice?.id?.toLowerCase() === model.toLowerCase(), 8000, true);
   try {
     await core.call("agents.send", { id, text: `/model ${model}`, images: [] });
+    landed(id, hold);
   } catch (e) {
     dropPick(id, hold);
     toast(`Couldn't change the model: ${errorText(e, id)}`, "error");
   }
 }
 /** The effort: Claude Code's by /effort (which it also keeps as its default for new sessions),
- * Codex's by /model <slug> --reasoning=<level> (queued while a turn runs). */
+ * Codex's by /model <slug> --reasoning=<level> (queued while a turn runs), Antigravity's by /effort. */
 export async function setEffort(id: string, effort: string) {
   const hold = holdName("effort");
-  holdPick(id, hold, { effort }, (a) => a.effort === effort);
+  holdPick(id, hold, { effort }, (a) => a.effort === effort, 8000, true);
+  // Antigravity takes it while it works, for its next turn.
+  const later = untracked(() => agentsById()[id]?.provider === "agy" && agentsById()[id]?.state === "working");
   const r = await run("Couldn't change the effort", () => core.call<{ effort?: string; queued?: boolean } | null>("agents.setEffort", { id, effort }), id);
   if (r === undefined) {
     dropPick(id, hold);
@@ -2776,12 +2837,13 @@ export async function setEffort(id: string, effort: string) {
     toast(`Switches to ${effortLabel(effort)} after this turn`);
     return;
   }
+  landed(id, hold);
   // Said once the CLI has it, never before an error.
   if (r?.effort && r.effort !== effort) {
     dropPick(id, hold);
     patchAgent(id, { effort: r.effort });
     toast(`Now ${effortLabel(r.effort)}`);
-  } else toast(`Now ${effortLabel(effort)}`);
+  } else toast(later ? `Switches to ${effortLabel(effort)} after this turn` : `Now ${effortLabel(effort)}`);
 }
 /** /goal: set one (the agent starts on it), clear it, or (Codex) pause and resume it. */
 /** Goal changes on their way, per agent: a second press waits for nothing and does nothing. */
@@ -2831,10 +2893,15 @@ export async function setPlan(id: string, on: boolean) {
  * Claude Code's cycle has Auto (and Bypass) only where enabled: those not there say so when picked. */
 export const RUNNING_MODES: Partial<Record<string, string[]>> = {
   claude: ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"],
+  // (Always proceed only at its start.)
+  agy: ["Request review", "Plan", "Auto", "Accept edits"],
   pi: ["Thinking off", "Minimal", "Low", "Medium", "High", "Xhigh", "Max"],
 };
 /** The CLIs whose mode ⇧⇥ cycles in place. */
-export const cyclesMode = (a: { provider: string; state: string }) => (a.provider === "claude" || a.provider === "pi") && a.state !== "ended";
+export const cyclesMode = (a: { provider: string; state: string }) => (a.provider === "claude" || a.provider === "pi" || a.provider === "agy") && a.state !== "ended";
+/** The CLIs that can go back to before one of your messages: Claude Code (its /rewind, which asks what
+ * to restore), Pi (/tree) and Antigravity (/rewind), whose files stay as they are. */
+export const goesBack = (a: { provider: string; state: string } | undefined) => !!a && (a.provider === "claude" || a.provider === "pi" || a.provider === "agy") && a.state !== "ended";
 
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
 /** Presses a prompt option's keys; `text`, for a row that takes a typed answer, follows with Return.
@@ -3013,7 +3080,10 @@ export function setLastWhere(w: "local" | "worktree") {
 }
 /** While dragging: the width follows the pointer. `save` writes it to the core's prefs. */
 export function setSidebarWidth(w: number, save = false) {
+  const shown = untracked(isSidebarShown);
   sidebarW.set(clampSidebar(w));
+  // (Dragged past what the pane beside the chat leaves it: it never goes from under the pointer.)
+  if (shown && !untracked(isSidebarShown)) sidebarKept.set(true);
   if (save) core.call("prefs.set", { sidebarWidth: sidebarW() }).catch(() => {});
 }
 
@@ -3107,10 +3177,18 @@ export interface ModelList {
 export const providerModels = signal<Partial<Record<ProviderId, ModelList>>>({});
 let modelsAt = 0;
 /** Read again at most once a minute, unless `fresh` (a CLI was just installed or set up). */
-export function loadModels(fresh = false) {
+export function loadModels(fresh = false, later = 3): Promise<unknown> | undefined {
   if (!fresh && Date.now() - modelsAt < 60_000) return;
   modelsAt = Date.now();
-  return core.call("providers.models", { fresh }).then((m) => providerModels.set(m ?? {}), () => (modelsAt = 0));
+  return core.call("providers.models", { fresh }).then((m) => {
+    providerModels.set(m ?? {});
+    // Antigravity asks over the network, and the others didn't wait for it: asked again a little later.
+    if (m && !m.agy && later > 0)
+      setTimeout(() => {
+        modelsAt = 0;
+        void loadModels(false, later - 1);
+      }, 5000);
+  }, () => (modelsAt = 0));
 }
 
 /** Read the CLIs' model lists again now (after you edited a CLI's settings): this Mac's, or a machine's. */
@@ -3133,15 +3211,18 @@ const launchModelChoice = (p: ProviderId, model: string, machine?: string) => {
   const id = model.trim() || list?.default;
   return id ? list?.models.find((m) => m.id === id) : undefined;
 };
-/** The levels a new agent can start with: Codex's are the chosen model's (it accepts any word, so
- * only what the model lists); none for Pi (its thinking is its mode) or a terminal. */
+/** The levels a new agent can start with: Codex's and Antigravity's are the chosen model's (Codex
+ * accepts any word, so only what the model lists); none for Pi (its thinking is its mode) or a terminal. */
 export function effortsFor(p: ProviderId, model = "", machine?: string): EffortChoice[] {
   // Another machine: what its CLIs report (they may be other versions than this Mac's).
   const efforts = isLocalSlug(machine) ? providerEfforts() : machineLists(machine)?.efforts ?? {};
   if (p === "claude") return (efforts.claude ?? CLAUDE_EFFORTS.map((id) => ({ id, label: effortLabel(id) }))).map((o) => (o.id === "xhigh" ? { ...o, label: "Extra High" } : o));
-  if (p !== "codex") return [];
-  const levels = launchModelChoice(p, model, machine)?.efforts;
-  return levels?.length ? levels.map((id) => ({ id, label: effortLabel(id) })) : efforts.codex ?? [];
+  if (p !== "codex" && p !== "agy") return [];
+  const choice = launchModelChoice(p, model, machine);
+  // (An Antigravity model listed without levels takes none.)
+  if (p === "agy" && choice) return (choice.efforts ?? []).map((id) => ({ id, label: effortLabel(id) }));
+  const levels = choice?.efforts;
+  return levels?.length ? levels.map((id) => ({ id, label: effortLabel(id) })) : efforts[p] ?? [];
 }
 /** Codex's fast tier, only for a model that advertises it (Codex ignores it for the others). */
 export const fastOffered = (p: ProviderId, model = "", machine?: string) => p === "codex" && !!launchModelChoice(p, model, machine)?.fast;
@@ -3210,7 +3291,7 @@ export type WorkerProfileId = string;
 export interface WorkerProfile {
   id?: string;
   name?: string;
-  provider?: "claude" | "codex" | "pi";
+  provider?: HarnessId;
   model?: string;
   effort?: string;
   useWhen?: string;
@@ -3644,7 +3725,9 @@ export function startStore() {
     goneBack.delete(d.id);
     const was = back && sentBody(back.text) === sentBody(d.text, !!d.images) ? back : undefined;
     const text = backToDraft(d.id, d.text, !!d.images, was);
-    setDraft(d.id, draft ? `${text}\n\n${draft}` : text);
+    // (What the last one put there, untouched, gives way.)
+    setDraft(d.id, draft && draft !== filled.get(d.id) ? `${text}\n\n${draft}` : text);
+    filled.set(d.id, text.trim());
     if (selectedId() === d.id) focusComposer();
   });
   // In one batch: a turn's held end let go and the agent's new state are seen together, never the
@@ -4082,7 +4165,16 @@ const sideShown = signal<SidePane | null>(null);
 export function showSide(pane: SidePane | null) {
   if (untracked(sideShown) === pane) return;
   if (!reduced()) LayoutAnimation.configureNext(LayoutAnimation.create(dur.base, "easeInEaseOut", "opacity"));
-  sideShown.set(pane);
+  batch(() => {
+    sideShown.set(pane);
+    if (!pane) sidebarKept.set(false);
+  });
+}
+/** One is beside the chat in view (as AgentView shows them: never beside Shepherd's). */
+function paneOnScreen(): boolean {
+  const pane = sideShown();
+  const a = pane && !archSig() ? agentById(selectedAgentId() ?? "") : undefined;
+  return !!a && (pane === "swarm" ? !!swarmOf(a) : a.role !== "bot" && (pane !== "browser" || !!a.cwd));
 }
 const sidePane = (pane: SidePane) => [() => sideShown() === pane && !archSig(), (on = untracked(sideShown) !== pane || !!untracked(archSig)) => uncover() || showSide(on ? pane : untracked(sideShown) === pane ? null : untracked(sideShown))] as const;
 export const [isChangesShown, toggleChanges] = sidePane("changes");

@@ -1,10 +1,10 @@
 // One agent's (or Shepherd thread's) chat: its messages as the Mac app shows them (Markdown
 // replies, tool rows folded to one line, a tap opens one), streamed live; a prompt card answerable
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
-import { cleanup, computed, effect, keyboardFrame, List, safeArea, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keyboardFrame, List, safeArea, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Input, TextView } from "nsh/base";
 import { standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
-import { PROMPT_KIND, promptKind, waitingTool } from "../lib/promptkind";
+import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
 import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
@@ -191,7 +191,11 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
     answered.set(null);
     typingRow.set(null);
   });
-  const kind = () => (card().submit ? "question" : promptKind(card().question, waitingTool(chats()[props.agent().id] ?? [])));
+  const items = () => chats()[props.agent().id] ?? [];
+  const tool = () => waitingTool(items());
+  const kind = () => (card().submit ? "question" : promptKind(card().question, tool()));
+  /** What is to be approved, to read before the answers. */
+  const plan = () => (kind() !== "plan" ? undefined : tool()?.name === "ExitPlanMode" ? tool()?.detail : proposedPlan(items()));
   const answer = async (o: { label: string; keys: string[] }, text?: string) => {
     if (answered()) return;
     answered.set(o.label);
@@ -213,6 +217,11 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
       <Each of={lines()} key="index">
         {(l, i) => <Text class={`${i() === 0 ? "text-[16px] font-medium text-foreground" : l().startsWith("$ ") ? "font-mono text-[13px] text-foreground" : "text-[14px] text-muted-foreground"} leading-[21px]`}>{l()}</Text>}
       </Each>
+      <If when={plan()}>
+        <Scroll class="max-h-[240px] rounded-[10px] bg-well" contentClass="px-3 py-2">
+          <TextView markdown={plan() ?? ""} classes={markdownClasses("text-[15px] leading-[21px]")} />
+        </Scroll>
+      </If>
       <View class="gap-1.5">
         <Each of={card().options} key={(o) => o.label}>
           {(o, i) => (

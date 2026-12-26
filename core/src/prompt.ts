@@ -14,7 +14,7 @@ export interface PromptOption {
 }
 
 /** Rows that take a typed answer rather than being one. */
-const INPUT_ROW = /^(Type something\b|Other$)/i;
+const INPUT_ROW = /^(Type something\b|Other$|Write-in\b)/i;
 
 export interface PromptCard {
   question: string;
@@ -31,15 +31,38 @@ export const isLimitMenu = (p: PromptCard) => p.options.some((o) => /^(?:stop an
 
 const NUMBERED = /^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
 const MARKED = /^\s*([❯›>])\s+(.+?)\s*$/;
+/** agy's key line under a menu ("↑/↓ Navigate · … · enter Submit"): the menu ends above it. */
+const KEY_LINE = /^\s*(?:↑\/↓ Navigate\b|enter Submit · esc Back)/;
 const CHECKBOX = /^\[([ ✔✓xX×])\]\s+(.+)$/;
 
 function clean(s: string) {
   return s.replace(/[│┃]/g, "").replace(/\s+$/g, "");
 }
 
+/** agy carries on a long command, and a long row of its menu, at the very left of the next line: one line
+ * again, or the menu would end there. */
+function joinWrapped(lines: string[]): string[] {
+  const key = lines.findLastIndex((l) => KEY_LINE.test(l));
+  if (key < 0) return lines;
+  let from = key;
+  while (from > 0 && !/^[─━]{6,}$/.test(lines[from - 1]!)) from--;
+  const out = lines.slice(0, from);
+  let open = false;
+  for (const l of lines.slice(from, key)) {
+    const row = NUMBERED.test(l);
+    // (Broken after a hyphen, a word goes on.)
+    if (open && /^\S/.test(l) && !row) {
+      const before = out.pop()!;
+      out.push(`${before}${/\w-$/.test(before) ? "" : " "}${l}`);
+    } else out.push(l);
+    open = !!l.trim() && (row || open || /^\s*Requesting permission for:/.test(l));
+  }
+  return [...out, ...lines.slice(key)];
+}
+
 /** Parse the last menu on the screen. Returns null when none is visible. */
 export function parsePrompt(screen: string): PromptCard | null {
-  const lines = screen.split("\n").map(clean);
+  const lines = joinWrapped(screen.split("\n").map(clean));
   // Find the last block of option lines.
   let end = -1;
   const blank = (i: number) => !(lines[i] ?? "").trim();
@@ -60,7 +83,7 @@ export function parsePrompt(screen: string): PromptCard | null {
   }
   if (end < 0) return null;
   // Grow the block both ways while lines look like options or their continuations.
-  const optionish = (l: string) => NUMBERED.test(l) || MARKED.test(l) || /^\s{2,}\S/.test(l);
+  const optionish = (l: string) => !KEY_LINE.test(l) && (NUMBERED.test(l) || MARKED.test(l) || /^\s{2,}\S/.test(l));
   let start = end;
   for (let i = end - 1; i >= 0 && end - i < 16; i--) {
     if (optionish(lines[i]) && !/^\s{0,1}\S/.test(lines[i])) start = i;
@@ -80,7 +103,8 @@ export function parsePrompt(screen: string): PromptCard | null {
   let submit: PromptCard["submit"];
   let submitRow = { label: "", selected: false };
   if (numbered.length >= 2) {
-    const boxes = numbered.every((l) => CHECKBOX.test(l.match(NUMBERED)![2]));
+    // (agy's row for an answer in words has no box.)
+    const boxes = numbered.every((l) => CHECKBOX.test(l.match(NUMBERED)![2]) || INPUT_ROW.test(l.match(NUMBERED)![2])) && numbered.some((l) => CHECKBOX.test(l.match(NUMBERED)![2]));
     for (const l of block) {
       const m = l.match(NUMBERED);
       const box = m && boxes ? m[2].match(CHECKBOX) : null;
@@ -93,6 +117,13 @@ export function parsePrompt(screen: string): PromptCard | null {
         const o = options[options.length - 1];
         o.detail = o.detail ? `${o.detail} ${l.trim()}` : l.trim();
       }
+    }
+    const keyLine = boxes ? lines.slice(end + 1).find((l) => KEY_LINE.test(l)) : undefined;
+    if (keyLine) {
+      // agy: Return sends the ticked ones, from any row but the one for words.
+      const more = /^\s*Question (\d+)\/(\d+):/.exec(lines.slice(0, start).findLast((l) => /^\s*Question \d+\/\d+:/.test(l)) ?? "");
+      const words = options.find((o) => o.selected)?.input;
+      submit = { label: more && more[1] !== more[2] ? "Next" : "Submit", keys: words ? ["up", "enter"] : ["enter"] };
     }
     if (submitRow.label) {
       // The cursor is on one row (an option, or the submit row itself); the submit row is last.
@@ -140,6 +171,37 @@ export function parsePrompt(screen: string): PromptCard | null {
   // Pi's ask_user_question plugin (rpiv) heads a question with a short chip ("Colour", "Next step").
   const hintBelow = lines.slice(end + 1).join(" ");
   if (paras.length > 1 && /Ctrl\+\] to collapse/.test(hintBelow) && paras[0]!.length === 1 && paras[0]![0]!.trim().split(/\s+/).length <= 4) paras.shift();
+  // agy numbers its questions ("Question 1/2: Which fruits?"), and names what it would run above
+  // "Run this command?": that one first, the command as Codex shows one.
+  const numberedQ = paras[0]?.[0]?.match(/^\s*Question \d+\/\d+:\s*(.+)$/);
+  if (numberedQ) paras[0]![0] = numberedQ[1]!;
+  const asks = paras.findIndex((p) => /^\s*Requesting permission for:\s*$/.test(p[0]!));
+  if (asks >= 0) {
+    const [head, ...rest] = paras[asks]!;
+    void head;
+    const about = [...(rest.length ? [rest] : []), ...paras.slice(asks + 1)];
+    const last = about.length > 1 ? about.pop()! : ["Allow this?"];
+    if (/command/i.test(last.join(" ")) && about[0]) about[0] = about[0].map((l, i) => (i ? l : l.replace(/^(\s*)/, "$1$ ")));
+    paras.splice(0, paras.length, last, ...about);
+  }
+  // Its file dialogs show the path, the change and a reason above what they ask: that first, then the
+  // path and the reason (the change is in the chat's row). Its folder trust ends with a note.
+  const last = paras.at(-1)?.join(" ").trim() ?? "";
+  if (/^(?:shift\+tab to .*? )?(Allow \w+ of this file|Accept this file edit)\?$/.test(last)) {
+    const above = paras.flat().map((l) => l.trim());
+    // The path is the dialog's first line, cut at the screen's edge; how much changes may follow it.
+    let top = start - 1;
+    while (top >= 0 && !/^[─━]{6,}$/.test(lines[top]!)) top--;
+    const head = lines.slice(top + 1, start).find((l) => l.trim()) ?? "";
+    const named = /^\s*((?:~?\/).+?)(?:\s{2,}[+-]\d+.*)?$/.exec(head)?.[1];
+    const path = named && top >= 0 && head.length >= lines[top]!.length ? `${named}…` : named;
+    const why = above.find((l) => /^Reason: /.test(l));
+    paras.splice(0, paras.length, [last.replace(/^shift\+tab to .*?(?=Allow |Accept )/, "")], ...(path ? [[path]] : []), ...(why ? [[why]] : []));
+  }
+  if (/^\s*Accessing workspace:\s*$/.test(paras[0]?.[0] ?? "")) {
+    const at = paras.findIndex((p) => /^\s*Do you trust\b/.test(p[0]!));
+    if (at > 0) paras.splice(0, paras.length, paras[at]!, ...paras.slice(1, at), ...paras.slice(at + 1));
+  }
   // Nor is a dialog's one-word title (Claude Code's "Rewind").
   if (paras.length > 1 && paras[0]!.length === 1 && /^(Rewind)$/.test(paras[0]![0]!.trim())) paras.shift();
   const question = paras
@@ -152,6 +214,7 @@ export function parsePrompt(screen: string): PromptCard | null {
     })
     .join("\n\n");
   const after = lines.slice(end + 1).map((l) => l.trim()).filter(Boolean);
-  const hint = after.find((l) => /esc|enter|confirm|cancel/i.test(l));
+  // (agy's model and effort stand at the right of its key line.)
+  const hint = after.find((l) => /esc|enter|confirm|cancel/i.test(l))?.replace(/^(esc to cancel)\s{3,}.*$/, "$1");
   return submit ? { question, options, hint, submit } : { question, options, hint };
 }

@@ -1,4 +1,4 @@
-// A side pane's left edge (Changes, Files): dragged, it sets the pane's width, kept across launches;
+// A side pane's left edge, the same on each of them: a hairline from top to bottom. Dragged, it sets the pane's width, kept across launches;
 // a double click puts it back. The chat beside it keeps CHAT_MIN however far it is dragged.
 import { cleanup, createAnimatedValue, View } from "nsh";
 import { windowState } from "nsh/desktop";
@@ -27,7 +27,7 @@ export function PaneResizer(props: { pane: SidePane; label: string }) {
   });
   return (
     <View
-      class="group absolute bottom-0 top-0 z-10 w-[6px]"
+      class="group absolute bottom-0 top-0 z-20 w-[6px]"
       style={{ left: -3, cursor: "col-resize" }}
       pan={{ x: drag }}
       accessible
@@ -48,13 +48,17 @@ export function PaneResizer(props: { pane: SidePane; label: string }) {
         clearInterval(timer);
         await follow();
         active = false;
-        setPaneWidth(props.pane, paneWidth(props.pane), true);
+        // (As it is shown: dragged past its limit, it would grow with the window later.)
+        setPaneWidth(props.pane, shownPaneWidth(props.pane), true);
         // A drag adds to the value it finds: leave it at 0 for the next one.
         drag.set(0);
       }}
     >
-      {/* The pane stands on the chat's ground with no line between: its edge shows where it can be dragged. */}
-      <View class="absolute bottom-3 left-[2px] top-3 w-[2px] rounded-full bg-faint opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-active:opacity-100" style={{ pointerEvents: "none" }} />
+      {/* The hairline between the chat and the pane. It fades in under the toolbar, as what scrolls beneath a
+          header does (ui/TopFade.tsx), and lies over that fade; under the pointer, and while dragged, it thickens. */}
+      <View class="absolute left-[3px] top-0 h-[20px] w-px bg-linear-to-b from-border/0 to-border" style={{ pointerEvents: "none" }} />
+      <View class="absolute bottom-0 left-[3px] top-[20px] w-px bg-border" style={{ pointerEvents: "none" }} />
+      <View class="absolute bottom-0 left-[3px] top-[20px] w-[2px] rounded-t-full bg-faint/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-active:opacity-100" style={{ pointerEvents: "none" }} />
     </View>
   );
 }

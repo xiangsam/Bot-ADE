@@ -25,7 +25,7 @@ function Row(props: { icon: IconName; name: string; detail?: string; label: stri
       focusable
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class="mx-1.5 h-[30px] flex-row items-center gap-2 rounded-[6px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
+      class="mx-1 h-[30px] flex-row items-center gap-2 rounded-[6px] px-2 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Icon name={props.icon} size={13} tint={tint("muted-foreground")} />
       <Text class="shrink text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
@@ -38,7 +38,7 @@ function Row(props: { icon: IconName; name: string; detail?: string; label: stri
   );
 }
 const Heading = (props: { text: string }) => (
-  <Text role="header" class="px-3.5 pb-1 pt-3 text-[11px] font-medium text-muted-foreground">
+  <Text role="header" class="px-3 pb-1 pt-3 text-[11px] font-medium text-muted-foreground">
     {props.text}
   </Text>
 );
@@ -72,13 +72,13 @@ function Start(props: { id: string }) {
   const go = (port: number) => void openPage(props.id, { url: `http://localhost:${port}` });
   return (
     <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="pb-4">
-      <If when={!off() && !webPorts(props.id)?.error} else={<Text class="px-3.5 py-4 text-[12px] leading-[17px] text-muted-foreground">{off() ? offlineText(a()!) : webPorts(props.id)?.error}</Text>}>
+      <If when={!off() && !webPorts(props.id)?.error} else={<Text class="px-3 py-4 text-[12px] leading-[17px] text-muted-foreground">{off() ? offlineText(a()!) : webPorts(props.id)?.error}</Text>}>
         <Heading text="Running in this project" />
         <Each of={mine()} key={(p) => p.port}>
           {(p) => <Row icon="browser" name={`localhost:${p().port}`} detail={p().command} label={`Open localhost:${p().port}`} onPress={() => go(p().port)} />}
         </Each>
         <If when={!mine().length}>
-          <Text class="px-3.5 py-1 text-[12px] leading-[17px] text-muted-foreground">
+          <Text class="px-3 py-1 text-[12px] leading-[17px] text-muted-foreground">
             {!webPorts(props.id)?.list ? "Looking…" : `No server yet. One started on ${where()} shows here by itself.`}
           </Text>
         </If>
@@ -230,11 +230,11 @@ export function BrowserPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Browser"
-      class="h-full border-l border-line bg-background"
+      class="h-full bg-background"
       style={{ width: shownPaneWidth("browser") }}
     >
       <PaneResizer pane="browser" label="Browser width" />
-      <View class="flex-row items-center gap-0.5 border-b border-line px-2 pb-2.5 pt-2.5">
+      <View class="flex-row items-center gap-0.5 pb-2.5 pl-2 pr-3 pt-2.5">
         <IconButton icon="chevron-left" label="Back" size="small" tone="muted" disabled={!showing() || !page()?.back} onPress={() => view?.goBack()} />
         <IconButton icon="chevron-right" label="Forward" size="small" tone="muted" disabled={!showing() || !page()?.forward} onPress={() => view?.goForward()} />
         <IconButton icon={showing() && page()?.loading ? "close" : "refresh"} label={showing() && page()?.loading ? "Stop Loading" : "Reload"} size="small" tone="muted" disabled={!page() || off()} onPress={reload} />
@@ -270,8 +270,10 @@ export function BrowserPanel(props: { id: string }) {
         <IconButton icon="close" label="Hide Browser" size="small" tone="muted" onPress={() => toggleBrowser(false)} />
       </View>
       <If when={page()} else={<Start id={props.id} />}>
+        {/* (Short of the pane's edge: the divider meets no line.) */}
+        <View class="mx-3 h-px shrink-0 bg-line" />
         <If when={showing() && taken().length}>
-          <View class="flex-row items-start gap-2 border-b border-line py-1.5 pl-3.5 pr-2">
+          <View class="flex-row items-start gap-2 py-1.5 pl-3 pr-3">
             <Text class="min-w-0 flex-1 text-[11px] leading-[15px] text-warning-text">
               {`${taken().length > 1 ? `Ports ${taken().slice(0, -1).join(", ")} and ${taken().at(-1)} are` : `Port ${taken()[0]} is`} in use on this Mac. If this page calls ${taken().length > 1 ? "them, it reaches" : "it, it reaches"} this Mac, not ${machine()}.`}
             </Text>

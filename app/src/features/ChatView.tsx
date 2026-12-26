@@ -20,7 +20,7 @@ import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
 import { NewsLine, ReportBody } from "./Report";
 import { newsRows, shapeOf, type NewsRow } from "../lib/report";
-import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
+import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
 import { isLoopback, openPage } from "../lib/web";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
@@ -361,12 +361,12 @@ function NoteRow(props: { text: string }) {
 /** `to`: the agent it is on its way to, before the chat has its row. */
 export function UserRow(props: { agent?: string; to?: string; item: () => Extract<ChatItem, { kind: "user" }>; find?: RowFind }) {
   // Claude Code can go back to before a message (its /rewind, which then asks what to restore), and
-  // Pi (its /tree: the conversation only); the others can't.
+  // Pi (its /tree) and Antigravity (its /rewind) the conversation only; Codex can't.
   const menu = (e: { pagePosition: { x: number; y: number } }) => {
     const a = props.agent ? agentById(props.agent) : undefined;
     const items: MenuItem[] = [{ label: "Copy Message", onSelect: () => copy(own() ? said() : props.item().text, "Message") }];
-    if ((a?.provider === "claude" || a?.provider === "pi") && a.state !== "ended")
-      items.push({ type: "separator" }, { label: a.provider === "pi" ? "Go Back to Before This Message" : "Go Back to Before This Message…", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id) || agentOffline(a), onSelect: () => void rewindTo(a.id, props.item().id) });
+    if (a && goesBack(a))
+      items.push({ type: "separator" }, { label: a.provider === "claude" ? "Go Back to Before This Message…" : "Go Back to Before This Message", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id) || agentOffline(a), onSelect: () => void rewindTo(a.id, props.item().id) });
     Menu.popup(items, e.pagePosition);
   };
   const shots = () => props.item().imagePaths ?? [];
@@ -723,7 +723,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     if (/^https?:/i.test(url) && isLoopback(url) && !bot()) return void openPage(owner(), { url });
     if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
     // A link the reply wrote itself, to a file: `[a.ts](src/a.ts:42)`.
-    openLinkedFile(owner(), url);
+    openLinkedFile(owner(), url, props.news?.news.short);
   };
   // Shepherd's: a worker's news, or a question with options, as a card or a line (lib/report.ts), once
   // the reply is whole. A find match shows in the text itself.
@@ -2557,11 +2557,11 @@ function ReplyActions(props: { agent: string; reply: Reply; first?: { label: str
   );
 }
 
-/** Under one of your messages, on hover: when you sent it, Copy, and in Claude Code and Pi Edit (it
+/** Under one of your messages, on hover: when you sent it, Copy, and in all but Codex Edit (it
  * goes back to before the message and puts it in the composer, as Claude's /rewind does). */
 function UserActions(props: { agent: string; item: () => Extract<ChatItem, { kind: "user" }>; copied?: string }) {
   const a = () => agentById(props.agent);
-  const canEdit = () => (a()?.provider === "claude" || a()?.provider === "pi") && a()?.state !== "ended";
+  const canEdit = () => goesBack(a());
   const resting = () => (a()?.state === "idle" || a()?.state === "done") && !agentOffline(a());
   return (
     <View class={`-mr-1.5 h-[24px] flex-row items-center gap-0.5 ${HOVER_ONLY}`}>

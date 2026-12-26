@@ -27,6 +27,7 @@ import { connectMachine, type ConnectOptions, type MachineTarget } from "./relay
 import { backoffMs } from "./relay-server-link.ts";
 import { readJson, readJsonToWrite, remoteDir, writeJson0600 } from "./store.ts";
 import { answers, isService } from "../ports.ts";
+import { harnessNames, isHarness } from "../providers.ts";
 import { Forwards } from "./forward.ts";
 import { checkHello, MIN_PROTO, PROTO, RemoteError, type HelloReply, type Tunnel, type TunnelOptions } from "./tunnel.ts";
 
@@ -554,7 +555,7 @@ export class Hub {
     if ((m === "agents.putChunk" || m === "files.stageChunk") && String(p.data ?? "").length > CHUNK_MAX_B64) throw err("A part of an upload is at most 1 MiB.", "too_large");
     if (m === "cli.dispatch") {
       const provider = String(p.provider ?? "claude");
-      if (!["claude", "codex", "pi"].includes(provider)) throw err(`The bot can start Claude Code, Codex or Pi, not “${provider}”.`, "refused");
+      if (!isHarness(provider)) throw err(`The bot can start ${harnessNames()}, not “${provider}”.`, "refused");
       botText(p.task);
     }
     if (m === "cli.message") botText(p.text);

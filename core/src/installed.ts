@@ -1,15 +1,15 @@
-// Which of the three CLIs are installed, and their versions: found as the user's own shell finds
+// Which of the CLIs are installed, and their versions: found as the user's own shell finds
 // them (a login shell, as agents are started), once a minute at most.
 import { execFile } from "node:child_process";
 import { defaultShell } from "./remote/platform.ts";
 
-export type CliId = "claude" | "codex" | "pi";
+export type CliId = "claude" | "codex" | "pi" | "agy";
 export interface CliInstall {
   id: CliId;
   path?: string;
   version?: string;
 }
-const CLIS: CliId[] = ["claude", "codex", "pi"];
+const CLIS: CliId[] = ["claude", "codex", "pi", "agy"];
 let cached: { at: number; list: Promise<CliInstall[] | null> } | null = null;
 
 /** The version in a `--version` line ("2.1.351 (Claude Code)", "codex-cli 0.174.0", "1.5.2"). */

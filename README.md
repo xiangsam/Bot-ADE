@@ -2,11 +2,11 @@
 
 <img src="app/icon.svg" width="128" alt="Shepherd's icon: a border collie in a blue bandana">
 
-An agentic development environment (ADE) for macOS, which can also run agents on your Linux machines. Its personal bot, a border collie, herds the other agents. Claude Code, Codex and Pi run as **real CLIs** inside [herdr-core](https://github.com/herdrdev/herdr-core) PTYs. The app shows each one either as a native chat or as the live terminal, and you can switch at any moment, even mid-turn. There is no ACP or headless protocol: the chat is a projection of the CLI's own session transcript, and its status comes from OSC 7501 (or is synthesized for Codex).
+An agentic development environment (ADE) for macOS, which can also run agents on your Linux machines. Its personal bot, a border collie, herds the other agents. Claude Code, Codex, Pi and Antigravity (`agy`) run as **real CLIs** inside [herdr-core](https://github.com/herdrdev/herdr-core) PTYs. The app shows each one either as a native chat or as the live terminal, and you can switch at any moment, even mid-turn. There is no ACP or headless protocol: the chat is a projection of the CLI's own session transcript, and its status comes from OSC 7501 (or is synthesized for Codex).
 
 ```
 NSH app (app/)  ──line JSON/stdio──  ade-core (core/, Node 24)  ──framed hc connect──  herdr-core
-                                         └─ tails ~/.claude, ~/.codex, ~/.pi transcripts
+                                         └─ tails ~/.claude, ~/.codex, ~/.pi, ~/.gemini/antigravity-cli transcripts
 ```
 
 ## Run
@@ -65,8 +65,9 @@ Each CLI can change session under you (`/clear`, `/new`, `/resume`, compaction),
 | Claude Code | a per-launch `--settings` SessionStart hook writes the session to `$ADE_HOME/sessions/<agent>.json` |
 | Pi | ADE's extension (`core/ext/ade-pi-session.ts`, loaded with `-e`) writes the same file |
 | Codex | a per-launch `-c notify=…` wrapper (`core/ext/ade-codex-notify.sh`) marks each thread that finishes a turn, then runs your own `notify` command unchanged. Between turns, a new rollout holding the text ADE just sent, or one the process has open, moves the chat forward early |
+| Antigravity | a per-launch `--settings` status line (`core/ext/ade-agy-status.sh`) keeps the conversation, model, effort and mode it is told in the same file, without your account's email, then runs your own status line |
 
-Nothing is written to your CLI config files.
+Nothing is written to your CLI config files by Shepherd. Two CLIs keep a choice you make in the chat as their own default: Claude Code the effort, Antigravity the model and the effort.
 
 ## Test
 
