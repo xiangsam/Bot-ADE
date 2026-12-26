@@ -1,7 +1,7 @@
 // One agent's (or Shepherd thread's) chat: its messages as the Mac app shows them (Markdown
 // replies, tool rows folded to one line, a tap opens one), streamed live; a prompt card answerable
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
-import { cleanup, computed, effect, keyboardFrame, List, safeArea, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keyboardFrame, List, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { AlertDialog, Input, TextView } from "nsh/base";
 import { standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
@@ -9,16 +9,46 @@ import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/t
 import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
+import { BottomFade, TopFade } from "../ui/Fade";
 import { FileChips } from "../ui/Files";
 import { QuoteBlock } from "../ui/Quote";
 import { splitQuote, withQuote } from "../lib/quotes";
 import {
   agentOf,
-  answeredIn,
+  backInField,
+  decisionAnswered,
+  draftOf,
+  inboxDraft,
+  inboxDraftTo,
+  isPaired,
+  wroteTo,
+  markDecision,
+  openChatId,
+  setInboxDraft,
+  unsentIn,
   handOver,
   isManaged,
   takeBack,
   inboxTarget,
+  inboxThread,
+  drafts,
+  dropUnsent,
+  keepUnsent,
+  listed,
+  macName,
+  macs,
+  otherPath,
+  setDraft,
+  short,
+  toast,
+  type Unsent,
+  isGeneral,
+  generals,
+  several,
+  macNameOf,
+  shepherdOf,
+  writeTo,
+  yourMac,
   chatLoading,
   chatMore,
   chats,
@@ -34,11 +64,12 @@ import {
   resumeAgent,
   sendMessage,
   sending,
-  status,
+  statusOf,
   stopAgent,
 } from "../store";
 import { Icon } from "../ui/Icon";
 import { Header, IconButton, Pill } from "../ui/kit";
+import { wide } from "../ui/layout";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
@@ -197,16 +228,19 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
   /** What is to be approved, to read before the answers. */
   const plan = () => (kind() !== "plan" ? undefined : tool()?.name === "ExitPlanMode" ? tool()?.detail : proposedPlan(items()));
   const answer = async (o: { label: string; keys: string[] }, text?: string) => {
-    if (answered()) return;
+    if (answered() || off()) return;
     answered.set(o.label);
     const r = await pressKeys(props.agent().id, o.keys, o.label, text, card().question);
     if (r === undefined) answered.set(null);
   };
   const choose = (o: PromptOption) => {
+    if (off()) return;
     if (card().submit) return void pressKeys(props.agent().id, o.keys, o.label, undefined, card().question);
     if (o.input) return typingRow.set(o.label);
     void answer(o);
   };
+  /** Its Mac or machine is away: there is no one to take the answer. */
+  const off = () => statusOf(props.agent().id).state !== "online" || props.agent().machineState === "offline";
   const lines = () => card().question.split("\n\n").filter(Boolean);
   return (
     <View accessibilityLabel="The agent asks" class="mx-3 mb-2 gap-2 rounded-[16px] border border-line bg-card px-4 py-3">
@@ -229,9 +263,9 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
               <View
                 role="button"
                 accessibilityLabel={o().label}
-                accessibilityState={{ disabled: !!answered(), selected: answered() === o().label || !!o().checked }}
+                accessibilityState={{ disabled: !!answered() || off(), selected: answered() === o().label || !!o().checked }}
                 onPress={() => choose(o())}
-                class={`min-h-[44px] flex-row items-center gap-2.5 rounded-[12px] px-3 ${answered() === o().label ? "bg-primary" : "bg-selection"} active:bg-pressed ${answered() && answered() !== o().label ? "opacity-50" : ""}`}
+                class={`min-h-[44px] flex-row items-center gap-2.5 rounded-[12px] px-3 ${answered() === o().label ? "bg-primary" : "bg-selection"} active:bg-pressed ${off() || (answered() && answered() !== o().label) ? "opacity-50" : ""}`}
               >
                 <Text class={`text-[13px] font-semibold ${answered() === o().label ? "text-primary-foreground" : "text-faint"}`}>{card().submit ? (o().checked ? "☑" : "☐") : String(i() + 1)}</Text>
                 <View class="min-w-0 flex-1 py-2">
@@ -252,14 +286,14 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
                     returnKeyType="send"
                     class="min-h-[40px] flex-1 rounded-[10px] bg-field border border-input px-3 text-[15px] text-foreground"
                   />
-                  <IconButton icon="send" label="Send Answer" disabled={!typed().trim()} onPress={() => void answer(o(), typed().trim())} />
+                  <IconButton icon="send" label="Send Answer" disabled={!typed().trim() || off()} onPress={() => void answer(o(), typed().trim())} />
                 </View>
               </If>
             </View>
           )}
         </Each>
         <If when={card().submit}>
-          <View role="button" accessibilityLabel={card().submit!.label} onPress={() => void answer(card().submit!)} class="min-h-[44px] items-center justify-center rounded-[12px] bg-primary">
+          <View role="button" accessibilityLabel={card().submit!.label} accessibilityState={{ disabled: off() }} onPress={() => void answer(card().submit!)} class={`min-h-[44px] items-center justify-center rounded-[12px] bg-primary ${off() ? "opacity-50" : ""}`}>
             <Text class="text-[15px] font-semibold text-primary-foreground">{card().submit!.label}</Text>
           </View>
         </If>
@@ -269,32 +303,77 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
 }
 
 function Composer(props: { agent: () => Agent; inbox?: boolean }) {
-  const text = signal("");
+  const text = () => draftOf(props.agent().id);
   // In the Inbox, a bubble's Reply sends to its thread, quoting it.
   const target = () => (props.inbox ? inboxTarget() : null);
-  const working = () => props.agent().state === "working" || props.agent().state === "starting";
-  const online = () => status().state === "online" && props.agent().machineState !== "offline";
+  /** Whom the field writes to: the thread replied to, whom the draft is for, or the chat's agent. */
+  const toId = () => target()?.id ?? (props.inbox ? inboxThread(props.agent().id) : props.agent().id);
+  const toName = () => target()?.title ?? (props.inbox ? (inboxDraftTo()?.title ?? shepherdOf(toId())) : props.agent().title);
+  // Undefined once it is gone: nothing goes to another in its place, no message and no Stop.
+  const to = () => agentOf(toId());
+  const working = () => to()?.state === "working" || to()?.state === "starting";
+  const online = () => !!to() && statusOf(toId()).state === "online" && to()!.machineState !== "offline";
   const ended = () => props.agent().state === "ended";
+  const type = (v: string) => (props.inbox ? setInboxDraft(toId(), v) : setDraft(props.agent().id, v));
   const send = async () => {
-    const t = text();
-    if (!t.trim()) return;
-    text.set("");
-    const to = target();
-    if (to) inboxTarget.set(null);
-    if (props.inbox) answeredIn(to?.id ?? props.agent().id, to?.decision);
-    const ok = await sendMessage(to?.id ?? props.agent().id, to?.quote ? withQuote(to.quote, t.trim()) : t);
-    if (!ok) {
-      text.set(t);
-      if (to) inboxTarget.set(to);
-    }
+    const typed = text();
+    if (!typed.trim() || !online()) return;
+    const reply = target();
+    const inbox = !!props.inbox;
+    const id = toId();
+    const whom = toName();
+    const words = reply?.quote ? withQuote(reply.quote, typed.trim()) : typed;
+    const decision = inbox ? decisionAnswered(id, reply?.decision) : undefined;
+    type("");
+    if (reply) inboxTarget.set(null);
+    else if (inbox) wroteTo(id);
+    const why = await sendMessage(id, words);
+    // Forgotten meanwhile: the words meant for that Mac go with it.
+    if (!untracked(() => isPaired(id))) return;
+    if (why === undefined) return void (decision && markDecision(decision, true));
+    // Back in the field only where nothing new is, and only for the same one; else in a row of its own.
+    const free = untracked(() => (inbox ? !inboxDraft() && !inboxTarget() && (reply || inboxThread(id) === id) : !draftOf(id)));
+    if (!free) return keepUnsent({ inbox, id, to: whom, text: words, decision });
+    if (reply) inboxTarget.set(reply);
+    if (inbox) setInboxDraft(id, typed);
+    else setDraft(id, typed);
+    backInField(id, words, { text: typed, inbox, decision });
+    toast(`Couldn't send to ${whom}: ${why}`, "error");
   };
+  const again = async (u: Unsent) => {
+    dropUnsent(u.key);
+    // Through the Mac that reaches it now: it is the same agent, and the message keeps its id.
+    const why = await sendMessage(untracked(() => otherPath(u.id)) ?? u.id, u.text, true);
+    if (why === undefined) return void (u.decision && markDecision(u.decision, true));
+    if (!untracked(() => isPaired(u.id))) return;
+    keepUnsent(u);
+    toast(`Couldn't send to ${u.to}: ${why}`, "error");
+  };
+  /** The user's own choice, when the one written to is gone. */
+  const writeHere = () => writeTo(props.agent().id);
   // As the Mac's footer says them: "High", "Extra High".
   const effortLabel = (e: string | undefined) => (!e ? undefined : e === "xhigh" ? "Extra High" : e.charAt(0).toUpperCase() + e.slice(1));
   const chips = () => [props.agent().model, props.agent().modeLabel, effortLabel(props.agent().effort)].filter((x): x is string => !!x);
   // Above the keyboard while it shows, else above the home indicator.
   const bottom = () => Math.max(keyboardFrame().height, safeArea().bottom) + 8;
   return (
-    <View class="border-t border-line bg-background px-3 pt-2" style={{ paddingBottom: bottom() }}>
+    <View class={`${wide() ? "" : "border-t border-line"} bg-background px-3 pt-2`} style={{ paddingBottom: bottom() }}>
+      <View class="w-full max-w-[796px] self-center">
+      <Each of={unsentIn(props.agent().id)} key={(u) => u.key}>
+        {(u) => (
+          <View accessibilityLabel={`Not sent to ${u().to}`} class="mb-2 flex-row items-center gap-2 rounded-[12px] bg-danger-tint py-1.5 pl-3 pr-1">
+            <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
+            <View class="min-w-0 flex-1">
+              <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{`Not sent to ${u().to}`}</Text>
+              <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>{splitQuote(u().text).text}</Text>
+            </View>
+            <View role="button" accessibilityLabel={`Send Again to ${u().to}`} onPress={() => void again(u())} class="min-h-[44px] justify-center px-2">
+              <Text class="text-[14px] font-semibold text-primary">Send Again</Text>
+            </View>
+            <IconButton icon="close" label="Discard Message" onPress={() => dropUnsent(u().key)} />
+          </View>
+        )}
+      </Each>
       <If when={chips().length}>
         <View accessibilityLabel="Model and mode" class="mb-2 flex-row flex-wrap gap-1.5">
           <Each of={chips()} key="index">
@@ -310,7 +389,8 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
           </View>
         </View>
       </If>
-      <If when={target()}>
+      {/* (Gone: the row under this one says so.) */}
+      <If when={target() && to()}>
         <View class="mb-2 flex-row items-center gap-2 rounded-[12px] bg-well py-1.5 pl-3 pr-1">
           <View class="min-w-0 flex-1 gap-0.5 border-l-2 border-primary/60 pl-2.5" accessible accessibilityLabel={target()?.quote ? `Replying to ${target()?.title}: ${target()?.quote}` : `Sends to ${target()?.title}`}>
             <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
@@ -321,14 +401,38 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
               <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{target()?.quote ?? ""}</Text>
             </If>
           </View>
-          <IconButton icon="close" label={target()?.quote ? "Cancel Reply" : "Send Here Instead"} onPress={() => inboxTarget.set(null)} />
+          <IconButton icon="close" label={target()?.quote ? "Cancel Reply" : "Send Here Instead"} onPress={writeHere} />
+        </View>
+      </If>
+      <If when={props.inbox && !to()}>
+        <View accessibilityLabel={`${toName()} isn't there any more`} class="mb-2 rounded-[12px] bg-warning-tint px-3 pt-2">
+          <View class="flex-row items-center gap-2">
+            <View class="h-[8px] w-[8px] rounded-full bg-warning" />
+            <Text class="min-w-0 flex-1 text-[13px] text-warning-text">{`${toName()} isn't there any more.`}</Text>
+          </View>
+          {/* On a line of its own: two Macs' names don't fit beside each other on a phone. */}
+          <View role="button" accessibilityLabel={`Write to ${shepherdOf(props.agent().id)} Instead`} onPress={writeHere} class="min-h-[44px] justify-center self-start pl-4 pr-2">
+            <Text class="text-[14px] font-semibold text-primary" style={{ numberOfLines: 1 }}>{several() ? `Write to Shepherd on ${short(macNameOf(props.agent().id))}` : "Write to Shepherd"}</Text>
+          </View>
+        </View>
+      </If>
+      {/* Each Mac has its own Shepherd: which one hears what is written here. */}
+      <If when={props.inbox && !target() && generals().length > 1}>
+        <View class="mb-2 flex-row flex-wrap items-center gap-1.5">
+          <Text class="text-[13px] text-muted-foreground">To Shepherd on</Text>
+          <Each of={generals()} key={(g) => g.id}>
+            {(g) => {
+              const off = () => (statusOf(g().id).state === "online" ? "" : " (offline)");
+              return <Pill text={`${short(macNameOf(g().id))}${off()}`} label={`Write to ${shepherdOf(g().id)}${off()}`} selected={g().id === toId()} onPress={() => writeTo(g().id)} />;
+            }}
+          </Each>
         </View>
       </If>
       {/* Shepherd's: no field, only Take Over (and Hand Over in the actions locks it again). */}
       <If when={isManaged(props.agent().id) && !props.inbox}>
-        <View accessibilityLabel="Shepherd manages this agent" class="flex-row items-center gap-3 rounded-[14px] bg-well px-3.5 py-2.5">
+        <View accessibilityLabel={`${shepherdOf(props.agent().id)} manages this agent`} class="flex-row items-center gap-3 rounded-[14px] bg-well px-3.5 py-2.5">
           <View class="min-w-0 flex-1">
-            <Text class="text-[15px] font-medium text-foreground">Shepherd manages this agent</Text>
+            <Text class="text-[15px] font-medium text-foreground">{`${shepherdOf(props.agent().id)} manages this agent`}</Text>
             <Text class="text-[13px] text-muted-foreground">It reports in the Inbox.</Text>
           </View>
           <View role="button" accessibilityLabel="Take Over" onPress={() => takeBack(props.agent().id)} class="min-h-[36px] justify-center rounded-full bg-primary px-4">
@@ -340,18 +444,19 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
       <View class="flex-row items-end gap-2">
         <Input
           accessibilityLabel="Message"
-          placeholder={online() ? (working() ? "Queue a message" : "Message") : "Offline"}
+          placeholder={!to() ? "Message" : online() ? (working() ? "Queue a message" : "Message") : "Offline"}
           multiline
           readonly={!online()}
           value={text()}
-          onChange={(e) => text.set(e.value)}
+          onChange={(e) => type(e.value)}
           class="max-h-[140px] min-h-[40px] flex-1 rounded-[20px] bg-field border border-input px-3.5 py-2 text-[16px] text-foreground"
         />
         <If when={working() && !text().trim()} else={<IconButton icon="send" label="Send" disabled={!online() || !text().trim()} onPress={() => void send()} />}>
-          <IconButton icon="stop" label="Stop" tone="destructive" disabled={!online()} onPress={() => void interrupt(props.agent().id)} />
+          <IconButton icon="stop" label={props.inbox && several() ? `Stop ${toName()}` : "Stop"} tone="destructive" disabled={!online()} onPress={() => void interrupt(toId())} />
         </If>
       </View>
       </If>
+      </View>
     </View>
   );
 }
@@ -359,12 +464,12 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
 async function moreActions(a: Agent) {
   const ended = a.state === "ended";
   const r = await AlertDialog.show({
-    title: a.title,
+    title: isGeneral(a.id) && several() ? shepherdOf(a.id) : a.title,
     actions: [
       { id: "rename", label: "Rename…" },
       { id: "pin", label: a.pinned ? "Unpin" : "Pin" },
       { id: "unread", label: "Mark as Unread" },
-      ...(!a.role ? [isManaged(a.id) ? { id: "takeBack", label: "Take Over from Shepherd" } : { id: "handOver", label: "Hand Over to Shepherd" }] : []),
+      ...(!a.role ? [isManaged(a.id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a.id)}` } : { id: "handOver", label: `Hand Over to ${shepherdOf(a.id)}` }] : []),
       ended ? { id: "resume", label: "Resume" } : { id: "stop", label: "Stop Agent", role: "destructive" },
       { id: "cancel", label: "Cancel", role: "cancel" },
     ],
@@ -390,47 +495,89 @@ async function moreActions(a: Agent) {
   }
 }
 
-export function Chat(props: { id: string; onBack: () => void; onOpen?: (id: string) => void }) {
+export function Chat(props: { id: string; onBack?: () => void; backLabel?: string; onOpen?: (id: string) => void; /** The same chat, another way. */ onMove?: (id: string) => void }) {
   void openChat(props.id);
   cleanup(() => closeChat(props.id));
-  const agent = () => agentOf(props.id);
+  // In the Inbox, the Shepherd that is written to (while it is there).
+  const agent = () => (isGeneral(props.id) ? agentOf(inboxThread(props.id)) : undefined) ?? agentOf(props.id);
   const items = () => chats()[props.id] ?? [];
   // Shepherd's Inbox (its General thread): every thread's results, not one chat's steps.
-  const inbox = () => agent()?.role === "bot" && (agent()?.thread?.kind ?? "general") === "general";
-  cleanup(() => inbox() && inboxTarget.set(null));
+  const inbox = () => isGeneral(props.id);
+  // Its Mac dropped but another reaches the agent, or that Mac's Shepherd is gone: on the other way,
+  // after a moment for a short drop to pass. (Worked out apart: other agents' news doesn't restart it.)
+  let wasInbox = false;
+  const gone = computed(() => {
+    if (inbox()) wasInbox = true;
+    return wasInbox && !agentOf(props.id);
+  });
+  const other = computed(() => (gone() ? generals().find((g) => g.id !== props.id && agentOf(g.id))?.id : otherPath(props.id)));
+  /** No other chat is over this one. */
+  const onTop = computed(() => openChatId() === props.id || openChatId() === null);
+  let moving: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    clearTimeout(moving);
+    const way = other();
+    if (way && onTop()) moving = setTimeout(() => props.onMove?.(way), gone() ? 0 : 1500);
+  });
+  cleanup(() => clearTimeout(moving));
+  /** To another Mac's Shepherd, unless what is typed is meant for this one. */
+  const answer = (general: string) => {
+    if (draftOf(props.id)) return toast("Send or clear your message first.");
+    writeTo(general);
+  };
+  // A reply that has words waits with them; one without goes.
+  cleanup(() => wasInbox && !untracked(drafts)["inbox"] && inboxTarget.set(null));
   const title = () => {
     const a = agent();
-    if (!a) return "Chat";
+    if (!a) return gone() ? "Inbox" : "Chat";
     if (a.role === "bot") return (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title;
     return a.title;
   };
   const subtitle = () => {
     const a = agent();
     if (!a) return undefined;
-    const where = a.role === "bot" ? "Shepherd" : `${a.providerLabel} · ${machineName(a.machine)}`;
+    const where = a.role === "bot" ? (several() ? `Shepherd on ${short(macNameOf(a.id), 18)}` : "Shepherd") : `${a.providerLabel} · ${short(machineName(a.machine), 16)}`;
     return `${where} · ${stateLabel(standing(a), a.unread)}`;
   };
-  const offline = () => status().state !== "online" || agent()?.machineState === "offline";
+  const cut = () => statusOf(agent()?.id ?? props.id).state !== "online";
+  const loaded = () => (inbox() ? generals().some((g) => chats()[g.id]?.length) : items().length > 0);
+  const away = () => macs().filter((m) => m.status().state !== "online" && m.status().state !== "connecting").map(macName);
+  const note = () => {
+    const who = several() ? `${yourMac(agent()?.id ?? props.id)} is offline` : "Offline";
+    if (cut()) return loaded() ? `${who}: showing what was last loaded.` : `${who}. This chat loads when it is back.`;
+    if (agent()?.machineState === "offline") return `${machineName(agent()?.machine)} is offline.`;
+    return inbox() && several() && away().length ? `${listed(away())} ${away().length > 1 ? "are" : "is"} offline: newer messages there may be missing.` : "";
+  };
+  const offline = () => cut() || agent()?.machineState === "offline";
   return (
     <View class="flex-1 bg-background">
       <Header
         title={title()}
         subtitle={subtitle()}
         onBack={props.onBack}
-        backLabel="Home"
+        backLabel={props.backLabel ?? "Home"}
         right={<IconButton icon="more" label="Agent Actions" disabled={!agent()} onPress={() => agent() && void moreActions(agent()!)} />}
       />
-      <If when={offline()}>
-        <View accessibilityLabel="Offline" class="bg-warning-tint px-4 py-2">
-          <Text class="text-[13px] text-warning-text">{status().state !== "online" ? "Offline: showing what was last loaded." : `${machineName(agent()?.machine)} is offline.`}</Text>
+      <If when={note()}>
+        <View accessibilityLabel={offline() ? "Offline" : note()} class="bg-warning-tint px-4 py-2">
+          <Text class="text-[13px] text-warning-text">{note()}</Text>
         </View>
       </If>
-      <If when={inbox()}>
-        <InboxTimeline id={props.id} onOpen={(id) => props.onOpen?.(id)} />
+      <If when={!note()}>
+        <TopFade />
       </If>
-      <If when={!inbox()}>
+      <If when={inbox()}>
+        <InboxTimeline id={props.id} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
+      </If>
+      {/* Its Shepherd is gone and no other Mac has one: the page moves on when one is back. */}
+      <If when={gone() && !other()}>
+        <View class="flex-1 items-center justify-center px-8">
+          <Text class="text-center text-[15px] text-muted-foreground">{several() ? "Shepherd isn't running on your Macs." : "Shepherd isn't running on your Mac."}</Text>
+        </View>
+      </If>
+      <If when={!inbox() && !(gone() && !other())}>
       <List
-        class="flex-1"
+        class="w-full max-w-[820px] flex-1 self-center"
         contentClass="py-2"
         each={items()}
         keyExtractor={(it) => it.id}
@@ -497,8 +644,11 @@ export function Chat(props: { id: string; onBack: () => void; onOpen?: (id: stri
         {(it) => <Item item={it} />}
       </List>
       </If>
+      <BottomFade />
       <If when={agent()?.prompt}>
-        <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} />
+        <View class="w-full max-w-[820px] self-center">
+          <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} />
+        </View>
       </If>
       {/* What a worker of its swarm asks: an answer sent here reaches it through the coordinator. */}
       <If when={agent()?.swarm?.ask}>

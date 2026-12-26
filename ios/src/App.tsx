@@ -1,48 +1,95 @@
-// The phone's shell: welcome until paired, then a navigation stack (Home, a chat, Settings) with
-// New Agent in a sheet over it, and the toasts on top.
-import { signal, Text, View } from "nsh";
+// The app's shell: welcome until a Mac is paired, then a navigation stack (Home, a chat, Settings,
+// Pair Another Mac), with Home beside it on an iPad's wide window; New Agent in a sheet over it,
+// and the toasts at the top, clear of the field and what stands over it.
+import { effect, signal, Text, untracked, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Chat } from "./screens/Chat";
 import { Home, type Nav } from "./screens/Home";
 import { NewAgentSheet } from "./screens/NewAgent";
 import { Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
-import { boot, phase, toasts } from "./store";
+import { agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
+import { ShepherdAvatar } from "./ui/Icon";
+import { Button } from "./ui/kit";
+import { LIST_WIDTH, wide } from "./ui/layout";
 import { Spinner } from "./ui/Status";
 
-type Route = "home" | "settings" | `chat:${string}`;
+type Route = "home" | "settings" | "pair" | `chat:${string}`;
+
+const chatOf = (r: Route | undefined) => (r?.startsWith("chat:") ? r.slice(5) : undefined);
+/** Two routes to one chat: any Mac's Inbox, or an agent through another Mac. One that has stopped
+ * working isn't the same as one that works. */
+const sameChat = (a: string | undefined, b: string | undefined) => !!a && !!b && !!agentOf(a) && draftKey(a) === draftKey(b) && !otherPath(a);
 
 function Main() {
+  // One stack at every width, so a page and what is typed in it outlive a turn or a resize: its
+  // first page is Home on a narrow window, and an empty pane beside Home on a wide one.
   const stack = createNavStack<Route>(["home"]);
+  const top = () => stack.routes().at(-1)!;
   const newOpen = signal(false);
-  const nav: Nav = {
-    chat: (id) => stack.push(`chat:${id}`),
-    newAgent: () => newOpen.set(true),
-    settings: () => stack.push("settings"),
+  /** From the list: on a wide window the page takes the place of the one beside it. */
+  const show = (r: Route) => {
+    if (top() === r || sameChat(chatOf(top()), chatOf(r))) return;
+    if (wide()) stack.setRoutes(["home", r]);
+    else stack.push(r);
   };
+  const back = () => (wide() && stack.routes().length <= 2 ? undefined : () => stack.pop());
+  const nav: Nav = {
+    chat: (id) => show(`chat:${id}`),
+    newAgent: () => newOpen.set(true),
+    settings: () => show("settings"),
+    selected: () => {
+      return wide() ? chatOf(stack.routes()[1]) : undefined;
+    },
+    page: top,
+  };
+  // A pairing link opened from the Camera: its page, over whatever shows.
+  effect(() => {
+    if (!pairAsked()) return;
+    pairAsked.set(false);
+    untracked(() => {
+      newOpen.set(false);
+      if (top() !== "pair") stack.push("pair");
+    });
+  });
   return (
     <View class="flex-1">
-      <NavStack state={stack} class="flex-1">
-        {(route) => (
-          <NavPage headerVisible={false} class="flex-1 bg-background">
-            <If when={route === "home"}>
-              <Home nav={nav} />
-            </If>
-            <If when={route === "settings"}>
-              <Settings onBack={() => stack.pop()} />
-            </If>
-            <If when={route.startsWith("chat:")}>
-              <Chat id={route.slice(5)} onBack={() => stack.pop()} onOpen={(id) => stack.push(`chat:${id}`)} />
-            </If>
-          </NavPage>
-        )}
-      </NavStack>
+      <View class="flex-1 flex-row">
+        <If when={wide()}>
+          <View accessibilityLabel="Agents and threads" class="border-r border-line" style={{ width: LIST_WIDTH }}>
+            <Home nav={nav} />
+          </View>
+        </If>
+        <NavStack state={stack} class="min-w-0 flex-1">
+          {(route, index) => (
+            <NavPage headerVisible={false} class="flex-1 bg-background">
+              <If when={route === "home"}>
+                <If when={wide()} else={<Home nav={nav} />}>
+                  <View class="flex-1 items-center justify-center gap-3 px-8">
+                    <ShepherdAvatar size={72} mood="sit" />
+                    <Text class="text-center text-[15px] text-muted-foreground">Choose a thread or an agent.</Text>
+                  </View>
+                </If>
+              </If>
+              <If when={route === "settings"}>
+                <Settings onBack={back()} onPair={() => stack.push("pair")} />
+              </If>
+              <If when={route === "pair"}>
+                <Welcome onBack={() => stack.pop()} onDone={() => stack.remove("pair")} />
+              </If>
+              <If when={route.startsWith("chat:")}>
+                <Chat id={route.slice(5)} onBack={back()} backLabel={isGeneral(chatOf(stack.routes()[index() - 1])) ? "Inbox" : "Home"} onOpen={(id) => stack.push(`chat:${id}`)} onMove={(id) => stack.setRoutes(stack.routes().includes(`chat:${id}`) ? stack.routes().filter((r) => r !== route) : stack.routes().map((r) => (r === route ? (`chat:${id}` as Route) : r)))} />
+              </If>
+            </NavPage>
+          )}
+        </NavStack>
+      </View>
       <NewAgentSheet
         open={newOpen()}
         onClose={() => newOpen.set(false)}
         onStarted={(id) => {
           newOpen.set(false);
-          stack.push(`chat:${id}`);
+          show(`chat:${id}`);
         }}
       />
     </View>
@@ -55,7 +102,12 @@ export function App() {
     <View class="flex-1 bg-background">
       <If when={phase() === "loading"}>
         <View class="flex-1 items-center justify-center">
-          <Spinner size={20} />
+          <If when={loadError()} else={<Spinner size={20} />}>
+            <View class="max-w-[360px] gap-4 px-8">
+              <Text class="text-center text-[15px] leading-[21px] text-muted-foreground">{`Shepherd couldn't read your paired Macs. ${loadError() ?? ""}`}</Text>
+              <Button label="Try Again" kind="secondary" onPress={() => void loadMacs()} />
+            </View>
+          </If>
         </View>
       </If>
       <If when={phase() === "welcome"}>
@@ -64,10 +116,12 @@ export function App() {
       <If when={phase() === "paired"}>
         <Main />
       </If>
-      <View class="absolute bottom-[120px] left-0 right-0 items-center gap-2 px-4" style={{ pointerEvents: "box-none" }}>
+      {/* Under the header, over the page (not the list beside it). */}
+      <View class="absolute right-0 top-0 items-center gap-1 px-4 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "none", left: wide() && phase() === "paired" ? LIST_WIDTH : 0 }}>
+        <View class="h-[48px]" />
         <Each of={toasts()} key={(t) => t.id}>
           {(t) => (
-            <View accessibilityLiveRegion="polite" class={`mt-2 max-w-[360px] rounded-[14px] px-4 py-2.5 shadow-md ${t().tone === "error" ? "bg-destructive" : "bg-popover-glass border border-line"}`}>
+            <View accessibilityLiveRegion="polite" class={`mt-1.5 max-w-[360px] rounded-[14px] px-4 py-2.5 shadow-md ${t().tone === "error" ? "bg-destructive" : "bg-popover-glass border border-line"}`}>
               <Text class={`text-[14px] ${t().tone === "error" ? "text-primary-foreground" : "text-foreground"}`}>{t().text}</Text>
             </View>
           )}

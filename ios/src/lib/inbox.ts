@@ -105,10 +105,11 @@ export function dispatchOf(it: ChatItem): string | undefined {
   return /"id":\s*"([0-9a-f-]{8,})"/.exec((it as { result?: string }).result ?? "")?.[1];
 }
 
-export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[] };
+/** `place`: the Mac it is on, when there are several; `idOf`: the app's id for one its Mac wrote. */
+export type InboxSource = { id: string; title: string; general: boolean; place?: string; idOf?: (own: string) => string; items: readonly ChatItem[] };
 export type InboxBubble =
-  | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; attached?: number }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
+  | { kind: "user"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; quote?: string; ts?: string; files?: string[]; attached?: number }
+  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 const fromPrefix = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
 
@@ -125,7 +126,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       last = Number.isFinite(t) ? Math.max(last, t) : last;
       all.push({ b, at: last, src: si, n: n++ });
     };
-    const base = { thread: src.id, title: src.title, general: src.general };
+    const base = { thread: src.id, title: src.title, general: src.general, ...(src.place ? { place: src.place } : {}) };
     for (const it of src.items) {
       if (it.kind === "user") {
         if (isDreamItem(it as never)) {
@@ -149,7 +150,8 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         workers = [];
         tag = undefined;
       } else if (it.kind === "tool") {
-        const w = dispatchOf(it);
+        const own = dispatchOf(it);
+        const w = own && (src.idOf?.(own) ?? own);
         if (w && !workers.includes(w)) workers = [...workers, w];
       }
     }

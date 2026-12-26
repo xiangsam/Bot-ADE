@@ -1,15 +1,17 @@
-// The phone's state: the paired Mac, where the link stands, and the Mac's agents, threads,
-// machines and open chats as its events keep them. Every call goes through MacApi (mac.ts).
+// The app's state: the paired Macs, where the link to each stands, and their agents, threads,
+// machines and open chats as their events keep them. Every id here says which Mac it belongs to
+// (lib/ids.ts); every call goes through that Mac's MacApi (mac.ts). One Mac out of reach never
+// holds up the others.
 import { batch, computed, effect, lifecycle, network, signal, untracked, UrlScheme } from "nsh";
 import { getConnector, getVault } from "./connector.ts";
-import { isLocalSlug, MacApi, type CreateParams, type ProviderLists, type ThreadInfo } from "./mac.ts";
+import { appId, idOnMachine, isLocalSlug, macOf, ownId } from "./lib/ids.ts";
+import { MacApi, type CreateParams, type ManagedSets, type ProviderLists, type ThreadInfo } from "./mac.ts";
+import { DEVICE } from "./platform/device.ts";
 import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote/pairing.ts";
 import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
 import type { Agent, ChatItem, Machine } from "./lib/types.ts";
 import { hasFeed, isBoardItem, standing, stripFeed } from "./lib/format.ts";
-
-export const DEVICE_NAME = "iPhone";
 
 // ---- toasts ---------------------------------------------------------------------------------
 export type Toast = { id: number; text: string; tone: "info" | "error" };
@@ -21,36 +23,95 @@ export function toast(text: string, tone: Toast["tone"] = "info") {
   setTimeout(() => toasts.update((l) => l.filter((x) => x.id !== t.id)), 4000);
 }
 
-/** The words for an error from the Mac (its `kind`), else its message. */
-export function errorText(e: unknown): string {
+/** The words for an error from a Mac (its `kind`), else its message. `id`: what it was about. */
+export function errorText(e: unknown, id?: string): string {
   const err = e as { message?: string; kind?: string };
-  if (err?.kind === "machine_offline") return "Your Mac is offline";
-  if (err?.kind === "timeout") return "Your Mac didn't answer in time";
+  if (err?.kind === "machine_offline") {
+    const a = agentOf(id);
+    // Its Mac answers, so it is the machine the agent runs on that doesn't.
+    if (a && !isLocalSlug(a.machine) && statusOf(a.id).state === "online") return `${machineName(a.machine)} is offline`;
+    return `${yourMac(id)} is offline`;
+  }
+  if (err?.kind === "timeout") return `${yourMac(id)} didn't answer in time`;
   return err?.message ?? String(e);
 }
 
-async function run<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
+/** Asks the Mac that `id` belongs to; a failure is a toast, and undefined. */
+async function run<T>(what: string, id: string, fn: (api: MacApi) => Promise<T>): Promise<T | undefined> {
+  const m = untracked(() => macAt(id));
+  if (!m) return void toast(`${what}: its Mac is no longer paired.`, "error");
   try {
-    return await fn();
+    return await fn(m.api);
   } catch (e) {
-    toast(`${what}: ${errorText(e)}`, "error");
+    toast(`${what}: ${untracked(() => errorText(e, id))}`, "error");
     return undefined;
   }
 }
 
-// ---- pairing --------------------------------------------------------------------------------
+// ---- the paired Macs --------------------------------------------------------------------------
 export type Phase = "loading" | "welcome" | "paired";
 export const phase = signal<Phase>("loading");
-export const record = signal<MacRecord | null>(null);
-/** A link waiting on the welcome screen (scanned, opened or pasted), with its preview. */
-export const pending = signal<{ link: string; preview: PairPreview } | null>(null);
+/** A link waiting on the pairing screen (scanned, opened or pasted), with its Mac's key and preview. */
+export const pending = signal<{ link: string; key: string; preview: PairPreview } | null>(null);
+/** Its Mac is paired already: the new pairing takes the old one's place. */
+export const pendingAgain = () => macs().some((m) => m.key === pending()?.key);
 export const pairError = signal<string | null>(null);
 export const pairing = signal(false);
+/** A pairing link was opened while a Mac is paired: the pairing screen is to show. */
+export const pairAsked = signal(false);
 
-let link: MacLink | null = null;
-let api: MacApi | null = null;
-let unlisten: (() => void)[] = [];
-export const status = signal<LinkStatus>({ state: "connecting", since: Date.now() });
+function newMac(record: MacRecord, link: MacLink) {
+  return {
+    /** The Mac's own key, which stays its own however often it is paired. */
+    key: record.dk,
+    record,
+    link,
+    api: new MacApi(record.dk, link),
+    status: signal<LinkStatus>(link.status()),
+    machines: signal<Machine[]>([]),
+    threads: signal<ThreadInfo[]>([]),
+    loading: signal(false),
+    threadsTimer: null as ReturnType<typeof setTimeout> | null,
+    stop: () => {},
+  };
+}
+export type Mac = ReturnType<typeof newMac>;
+
+/** In the order they were paired. */
+export const macs = signal<Mac[]>([]);
+/** More than one: then the app says which Mac each thing is on. */
+export const several = () => macs().length > 1;
+/** The Mac an app id belongs to. */
+const macAt = (id: string | undefined) => (id ? macs().find((m) => m.key === macOf(id)) : undefined);
+const apiAt = (id: string) => untracked(() => macAt(id))?.api;
+
+const GONE: LinkStatus = { state: "offline", since: 0 };
+/** Where the link to an id's Mac stands. */
+export const statusOf = (id: string | undefined): LinkStatus => macAt(id)?.status() ?? GONE;
+const online = (m: Mac) => m.status().state === "online";
+export const anyOnline = () => macs().some(online);
+
+const plainName = (m: Mac) => m.machines().find((x) => isLocalSlug(x.slug))?.name ?? m.record.name ?? "Mac";
+/** A Mac's name; a second Mac of the same name is "Studio (2)". */
+export function macName(m: Mac | undefined): string {
+  if (!m) return "Mac";
+  const name = plainName(m);
+  const same = macs().filter((x) => plainName(x) === name);
+  const n = same.indexOf(m);
+  return n > 0 ? `${name} (${n + 1})` : name;
+}
+export const macNameOf = (id: string | undefined) => macName(macAt(id));
+/** "Your Mac", or which one when there are several. */
+export const yourMac = (id: string | undefined) => (several() && macAt(id) ? macNameOf(id) : "Your Mac");
+/** Shepherd, and on which Mac when there are several: each Mac has its own. */
+export const shepherdOf = (id: string) => (several() ? `Shepherd on ${macNameOf(id)}` : "Shepherd");
+/** "Studio", "Studio and Laptop", "Studio, Laptop and Mini"; longer than `max`: "3 Macs". */
+export const listed = (names: string[], max = Infinity) => {
+  const all = names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return names.length > 1 && all.length > max ? `${names.length} Macs` : all;
+};
+/** A name where there is little room, so what follows it still shows. */
+export const short = (name: string, max = 22) => (name.length > max ? `${name.slice(0, max - 1).trimEnd()}…` : name);
 
 /** A link the user brought (Camera, Paste Link): checked and previewed, never used without Pair. */
 export function offerLink(text: string): boolean {
@@ -58,7 +119,7 @@ export function offerLink(text: string): boolean {
   const t = String(text ?? "").trim();
   try {
     const l = decodeLink(t);
-    pending.set({ link: t, preview: previewLink(l) });
+    pending.set({ link: t, key: l.dk, preview: previewLink(l) });
     return true;
   } catch (e) {
     pending.set(null);
@@ -67,184 +128,302 @@ export function offerLink(text: string): boolean {
   }
 }
 
-export async function pairPending() {
+/** The pairing screen shows: what a pairing says goes there, else in a toast. */
+export const pairPage = signal(false);
+/** Links opened while another is pairing: offered in turn once that is done. */
+let nextLinks: string[] = [];
+/** Cancel on a link: the next one, if any waits. */
+export function skipPending() {
+  pending.set(null);
+  const next = nextLinks.shift();
+  if (next) offerLink(next);
+}
+/** The pairing page was left: nothing is offered again. */
+export function dropPending() {
+  nextLinks = [];
+  pending.set(null);
+}
+
+/** Pairs with the Mac of the pending link; true once it is one of the paired Macs. */
+export async function pairPending(): Promise<boolean> {
   const p = pending();
-  if (!p || pairing()) return;
+  if (!p || pairing()) return false;
   pairing.set(true);
   pairError.set(null);
   try {
-    const r = await getConnector().pair(p.link, DEVICE_NAME);
-    await getVault().save(r.record);
-    pending.set(null);
-    adopt(r.record, r.link);
+    const r = await getConnector().pair(p.link, DEVICE);
+    const m = newMac(r.record, r.link);
+    const list = untracked(macs);
+    const next = list.some((x) => x.key === m.key) ? list.map((x) => (x.key === m.key ? m : x)) : [...list, m];
+    try {
+      await getVault().save(next.map((x) => x.record));
+    } catch (e) {
+      r.link.close();
+      throw e;
+    }
+    list.find((x) => x.key === m.key)?.stop();
+    batch(() => {
+      pending.set(null);
+      pairAsked.set(false);
+      macs.set(next);
+      phase.set("paired");
+    });
+    follow(m);
+    if (next.length > 1) toast(`Paired with ${untracked(() => macName(m))}`);
+    return true;
   } catch (e) {
-    pairError.set(errorText(e));
+    // (The next link takes the page: said over it.)
+    if (untracked(pairPage) && !nextLinks.length) pairError.set(errorText(e));
+    else {
+      pending.set(null);
+      toast(`Couldn't pair with ${p.preview.name}: ${errorText(e)}`, "error");
+    }
+    return false;
   } finally {
     pairing.set(false);
+    const next = nextLinks.shift();
+    if (next) askToPair(next);
+  }
+}
+/** A link from outside the pairing screen: shown there, whatever shows now. */
+function askToPair(url: string) {
+  offerLink(url);
+  pairAsked.set(true);
+}
+
+const without = <T,>(all: Record<string, T>, mac: string) => Object.fromEntries(Object.entries(all).filter(([id]) => macOf(id) !== mac));
+
+/** Forgets one Mac: drops the connection, its keys and all it showed here. The Mac keeps this
+ * device listed until it is removed there; the keys it would need are gone from here. */
+export async function forgetMac(m: Mac) {
+  m.stop();
+  for (const id of [...feeds]) if (macOf(id) === m.key) feeds.delete(id);
+  for (const id of [...written]) if (macOf(id) === m.key) written.delete(id);
+  shown = shown.filter((id) => macOf(id) !== m.key);
+  lost = lost.filter((l) => macOf(l.id) !== m.key);
+  awaited = awaited.filter((l) => macOf(l.id) !== m.key);
+  batch(() => {
+    macs.update((l) => l.filter((x) => x.key !== m.key));
+    agentsById.update((x) => without(x, m.key));
+    chats.update((x) => without(x, m.key));
+    chatMore.update((x) => without(x, m.key));
+    sending.update((x) => without(x, m.key));
+    drafts.update((x) => without(x, m.key));
+    unsent.update((l) => l.filter((u) => macOf(u.id) !== m.key));
+    listsCache.update((x) => without(x, m.key));
+    decisionsRead.update((x) => without(x, m.key));
+    setManaged(m.key, { ids: [], released: [] });
+    if (macOf(untracked(openChatId) ?? "") === m.key) openChatId.set(null);
+    // Words meant for it go with it, never to another.
+    if (macOf(untracked(inboxTarget)?.id ?? untracked(inboxDraftTo)?.id ?? "") === m.key) {
+      inboxTarget.set(null);
+      setInboxDraft("", "");
+    }
+    if (!untracked(macs).length) phase.set("welcome");
+  });
+  try {
+    await getVault().save(untracked(macs).map((x) => x.record));
+  } catch (e) {
+    toast(`Couldn't delete the keys kept here: ${errorText(e)}`, "error");
   }
 }
 
-/** Forget This Mac: drops the connection and the keys here. The Mac keeps this iPhone listed
- * until it is removed there; the keys it would need are gone from this phone. */
-export async function forgetMac() {
-  link?.close();
-  link = null;
-  api = null;
-  for (const f of unlisten) f();
-  unlisten = [];
-  await getVault().clear();
+/** The pairings kept here couldn't be read (a locked device): said, never taken for none. */
+export const loadError = signal<string | null>(null);
+let loadingMacs = false;
+export async function loadMacs() {
+  if (loadingMacs || untracked(phase) !== "loading") return;
+  loadingMacs = true;
+  loadError.set(null);
+  let kept: MacRecord[];
+  try {
+    kept = await getVault().load();
+  } catch (e) {
+    return loadError.set(errorText(e));
+  } finally {
+    loadingMacs = false;
+  }
+  const list = kept.map((rec) => newMac(rec, getConnector().connect(rec)));
   batch(() => {
-    record.set(null);
-    agentsById.set({});
-    machines.set([]);
-    threadList.set([]);
-    chats.set({});
-    chatMore.set({});
-    openChatId.set(null);
-    phase.set("welcome");
+    macs.set(list);
+    phase.set(list.length ? "paired" : "welcome");
   });
+  for (const m of list) follow(m);
 }
 
 export async function boot() {
   // A pairing link the Camera opened, at launch or later.
   UrlScheme.on("open", ({ url }) => {
     if (!url.startsWith(LINK_PREFIX)) return;
-    if (untracked(phase) === "paired") return toast("This iPhone is already paired. Forget the Mac in Settings to pair another.");
-    offerLink(url);
+    if (untracked(pairing)) {
+      nextLinks = [...nextLinks.filter((l) => l !== url), url];
+      return toast(nextLinks.length > 1 ? "That link comes after the others, once this pairing is done." : "That link comes next, once this pairing is done.");
+    }
+    askToPair(url);
   });
-  const rec = await getVault().load();
-  if (rec) adopt(rec, getConnector().connect(rec));
-  else phase.set("welcome");
+  await loadMacs();
   // Back in the foreground, or the network came back: reconnect now, not after the backoff.
+  const kickAll = () => untracked(macs).forEach((m) => m.link.kick());
   let wasActive = true;
   effect(() => {
     const active = lifecycle() === "active";
-    if (active && !wasActive) link?.kick();
+    if (active && !wasActive) {
+      kickAll();
+      if (untracked(loadError)) void loadMacs();
+    }
     wasActive = active;
   });
   let wasOnline = true;
   effect(() => {
-    const online = network().online;
-    if (online && !wasOnline) link?.kick();
-    wasOnline = online;
+    const on = network().online;
+    if (on && !wasOnline) kickAll();
+    wasOnline = on;
   });
 }
 
-function adopt(rec: MacRecord, l: MacLink) {
-  link = l;
-  api = new MacApi(l);
-  batch(() => {
-    record.set(rec);
-    status.set(l.status());
-    phase.set("paired");
-  });
-  unlisten = [
-    l.onStatus((s) => status.set(s)),
-    l.on("link.open", () => void refreshAll()),
-    l.on("agents", (d: { agents: Agent[]; full?: boolean }) => onAgents(d)),
-    l.on("agent.removed", (d: { id: string }) => removeAgent(d.id)),
-    l.on("chat.items", (d: { id: string; items: ChatItem[] }) => onItems(d)),
-    l.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number }) => onReset(d)),
-    l.on("machines", (d: { machines: Machine[] }) => Array.isArray(d?.machines) && machines.set(d.machines)),
-    l.on("notice", (d: { text: string }) => d?.text && toast(d.text)),
-    l.on("managed", (d: { ids?: string[]; released?: string[] }) => setManaged(d)),
-    l.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsRead.set(d.read)),
+/** Hears a paired Mac's link and events, until it is forgotten or paired again. */
+function follow(m: Mac) {
+  const off = [
+    m.link.onStatus((s) => m.status.set(s)),
+    m.api.listen({
+      open: () => void refreshMac(m),
+      agents: (d) => onAgents(m, d),
+      removed: removeAgent,
+      items: onItems,
+      reset: onReset,
+      machines: (l) => m.machines.set(l),
+      notice: (text) => toast(untracked(several) ? `${untracked(() => macName(m))}: ${text}` : text),
+      managed: (d) => setManaged(m.key, d),
+      decisions: (read) => setDecisions(m.key, read),
+    }),
   ];
-  // A link already open when adopted (pairing hands one over) said link.open before we listened.
-  if (l.status().state === "online") void refreshAll();
+  m.stop = () => {
+    for (const f of off) f();
+    if (m.threadsTimer) clearTimeout(m.threadsTimer);
+    m.link.close();
+  };
+  m.status.set(m.link.status());
+  // A link already open when followed (pairing hands one over) said link.open before we listened.
+  if (m.link.status().state === "online") void refreshMac(m);
 }
+/** Still one of the paired Macs, on this very link: an answer that comes later is dropped. */
+const current = (m: Mac) => untracked(macs).includes(m);
 
-export const macApi = () => api;
-/** Reconnect now (pull to refresh, Try Again); online: fetch everything again. */
-export function reconnect() {
-  if (status().state === "online") return refreshAll();
-  link?.kick();
-}
-
-// ---- the Mac's data -------------------------------------------------------------------------
-export const agentsById = signal<Record<string, Agent>>({});
-export const machines = signal<Machine[]>([]);
-const threadList = signal<ThreadInfo[]>([]);
-export const refreshing = signal(false);
-
-export async function refreshAll() {
-  const a = api;
-  if (!a) return;
-  refreshing.set(true);
-  try {
-    const [list, ms] = await Promise.all([a.agents(), a.machines().catch(() => null), a.hello().catch(() => null)]);
-    batch(() => {
-      agentsById.set(Object.fromEntries((list ?? []).map((x) => [x.id, x])));
-      if (Array.isArray(ms)) machines.set(ms);
-    });
-    void refreshThreads();
-    void loadDecisions();
-    void api?.managed().then((d) => setManaged(d as never), () => {});
-    const open = untracked(openChatId);
-    if (open) void openChat(open);
-    // Back online: the Inbox's threads read again.
-    for (const id of feeds) void openFeed(id);
-  } catch (e) {
-    toast(`Couldn't load your Mac's agents: ${errorText(e)}`, "error");
-  } finally {
-    refreshing.set(false);
+/** Reconnect now (pull to refresh, Try Again); online: fetch everything again. One Mac, or all. */
+export function reconnect(only?: Mac) {
+  for (const m of only ? [only] : untracked(macs)) {
+    if (untracked(m.status).state === "online") void refreshMac(m);
+    else m.link.kick();
   }
 }
 
-let threadsTimer: ReturnType<typeof setTimeout> | null = null;
-async function refreshThreads() {
-  const r = await api?.threads().catch(() => null);
-  if (Array.isArray(r)) threadList.set(r);
+// ---- the Macs' data -------------------------------------------------------------------------
+export const agentsById = signal<Record<string, Agent>>({});
+/** Every machine of every Mac, each Mac itself among them. */
+export const machines = computed(() => macs().flatMap((m) => m.machines()));
+export const refreshing = () => macs().some((m) => m.loading());
+
+async function refreshMac(m: Mac) {
+  const a = m.api;
+  m.loading.set(true);
+  try {
+    // Its names and states; the agents don't wait for them.
+    void a.machines().then((ms) => ms && current(m) && m.machines.set(ms), () => {});
+    const list = await a.agents();
+    if (!current(m)) return;
+    agentsById.update((x) => ({ ...without(x, m.key), ...Object.fromEntries(list.map((g) => [g.id, g])) }));
+    void refreshThreads(m);
+    void a.decisions().then((d) => current(m) && setDecisions(m.key, d), () => {});
+    void a.managed().then((d) => current(m) && setManaged(m.key, d), () => {});
+    const open = untracked(openChatId);
+    if (open && macOf(open) === m.key) void loadChat(open);
+    // Back online: the Inbox's threads read again.
+    for (const id of feeds) if (macOf(id) === m.key) void openFeed(id);
+  } catch (e) {
+    if (current(m)) toast(`Couldn't load ${untracked(several) ? `${untracked(() => macName(m))}'s` : "your Mac's"} agents: ${untracked(() => errorText(e, appId(m.key, "")))}`, "error");
+  } finally {
+    m.loading.set(false);
+  }
 }
-const refreshThreadsSoon = () => {
-  if (threadsTimer) return;
-  threadsTimer = setTimeout(() => {
-    threadsTimer = null;
-    void refreshThreads();
+
+async function refreshThreads(m: Mac) {
+  const r = await m.api.threads().catch(() => null);
+  if (r) m.threads.set(r);
+}
+const refreshThreadsSoon = (m: Mac | undefined) => {
+  if (!m || m.threadsTimer) return;
+  m.threadsTimer = setTimeout(() => {
+    m.threadsTimer = null;
+    void refreshThreads(m);
   }, 300);
 };
 
-function onAgents(d: { agents: Agent[]; full?: boolean }) {
-  if (!Array.isArray(d?.agents)) return;
-  agentsById.update((m) => {
-    const next = d.full ? {} : { ...m };
+function onAgents(m: Mac, d: { agents: Agent[]; full?: boolean }) {
+  agentsById.update((x) => {
+    const next = d.full ? without(x, m.key) : { ...x };
     for (const a of d.agents) next[a.id] = a;
     return next;
   });
-  if (d.agents.some((a) => a.role === "bot")) refreshThreadsSoon();
-  const open = untracked(openChatId);
-  if (open && d.agents.some((a) => a.id === open && a.unread)) void api?.seen(open).catch(() => {});
+  if (d.agents.some((a) => a.role === "bot")) refreshThreadsSoon(m);
+  for (const a of d.agents) if (a.unread && untracked(() => inView(a.id))) void m.api.seen(a.id).catch(() => {});
 }
 
 function removeAgent(id: string) {
+  shown = shown.filter((x) => x !== id);
   batch(() => {
+    // (Not left to the next reading of the threads: the Mac may drop before it.)
+    untracked(() => macAt(id))?.threads.update((l) => (l.some((t) => t.id === id) ? l.filter((t) => t.id !== id) : l));
     agentsById.update(({ [id]: _, ...rest }) => rest);
     chats.update(({ [id]: _, ...rest }) => rest);
     if (untracked(openChatId) === id) openChatId.set(null);
   });
-  refreshThreadsSoon();
+  refreshThreadsSoon(untracked(() => macAt(id)));
 }
 
 export const agentOf = (id: string | null | undefined) => (id ? agentsById()[id] : undefined);
-export const macName = () => machines().find((m) => m.slug === "local")?.name ?? record()?.name ?? "Mac";
-export const machineName = (slug: string | undefined) => (isLocalSlug(slug) ? macName() : machines().find((m) => m.slug === slug)?.name ?? slug!);
+const machineAt = (machine: string | undefined) => machines().find((m) => m.slug === machine);
+export const machineName = (machine: string | undefined) => (!machine ? "Mac" : isLocalSlug(machine) ? macNameOf(machine) : machineAt(machine)?.name ?? ownId(machine));
 
-/** Shepherd's threads: the Inbox first, then the latest active. From `threads.list` when the Mac
- * answers it, else from the bot's agents (role "bot"). */
+/** Shepherd's threads on every Mac: the Inboxes first, then the latest active. From `threads.list`
+ * when a Mac answers it, else from its bot's agents (role "bot"). */
 export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; unread: boolean; activityMs: number; lastReply?: string };
 export const threads = computed((): ThreadRow[] => {
   const byId = agentsById();
-  const listed = threadList();
-  const rows: ThreadRow[] = listed.length
-    ? listed.map((t) => {
-        const a = byId[t.id];
-        return { id: t.id, title: t.title, kind: t.kind, state: a?.state ?? t.state, unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply };
-      })
-    : Object.values(byId)
-        .filter((a) => a.role === "bot")
-        .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText }));
+  const rows = macs().flatMap((m): ThreadRow[] => {
+    const known = m.threads();
+    return known.length
+      ? known.map((t) => {
+          const a = byId[t.id];
+          return { id: t.id, title: t.title, kind: t.kind, state: a?.state ?? t.state, unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply };
+        })
+      : Object.values(byId)
+          .filter((a) => a.role === "bot" && macOf(a.id) === m.key)
+          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText }));
+  });
   const rank = (k: ThreadRow["kind"]) => (k === "general" ? 0 : 1);
-  return rows.sort((x, y) => rank(x.kind) - rank(y.kind) || y.activityMs - x.activityMs);
+  return rows.sort((x, y) => rank(x.kind) - rank(y.kind) || (x.kind === "general" ? 0 : y.activityMs - x.activityMs));
+});
+/** Each Mac's General thread. The app shows them as one Inbox. */
+export const generals = computed(() => threads().filter((t) => t.kind === "general"));
+export const isGeneral = (id: string | null | undefined) => {
+  const a = agentOf(id);
+  return a?.role === "bot" && (a.thread?.kind ?? "general") === "general";
+};
+/** The threads as Home lists them: one Inbox for all the Macs, with the most pressing state. */
+export const threadRows = computed((): ThreadRow[] => {
+  const all = generals();
+  if (all.length < 2) return threads();
+  const latest = all.reduce((x, y) => (y.activityMs > x.activityMs ? y : x));
+  const first = (s: (t: ThreadRow) => boolean) => all.find(s)?.state;
+  const inbox: ThreadRow = {
+    // Opened on a Mac that answers.
+    ...(all.find((t) => statusOf(t.id).state === "online") ?? all[0]),
+    state: first((t) => t.state === "blocked") ?? first((t) => t.state === "working" || t.state === "starting") ?? first((t) => t.state === "error") ?? latest.state,
+    unread: all.some((t) => t.unread),
+    activityMs: latest.activityMs,
+    lastReply: latest.lastReply,
+  };
+  return [inbox, ...threads().filter((t) => t.kind !== "general")];
 });
 
 const HIDDEN_ROLES = new Set(["bot", "setup", "service", "script"]);
@@ -252,23 +431,77 @@ const needs = (a: Agent) => standing(a) === "blocked";
 const busy = (a: Agent) => a.state === "working" || a.state === "starting";
 /** Sent to from this phone: not blank, whatever the Mac's list still says. */
 const written = new Set<string>();
-/** A new agent no one has written to stays off the list, except while its chat is open or it needs you. */
-const unlisted = (a: Agent) => !!a.blank && !written.has(a.id) && a.id !== openChatId() && !needs(a);
-/** The agents by machine: the Mac first, then the others by name; each needing-you, then working,
- * then pinned, then the latest. Terminals are left out (the phone has no terminal). */
+/** A new agent no one has written to stays off the list, except while its chat is open, words wait in its field, or it needs you. */
+const unlisted = (a: Agent) => !!a.blank && !written.has(a.id) && a.id !== openChatId() && !needs(a) && !draftOf(a.id);
+/** One machine, however many of the Macs reach it: by its key, else by its place on its Mac. */
+const machineKey = (machine: string) => machineAt(machine)?.fingerprint ?? machine;
+const reachable = (a: Agent) => statusOf(a.id).state === "online" && a.machineState !== "offline";
+/** An agent, by whichever Mac it is reached. */
+export const agentKey = (id: string) => {
+  const a = agentOf(id);
+  const k = a && machineKey(a.machine!);
+  return a && k !== a.machine ? `${k}/${idOnMachine(id)}` : id;
+};
+/** Out of reach through its Mac: the same agent through one that reaches it now. */
+export const otherPath = (id: string) => {
+  const a = agentOf(id);
+  if (!a || reachable(a) || agentKey(id) === id) return undefined;
+  return Object.values(agentsById()).find((x) => x.id !== id && reachable(x) && agentKey(x.id) === agentKey(id))?.id;
+};
+/** The agents by machine: each Mac, then the machines it reaches by name; each needing-you, then
+ * working, then pinned, then the latest. Terminals are left out (the app has no terminal). A
+ * machine that several Macs reach is there once, with each of its agents once: through a Mac that
+ * reaches it now, and whose Shepherd has it if one does. */
 export const agentGroups = computed(() => {
-  const groups = new Map<string, Agent[]>();
+  const groups = new Map<string, Map<string, Agent>>();
+  const better = (a: Agent) => (reachable(a) ? 4 : 0) + (isManaged(a.id) ? 2 : 0) + (a.id === openChatId() ? 1 : 0);
+  const inReach = new Set(machines().filter((m) => m.state === "online" && statusOf(m.slug).state === "online").map((m) => machineKey(m.slug)));
   for (const a of Object.values(agentsById())) {
     if (a.role && HIDDEN_ROLES.has(a.role)) continue;
     if (a.provider === "shell") continue;
     if (unlisted(a)) continue;
-    const k = isLocalSlug(a.machine) ? "local" : a.machine!;
-    groups.set(k, [...(groups.get(k) ?? []), a]);
+    const k = machineKey(a.machine!);
+    // What a Mac out of reach last knew of a machine another reaches now is old.
+    if (k !== a.machine && inReach.has(k) && !reachable(a)) continue;
+    const group = groups.get(k) ?? new Map<string, Agent>();
+    const own = k === a.machine ? a.id : idOnMachine(a.id);
+    const held = group.get(own);
+    if (!held || better(a) > better(held)) group.set(own, a);
+    groups.set(k, group);
   }
   const score = (a: Agent) => (needs(a) ? 3 : busy(a) ? 2 : a.pinned ? 1 : 0);
+  const order = (machine: string) => macs().findIndex((m) => m.key === macOf(machine));
   return [...groups.entries()]
-    .map(([slug, list]) => ({ slug, name: machineName(slug), offline: !isLocalSlug(slug) && machines().find((m) => m.slug === slug)?.state !== "online", agents: list.sort((x, y) => score(y) - score(x) || y.activityMs - x.activityMs) }))
-    .sort((x, y) => (x.slug === "local" ? -1 : y.slug === "local" ? 1 : x.name.localeCompare(y.name)));
+    .map(([key, held]) => {
+      const list = [...held.values()].sort((x, y) => score(y) - score(x) || y.activityMs - x.activityMs);
+      const paths = machines().filter((m) => machineKey(m.slug) === key).map((m) => m.slug);
+      const at = paths[0] ?? list[0].machine!;
+      const local = isLocalSlug(at);
+      // A Mac out of reach stands on its banner; with several, its agents are dimmed too.
+      const off = (slug: string) => (several() && statusOf(slug).state !== "online") || (!isLocalSlug(slug) && machineAt(slug)?.state !== "online");
+      return { slug: key, name: machineName(at), through: several() && !local ? listed(paths.map(macNameOf), 28) : undefined, offline: paths.length ? paths.every(off) : off(at), agents: list, local, order: order(at) };
+    })
+    .sort((x, y) => x.order - y.order || Number(y.local) - Number(x.local) || x.name.localeCompare(y.name));
+});
+
+/** A new agent can start there now: that very way to the machine is up. */
+export const canStart = (machine: string) => statusOf(machine).state === "online" && (isLocalSlug(machine) || machineAt(machine)?.state === "online");
+/** The machines to choose from, the chosen one always among them, by the way it was chosen. One that
+ * drops out stays, marked: the choice never moves to another machine by itself. */
+export const startChoices = (chosen: string) => {
+  const list = startable().map((m) => (chosen && canStart(chosen) && machineKey(m.id) === machineKey(chosen) ? { ...m, id: chosen } : m));
+  return !chosen || list.some((m) => m.id === chosen) ? list : [...list, { id: chosen, label: `${machineName(chosen)} (offline)` }];
+};
+/** Where a new agent can start: each Mac online and the machines it reaches now, each once. */
+export const startable = computed(() => {
+  const seen = new Set<string>();
+  const list = macs().filter(online).flatMap((m) => {
+    const others = m.machines().filter((x) => !isLocalSlug(x.slug) && x.state === "online").map((x) => x.slug);
+    return [appId(m.key, "local"), ...others];
+  }).filter((id) => !seen.has(machineKey(id)) && seen.add(machineKey(id)));
+  const named = (id: string) => list.filter((x) => machineName(x) === machineName(id)).length;
+  // Two machines of one name: each with its Mac's.
+  return list.map((id) => ({ id, label: named(id) > 1 && !isLocalSlug(id) ? `${machineName(id)} · ${macNameOf(id)}` : machineName(id) }));
 });
 
 // ---- chats ------------------------------------------------------------------------------------
@@ -292,20 +525,23 @@ export function followFeeds(ids: readonly string[]) {
   for (const id of [...feeds]) {
     if (ids.includes(id)) continue;
     feeds.delete(id);
-    if (untracked(openChatId) !== id) void api?.closeChat(id).catch(() => {});
+    if (untracked(openChatId) !== id) void apiAt(id)?.closeChat(id).catch(() => {});
   }
 }
 async function openFeed(id: string) {
-  if (!api || untracked(status).state !== "online") return;
+  const m = untracked(() => macAt(id));
+  if (!m || untracked(m.status).state !== "online") return;
   try {
-    const r = await api.openChat(id);
-    if (!feeds.has(id)) return void api.closeChat(id).catch(() => {});
+    const r = await m.api.openChat(id);
+    if (!current(m)) return;
+    if (!feeds.has(id)) return void (untracked(openChatId) !== id && m.api.closeChat(id).catch(() => {}));
     batch(() => {
       chats.update((c) => ({ ...c, [id]: feedless(r.items ?? []) }));
       chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
-      if (r.agent) agentsById.update((m) => ({ ...m, [id]: r.agent }));
+      if (r.agent) agentsById.update((x) => ({ ...x, [id]: r.agent! }));
     });
     forgetArrived(id);
+    if (r.agent?.unread && untracked(() => inView(id))) void m.api.seen(id).catch(() => {});
   } catch {
     // A thread the Mac can't open now: the Inbox goes on without it.
   }
@@ -322,93 +558,179 @@ export const isManaged = (id: string) => {
   const a = agentsById()[id];
   return !!(a?.managed || a?.dispatched);
 };
-function setManaged(d: { ids?: string[]; released?: string[] } | string[] | null | undefined) {
-  if (!d) return;
-  const x = Array.isArray(d) ? { ids: d } : d;
+/** What one Mac says of its own; the other Macs' stay. */
+function setManaged(mac: string, d: ManagedSets) {
+  const mine = (s: ReadonlySet<string>, ids: string[]) => new Set([...[...s].filter((id) => macOf(id) !== mac), ...ids]);
   batch(() => {
-    if (Array.isArray(x.ids)) managed.set(new Set(x.ids));
-    if (Array.isArray(x.released)) released.set(new Set(x.released));
+    if (d.ids) managed.update((s) => mine(s, d.ids!));
+    if (d.released) released.update((s) => mine(s, d.released!));
   });
 }
 export async function handOver(a: Agent) {
   managed.update((s) => new Set([...s, a.id]));
   released.update((s) => new Set([...s].filter((x) => x !== a.id)));
-  const r = await run("Couldn't hand it over to Shepherd", () => api!.handOver(a.id, isLocalSlug(a.machine) ? undefined : a));
+  const r = await run("Couldn't hand it over to Shepherd", a.id, (api) => api.handOver(a.id, isLocalSlug(a.machine) ? undefined : a));
+  const to = untracked(() => shepherdOf(a.id));
   if (r === undefined) managed.update((s) => new Set([...s].filter((x) => x !== a.id)));
-  else toast(r?.project ? `Handed over to Shepherd · #${r.project} reports on it` : "Handed over to Shepherd");
+  else toast(r?.project ? `Handed over to ${to} · #${r.project} reports on it` : `Handed over to ${to}`);
 }
 export function takeBack(id: string) {
   if (!untracked(() => isManaged(id))) return;
   const a = untracked(agentsById)[id];
   managed.update((s) => new Set([...s].filter((x) => x !== id)));
   if (a?.dispatched || a?.managed) released.update((s) => new Set([...s, id]));
-  void api?.release(id).catch(() => {});
+  void apiAt(id)?.release(id).catch(() => {});
 }
 
 /** Where the Inbox's composer sends: the thread of a bubble replied to (with its quote). */
 export type InboxTarget = { id: string; title: string; quote?: string; decision?: string };
 export const inboxTarget = signal<InboxTarget | null>(null);
+/** The Mac whose Shepherd hears what is written in the Inbox itself, as the user chose it. */
+const inboxMac = signal<string | null>(null);
+/** Whom the words in the Inbox's field are for, when they aren't a reply: held from the first one
+ * typed, so nothing but the user's own choice gives them to another. */
+export const inboxDraftTo = signal<{ id: string; title: string } | null>(null);
+/** The user chose a Mac's Shepherd: for what comes, and for what is typed. */
+export function writeTo(general: string) {
+  batch(() => {
+    inboxMac.set(macOf(general));
+    inboxTarget.set(null);
+    inboxDraftTo.set(untracked(drafts)[INBOX] ? { id: general, title: untracked(() => shepherdOf(general)) } : null);
+  });
+}
+/** A message went to this Shepherd: the next one is for it too, until the user chooses. */
+export const wroteTo = (general: string) => inboxMac.set(macOf(general));
+/** Its Mac is still paired. */
+export const isPaired = (id: string) => !!macAt(id);
+/** What is typed in the Inbox's field, whomever it is for. */
+export const inboxDraft = () => drafts()[INBOX] ?? "";
+/** The General thread the Inbox writes to: whom the draft is for, else the chosen Mac's, else the
+ * one the Inbox opened on. It may be gone: then nothing can be sent until the user chooses. */
+export const inboxThread = (opened: string) => inboxDraftTo()?.id ?? generals().find((t) => macOf(t.id) === inboxMac())?.id ?? opened;
 
 /** The Inbox's replies that need the user's call: read by the user, here or on the Mac, or by the bot. */
 export const decisionsRead = signal<Record<string, number>>({});
 export const isDecisionRead = (key: string) => (decisionsRead()[key] ?? 0) > 0;
 export function markDecision(key: string, read: boolean) {
   decisionsRead.update((m) => ({ ...m, [key]: read ? Date.now() : -Date.now() }));
-  void api?.markDecision(key, read).then((m) => m && decisionsRead.set(m), () => {});
+  void apiAt(key)?.markDecision(key, read).then((m) => m && setDecisions(macOf(key), m), () => {});
 }
-export async function loadDecisions() {
-  const m = await api?.decisions().catch(() => null);
-  if (m) decisionsRead.set(m);
+function setDecisions(mac: string, read: Record<string, number>) {
+  if (untracked(macs).some((m) => m.key === mac)) decisionsRead.update((x) => ({ ...without(x, mac), ...read }));
 }
 /** Open decisions by thread, as the Inbox shows them: an answer to the thread clears its only one. */
 export const openDecisions = signal<Record<string, string[]>>({});
-export function answeredIn(thread: string, quoted?: string) {
-  if (quoted) return markDecision(quoted, true);
+/** The decision a message to a thread answers: the one quoted, else its only open one. */
+export function decisionAnswered(thread: string, quoted?: string): string | undefined {
   const open = untracked(openDecisions)[thread] ?? [];
-  if (open.length === 1) markDecision(open[0], true);
+  return quoted ?? (open.length === 1 ? open[0] : undefined);
 }
+
+/** The chats on screen, the one on top last: a chat opened from another goes back to it. */
+let shown: string[] = [];
+/** The user has it before them: the open chat, or any Mac's General thread while the Inbox is open. */
+const inView = (id: string) => id === openChatId() || (feeds.has(id) && isGeneral(id) && isGeneral(openChatId()));
 
 export async function openChat(id: string) {
   const prev = untracked(openChatId);
-  if (prev && prev !== id) void api?.closeChat(prev).catch(() => {});
+  if (prev && prev !== id && !feeds.has(prev)) void apiAt(prev)?.closeChat(prev).catch(() => {});
+  shown = [...shown.filter((x) => x !== id), id];
   openChatId.set(id);
-  // Offline: what was loaded stays; the chat opens again once the link is back (refreshAll).
-  if (!api || untracked(status).state !== "online") return;
-  if (!untracked(chats)[id]) chatLoading.set(true);
+  // The other Macs' part of the Inbox is read with it.
+  for (const f of feeds) if (untracked(() => agentOf(f)?.unread && inView(f))) void apiAt(f)?.seen(f).catch(() => {});
+  await loadChat(id);
+}
+
+async function loadChat(id: string) {
+  const m = untracked(() => macAt(id));
+  // Offline: what was loaded stays; the chat opens again once the link is back (refreshMac).
+  const up = !!m && untracked(m.status).state === "online";
+  chatLoading.set(up && !untracked(chats)[id]);
+  if (!up) return;
   try {
-    const r = await api.openChat(id);
+    const r = await m.api.openChat(id);
+    if (!current(m)) return;
+    // Left for another chat meanwhile: the Mac needn't send this one's news.
+    const left = untracked(openChatId) !== id;
+    if (left && !feeds.has(id)) return void m.api.closeChat(id).catch(() => {});
     batch(() => {
       chats.update((c) => ({ ...c, [id]: feedless(r.items ?? []) }));
-      chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
-      if (r.agent) agentsById.update((m) => ({ ...m, [id]: r.agent }));
+      chatMore.update((x) => ({ ...x, [id]: r.more ?? 0 }));
+      if (r.agent) agentsById.update((x) => ({ ...x, [id]: r.agent! }));
     });
     forgetArrived(id);
-    void api.seen(id).catch(() => {});
+    if (!left) void m.api.seen(id).catch(() => {});
   } catch (e) {
-    toast(`Couldn't open the chat: ${errorText(e)}`, "error");
+    toast(`Couldn't open the chat: ${untracked(() => errorText(e, id))}`, "error");
   } finally {
-    chatLoading.set(false);
+    if (untracked(openChatId) === id) chatLoading.set(false);
   }
 }
 
 export function closeChat(id: string) {
-  if (untracked(openChatId) !== id) return;
-  openChatId.set(null);
-  // A thread the Inbox follows stays open on the Mac.
-  if (!feeds.has(id)) void api?.closeChat(id).catch(() => {});
+  const held = shown.includes(id);
+  shown = shown.filter((x) => x !== id);
+  // Removed on its Mac while it showed: only what is under it is left to open.
+  if (!held) return reopenUnder();
+  const top = untracked(openChatId) === id;
+  if (top) {
+    // A thread the Inbox follows stays open on its Mac.
+    if (!feeds.has(id)) void apiAt(id)?.closeChat(id).catch(() => {});
+    openChatId.set(null);
+  }
   // Left with no message: it goes (the Mac keeps it if one came in meanwhile).
   const a = untracked(agentsById)[id];
-  if (a && unlisted(a)) {
+  if (a && untracked(() => unlisted(a))) {
     removeAgent(id);
-    void api?.discard(id).catch(() => {});
+    void apiAt(id)?.discard(id).catch(() => {});
   }
+  reopenUnder();
+}
+function reopenUnder() {
+  const under = shown.at(-1);
+  if (under && !untracked(openChatId)) void openChat(under);
+}
+/** An agent started after all, once its sheet was gone: one with no message isn't kept. */
+export function dropBlank(id: string) {
+  const a = untracked(agentsById)[id];
+  if (!a?.blank || shown.includes(id)) return;
+  removeAgent(id);
+  void apiAt(id)?.discard(id).catch(() => {});
 }
 
+/** What is typed and not sent, by chat: it outlives leaving the chat, and a change of the Mac an
+ * agent is reached through. The Inbox has one, with whom it is for (inboxTarget, inboxDraftTo). */
+const INBOX = "inbox";
+export const drafts = signal<Record<string, string>>({});
+export const draftKey = (id: string) => (isGeneral(id) ? INBOX : agentKey(id));
+/** (Under the bare id: typed before the Mac said which machine that is.) */
+export const draftOf = (id: string) => drafts()[draftKey(id)] ?? drafts()[id] ?? "";
+export function setDraft(id: string, text: string) {
+  const key = untracked(() => draftKey(id));
+  drafts.update(({ [key]: _, [id]: __, ...rest }) => (text ? { ...rest, [key]: text } : rest));
+}
+/** The Inbox's field: `general`, whom it writes to now when it isn't a reply. */
+export function setInboxDraft(general: string, text: string) {
+  batch(() => {
+    drafts.update(({ [INBOX]: _, ...rest }) => (text ? { ...rest, [INBOX]: text } : rest));
+    if (!text) inboxDraftTo.set(null);
+    else if (!untracked(inboxTarget) && !untracked(inboxDraftTo)) inboxDraftTo.set({ id: general, title: untracked(() => shepherdOf(general)) });
+  });
+}
+/** Messages that didn't go, with whom each was for: sent again only there. */
+export type Unsent = { key: number; inbox: boolean; id: string; to: string; text: string; decision?: string };
+export const unsent = signal<Unsent[]>([]);
+let unsentKeys = 0;
+export const keepUnsent = (u: Omit<Unsent, "key">) => unsent.update((l) => [...l, { ...u, key: ++unsentKeys }]);
+export const dropUnsent = (key: number) => unsent.update((l) => l.filter((u) => u.key !== key));
+export const unsentIn = (id: string) => unsent().filter((u) => (isGeneral(id) ? u.inbox : !u.inbox && agentKey(u.id) === agentKey(id)));
+
 export async function loadEarlier(id: string) {
-  if (!api || !(untracked(chatMore)[id] > 0)) return;
+  const m = untracked(() => macAt(id));
+  if (!m || !(untracked(chatMore)[id] > 0)) return;
   const before = untracked(chats)[id]?.[0]?.id;
-  const r = await api.pageChat(id, before).catch(() => null);
-  if (!r) return;
+  const r = await m.api.pageChat(id, before).catch(() => null);
+  if (!r || !current(m)) return;
   batch(() => {
     chats.update((c) => {
       const held = c[id] ?? [];
@@ -420,7 +742,7 @@ export async function loadEarlier(id: string) {
 }
 
 function onItems(d: { id: string; items: ChatItem[] }) {
-  if (!d?.id || !Array.isArray(d.items) || !untracked(chats)[d.id]) return;
+  if (!untracked(chats)[d.id]) return;
   let arrived = 0;
   chats.update((c) => {
     const list = [...(c[d.id] ?? [])];
@@ -440,7 +762,7 @@ function onItems(d: { id: string; items: ChatItem[] }) {
 }
 
 function onReset(d: { id: string; items: ChatItem[]; more?: number }) {
-  if (!d?.id || !untracked(chats)[d.id]) return;
+  if (!untracked(chats)[d.id]) return;
   batch(() => {
     chats.update((c) => ({ ...c, [d.id]: feedless(d.items ?? []) }));
     chatMore.update((m) => ({ ...m, [d.id]: d.more ?? 0 }));
@@ -452,68 +774,124 @@ function onReset(d: { id: string; items: ChatItem[]; more?: number }) {
 export const sending = signal<Record<string, { key: number; text: string }[]>>({});
 let sendKeys = 0;
 
-/** The last message that failed with no answer: the same one sent again soon keeps its id, so the
- * Mac doesn't send it twice (the link gave out after it got there). */
-let lost: { id: string; text: string; mid: string; ms: number; sentMs: number; after?: string } | undefined;
-const words = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 80);
-/** Its row is in the chat: it got there, and the same words again are a new message. */
-function forgetArrived(id: string) {
-  const l = lost;
-  if (!l || l.id !== id) return;
+/** Messages that failed with no answer. The same words sent again soon keep their id, so they
+ * aren't sent twice (the link gave out after they got there), whichever Mac they go through: the
+ * agent's own machine knows the id. `field`: the words are back in their chat's field. */
+type Attempt = { id: string; text: string; mid: string; ms: number; sentMs: number; after?: string; field?: { text: string; inbox: boolean; decision?: string }; arrived?: boolean };
+let lost: Attempt[] = [];
+/** Messages on their way, or taken by the Mac, whose row hasn't come. A row is one message's: these
+ * claim theirs first, so the same words sent twice don't both count as arrived. */
+let awaited: Attempt[] = [];
+/** The rows claimed, by agent and row. */
+const claimed = new Set<string>();
+const sameAgent = (a: string, b: string) => a === b || untracked(() => agentKey(a) === agentKey(b));
+/** The whole of it: two replies to one bubble start with the same quote. */
+const words = (t: string) => t.replace(/\s+/g, " ").trim();
+/** Its row is in the chat, and no other message's: claimed. */
+const claims = (id: string, l: Attempt): boolean => {
+  const agent = untracked(() => agentKey(id));
   const items = untracked(chats)[id] ?? [];
   const at = l.after ? items.findIndex((it) => it.id === l.after) + 1 : 0;
   // Its place isn't held: the latest rows, by when they were written (clocks a minute apart).
   const since = at > 0 ? items.slice(at) : items.slice(-12).filter((it) => !(Date.parse(it.ts ?? "") < l.sentMs - 60_000));
-  if (since.some((it) => it.kind === "user" && !isBoardItem(it) && words(it.text).startsWith(words(l.text)))) lost = undefined;
+  const said = words(l.text);
+  const row = since.find((it) => it.kind === "user" && !isBoardItem(it) && !claimed.has(`${agent} ${it.id}`) && words(it.text) === said);
+  if (row) claimed.add(`${agent} ${row.id}`);
+  return !!row;
+};
+/** Its row is in the chat: it got there. It isn't offered again, and the same words are a new message. */
+function forgetArrived(id: string) {
+  for (const l of awaited.filter((x) => sameAgent(x.id, id) && claims(id, x))) {
+    l.arrived = true;
+    awaited = awaited.filter((x) => x !== l);
+  }
+  for (const l of lost.filter((x) => sameAgent(x.id, id) && claims(id, x))) {
+    lost = lost.filter((x) => x !== l);
+    batch(() => {
+      const row = l.field ? undefined : untracked(unsent).find((u) => sameAgent(u.id, id) && u.text.trim() === l.text);
+      if (row) dropUnsent(row.key);
+      // It answered a decision after all.
+      const decision = l.field?.decision ?? row?.decision;
+      if (decision) markDecision(decision, true);
+      if (!l.field) return;
+      if (!l.field.inbox) return void (untracked(() => draftOf(id)) === l.field.text && setDraft(id, ""));
+      if (untracked(drafts)[INBOX] !== l.field.text || (untracked(inboxTarget) ?? untracked(inboxDraftTo))?.id !== l.id) return;
+      inboxTarget.set(null);
+      setInboxDraft(id, "");
+    });
+  }
+}
+/** The words went back into the field of the chat they were for. */
+export function backInField(id: string, text: string, field: NonNullable<Attempt["field"]>) {
+  const l = lost.findLast((x) => x.id === id && x.text === text.trim());
+  if (l) l.field = field;
 }
 const newMid = () => Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 
-/** Send, or queue while it works (the Mac sends it when the turn ends). */
-export async function sendMessage(id: string, text: string): Promise<boolean> {
+/** Send, or queue while it works (the Mac sends it when the turn ends). Undefined: it went, or its
+ * row says it got there; else why not. `again`: a kept message sent again, under its own id. */
+export async function sendMessage(id: string, text: string, again = false): Promise<string | undefined> {
   const t = text.trim();
-  if (!t || !api) return false;
+  const api = apiAt(id);
+  if (!t) return undefined;
+  if (!api) return "Its Mac is no longer paired.";
   written.add(id);
   // Writing to an agent takes it back from Shepherd.
   takeBack(id);
-  const again = lost && lost.id === id && lost.text === t && Date.now() - lost.ms < 5 * 60_000 ? lost : undefined;
-  const mid = again?.mid ?? newMid();
-  const sentMs = again?.sentMs ?? Date.now();
-  const after = again ? again.after : untracked(chats)[id]?.at(-1)?.id;
-  lost = undefined;
+  const held = lost.find((l) => sameAgent(l.id, id) && l.text === t && (again || Date.now() - l.ms < 5 * 60_000));
+  lost = lost.filter((l) => l !== held);
+  const mid = held?.mid ?? newMid();
+  const sentMs = held?.sentMs ?? Date.now();
+  const after = held ? held.after : untracked(chats)[id]?.at(-1)?.id;
   // (Not a command or a shell line: no row says it got there, and a second one is meant.)
-  const failed = () => {
-    if (/^[/!]/.test(t)) return;
-    lost = { id, text: t, mid, ms: Date.now(), sentMs, after };
+  const rowless = /^[/!]/.test(t);
+  const l: Attempt = { id, text: t, mid, ms: Date.now(), sentMs, after };
+  if (!rowless) awaited = [...awaited.slice(-49), l];
+  const failed = (e: unknown) => {
+    const why = untracked(() => errorText(e, id));
+    if (rowless) return why;
     forgetArrived(id);
+    // The same words sent again meanwhile, with no row yet: the one that came was theirs.
+    const twin = l.arrived ? awaited.find((x) => sameAgent(x.id, id) && words(x.text) === words(t)) : undefined;
+    if (l.arrived && !twin) return undefined;
+    awaited = awaited.filter((x) => x !== l && x !== twin);
+    if (twin) twin.arrived = true;
+    l.arrived = undefined;
+    l.ms = Date.now();
+    lost = [...lost, l];
+    return why;
   };
   const a = untracked(agentsById)[id];
   // (Antigravity's waiting plan, put aside or not: a message is the reply to it, and its queue waits for that.)
   const planWaits = a?.provider === "agy" && (a.state === "blocked" || a.state === "done") && /^Approve plan\b/i.test(a.statusMsg ?? "");
   if (a && !planWaits && (a.state === "working" || a.state === "starting" || (a.queued?.length ?? 0) > 0)) {
-    const r = await run("Couldn't queue the message", () => api!.queue(id, t, mid));
-    if (r === undefined) failed();
-    if (r !== undefined) toast("Queued: it goes when the turn ends.");
-    return r !== undefined;
+    try {
+      await api.queue(id, t, mid);
+      toast("Queued: it goes when the turn ends.");
+      return undefined;
+    } catch (e) {
+      return failed(e);
+    }
   }
   const key = ++sendKeys;
   sending.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text: t }] }));
-  const r = await run("Couldn't send", () => api!.send(id, t, mid));
   // Shown until the transcript's own row comes (onItems), or at most 15 s; at once if it failed.
   const drop = () => sending.update((m) => ({ ...m, [id]: (m[id] ?? []).filter((x) => x.key !== key) }));
-  if (r === undefined) {
-    failed();
+  try {
+    await api.send(id, t, mid);
+    setTimeout(drop, 15_000);
+    return undefined;
+  } catch (e) {
     drop();
-    return false;
+    return failed(e);
   }
-  setTimeout(drop, 15_000);
-  return true;
 }
 
-export const interrupt = (id: string) => run("Couldn't stop", () => api!.interrupt(id));
-export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => run("Couldn't answer", () => api!.pressKeys(id, keys, option, text, question));
-export const stopAgent = (id: string) => run("Couldn't stop", () => api!.stop(id));
-export const resumeAgent = (id: string) => run("Couldn't resume", () => api!.resume(id));
-export const markUnread = (id: string) => run("Couldn't mark as unread", () => api!.unread(id));
+export const interrupt = (id: string) => run("Couldn't stop", id, (api) => api.interrupt(id));
+export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => run("Couldn't answer", id, (api) => api.pressKeys(id, keys, option, text, question));
+export const stopAgent = (id: string) => run("Couldn't stop", id, (api) => api.stop(id));
+export const resumeAgent = (id: string) => run("Couldn't resume", id, (api) => api.resume(id));
+export const markUnread = (id: string) => run("Couldn't mark as unread", id, (api) => api.unread(id));
 
 function patch(id: string, p: Partial<Agent>) {
   agentsById.update((m) => (m[id] ? { ...m, [id]: { ...m[id], ...p } } : m));
@@ -521,33 +899,36 @@ function patch(id: string, p: Partial<Agent>) {
 export async function renameAgent(id: string, title: string) {
   const before = untracked(agentsById)[id]?.title;
   if (title.trim()) patch(id, { title: title.trim() });
-  const r = await run("Couldn't rename", () => api!.rename(id, title));
+  const r = await run("Couldn't rename", id, (api) => api.rename(id, title));
   if (r === undefined && before !== undefined) patch(id, { title: before });
 }
 export async function pinAgent(id: string, pinned: boolean) {
   patch(id, { pinned: pinned || undefined });
-  const r = await run(pinned ? "Couldn't pin" : "Couldn't unpin", () => api!.pin(id, pinned));
+  const r = await run(pinned ? "Couldn't pin" : "Couldn't unpin", id, (api) => api.pin(id, pinned));
   if (r === undefined) patch(id, { pinned: !pinned || undefined });
 }
 
 export async function createAgent(p: CreateParams): Promise<Agent | undefined> {
-  const a = await run("Couldn't start the agent", () => api!.create(p));
-  if (a) agentsById.update((m) => ({ ...m, [a.id]: a }));
+  const a = await run("Couldn't start the agent", p.machine, (api) => api.create(p));
+  if (a && apiAt(a.id)) agentsById.update((m) => ({ ...m, [a.id]: a }));
   return a;
 }
-export async function createThread(title: string): Promise<Agent | undefined> {
-  const a = await run("Couldn't make the thread", () => api!.createThread(title));
-  if (a) {
-    agentsById.update((m) => ({ ...m, [a.id]: a }));
-    refreshThreadsSoon();
+export async function createThread(title: string, m: Mac): Promise<Agent | undefined> {
+  const a = await run("Couldn't make the thread", appId(m.key, ""), (api) => api.createThread(title));
+  if (a && current(m)) {
+    agentsById.update((x) => ({ ...x, [a.id]: a }));
+    refreshThreadsSoon(m);
   }
   return a;
 }
+/** The Macs that can make a thread now. */
+export const onlineMacs = () => macs().filter(online);
 
 const listsCache = signal<Record<string, ProviderLists>>({});
 export const providerLists = (machine: string) => listsCache()[machine];
 export async function loadProviders(machine: string) {
-  const r = await api?.providers(isLocalSlug(machine) ? undefined : machine).catch(() => null);
+  const r = await apiAt(machine)?.providers(machine).catch(() => null);
   if (r) listsCache.update((m) => ({ ...m, [machine]: r }));
 }
-export const projectsOn = (machine: string) => api?.projects(isLocalSlug(machine) ? undefined : machine).catch(() => []) ?? Promise.resolve([]);
+/** Null: it couldn't say. */
+export const projectsOn = (machine: string) => apiAt(machine)?.projects(machine).catch(() => null) ?? Promise.resolve(null);

@@ -1,12 +1,12 @@
-// New Agent, in a bottom sheet: which machine (the Mac or one it reaches), which folder (that
+// New Agent, in a bottom sheet: which machine (a Mac or one it reaches), which folder (that
 // machine's projects), which CLI (Claude Code, Codex, Pi, Antigravity; never a terminal), its model, mode and
 // effort (that machine's own lists), and the first message.
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input, Sheet } from "nsh/base";
-import { isLocalSlug, type CreateParams } from "../mac";
+import type { CreateParams } from "../mac";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/types";
-import { createAgent, loadProviders, machineName, machines, projectsOn, providerLists, status } from "../store";
-import { Button, Pill } from "../ui/kit";
+import { canStart, createAgent, dropBlank, loadProviders, machineName, projectsOn, providerLists, several, startable, startChoices, toast } from "../store";
+import { Button, IconButton, Pill } from "../ui/kit";
 
 type Cli = Exclude<ProviderId, "shell">;
 const CLIS: Cli[] = ["claude", "codex", "pi", "agy"];
@@ -30,32 +30,51 @@ function Choices<T extends string>(props: { title: string; options: { id: T; lab
 }
 
 export function NewAgentSheet(props: { open: boolean; onClose: () => void; onStarted: (id: string) => void }) {
-  const machine = signal("local");
+  const machine = signal("");
   const folder = signal<string | undefined>(undefined);
   const cli = signal<Cli>("claude");
   const model = signal<string | undefined>(undefined);
   const mode = signal<string | undefined>(undefined);
   const effort = signal<string | undefined>(undefined);
   const prompt = signal("");
+  /** First messages whose start failed after others were typed. */
+  const unstarted = signal<string[]>([]);
   const folders = signal<{ path: string; name: string }[]>([]);
+  const looking = signal(false);
+  /** The folders didn't come, though the machine is there. */
+  const failed = signal(false);
+  const tries = signal(0);
   const busy = signal(false);
 
-  // The Mac and every machine it reaches now.
-  const reachable = () => [
-    { id: "local", label: machineName("local") },
-    ...machines()
-      .filter((m) => !isLocalSlug(m.slug) && m.state === "online")
-      .map((m) => ({ id: m.slug, label: m.name })),
-  ];
+  const ready = () => !!machine() && canStart(machine());
   effect(() => {
-    if (!props.open) return;
+    if (props.open && !untracked(ready)) machine.set(untracked(startable)[0]?.id ?? "");
+  });
+  // Its folders, once per opening and machine; asked again when a drop cut the answer short.
+  let asked = 0;
+  let foldersOf = "";
+  effect(() => {
+    if (!props.open) return void (foldersOf = "");
     const m = machine();
+    const up = ready();
+    void tries();
+    if (foldersOf === m) return;
+    // From here the list held is no one's, until this machine answers.
+    foldersOf = "";
+    failed.set(false);
     folder.set(undefined);
+    folders.set([]);
+    looking.set(up);
+    const n = ++asked;
+    if (!up) return;
     void loadProviders(m);
     void projectsOn(m).then((list) => {
-      if (machine() !== m) return;
-      folders.set(list ?? []);
-      if (list?.length) folder.set(list[0].path);
+      if (n !== asked || machine() !== m) return;
+      looking.set(false);
+      if (!list) return failed.set(true);
+      foldersOf = m;
+      folders.set(list);
+      if (list.length) folder.set(list[0].path);
     });
   });
   // A different CLI or machine: its own lists, so the picks start over.
@@ -83,16 +102,37 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
   effect(() => {
     if (lists() && !clis().includes(cli())) cli.set("claude");
   });
+  // Closed while one starts: the sheet is free for the next, and the late one opens nothing.
+  let opening = 0;
+  effect(() => {
+    if (props.open) return;
+    opening++;
+    if (!untracked(busy)) return;
+    busy.set(false);
+    // It still starts there: its words aren't left to start a second one.
+    prompt.set("");
+    toast("Still starting it…");
+  });
   const start = async () => {
     const cwd = folder();
-    if (!cwd || busy() || !clis().includes(cli())) return;
+    if (!cwd || busy() || !ready() || !clis().includes(cli())) return;
     busy.set(true);
-    const p: CreateParams = { provider: cli(), cwd, machine: isLocalSlug(machine()) ? undefined : machine() };
+    const mine = opening;
+    const p: CreateParams = { provider: cli(), cwd, machine: machine() };
     if (model()) p.model = model();
     if (mode()) p.mode = mode();
     if (effort()) p.effort = effort();
     if (prompt().trim()) p.prompt = prompt().trim();
     const a = await createAgent(p);
+    if (mine !== opening) {
+      if (a && !p.prompt) dropBlank(a.id);
+      else if (a) toast(`Started on ${machineName(p.machine)}: ${a.title}`);
+      if (!a && p.prompt) {
+        if (!prompt()) prompt.set(p.prompt);
+        else unstarted.update((l) => [...l, p.prompt!]);
+      }
+      return;
+    }
     busy.set(false);
     if (!a) return;
     prompt.set("");
@@ -104,7 +144,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
       onOpenChange={(e) => !e.open && props.onClose()}
       accessibilityLabel="New Agent"
       closeOnSwipe
-      popupClass="rounded-t-[20px] bg-popover pb-[env(safe-area-inset-bottom)] max-h-[92%]"
+      popupClass="w-full max-w-[640px] mx-auto rounded-t-[20px] bg-popover pb-[env(safe-area-inset-bottom)] max-h-[92%]"
       backdropClass="bg-scrim"
     >
       <View class="h-[52px] flex-row items-center px-2">
@@ -117,7 +157,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
         <View class="w-[76px]" />
       </View>
       <Scroll class="shrink" contentClass="gap-5 px-4 pb-4" keyboardShouldPersistTaps="handled">
-        <Choices title="Machine" options={reachable()} value={machine()} onChange={(v) => v && machine.set(v)} />
+        <Choices title="Machine" options={startChoices(machine())} value={machine()} onChange={(v) => v && machine.set(v)} />
         <View class="gap-2">
           <Text role="header" class="px-1 text-[13px] font-medium uppercase text-muted-foreground">
             Folder
@@ -145,7 +185,14 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
               )}
             </Each>
             <If when={!folders().length}>
-              <Text class="px-4 py-3 text-[15px] text-muted-foreground">No projects on {machineName(machine())} yet.</Text>
+              <If when={failed() && ready()} else={
+                <Text class="px-4 py-3 text-[15px] text-muted-foreground">{looking() ? "Loading…" : !ready() ? `${machineName(machine())} is offline.` : `No projects on ${machineName(machine())} yet.`}</Text>
+              }>
+                <View role="button" accessibilityLabel="Load Folders Again" onPress={() => tries.set(tries() + 1)} class="min-h-[44px] flex-row items-center gap-2 px-4 active:bg-pressed">
+                  <Text class="min-w-0 flex-1 text-[15px] text-muted-foreground">{`${machineName(machine())}'s folders didn't load.`}</Text>
+                  <Text class="text-[15px] text-primary">Try Again</Text>
+                </View>
+              </If>
             </If>
           </View>
         </View>
@@ -171,8 +218,24 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
             onChange={(e) => prompt.set(e.value)}
             class="min-h-[88px] rounded-[12px] bg-field border border-input px-3.5 py-2.5 text-[16px] text-foreground"
           />
+          <Each of={unstarted()} key="index">
+            {(t, i) => (
+              <View accessibilityLabel={`Not started: ${t()}`} class="flex-row items-center gap-2 rounded-[12px] bg-danger-tint py-1.5 pl-3 pr-1">
+                <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
+                <View class="min-w-0 flex-1">
+                  <Text class="text-[13px] font-semibold text-foreground">Not started</Text>
+                  <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>{t()}</Text>
+                </View>
+                {/* Changes places with what is typed. */}
+                <View role="button" accessibilityLabel="Use This Message" onPress={() => { const now = prompt(), kept = t(), at = i(); prompt.set(kept); unstarted.update((l) => (now.trim() ? l.map((x, n) => (n === at ? now : x)) : l.filter((_, n) => n !== at))); }} class="min-h-[44px] justify-center px-2">
+                  <Text class="text-[14px] font-semibold text-primary">Use</Text>
+                </View>
+                <IconButton icon="close" label="Discard Message" onPress={() => { const at = i(); unstarted.update((l) => l.filter((_, n) => n !== at)); }} />
+              </View>
+            )}
+          </Each>
         </View>
-        <Button label="Start" busy={busy()} disabled={!folder() || !clis().includes(cli()) || status().state !== "online"} onPress={() => void start()} />
+        <Button label={several() && machine() ? `Start on ${machineName(machine())}` : "Start"} busy={busy()} disabled={!folder() || !clis().includes(cli()) || !ready()} onPress={() => void start()} />
       </Scroll>
     </Sheet>
   );

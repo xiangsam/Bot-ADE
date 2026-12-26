@@ -21,7 +21,7 @@ test("threads, then agents grouped by machine with their state cues", async () =
   expect(app.shows("label:Deploy the site, Needs you")).toBe(true);
   expect(app.shows("label:Port the parser, Working")).toBe(true);
   expect(app.texts()).not.toContain("Remote shell");
-  for (const m of ["agents.list", "machines.list", "hello", "threads.list"]) expect(readout(app, "calls").split(" ")).toContain(m);
+  for (const m of ["agents.list", "machines.list", "threads.list"]) expect(readout(app, "calls").split(" ")).toContain(m);
 });
 
 test("offline: the banner says so with Try Again, Send is off; back online on return to the foreground", async () => {
@@ -30,7 +30,7 @@ test("offline: the banner says so with Try Again, Send is off; back online on re
   await app.press("Play offline");
   await app.waitFor("text:Try Again");
   expect(app.texts().some((t) => t.startsWith("Offline"))).toBe(true);
-  expect(app.shows("text:Couldn't reach the relay.")).toBe(true);
+  expect(app.shows("text:/^Couldn't reach the relay. Retrying in/")).toBe(true);
   expect(app.enabled("label:New Agent")).toBe(false);
   // Into a chat while offline: it says so, and the composer can't send.
   await app.press("label:Fix the login form, Idle");

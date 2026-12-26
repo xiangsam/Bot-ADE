@@ -3,13 +3,15 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Icon, type IconName } from "./Icon";
+import { wide } from "./layout";
 import { pressClass } from "./motion";
 import { tint, type ColorRole } from "./theme";
 
-/** The top of a page, under the status bar: back, a title (and a line under it), actions. */
+/** The top of a page, under the status bar: back, a title (and a line under it), actions. On a wide
+ * window no line under it: the one beside the list is enough. */
 export function Header(props: { title: string; subtitle?: string; onBack?: () => void; backLabel?: string; right?: JSX.Element; large?: boolean }) {
   return (
-    <View class="pt-[env(safe-area-inset-top)] bg-background border-b border-line">
+    <View class={`pt-[env(safe-area-inset-top)] bg-background ${wide() ? "" : "border-b border-line"}`}>
       <View class="min-h-[48px] flex-row items-center gap-1 px-2">
         <If when={props.onBack}>
           <IconButton icon="chevron-left" label={props.backLabel ?? "Back"} onPress={() => props.onBack?.()} />
@@ -100,11 +102,11 @@ export function Pill(props: { text: string; tone?: "plain" | "info" | "warning" 
 }
 
 /** An inset grouped section, as iOS Settings lays them out. */
-export function Section(props: { title?: string; footer?: string; children: JSX.Element; label?: string }) {
+export function Section(props: { title?: string; footer?: string; children: JSX.Element; label?: string; /** The title is a name: kept as it is written. */ named?: boolean }) {
   return (
     <View class="gap-1.5 px-4">
       <If when={props.title}>
-        <Text role="header" class="px-3 pt-4 text-[13px] font-medium uppercase text-muted-foreground">
+        <Text role="header" class={`px-3 pt-4 font-medium ${props.named ? "text-[15px] text-foreground" : "text-[13px] uppercase text-muted-foreground"}`}>
           {props.title}
         </Text>
       </If>
@@ -119,13 +121,25 @@ export function Section(props: { title?: string; footer?: string; children: JSX.
 }
 
 /** One line of a Section: a label and its value. */
-export function InfoRow(props: { label: string; value: string; mono?: boolean; last?: boolean }) {
+export function InfoRow(props: { label: string; value: string; mono?: boolean; last?: boolean; note?: string }) {
   return (
     <View class={`min-h-[44px] justify-center gap-0.5 px-4 py-2.5 ${props.last ? "" : "border-b border-line"}`}>
       <Text class="text-[13px] text-muted-foreground">{props.label}</Text>
       <Text class={`${props.mono ? "font-mono text-[13px]" : "text-[16px]"} text-foreground`}>
         {props.value}
       </Text>
+      <If when={props.note}>
+        <Text class="text-[13px] leading-[18px] text-muted-foreground">{props.note}</Text>
+      </If>
+    </View>
+  );
+}
+
+/** The last line of a Section: something it does. */
+export function ActionRow(props: { label: string; destructive?: boolean; onPress: () => void }) {
+  return (
+    <View role="button" accessibilityLabel={props.label} onPress={props.onPress} class="min-h-[44px] justify-center px-4 py-2.5 active:bg-pressed">
+      <Text class={`text-[16px] ${props.destructive ? "text-destructive" : "text-primary"}`}>{props.label}</Text>
     </View>
   );
 }

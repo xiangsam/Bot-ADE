@@ -1,6 +1,6 @@
-# Shepherd on your iPhone
+# Shepherd on your iPhone or iPad
 
-An iPhone can pair with your Mac and drive Shepherd from anywhere. From the phone you can see your agents and Shepherd's threads, read their chats as they happen, answer their questions, send and queue messages, and start new coding agents. That covers the agents on this Mac and those on the machines the Mac is paired with ([remote.md](remote.md)).
+An iPhone or iPad can pair with your Mac, or with several Macs, and drive Shepherd from anywhere. From the phone you can see your agents and Shepherd's threads, read their chats as they happen, answer their questions, send and queue messages, and start new coding agents. That covers the agents on this Mac and those on the machines the Mac is paired with ([remote.md](remote.md)).
 
 The phone dials your Mac through your own relay ([relay.md](relay.md)), the same one your machines use. The Mac hosts a route of its own there, as `ade-core serve` does on a Linux machine, and traffic is encrypted end to end between the phone and the Mac.
 
@@ -28,13 +28,22 @@ The Mac connects to the relay only while Phone access is on. It reconnects by it
 
 ## Pair an iPhone
 
-1. Click **Pair iPhone…**. The sheet shows a QR code, this Mac's key ("sha256:…") and how long the code is good for (5 minutes).
+1. Click **Pair iPhone…** (for an iPad too). The sheet shows a QR code, this Mac's key ("sha256:…") and how long the code is good for (5 minutes).
 2. On the iPhone, point the Camera at the code and open the link (`ade://pair#…`). The Shepherd app shows the Mac's name and key: check that the key is the one on the Mac's sheet, then pair.
 3. The sheet says **Paired: <phone>** and closes. The phone is listed under **Paired phones**.
 
 **Copy Link** puts the same link on the clipboard, for a phone that can't scan the screen. Shepherd writes the clipboard only when you click it.
 
 A code works once. Anyone who has the code or the link before it is used can pair with it, so treat it like a password until it expires.
+
+## Several Macs
+
+A phone can pair with more than one Mac. Turn on Phone access on each, then in the phone app choose **Settings ▸ Pair Another Mac**, or point the Camera at the other Mac's code. The Macs can share a relay or use different ones, and they learn nothing of each other.
+
+- Home lists each Mac's agents, then those of the machines it reaches. A machine paired with several of your Macs is listed once, and the phone reaches it through whichever Mac is online.
+- The Inbox is every Mac's Shepherd in one timeline, and each message says which Mac it came from. A reply goes to that Mac. For a new message, choose the Mac above the field.
+- When one Mac sleeps, its own agents, its Shepherd and threads, and the machines that no other Mac reaches are out of reach. The rest goes on.
+- Pairing with the same Mac again replaces the old pairing in the app. The Mac still lists the old one under **Paired phones** until you remove it.
 
 ## Remove a phone
 

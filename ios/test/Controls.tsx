@@ -2,7 +2,7 @@
 // Mac would send ("Play …").
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { callNames, calls, mac, pairedWith, vaultHas } from "./fake-mac";
+import { callNames, calls, closed, fakes, mac, pairedWith, slowPairing, vaultHas } from "./fake-mac";
 
 const Control = (props: { label: string; run: () => void }) => (
   <BaseButton onPress={props.run} accessibilityLabel={props.label} class="h-[14px] px-1">
@@ -23,6 +23,32 @@ export function Controls() {
       <Control label="Play plan" run={() => mac?.plan()} />
       <Control label="Play online" run={() => mac?.goOnline()} />
       <Control label="Play stream a1" run={() => mac?.stream("a1")} />
+      <Control label="Play Laptop gone after its folders" run={() => fakes.Laptop && (fakes.Laptop.leaves = true)} />
+      <Control label="Play Laptop works" run={() => fakes.Laptop?.set("bot1", { state: "working" })} />
+      <Control label="Play Laptop asks" run={() => fakes.Laptop?.set("bot1", { state: "blocked" })} />
+      <Control label="Play Studio works" run={() => fakes.Studio?.set("bot1", { state: "working" })} />
+      <Control label="Play Studio loses sends" run={() => fakes.Studio && (fakes.Studio.loses = true)} />
+      <Control label="Play Studio start fails" run={() => fakes.Studio && (fakes.Studio.startFails = true)} />
+      <Control label="Play Laptop drops the parser" run={() => fakes.Laptop?.remove("bb:b1")} />
+      <Control label="Play removes Release notes" run={() => fakes.Studio?.remove("bot3")} />
+      <Control label="Play removes Laptop's Shepherd" run={() => fakes.Laptop?.remove("bot1")} />
+      <Control label="Play removes Studio's Shepherd" run={() => fakes.Studio?.remove("bot1")} />
+      <Control label="Play slow folders" run={() => fakes.Laptop && (fakes.Laptop.slow = true)} />
+      <Control label="Play Studio answers late" run={() => fakes.Studio && (fakes.Studio.late = true)} />
+      <Control label="Play pairing fails" run={() => (slowPairing.fails = true)} />
+      <Control
+        label="Play busy"
+        run={() => {
+          let n = 0;
+          const t = setInterval(() => (++n > 40 ? clearInterval(t) : fakes.Laptop?.set("a1", { activityMs: Date.now() })), 200);
+        }}
+      />
+      <Control label="Play slow pairing" run={() => (slowPairing.on = true)} />
+      <Text class="text-[1px] opacity-0">{`mids: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.queue").map((c) => c.p.mid))}`}</Text>
+      <Text class="text-[1px] opacity-0">{`sent: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.create" || c.m === "agents.queue").map((c) => [c.mac, c.p.id ?? c.p.machine ?? "", c.p.text ?? c.p.cwd]))}`}</Text>
+      <Text class="text-[1px] opacity-0">{`seen: ${JSON.stringify(calls().filter((c) => c.m === "agents.seen").map((c) => [c.mac, c.p.id]))}`}</Text>
+      <Text class="text-[1px] opacity-0">{`marked: ${JSON.stringify(calls().filter((c) => c.m === "inbox.markDecision").map((c) => [c.mac, c.p.key]))}`}</Text>
+      <Text class="text-[1px] opacity-0">{`closed: ${closed().join(" ") || "-"}`}</Text>
       <Text class="text-[1px] opacity-0">{`vault: ${vaultHas()}`}</Text>
     </View>
   );

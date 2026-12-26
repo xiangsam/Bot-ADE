@@ -32,7 +32,7 @@ export interface HelloReply {
 
 export function checkHello(r: HelloReply, name = "the Mac"): HelloReply {
   if (!r || typeof r.proto !== "number" || typeof r.minProto !== "number") throw new RemoteError("incompatible", `${name} didn't say which version it speaks.`);
-  if (r.minProto > PROTO) throw new RemoteError("incompatible", `Update Shepherd on this iPhone: ${name} needs a newer one.`);
+  if (r.minProto > PROTO) throw new RemoteError("incompatible", `Update Shepherd on this device: ${name} needs a newer one.`);
   if (r.proto < MIN_PROTO) throw new RemoteError("incompatible", `Update Shepherd on ${name}.`);
   return r;
 }

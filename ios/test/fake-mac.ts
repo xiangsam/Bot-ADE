@@ -1,6 +1,7 @@
 // A scripted Mac for the phone's tests: a MacLink that answers the Mac core's methods in process
 // (no relay, no crypto) with this Mac ("Studio") and one machine it reaches ("buildbox"), plus a
-// Connector whose pairing accepts any well-formed link. A harness installs it before it imports
+// Connector whose pairing accepts any well-formed link. A second one ("Laptop") uses the same ids for
+// other agents, and reaches the same buildbox under a name of its own. A harness installs it before it imports
 // the app, then drives it with its own buttons ("Play …").
 import { signal } from "nsh";
 import { setConnector, setVault } from "../src/connector";
@@ -24,9 +25,15 @@ export const RECORD: MacRecord = {
   addedMs: now - 86_400_000,
 };
 
+export const LAPTOP: MacRecord = { ...RECORD, name: "Laptop", sid: "T".repeat(43), dk: "B".repeat(42) + "A", relay: { endpoint: "other.example.net:7440", useTls: true }, device: { ...RECORD.device, id: "d_1111aaaa" } };
+
 const MACHINES: Machine[] = [
   { slug: "local", name: "Studio", state: "local", caps: { reveal: true, openIn: true, pickers: true, clipboard: true } },
-  { slug: "buildbox", name: "buildbox", state: "online", caps: NO_CAPS, os: "Linux" },
+  { slug: "buildbox", name: "buildbox", state: "online", caps: NO_CAPS, os: "Linux", fingerprint: "sha256:buildbox" },
+];
+const LAPTOP_MACHINES: Machine[] = [
+  { ...MACHINES[0], name: "Laptop" },
+  { ...MACHINES[1], slug: "bb" },
 ];
 
 const agent = (a: Partial<Agent> & Pick<Agent, "id" | "title">): Agent => ({
@@ -67,6 +74,23 @@ function initialAgents(): Agent[] {
   ];
 }
 
+function laptopAgents(): Agent[] {
+  return [
+    agent({ id: "bot1", title: "Shepherd", role: "bot", thread: { kind: "general" }, cwd: "/Users/me/.ade/bot", project: "bot", unread: true, activityMs: now - 4_000, lastText: "The cache is tuned." }),
+    agent({ id: "bot2", title: "cache", role: "bot", thread: { kind: "project", project: "cache" }, activityMs: now - 25_000 }),
+    agent({ id: "a1", title: "Tune the cache", project: "cache", provider: "codex", providerLabel: "Codex" }),
+    agent({ id: "bb:b1", title: "Port the parser", machine: "bb", provider: "codex", providerLabel: "Codex", state: "working", activity: "Reading the lexer", activityMs: now - 15_000 }),
+  ];
+}
+const LAPTOP_CHATS: Record<string, ChatItem[]> = {
+  a1: [{ id: "u1", kind: "user", text: "Tune the cache" }, { id: "r1", kind: "assistant", text: "It keeps **twice** as much." }],
+  bot1: [
+    { id: "u1", kind: "user", text: "How is the cache?" },
+    { id: "t1", kind: "tool", name: "Bash", title: "ade dispatch", detail: "ade dispatch cache", status: "done", result: '{"id": "0a1b2c3d"}' },
+    { id: "r1", kind: "assistant", text: "The cache is tuned. Which option do you want next?" },
+  ],
+};
+
 const CHATS: Record<string, ChatItem[]> = {
   a1: [
     { id: "u1", kind: "user", text: "Fix the login form" },
@@ -90,23 +114,45 @@ const CHATS: Record<string, ChatItem[]> = {
   bot3: [{ id: "n1", kind: "assistant", text: "Option A: ship the notes today. Option B: wait for the parser fix." }],
 };
 
-export const calls = signal<{ m: string; p: any }[]>([]);
+export const calls = signal<{ m: string; p: any; mac: string }[]>([]);
 export const callNames = () => calls().map((c) => c.m);
-export const vault = memoryVault(null);
+export const vault = memoryVault();
 
 type Fn = (d: any) => void;
 
+/** The fake Macs by name, and those whose link was closed. */
+export const fakes: Record<string, FakeMac> = {};
+export const closed = signal<string[]>([]);
+
 export class FakeMac implements MacLink {
-  agents = initialAgents();
-  chats: Record<string, ChatItem[]> = JSON.parse(JSON.stringify(CHATS));
+  name: string;
+  agents: Agent[];
+  machines: Machine[];
+  chats: Record<string, ChatItem[]>;
   decisions: Record<string, number> = {};
   managed = new Set<string>();
   #st: LinkStatus = { state: "connecting", since: Date.now() };
   #ev = new Map<string, Set<Fn>>();
   #stFns = new Set<(s: LinkStatus) => void>();
   kicks = 0;
+  /** Its next send arrives, but the answer is lost after a moment. */
+  loses = false;
+  /** Its next send arrives and shows, but the call fails after it. */
+  late = false;
+  /** Its folders take a while. */
+  slow = false;
+  /** Its next start fails after a moment. */
+  startFails = false;
+  /** Goes offline once its folders were asked for. */
+  leaves = false;
 
-  constructor() {
+  constructor(name = "Studio") {
+    const laptop = name === "Laptop";
+    this.name = name;
+    this.agents = laptop ? laptopAgents() : initialAgents();
+    this.machines = laptop ? LAPTOP_MACHINES : MACHINES;
+    this.chats = JSON.parse(JSON.stringify(laptop ? LAPTOP_CHATS : CHATS));
+    fakes[name] = this;
     setTimeout(() => this.goOnline(), 30);
   }
 
@@ -127,7 +173,10 @@ export class FakeMac implements MacLink {
     this.kicks++;
     if (this.#st.state === "offline") setTimeout(() => this.goOnline(), 20);
   }
-  close() {}
+  close() {
+    closed.update((l) => [...l, this.name]);
+    this.#set({ state: "offline", since: Date.now() });
+  }
 
   emit(ev: string, d: any) {
     for (const f of this.#ev.get(ev) ?? []) f(d);
@@ -149,6 +198,14 @@ export class FakeMac implements MacLink {
     this.#set({ state: "offline", since: Date.now(), error: "Couldn't reach the relay.", retryAt: Date.now() + 8_000 });
   }
 
+  /** One agent's news, or its end. */
+  set(id: string, p: Partial<Agent>) {
+    this.#update(id, p);
+  }
+  remove(id: string) {
+    this.agents = this.agents.filter((a) => a.id !== id);
+    this.emit("agent.removed", { id });
+  }
   #agent(id: string) {
     return this.agents.find((a) => a.id === id)!;
   }
@@ -171,16 +228,33 @@ export class FakeMac implements MacLink {
 
   async call<T = any>(m: string, p: Record<string, unknown> = {}): Promise<T> {
     if (this.#st.state !== "online") throw Object.assign(new Error("Your Mac is offline."), { kind: "machine_offline" });
-    calls.update((l) => [...l, { m, p }]);
+    calls.update((l) => [...l, { m, p, mac: this.name }]);
     const id = String(p.id ?? "");
+    if (m === "agents.send" && this.late) {
+      this.late = false;
+      this.emit("chat.items", { id, items: [{ id: "u9", kind: "user", text: String(p.text) }] });
+      await new Promise((res) => setTimeout(res, 500));
+      throw Object.assign(new Error("timeout"), { kind: "timeout" });
+    }
+    if (m === "agents.create" && this.startFails) {
+      this.startFails = false;
+      await new Promise((res) => setTimeout(res, 900));
+      throw Object.assign(new Error("The CLI didn't start."), { kind: "failed" });
+    }
+    if (m === "projects.list" && this.slow) await new Promise((res) => setTimeout(res, 600));
+    if ((m === "agents.send" || m === "agents.queue") && this.loses) {
+      this.loses = false;
+      await new Promise((res) => setTimeout(res, 600));
+      throw Object.assign(new Error("timeout"), { kind: "timeout" });
+    }
     const r = ((): unknown => {
       switch (m) {
         case "hello":
-          return { connected: true, machines: MACHINES };
+          return { connected: true, machines: this.machines };
         case "agents.list":
           return this.agents;
         case "machines.list":
-          return MACHINES;
+          return this.machines;
         case "threads.list":
           return this.agents
             .filter((a) => a.role === "bot")
@@ -263,17 +337,19 @@ export class FakeMac implements MacLink {
           return a;
         }
         case "projects.list":
-          return p.machine === "buildbox" ? [{ path: "/home/ade/parser", name: "parser" }] : [
+          if (this.leaves) setTimeout(() => this.goOffline(), 50);
+          this.leaves = false;
+          return this.name === "Laptop" && !p.machine ? [{ path: "/Users/me/src/cache", name: "cache" }] : (p.machine === "buildbox" || p.machine === "bb") ? [{ path: "/home/ade/parser", name: "parser" }] : [
             { path: "/Users/me/src/app", name: "app" },
             { path: "/Users/me/src/site", name: "site" },
           ];
         case "providers.models":
-          return p.machine === "buildbox"
+          return (p.machine === "buildbox" || p.machine === "bb")
             ? { codex: { models: [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "medium", "high"] }] } }
             : { claude: { models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }] }, codex: { models: [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "high"] }] }, agy: { models: [{ id: "gemini-4-carbon", label: "Gemini Carbon", efforts: ["low", "medium", "high"] }, { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" }], default: "gemini-4-carbon" } };
         case "providers.modes":
           // (buildbox's core is from before Antigravity: it doesn't name it.)
-          return { claude: { label: "Mode", options: [{ id: "default", label: "Manual" }, { id: "plan", label: "Plan" }] }, ...(p.machine === "buildbox" ? {} : { agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "auto", label: "Auto" }] } }) };
+          return { claude: { label: "Mode", options: [{ id: "default", label: "Manual" }, { id: "plan", label: "Plan" }] }, ...((p.machine === "buildbox" || p.machine === "bb") ? {} : { agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "auto", label: "Auto" }] } }) };
         case "providers.efforts":
           return { claude: [{ id: "high", label: "High" }, { id: "max", label: "Max" }] };
       }
@@ -287,34 +363,37 @@ export class FakeMac implements MacLink {
 export let mac: FakeMac | null = null;
 export const pairedWith = signal<string | null>(null);
 
-/** The fake network side; `paired`: start with a Mac already paired. */
+export const slowPairing = { on: false, fails: false };
+/** The fake network side; `paired`: start with a Mac already paired; `two`: with Laptop too. */
 export const vaultHas = signal<string>("none");
-export function installFakeMac(o: { paired: boolean }) {
-  if (o.paired) void vault.save(RECORD);
-  vaultHas.set(o.paired ? RECORD.name : "none");
+export function installFakeMac(o: { paired: boolean; two?: boolean }) {
+  const names = (l: readonly MacRecord[]) => l.map((r) => r.name).join("+") || "none";
+  void vault.save(o.two ? [RECORD, LAPTOP] : o.paired ? [RECORD] : []);
+  vaultHas.set(names(vault.current()));
   setVault({
     load: () => vault.load(),
-    save: async (r) => {
-      await vault.save(r);
-      vaultHas.set(r.name);
-    },
-    clear: async () => {
-      await vault.clear();
-      vaultHas.set("none");
+    save: async (l) => {
+      await vault.save(l);
+      vaultHas.set(names(l));
     },
   });
   setConnector({
     async pair(link, deviceName) {
       const l = decodeLink(link);
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, slowPairing.on ? 1500 : 20));
+      if (slowPairing.fails) {
+        slowPairing.fails = false;
+        throw Object.assign(new Error("The relay is busy."), { kind: "relay_busy" });
+      }
       if (l.pt === "used") throw Object.assign(new Error("This link was already used. Show a new QR code on your Mac."), { kind: "link_used" });
       pairedWith.set(`${l.name} as ${deviceName}`);
-      mac = new FakeMac();
+      mac = new FakeMac(l.name);
       return { record: { ...RECORD, name: l.name, sid: l.sid, dk: l.dk, relay: l.relay }, link: mac };
     },
-    connect() {
-      mac = new FakeMac();
-      return mac;
+    connect(record) {
+      const m = new FakeMac(record.name);
+      mac ??= m;
+      return m;
     },
   });
 }

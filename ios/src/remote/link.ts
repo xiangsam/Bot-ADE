@@ -36,7 +36,7 @@ const fail = (kind: string, message: string) => new RemoteError(kind, message);
 
 /** The relay's answer before the upgrade, in the phone's words. */
 export function upgradeError(status: number): RemoteError {
-  if (status === 401) return Object.assign(fail("unauthorized", "The relay refused this iPhone's token."), { status });
+  if (status === 401) return Object.assign(fail("unauthorized", "The relay refused this device's token."), { status });
   if (status === 404) return fail("route_offline", "Your Mac isn't connected to the relay.");
   if (status === 503) return fail("route_starting", "Your Mac is just reconnecting to the relay.");
   if (status === 429) return fail("relay_busy", "The relay is busy. Try again in a moment.");
@@ -48,9 +48,9 @@ export function relayUrl(relay: { endpoint: string; useTls: boolean }, sid: stri
 }
 
 function handshakeError(e: ChannelError): RemoteError {
-  if (e.kind === "unauthorized") return fail("unauthorized", "Your Mac refused this iPhone.");
-  if (e.code === 1008 && /Revoked/.test(e.message)) return fail("unauthorized", "Your Mac revoked this iPhone's access.");
-  if (e.kind === "protocol") return fail("identity_changed", "Your Mac's identity changed: it isn't the one this iPhone paired with. Pair again.");
+  if (e.kind === "unauthorized") return fail("unauthorized", "Your Mac refused this device.");
+  if (e.code === 1008 && /Revoked/.test(e.message)) return fail("unauthorized", "Your Mac revoked this device's access.");
+  if (e.kind === "protocol") return fail("identity_changed", "Your Mac's identity changed: it isn't the one this device paired with. Pair again.");
   if (e.kind === "timeout") return fail("relay_unreachable", "Your Mac didn't answer in time.");
   return fail("relay_unreachable", e.message || "The connection closed.");
 }
@@ -90,8 +90,8 @@ async function hello(t: Tunnel, name: string, timeoutMs: number): Promise<HelloR
   } catch (e: any) {
     await new Promise((r) => setTimeout(r, 0));
     t.close(e?.kind === "incompatible" ? 4008 : 1000, e?.kind === "incompatible" ? "incompatible" : "");
-    if (closedWith === 4003) throw Object.assign(fail("unauthorized", "Your Mac refused this iPhone."), { closedWith });
-    if (closedWith === 4009) throw fail("unauthorized", "Your Mac revoked this iPhone's access.");
+    if (closedWith === 4003) throw Object.assign(fail("unauthorized", "Your Mac refused this device."), { closedWith });
+    if (closedWith === 4009) throw fail("unauthorized", "Your Mac revoked this device's access.");
     throw e;
   }
 }
@@ -150,7 +150,7 @@ export async function pairWithLink(text: string | PairLink, o: PairOptions): Pro
   }
   if (typeof h.relayToken !== "string" || !h.relayToken || typeof h.device !== "string" || !h.device) {
     t.close(1000, "");
-    throw fail("unauthorized", "Your Mac didn't enroll this iPhone.");
+    throw fail("unauthorized", "Your Mac didn't enroll this device.");
   }
   const record: MacRecord = { v: 1, name: l.name, sid: l.sid, dk: l.dk, relay: l.relay, device: { id: h.device, ...device }, relayToken: h.relayToken, addedMs: now() };
   return { record, tunnel: t, hello: h };

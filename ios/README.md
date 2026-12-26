@@ -1,22 +1,26 @@
-# Shepherd for iPhone
+# Shepherd for iPhone and iPad
 
-An NSH app that pairs with your Mac through your own relay and drives the Mac's core from the phone: its agents, Shepherd's threads, and the other machines the Mac reaches (their agents' ids start with the machine, as in `buildbox:1a2b3c4d`). No terminal, files or git on the phone.
+An NSH app that pairs with your Macs through your own relay and drives each Mac's core from the phone: its agents, Shepherd's threads, and the other machines the Mac reaches (their agents' ids start with the machine, as in `buildbox:1a2b3c4d`). No terminal, files or git on the phone.
 
 ## What's here
 
 | Path | What it is |
 |---|---|
 | `src/remote/` | The protocol, with no NSH imports: the relay link, the Noise XK initiator (`Noise_XK_25519_ChaChaPoly_SHA256`), the framed records, the tunnel's calls and events, pairing links (`ade://pair#…`) and a session that reconnects with backoff. `noise/` and `records.ts` are copies of `core/src/remote`'s; keep them in step. `core/test/remote/phone-client-interop.test.ts` runs this code against the real daemon and relay. |
-| `src/mac.ts` | Every method and event the phone uses on the Mac, with the Mac app's names and params. Change names here when the Mac side's `docs/phone.md` settles them. |
-| `src/platform/` | NSH's WebSocket as the protocol's socket, and where the paired Mac's record is kept. |
-| `src/store.ts` | The app's state, and what it does with the Mac's events. |
-| `src/screens/` | Welcome (pairing), Home, Chat, New Agent (a sheet) and Settings. |
+| `src/mac.ts` | Every method and event the phone uses on the Mac, with the Mac app's names and params. Change names here when the Mac side's `docs/phone.md` settles them. It also puts the Mac's key before every id that comes in and takes it off every id that goes out (`src/lib/ids.ts`): two Macs can use the same ids. |
+| `src/platform/` | NSH's WebSocket as the protocol's socket, where the paired Macs' records are kept, and what this device is called. |
+| `src/store.ts` | The app's state: the paired Macs, each with its own link, and what it does with their events. |
+| `src/screens/` | Welcome (pairing, also of another Mac), Home, Chat, New Agent (a sheet) and Settings. |
 | `src/lib/`, `src/ui/` | Copied from `app/src`: the data types, formatting, prompt kinds, icons, Shepherd's head, the status dot and spinner, the Markdown look. |
-| `test/` | A fake Mac (`fake-mac.ts`) and the harnesses the `*.test.tsx` files open. |
+| `test/` | Two fake Macs (`fake-mac.ts`) and the harnesses the `*.test.tsx` files open. |
 
 Pairing: on the Mac, **Pair iPhone…** shows a QR code. The iPhone's Camera reads it and opens Shepherd with the link, because the app claims the `ade` scheme (`nsh.json` `"schemes"`). **Paste Link**, or the field under it, takes a copied link. Before **Pair**, the app shows the Mac's name, relay and fingerprint, so you can compare the fingerprint with the one the Mac shows. NSH has no QR scanner of its own; the `nsh-extra` camera only takes photos.
 
-The paired Mac's record (its key, route and relay, and this phone's key and relay token) is kept in `pairing/mac.json` in the app's data folder. That folder is created 0700 and sits inside the iOS app sandbox. NSH doesn't expose the keychain yet; when it does, the secrets belong there. **Settings ▸ Forget This Mac** deletes the record. Remove the iPhone on the Mac too.
+The paired Macs' records (each Mac's key, route and relay, and this phone's key and relay token for it) are kept in `pairing/macs.json` in the app's data folder. A `mac.json` from before several Macs is moved into it. That folder is created 0700 and sits inside the iOS app sandbox. NSH doesn't expose the keychain yet; when it does, the secrets belong there. **Settings ▸ Forget** deletes a Mac's record. Remove the iPhone on that Mac too.
+
+Several Macs: **Settings ▸ Pair Another Mac**, or the Camera's link while one is paired. Pairing a Mac again replaces its old pairing. Each Mac has its own connection, and one that is out of reach doesn't hold up the others. With one Mac nothing says which Mac a thing is on; with several, threads, Inbox bubbles, machines and errors do. The Inbox is every Mac's General thread together, and a row over the field picks the Shepherd that hears a new message. A machine that several Macs reach is recognized by its key's fingerprint and listed once.
+
+iPad: when the window is wide enough (700 pt and a regular size class), Home stays beside the open page (`src/App.tsx`). It is the same navigation stack at every width, so turning the iPad or narrowing the window keeps the chat and what you typed.
 
 The app reconnects with backoff (1 s, doubling, up to 30 s). It reconnects at once when it comes back to the foreground, when the network returns, after pull to refresh, and when you tap **Try Again**. While it's offline, the banner and chats say so and Send is off.
 
