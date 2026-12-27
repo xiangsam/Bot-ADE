@@ -38,7 +38,14 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
   const effort = signal<string | undefined>(undefined);
   const prompt = signal("");
   /** First messages whose start failed after others were typed. */
-  const unstarted = signal<string[]>([]);
+  const unstarted = signal<{ text: string; why?: string }[]>([]);
+  /** Why the last start failed. */
+  const failure = signal("");
+  let scroll: { scrollToEnd(o?: { animated?: boolean }): void } | undefined;
+  // It and Start under it come into view.
+  effect(() => {
+    if (failure()) setTimeout(() => scroll?.scrollToEnd({ animated: true }), 50);
+  });
   const folders = signal<{ path: string; name: string }[]>([]);
   const looking = signal(false);
   /** The folders didn't come, though the machine is there. */
@@ -107,6 +114,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
   effect(() => {
     if (props.open) return;
     opening++;
+    failure.set("");
     if (!untracked(busy)) return;
     busy.set(false);
     // It still starts there: its words aren't left to start a second one.
@@ -117,6 +125,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
     const cwd = folder();
     if (!cwd || busy() || !ready() || !clis().includes(cli())) return;
     busy.set(true);
+    failure.set("");
     const mine = opening;
     const p: CreateParams = { provider: cli(), cwd, machine: machine() };
     if (model()) p.model = model();
@@ -125,16 +134,21 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
     if (prompt().trim()) p.prompt = prompt().trim();
     const a = await createAgent(p);
     if (mine !== opening) {
-      if (a && !p.prompt) dropBlank(a.id);
-      else if (a) toast(`Started on ${machineName(p.machine)}: ${a.title}`);
-      if (!a && p.prompt) {
-        if (!prompt()) prompt.set(p.prompt);
-        else unstarted.update((l) => [...l, p.prompt!]);
+      if (typeof a !== "string") {
+        if (!p.prompt) dropBlank(a.id);
+        else toast(`Started on ${machineName(p.machine)}: ${a.title}`);
+        return;
       }
+      const kept = !!p.prompt && !!prompt();
+      if (kept) unstarted.update((l) => [...l, { text: p.prompt!, why: a }]);
+      else if (p.prompt) prompt.set(p.prompt);
+      // Said where it shows: over the page, or in the sheet when it is open again.
+      if (!props.open) toast(`Couldn't start the agent: ${a}`, "error");
+      else if (!kept) failure.set(a);
       return;
     }
     busy.set(false);
-    if (!a) return;
+    if (typeof a === "string") return failure.set(a);
     prompt.set("");
     props.onStarted(a.id);
   };
@@ -156,7 +170,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
         </Text>
         <View class="w-[76px]" />
       </View>
-      <Scroll class="shrink" contentClass="gap-5 px-4 pb-4" keyboardShouldPersistTaps="handled">
+      <Scroll ref={(r) => (scroll = r ?? undefined)} class="shrink" contentClass="gap-5 px-4 pb-4" keyboardShouldPersistTaps="handled">
         <Choices title="Machine" options={startChoices(machine())} value={machine()} onChange={(v) => v && machine.set(v)} />
         <View class="gap-2">
           <Text role="header" class="px-1 text-[13px] font-medium uppercase text-muted-foreground">
@@ -220,14 +234,14 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
           />
           <Each of={unstarted()} key="index">
             {(t, i) => (
-              <View accessibilityLabel={`Not started: ${t()}`} class="flex-row items-center gap-2 rounded-[12px] bg-danger-tint py-1.5 pl-3 pr-1">
+              <View accessibilityLabel={`Not started: ${t().text}`} class="flex-row items-center gap-2 rounded-[12px] bg-danger-tint py-1.5 pl-3 pr-1">
                 <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
                 <View class="min-w-0 flex-1">
-                  <Text class="text-[13px] font-semibold text-foreground">Not started</Text>
-                  <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>{t()}</Text>
+                  <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{t().why ? `Not started: ${t().why}` : "Not started"}</Text>
+                  <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>{t().text}</Text>
                 </View>
                 {/* Changes places with what is typed. */}
-                <View role="button" accessibilityLabel="Use This Message" onPress={() => { const now = prompt(), kept = t(), at = i(); prompt.set(kept); unstarted.update((l) => (now.trim() ? l.map((x, n) => (n === at ? now : x)) : l.filter((_, n) => n !== at))); }} class="min-h-[44px] justify-center px-2">
+                <View role="button" accessibilityLabel="Use This Message" onPress={() => { const now = prompt(), kept = t().text, at = i(); prompt.set(kept); unstarted.update((l) => (now.trim() ? l.map((x, n) => (n === at ? { text: now } : x)) : l.filter((_, n) => n !== at))); }} class="min-h-[44px] justify-center px-2">
                   <Text class="text-[14px] font-semibold text-primary">Use</Text>
                 </View>
                 <IconButton icon="close" label="Discard Message" onPress={() => { const at = i(); unstarted.update((l) => l.filter((_, n) => n !== at)); }} />
@@ -235,6 +249,12 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
             )}
           </Each>
         </View>
+        <If when={failure()}>
+          <View accessibilityLabel={`Couldn't start the agent: ${failure()}`} accessibilityLiveRegion="polite" class="flex-row items-center gap-2 rounded-[12px] bg-danger-tint px-3 py-2.5">
+            <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
+            <Text class="min-w-0 flex-1 text-[13px] text-foreground">{`Couldn't start the agent: ${failure()}`}</Text>
+          </View>
+        </If>
         <Button label={several() && machine() ? `Start on ${machineName(machine())}` : "Start"} busy={busy()} disabled={!folder() || !clis().includes(cli()) || !ready()} onPress={() => void start()} />
       </Scroll>
     </Sheet>

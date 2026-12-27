@@ -951,6 +951,8 @@ export async function rewindTo(id: string, item: string) {
     const r = await run("Couldn't go back", () => core.call("agents.rewind", { id, item }), id);
     // (It didn't: what comes back later is another message.)
     if (r === undefined) goneBack.delete(id);
+    // (The rows after it are gone, and their ids may come again.)
+    else takenRows.delete(id);
   } finally {
     rewindingSig.update(({ [id]: _, ...rest }) => rest);
   }
@@ -2406,41 +2408,65 @@ function forgetArrived(id: string) {
     const at = l.after === "" ? 0 : l.after === undefined ? 0 : items.findIndex((it) => it.id === l.after) + 1;
     // Its place isn't held: the latest rows, by when they were written (clocks a minute apart).
     const since = at > 0 || l.after === "" ? items.slice(at) : items.slice(-12).filter((it) => !(Date.parse(it.ts ?? "") < l.ms - 60_000));
-    const words = sentKey(text);
-    if (since.some((it) => it.kind === "user" && !isBoardItem(it) && (words ? sentKey(it.text).startsWith(words) : (it.images ?? 0) >= paths.length))) lostSends.delete(k);
+    if (since.some((it) => it.kind === "user" && !isBoardItem(it) && saysIt(it, text, paths.length))) lostSends.delete(k);
   }
 }
 
-/** The start of a message as its transcript row shows it, for matching the two. */
-const sentKey = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 80);
-/** Which pending sends the chat's rows now show, and the rows that show them. */
-export function matchSends(pending: readonly PendingSend[], items: readonly ChatItem[]): { done: Set<string>; rows: Set<string> } {
+const oneSpaced = (t: string) => t.replace(/\s+/g, " ").trim();
+/** A row has this message's own words, all of them: "Yes" isn't "Yesterday's log too", and two replies
+ * to one bubble start with the same quote. With files, only their paths may follow; files alone: a row
+ * with as many and no words of its own. */
+function saysIt(it: Extract<ChatItem, { kind: "user" }>, text: string, files: number): boolean {
+  const words = oneSpaced(text);
+  const row = oneSpaced(it.text);
+  if (words && row === words) return true;
+  if (!files || !row.startsWith(words)) return false;
+  const rest = row.slice(words.length);
+  if (words && !rest.startsWith(" ")) return false;
+  const more = splitAttached(rest.replace(/\[Image #\d+\]/g, "").trim());
+  return !more.text && (!!words || (it.images ?? 0) + more.files.length >= files);
+}
+/** A row by its id and time: Antigravity numbers a new conversation's (/clear) from the start again. */
+export const rowKey = (it: ChatItem) => `${it.id} ${(it as { ts?: string }).ts ?? ""}`;
+/** The rows (rowKey) that were a message's, by agent: not taken for another of the same words later. */
+const takenRows = new Map<string, Set<string>>();
+export const takenRowsOf = (id: string): ReadonlySet<string> | undefined => takenRows.get(id);
+/** Which pending sends the chat's rows now show, and the rows that show them. A row is one message's:
+ * first by its words, those on their way before those that failed; then one on its way takes the first
+ * row left after its place, whatever its text (a CLI may rewrite it). One that failed never does: that
+ * row is a later message's, and this one would be gone unsent. `taken`: rows matched before. */
+export function matchSends(pending: readonly PendingSend[], items: readonly ChatItem[], taken?: ReadonlySet<string>): { done: Set<string>; rows: Set<string> } {
   const done = new Set<string>();
   const rows = new Set<string>();
   if (!pending.length) return { done, rows };
   const index = new Map(items.map((it, i) => [it.id, i]));
-  for (const p of pending) {
-    let from = p.after === "" ? 0 : p.after !== undefined && index.has(p.after) ? index.get(p.after)! + 1 : -1;
+  const find = (p: PendingSend, byWords: boolean) => {
+    const from = p.after === "" ? 0 : p.after !== undefined && index.has(p.after) ? index.get(p.after)! + 1 : -1;
     let hit: ChatItem | undefined;
     if (from >= 0) {
-      for (let i = from; i < items.length && !hit; i++) if (items[i].kind === "user" && !isBoardItem(items[i]) && !rows.has(items[i].id)) hit = items[i];
-    } else {
+      for (let i = from; i < items.length && !hit; i++) {
+        const it = items[i];
+        if (it.kind === "user" && !isBoardItem(it) && !rows.has(it.id) && !taken?.has(rowKey(it)) && (!byWords || saysIt(it, p.text, p.paths.length))) hit = it;
+      }
+    } else if (byWords) {
       // Its place is not in the window held: the latest rows, by text (or by images, with none).
-      const k = sentKey(p.text);
       for (let i = items.length - 1; i >= 0 && i >= items.length - 12 && !hit; i--) {
         const it = items[i];
-        if (it.kind !== "user" || rows.has(it.id)) continue;
+        if (it.kind !== "user" || rows.has(it.id) || taken?.has(rowKey(it))) continue;
         // Older than the send: an earlier message of the same words ("continue"), not this one.
         const ms = it.ts ? Date.parse(it.ts) : NaN;
         if (ms < p.ms - 5000) continue;
-        if (k ? sentKey(it.text).startsWith(k) : (it.images ?? 0) > 0) hit = it;
+        if (saysIt(it, p.text, p.paths.length)) hit = it;
       }
     }
-    if (hit) {
-      done.add(p.key);
-      rows.add(hit.id);
-    }
-  }
+    if (!hit) return;
+    done.add(p.key);
+    rows.add(hit.id);
+  };
+  const going = pending.filter((p) => !p.failed);
+  for (const p of going) find(p, true);
+  for (const p of pending) if (p.failed) find(p, true);
+  for (const p of going) if (!done.has(p.key)) find(p, false);
   return { done, rows };
 }
 function dropPending(id: string, keys: Set<string> | string) {
@@ -2457,8 +2483,10 @@ function prunePending(id: string) {
   forgetArrived(id);
   const l = untracked(pendingSends)[id];
   if (!l?.length) return;
-  const { done } = matchSends(l, untracked(chats)[id] ?? []);
+  const items = untracked(chats)[id] ?? [];
+  const { done, rows } = matchSends(l, items, takenRows.get(id));
   if (!done.size) return;
+  takenRows.set(id, new Set([...(takenRows.get(id) ?? []), ...items.filter((it) => rows.has(it.id)).map(rowKey)]));
   // It got there after all: the same words again are a new message.
   for (const p of l) if (done.has(p.key)) lostSends.delete(lostKey(id, p.text, p.paths));
   dropPending(id, done);

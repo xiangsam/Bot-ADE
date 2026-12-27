@@ -137,6 +137,8 @@ export class FakeMac implements MacLink {
   kicks = 0;
   /** Its next send arrives, but the answer is lost after a moment. */
   loses = false;
+  /** How long until that send fails. */
+  lag = 600;
   /** Its next send arrives and shows, but the call fails after it. */
   late = false;
   /** Its folders take a while. */
@@ -202,7 +204,15 @@ export class FakeMac implements MacLink {
   set(id: string, p: Partial<Agent>) {
     this.#update(id, p);
   }
+  #removed?: Agent;
+  /** The agent last removed, there again under its id. */
+  back() {
+    if (!this.#removed) return;
+    this.agents.push(this.#removed);
+    this.emit("agents", { agents: [this.#removed] });
+  }
   remove(id: string) {
+    this.#removed = this.#agent(id);
     this.agents = this.agents.filter((a) => a.id !== id);
     this.emit("agent.removed", { id });
   }
@@ -244,7 +254,7 @@ export class FakeMac implements MacLink {
     if (m === "projects.list" && this.slow) await new Promise((res) => setTimeout(res, 600));
     if ((m === "agents.send" || m === "agents.queue") && this.loses) {
       this.loses = false;
-      await new Promise((res) => setTimeout(res, 600));
+      await new Promise((res) => setTimeout(res, this.lag));
       throw Object.assign(new Error("timeout"), { kind: "timeout" });
     }
     const r = ((): unknown => {

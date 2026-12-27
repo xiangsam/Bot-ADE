@@ -132,11 +132,24 @@ export function offerLink(text: string): boolean {
 export const pairPage = signal(false);
 /** Links opened while another is pairing: offered in turn once that is done. */
 let nextLinks: string[] = [];
+/** Offers the next link that still works; one that doesn't (it expired while it waited) is said. */
+function offerNext(): boolean {
+  for (let next = nextLinks.shift(); next; next = nextLinks.shift()) {
+    if (offerLink(next)) return true;
+    const why = untracked(pairError);
+    pairError.set(null);
+    let name = "";
+    try {
+      name = decodeLink(next, 0).name;
+    } catch {}
+    toast(`Couldn't use ${name ? `${name}'s link` : "the next link"}: ${why}`, "error");
+  }
+  return false;
+}
 /** Cancel on a link: the next one, if any waits. */
 export function skipPending() {
   pending.set(null);
-  const next = nextLinks.shift();
-  if (next) offerLink(next);
+  offerNext();
 }
 /** The pairing page was left: nothing is offered again. */
 export function dropPending() {
@@ -181,8 +194,7 @@ export async function pairPending(): Promise<boolean> {
     return false;
   } finally {
     pairing.set(false);
-    const next = nextLinks.shift();
-    if (next) askToPair(next);
+    if (nextLinks.length && offerNext()) pairAsked.set(true);
   }
 }
 /** A link from outside the pairing screen: shown there, whatever shows now. */
@@ -807,6 +819,8 @@ function forgetArrived(id: string) {
   }
   for (const l of lost.filter((x) => sameAgent(x.id, id) && claims(id, x))) {
     lost = lost.filter((x) => x !== l);
+    // (Of two alike one came, and which isn't known: the other goes as a new message.)
+    for (const x of lost) if (sameAgent(x.id, id) && words(x.text) === words(l.text)) x.mid = newMid();
     batch(() => {
       const row = l.field ? undefined : untracked(unsent).find((u) => sameAgent(u.id, id) && u.text.trim() === l.text);
       if (row) dropUnsent(row.key);
@@ -852,10 +866,21 @@ export async function sendMessage(id: string, text: string, again = false): Prom
     if (rowless) return why;
     forgetArrived(id);
     // The same words sent again meanwhile, with no row yet: the one that came was theirs.
-    const twin = l.arrived ? awaited.find((x) => sameAgent(x.id, id) && words(x.text) === words(t)) : undefined;
-    if (l.arrived && !twin) return undefined;
+    const same = (x: Attempt) => sameAgent(x.id, id) && words(x.text) === words(t);
+    const twin = l.arrived ? awaited.find(same) : undefined;
+    if (l.arrived && !twin) {
+      // Another alike failed first, and is still offered: which of the two came isn't known.
+      const other = lost.find(same);
+      if (other) other.mid = newMid();
+      return undefined;
+    }
     awaited = awaited.filter((x) => x !== l && x !== twin);
-    if (twin) twin.arrived = true;
+    if (twin) {
+      twin.arrived = true;
+      // Which of the two came isn't known: under an id the Mac may have, this would be taken for sent
+      // and never go. Rather twice than not at all.
+      l.mid = newMid();
+    }
     l.arrived = undefined;
     l.ms = Date.now();
     lost = [...lost, l];
@@ -908,10 +933,17 @@ export async function pinAgent(id: string, pinned: boolean) {
   if (r === undefined) patch(id, { pinned: !pinned || undefined });
 }
 
-export async function createAgent(p: CreateParams): Promise<Agent | undefined> {
-  const a = await run("Couldn't start the agent", p.machine, (api) => api.create(p));
-  if (a && apiAt(a.id)) agentsById.update((m) => ({ ...m, [a.id]: a }));
-  return a;
+/** The agent, or why it didn't start (for the sheet to say: a toast is under it). */
+export async function createAgent(p: CreateParams): Promise<Agent | string> {
+  const api = apiAt(p.machine);
+  if (!api) return "Its Mac is no longer paired.";
+  try {
+    const a = await api.create(p);
+    if (apiAt(a.id)) agentsById.update((m) => ({ ...m, [a.id]: a }));
+    return a;
+  } catch (e) {
+    return untracked(() => errorText(e, p.machine));
+  }
 }
 export async function createThread(title: string, m: Mac): Promise<Agent | undefined> {
   const a = await run("Couldn't make the thread", appId(m.key, ""), (api) => api.createThread(title));

@@ -82,6 +82,8 @@ Promise.all([
           <Control label="Play hc old" run={play.hcOld} />
           <Control label="Play hc old there" run={play.hcOldThere} />
           <Control label="Play offline after check" run={() => (state.offlineAfterCheck = true)} />
+          <Control label="Play one row id" run={() => void (state.rowId = "a0")} />
+          <Control label="Play clear" run={() => (emit("chat.reset", { id: "a1", items: [] }), play.patch("a1", { state: "idle" }))} />
           <Control label="Play turns" run={() => emit("turns", { id: "buildbox:b1" })} />
           <Control label="Play remote working" run={play.remoteWorking} />
           <Control label="Play git timeout" run={() => (state.fail["git.state"] = "timeout")} />

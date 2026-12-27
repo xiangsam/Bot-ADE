@@ -45,8 +45,8 @@ core.call = (async (m: string, p: any = {}) => {
     await new Promise((r) => setTimeout(r, 400));
     if (p.text.includes("[down]") && !up) throw Object.assign(new Error("OpenRouter refused the API key."), { kind: "key" });
     if (p.text.includes("[hang]")) await new Promise(() => {});
-    // As a model does: two ways to say it are the same in English.
-    const text = /^(继续|接着做)$/.test(p.text) ? "Continue" : `${p.to}: ${p.text}`;
+    // As a model does: two ways to say it are the same in English, and English stays as it is.
+    const text = /^(继续|接着做|Continue)$/.test(p.text) ? "Continue" : `${p.to}: ${p.text}`;
     return { text };
   }
   if (m === "agents.send" && down) {

@@ -30,6 +30,38 @@ test("a sent message with no place in the window matches only a row that came af
   expect([...matchSends(pending, [old, { id: "u3", kind: "user", text: "continue" }] as any).rows]).toEqual(["u3"]);
 });
 
+test("a message that wasn't sent isn't taken for another one that arrived", async () => {
+  const { matchSends, rowKey } = await import("./src/store");
+  const p = (key: string, text: string, o: object = {}) => ({ key, text, images: 0, paths: [], after: "a0", ms: 0, ...o });
+  const row = (id: string, text: string, o: object = {}) => ({ id, kind: "user", text, ...o });
+  const at = (pending: object[], ...rows: object[]) => [...matchSends(pending as any, [{ id: "a0", kind: "assistant", text: "Hi" }, ...rows] as any).done];
+  const quote = `> ${"The cache is tuned and holds twice as much. ".repeat(3)}\n\n`;
+  for (const [lost, sent] of [["Yes", "Yesterday's log too"], ["Run the tests", "Something else"], [`${quote}Option A`, `${quote}Option B`]])
+    expect(at([p("lost", lost, { failed: "Couldn't send it." }), p("sent", sent)], row("u1", sent))).toEqual(["sent"]);
+  // Nor when the place it was sent from is no longer in the window.
+  expect(at([p("lost", "Yes", { after: "gone", failed: "Couldn't send it." })], row("u1", "Yesterday's log too"))).toEqual([]);
+  // The same words twice, one row: the one on its way has it.
+  expect(at([p("lost", "Go on", { failed: "Couldn't send it." }), p("sent", "Go on")], row("u1", "Go on"))).toEqual(["sent"]);
+  // It got there after all: its own words, spaced as the CLI likes.
+  expect(at([p("lost", "Go  on\nthen", { failed: "Couldn't send it." })], row("u1", "Go on then"))).toEqual(["lost"]);
+  // With files, only their paths may follow the words; files alone aren't any later row with a picture.
+  const file = { failed: "Couldn't send it.", images: 1, paths: ["/tmp/x/a.png"] };
+  expect(at([p("lost", "Yes", file)], row("u1", "Yesterday's log too", { images: 1 }), row("u2", "Yes and more", { images: 1 }))).toEqual([]);
+  expect(at([p("lost", "Yes", file)], row("u1", "Yes /tmp/x/a.png"))).toEqual(["lost"]);
+  expect(at([p("lost", "", file)], row("u1", "What is this?", { images: 1 }))).toEqual([]);
+  expect(at([p("lost", "", file)], row("u1", "", { images: 1 }))).toEqual(["lost"]);
+  // A row another message had stays its, once that one is off the list.
+  const said = [{ id: "a0", kind: "assistant", text: "Hi" }, row("u1", "Go on")] as any;
+  expect(matchSends([p("lost", "Go on", { failed: "Couldn't send it." })] as any, said, new Set([rowKey(said[1])])).done.size).toBe(0);
+  // Another conversation's row under the same id (Antigravity after /clear) is a new one.
+  const first = row("a0", "Go on", { ts: "2026-01-01T12:00:00Z" }), next = row("a0", "Go on", { ts: "2026-01-01T12:05:00Z" });
+  expect(matchSends([p("sent", "Go on", { after: "" })] as any, [next] as any, new Set([rowKey(first as any)])).done.size).toBe(1);
+  // A file that is no picture, by its path.
+  expect(at([p("lost", "", { failed: "x", images: 1, paths: ["/tmp/x/a.pdf"] })], row("u1", "/tmp/x/a.pdf"))).toEqual(["lost"]);
+  // One on its way that its CLI wrote another way still takes the first row that is no other's.
+  expect(at([p("one", "[Image #1] look"), p("two", "Then this")], row("u1", "look"), row("u2", "Then this")).sort()).toEqual(["one", "two"]);
+});
+
 test("a sub-agent's status: its row, else the agent's own list of what it runs, else what it opened with", async () => {
   const { subStatus } = await import("./src/features/Subagent");
   const entry = { key: "c1/sub/claude:a1", ref: "claude:a1", title: "Review", sub: { status: "running" } } as any;

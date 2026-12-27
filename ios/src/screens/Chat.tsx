@@ -498,6 +498,19 @@ async function moreActions(a: Agent) {
 export function Chat(props: { id: string; onBack?: () => void; backLabel?: string; onOpen?: (id: string) => void; /** The same chat, another way. */ onMove?: (id: string) => void }) {
   void openChat(props.id);
   cleanup(() => closeChat(props.id));
+  // Removed on its Mac and back under the same id: its chat is opened there again, once this page shows.
+  let was = false;
+  let removed = false;
+  const there = computed(() => !!agentOf(props.id));
+  const showing = computed(() => openChatId() === props.id || openChatId() === null);
+  effect(() => {
+    const now = there();
+    if (was && !now) removed = true;
+    was = now;
+    if (!now || !removed || !showing()) return;
+    removed = false;
+    untracked(() => void openChat(props.id));
+  });
   // In the Inbox, the Shepherd that is written to (while it is there).
   const agent = () => (isGeneral(props.id) ? agentOf(inboxThread(props.id)) : undefined) ?? agentOf(props.id);
   const items = () => chats()[props.id] ?? [];
@@ -511,13 +524,11 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     return wasInbox && !agentOf(props.id);
   });
   const other = computed(() => (gone() ? generals().find((g) => g.id !== props.id && agentOf(g.id))?.id : otherPath(props.id)));
-  /** No other chat is over this one. */
-  const onTop = computed(() => openChatId() === props.id || openChatId() === null);
   let moving: ReturnType<typeof setTimeout> | undefined;
   effect(() => {
     clearTimeout(moving);
     const way = other();
-    if (way && onTop()) moving = setTimeout(() => props.onMove?.(way), gone() ? 0 : 1500);
+    if (way && showing()) moving = setTimeout(() => props.onMove?.(way), gone() ? 0 : 1500);
   });
   cleanup(() => clearTimeout(moving));
   /** To another Mac's Shepherd, unless what is typed is meant for this one. */

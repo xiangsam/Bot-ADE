@@ -33,6 +33,9 @@ export function Controls() {
       <Control label="Play removes Release notes" run={() => fakes.Studio?.remove("bot3")} />
       <Control label="Play removes Laptop's Shepherd" run={() => fakes.Laptop?.remove("bot1")} />
       <Control label="Play removes Studio's Shepherd" run={() => fakes.Studio?.remove("bot1")} />
+      <Control label="Play Studio loses sends slowly" run={() => fakes.Studio && ((fakes.Studio.loses = true), (fakes.Studio.lag = 3000))} />
+      <Control label="Play Go on arrives" run={() => fakes.Studio?.emit("chat.items", { id: "a1", items: [{ id: "u9", kind: "user", text: "Go on" }] })} />
+      <Control label="Play it is back" run={() => fakes.Studio?.back()} />
       <Control label="Play slow folders" run={() => fakes.Laptop && (fakes.Laptop.slow = true)} />
       <Control label="Play Studio answers late" run={() => fakes.Studio && (fakes.Studio.late = true)} />
       <Control label="Play pairing fails" run={() => (slowPairing.fails = true)} />

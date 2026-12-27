@@ -509,6 +509,37 @@ test("a message that never reaches the CLI stays, marked Not sent, and Edit puts
   expect(app.texts().filter((t) => t === "Is it max now? [lost]").length).toBe(0);
 });
 
+test("a message that wasn't sent stays when a later one arrives", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.type("Message", "Is it max now? [lost]");
+  await app.press("label:Send");
+  await app.waitFor("text:Not sent");
+  await app.clear("Message");
+  await app.type("Message", "Check the tests");
+  await app.press("label:Send");
+  await app.waitUntil(() => callList(app).filter((c) => c === "agents.send").length === 2);
+  await new Promise((r) => setTimeout(r, 900));
+  expect(app.shows("text:Not sent")).toBe(true);
+  expect(app.texts()).toContain("Is it max now? [lost]");
+  expect(app.texts().filter((t) => t === "Check the tests").length).toBe(1);
+});
+
+test("after /clear, a message whose row has an id used before is still seen to arrive", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await opened(app, "Fix the login form");
+  await app.press("Play one row id");
+  for (const text of ["Check the tests", "And the lint"]) {
+    await app.press("Play clear");
+    await app.type("Message", text);
+    await app.press("label:Send");
+    await new Promise((r) => setTimeout(r, 1200));
+    // The row alone, not the bubble on its way beside it.
+    expect(app.texts().filter((t) => t === text).length).toBe(1);
+  }
+  expect(callList(app).filter((c) => c === "agents.send").length).toBe(2);
+});
+
 test("a message shows in the chat at once, the agent works at once, and one sent right after waits its turn", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Fix the login form");

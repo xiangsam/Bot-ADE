@@ -6,8 +6,8 @@ import { expect, open, test, type App } from "nsh/test";
 const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
 const json = (app: App, name: string) => JSON.parse(readout(app, name));
 const b64url = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const link = (name: string, dk: string) =>
-  "ade://pair#" + b64url(JSON.stringify({ v: 1, name, sid: "U".repeat(43), dk, relay: { endpoint: "third.example.net:7440", useTls: true }, pt: "pt-1", ct: "ct-1", exp: Date.now() + 300_000 }));
+const link = (name: string, dk: string, ms = 300_000) =>
+  "ade://pair#" + b64url(JSON.stringify({ v: 1, name, sid: "U".repeat(43), dk, relay: { endpoint: "third.example.net:7440", useTls: true }, pt: "pt-1", ct: "ct-1", exp: Date.now() + ms }));
 const STUDIO = "A".repeat(43);
 const LAPTOP = "B".repeat(42) + "A";
 const both = async () => {
@@ -581,6 +581,7 @@ test("a first message whose start failed is kept beside what was typed since", a
   await app.press("label:New Agent");
   await app.type("label:First message", "The second");
   await app.waitFor("label:Not started: The first");
+  expect(app.shows("text:Not started: The CLI didn't start.")).toBe(true);
   await app.press("label:Use This Message");
   await app.waitFor("label:Not started: The second");
 });
@@ -592,4 +593,86 @@ test("one Mac, its Shepherd removed while the Inbox is open: the page says so", 
   await app.waitFor("label:Message");
   await app.press("Play removes Studio's Shepherd");
   await app.waitFor("text:Shepherd isn't running on your Mac.");
+});
+
+test("the same words sent twice, one row: the one still to go has an id the Mac doesn't know", async () => {
+  const app = await both();
+  await app.press("label:Fix the login form on Studio, Idle");
+  await app.waitFor("text:/never enabled/");
+  await app.press("Play Studio answers late");
+  await app.press("Play Studio loses sends");
+  await app.type("label:Message", "Go on");
+  await app.press("label:Send");
+  await app.type("label:Message", "Go on");
+  await app.press("label:Send");
+  await app.waitUntil(() => json(app, "sent").length === 2);
+  await new Promise((r) => setTimeout(r, 1200));
+  // One of them is offered again, once.
+  if (app.shows("label:/^Send Again/")) await app.press("label:/^Send Again/");
+  else await app.press("label:Send");
+  await app.waitUntil(() => json(app, "sent").length === 3);
+  const mids = json(app, "mids");
+  expect(mids[1]).not.toBe(mids[0]);
+  expect(mids.indexOf(mids[2])).toBe(2);
+});
+
+test("a link that expired while it waited is said, and the one after it is offered", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("Play slow pairing");
+  await app.openWithUrl(link("Laptop", LAPTOP));
+  await app.press("Pair");
+  await app.openWithUrl(link("Tower", "D".repeat(42) + "A", 300));
+  await app.openWithUrl(link("Attic", "E".repeat(42) + "A"));
+  await app.waitFor("text:/^Couldn't use Tower's link: .*expired/");
+  await app.waitUntil(() => app.texts().includes("Attic"));
+  expect(app.shows("label:Pairing preview")).toBe(true);
+});
+
+test("a Shepherd removed and back under its id: the open Inbox hears it again", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("text:Connected to Studio");
+  await app.press("label:/^Inbox, Inbox/");
+  await app.waitFor("text:/^All quiet across/");
+  await app.press("Play removes Studio's Shepherd");
+  await app.waitFor("text:Shepherd isn't running on your Mac.");
+  await app.press("Play it is back");
+  await app.waitFor("text:/^All quiet across/");
+  await app.type("label:Message", "Hello");
+  await app.press("label:Send");
+  await app.waitFor("text:/then the rest/");
+});
+
+test("a start that fails says why in the sheet, and the next try clears it", async () => {
+  const app = await both();
+  await app.press("Play Studio start fails");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Folder: site");
+  await app.type("label:First message", "The first");
+  await app.press("label:Start on Studio");
+  await app.waitFor("label:Couldn't start the agent: The CLI didn't start.");
+  await app.press("label:Start on Studio");
+  await app.waitUntil(() => json(app, "sent").length === 2 || app.shows("label:Agent Actions"));
+  expect(app.shows("label:/^Couldn't start/")).toBe(false);
+});
+
+test("the same words sent twice, the first failed before its row came: what is offered isn't the one that arrived", async () => {
+  const app = await both();
+  await app.press("label:Fix the login form on Studio, Idle");
+  await app.waitFor("text:/never enabled/");
+  await app.press("Play Studio loses sends");
+  await app.type("label:Message", "Go on");
+  await app.press("label:Send");
+  await app.press("Play Studio loses sends slowly");
+  await app.type("label:Message", "Go on");
+  await app.press("label:Send");
+  await app.waitUntil(() => json(app, "sent").length === 2);
+  await app.waitUntil(() => app.enabled("label:Send"));
+  await app.press("Play Go on arrives");
+  await new Promise((r) => setTimeout(r, 3200));
+  expect(app.enabled("label:Send")).toBe(true);
+  await app.press("label:Send");
+  await app.waitUntil(() => json(app, "sent").length === 3);
+  const mids = json(app, "mids");
+  expect(mids.indexOf(mids[2])).toBe(2);
 });

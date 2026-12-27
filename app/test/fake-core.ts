@@ -135,6 +135,8 @@ export const state = {
   /** How long a map takes to read, ms. */
   archSlow: 0,
   fail: {} as Record<string, string>,
+  /** The id each sent message's row gets, as Antigravity gives a conversation's first one. */
+  rowId: undefined as string | undefined,
   /** The machine drops 500 ms after the next folder check is answered (fs.isDir). */
   offlineAfterCheck: false,
   /** The swarms and their boards (test/SwarmHarness.tsx fills them). */
@@ -310,7 +312,7 @@ async function handle(m: string, p: any): Promise<unknown> {
         // A snoozed agent wakes: its CLI resumed, the message given it once ready.
         state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1, asleep: undefined } : x));
         emit("agents", { agents: state.agents, full: true });
-        emit("chat.items", { id: p.id, items: [{ id: `sent-${calls().length}`, kind: "user", text: p.text, ts: new Date().toISOString() }] });
+        emit("chat.items", { id: p.id, items: [{ id: state.rowId ?? `sent-${calls().length}`, kind: "user", text: p.text, ts: new Date().toISOString() }] });
       }
       return { sent: true };
     }

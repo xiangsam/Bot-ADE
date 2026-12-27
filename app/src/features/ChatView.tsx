@@ -20,7 +20,7 @@ import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
 import { NewsLine, ReportBody } from "./Report";
 import { newsRows, shapeOf, type NewsRow } from "../lib/report";
-import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
+import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
 import { isLoopback, openPage } from "../lib/web";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
@@ -1937,7 +1937,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // Messages sent since, still on their way to the transcript (see sendMessage).
   const sending = computed(() => {
     const pending = pendingSendsOf(props.agentId);
-    const { done } = matchSends(pending, items());
+    const { done } = matchSends(pending, items(), takenRowsOf(props.agentId));
     return pending.filter((p) => !done.has(p.key));
   });
   /** The items for the list; a message shown while on its way enters quietly when its row comes. */
@@ -1948,7 +1948,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
       if (u) entered.add(u.id);
     }
     const pending = untracked(() => pendingSendsOf(props.agentId));
-    if (pending.length) for (const id of matchSends(pending, l).rows) entered.add(id);
+    if (pending.length) for (const id of matchSends(pending, l, takenRowsOf(props.agentId)).rows) entered.add(id);
     return l;
   };
   // Scrolled up past the autoscroll threshold: new rows stop following, so offer the way back.
