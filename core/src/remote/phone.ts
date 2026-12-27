@@ -75,6 +75,15 @@ export class ChatShare {
       case "chat.close":
         if (this.release(holder, String(p?.id))) return null;
         return this.#call(m, p, via);
+      case "chat.subagent": {
+        const r: any = await this.#call(m, p, via);
+        const key = String(r?.key ?? `${p?.id}/sub/${p?.ref}`);
+        this.#holders.set(key, (this.#holders.get(key) ?? new Set()).add(holder));
+        return r;
+      }
+      case "chat.subagent.close":
+        if (this.release(holder, String(p?.key))) return null;
+        return this.#call(m, p, via);
     }
     return this.#call(m, p, via);
   }
@@ -94,7 +103,9 @@ export class ChatShare {
   releaseAll(holder: string): void {
     for (const [id, set] of [...this.#holders]) {
       if (!set.has(holder)) continue;
-      if (!this.release(holder, id)) this.#call("chat.close", { id }, "app").catch(() => {});
+      if (this.release(holder, id)) continue;
+      const sub = id.includes("/sub/");
+      this.#call(sub ? "chat.subagent.close" : "chat.close", sub ? { key: id } : { id }, "app").catch(() => {});
     }
   }
 
@@ -266,6 +277,18 @@ export class PhoneHost {
       ...(suggested ? { suggestedRelay: { endpoint: suggested.endpoint, useTls: suggested.useTls } } : {}),
       devices: this.devices(),
     };
+  }
+
+  /** The relay this Mac knows, for its own use (alma/host.ts): its operator token goes nowhere else. */
+  knownRelay(): { endpoint: string; useTls: boolean; token?: string } | undefined {
+    if (this.#cfg?.relay) return { ...this.#cfg.relay, token: this.#token() || undefined };
+    const r = this.#o.hub.machines().find((x) => x.relay)?.relay;
+    return r ? { endpoint: r.endpoint, useTls: !!r.useTls } : undefined;
+  }
+
+  /** Every relay of Shepherd's this Mac uses, as host:port. */
+  relays(): string[] {
+    return [this.#cfg?.relay?.endpoint, ...this.#o.hub.machines().map((m) => m.relay?.endpoint)].filter((x): x is string => !!x);
   }
 
   /** {endpoint?, useTls?, token?, enabled?}: the relay, its operator token (kept 0600, never given

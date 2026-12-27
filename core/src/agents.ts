@@ -51,13 +51,19 @@ const real = (p: string) => {
     return p;
   }
 };
+/** The real path a folder has, or had: one deleted since is placed by the nearest parent still there,
+ * so /tmp/x and /private/tmp/x stay one workspace. */
+export const realPlace = (p: string): string => {
+  const at = real(p), up = dirname(p);
+  return at !== p || up === p || existsSync(p) ? at : join(realPlace(up), basename(p));
+};
 /** The same, kept a minute: a view asks at each update, and the folder may be on a network disk. */
 const realKept = new Map<string, { at: string; ms: number }>();
 const realSoon = (p: string) => {
   const had = realKept.get(p);
   if (had && Date.now() - had.ms < 60_000) return had.at;
   if (realKept.size > 500) realKept.clear();
-  const at = real(p);
+  const at = realPlace(p);
   realKept.set(p, { at, ms: Date.now() });
   return at;
 };
@@ -74,6 +80,8 @@ export const L = {
   title: "ade-title",
   model: "ade-model",
   mode: "ade-mode",
+  /** Claude Code: it had full access once, so it may go back to it. */
+  mayBypass: "ade-may-bypass",
   /** The reasoning effort it was started with (a level id). */
   effort: "ade-effort",
   /** Codex started on the fast tier: "1". */
@@ -184,6 +192,7 @@ export function exitLine(screen: string): string | undefined {
 const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => ({
   model: labels?.[L.model],
   mode: labels?.[L.mode],
+  mayBypass: labels?.[L.mayBypass] === "1",
   effort: labels?.[L.effort],
   fast: labels?.[L.fast] === "1",
   // The bot runs `ade` without asking each time, and each thread is told which one it is. Any other
@@ -2399,7 +2408,7 @@ export class AgentManager extends EventEmitter {
     if (!s.sessionId || !this.canResume(s.provider, s.term.cwd, s.sessionId)) throw new Error("Nothing to fork yet: send it a message first.");
     const nid = randomUUID();
     const labels: Record<string, string> = { [L.kind]: "agent", [L.id]: nid, [L.provider]: s.provider };
-    for (const k of [L.worktree, L.model, L.mode, L.effort, L.fast]) if (s.term.labels?.[k]) labels[k] = s.term.labels[k];
+    for (const k of [L.worktree, L.model, L.mode, L.mayBypass, L.effort, L.fast]) if (s.term.labels?.[k]) labels[k] = s.term.labels[k];
     labels[L.title] = `${this.view(s).title} (fork)`;
     labels[L.forkOf] = s.sessionId;
     const w = this.worktreeOf(s);
@@ -3358,6 +3367,7 @@ export class AgentManager extends EventEmitter {
     // Not seen to change: unknown (not the old mode), and noteScreen picks it up when it redraws.
     if (mode) {
       s.modeNow = mode;
+      this.keepMode(s, mode, true);
       this.markDirty(id);
     }
     return { mode };
@@ -3417,13 +3427,34 @@ export class AgentManager extends EventEmitter {
     return modeOnScreen(s.provider, (await this.needHc().call("terminal.read", { terminal: s.term.address }).catch(() => null))?.text ?? "");
   }
 
+  /** Claude Code: the mode it is in goes with its terminal, so that woken or resumed it isn't back in the one
+   * it started in, or in the user's own, which may ask less. `picked`: the user chose it in Shepherd. Full access
+   * is kept only so, never for what a screen seems to say. */
+  private keepMode(s: Session, label: string | undefined, picked = false) {
+    if (s.provider !== "claude" || !label) return;
+    const id = label === "Default permissions" ? "manual" : MODES.claude!.options.find((o) => o.label === label)?.id;
+    if (!id || (id === "bypassPermissions" && !picked)) return;
+    const labels: Record<string, string> = {};
+    if (s.term.labels?.[L.mode] !== id) labels[L.mode] = id;
+    // The one it was started in or given before, by the user.
+    if ([id, s.term.labels?.[L.mode]].includes("bypassPermissions") && s.term.labels?.[L.mayBypass] !== "1") labels[L.mayBypass] = "1";
+    if (!Object.keys(labels).length) return;
+    s.term.labels = { ...(s.term.labels ?? {}), ...labels };
+    this.hc?.call("terminal.label", { terminal: s.term.address, labels }).catch(() => {});
+  }
+
   private async stepToMode(s: Session, target: string): Promise<{ mode?: string }> {
     const hc = this.needHc();
     const id = s.id;
     const read = () => this.modeShown(s);
     const start = await read();
     if (!start) throw new Error("Couldn't tell the mode from its screen. Change it in the terminal.");
-    if (start === target) return { mode: start };
+    // Claude Code names the mode that asks each time only on some screens.
+    const asks = (m: string | undefined) => m === "Manual" || m === "Default permissions";
+    const there = (m: string | undefined) => m === target || (s.provider === "claude" && asks(m) && asks(target));
+    if (there(start)) return this.keepMode(s, start, true), { mode: start };
+    // In full access by its user's own settings, and picked out of it here: it may go back.
+    if (s.provider === "claude" && start === "Bypass permissions") this.keepMode(s, start, true);
     let mode: string | undefined = start;
     const seen = new Set([start]);
     for (let step = 0; step < 10; step++) {
@@ -3436,8 +3467,9 @@ export class AgentManager extends EventEmitter {
       }
       if (!mode || mode === before) break;
       // Only where it ends is said: the modes on the way are not news (the app shows the pick).
-      if (mode === target) {
+      if (there(mode)) {
         s.modeNow = mode;
+        this.keepMode(s, mode, true);
         this.markDirty(id);
         return { mode };
       }
@@ -3447,6 +3479,7 @@ export class AgentManager extends EventEmitter {
     }
     if (mode) {
       s.modeNow = mode;
+      this.keepMode(s, mode);
       this.markDirty(id);
     }
     throw new Error(`${target} isn't available in this session${mode ? ` (it's on ${mode})` : ""}.`);
@@ -3769,6 +3802,8 @@ export class AgentManager extends EventEmitter {
     if (s.provider === "claude" && !s.modeBusy && !s.prompt && /^❯/m.test(text.split("\n").slice(-8).join("\n"))) {
       const mode = modeOnScreen("claude", text);
       if (mode && mode !== s.modeNow) s.modeNow = mode;
+      // (An older Claude Code's bare box may be any mode's, half drawn.)
+      if (mode !== "Default permissions") this.keepMode(s, mode);
     }
     if (s.provider === "codex") {
       const plan = codexPlanOnScreen(text);
@@ -5041,7 +5076,7 @@ export class AgentManager extends EventEmitter {
         seen.add(r);
         return true;
       })
-      .map((path) => ({ path, name: projectName(path), ...(real(path) !== path ? { real: real(path) } : {}) }));
+      .map((path) => ({ path, name: projectName(path), ...(real(path) !== path ? { real: real(path) } : {}), ...(existsSync(join(path, ".git")) ? { git: true } : {}) }));
   }
 
   // ---- project scripts ----------------------------------------------------
@@ -5572,7 +5607,7 @@ export class AgentManager extends EventEmitter {
 
   /** A new thread. With a project (or a name that is a project ADE knows): that project's thread,
    * the one there is if any. Otherwise a custom thread with this title. */
-  async createThread(p: { title?: string; project?: string }): Promise<AgentView> {
+  async createThread(p: { title?: string; project?: string; mode?: string; model?: string; effort?: string }): Promise<AgentView> {
     const project = String(p.project ?? "").trim();
     const title = String(p.title ?? "").trim().slice(0, 80);
     if (project) {
@@ -5582,7 +5617,7 @@ export class AgentManager extends EventEmitter {
     }
     const key = title ? projectKey(title) : null;
     if (key && this.knownProject(key)) return this.view(await this.ensureProjectThread(key, title));
-    return this.create({ provider: "claude", cwd: prepareBotFolder(), title: title || "New Thread", role: "bot", thread: { kind: "custom" } });
+    return this.create({ provider: "claude", cwd: prepareBotFolder(), title: title || "New Thread", role: "bot", thread: { kind: "custom" }, ...(p.mode ? { mode: p.mode } : {}), ...(p.model ? { model: p.model } : {}), ...(p.effort ? { effort: p.effort } : {}) });
   }
 
   // ---- handing an agent over to Shepherd ---------------------------------------------------

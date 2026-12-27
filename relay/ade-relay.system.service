@@ -1,7 +1,8 @@
 # Shepherd relay as a system unit with a throwaway user (DynamicUser=yes).
 # Install to /etc/systemd/system/ade-relay.service. Expects Node 24 at
 # /usr/bin/node, the package in /opt/ade-relay and the config at
-# /etc/ade-relay/config.json (it holds only hashes, so 0644 is fine).
+# /etc/ade-relay/config.json (0644: the dynamic user reads it, and it
+# holds only hashes; docs/relay.md says what one is good for).
 # TLS keys go in through LoadCredential=, since the dynamic user can't read
 # root-only files: set "tls" to /run/credentials/ade-relay.service/cert.pem
 # and .../key.pem, and put the two lines below, uncommented, under [Service]

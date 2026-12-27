@@ -2,13 +2,15 @@
 // the relay and its operator token (kept by the core, never shown again), the Pair iPhone sheet with
 // its QR code, and the phones paired. The core holds the keys and the route (remote/phone.ts).
 import { Clipboard, cleanup, effect, Image, signal, Text, View } from "nsh";
-import { AlertDialog, Button as BaseButton, Dialog, Input } from "nsh/base";
+import { AlertDialog, Dialog, Input } from "nsh/base";
 import type { PhoneDevice, PhonePairing, PhoneSettings } from "../lib/core";
 import { listTime } from "../lib/format";
 import { pairPhone, phonePaired, phoneSettings, refreshPhone, removePhone, setPhone, toast } from "../store";
 import { Button } from "../ui/Button";
 import { EmptyRow, Group, PaneHeader, Row, Value } from "../ui/Form";
 import { Toggle } from "../ui/Toggle";
+import { AlmaGroup } from "./AlmaApp";
+import { UseRelay } from "./UseRelay";
 import { CodeText } from "./Machines";
 import { tr } from "../lib/i18n";
 
@@ -109,10 +111,8 @@ export function PhonePane() {
   const devices = () => s()?.devices ?? [];
   return (
     <>
-      <PaneHeader title={tr("Phone")}>
-        <Button label={tr("Pair iPhone…")} size="small" disabled={!s()?.enabled} tooltip={s()?.enabled ? undefined : tr("Turn on Phone access first")} onPress={() => pairing.set(true)} />
-      </PaneHeader>
-      <Group>
+      <PaneHeader title={tr("Phone")} />
+      <Group title={tr("Shepherd's iPhone app")}>
         <Row
           label={tr("Phone access")}
           dot={s() ? phoneDotClass(s()!) : "bg-faint"}
@@ -120,10 +120,11 @@ export function PhonePane() {
           warn={errorAt("access") ?? (s()?.enabled && s()?.error ? s()!.error : undefined)}
           last
         >
+          <Button label={tr("Pair iPhone…")} size="small" disabled={!s()?.enabled} tooltip={s()?.enabled ? undefined : tr("Turn on Phone access first")} onPress={() => pairing.set(true)} />
           <Toggle checked={!!s()?.enabled} onChange={(e) => void toggle(e.checked)} accessibilityLabel={tr("Phone access")} />
         </Row>
       </Group>
-      <Group title={tr("Paired phones")}>
+      <Group title={tr("Paired phones")} trailing={tr("Shepherd's iPhone app")}>
         <If when={devices().length > 0} else={<EmptyRow text={tr("No paired phones")} />}>
           <Each of={devices()} key={(d) => d.id}>
             {(d) => (
@@ -136,19 +137,13 @@ export function PhonePane() {
           </Each>
         </If>
       </Group>
-      <Group title={tr("Relay")}>
+      <Group title={tr("Relay")} trailing={tr("Shepherd's iPhone app")}>
         <Row
           label={tr("Address")}
           warn={errorAt("relay")}
           accessory={
             <If when={suggested()}>
-              <BaseButton
-                onPress={useSuggested}
-                accessibilityLabel={tr("Use %{relay}", { relay: suggested()!.endpoint })}
-                class="self-start rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <Text class="text-[11px] text-primary">{tr("Use %{relay}", { relay: suggested()!.endpoint })}</Text>
-              </BaseButton>
+              <UseRelay relay={suggested()!.endpoint} onPress={useSuggested} />
             </If>
           }
         >
@@ -192,6 +187,7 @@ export function PhonePane() {
           </Row>
         </If>
       </Group>
+      <AlmaGroup />
       <PairPhoneSheet open={pairing()} onClose={() => pairing.set(false)} />
     </>
   );

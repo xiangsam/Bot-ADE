@@ -14,7 +14,7 @@ import { Pages } from "./pages.ts";
 import { listening, webPorts } from "./ports.ts";
 import { listFiles, readProjectFile } from "./projectfiles.ts";
 import { hasGit } from "./worktrees.ts";
-import { EFFORTS, harnessNames, isHarness, MODES, piCommandsFile } from "./providers.ts";
+import { EFFORTS, harnessNames, isHarness, MODES, ownModes, piCommandsFile } from "./providers.ts";
 import { searchArchived } from "./sessions.ts";
 import { slashCommands } from "./slash.ts";
 import { adeHome } from "./state.ts";
@@ -278,8 +278,11 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "commands.forget": (p) => mgr.forgetCommand(String(p.provider), String(p.name)),
     "providers.models": (p) => listModels(!!p?.fresh),
     "providers.efforts": () => EFFORTS,
-    "providers.modes": () =>
-      Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.map(({ id, label }) => ({ id, label })) }])),
+    "providers.modes": () => {
+      // `own`: what the CLI starts in when no mode is asked for.
+      const own = ownModes();
+      return Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, { label: v!.label, options: v!.options.filter((o) => !o.hidden).map(({ id, label }) => ({ id, label })), own: own[k as keyof typeof own] }]));
+    },
   };
 }
 

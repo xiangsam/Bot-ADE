@@ -94,6 +94,8 @@ export const harnessNames = (last = "or") => {
 export interface LaunchOptions {
   model?: string;
   mode?: string;
+  /** Claude Code: full access stays a mode to go back to, though it starts in another. */
+  mayBypass?: boolean;
   /** Claude Code tools allowed without asking, given on the command line (the bot's `ade`):
    * unlike a folder's settings file, this needs no extra folder trust. */
   allow?: string[];
@@ -123,7 +125,7 @@ export const EFFORTS: Record<"claude" | "codex" | "agy", { id: string; label: st
  * Bypass permissions and Codex's Full Access are the user's to choose (New Agent, the composer);
  * the bot's `ade dispatch` passes no mode, effort or fast, so it never picks one. Pi's mode is its
  * thinking level, which is its effort. */
-export const MODES: Partial<Record<ProviderId, { label: string; options: { id: string; label: string; args: string[] }[] }>> = {
+export const MODES: Partial<Record<ProviderId, { label: string; options: { id: string; label: string; args: string[]; hidden?: boolean }[] }>> = {
   claude: {
     label: "Permissions",
     options: [
@@ -131,6 +133,9 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
       { id: "auto", label: "Auto", args: ["--permission-mode", "auto"] },
       { id: "acceptEdits", label: "Accept edits", args: ["--permission-mode", "acceptEdits"] },
       { id: "bypassPermissions", label: "Bypass permissions", args: ["--permission-mode", "bypassPermissions"] },
+      // Asking each time, whatever the user's settings start with: Alma's phone app chooses it. Not in the
+      // menus, where leaving the mode out says it. ("default" is the name every version takes.)
+      { id: "manual", label: "Manual", args: ["--permission-mode", "default"], hidden: true },
     ],
   },
   codex: {
@@ -138,7 +143,8 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
     options: [
       { id: "read-only", label: "Read Only", args: ["--sandbox", "read-only"] },
       // On-request asks before leaving the sandbox; Approve for me asks only for actions it finds unsafe.
-      { id: "on-request", label: "Ask for approval", args: ["--ask-for-approval", "on-request"] },
+      // (With its sandbox, as CODEX_ACCESS has it: without one the user's config could give full access.)
+      { id: "on-request", label: "Ask for approval", args: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"] },
       { id: "approve-for-me", label: "Approve for me", args: ["--approve-for-me"] },
       { id: "full-access", label: "Full Access", args: ["--sandbox", "danger-full-access", "--ask-for-approval", "never"] },
     ],
@@ -160,17 +166,42 @@ export const MODES: Partial<Record<ProviderId, { label: string; options: { id: s
   },
 };
 
+/** The mode (an id of MODES) each CLI starts in here when none is asked for, by its user's own settings.
+ * Pi has no permissions; Antigravity says its mode itself once it runs. */
+export function ownModes(home = homedir()): Partial<Record<ProviderId, string>> {
+  const read = (...p: string[]) => {
+    try {
+      return readFileSync(join(home, ...p), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  let claude = "manual";
+  try {
+    const m = JSON.parse(read(".claude", "settings.json") || "{}")?.permissions?.defaultMode;
+    if (MODES.claude!.options.some((o) => o.id === m)) claude = m;
+  } catch {}
+  // Its own keys only: a table's ("[profiles.x]") come after them.
+  const top = read(".codex", "config.toml").split(/^\s*\[/m)[0]!;
+  const key = (k: string) => new RegExp(`^\\s*${k}\\s*=\\s*["']([\\w:-]+)["']`, "m").exec(top)?.[1];
+  const sandbox = key("sandbox_mode");
+  // (Without a sandbox there is little left to ask about; "never" alone keeps the sandbox and doesn't ask.)
+  const codex = sandbox === "read-only" ? "read-only" : sandbox === "danger-full-access" ? "full-access" : key("approval_policy") === "never" ? "approve-for-me" : "on-request";
+  return { claude, codex };
+}
+
 /** The mode a running CLI shows on its own screen, after ⇧⇥ changed it: Claude Code's footer line
  * ("⏸ plan mode on", "⏵⏵ accept edits on"; none of them is the default), Pi's thinking level
  * in its status line ("· ◒ high |"). Undefined when the screen doesn't say. */
 export function modeOnScreen(provider: ProviderId, screen: string): string | undefined {
   const tail = screen.split("\n").slice(-8).join("\n");
   if (provider === "claude") {
-    if (/plan mode on/i.test(tail)) return "Plan";
-    if (/accept edits on/i.test(tail)) return "Accept edits";
-    if (/bypass permissions on/i.test(tail)) return "Bypass permissions";
-    if (/auto mode on/i.test(tail)) return "Auto";
-    if (/manual mode on/i.test(tail)) return "Manual";
+    // Only the footer under the input box says it, at a line's start behind its mark (and Vim mode's "-- INSERT --"): a reply or a draft may
+    // hold the same words.
+    const lines = tail.split("\n");
+    const foot = lines.slice(lines.findLastIndex((l) => /^\s*[─━]{3,}/.test(l)) + 1).filter((l) => !/^\s*❯/.test(l));
+    const said = foot.map((l) => /^\s*(?:-- [A-Z ]+ --\s*)?(?:⏸|⏵⏵?)\s*(plan mode|accept edits|bypass permissions|auto mode|manual mode) on\b/i.exec(l)?.[1]).find(Boolean);
+    if (said) return { "plan mode": "Plan", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions", "auto mode": "Auto", "manual mode": "Manual" }[said.toLowerCase()];
     // Its prompt box with no mode line under it: the default.
     return /^\s*❯/m.test(tail) ? "Default permissions" : undefined;
   }
@@ -311,6 +342,8 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
   }
   const mode = MODES[provider]?.options.find((m) => m.id === o.mode);
   if (mode) out.push(...mode.args);
+  // It had full access before: that stays a mode it can go back to (Claude Code has it only in a session started so).
+  if (provider === "claude" && o.mayBypass && mode && mode.id !== "bypassPermissions") out.push("--allow-dangerously-skip-permissions");
   if (provider === "claude" && o.systemPrompt) out.push("--append-system-prompt", o.systemPrompt);
   if (provider === "claude" && o.allow?.length) out.push("--allowedTools", ...o.allow);
   if (validEffort(o.effort)) {

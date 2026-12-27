@@ -189,7 +189,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "agents.release": (p) => mgr.release(String(p?.id ?? "")),
     "cli.decisionsRead": (p) => mgr.markDecisionsRead(String(p?.which ?? "")),
     "inbox.markDecision": (p) => mgr.markDecision(String(p?.key ?? ""), p?.read !== false),
-    "threads.create": (p) => mgr.createThread({ title: p?.title == null ? undefined : String(p.title), project: p?.project == null ? undefined : String(p.project) }),
+    "threads.create": (p) => mgr.createThread({ title: p?.title == null ? undefined : String(p.title), project: p?.project == null ? undefined : String(p.project), ...(p?.mode ? { mode: String(p.mode) } : {}), ...(p?.model ? { model: String(p.model) } : {}), ...(p?.effort ? { effort: String(p.effort) } : {}) }),
     "threads.stopAsk": (p) => mgr.stopAsk(String(p?.id ?? "")),
     "threads.archive": (p) => mgr.archiveThread(String(p.id)),
     // What the user wrote for every worker in a project; Shepherd only reads and suggests.

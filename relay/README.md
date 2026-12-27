@@ -32,6 +32,9 @@ The first stdout line is `{"ev":"listening","port":N}`, followed by one JSON log
 | `GET /ws?role=server&serverId=S&v=2` | `X-Ade-Relay-Token: <operator token>`, `Authorization: Bearer <route secret>` | daemon control socket |
 | `GET /ws?role=server&serverId=S&v=2&connectionId=C` | same | daemon data socket for client C |
 | `GET /ws?role=client&serverId=S&v=2` | `Authorization: Bearer <admission token>` | client; the relay picks C |
+| `GET /agent?th=H` | `X-Ade-Relay-Proof: <ms>.<HMAC>` | a Mac answering Alma's phone app; H is the hex SHA-256 of the token in the phone's address |
+| `GET /c/T/__alma_e2e__` | none here: T names the Mac, and the two prove the pairing code to each other | Alma's phone app |
+| `GET /c/T/__alma_presence__` | none | 204 while that Mac is connected, else 502 |
 | `GET /health` | none | `{"ok":true,"impl":"ade-relay","proto":2,"features":[…]}` |
 | `GET /ready` | none | 200 while listening and under the buffer budget |
 | `GET /metrics` | metrics listener only (default `127.0.0.1:7441`) | Prometheus text, no per-route labels |
@@ -41,6 +44,14 @@ Refusals happen before the upgrade: 400 for a malformed request, 401 for bad cre
 A client can also get 503 (logged as `route-starting`) when the route's daemon has connected but hasn't yet sent its first `clients` frame, which happens for one round trip after every relay or daemon restart. The relay can't judge a token then, so the client should retry as it does on any 503.
 
 A client's 404 and 503 don't take an upgrade token. A 401 counts one auth failure toward that IP's block on that route (5 in 10 minutes), and toward a wider block across all routes (`authFailuresPerIp`, 30); for a client that is only a missing token or one the daemon hasn't admitted.
+
+## Alma's phone app
+
+The relay also joins [Alma](https://alma.now)'s iPhone and iPad app to a Mac running Shepherd, with the part of [alma-relay](https://github.com/yetone/alma-relay)'s wire protocol 1 that this needs (`src/alma.ts`). It is end-to-end encrypted with the pairing code, which the relay never sees. Alma's own desktop app can't use this relay: it doesn't sign in this way.
+
+The operator token isn't sent: the Mac signs the pairing's hash and the time with the token's SHA-256 (`almaProof`). The hashes in `config.json` are therefore enough to sign in here, so keep that file private. There are no push notifications, and no TURN.
+
+One socket carries all of a Mac's phones. A phone too slow to take what it is sent holds the Mac's socket back until it catches up, or is closed after 30 s without progress.
 
 ## Limits
 

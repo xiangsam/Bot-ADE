@@ -37,11 +37,11 @@ test("/health lists the features; /ready is 200; other paths are refused", async
     const res = await fetch(`${base}/health`);
     assert.equal(res.status, 200);
     const { version, commit, ...rest } = await res.json();
-    assert.deepEqual(rest, { ok: true, impl: "ade-relay", proto: 2, features: ["server-auth", "operator-token", "client-admission"] });
+    assert.deepEqual(rest, { ok: true, impl: "ade-relay", proto: 2, features: ["server-auth", "operator-token", "client-admission", "alma"] });
     // Which relay this is (version.json when packed, else the checkout's newest vX.Y.Z commit).
     assert.match(version, /^\d+\.\d+\.\d+$/);
     assert.ok(commit === undefined || /^[0-9a-f]{7}(-dirty)?$/.test(commit));
-    assert.deepEqual(FEATURES, ["server-auth", "operator-token", "client-admission"]);
+    assert.deepEqual(FEATURES, ["server-auth", "operator-token", "client-admission", "alma"]);
     assert.equal((await fetch(`${base}/ready`)).status, 200);
     assert.equal((await fetch(`${base}/metrics`)).status, 404, "metrics are never on the public listener");
     assert.equal((await fetch(`${base}/ws?role=client`)).status, 426);

@@ -269,6 +269,32 @@ export interface PhonePairing {
   name: string;
 }
 
+/** Settings ▸ Phone ▸ Alma app, as `alma.get` and the `alma` event give it. The relay's key never
+ * comes back: `hasKey` says one is saved. */
+export interface AlmaSettings {
+  enabled: boolean;
+  way: "direct" | "relay";
+  port: number;
+  /** The address the code carries over this network, of `addresses` unless the user typed another. */
+  address?: string;
+  addresses: string[];
+  relay?: string;
+  hasKey: boolean;
+  /** The key was entered here, so it can be removed here. */
+  ownKey?: boolean;
+  /** Shepherd's own relay, where this Mac knows one and none is set here. */
+  suggestedRelay?: string;
+  state: "off" | "connecting" | "online" | "error";
+  error?: string;
+  phones: number;
+}
+/** The code Alma's app scans (`alma.pair`); the same one until `alma.reset`. */
+export interface AlmaPairing {
+  link: string;
+  png: string;
+  svg: string;
+}
+
 export interface Worktree {
   /** "local" or absent: on this Mac; else the machine's slug (and the id is namespaced). */
   machine?: string;

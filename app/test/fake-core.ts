@@ -2,7 +2,7 @@
 // with namespaced agents, playing the hub's methods and events in process (no core runs). A
 // harness installs it before it imports the app, then drives it with its own buttons ("Play …").
 import { signal } from "nsh";
-import { core, type Agent, type ChatItem, type Machine, type PhoneSettings, type Swarm, type SwarmPost } from "../src/lib/core";
+import { core, type Agent, type AlmaSettings, type ChatItem, type Machine, type PhoneSettings, type Swarm, type SwarmPost } from "../src/lib/core";
 
 const NO_CAPS = { reveal: false, openIn: false, pickers: false, clipboard: false };
 const ALL_CAPS = { reveal: true, openIn: true, pickers: true, clipboard: true };
@@ -130,6 +130,9 @@ export const state = {
     suggestedRelay: { endpoint: "relay.example.net:7440", useTls: false },
     devices: [],
   } as PhoneSettings,
+  /** Settings ▸ Phone ▸ Alma app, as alma.get gives it. */
+  alma: { enabled: false, way: "direct", port: 7450, address: "192.168.1.20", addresses: ["192.168.1.20"], hasKey: false, suggestedRelay: "http://relay.example.net:7440", state: "off", phones: 0 } as AlmaSettings,
+  almaCodes: 1,
   /** Calls made to fail with the core's error kind (`timeout`, `machine_offline`, …), by method. */
   projects: [{ path: "/home/ade/app", name: "app" }],
   /** How long a map takes to read, ms. */
@@ -227,6 +230,23 @@ async function handle(m: string, p: any): Promise<unknown> {
       setPhone(ph);
       return state.phone;
     }
+    case "alma.get":
+      return state.alma;
+    case "alma.set": {
+      const { key, ...rest } = p;
+      const a: AlmaSettings = { ...state.alma, ...rest, hasKey: key === undefined ? state.alma.hasKey : !!key, ownKey: key === undefined ? state.alma.ownKey : !!key };
+      if (a.relay) delete a.suggestedRelay;
+      if (a.port < 1024) throw fail("bad_request", "The port is a number from 1024 to 65535.");
+      if (a.enabled && a.way === "relay" && !a.relay) throw fail("bad_request", "Enter the relay's address first.");
+      state.alma = { ...a, state: a.enabled ? "online" : "off" };
+      emit("alma", state.alma);
+      return state.alma;
+    }
+    case "alma.pair":
+      return { link: `alma://connect?code=${state.almaCodes}`, png: QR_PNG, svg: "<svg/>" };
+    case "alma.reset":
+      state.almaCodes++;
+      return state.alma;
     case "phone.pair":
       if (!state.phone.enabled) throw fail("phone_off", "Turn on Phone access first.");
       return { link: "ade://pair#phone-test", png: QR_PNG, svg: "<svg/>", fingerprint: "sha256:5e1f00aa", expMs: Date.now() + 300_000, name: "Studio" };

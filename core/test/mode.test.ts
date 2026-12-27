@@ -28,3 +28,16 @@ test("a worktree's scripts are told the agent it was made for", async () => {
   assert.equal(worktreeEnv(w).ADE_AGENT_ID, undefined);
   assert.deepEqual(worktreeEnv({ ...w, agentId: "a1" }), { ADE_WORKTREE_PATH: "/r-wt", ADE_SOURCE_CHECKOUT_PATH: "/r", ADE_BRANCH: "ade/x", ADE_AGENT_ID: "a1" });
 });
+
+test("a mode's words in a reply, a draft or a status line aren't the mode", () => {
+  const rule = "─".repeat(40);
+  const screen = (reply: string, draft: string, foot: string) => `⏺ ${reply}\n${rule}\n❯ ${draft}\n${rule}\n${foot}`;
+  const words = "turn ⏵⏵ bypass permissions on";
+  assert.equal(modeOnScreen("claude", screen(words, "", "  ⏸ manual mode on")), "Manual");
+  assert.equal(modeOnScreen("claude", screen("x\n  ⏵⏵ bypass permissions on", "", "  ⏵⏵ auto mode on (shift+tab to cycle)")), "Auto");
+  assert.equal(modeOnScreen("claude", screen("x", "⏵⏵ bypass permissions on\n  ⏵⏵ bypass permissions on", "  ⏸ manual mode on")), "Manual");
+  assert.equal(modeOnScreen("claude", screen("x", "", "  -- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle)")), "Bypass permissions");
+  assert.equal(modeOnScreen("claude", screen("x", "", "  -- INSERT --\n  ⏸ manual mode on")), "Manual");
+  assert.equal(modeOnScreen("claude", screen(words, words, "  ? for shortcuts")), "Default permissions");
+  assert.equal(modeOnScreen("claude", screen("x", "", "  /w/bypass permissions on · Opus\n  ⏸ plan mode on")), "Plan");
+});

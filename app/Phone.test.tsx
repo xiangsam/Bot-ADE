@@ -76,6 +76,69 @@ test("a paired phone shows when it was last seen; Remove… asks first, then it'
   await app.waitFor("text:No paired phones");
 });
 
+test("Alma's app: on over this network, its code, a new code only once confirmed, and a relay", async () => {
+  const app = await open("test/PhoneHarness.tsx", OPTS);
+  const sent = () => JSON.parse(app.texts().find((t) => t.startsWith("alma: "))!.slice("alma: ".length));
+  await app.waitFor("label:Allow Alma's app");
+  await app.waitUntil(() => app.value("This Mac's address") === "192.168.1.20");
+  expect(app.enabled("Show Code…")).toBe(false);
+  // A refused port stays typed, with the core's words under it.
+  await app.clear("Port");
+  await app.type("Port", "80");
+  await app.submit("Port");
+  await app.waitFor("text:The port is a number from 1024 to 65535.");
+  await app.clear("Port");
+  await app.type("Port", "7460");
+  await app.submit("Port");
+  await app.waitUntil(() => !app.shows("text:The port is a number from 1024 to 65535."));
+  await app.press("Allow Alma's app");
+  await app.waitUntil(() => app.enabled("Show Code…"));
+  expect(sent().at(-1)).toEqual({ enabled: true });
+  await app.press("Show Code…");
+  await app.waitFor("label:Alma QR code");
+  expect(app.clipboard()).toBe(null);
+  // Cancelled: the code stays. Confirmed: another one.
+  app.onDialog(() => "Cancel");
+  await app.press("New Code…");
+  expect(called(app, "alma.reset")).toBe(false);
+  app.onDialog((d) => (d.title === "Make a new code?" ? "New Code" : null));
+  await app.press("New Code…");
+  await app.waitUntil(() => called(app, "alma.reset") && app.enabled("Copy Link"));
+  await app.press("Copy Link");
+  await app.waitUntil(() => app.clipboard() === "alma://connect?code=2");
+  await app.press("Done");
+  await app.waitUntil(() => !app.shows("label:Alma QR code"));
+  // Over a relay: refused until it has an address, which the switch then takes along.
+  // Chosen while it is on, the way in stays until there is an address.
+  await app.press("Relay");
+  await app.waitFor("label:Alma relay address");
+  expect(sent().at(-1)).toEqual({ enabled: true });
+  await app.press("Allow Alma's app");
+  await app.waitUntil(() => !app.enabled("Show Code…"));
+  await app.press("Allow Alma's app");
+  await app.waitFor("text:Enter the relay's address first.");
+  // Shepherd's own relay is one press away.
+  await app.press("Use http://relay.example.net:7440");
+  await app.waitUntil(() => app.value("Alma relay address") === "http://relay.example.net:7440");
+  expect(sent().at(-1)).toEqual({ relay: "http://relay.example.net:7440", way: "relay" });
+  await app.clear("Alma relay address");
+  await app.type("Alma relay address", "https://relay.example.net");
+  await app.type("Alma relay key", "relay-secret-9");
+  await app.press("Allow Alma's app");
+  await app.waitUntil(() => app.enabled("Show Code…"));
+  expect(sent().some((p: any) => p.relay === "https://relay.example.net")).toBe(true);
+  expect(app.value("Alma relay key")).toBe("");
+  expect(JSON.stringify(sent())).toContain("relay-secret-9");
+  // A saved key can go again; a new address wants the code scanned again.
+  await app.press("Remove the relay key");
+  await app.waitUntil(() => sent().at(-1).key === "");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("/etc/ade-relay/operator-token")));
+  await app.clear("Alma relay address");
+  await app.type("Alma relay address", "https://other.example.net");
+  await app.submit("Alma relay address");
+  await app.waitFor("text:Scan the code again on each phone.");
+});
+
 test("phone words: states, dots and the countdown", async () => {
   const { phoneStateText, phoneDotClass, countdownText, phoneSeenText } = await import("./src/features/Phone");
   expect(phoneStateText({ state: "connected", enabled: true })).toBe("Ready for your phone");

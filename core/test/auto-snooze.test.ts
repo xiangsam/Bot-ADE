@@ -419,3 +419,38 @@ test("when a cron expression comes next", async () => {
   assert.equal(nextRun("0 9 1 1 *", from), at(2027, 0, 1, 9, 0));
   for (const bad of [undefined, "", "@daily", "x 9 * * *", "*/0 * * * *", "0 9 31 2 *"]) assert.equal(nextRun(bad, from), undefined, String(bad));
 });
+
+test("woken, Claude Code is in the mode it was left in; full access only as the user chose it", async () => {
+  const rule = "─".repeat(40);
+  const box = (reply: string, foot: string) => `⏺ ${reply}\n${rule}\n❯ \n${rule}\n  ${foot}`;
+  const woken = async (labels: Record<string, string>, steps: (r: any, s: any) => unknown) => {
+    const r = rig();
+    const s = r.add("a", { labels: { "ade-provider": "claude", ...labels } });
+    await steps(r, s);
+    s.term = { ...s.term, state: "exited" };
+    await r.mgr.resume("a");
+    const argv: string[] = r.calls.findLast(([m]: any) => m === "terminal.run")![1].argv;
+    const at = argv.indexOf("--permission-mode");
+    return [at < 0 ? null : argv[at + 1], argv.includes("--allow-dangerously-skip-permissions")];
+  };
+  const see = (text: string) => (r: any, s: any) => r.mgr.noteScreen(s, text);
+  const said = "Next, turn bypass permissions on.";
+  assert.deepEqual(await woken({}, see(box(said, "⏸ manual mode on"))), ["default", false]);
+  assert.deepEqual(await woken({}, see(box(said, "⏵⏵ auto mode on (shift+tab to cycle)"))), ["auto", false]);
+  assert.deepEqual(await woken({ "ade-mode": "manual" }, see(box(said, "? for shortcuts"))), ["default", false]);
+  // Turned on in the terminal: not kept, it wakes as it was started.
+  assert.deepEqual(await woken({ "ade-mode": "manual" }, see(box("x", "⏵⏵ bypass permissions on"))), ["default", false]);
+  // Picked out of full access in Shepherd: asks when woken, and may go back.
+  const picked = (to: string, from: string, now: string) => async (r: any) => {
+    const call = r.mgr.hc.call;
+    let on = from;
+    r.mgr.hc.call = async (m: string, p: any) => {
+      if (m === "terminal.keys") on = now;
+      if (m === "terminal.read") return { text: box(said, on) };
+      return call(m, p);
+    };
+    await r.mgr.setMode("a", to);
+  };
+  assert.deepEqual(await woken({}, picked("Manual", "⏵⏵ bypass permissions on", "⏸ manual mode on")), ["default", true]);
+  assert.deepEqual(await woken({ "ade-mode": "manual", "ade-may-bypass": "1" }, picked("Bypass permissions", "⏸ manual mode on", "⏵⏵ bypass permissions on")), ["bypassPermissions", false]);
+});

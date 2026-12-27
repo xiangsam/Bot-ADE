@@ -26,6 +26,7 @@ Promise.all([import("../src/store"), import("../src/features/Settings")]).then((
         </View>
         <SettingsView />
         <Text class="absolute bottom-0 left-0 text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
+        <Text class="absolute bottom-0 right-0 text-[1px] opacity-0">{`alma: ${JSON.stringify(calls().filter((c) => c.m === "alma.set").map((c) => c.p))}`}</Text>
         <Text class="absolute bottom-0 right-0 text-[1px] opacity-0">{`params: ${JSON.stringify(calls().filter((c) => c.m === "phone.set").map((c) => c.p))}`}</Text>
       </View>
     </Window>

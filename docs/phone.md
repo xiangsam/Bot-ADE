@@ -158,3 +158,17 @@ Error kinds the phone should know: `phone_refused` (not a phone's to call), `for
 | `chat.reset` | `{id, items, more}` | For a chat this phone has open: replace what it holds. |
 
 Image paths in chat rows (`imagePaths`) are files on the Mac: the phone gets `""` for each, so it can count them but not fetch them.
+
+## Alma's app instead
+
+[Alma](https://alma.now)'s iPhone and iPad app can also show the agents on this Mac and its machines. Shepherd answers it in Alma's place; Alma itself isn't needed on the Mac. Alma can change its app at any time, so an update of it may break this.
+
+1. On the Mac, open **Settings ▸ Phone** and go to **Alma's iPhone app**.
+2. Choose how the phone connects:
+   - **This network**: straight to this Mac, on the same Wi-Fi or over a VPN. Nothing else is needed.
+   - **Relay**: from anywhere, through the relay your machines use (v0.18.129 or later) or an [alma-relay](https://github.com/yetone/alma-relay). For Shepherd's relay, **Operator token or key** is its operator token.
+3. Turn on **Allow Alma's app**, click **Show Code…** and scan the code with Alma. The code holds the address: scan it again after changing how the phone connects.
+
+If `/etc/ade-relay/operator-token` isn't on the relay's host (an older install), the same token is `operatorToken` in `~/.ade/remote/daemon.json` on any machine that uses the relay. That file holds private keys too: copy only the token.
+
+Unlike a Shepherd pairing code, this one keeps working, and for any number of phones. Whoever has it can use your agents, until you click **New Code…**, which cuts off every phone. The code is kept in `~/.ade/remote/alma/alma.json` (0600). Chats are encrypted between the phone and the Mac, so a relay can't read them. There are no notifications while Alma's app is closed. Editing a message with pictures from the phone sends it again without them (Retry keeps them).

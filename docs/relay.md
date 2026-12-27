@@ -2,7 +2,7 @@
 
 The relay connects your Mac to your other machines when neither can reach the other directly. It is our own small Node server in `relay/`. Paseo's hosted relay and Paseo's relay image don't work with Shepherd, and there is no switch to make them work. For what the relay does on the wire, see `relay/README.md`.
 
-One relay can serve many machines and many Macs. It needs Node 24 and one open TCP port, 7440 by default.
+One relay can serve many machines and many Macs. It can also carry Alma's iPhone and iPad app to your Mac: in Settings ▸ Phone ▸ Alma's iPhone app, connect over Relay with this relay's address and operator token, then scan the code. It needs Node 24 and one open TCP port, 7440 by default.
 
 ## Install
 
@@ -39,7 +39,7 @@ On the host:
    node /opt/ade-relay/src/main.ts token     # {"token":"…","hash":"…"}
    ```
 
-3. Copy `config.example.json` to `/etc/ade-relay/config.json`, and put the `hash` in `operatorTokenHashes`.
+3. Copy `config.example.json` to `/etc/ade-relay/config.json`, and put the `hash` in `operatorTokenHashes`. The hash can't be turned back into the token, but it is enough to connect a Mac for Alma's app through this relay (not to read anything, or to reach a machine). The service's user has to read this file, so keep that in mind on a host other people log in to.
 4. Save the `token` in a 0600 file for the daemon (`serve init --relay-token-file PATH`). Don't put it on a command line, where `ps` would show it.
 5. Install the unit and start it:
    - `ade-relay.system.service` runs the relay as a throwaway system user (`DynamicUser=yes`) with sandboxing. Copy it to `/etc/systemd/system/ade-relay.service`, then run `systemctl enable --now ade-relay`.

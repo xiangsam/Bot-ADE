@@ -9,7 +9,7 @@ export type IpMode = "none" | "prefix" | "full";
 
 export interface LogFields {
   ev: "open" | "close" | "deny" | "shed" | "reload";
-  role?: "control" | "data" | "client" | "http";
+  role?: "control" | "data" | "client" | "http" | "alma-mac" | "alma-phone";
   route?: string; // the serverId; turned into a tag here
   code?: number;
   reason?: string;

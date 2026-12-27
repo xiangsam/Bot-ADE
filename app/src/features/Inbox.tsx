@@ -1,8 +1,7 @@
-// Shepherd's Inbox, as the Paseo personal bot's: results only. Every thread's conversation (the
-// Inbox's own, each project's, each topic's) in one timeline by time, as bubbles: what the user
-// said on the right, Shepherd's replies on the left, a thread's name over the bubbles from it. No
-// tools or thinking (each thread's own chat has them); the workers a reply dispatched sit in its
-// bubble. Reply on a bubble answers in its thread, quoting it.
+// Shepherd's main chat (the "Inbox" of the code): daily talk and work with no project. Its own
+// conversation only, as bubbles: what the user said on the right, Shepherd's replies on the left, no
+// tools or thinking; the workers a reply dispatched sit in its bubble. Projects and topics have their
+// own threads. Reply on a bubble quotes it.
 import { cleanup, computed, effect, List, openUrl, signal, Text, untracked, View, type ListRef } from "nsh";
 import { glides, reduced, WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";

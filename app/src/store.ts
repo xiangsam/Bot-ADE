@@ -12,7 +12,7 @@ import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile } from "./lib/filelinks";
-import { core, type Agent, type ChatItem, type HarnessId, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
+import { core, type Agent, type AlmaPairing, type AlmaSettings, type ChatItem, type HarnessId, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
 import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
 import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setOpenSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
 
@@ -1711,6 +1711,24 @@ export async function removePhone(id: string) {
   const r = await run(tr("Couldn't remove the phone"), () => core.call("phone.remove", { id }));
   if (r) await refreshPhone();
   return !!r;
+}
+
+// ---- Alma's own phone app, answered by the core (core/src/alma) ----------------------
+const almaSig = signal<AlmaSettings | null>(null);
+export const almaSettings = () => almaSig();
+export async function refreshAlma() {
+  try {
+    almaSig.set(await core.call<AlmaSettings>("alma.get"));
+  } catch {}
+}
+/** Rejects with the core's words (a bad address, no relay). */
+export async function setAlma(p: { enabled?: boolean; way?: AlmaSettings["way"]; address?: string; port?: number; relay?: string; key?: string }) {
+  almaSig.set(await core.call<AlmaSettings>("alma.set", p));
+}
+export const pairAlma = () => core.call<AlmaPairing>("alma.pair");
+/** A new code: every phone with the old one is cut off. */
+export async function resetAlma() {
+  almaSig.set(await core.call<AlmaSettings>("alma.reset"));
 }
 
 /** A remote machine's projects and recent folders, for New Agent there. */
@@ -3829,6 +3847,7 @@ export function startStore() {
   core.on("notice", (d: { text: string; machine?: string; tone?: string }) => (d.tone === "error" ? toast(d.text, "error") : toast(d.text)));
   core.on("update", (d: UpdateState) => updateSig.set(d));
   core.on("phone", (d: PhoneSettings) => phoneSig.set(d));
+  core.on("alma", (d: AlmaSettings) => almaSig.set(d));
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
   core.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsReadSig.set(d.read));
