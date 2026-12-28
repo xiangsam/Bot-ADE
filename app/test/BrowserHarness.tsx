@@ -16,7 +16,7 @@ const Control = (props: { label: string; run: () => void }) => (
     <Text class="text-[9px] text-faint">{props.label}</Text>
   </BaseButton>
 );
-Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("../src/features/AgentView"), import("../src/lib/web")]).then(([store, { Sidebar }, { AgentView }, web]) => {
+Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("../src/features/AgentView"), import("../src/lib/web"), import("../src/features/Browser")]).then(([store, { Sidebar }, { AgentView }, web, { BrowserLayer }]) => {
   store.startStore();
   effect(() => setColorScheme(store.settings().theme ?? "system"));
   const id = () => store.selectedAgentId() ?? "";
@@ -36,6 +36,14 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play dropped" run={() => web.noteError(id(), "The network connection was lost.")} />
           <Control label="Play offline" run={play.offline} />
           <Control label="Play online" run={play.online} />
+          <Text class="text-[1px] opacity-0">{`kept: ${JSON.stringify(web.keptBrowsers())}`}</Text>
+          <Control label="Play error" run={() => web.noteMessage(id(), JSON.stringify({ shepherd: "error", kind: "error", text: "cart is not defined" }))} />
+          <Control label="Play logged" run={() => web.noteMessage(id(), JSON.stringify({ shepherd: "error", kind: "console", text: "price missing" }))} />
+          <Control label="Play refused" run={() => (state.webRefuse = "That address can't be opened.")} />
+          <Control label="Play slow" run={() => (state.slowWeb = 4_000)} />
+          <Control label="Play parked" run={() => web.parkPage(id())} />
+          <Control label="Play reopen" run={() => void web.reopenPage(id())} />
+          <Control label="Play new agent" run={() => store.startNewAgent()} />
           <Control label="Play dark" run={() => store.setSetting("theme", "dark")} />
         </View>
         <View class="min-h-0 flex-1 flex-row">
@@ -43,6 +51,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <If when={id()}>
             <AgentView id={id()} />
           </If>
+          <BrowserLayer />
         </View>
       </View>
     </Window>

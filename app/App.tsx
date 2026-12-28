@@ -18,6 +18,7 @@ import { DreamSheet, RoutineSheet } from "./src/features/BotHub";
 import { toggleUsage, UsageSheet } from "./src/features/Usage";
 import { FileSheet } from "./src/features/Files";
 import { isInboxAgent } from "./src/features/Inbox";
+import { BrowserLayer } from "./src/features/Browser";
 import { deactivateSidebar, Sidebar } from "./src/features/Sidebar";
 import {
   interrupt,
@@ -314,6 +315,7 @@ function App() {
       >
         <SettingsView />
       </If>
+      <BrowserLayer />
       <Toasts />
       <If when={isNewWorkspaceOpen()}>
         <NewWorkspaceDialog />

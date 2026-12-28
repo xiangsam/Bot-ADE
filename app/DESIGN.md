@@ -776,7 +776,16 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - **The same here and there.** The start page lists the web servers of the agent's machine, the project's first. A remote
   page's address is shown as the machine has it (`buildbox · localhost:3000`), never the local port that carries it.
 - A `localhost` link in a chat opens here, since it means the agent's machine. Other links open in the user's browser.
-- Each agent has its own web view, and comes back to its own page.
+- Each agent has its own web view, and comes back to its own page as it was left: the last three stay, out of sight, for twenty minutes
+  (`BrowserLayer`, over the room the agent's view leaves; moved aside at full size: WebKit draws a page no more once its view was hidden, and one laid out at no width loses its place). Aside,
+  its animations stand still and its timers run at most once a second, as in a browser's hidden tab (REST and WAKE in `pagescripts.ts`;
+  a frame's timers go on, and one of another site can't be reached), and it keeps its width while the pane's edge is dragged. A page that can't be reached
+  gives up its web view, and with it its history and, on another machine, its sign-in. A machine that comes back opens its page
+  again, never the pane.
+- **From the page to the message**, never by itself: Pick an Element (its selector, text, HTML and components), and Add Page Errors, with a
+  button in the bar only when something broke. Both are files on the message that say first that they are the page's words, not instructions. What is typed in a field, and what a hidden one holds, is never told;
+  addresses go without their query.
+- A link that asks for a new window opens here. Phone Width shows the page 390 pt wide.
 - A page that can't be reached says what is wrong and what to do (start the server, update the core), in the pane.
 
 ## Architecture (v0.18.113; docs/architecture.md)

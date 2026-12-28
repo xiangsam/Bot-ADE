@@ -39,8 +39,8 @@ const Control = (props: { label: string; run: () => void }) => (
   </BaseButton>
 );
 
-Promise.all([import("../src/store"), import("../src/features/AgentView"), import("../src/features/Shell"), import("../src/features/Files"), import("../src/features/Settings"), import("../src/features/Shell"), import("../src/features/links")]).then(
-  ([store, { AgentView }, { EmptyState }, { FileSheet }, { SettingsView }, { CommandPalette }, { followLink }]) => {
+Promise.all([import("../src/store"), import("../src/features/AgentView"), import("../src/features/Browser"), import("../src/features/Shell"), import("../src/features/Files"), import("../src/features/Settings"), import("../src/features/Shell"), import("../src/features/links")]).then(
+  ([store, { AgentView }, { BrowserLayer }, { EmptyState }, { FileSheet }, { SettingsView }, { CommandPalette }, { followLink }]) => {
     store.startStore();
     mount(() => (
       <Window id="main" defaultSize={{ width: 1100, height: 760 }}>
@@ -83,7 +83,7 @@ Promise.all([import("../src/store"), import("../src/features/AgentView"), import
             <Control label="Do new agent" run={() => store.startNewAgent()} />
           </View>
           <View class="flex-1">
-            {store.settingsWindow().open ? <SettingsView /> : store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <EmptyState />}
+            {store.settingsWindow().open ? <SettingsView /> : store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <EmptyState />}<BrowserLayer />
           </View>
           <FileSheet />
           <CommandPalette />

@@ -113,6 +113,8 @@ export const state = {
    * (a real server's, in the native host), and what the core says instead. */
   ports: {} as Record<string, { port: number; command?: string; folder?: string; project?: true }[]>,
   webPort: 54021,
+  /** How long `web.open` takes, in ms. */
+  slowWeb: 0,
   webTaken: [] as number[],
   webRefuse: "",
   /** The architecture pane: each agent's map as the core gives it (none: no map). */
@@ -180,6 +182,7 @@ function away(p: any): boolean {
 async function handle(m: string, p: any): Promise<unknown> {
   if (state.fail[m]) throw fail(state.fail[m], `${m} failed`);
   if (away(p) && !m.startsWith("machines.")) throw fail("machine_offline", "The machine is offline");
+  if (state.slowWeb && m === "web.open") await new Promise((r) => setTimeout(r, state.slowWeb));
   if (state.slowSwarm && m.startsWith("swarm.")) await new Promise((r) => setTimeout(r, state.slowSwarm));
   switch (m) {
     case "hello":
@@ -285,6 +288,8 @@ async function handle(m: string, p: any): Promise<unknown> {
     }
     case "term.attach":
       return { stream: p.id.includes(":") ? `${p.id.split(":")[0]}:${++streams}` : String(++streams) };
+    case "agents.put":
+      return { path: `/Users/me/.ade/files/${p.name}` };
     case "agents.putChunk":
       return p.final ? { path: `/home/ade/.ade/files/${p.id.split(":")[1]}/${p.name}` } : { ok: true };
     case "chat.markdown":

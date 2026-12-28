@@ -1,4 +1,5 @@
 // One agent: a toolbar in the title bar, then chat or terminal over the same live CLI.
+import { shownPaneWidth } from "../ui/PaneResizer";
 import { Clipboard, computed, createMotion, effect, signal, Text, untracked, View } from "nsh";
 import { keyLabel } from "../lib/commands";
 import { Menu } from "nsh/desktop";
@@ -14,7 +15,6 @@ import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
 import { FilesPanel } from "./Files";
-import { BrowserPanel } from "./Browser";
 import { openPage } from "../lib/web";
 import { SubagentSheet } from "./Subagent";
 import { worktreeSummary } from "./Sidebar";
@@ -419,8 +419,8 @@ export function AgentView(props: { id: string }) {
           <FilesPanel id={props.id} />
         </If>
         <If when={isBrowserShown() && agentById(props.id)?.role !== "bot" && agentById(props.id)?.cwd}>
-          {/* (One per agent: a web view kept for the next one would show it this one's page.) */}
-          <Each of={[props.id]} key={(x) => x}>{(x) => <BrowserPanel id={untracked(x)} />}</Each>
+          {/* Its room: the pane itself lies over it (BrowserLayer), so that its page outlives this view. */}
+          <View style={{ width: shownPaneWidth("browser") }} />
         </If>
       </View>
       <SubagentSheet />

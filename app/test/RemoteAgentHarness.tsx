@@ -17,7 +17,7 @@ const Control = (props: { label: string; run: () => void }) => (
 Promise.all([
   import("../src/store"),
   import("../src/features/Sidebar"),
-  import("../src/features/AgentView"),
+  import("../src/features/AgentView"), import("../src/features/Browser"),
   import("../src/features/NewMenu"),
   import("../src/features/TerminalPane"),
   import("../src/features/Composer"),
@@ -27,7 +27,7 @@ Promise.all([
   import("../src/features/Shell"),
   import("../src/features/Files"),
   import("../src/features/ResumeSession"),
-]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet, RoutineSheet }, chatView, { EmptyState }, { FileSheet }, { ResumeSessionDialog }]) => {
+]).then(([store, { Sidebar }, { AgentView }, { BrowserLayer }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet, RoutineSheet }, chatView, { EmptyState }, { FileSheet }, { ResumeSessionDialog }]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
@@ -108,7 +108,7 @@ Promise.all([
         </View>
         <View class="flex-1 flex-row">
           <Sidebar />
-          <View class="flex-1 bg-background">{store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <EmptyState />}</View>
+          <View class="flex-1 bg-background">{store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <EmptyState />}<BrowserLayer /></View>
           <If when={store.isNewWorkspaceOpen()}>
             <NewWorkspaceDialog />
           </If>
