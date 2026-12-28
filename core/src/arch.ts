@@ -2,10 +2,11 @@
 // Which block each file is in, what the blocks import from each other, what the map no longer says
 // right, and which blocks a turn, the uncommitted work or a branch touched. Everything here is
 // worked out from the files and git: an agent never reports what it changed.
+import { keepScan, lastScan } from "./archkept.ts";
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join, posix, relative, sep } from "node:path";
+import { basename, dirname, join, posix, relative, sep } from "node:path";
 import { blockId, guide, hits, isCode, isMap, LIMITS, MAP_MAX, MAP_NAMES, matcher, mustOwn, parseMap, plain, say, tells, type ArchBlock, type ArchMap, type Say } from "./archmap.ts";
 import { filesCut, projectFiles } from "./projectfiles.ts";
 import { gitEnv } from "./git.ts";
@@ -272,8 +273,11 @@ async function namesOf(root: string, all: string[]): Promise<Names> {
   };
   /** A condition map's first path: {"import": {"default": "./x.js"}}. */
   const first = (v: any, depth = 0): unknown => (v && typeof v === "object" && depth < 4 ? Object.values(v).map((x) => first(x, depth + 1)).find((x) => typeof x === "string") : v);
-  for (const f of all.filter((x) => /(^|\/)(package\.json|go\.mod|[tj]sconfig(\.[\w-]+)?\.json)$/.test(x) && !/(^|\/)node_modules\//.test(x)).slice(0, 600)) {
-    const text = await own(root, join(root, f), 256 * 1024);
+  const named = all.filter((x) => /(^|\/)(package\.json|go\.mod|[tj]sconfig(\.[\w-]+)?\.json)$/.test(x) && !/(^|\/)node_modules\//.test(x)).slice(0, 600);
+  // (Side by side, a few dozen at once.)
+  const texts = new Map(await Promise.all(named.map(async (f) => [f, await own(root, join(root, f), 256 * 1024)] as const)));
+  for (const f of named) {
+    const text = texts.get(f);
     if (!text) continue;
     const dir = posix.dirname(f);
     try {
@@ -295,11 +299,40 @@ async function namesOf(root: string, all: string[]): Promise<Names> {
   return { modules, packages, aliases };
 }
 
-interface Scan { mtime: number; size: number; lines: number; imports: string[] }
+/** (`ctime`: a file put back with its old time and size is still another.) */
+interface Scan { mtime: number; ctime: number; size: number; lines: number; imports: string[] }
 const scans = new Map<string, Map<string, Scan>>();
-/** The code of `files`, read once and again only when one changes; a few at a time, off the turn. */
-async function scan(root: string, files: string[]): Promise<Map<string, Scan>> {
-  const had = scans.get(root) ?? new Map<string, Scan>();
+/** When each was last put on disk: a project at work isn't written at every look. */
+const keptAt = new Map<string, number>();
+const KEEP_MS = 60_000;
+/** What reads the imports, by its version: raised when it changes, so that what an older one read isn't kept. */
+const READER = 1;
+const isScan = (s: any): s is Scan => !!s && typeof s.mtime === "number" && typeof s.ctime === "number" && typeof s.size === "number" && typeof s.lines === "number" && Array.isArray(s.imports) && s.imports.every((x: unknown) => typeof x === "string");
+type Stats = Awaited<ReturnType<typeof lstat>>;
+/** How each of `files` stands on the disk, many at once: git would ask one after another, and on a network's disk
+ * that is nearly all of the wait. One that is gone isn't in the answer; null: it can't be told. */
+async function statsOf(root: string, files: string[]): Promise<Map<string, Stats | null>> {
+  const out = new Map<string, Stats | null>();
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: 64 }, async () => {
+      while (i < files.length) {
+        const f = files[i++]!;
+        try {
+          out.set(f, await lstat(join(root, f)));
+        } catch (e: any) {
+          if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR") out.set(f, null);
+        }
+      }
+    }),
+  );
+  return out;
+}
+/** The code of `files`, read once and again only when one changes (after a restart too: it is kept on disk);
+ * many at a time, as each may wait on a network's disk. */
+async function scan(root: string, files: string[], stats: Map<string, Stats | null>): Promise<Map<string, Scan>> {
+  const had = scans.get(root) ?? (await lastScan<Scan>(root, READER)) ?? new Map<string, Scan>();
+  let read = 0;
   const now = new Map<string, Scan>();
   let i = 0;
   const work = async () => {
@@ -307,22 +340,27 @@ async function scan(root: string, files: string[]): Promise<Map<string, Scan>> {
       const f = files[i++];
       try {
         // (Not through a link: what it leads to is another file's, or not the project's.)
-        const st = await lstat(join(root, f));
-        if (!st.isFile()) continue;
+        const st = stats.get(f);
+        if (!st?.isFile()) continue;
         const old = had.get(f);
-        if (old && old.mtime === st.mtimeMs && old.size === st.size) {
+        if (isScan(old) && old.mtime === st.mtimeMs && old.ctime === st.ctimeMs && old.size === st.size) {
           now.set(f, old);
           continue;
         }
+        read++;
         const text = st.size <= SCAN_MAX ? await readFile(join(root, f), "utf8") : "";
-        now.set(f, { mtime: st.mtimeMs, size: st.size, lines: text ? text.split("\n").length : Math.round(st.size / 40), imports: SCANNED.test(f) ? importsOf(f, text) : [] });
+        now.set(f, { mtime: Number(st.mtimeMs), ctime: Number(st.ctimeMs), size: Number(st.size), lines: text ? text.split("\n").length : Math.round(st.size / 40), imports: SCANNED.test(f) ? importsOf(f, text) : [] });
       } catch {}
     }
   };
-  await Promise.all(Array.from({ length: 16 }, work));
+  await Promise.all(Array.from({ length: 64 }, work));
   scans.delete(root);
   scans.set(root, now);
   for (const k of scans.keys()) if (scans.size > 6) scans.delete(k);
+  if (read && Date.now() - (keptAt.get(root) ?? 0) >= KEEP_MS) {
+    keptAt.set(root, Date.now());
+    void keepScan(root, now, READER);
+  }
   return now;
 }
 
@@ -360,8 +398,11 @@ function sharedCheck(root: string, file: string, text: string): Promise<ArchChec
 export async function check(root: string, file: string, text: string, fresh = false): Promise<ArchChecked> {
   const map = parseMap(text);
   // (Git still lists a file that was deleted and not staged.)
-  const [listed, lost] = await Promise.all([projectFiles(root, fresh), git(root, ["ls-files", "-d", "-z"]).then((s) => new Set(s.split("\0")), () => new Set<string>())]);
-  const all = lost.size ? listed.filter((f) => !lost.has(f)) : listed;
+  const listed = await projectFiles(root, fresh);
+  const stats = await statsOf(root, listed);
+  // (Git leaves files out of a sparse checkout: those aren't gone. Asked of its index alone, and only when some are missing.)
+  const away = stats.size < listed.length ? new Set((await git(root, ["ls-files", "-t", "-z"]).catch(() => "")).split("\0").flatMap((l) => (l.startsWith("S ") ? [l.slice(2)] : []))) : undefined;
+  const all = away ? listed.filter((f) => stats.has(f) || away.has(f)) : listed;
   const m = matcher(map);
   /** The list was cut: what isn't in it may still be there. */
   const part = filesCut(listed);
@@ -429,7 +470,7 @@ export async function check(root: string, file: string, text: string, fresh = fa
   }
   // What the blocks import from each other.
   const owned = all.filter((f) => owners.has(f) && tells(f, named.has(f)));
-  const got = await scan(root, owned.slice(0, SCAN_FILES));
+  const got = await scan(root, owned.slice(0, SCAN_FILES), stats);
   const find = resolver(new Set(all), await namesOf(root, all), (f) => owners.get(f));
   const seen = new Map<string, Map<string, string>>();
   const blind = new Map<string, { imports: number; kinds: string[] }>();
@@ -592,9 +633,13 @@ export async function aged(c: ArchChecked): Promise<ArchProblem[]> {
     if (at && !/^0+$/.test(at) && (c.lines.get(b.id) ?? 0) >= 200) since.set(at, [...(since.get(at) ?? []), b]);
   }
   const out: ArchProblem[] = [];
-  for (const [commit, blocks] of [...since].slice(0, 20)) {
+  const news = [...since].slice(0, 20);
+  // (A few at a time, not one after another.)
+  const wrotes: Awaited<ReturnType<typeof written>>[] = [];
+  for (let i = 0; i < news.length; i += 5) wrotes.push(...(await Promise.all(news.slice(i, i + 5).map(([commit]) => written(c.root, commit, head).catch(() => [])))));
+  for (const [i, [, blocks]] of news.entries()) {
     const added = new Map<string, number>();
-    for (const f of await written(c.root, commit, head).catch(() => [])) if (mustOwn(f.path)) added.set(c.owner(f.path) ?? "", (added.get(c.owner(f.path) ?? "") ?? 0) + f.add);
+    for (const f of wrotes[i]!) if (mustOwn(f.path)) added.set(c.owner(f.path) ?? "", (added.get(c.owner(f.path) ?? "") ?? 0) + f.add);
     for (const b of blocks) if ((added.get(b.id) ?? 0) > c.lines.get(b.id)! * 0.6) out.push({ kind: "aged", fix: false, block: b.id, ...say("Most of %{name} was written since its words in the map were: see whether they still fit.", { name: b.name }) });
   }
   agedBy.set(key, out);
@@ -611,9 +656,15 @@ const FILES_SHOWN = 200;
 export async function view(cwd: string, o: { fresh?: boolean; diff?: (root: string) => Promise<{ changes: FileChange[]; from?: string } | null> } = {}) {
   const at = await findMap(cwd);
   if (at.state !== "map") return { state: at.state, git: at.git, file: at.file };
-  const c = await check(at.root, at.file!, at.text!, o.fresh);
-  const d = at.git ? await o.diff?.(at.root).catch(() => null) : null;
-  const t = d ? touchedBlocks(c, d.changes, d.from ? await mapAt(at.root, at.file!, d.from) : undefined) : { touched: [], outside: [], removed: [] };
+  // (Side by side: on a slow disk each is a wait of its own.)
+  const [c, [d, was]] = await Promise.all([
+    check(at.root, at.file!, at.text!, o.fresh),
+    (async () => {
+      const d = at.git ? await o.diff?.(at.root).catch(() => null) : null;
+      return [d, d?.from ? await mapAt(at.root, at.file!, d.from) : undefined] as const;
+    })(),
+  ]);
+  const t = d ? touchedBlocks(c, d.changes, was) : { touched: [], outside: [], removed: [] };
   const code = (id: string) => c.files.get(id) ?? [];
   const old = at.git ? await aged(c) : [];
   const inside = relative(at.root, real(cwd)).split(sep).join("/");
@@ -655,10 +706,23 @@ export async function ownersOf(cwd: string, paths: string[]): Promise<{ id: stri
   const here = real(cwd);
   const ids = new Set<string>();
   let all: ArchChecked | undefined;
-  for (const p of paths.slice(0, 500)) {
-    const abs = p.startsWith("/") ? p : join(here, p);
-    // (/tmp is /private/tmp: a CLI may write either.)
-    const rel = relative(at.root, existsSync(abs) ? real(abs) : abs.startsWith(cwd) ? join(here, abs.slice(cwd.length)) : abs).split(sep).join("/");
+  const under = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+  // (By their folders, each asked of the disk once and none of them holding up the core: /tmp is /private/tmp, a
+  // folder in the project may be a link, and a CLI may write either.)
+  const reals = new Map<string, Promise<string>>();
+  const place = (dir: string): Promise<string> => {
+    let r = reals.get(dir);
+    if (!r) reals.set(dir, (r = realpath(dir).catch(() => (dirname(dir) === dir ? dir : place(dirname(dir)).then((d) => join(d, basename(dir)))))));
+    return r;
+  };
+  const asked = paths.slice(0, 500).map((p) => (p.startsWith("/") ? p : join(here, p))).map((p) => (under(p, cwd) ? join(here, p.slice(cwd.length)) : p));
+  const found = await Promise.all(asked.map(async (p) => {
+    const inside = join(await place(dirname(p)), basename(p));
+    // (A file that is itself a link counts where it leads, as before.)
+    return realpath(inside).catch(() => inside);
+  }));
+  for (const abs of found) {
+    const rel = relative(at.root, abs).split(sep).join("/");
     if (rel.startsWith("../")) continue;
     // (A new file no path covers may still have its place: see `check`.)
     const o = m.of(rel)?.block ?? (mustOwn(rel) && !m.leftOut(rel) ? (all ??= await sharedCheck(at.root, at.file!, at.text!)).owner(rel) : undefined);

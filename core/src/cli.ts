@@ -1,7 +1,7 @@
 // `ade`: ADE from a shell, for the personal bot (and the user). It talks to the running ADE core
 // over $ADE_HOME/core.sock and prints JSON.
 //   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects | machines
-//       | routine | search | threads | thread read | thread ask | thread send | thread route | decisions [read]
+//       | routine | remember | forget | today | search | threads | thread read | thread ask | thread send | thread route | decisions [read]
 // Ids of agents on another machine start with it ("buildbox:1a2b3c4d").
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -37,6 +37,9 @@ const USAGE = `usage:
   ade routine edit <id> [<when>] [--title "<name>"] [--prompt "<what to do then>"] [--on|--off]
   ade routine remove <id>
     <when>: --at "2026-12-31 09:00" | --in 20m | --daily 09:00 | --weekdays 09:00 | --weekly "mon,thu 09:00" | --every 2h
+  ade remember "<one fact about the user>" [--replace "<words of the line it replaces>"]
+  ade forget "<words of the line>"
+  ade today [--yesterday | --date 2026-12-31]
   ade search "<words>" [--in <id>] [--limit 20]
   ade swarm …   (in a swarm: see \`ade swarm\`)
   ade arch …    (a project's architecture map: see \`ade arch\`)`;
@@ -56,7 +59,7 @@ A text of - is read from stdin.`;
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
   const flags: Record<string, string | true> = {};
   const rest: string[] = [];
-  const bool = new Set(["worktree", "no-project", "full", "all", "later", "on", "off"]);
+  const bool = new Set(["worktree", "no-project", "full", "all", "later", "on", "off", "yesterday"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--") && a.length > 2) {
@@ -140,6 +143,12 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
     }
     case "search":
       return { m: "cli.search", p: { q: need(rest.join(" ").trim(), "what to look for"), ...(typeof flags.in === "string" ? { in: flags.in } : {}), limit: Math.max(1, Math.min(50, Number(flags.limit) || 20)), caller: env.HC_TERMINAL_ID } };
+    case "remember":
+    case "forget":
+      if (flags.replace === true) need(undefined, "the words of the line to replace");
+      return { m: "cli.memory", p: { verb: cmd, text: need(rest.join(" ").trim(), cmd === "forget" ? "which line to forget" : "what to remember"), ...(flags.replace ? { replace: flags.replace } : {}), caller: env.HC_TERMINAL_ID } };
+    case "today":
+      return { m: "cli.today", p: { ...(flags.yesterday ? { yesterday: true } : {}), ...(typeof flags.date === "string" ? { date: flags.date } : {}) } };
     case "routine": {
       const [verb, ...words] = rest;
       const p: Record<string, unknown> = { verb: need(verb, "list, add, edit or remove"), caller: env.HC_TERMINAL_ID };

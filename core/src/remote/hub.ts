@@ -135,7 +135,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile" | "withProjectRules" | "repoAt" | "remoteWorker" | "botHeard">>;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile" | "withProjectRules" | "noteRemoteDay" | "repoAt" | "remoteWorker" | "botHeard">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -825,6 +825,7 @@ export class Hub {
   #followWorkers(link: Link, agents: any[]): void {
     if (link.state !== "online") return;
     for (const a of agents) {
+      this.#o.mgr.noteRemoteDay?.(a, link.rec.name);
       if (!this.#shepherds(link, a.id)) continue;
       try {
         this.#o.mgr.followRemote(a, link.rec.name, () => this.#rest(link, a));

@@ -93,7 +93,7 @@ alma = new AlmaHost({
   relays: () => phones?.relays() ?? [],
 });
 
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "reminder", "notice", "update", "inbox.decisions", "managed", "projectRules", "swarms"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "reminder", "memory", "today", "notice", "update", "inbox.decisions", "managed", "projectRules", "swarms"]) {
   mgr.on(ev, (d) => hub.localEvent(ev, d));
 }
 mgr.startRoutines();
@@ -155,6 +155,8 @@ const CLI_METHODS = new Set([
   "cli.profiles",
   "cli.decisionsRead",
   "cli.routine",
+  "cli.memory",
+  "cli.today",
   "cli.search",
   "worktrees.list",
   "worktrees.branches",

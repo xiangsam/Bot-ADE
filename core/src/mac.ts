@@ -2,6 +2,7 @@
 // The hub never forwards them to another machine (FINAL §7.3: L and X), and Finder and Open In
 // check what they're given here, in the core (C1): an agent's own files, a worktree, or
 // Shepherd's own folder, and never a URL or something that runs when opened.
+import { keepView, lastView } from "./archkept.ts";
 import { execFile } from "node:child_process";
 import { installHc } from "./hcinstall.ts";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
@@ -104,6 +105,15 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "routines.remove": (p) => mgr.removeRoutine(String(p.id)),
     "routines.run": (p) => mgr.runRoutine(String(p.id)),
     "cli.routine": (p) => mgr.routineCommand(p ?? {}),
+    // What Shepherd was told to remember, and taking it back; what came of each day.
+    "cli.memory": (p) => mgr.memoryCommand(p ?? {}),
+    "memory.changes": () => mgr.memoryChanges(),
+    "memory.undo": (p) => mgr.undoMemory(String(p?.id ?? "")),
+    "today.get": () => mgr.days(),
+    // The architecture page as it was last shown, wherever the project is: seen at once, then read anew.
+    "arch.last": (p) => lastView(String(p?.ws ?? "")),
+    "arch.keep": (p) => keepView(String(p?.ws ?? ""), p?.view).then(() => null),
+    "cli.today": (p) => mgr.dayFor(p ?? {}),
     // Shepherd's nightly dream: its switch and time, and Dream Now.
     "dream.get": () => mgr.dream(),
     "dream.set": (p) => mgr.setDream(p ?? {}),

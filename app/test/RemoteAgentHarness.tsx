@@ -103,6 +103,7 @@ Promise.all([
           <Control label="Play snoozed" run={play.snoozed} />
           <Control label="Play pi" run={play.pi} />
           <Control label="Play routines" run={() => (play.routines(), setTimeout(() => store.select("bot"), 50))} />
+          <Control label="Play today" run={() => (play.today(), setTimeout(() => store.select("bot"), 50))} />
           <Control label="Play dream" run={() => (play.dream(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">

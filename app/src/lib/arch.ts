@@ -50,13 +50,15 @@ export type ArchAsk = "create" | "convert" | "update" | "tidy";
  * latest turn, or all of its branch). */
 export interface ArchMarks { agent?: string; scope: ArchScope }
 interface Asked { kind: ArchAsk; agent?: string; fresh?: boolean }
-interface Held { view?: ArchView; of?: string; error?: string; loading?: boolean; asked?: Asked; at?: string }
+interface Held { view?: ArchView; /** When it was read; `kept`: before now, by an earlier look. */ readMs?: number; kept?: true; of?: string; error?: string; loading?: boolean; asked?: Asked; at?: string }
 /** By workspace (its key: a folder, after its machine's slug when that isn't this Mac). */
 const held = signal<Record<string, Held | undefined>>({});
 const put = (ws: string, p: Partial<Held>) => held.update((m) => ({ ...m, [ws]: { ...m[ws], ...p } }));
 export const archOf = (ws: string) => held()[ws]?.view;
 /** Whether the map held was read for the marks chosen now. */
 export const archCurrent = (ws: string) => held()[ws]?.of === marksKey(archMarks(ws));
+/** When the diagram held was read, and whether that was in an earlier session. */
+export const archRead = (ws: string) => ({ ms: held()[ws]?.readMs, kept: !!held()[ws]?.kept });
 export const archError = (ws: string) => held()[ws]?.error;
 export const archLoading = (ws: string) => !!held()[ws]?.loading;
 const atWork = (a: Agent | undefined) => a?.state === "working" || a?.state === "starting" || a?.state === "blocked" || (a?.queued?.length ?? 0) > 0;
@@ -85,17 +87,50 @@ const marksKey = (m: ArchMarks) => `${m.agent ?? ""}:${m.scope}`;
 
 const seq: Record<string, number> = {};
 const inFlight = new Set<string>();
+/** The last look at each: when it ended, and how long it took. */
+const looked: Record<string, { end: number; took: number } | undefined> = {};
 const failed = (e: unknown, ws: string) => {
   const { machine } = placeOf(ws);
   return (e as { kind?: string })?.kind === "unknown_method" && machine ? tr("Update Shepherd's core on %{name} to see its architecture here.", { name: machineName(machine) }) : errorText(e, undefined, machine);
 };
+/** Workspaces whose last page was asked for, once each. */
+const recalled = new Set<string>();
+/** The page as it was last shown, while the project is read (or its machine is away): its diagram, with nothing
+ * marked on it. What is read meanwhile wins. */
+export async function recallArch(ws: string) {
+  if (recalled.has(ws) || untracked(held)[ws]?.view) return;
+  recalled.add(ws);
+  try {
+    const last = await core.call<(ArchView & { readMs?: number }) | null>("arch.last", { ws });
+    if (last?.state !== "map" || !last.blocks || untracked(held)[ws]?.view) return;
+    const { readMs, ...view } = last;
+    put(ws, { view, readMs, kept: true });
+    keptDrawing.set(ws, { drawing: drawing(view), ms: readMs ?? 0 });
+  } catch {}
+}
+/** What is kept of each workspace, and since when: kept again when the drawing changes (not at each line an agent
+ * writes), or to say that it still held an hour later. */
+const keptDrawing = new Map<string, { drawing: string; ms: number }>();
+const KEEP_AGAIN_MS = 3_600_000;
+/** The project's own map alone: an agent's, in its worktree, may be another. */
+function keepArch(ws: string, m: ArchMarks, view: ArchView | undefined) {
+  if (m.agent || !view) return;
+  const now = Date.now(), was = keptDrawing.get(ws), is = drawing(view);
+  if (was?.drawing === is && now - was.ms < KEEP_AGAIN_MS) return;
+  keptDrawing.set(ws, { drawing: is, ms: now });
+  core.call("arch.keep", { ws, view }).catch(() => keptDrawing.delete(ws));
+}
+const drawing = (v: ArchView | undefined) => JSON.stringify([v?.state, v?.title, v?.areas, v?.blocks]);
 const names = (v: ArchView | undefined) => JSON.stringify((v?.blocks ?? []).map((b) => [b.id, b.name]));
 /** The map again. Quiet: no spinner, and a failure keeps what shows. */
 export async function refreshArch(ws: string, o: { quiet?: boolean; fresh?: boolean; poll?: boolean } = {}) {
   // (A look while the last one is still under way, over a slow link: that one tells.)
-  if (o.poll && inFlight.has(ws)) return;
+  // (Nor soon after a slow one: a disk that takes long rests twice as long between looks.)
+  const last = looked[ws];
+  if (o.poll && (inFlight.has(ws) || (last && Date.now() - last.end < 2 * last.took))) return;
   const my = (seq[ws] = (seq[ws] ?? 0) + 1);
   inFlight.add(ws);
+  const began = Date.now();
   const m = untracked(() => archMarks(ws));
   const had = untracked(held)[ws];
   const same = had?.of === marksKey(m);
@@ -108,12 +143,16 @@ export async function refreshArch(ws: string, o: { quiet?: boolean; fresh?: bool
     if (!("same" in r)) {
       // Blocks renamed, split or gone: the names under replies are looked up again.
       if (had?.view && names(had.view) !== names(r)) untracked(agents).forEach((a) => repoKey(a) === ws && forgetReplies(a.id));
-      put(ws, { view: r, of: marksKey(m), error: undefined, loading: false });
-    } else if (untracked(held)[ws]?.error || untracked(held)[ws]?.loading) put(ws, { error: undefined, loading: false });
+      keepArch(ws, m, r);
+      put(ws, { view: r, of: marksKey(m), readMs: Date.now(), kept: undefined, error: undefined, loading: false });
+    } else {
+      keepArch(ws, m, had?.view);
+      put(ws, { readMs: Date.now(), error: undefined, loading: false });
+    }
   } catch (e) {
     if (seq[ws] === my) put(ws, { loading: false, ...(o.quiet && same ? {} : { error: failed(e, ws) }) });
   } finally {
-    if (seq[ws] === my) inFlight.delete(ws);
+    if (seq[ws] === my) inFlight.delete(ws), (looked[ws] = { end: Date.now(), took: Date.now() - began });
   }
 }
 

@@ -9,7 +9,7 @@ import {
 } from "../store";
 import { HARNESSES, type ProviderId } from "../lib/core";
 import { installedOn } from "./NewMenu";
-import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, askArch, chooseBlock, chosenBlock, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks, type ArchProblem, type ArchSay } from "../lib/arch";
+import { archAsked, archCurrent, archError, archLoading, archMarks, archOf, archRead, askArch, chooseBlock, chosenBlock, recallArch, refreshArch, setArchMarks, type ArchAsk, type ArchBlock, type ArchFile, type ArchMarks, type ArchProblem, type ArchSay } from "../lib/arch";
 import { HEAD, layOut, planAreas, route, star, TILE_H, type Point } from "../lib/archlayout";
 import type { Agent } from "../lib/core";
 import { keyLabel } from "../lib/commands";
@@ -23,6 +23,7 @@ import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { tip } from "../ui/Tip";
 import { lastProvider } from "./NewMenu";
+import { whenText } from "./BotHub";
 import { isShortcutsOpen } from "./Shortcuts";
 import { isUsageOpen } from "./Usage";
 import { isInstallOpen } from "./Welcome";
@@ -99,6 +100,7 @@ export function ArchPage(props: { ws: string }) {
   effect(() => {
     beat();
     const id = untracked(ws);
+    void recallArch(id);
     if (off()) return;
     untracked(() => void refreshArch(id, { quiet: !!archOf(id) && archCurrent(id) }));
   });
@@ -574,15 +576,24 @@ export function ArchPage(props: { ws: string }) {
       </If>
     </View>
   );
+  /** The diagram isn't of now: it says of when. */
+  const old = () => {
+    const { ms, kept } = archRead(ws());
+    if (!view() || !ms || (!off() && !archError(ws()) && !(kept && !current()))) return "";
+    return tr("The diagram is as last read: %{when}.", { when: whenText(ms) });
+  };
   const Overview = () => (
     <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-4 pb-4 pt-3">
       <If when={off() || archError(ws())}>
         <View class="gap-1.5 pb-3">
-          <Text class={`text-[12px] leading-[17px] ${off() ? "text-muted-foreground" : "text-warning-text"}`}>{off() ? offText() : tr("Couldn't read the changes: %{why}", { why: archError(ws())! })}</Text>
+          <Text class={`text-[12px] leading-[17px] ${off() ? "text-muted-foreground" : "text-warning-text"}`}>{off() ? offText() : tr(archRead(ws()).kept ? "Couldn't read the project: %{why}" : "Couldn't read the changes: %{why}", { why: archError(ws())! })}</Text>
           <If when={!off()}>
             <View class="flex-row"><Button label={tr("Try Again")} size="small" onPress={() => void refreshArch(ws(), { fresh: true })} /></View>
           </If>
         </View>
+      </If>
+      <If when={old()}>
+        <Text class="pb-3 text-[12px] leading-[17px] text-foreground">{old()}</Text>
       </If>
       <If when={summary()}>
         <Text role="header" class="text-[13px] font-semibold text-foreground">{marksText()}</Text>

@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,8 @@ import { braces, guide, matcher, mustOwn, parseMap } from "../src/archmap.ts";
 import { aged, causedBy, changedFiles, check, findMap, cli as archCli, importsOf, looseJson, mapAt, ownersOf, reminder, request, resolver, touchedBlocks, view } from "../src/arch.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ade-arch-"));
+// (What was read of a project is kept there: never in the real one.)
+process.env.ADE_HOME = join(dir, "home");
 after(() => rmSync(dir, { recursive: true, force: true }));
 // (No upkeep after a commit: it leaves a lock among the objects for a moment, and they are counted.)
 const sh = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false", ...a], { cwd, encoding: "utf8" }).trim();
@@ -464,4 +466,68 @@ test("a folder's map needs no agent; its request is the agent's own", async () =
   rmSync(join(root, "ARCHITECTURE.md"));
   put(root, { "docs/architecture.md": "# How it works\n" });
   assert.match((await m.archAsk.call({}, root, "create")).text, /docs\/architecture\.md is a document of its own: leave it as it is/i);
+});
+
+test("what was read is kept for the next start, and read again only where a file changed", async () => {
+  const { keepScan, lastScan } = await import("../src/archkept.ts");
+  const root = join(dir, "kept");
+  put(root, { "ARCHITECTURE.md": "<!-- shepherd-architecture v1 -->\n# Architecture: K\n\n## A\n\n### One\nx\n- Paths: `one/**`\n\n### Two\nx\n- Paths: `two/**`\n", "one/a.ts": 'import "../two/b";\n', "two/b.ts": "export const b = 1;\n" });
+  sh(root, "init", "-q");
+  const at = await findMap(root);
+  const links = async () => [...((await check(at.root, at.file!, at.text!, true)).seen.get("one") ?? [])].map(([id]) => id);
+  assert.deepEqual(await links(), ["two"]);
+  let kept: Map<string, any> | undefined;
+  for (let i = 0; i < 100 && !(kept = await lastScan(at.root)); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual([...kept!.keys()].sort(), ["one/a.ts", "two/b.ts"]);
+  // Another start (a process of its own): it goes by what is kept, for a file that is as it was.
+  kept!.get("one/a.ts").imports = [];
+  await keepScan(at.root, kept!);
+  const other = () => execFileSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", `const A = await import(${JSON.stringify(new URL("../src/arch.ts", import.meta.url).href)}); const at = await A.findMap(${JSON.stringify(root)}); const c = await A.check(at.root, at.file, at.text, true); console.log(JSON.stringify([...(c.seen.get("one") ?? [])].map(([id]) => id)));`], { encoding: "utf8" }).trim();
+  assert.equal(other(), "[]");
+  put(root, { "one/a.ts": 'import "../two/b"; // changed\n' });
+  assert.equal(other(), '["two"]');
+  // Cut short, damaged, or read by another version: as if there were none.
+  for (const bad of [[["one/a.ts", { mtime: "x" }], ["two/b.ts", null]], [1, null, ["one/a.ts"]], [["one/a.ts", { ...kept!.get("one/a.ts"), imports: [null] }]]]) {
+    await keepScan(at.root, bad as any);
+    assert.equal(other(), '["two"]');
+  }
+  await keepScan(at.root, kept!, 99);
+  assert.equal(await lastScan(at.root), undefined);
+  // Put back with the same time and size, but other words.
+  const f = join(root, "one/a.ts"), was = statSync(f);
+  await links();
+  writeFileSync(f, 'import "../one/b"; // changed\n');
+  utimesSync(f, was.atime, was.mtime);
+  assert.deepEqual(await links(), []);
+});
+
+test("the page as last shown: kept without its marks, gone with its map, no more than thirty", async () => {
+  const { keepView, lastView } = await import("../src/archkept.ts");
+  const v = { state: "map", title: "T", blocks: [{ id: "a", name: "A", area: "X", purpose: "p", links: [], uses: [], paths: [], decisions: [] }], areas: [{ name: "X", text: "" }], hash: "h", touched: [{ id: "a" }], problems: [{ kind: "gone" }], outside: [{}], removed: ["x"] };
+  await keepView("box:/srv/app", v);
+  const { readMs, ...kept } = await lastView("box:/srv/app");
+  assert.ok(Date.now() - readMs < 60_000);
+  assert.deepEqual(kept, { ...v, hash: "", touched: [], problems: [], outside: [], removed: [] });
+  assert.equal(await lastView("/srv/app"), null);
+  await keepView("/half", { ...v, blocks: [{ id: "a" }] });
+  assert.equal(await lastView("/half"), null);
+  await keepView("box:/srv/app", { state: "none" });
+  assert.equal(await lastView("box:/srv/app"), null);
+  for (let i = 0; i < 33; i++) await keepView(`/p${i}`, v);
+  assert.equal(readdirSync(join(process.env.ADE_HOME!, "arch")).filter((f) => f.startsWith("view-")).length, 30);
+  assert.ok(await lastView("/p32"));
+});
+
+test("a sparse checkout's files aren't gone; a deleted one is", async () => {
+  const root = join(dir, "sparse");
+  put(root, { "ARCHITECTURE.md": "<!-- shepherd-architecture v1 -->\n# Architecture: S\n\n## A\n\n### One\nx\n- Paths: `one/**`\n\n### Two\nx\n- Paths: `two/**`\n\n### Three\nx\n- Paths: `three/**`\n", "one/a.ts": "a", "two/b.ts": "b", "three/c.ts": "c" });
+  sh(root, "init", "-q");
+  sh(root, "add", "-A");
+  sh(root, "commit", "-qm", "x");
+  sh(root, "sparse-checkout", "set", "one", "three");
+  rmSync(join(root, "three/c.ts"));
+  const at = await findMap(root);
+  const c = await check(at.root, at.file!, at.text!, true);
+  assert.deepEqual([c.files.get("one"), c.files.get("two"), c.files.get("three")], [["one/a.ts"], ["two/b.ts"], []]);
+  assert.deepEqual(c.problems.filter((p) => p.kind === "gone").map((p) => p.block), ["three"]);
 });

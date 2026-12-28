@@ -362,6 +362,13 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   when and next), a press edits, "…" has Edit, Run Now, Delete. It comes back to the thread it was asked for in. A
   reminder has its own notification at its time, whatever Shepherd is at. A check that replies `(nothing to report)` is no
   news: no notification, no unread, and one small line for all of them in a row, which opens to what is under it.
+- **Today** (beside the main chat only): who needs the user anywhere, then a row for each agent that finished something that day,
+  in any project and on any machine (title, time, where, up to two lines of its last result), by Evening, Afternoon, Morning, Night,
+  the latest first; a routine that had something to say by its name; checks that had nothing, counted at the end. A menu has the
+  last week's days. A worker's row has Shepherd's words once it reported it. An archived agent's row stays, dimmed. A swarm's
+  workers and plain talk with Shepherd aren't listed. The core keeps the rows (`today.ts`); the bot reads them with `ade today`.
+- **Remembered:** Shepherd writes a lasting fact about the user with `ade remember` (or `ade forget`); the reply ends with
+  "Remembered · … (was: …) Undo", quiet, on two lines at most. Undone it says what holds: "Kept" or "Not remembered". Undo changes MEMORY.md back, and the thread hears of it with the next message.
 - The core keeps routines in state.json and looks every 30 s while it runs: a due routine's
   prompt goes to the bot as "[ADE] Routine “title” (id): …", a reminder's as "[ADE] Reminder … (id, due …)" (started if needed; queued while it works). A
   daily run missed while ADE was closed runs once on opening the same day, never a day late; a reminder runs however late. A
@@ -735,6 +742,12 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - A page that can't be reached says what is wrong and what to do (start the server, update the core), in the pane.
 
 ## Architecture (v0.18.113; docs/architecture.md)
+
+- **Loading:** the page shows the diagram as it was last seen at once (`~/.ade/arch` on the Mac, for a project on any machine,
+  also one that is away), with "Reading…", when it was read, and no marks, and takes what the core finds when it comes. When the project can't be
+  read, or its machine is away, that date stays. Only the project's own map is kept, not an agent's worktree's. What the core read of the
+  files is kept on their own machine, so a restart reads only what changed. Each file is still looked at (its time and size): on
+  a network's disk that is the wait, so 16 go at once (`UV_THREADPOOL_SIZE`), beside git.
 - It belongs to the **workspace**, not to an agent: a row in the sidebar between Shepherd and the workspaces (naming which one), a chip's menu, ⌘K
   and the View menu. It is a page over the chat, never a pane beside it, and no button on an agent opens it. A press on an agent
   goes back. It needs no agent.

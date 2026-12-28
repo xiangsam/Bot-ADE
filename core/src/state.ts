@@ -4,6 +4,8 @@ import type { NotesMove } from "./notes.ts";
 import type { ProjectRules } from "./bot.ts";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { Routine } from "./routines.ts";
+import type { Days } from "./today.ts";
+import type { MemoryChange } from "./memory.ts";
 import type { DreamSetting } from "./dream.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -115,6 +117,9 @@ export interface AdeState {
   routinesCheckedAt?: number;
   /** Shepherd's nightly dream (see dream.ts): on or off, its time, and how the last one went. */
   dream?: Partial<DreamSetting>;
+  /** What came of each day (see today.ts), and what Shepherd was told to remember, to take back (memory.ts). */
+  days?: Days;
+  memory?: MemoryChange[];
   /** The one-time move of Shepherd's notes to the layout of today (see notes.ts). */
   notes?: NotesMove;
 }

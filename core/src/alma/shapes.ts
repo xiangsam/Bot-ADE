@@ -289,6 +289,17 @@ export function itemsOf(it: ChatItem): Record<string, unknown>[] {
     case "thinking":
       return [{ id: it.id, kind: it.kind, text: it.text, ...at }];
     case "tool": {
+      // What Shepherd wrote down of the user, or forgot: said, as the Mac's chat does (undone by telling it).
+      const kept = /(^|[\s/])ade\s+(?:remember|forget)\b/.test(it.detail ?? "") ? [...(it.result ?? "").matchAll(/"change":\s*(\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\})/g)] : [];
+      const said = kept.flatMap((m) => {
+        try {
+          const c = JSON.parse(m[1]!);
+          return [c.text ? `Remembered: ${c.text}${c.old ? ` (was: ${c.old})` : ""}` : `Forgot: ${c.old}`];
+        } catch {
+          return [];
+        }
+      });
+      if (said.length) return [{ id: it.id, kind: "notice", text: said.join("\n"), ...at }];
       const files = filesOf(it);
       if (files.length < 2) return [{ id: it.id, kind: "tool", tool: toolOf(it), ...at }];
       return files.map((f, i) => {

@@ -144,7 +144,9 @@ test("a slow add answers in time and goes on; workers on their way back take the
   const r = await w.run("lead", { verb: "add", name: "fix", n: 4, text: "Fix" });
   assert.equal(r.added.length + r.starting.length, 4);
   assert.ok(r.starting.length > 0);
-  await new Promise((res) => setTimeout(res, 150));
+  // (As long as it takes: a busy machine is slower than four times 30 ms. Then a while more: none comes twice.)
+  for (let i = 0; i < 500 && w.created.length < 4; i++) await new Promise((res) => setTimeout(res, 10));
+  await new Promise((res) => setTimeout(res, 60));
   assert.equal(w.created.length, 4, "each once");
   w.host.create = make;
   // Archived with the coordinator, then restored with a lower limit: they count before they are back.

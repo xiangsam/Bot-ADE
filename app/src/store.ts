@@ -1,4 +1,5 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
+import type { Kept } from "./lib/kept";
 import { askNote } from "./lib/asks";
 import { loadTranslate, originalOf, type TranslateSettings } from "./translate";
 import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
@@ -1252,10 +1253,10 @@ export async function runScript(id: string, name: string) {
 }
 
 // ---- the pane beside Shepherd's chat: its workers, a project's instructions, routines, memory ---
-export type WorkTab = "work" | "rules" | "routines" | "memory";
+export type WorkTab = "work" | "today" | "rules" | "routines" | "memory";
 const workTabSig = signal<WorkTab>("work");
 /** The tabs a thread has: Shepherd's own things are beside its main chat; a project's, its instructions and its notes. */
-export const workTabs = (a: Agent | undefined): WorkTab[] => (threadKind(a) === "general" ? ["work", "routines", "memory"] : rulesProject(a) ? ["work", "rules", "memory"] : ["work"]);
+export const workTabs = (a: Agent | undefined): WorkTab[] => (threadKind(a) === "general" ? ["work", "today", "routines", "memory"] : rulesProject(a) ? ["work", "rules", "memory"] : ["work"]);
 /** The tab in view: the one chosen, where this thread has it. */
 export const workTab = (a: Agent | undefined): WorkTab => (workTabs(a).includes(workTabSig()) ? workTabSig() : "work");
 export const setWorkTab = (t: WorkTab) => workTabSig.set(t);
@@ -1491,6 +1492,49 @@ export async function runRoutineNow(r: Routine) {
   if (last && !last.ok) toast(`“${r.title}” didn't reach the bot: ${last.error ?? "unknown error"}`, "error");
   else if (last) toast(`Sent “${r.title}” to Shepherd`, "info", { label: "Show", run: showMain });
   void refreshRoutines();
+}
+
+// ---- what came of each day, and what Shepherd wrote down of the user (the core's today.ts, memory.ts) ---
+export interface DayRow {
+  /** The agent it was, or the thread a routine ran in. */
+  id: string;
+  /** "2026-12-28" */
+  day: string;
+  at: number;
+  title: string;
+  project?: string;
+  machine?: string;
+  provider?: string;
+  routine?: string;
+  once?: boolean;
+  failed?: boolean;
+  text: string;
+  turns: number;
+  quiet?: boolean;
+  /** The message it is, for a routine's. */
+  item?: string;
+}
+const daysSig = signal<DayRow[] | null>(null);
+/** How many show them: kept up only while one does. */
+export const daysShown = signal(0);
+/** The week's rows; null until first loaded. */
+export const days = () => daysSig();
+export async function refreshDays() {
+  try {
+    daysSig.set(await core.call<DayRow[]>("today.get"));
+  } catch {}
+}
+const memorySig = signal<Kept[] | null>(null);
+/** The latest changes of Shepherd's notes about the user; null until first loaded. */
+export const memoryChanges = () => memorySig();
+export async function refreshMemory() {
+  try {
+    memorySig.set(await core.call<Kept[]>("memory.changes"));
+  } catch {}
+}
+export async function undoMemory(id: string) {
+  await run(tr("Couldn't undo it"), () => core.call("memory.undo", { id }));
+  void refreshMemory();
 }
 
 // ---- Shepherd's nightly dream: built in, above the user's routines ---------------------------
@@ -2066,6 +2110,12 @@ export const workerGroup = (a: Agent) => workGroup(a, workFacts(a).tree, workFac
 export const threadAsks = (t: Agent) => t.state === "blocked" || t.state === "error" || !!t.asks;
 /** What of a thread needs the user: itself, its workers that ask or failed, and rules suggested for its project. */
 export const needsIn = (t: Agent) => (threadAsks(t) ? 1 : 0) + workOf(t).needs.length + (ruleAsks().some((r) => r.thread?.id === t.id) ? 1 : 0);
+/** Who waits for the user anywhere, as the Work pane beside the main chat counts them, and any other agent that asks
+ * or failed. (Not the main chat itself: it is right there.) */
+export const needsAnywhere = computed((): Agent[] => {
+  const main = botAgent()?.id;
+  return agents().filter((a) => a.id !== main && !agentOffline(a) && (a.role === "bot" ? threadAsks(a) : needsUser(a)));
+});
 /** What the Work pane beside a thread has under Needs you: beside the main chat, everyone's, each once. */
 export function needsBeside(t: Agent | undefined): number {
   if (!t) return 0;
@@ -3855,6 +3905,9 @@ export function startStore() {
   core.on("alma", (d: AlmaSettings) => almaSig.set(d));
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));
+  // (Read again only once something has shown them.)
+  core.on("today", () => untracked(daysShown) > 0 && void refreshDays());
+  core.on("memory", () => untracked(memorySig) && void refreshMemory());
   core.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && decisionsReadSig.set(d.read));
   core.on("swarms", (d: { swarms?: Swarm[] }) => Array.isArray(d?.swarms) && setSwarms(d.swarms));
   core.on("managed", (d: { ids?: string[]; released?: string[] }) => d && setManaged(d));

@@ -17,6 +17,8 @@ import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from 
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { isQuietReply, queuedText, quietRows, routineHead, routineNote, routinesMade, type QuietRow } from "../lib/routines";
 import { QuietChecks, RoutineCard } from "./BotHub";
+import { keptIn } from "../lib/kept";
+import { KeptLine } from "./Kept";
 import { codeSpans, effortText, modelText } from "./Composer";
 import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
@@ -1159,6 +1161,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
     <If when={!isWorkflow()} else={<WorkflowCard agent={props.agent} item={props.item} find={props.find} />}>
     <If when={!dispatchOf(props.item())} else={<View class={COLUMN()}><DispatchCard id={dispatchOf(props.item())!} /></View>}>
     <If when={!routinesMade(props.item()).length} else={<View class={`${COLUMN()} py-0.5`}><Each of={routinesMade(props.item())} key={(r) => r.id}>{(r) => <RoutineCard made={r()} here={props.agent} />}</Each></View>}>
+    <If when={!keptIn(props.item()).length} else={<View class={`${COLUMN()} py-0.5`}><Each of={keptIn(props.item())} key={(k) => k.id}>{(k) => <KeptLine kept={k()} />}</Each></View>}>
     <If when={!asksOf(props.item()).length} else={<AskRows agent={props.agent} item={props.item()} />}>
     <View class={`${COLUMN()} py-[2px]`}>
       <View class="max-w-full flex-row items-center gap-1 self-start">
@@ -1253,6 +1256,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         </View>
       </If>
     </View>
+    </If>
     </If>
     </If>
     </If>
@@ -1710,7 +1714,7 @@ const foldsSeen = new WeakMap<ChatItem, { head?: Fold; rest?: Fold; tail?: Fold 
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
   // A dispatched worker's card, or a workflow's, stays in sight: it ends a stretch instead of folding into it.
-  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !routinesMade(it).length && !asksOf(it).length && !it.workflow) || it.kind === "thinking";
+  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !routinesMade(it).length && !keptIn(it).length && !asksOf(it).length && !it.workflow) || it.kind === "thinking";
   for (let i = 0; i < items.length; ) {
     if (!isStep(items[i])) {
       i++;
@@ -2080,8 +2084,8 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
   const replies = computed(() => replyEnds(items(), turnOpen(), agent()?.cwd));
   // Shepherd's: a worker's note and the reply it brought are one.
-  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!asksOf(it).length) : NO_NEWS));
-  const checks = computed(() => (agent()?.role === "bot" ? quietRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!asksOf(it).length) : NO_CHECKS));
+  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!keptIn(it).length || !!asksOf(it).length) : NO_NEWS));
+  const checks = computed(() => (agent()?.role === "bot" ? quietRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!keptIn(it).length || !!asksOf(it).length) : NO_CHECKS));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();

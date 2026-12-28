@@ -32,8 +32,10 @@ import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropA
 import { findSession, listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, routineNote, routineOf, scheduleOf, scheduleText as routineWhen, stamp, type Routine } from "./routines.ts";
+import { forget, remember, shownChange, undo as undoChange, CHANGES_KEPT } from "./memory.ts";
+import { firstDay, gist, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
-import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
+import { cleanModels, COORDINATOR, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
 import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
@@ -348,6 +350,8 @@ export interface AgentView {
   /** Its latest turn is a routine's, and no news for the user: "quiet" once it said there is nothing to
    * report, "wait" until what it said has been read to its end. */
   hush?: "quiet" | "wait";
+  /** What came of its latest day at work (see today.ts); null: nothing yet. */
+  result?: { at: number; text: string; turns: number; failed?: true; work?: true } | null;
   /** Its latest turn is a reminder's: the app has told the user itself (the `reminder` event). */
   reminding?: boolean;
   /** Which of the bot's threads started it. */
@@ -513,6 +517,9 @@ export class Session {
   lastTranscriptMs = 0;
   /** The latest "(nothing to report)" of a thread already counted as read. */
   quietItem?: string;
+  /** What the last look at its days went by. */
+  daySig?: string;
+  dayLook?: { at: number; rows: number };
   /** When transcript lines last arrived (now, not their dates). */
   lastLinesMs = 0;
   /** Codex and Pi: the model a "/model <id>" switched to, shown until the transcript names another
@@ -1557,6 +1564,7 @@ export class AgentManager extends EventEmitter {
     this.followAsks();
     this.followHush();
     this.followReminders();
+    this.followDays();
     this.followTurns();
     this.followForks();
     this.followQueues();
@@ -2194,6 +2202,7 @@ export class AgentManager extends EventEmitter {
       answering: answering || undefined,
       hush,
       reminding,
+      result: s.provider === "shell" ? undefined : this.resultOf(s.id),
       asking: this.state.state.asks?.some((a) => a.from === s.id) ? this.state.state.asks.filter((a) => a.from === s.id).map((a) => ({ id: a.id, ...(a.workers ? { workers: a.workers } : {}) })) : undefined,
       unasked: this.state.state.stoppedAsks?.some((a) => a.from === s.id) ? this.state.state.stoppedAsks.filter((a) => a.from === s.id).map((a) => a.id) : undefined,
       thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
@@ -4323,6 +4332,7 @@ export class AgentManager extends EventEmitter {
     // A swarm's workers go with its coordinator.
     for (const w of this.swarms.archiving(id)) await this.archive(w).catch((e) => this.emit("log", `archive ${w}: ${e.message}`));
     const s = this.need(id);
+    this.noteDay(s, Date.now(), true);
     const v = this.view(s);
     if (s.term.state === "live") await hc.call("terminal.kill", { terminal: s.term.address }).catch(() => {});
     await hc.call("terminal.rm", { terminal: s.term.address }).catch(() => {});
@@ -6403,13 +6413,19 @@ export class AgentManager extends EventEmitter {
       .filter((a) => !came(a))
       .map((a) => `The user stopped waiting for the answer of ${a.name || "that thread"} to “${a.question.replace(/<\/?shepherd-[^>]*>/g, "").replace(/\s+/g, " ")}”: it won't come.`)
       .join("\n");
+    // What the user took back of its notes since: it has the fact in its chat still.
+    const undone = (this.state.state.memory ?? []).filter((c) => c.undone && c.by === id && !c.told);
+    for (const c of undone) c.told = true;
+    if (undone.length) this.state.save();
+    const back = undone.map((c) => (c.text ? `The user undid what you remembered: “${shownChange(c).text}”. Don't act on it or remember it again unless they ask.${c.old ? ` What it had replaced holds again: “${shownChange(c).old}”.` : ""}` : `The user undid what you forgot: “${shownChange(c).old}” is in your notes again.`)).join("\n").replace(/<(\/?)shepherd-/g, "<$1shepherd ");
+    const said = [heard, back].filter(Boolean).join("\n");
     const fed = this.feedFor(id, text, now);
-    if (!heard) return fed;
-    return fed.startsWith(FEED_START) ? fed.replace(FEED_START, () => `${FEED_START}\n${heard}`) : `${FEED_START}\n${heard}\n${FEED_END}\n\n${text}`;
+    if (!said) return fed;
+    return fed.startsWith(FEED_START) ? fed.replace(FEED_START, () => `${FEED_START}\n${said}`) : `${FEED_START}\n${said}\n${FEED_END}\n\n${text}`;
   }
   /** The user's message with what goes before it; when it can't be sent, that goes with the next one. */
   async sendFed(id: string, text: string, images: string[] = []) {
-    const untold = this.state.state.stoppedAsks?.filter((a) => a.from === id && !a.told) ?? [];
+    const untold = [...(this.state.state.stoppedAsks?.filter((a) => a.from === id && !a.told) ?? []), ...(this.state.state.memory?.filter((c) => c.undone && c.by === id && !c.told) ?? [])];
     try {
       return await this.send(id, this.withInboxFeed(id, text), images);
     } catch (e) {
@@ -6768,6 +6784,185 @@ export class AgentManager extends EventEmitter {
     const enabled = p.on === true ? true : p.off === true ? false : undefined;
     if (!schedule && enabled === undefined && !words("title") && !words("prompt")) throw new Error("Say what to change: a time, --title, --prompt, --on or --off.");
     return { now: stamp(now), ...row(this.saveRoutine({ id: r.id, title: words("title"), prompt: words("prompt"), ...(schedule ? { schedule } : {}), ...(enabled === undefined ? {} : { enabled }) })) };
+  }
+
+  // ---- what Shepherd remembers of the user (see memory.ts) -----------------------------------
+
+  /** `ade remember` and `ade forget`, from one of Shepherd's threads. */
+  async memoryCommand(p: Record<string, unknown>) {
+    if (typeof p.caller === "string" && !this.agentOfTerminal(p.caller)) await this.foundAgents(5_000);
+    const caller = this.agentOfTerminal(typeof p.caller === "string" ? p.caller : undefined);
+    if (caller && !this.threadRefs().some((t) => t.id === caller)) throw new HcError("Only Shepherd keeps notes about the user.", "refused");
+    prepareBotFolder();
+    const c = p.verb === "forget" ? forget(botDir(), p.text) : remember(botDir(), p.text, p.replace);
+    // Said again since the user undid it: that is what holds, not the undoing.
+    for (const x of this.state.state.memory ?? []) if (x.undone && !x.told && shownChange(x).text !== undefined && shownChange(x).text === shownChange(c ?? { id: "", at: 0, text: `- ${p.text}` }).text) x.told = true;
+    // (Forgotten once more: not "in your notes again".)
+    if (p.verb === "forget" && c) for (const x of this.state.state.memory ?? []) if (x.undone && !x.told && x.text === undefined && x.old === c.old) x.told = true;
+    if (!c) return { already: true, note: "MEMORY.md says so already." };
+    if (caller) c.by = caller;
+    this.state.state.memory = [...(this.state.state.memory ?? []), c].slice(-CHANGES_KEPT);
+    this.state.save();
+    this.emit("memory", {});
+    return { change: shownChange(c) };
+  }
+  memoryChanges() {
+    return (this.state.state.memory ?? []).map(shownChange);
+  }
+  /** Taken back by the user. Shepherd is told with their next message (see sendFed): it has the fact in its chat. */
+  undoMemory(id: string) {
+    const c = this.state.state.memory?.find((x) => x.id === id);
+    if (!c) throw new HcError("That was too long ago to undo. Tell Shepherd what to forget.", "not_found");
+    undoChange(botDir(), c, this.state.state.memory);
+    c.undone = true;
+    this.state.save();
+    this.emit("memory", {});
+    return shownChange(c);
+  }
+
+  // ---- what came of each day (see today.ts) ----------------------------------------------------
+
+  private dayState(): Days {
+    const d = (this.state.state.days ??= { rows: [], seen: {} });
+    d.rows ??= [];
+    d.seen ??= {};
+    return d;
+  }
+  private daysPruned = 0;
+  private dayTimer?: ReturnType<typeof setTimeout>;
+  /** Each agent's latest result, worked out again when a row changes. */
+  private results?: Map<string, DayRow>;
+  private dayChanged(id?: string) {
+    this.results = undefined;
+    if (id) this.markDirty(id);
+    this.state.save();
+    // (Several agents at once: one look for the app.)
+    this.dayTimer ??= setTimeout(() => ((this.dayTimer = undefined), this.emit("today", {})), 300);
+    this.dayTimer.unref?.();
+  }
+  private resultOf(id: string): AgentView["result"] {
+    if (!this.results) {
+      this.results = new Map();
+      for (const r of this.dayState().rows) if (!r.routine && (this.results.get(r.id)?.at ?? 0) <= r.at) this.results.set(r.id, r);
+    }
+    const r = this.results.get(id);
+    return r ? { at: r.at, text: r.text, turns: r.turns, ...(r.failed ? { failed: true as const } : {}), ...(r.work ? { work: true as const } : {}) } : null;
+  }
+  /** Turns that ended here, once what was said has been read. */
+  private followDays(now = Date.now()) {
+    for (const s of this.sessions.values()) this.noteDay(s, now);
+    if (now - this.daysPruned < 3_600_000) return;
+    this.daysPruned = now;
+    if (pruneDays(this.dayState(), now, (id) => this.sessions.has(id) || !!this.state.state.kept?.[id])) this.dayChanged();
+  }
+  /** `over`: nothing more will be read of it (it is being archived). */
+  private noteDay(s: Session, now: number, over = false) {
+    const role = s.term.labels?.[L.role];
+    if (s.provider === "shell" || (role && role !== "bot") || !s.order.length || s.tail?.behind) return;
+    // (A fork nobody wrote to shows its source's chat: not its own doing.)
+    if (s.forkPreview || (s.term.labels?.[L.forkOf] && !s.term.turn)) return;
+    const st = this.viewState(s);
+    const resting = st !== "working" && st !== "starting" && st !== "blocked" && !this.waitsOnHelpers(s);
+    const at = Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs);
+    // (A moment for its last words to be read. The turns before the latest are over either way.)
+    const settled = over ? st !== "working" : resting && (now - at >= 3_000 || at > now);
+    const end = s.items.get(s.order[s.order.length - 1]!) as { id?: string; text?: string } | undefined;
+    const sig = `${s.order.length} ${end?.id} ${end?.text?.length ?? 0} ${settled} ${st === "error"}`;
+    // (One at work on a very long turn is gone through only now and then.)
+    if (s.daySig === sig || (!settled && (s.dayLook?.rows ?? 0) > 500 && now - s.dayLook!.at < 15_000 && now >= s.dayLook!.at)) return;
+    s.daySig = sig;
+    const days = this.dayState();
+    const seen = days.seen[s.id];
+    const { turns, found, walked } = turnsSince(s.order, s.items, seen?.item);
+    s.dayLook = { at: now, rows: walked };
+    // (A swarm's workers are its coordinator's business.)
+    const member = this.swarms.tag(s.id, s.term.turn ?? 0);
+    const mine = !member || member.name === COORDINATOR;
+    for (const t of turns) {
+      if (t.last && !settled) break;
+      const same = found && t.user === seen?.item;
+      const said = gist(t.reply);
+      const when = Math.min(t.at ?? at, now);
+      if (same ? said === seen!.text : !found && seen && when <= seen.at) continue;
+      days.seen[s.id] = { item: t.user, at: when, text: said };
+      // (Asked again before a word, as messages sent together are: one turn with the next.)
+      if (!mine || (!t.reply && !t.last) || localDate(when) < firstDay(now)) continue;
+      const more = same ? 0 : 1;
+      const failed = t.last && st === "error" ? { failed: true } : {};
+      if (role !== "bot") {
+        const v = this.view(s);
+        noteTurn(days, { id: s.id, at: when, title: v.title, project: v.project, provider: s.provider, text: said, ...(t.work ? { work: true } : {}), ...failed }, more);
+        this.dayChanged(s.id);
+        continue;
+      }
+      // Shepherd's threads: routines alone. Talk isn't a result, and a worker's news is the worker's row, in
+      // Shepherd's words.
+      const routine = routineOf(t.asked);
+      if (routine) {
+        const quiet = !routine.once && isQuietReply(t.reply);
+        // (Said on the way, before it was known that there was nothing.)
+        if (same) days.rows = days.rows.filter((r) => !(r.id === s.id && r.routine === routine.title && r.at === seen!.at && r.turns === 1 && !!r.quiet !== quiet));
+        noteTurn(days, { id: s.id, at: when, title: this.view(s).title, routine: routine.title, text: quiet ? "" : said, work: true, ...(t.item ? { item: t.item } : {}), ...(routine.once ? { once: true } : {}), ...(quiet ? { quiet: true } : {}), ...failed }, more);
+        this.dayChanged();
+        continue;
+      }
+      const from = newsFrom(t.asked);
+      const row = from && said && !isQuietReply(t.reply) ? days.rows.findLast((r) => !r.routine && sameWorker(r.id, from)) : undefined;
+      if (row) {
+        row.text = said;
+        this.dayChanged();
+      }
+    }
+  }
+  /** An agent on another machine, as the hub hears of it: by its own core's word of its latest result, or, with an
+   * older core, by its view. */
+  noteRemoteDay(v: AgentView & { machineState?: string }, machine: string) {
+    if (v.machineState || v.provider === "shell" || v.role) return;
+    const now = Date.now();
+    const days = this.dayState();
+    const row = (at: number, text: string) => ({ id: v.id, day: localDate(at), at, title: v.title, project: v.project, machine, provider: v.provider, text });
+    if (v.result !== undefined) {
+      const r = v.result;
+      if (!r) return;
+      const at = Math.min(r.at, now);
+      const seen = days.seen[v.id];
+      const key = `${r.turns}`;
+      if (localDate(at) < firstDay(now) || (seen?.at === at && seen.text === r.text && seen.key === key)) return;
+      days.seen[v.id] = { at, text: r.text, key };
+      const was = days.rows.findIndex((x) => x.id === v.id && x.day === localDate(at) && !x.routine);
+      if (was >= 0) days.rows.splice(was, 1);
+      days.rows.push({ ...row(at, r.text), turns: r.turns, ...(r.failed ? { failed: true } : {}) });
+      return this.dayChanged();
+    }
+    if (!v.turn || v.waiting || v.state === "working" || v.state === "starting" || v.state === "blocked" || (v.swarm && v.swarm.name !== COORDINATOR)) return;
+    const at = Math.min(v.activityMs || now, now);
+    const seen = days.seen[v.id];
+    const text = gist(v.lastText);
+    const key = `${v.terminal} ${v.turn}`;
+    const same = seen?.key === key;
+    if ((same && seen.text === text) || localDate(at) < firstDay(now)) return;
+    days.seen[v.id] = { at, text, key };
+    // (The same turn again, with more read of it.)
+    noteTurn(days, { ...row(at, text), ...(v.state === "error" ? { failed: true } : {}) }, same ? 0 : 1);
+    this.dayChanged();
+  }
+  /** The week's rows, the latest first. */
+  days(): DayRow[] {
+    return [...this.dayState().rows].sort((a, b) => b.at - a.at);
+  }
+  /** `ade today`: one day, for the bot. */
+  dayFor(p: Record<string, unknown>) {
+    const d = new Date();
+    if (p.yesterday) d.setDate(d.getDate() - 1);
+    const day = typeof p.date === "string" ? p.date.trim() : localDate(d.getTime());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("--date needs a day like 2026-12-31.");
+    const rows = this.days().filter((r) => r.day === day);
+    return {
+      day,
+      results: rows.filter((r) => !r.quiet).map((r) => ({ id: r.id, time: stamp(r.at).slice(-5), title: r.routine ?? r.title, ...(r.routine ? { kind: r.once ? "reminder" : "routine" } : { project: r.project }), ...(r.machine ? { machine: r.machine } : {}), ...(r.failed ? { failed: true } : {}), turns: r.turns, result: r.text })),
+      quietChecks: rows.filter((r) => r.quiet).reduce((n, r) => n + r.turns, 0),
+      ...(rows.length ? {} : { note: "Nothing is on record for that day (a week is kept)." }),
+    };
   }
 
   // ---- Shepherd's nightly dream (see dream.ts) ---------------------------------------------

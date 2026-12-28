@@ -71,8 +71,9 @@ import { tip } from "../ui/Tip";
 import { agentMenu } from "./actions";
 import { BotDocsView, lastNight, ProjectNotesView, RoutinesView } from "./BotHub";
 import { PromptCard } from "./Composer";
+import { TodayView } from "./Today";
 
-const TAB_TITLES: Record<WorkTab, string> = { work: "Work", rules: "Instructions", routines: "Routines", memory: "Notes" };
+const TAB_TITLES: Record<WorkTab, string> = { work: "Work", today: "Today", rules: "Instructions", routines: "Routines", memory: "Notes" };
 /** Idle workers shown before "N more". */
 const IDLE_SHOWN = 5;
 /** A question answered: the next one's card comes this much later, so a second press on "Yes" can't
@@ -109,6 +110,9 @@ export function WorkPane(props: { id: string }) {
       <If when={tab() === "rules" && rulesProject(thread())}>
         {/* One field per project: another project's never shows this one's draft. */}
         <Each of={[rulesProject(thread())!]} key={(p) => p}>{(p) => <RulesView project={untracked(p)} />}</Each>
+      </If>
+      <If when={tab() === "today"}>
+        <TodayView />
       </If>
       <If when={tab() === "routines"}>
         <RoutinesView />

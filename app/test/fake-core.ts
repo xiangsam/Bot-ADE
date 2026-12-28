@@ -155,7 +155,11 @@ export const state = {
   boards: {} as Record<string, SwarmPost[]>,
   chats: CHATS,
   /** Shepherd's nightly dream, as dream.get gives it. */
+  /** The architecture pages the core kept, by workspace. */
+  archKept: {} as Record<string, any>,
   routines: [] as any[],
+  days: [] as any[],
+  memory: [] as any[],
   dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
 };
 /** Every call the app made, newest last (harnesses show the names, tests read them). */
@@ -437,6 +441,11 @@ async function handle(m: string, p: any): Promise<unknown> {
       const hash = JSON.stringify(v);
       return p.hash === hash ? { same: true, hash } : { ...v, hash };
     }
+    case "arch.last":
+      return state.archKept[p.ws] ?? null;
+    case "arch.keep":
+      state.archKept = { ...state.archKept, [p.ws]: { ...p.view, hash: "", touched: [], problems: [], outside: [], removed: [] } };
+      return null;
     case "arch.ask":
     case "arch.request":
       return { text: `[${p.kind}] the architecture map` };
@@ -568,6 +577,14 @@ async function handle(m: string, p: any): Promise<unknown> {
     case "routines.remove":
       state.routines = state.routines.filter((r) => r.id !== p.id);
       emit("routines", {});
+      return null;
+    case "today.get":
+      return state.days;
+    case "memory.changes":
+      return state.memory.map((c) => ({ ...c }));
+    case "memory.undo":
+      state.memory = state.memory.map((c) => (c.id === p.id ? { ...c, undone: true } : c));
+      emit("memory", {});
       return null;
     // Shepherd's nightly dream.
     case "dream.get":
@@ -746,6 +763,30 @@ export const play = {
     state.agents = [...state.agents.filter((a) => a.role !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "general" } })];
     emit("agents", { agents: state.agents, full: true });
     emit("routines", {});
+  },
+  /** Shepherd wrote two things down, and there is a day's work to look at (and yesterday's). */
+  today() {
+    const at = (h: number, m: number, back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); d.setHours(h, m, 0, 0); return d.getTime(); };
+    const key = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const row = (id: string, ms: number, title: string, text: string, x: object = {}) => ({ id, day: key(ms), at: ms, title, text, turns: 1, project: "app", provider: "claude", ...x });
+    const tea = { id: "m1", text: "Prefers tea to coffee", old: "Drinks coffee" }, gone = { id: "m2", old: "Lives in Seoul" };
+    state.memory = [tea, gone];
+    CHATS.bot = [
+      { id: "u1", kind: "user", text: "I drink tea now, not coffee. And I moved, forget where I lived.", ts: new Date(at(9, 0)).toISOString() },
+      { id: "s1", kind: "tool", name: "Bash", title: "ade", detail: '/x/ade remember "Prefers tea to coffee" --replace "Drinks coffee"', result: JSON.stringify({ change: tea }, null, 2), status: "done" },
+      { id: "s2", kind: "tool", name: "Bash", title: "ade", detail: '/x/ade forget "Seoul"', result: JSON.stringify({ change: gone }, null, 2), status: "done" },
+      { id: "r1", kind: "assistant", text: "Tea it is. Where do you live now?", ts: new Date(at(9, 1)).toISOString() },
+    ] as any;
+    state.days = [
+      row("a1", at(14, 20), "Fix the login form", "Login works in Safari again; not merged yet, as the tests on the old browser still have to run on the build machine"),
+      row("bot", at(13, 0), "Shepherd", "The nightly build failed: a test timed out.", { routine: "Build check", provider: undefined, project: undefined }),
+      row("buildbox:b1", at(10, 5), "Port the parser", "All 214 cases pass.", { machine: "buildbox", provider: "codex" }),
+      row("gone", at(8, 30), "Try the new cache", "", { failed: true }),
+      row("bot", at(12, 0), "Shepherd", "", { routine: "Build check", quiet: true, turns: 4 }),
+      row("a1", at(17, 0, 1), "Fix the login form", "Found the cause: a cookie without SameSite."),
+    ];
+    state.agents = [...state.agents.filter((a) => a.role !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "general" } })];
+    emit("agents", { agents: state.agents, full: true });
   },
   /** Shepherd dreamt last night: the core's dream row (marked, its digest left out), its reply,
    * and how it went. */

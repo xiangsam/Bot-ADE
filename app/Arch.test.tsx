@@ -556,3 +556,40 @@ test("a filtered list by keyboard: arrows move the mark, Return asks the one mar
   await app.waitUntil(() => read(app, "sends").length === 1);
   expect(read(app, "sends")[0][0]).toBe("m17");
 });
+
+test("the page as last shown is there at once, unmarked, while the project is read; and what is read is kept", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  await app.press("label:Play kept");
+  await app.press("label:/^Architecture of/");
+  // Before the slow answer: the drawing, with nothing said of changes yet.
+  await app.waitFor("text:Storefront");
+  await app.waitFor("text:Order book");
+  await app.waitFor("text:Reading…");
+  await app.waitFor("text:/^The diagram is as last read: Yesterday/");
+  expect(app.shows("text:Reading the project…")).toBe(false);
+  expect(app.shows("text:/things? to fix in the map/")).toBe(false);
+  await app.waitFor("text:/things? to fix in the map/");
+  expect(app.shows("text:Reading…")).toBe(false);
+  expect(app.shows("text:/as last read/")).toBe(false);
+  expect(app.texts().some((t) => t.includes("fix in the map"))).toBe(true);
+});
+
+test("an old diagram says so when the project can't be read; an agent's own map isn't kept as the project's", async () => {
+  const app = await open("test/ArchHarness.tsx", OPTS);
+  await pick(app, "Fix the login form");
+  await app.press("label:Play kept");
+  await app.press("label:Play broken");
+  await app.press("label:/^Architecture of/");
+  await app.waitFor("text:/^Couldn't read the project: /");
+  await app.waitFor("text:/^The diagram is as last read: Yesterday/");
+  expect(app.shows("text:Order book")).toBe(true);
+  await app.press("label:Play mended");
+  await app.press("text:Try Again");
+  await app.waitUntil(() => !app.shows("text:/as last read/"));
+  await app.waitUntil(() => read(app, "keeps") === 1);
+  await app.press("label:/^Marked: /");
+  await choose(app, "Fix the login form");
+  await app.wait(1800);
+  expect(read(app, "keeps")).toBe(1);
+});

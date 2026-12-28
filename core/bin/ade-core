@@ -76,4 +76,6 @@ if [ -z "${ADE_NODE:-}" ] || [ "$entry" = "$here/src/main.ts" ]; then
   PATH="$("$sh_" -ilc 'printf %s "$PATH"' 2>/dev/null | tail -1):$PATH"
   export PATH
 fi
+# Files looked at side by side (4 unless told): on a network's disk each waits its turn.
+export UV_THREADPOOL_SIZE="${UV_THREADPOOL_SIZE:-16}"
 exec "$node_" --no-warnings "$entry" "$@"

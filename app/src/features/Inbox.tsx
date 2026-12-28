@@ -9,6 +9,8 @@ import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isQuietReply, queuedText, routineHead, routineNote, routinesMade, type Made } from "../lib/routines";
 import { QuietChecks, RoutineCard } from "./BotHub";
+import { keptIn, type Kept } from "../lib/kept";
+import { KeptLine } from "./Kept";
 import { isDecisionRequest } from "../lib/decisions";
 import { newsOf, shapeOf, type News } from "../lib/report";
 import { NewsLine, quoteFor, ReportBody } from "./Report";
@@ -34,7 +36,7 @@ export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[]; attached?: number }
   /** Routines that had nothing to report, one after another: one line for all of them. */
   | { kind: "quiet"; key: string; thread: string; title: string; general: boolean; text: ""; names: string[]; times: number; /** What was said on the way all the same. */ said: { text: string; ts?: string }[]; /** It ended without a word. */ mute?: true; ts?: string }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; /** Routines made or changed in this turn. */ routines?: Made[]; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
+  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; /** Routines made or changed in this turn. */ routines?: Made[]; /** What was written down of the user in it. */ kept?: Kept[]; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
 const MOVING = /^\s*\[ADE\] Your notes move/;
@@ -49,6 +51,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     let workers: string[] = [];
     let asks: Asked[] = [];
     let routines: Made[] = [];
+    let kept: Kept[] = [];
     /** The routine whose turn this is, and where its bubbles begin. */
     let routine: { id: string; title: string; from: number; once: boolean } | undefined;
     const asked = src.asked ?? askStates(src.items, undefined, true);
@@ -70,7 +73,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       if (last_) last_.whole = true;
       if (news && last_ && !waiting && shapeOf(lastItem!, news)) (last_.news = news), delete last_.tag;
       // A routine's turn that ended with nothing said: known here at least.
-      if (routine && all.length === routine.from && !workers.length && !asks.length && !routines.length) push({ kind: "quiet", key: `${src.id}:${routine.id}:mute`, ...base, text: "", names: [routine.title], times: 1, said: [], mute: true });
+      if (routine && all.length === routine.from && !workers.length && !asks.length && !routines.length && !kept.length) push({ kind: "quiet", key: `${src.id}:${routine.id}:mute`, ...base, text: "", names: [routine.title], times: 1, said: [], mute: true });
       routine = undefined;
       waiting = !!news && !last_;
       news = last_ = undefined;
@@ -78,9 +81,10 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     for (const it of src.items) {
       if (it.kind === "user") {
         // Its turn ended with nothing said: what it asked isn't the next reply's.
-        if (asks.length || routines.length) push({ kind: "reply", key: `${src.id}:${it.id}:asks`, ...base, text: "", workers: [], ...(routines.length ? { routines } : {}), ...(asks.length ? { asks } : {}) });
+        if (asks.length || routines.length || kept.length) push({ kind: "reply", key: `${src.id}:${it.id}:asks`, ...base, text: "", workers: [], ...(routines.length ? { routines } : {}), ...(kept.length ? { kept } : {}), ...(asks.length ? { asks } : {}) });
         asks = [];
         routines = [];
+        kept = [];
         settle();
         news = newsOf(it);
         from = undefined;
@@ -116,9 +120,9 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(images.length ? { images } : {}), ...(attached ? { attached } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
-        if (routine && !routine.once && isQuietReply(it.text) && !workers.length && !asks.length && !routines.length) {
+        if (routine && !routine.once && isQuietReply(it.text) && !workers.length && !asks.length && !routines.length && !kept.length) {
           // What it said on the way ("Checking…") goes too; what it started stays.
-          const began = all.slice(routine.from).findIndex((x) => x.b.kind !== "reply" || x.b.workers.length || x.b.asks?.length || x.b.routines?.length);
+          const began = all.slice(routine.from).findIndex((x) => x.b.kind !== "reply" || x.b.workers.length || x.b.asks?.length || x.b.routines?.length || x.b.kept?.length);
           const said = began < 0 ? all.splice(routine.from).map((x) => ({ text: x.b.text, ts: x.b.ts })) : [];
           const before = all.at(-1)?.b;
           if (before?.kind === "quiet" && !before.mute && before.thread === src.id) {
@@ -133,12 +137,14 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           continue;
         }
         lastItem = it;
-        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(routines.length ? { routines } : {}), ...(asks.length ? { asks } : {}), ...(tag ? { tag } : {}), ...(from ? { from } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
+        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(routines.length ? { routines } : {}), ...(kept.length ? { kept } : {}), ...(asks.length ? { asks } : {}), ...(tag ? { tag } : {}), ...(from ? { from } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
         workers = [];
         asks = [];
         routines = [];
+        kept = [];
         tag = from = undefined;
       } else if (it.kind === "tool") {
+        kept = [...kept, ...keptIn(it)];
         for (const made of routinesMade(it)) routines = [...routines.filter((r) => r.id !== made.id), made];
         const w = dispatchOf(it);
         if (w && !workers.includes(w)) workers = [...workers, w];
@@ -148,7 +154,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     }
     if (!src.working) settle();
     // Workers dispatched in a turn that hasn't replied yet: their own bubble.
-    if (workers.length || asks.length || routines.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers, ...(routines.length ? { routines } : {}), ...(asks.length ? { asks } : {}) });
+    if (workers.length || asks.length || routines.length || kept.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers, ...(routines.length ? { routines } : {}), ...(kept.length ? { kept } : {}), ...(asks.length ? { asks } : {}) });
   });
   all.sort((x, y) => x.at - y.at || x.src - y.src || x.n - y.n);
   return all.map((x) => x.b);
@@ -485,7 +491,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
     </View>
   );
   return (
-    <If when={!shape() || props.b.workers.length > 0 || !!props.b.routines?.length} else={
+    <If when={!shape() || props.b.workers.length > 0 || !!props.b.routines?.length || !!props.b.kept?.length} else={
       <If when={shape() === "card" || !!props.b.asks?.length} else={<NewsLine thread={props.b.thread} text={readText(props.b.key, props.b.text)} news={props.b.news!} ts={props.b.ts} onLink={onLink} />}>
         <View class={`overflow-hidden rounded-[14px] border ${replying() ? "border-primary" : "border-border"} bg-card`}>
           <Flash id={props.b.key} />
@@ -535,11 +541,16 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           <Each of={props.b.routines!} key={(r) => r.id}>{(r) => <RoutineCard made={r()} here={props.b.thread} />}</Each>
         </View>
       </If>
+      <If when={props.b.kept?.length}>
+        <View class={props.b.text ? "border-t border-line pt-1" : ""}>
+          <Each of={props.b.kept!} key={(k) => k.id}>{(k) => <KeptLine kept={k()} />}</Each>
+        </View>
+      </If>
       <If when={props.b.asks?.length}>
         <AsksPart asks={props.b.asks!} />
       </If>
       <If when={props.b.text}>
-        <View class={`flex-row items-center justify-between ${props.b.asks?.length || props.b.workers.length || props.b.routines?.length ? "" : "border-t border-line pt-1.5"}`}>
+        <View class={`flex-row items-center justify-between ${props.b.asks?.length || props.b.workers.length || props.b.routines?.length || props.b.kept?.length ? "" : "border-t border-line pt-1.5"}`}>
           <View class="flex-row items-center gap-2">
             {/* A reply asking the user to decide: waiting until read (here, on a phone, or by the bot). */}
             <If when={props.b.decision}>

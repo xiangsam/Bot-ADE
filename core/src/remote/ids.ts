@@ -271,6 +271,8 @@ export const METHODS: Record<string, MethodSpec> = table({
   "arch.owners": I(),
   "arch.folder": M(),
   "arch.ask": M(),
+  "arch.last": LOCAL,
+  "arch.keep": LOCAL,
   // Where the app finds an address of an agent's machine: forwarded here when it isn't this Mac's.
   "web.open": HUB(),
   "chat.open": I({
@@ -418,6 +420,11 @@ export const METHODS: Record<string, MethodSpec> = table({
   "cli.profiles": { route: "L", cli: true },
   "cli.decisionsRead": { route: "L", cli: true },
   "cli.routine": { route: "L", cli: true },
+  "cli.memory": { route: "L", cli: true },
+  "cli.today": { route: "L", cli: true },
+  "memory.changes": LOCAL,
+  "memory.undo": LOCAL,
+  "today.get": LOCAL,
   "cli.search": F({ cli: true, reply: idEntries }),
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({
@@ -491,5 +498,7 @@ export const EVENTS: Record<string, EventFn | null> = table<EventFn | null>({
   // The daemon runs none.
   routines: null,
   reminder: null,
+  memory: null,
+  today: null,
   notice: (d, slug, name) => (obj(d) && str(d.text) ? { text: `${name}: ${d.text}`, machine: slug } : undefined),
 });

@@ -66,6 +66,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
         <View class="h-[14px] flex-row gap-1">
           <Text class="text-[1px] opacity-0">{`sends: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").map((c) => [c.p.id, c.p.text]))}`}</Text>
           <Text class="text-[1px] opacity-0">{`asks: ${JSON.stringify(calls().filter((c) => c.m === "arch.get").length)}`}</Text>
+          <Text class="text-[1px] opacity-0">{`keeps: ${JSON.stringify(calls().filter((c) => c.m === "arch.keep").length)}`}</Text>
           <Text class="text-[1px] opacity-0">{`folders: ${JSON.stringify(calls().filter((c) => c.m === "arch.folder").length)}`}</Text>
           <Text class="text-[1px] opacity-0">{`working: ${JSON.stringify(store.agentById("a1")?.state === "working")}`}</Text>
           <Text class="text-[1px] opacity-0">{`draft: ${JSON.stringify(store.draftOf(id()))}`}</Text>
@@ -109,6 +110,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play second soon" run={() => void setTimeout(() => play.add({ id: "late", title: "Task 1 again", createdMs: Date.now() + 9e6 }), 2500)} />
           <Control label="Play second" run={() => play.add({ id: "a2", title: "Newer one", createdMs: Date.now(), activityMs: Date.now() - 600_000 })} />
           <Control label="Play dark" run={() => store.setSetting("theme", "dark")} />
+          <Control label="Play kept" run={() => ((state.archKept = { "/home/ade/app": { ...MAP, scope: "uncommitted", branch: false, hash: "", readMs: Date.now() - 86_400_000, problems: [], touched: [] } }), (state.archSlow = 1500))} />
         </View>
         <View class="min-h-0 flex-1 flex-row">
           <Sidebar />

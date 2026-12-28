@@ -16,6 +16,7 @@ import {
   agentById,
   botAgent,
   botThreads,
+  memoryChanges,
   readProjectFile,
   projectNotesOf,
   readProjectNotes,
@@ -94,7 +95,7 @@ export function whenText(ms: number, now = Date.now()): string {
 
 /** "Wed", "Dec 30" or "Wed, Dec 30" in the app's language, written out for Chinese: the runtime names days in the
  * Mac's language, whatever is asked for. */
-function dateText(ms: number, o: { weekday?: boolean; day?: boolean; year?: boolean }): string {
+export function dateText(ms: number, o: { weekday?: boolean; day?: boolean; year?: boolean }): string {
   const d = new Date(ms);
   if (language() === "zh") return [o.day ? `${o.year ? `${d.getFullYear()}年` : ""}${d.getMonth() + 1}月${d.getDate()}日` : "", o.weekday ? `周${"日一二三四五六"[d.getDay()]}` : ""].filter(Boolean).join(" ");
   return d.toLocaleDateString([], { ...(o.weekday ? { weekday: "short" } : {}), ...(o.day ? { month: "short", day: "numeric" } : {}), ...(o.year ? { year: "numeric" } : {}) });
@@ -132,7 +133,7 @@ export function routineLine(r: Routine, now = Date.now(), here?: string): string
 export const routineLast = (r: Routine, now = Date.now()): string => (r.last && !r.queued && !isGone(r) ? tr(r.last.ok ? "Last: ✓ %{when}" : "Last: failed · %{when}", { when: whenText(r.last.at, now) }) : "");
 
 const TEMPLATES: Omit<Routine, "id" | "createdAt" | "enabled">[] = [
-  { title: "Morning summary", schedule: { kind: "weekdays", time: "09:00" }, prompt: "Read `ade overview` and tell me in a few lines what my agents did since yesterday and what needs me today." },
+  { title: "Morning summary", schedule: { kind: "weekdays", time: "09:00" }, prompt: "Read `ade today --yesterday`, `ade today` and `ade overview`, and tell me in a few lines what my agents did since yesterday and what needs me today." },
   { title: "Check on workers", schedule: { kind: "every", minutes: 60 }, prompt: "Check on the workers you dispatched. Only tell me if one needs me, failed, or finished." },
 ];
 
@@ -637,6 +638,8 @@ export function BotDocsView() {
     doc();
     botAgent()?.turn;
     botAgent()?.state === "working";
+    // (A line taken back in the chat.)
+    memoryChanges();
     void load();
   });
   const shown = () => (text()?.doc === doc() ? text() : null);
