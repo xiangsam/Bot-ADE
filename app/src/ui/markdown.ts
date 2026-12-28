@@ -26,7 +26,8 @@ export function markdownClasses(text: string, opts: { compact?: boolean } = {}):
     code: "font-mono bg-code rounded-[4px] px-1",
     keyboard: "font-mono bg-well border border-line rounded-[4px] px-1",
     codeBlock: `${small ? "rounded-[8px]" : "rounded-[10px]"} bg-code border border-line`,
-    codeBlockHeader: "px-3 pt-2 text-[11px] text-muted-foreground",
+    // The copy button, on the block's own ground: a long first line runs under it.
+    codeBlockHeader: "mr-1 mt-1 rounded-[6px] bg-code text-[11px] text-muted-foreground",
     codeBlockCode: `font-mono text-[12px] ${small ? "leading-[16px] px-3 py-2" : "leading-[18px] px-3 py-2.5"} text-foreground`,
     blockquote: "border-l-2 border-line pl-3 text-muted-foreground",
     // GitHub's > [!NOTE] and the like: a tinted well with a coloured edge.
@@ -56,4 +57,11 @@ export function markdownClasses(text: string, opts: { compact?: boolean } = {}):
     footnoteLabel: "text-muted-foreground",
     footnoteReference: "text-primary",
   };
+}
+
+/** The same, in the quieter colour of what is beside the point (an agent's thinking). */
+export function quietMarkdown(text: string): TextViewClasses {
+  const c = markdownClasses(text, { compact: true });
+  const quiet = `${text} text-muted-foreground`;
+  return { ...c, paragraph: quiet, listItem: quiet, heading: "font-semibold text-muted-foreground", strong: "font-semibold text-muted-foreground", codeBlockCode: `${c.codeBlockCode} text-muted-foreground` };
 }

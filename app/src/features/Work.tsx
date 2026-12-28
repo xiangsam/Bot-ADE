@@ -1,6 +1,8 @@
 // The pane beside a Shepherd thread's chat. Work: the thread's workers by what the user does next
 // (answer, review, or nothing yet), one opened in place to read, answer and write to. Beside the
 // main chat also its routines and notes; beside a project's thread, the project's instructions and notes.
+import { linkFiles } from "../lib/filelinks";
+import { codeActions, followLink, linkMenu } from "./links";
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -10,6 +12,7 @@ import { tr } from "../lib/i18n";
 import { projectOf, WORK_GROUPS, type WorkGroup } from "../lib/work";
 import {
   agentById,
+  fileSetOf,
   agentOffline,
   answerRule,
   botAgent,
@@ -441,6 +444,9 @@ function lastSaid(a: Agent): string {
 function Peek(props: { thread: string; agent: Agent }) {
   const a = () => props.agent;
   const pr = () => pullRequestOf(a().id);
+  // Its files and addresses as links, as in its chat.
+  const cwd = computed(() => a().cwd);
+  const linked = computed(() => linkFiles(lastSaid(a()), cwd(), fileSetOf(a().id)));
   const away = () => agentOffline(a());
   const back = () => showWorker(props.thread, null);
   const meta = () => [a().providerLabel, isRemote(a()) ? machineName(a().machine) : "", a().worktree?.branch ?? (a().scratch ? tr("No project") : a().project)].filter(Boolean).join(" · ");
@@ -494,7 +500,7 @@ function Peek(props: { thread: string; agent: Agent }) {
         <If when={lastSaid(a())}>
           <View class="gap-1">
             <Text class="text-[11px] font-medium text-faint">{tr("Last reply")}</Text>
-            <TextView markdown={lastSaid(a())} selectable classes={markdownClasses("text-[13px] leading-[19px]")} />
+            <TextView markdown={linked()} selectable links="report" onLinkPress={(e) => followLink(a().id, e)} {...linkMenu()} codeBlockActions={codeActions()} classes={markdownClasses("text-[13px] leading-[19px]")} />
           </View>
         </If>
       </Scroll>

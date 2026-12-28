@@ -1,14 +1,16 @@
 // The Files pane: the agent's project as a tree (git's files, untracked ones too, ignored ones
 // not), and one file at a time, read-only. The core reads them where the agent runs, so an agent on
 // another machine shows that machine's files.
-import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { Clipboard, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import { Dialog, Input, TextView } from "nsh/base";
 import { Menu, windowState } from "nsh/desktop";
 import { linkedFile } from "../lib/filelinks";
 import { matchFiles, mentionText } from "../lib/mentions";
-import { openLinkedFile, agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, errorText, fileErrorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, readProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
+import { agentOffline, isPicturePath, isSvgPath, openFile, openLinkedFile, readForView, agentById, capsOf, closeFileSheet, isSidebarShown, sidebarWidth, draftOf, fileErrorText, fileSheet, isRemote, machineName, turnTick, filesError, filesOf, focusComposer, openProjectFile, refreshFiles, setDraft, toast, toggleFiles, showProjectFile, type FileText } from "../store";
 import { openPage } from "../lib/web";
+import { CodeView, PictureView } from "./FileView";
+import { codeActions, followWeb, linkMenu, type LinkPress } from "./links";
 import { Button, IconButton } from "../ui/Button";
 import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Icon } from "../ui/Icon";
@@ -45,9 +47,6 @@ export function linkedPath(from: string, href: string): string {
   }
   return parts.join("/");
 }
-
-/** The most lines the viewer draws; the rest is a click away in the editor (or the terminal). */
-export const VIEW_LINES = 5_000;
 
 export interface TreeRow {
   path: string;
@@ -144,14 +143,14 @@ export function FilesPanel(props: { id: string }) {
     const my = ++seq;
     loading.set(true);
     try {
-      const r = await readProjectFile(props.id, path);
+      const r = await readForView(props.id, path);
       if (my !== seq) return;
       shown.set(r);
       error.set(null);
     } catch (e) {
       if (my !== seq) return;
       shown.set(null);
-      error.set(errorText(e, props.id));
+      error.set(fileErrorText(e, props.id));
     } finally {
       if (my === seq) loading.set(false);
     }
@@ -201,15 +200,13 @@ export function FilesPanel(props: { id: string }) {
   // A Markdown file reads rendered; its source is a switch away (kept while other files open).
   const source = signal(false);
   const rendered = () => isMarkdownPath(chosen() ?? "") && !source();
-  const onMarkdownLink = ({ url }: { url: string }) => {
-    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
+  const drawn = () => !!shown()?.view && !(shown()?.text !== undefined && source());
+  const onMarkdownLink = (e: LinkPress) => {
+    const { url } = e;
+    if (/^(https?|mailto):/i.test(url)) return followWeb(props.id, e);
     const to = linkedPath(chosen() ?? "", url);
     if (to && (all() ?? []).includes(to)) chosen.set(to);
   };
-  const lines = () => (shown()?.text ?? "").replace(/\n$/, "").split("\n");
-  const cut = () => lines().length > VIEW_LINES;
-  const body = () => (cut() ? lines().slice(0, VIEW_LINES) : lines());
-  const numbers = () => body().map((_, i) => String(i + 1)).join("\n");
 
   const mention = (path: string) => {
     const x = a();
@@ -311,7 +308,7 @@ export function FilesPanel(props: { id: string }) {
             </View>
             {/* On a line of their own: beside them a narrow pane had no room for the name. */}
             <View class="flex-row items-center gap-2 px-3 pb-1.5">
-              <If when={isMarkdownPath(chosen() ?? "")}>
+              <If when={isMarkdownPath(chosen() ?? "") || (isSvgPath(chosen() ?? "") && !!shown()?.view)}>
                 <Segmented
                   label="Show"
                   value={source() ? "source" : "preview"}
@@ -324,6 +321,10 @@ export function FilesPanel(props: { id: string }) {
               </If>
               <Button label="Add to Message" size="small" onPress={() => mention(chosen()!)} />
             </View>
+            <If when={shown()?.path === chosen() && drawn()}>
+              <Each of={[shown()!.view!.path ?? shown()!.view!.url!]} key={(x) => x}>{() => <PictureView path={chosen()!} view={shown()!.view!} />}</Each>
+            </If>
+            <If when={!(shown()?.path === chosen() && drawn())}>
             <If
               when={shown()?.path === chosen() && shown()?.text !== undefined}
               else={
@@ -334,29 +335,19 @@ export function FilesPanel(props: { id: string }) {
             >
               <If when={rendered()}>
                 <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-3 pb-4 pt-2">
-                  <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} classes={markdownClasses("text-[13px] leading-[20px]", { compact: true })} />
+                  <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} {...linkMenu()} codeBlockActions={codeActions()} classes={markdownClasses("text-[13px] leading-[20px]", { compact: true })} />
                   <If when={shown()?.truncated}>
-                    <Text class="pt-3 text-[11px] text-muted-foreground">{`Showing the first ${sizeText(shown()!.text!.length)}.`}</Text>
+                    <Text class="pt-3 text-[11px] text-muted-foreground">{`Showing the first ${sizeText(shown()!.text!.length)} of ${sizeText(shown()!.size)}.`}</Text>
                   </If>
                 </Scroll>
               </If>
               <If when={!rendered()}>
-                <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="pb-3">
-                  <View class="flex-row">
-                    <Text class="w-[44px] shrink-0 select-none pr-2 text-right font-mono text-[11px] leading-[17px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-                      {numbers()}
-                    </Text>
-                    <Scroll wheelLineHeight={WHEEL_LINE} horizontal class="min-w-0 flex-1" contentClass="pr-3">
-                      <Text class="select-text font-mono text-[12px] leading-[17px] text-foreground">{body().join("\n")}</Text>
-                    </Scroll>
-                  </View>
-                  <If when={cut() || shown()?.truncated}>
-                    <Text class="px-3 pt-2 text-[11px] text-muted-foreground">
-                      {cut() ? `Showing the first ${VIEW_LINES.toLocaleString()} lines.` : `Showing the first ${sizeText(shown()!.text!.length)}.`}
-                    </Text>
-                  </If>
-                </Scroll>
+                <Each of={[chosen()!]} key={(p) => p}>{(p) => <CodeView text={shown()?.text ?? ""} path={p()} />}</Each>
+                <If when={shown()?.truncated}>
+                  <Text class="px-3 py-1 text-[11px] text-muted-foreground">{`Showing the first ${sizeText(shown()!.text!.length)} of ${sizeText(shown()!.size)}.`}</Text>
+                </If>
               </If>
+            </If>
             </If>
           </View>
         </If>
@@ -366,8 +357,6 @@ export function FilesPanel(props: { id: string }) {
 }
 
 // ---- the file viewer: a file the agent's reply names, opened over the window ---------------------
-const LINE_H = 17;
-
 /** A file in a sheet over the window (a reply's file link, ⌘K's files): Markdown rendered
  * with its source a switch away, other text with line numbers, scrolled to the line named. The
  * file is read through the core, so a remote agent's file shows the same. */
@@ -376,10 +365,20 @@ export function FileSheet() {
   const shown = signal<FileText | null>(null);
   const error = signal<string | null>(null);
   const source = signal(false);
-  let scroll: { scrollTo(o: { y: number; animated?: boolean }): void } | undefined;
   let seq = 0;
+  // One that couldn't be read is asked for again when its machine comes back, or a turn there ends.
+  const again = signal(0);
   effect(() => {
     const at = f();
+    if (!at) return;
+    turnTick(at.id);
+    // (Its machine may not be the open agent's, whose return the tick tells.)
+    const away = agentOffline(agentById(at.id));
+    untracked(() => !away && error() && again.set(again() + 1));
+  });
+  effect(() => {
+    const at = f();
+    again();
     const my = ++seq;
     untracked(() => {
       shown.set(null);
@@ -387,33 +386,31 @@ export function FileSheet() {
       source.set(false);
     });
     if (!at) return;
-    (at.read ? Promise.resolve(at.read) : readProjectFile(at.id, at.path)).then(
+    (at.copy ? Promise.resolve(at.read!) : readForView(at.id, at.path, at.read)).then(
       (r) => {
         if (my !== seq) return;
         shown.set(r);
-        // The line named: a few lines of context above it.
-        if (at.line && !isMarkdownPath(at.path)) queueMicrotask(() => scroll?.scrollTo({ y: Math.max(0, (at.line! - 4) * LINE_H), animated: false }));
       },
       (e) => my === seq && error.set(fileErrorText(e, at.id)),
     );
   });
   const rendered = () => isMarkdownPath(f()?.path ?? "") && !source();
-  const lines = () => (shown()?.text ?? "").replace(/\n$/, "").split("\n");
-  const cut = () => lines().length > VIEW_LINES;
-  const body = () => (cut() ? lines().slice(0, VIEW_LINES) : lines());
-  const numbers = () => body().map((_, i) => String(i + 1)).join("\n");
+  const drawn = () => !!shown()?.view && !(shown()?.text !== undefined && source());
   const remote = () => isRemote(agentById(f()?.id ?? ""));
   const name = () => (f()?.path ?? "").slice((f()?.path ?? "").lastIndexOf("/") + 1);
   const where = () => {
     const p = f()?.path ?? "";
+    // (A copy's folder is Shepherd's cache: of no interest.)
+    if (f()?.copy) return remote() ? machineName(agentById(f()!.id)?.machine) : "";
     const all = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
     // Cut in its middle: the folder it is in says the most.
     const dir = all.length > 64 ? `${all.slice(0, 20)}…${all.slice(-43)}` : all;
     const m = remote() ? machineName(agentById(f()!.id)?.machine) : "";
     return [dir, m].filter(Boolean).join(" · ");
   };
-  const onMarkdownLink = ({ url }: { url: string }) => {
-    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
+  const onMarkdownLink = (e: LinkPress) => {
+    const { url } = e;
+    if (/^(https?|mailto):/i.test(url)) return followWeb(f()?.id ?? "", e);
     const at = f();
     if (!at || url.startsWith("#")) return;
     // Written in full: the project's ("/docs/a.md"), or the disk's. Else from the file's own folder.
@@ -432,8 +429,12 @@ export function FileSheet() {
     const at = f();
     if (!at) return [];
     return [
-      ...(capsOf(at.id).openIn ? [{ label: "Open in Editor", icon: "reveal" as const, onSelect: () => openProjectFile(at.id, at.path, at.line) }] : []),
-      { label: "Copy Path", icon: "copy", onSelect: () => void Clipboard.writeText(at.path).then(() => toast("Copied the path"), () => {}) },
+      // A picture opens in its own app.
+      ...(capsOf(at.id).openIn && isPicturePath(at.path) && !/^~|^\.\.\//.test(at.path) && !(isSvgPath(at.path) && at.path.startsWith("/"))
+        ? [{ label: "Open in Default App", icon: "reveal" as const, onSelect: () => void openFile(at.path.startsWith("/") ? at.path : `${agentById(at.id)?.cwd ?? ""}/${at.path}`, at.id) }]
+        : []),
+      ...(capsOf(at.id).openIn && (!isPicturePath(at.path) || isSvgPath(at.path)) ? [{ label: "Open in Editor", icon: "reveal" as const, onSelect: () => openProjectFile(at.id, at.path, at.line) }] : []),
+      { label: at.copy ? "Copy Path on This Mac" : "Copy Path", icon: "copy", onSelect: () => void Clipboard.writeText(at.path).then(() => toast("Copied the path"), () => {}) },
     ];
   };
   // Centred on the chat's area, not the window: the sidebar's width is left out.
@@ -462,10 +463,7 @@ export function FileSheet() {
         <Text class="min-w-0 flex-1 text-[12px] text-faint" style={{ numberOfLines: 1 }}>
           {where()}
         </Text>
-        <If when={!shown() && !error()}>
-          <Spinner size={11} />
-        </If>
-        <If when={isMarkdownPath(f()?.path ?? "")}>
+        <If when={isMarkdownPath(f()?.path ?? "") || (isSvgPath(f()?.path ?? "") && !!shown()?.view)}>
           <Segmented
             label="Show"
             value={source() ? "source" : "preview"}
@@ -491,6 +489,10 @@ export function FileSheet() {
         <PickIcon icon="more" label="File Actions" size="small" width={200} items={more} />
         <IconButton icon="close" label="Close File" size="small" tone="muted" onPress={closeFileSheet} />
       </View>
+      <If when={drawn()}>
+        <Each of={[shown()!.view!.path ?? shown()!.view!.url!]} key={(x) => x}>{() => <PictureView path={f()?.path ?? ""} view={shown()!.view!} />}</Each>
+      </If>
+      <If when={!drawn()}>
       <If
         when={shown()?.text !== undefined}
         else={
@@ -501,26 +503,16 @@ export function FileSheet() {
       >
         <If when={rendered()}>
           <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="px-6 pb-6 pt-3">
-            <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} classes={markdownClasses("text-[14px] leading-[22px]")} />
+            <TextView markdown={shown()?.text ?? ""} selectable links="report" onLinkPress={onMarkdownLink} {...linkMenu()} codeBlockActions={codeActions()} classes={markdownClasses("text-[14px] leading-[22px]")} />
           </Scroll>
         </If>
         <If when={!rendered()}>
-          <Scroll wheelLineHeight={WHEEL_LINE} class="min-h-0 flex-1" contentClass="pb-4 pt-2" ref={(r: any) => (scroll = r)}>
-            <View class="flex-row">
-              <Text class="w-[52px] shrink-0 select-none pr-3 text-right font-mono text-[11px] text-faint" style={{ lineHeight: LINE_H, fontVariant: ["tabular-nums"] }}>
-                {numbers()}
-              </Text>
-              <Scroll wheelLineHeight={WHEEL_LINE} horizontal class="min-w-0 flex-1" contentClass="pr-4">
-                <Text class="select-text font-mono text-[12px] text-foreground" style={{ lineHeight: LINE_H }}>{body().join("\n")}</Text>
-              </Scroll>
-            </View>
-          </Scroll>
+          <Each of={[f()!]} key={(x) => `${x.id} ${x.path} ${x.line ?? ""}`}>{(x) => <CodeView text={shown()?.text ?? ""} path={x().path} line={x().line} />}</Each>
         </If>
-        <If when={cut() || shown()?.truncated}>
-          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-muted-foreground">
-            {cut() ? `Showing the first ${VIEW_LINES.toLocaleString()} lines.` : `Showing the first ${sizeText(shown()!.text!.length)}.`}
-          </Text>
+        <If when={shown()?.truncated}>
+          <Text class="border-t border-line px-4 py-1.5 text-[11px] text-muted-foreground">{`Showing the first ${sizeText(shown()!.text!.length)} of ${sizeText(shown()!.size)}.`}</Text>
         </If>
+      </If>
       </If>
     </Dialog>
   );

@@ -78,11 +78,12 @@ export function filesHash(files: string[]): string {
 
 /** files.list: the list, or, for a caller that sends the hash of the list it has, `{files, hash}`,
  * or `{same: true, hash}` when it hasn't changed. */
-export async function listFiles(cwd: string, p: { fresh?: unknown; hash?: unknown } = {}): Promise<string[] | { files?: string[]; same?: true; hash: string }> {
+export async function listFiles(cwd: string, p: { fresh?: unknown; hash?: unknown } = {}): Promise<string[] | { files?: string[]; same?: true; hash: string; /** Files were left out: a name that is there once may not be the only one. */ cut?: true }> {
   const files = await projectFiles(cwd, p.fresh === true);
   if (typeof p.hash !== "string") return files;
   const hash = filesHash(files);
-  return p.hash === hash ? { same: true, hash } : { files, hash };
+  const some = filesCut(files) ? { cut: true as const } : {};
+  return p.hash === hash ? { same: true, hash, ...some } : { files, hash, ...some };
 }
 
 /** The real path of `rel` when it is a regular file inside `cwd` (following links on both sides), else
@@ -166,6 +167,43 @@ export function inTime<T>(name: string, go: () => Promise<T>, ms = READ_MS): Pro
     else waiting.push(start);
   });
 }
+/** The largest picture or PDF the viewer is sent. */
+export const SHOW_MAX = 25 << 20;
+/** A page of `filePage` is at most this many raw bytes. */
+export const FILE_PAGE_MAX = 4 << 20;
+export interface FilePage { data: string; total: number; /** Another one once the file was written again. */ stamp: string; /** Its real path: two names of a file are one. */ file: string }
+/** Part of a file's bytes, for a picture or a PDF in the viewer (hub.ts asks for one page after another).
+ * `have`: the stamp of the copy the caller holds; no bytes are sent when it is still that one. See `filePath` for
+ * which files, and `inTime`. */
+export const filePage = (cwd: string, path: string, offset?: unknown, limit?: unknown, have?: unknown): Promise<FilePage> =>
+  inTime(path, async () => {
+    const real = await resolved(cwd, path);
+    const file = await open(real, constants.O_RDONLY | constants.O_NONBLOCK).catch((e) => {
+      throw unreadable(e, path);
+    });
+    try {
+      const st = await file.stat();
+      plain(st, path);
+      if (st.size > SHOW_MAX) throw refused(`It is ${Math.ceil(st.size / (1 << 20))} MB: files up to ${SHOW_MAX >> 20} MB are shown here.`, "too_big");
+      // (Also by when it was put there: a copy that keeps the time of what it was copied from is another file.)
+      const stamp = `${Math.round(st.mtimeMs)}-${Math.round(st.ctimeMs)}-${st.size}`;
+      if (have === stamp) return { data: "", total: st.size, stamp, file: real };
+      const from = Math.max(0, Math.floor(Number(offset) || 0));
+      const want = limit == null ? FILE_PAGE_MAX : Math.max(0, Math.floor(Number(limit) || 0));
+      const buf = Buffer.alloc(Math.max(0, Math.min(FILE_PAGE_MAX, want, st.size - from)));
+      let n = 0;
+      while (n < buf.length) {
+        const { bytesRead } = await file.read(buf, n, buf.length - n, from + n);
+        if (!bytesRead) break;
+        n += bytesRead;
+      }
+      return { data: buf.subarray(0, n).toString("base64"), total: st.size, stamp, file: real };
+    } catch (e) {
+      throw unreadable(e, path);
+    } finally {
+      await file.close().catch(() => {});
+    }
+  });
 async function readIt(cwd: string, rel: string): Promise<FileRead> {
   const real = await resolved(cwd, rel);
   // (Not blocking, and looked at again once open: it may have been swapped for a pipe.)

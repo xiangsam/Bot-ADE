@@ -33,7 +33,15 @@ export interface DayRow {
 }
 /** The last turn noted of an agent: its message, when it ended and what it said (more may come after). For one on a
  * machine whose core doesn't say (`key`): its terminal and turn. */
-export interface Seen { item?: string; key?: string; at: number; text: string }
+export interface Seen {
+  item?: string;
+  key?: string;
+  at: number;
+  text: string;
+  /** A routine's: whether it had nothing to report, and the day's row as it was before this turn. */
+  quiet?: boolean;
+  before?: DayRow;
+}
 export interface Days {
   rows: DayRow[];
   seen: Record<string, Seen>;
@@ -112,6 +120,22 @@ export function noteTurn(days: Days, r: Omit<DayRow, "day" | "turns">, more = 1)
   const row: DayRow = stays ? { ...was, title: r.title, turns } : { ...r, day, turns };
   if (was) days.rows.splice(days.rows.indexOf(was), 1);
   days.rows.push(row);
+}
+
+/** A routine's turn. `seen`: the same turn as noted before, when it said more since: what it said on the way,
+ * before it was known that there was nothing (or that there was something), gives the day's earlier row back.
+ * Returns what to keep of it for the next time. */
+export function noteRoutine(days: Days, r: Omit<DayRow, "day" | "turns">, seen?: Seen): Pick<Seen, "quiet" | "before"> {
+  const quiet = !!r.quiet;
+  const rowOf = (day: string, q: boolean) => days.rows.find((x) => x.day === day && x.id === r.id && x.routine === r.routine && !!x.quiet === q);
+  const turned = seen?.quiet !== undefined && seen.quiet !== quiet;
+  if (turned) {
+    const said = rowOf(localDate(seen.at), !quiet);
+    if (said) days.rows.splice(days.rows.indexOf(said), 1, ...(seen.before ? [seen.before] : []));
+  }
+  const before = seen && !turned ? seen.before : rowOf(localDate(r.at), quiet);
+  noteTurn(days, r, seen && !turned ? 0 : 1);
+  return { quiet, ...(before ? { before: { ...before } } : {}) };
 }
 
 /** The first day kept. */

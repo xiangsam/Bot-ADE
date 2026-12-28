@@ -26,7 +26,9 @@ import { cleanName, decodeLink } from "./pairing.ts";
 import { connectMachine, type ConnectOptions, type MachineTarget } from "./relay-client-link.ts";
 import { backoffMs } from "./relay-server-link.ts";
 import { readJson, readJsonToWrite, remoteDir, writeJson0600 } from "./store.ts";
+import { FileDoor, throughDoor } from "../door.ts";
 import { answers, isService } from "../ports.ts";
+import { FILE_PAGE_MAX, SHOW_MAX } from "../projectfiles.ts";
 import { harnessNames, isHarness } from "../providers.ts";
 import { Forwards } from "./forward.ts";
 import { checkHello, MIN_PROTO, PROTO, RemoteError, type HelloReply, type Tunnel, type TunnelOptions } from "./tunnel.ts";
@@ -159,6 +161,7 @@ const PUT_MAX_B64 = 4 << 20;
 const CHUNK_MAX_B64 = 4 * Math.ceil((1 << 20) / 3);
 const OUTPUT_PAGE = 1_000_000;
 const OUTPUT_PAGES_MAX = 64;
+const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff"];
 /** Small pages: a keystroke's echo never waits behind megabytes of an image. */
 const IMAGE_PAGE = 256 << 10;
 const IMAGE_MAX = 10 << 20;
@@ -166,10 +169,12 @@ const IMAGES_IN_FLIGHT = 2;
 const IMAGE_PAGES_IN_FLIGHT = 4;
 /** What a reconnect reopens at once (terminals, chats, sub-agents). */
 const REBUILD_IN_FLIGHT = 4;
+/** Pictures and PDFs the file viewer shows. */
+const SHOWN_EXT = new Set([...IMAGE_EXTS, "pdf", "svg"]);
 const CACHE_MAX = 200 << 20;
 const UNMAPPED_MAX = 1 << 20;
 /** The only extensions a cached image gets: types that are shown, never run (C1). */
-const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff"]);
+const IMAGE_EXT = new Set(IMAGE_EXTS);
 /** A fetch the machine refused is not asked for again; one cut off (offline, too slow) is. */
 const REFUSED = new Set(["forbidden", "not_found", "too_large", "protocol", "unknown_method", "bad_request"]);
 /** F replies kept for when the machine is offline (query-less only: a search's cache is no answer). */
@@ -192,12 +197,17 @@ const REMOTE_AGENT = new Set(["agents.create", "agents.resume", "agents.fork", "
 const LOCAL_AGENT = new Set(["threads.create", "agents.create", "agents.resume", "agents.fork", "archive.restore", "sessions.import", "sessions.resume", "scripts.run"]);
 
 const err = (message: string, kind: string) => new RemoteError(kind, message);
+const fail = (e: unknown): never => {
+  throw e;
+};
 const str = (x: unknown): x is string => typeof x === "string";
 const obj = (x: unknown): any => (x && typeof x === "object" && !Array.isArray(x) ? x : null);
 
 interface StreamMap { daemon: string | null; agent: string; cols: number; rows: number }
 
 class Link {
+  /** Pages of files the viewer asked for: how many are on their way, and those that wait. */
+  pages: { busy: number; waiting: { me: { turn: number }; start: () => void }[] } = { busy: 0, waiting: [] };
   rec: MachineRecord;
   state: MachineState;
   error?: string;
@@ -264,6 +274,9 @@ export class Hub {
   #links = new Map<string, Link>();
   #path: string;
   #cacheRoot: string;
+  /** The file viewer's copies, apart: a few large files don't push the chats' images out. */
+  #shownRoot: string;
+  #door = new FileDoor();
   #macName: string;
   #streamN = 0;
   #stopped = false;
@@ -293,6 +306,7 @@ export class Hub {
     const dir = remoteDir(o.home);
     this.#path = join(dir, "machines.json");
     this.#cacheRoot = join(dir, "cache");
+    this.#shownRoot = join(dir, "shown");
     this.#revokesPath = join(dir, "pending-revokes.json");
     const pend = readJson<unknown>(this.#revokesPath, []);
     this.#revokes = (Array.isArray(pend) ? pend : []).filter((r): r is PendingRevoke => !!r && str(r.name) && str(r.device) && str(r.command));
@@ -403,6 +417,7 @@ export class Hub {
   async stop(): Promise<void> {
     this.#stopped = true;
     clearInterval(this.#ticker);
+    this.#door.stop();
     if (this.#machinesSoon) clearTimeout(this.#machinesSoon);
     for (const l of this.#links.values()) {
       if (l.retry) clearTimeout(l.retry);
@@ -1010,12 +1025,12 @@ export class Hub {
   }
 
   /** The image cache stays under CACHE_MAX: the least recently used go first. */
-  #pruneCache(): void {
+  #pruneCache(root = this.#cacheRoot): void {
     const files: { path: string; size: number; at: number }[] = [];
     let total = 0;
     try {
-      for (const slug of readdirSync(this.#cacheRoot)) {
-        const dir = join(this.#cacheRoot, slug);
+      for (const slug of readdirSync(root)) {
+        const dir = join(root, slug);
         for (const n of readdirSync(dir)) {
           const st = statSync(join(dir, n));
           if (!st.isFile()) continue;
@@ -1429,6 +1444,8 @@ export class Hub {
 
   async #hubMethod(m: string, p: any): Promise<unknown> {
     switch (m) {
+      case "files.show":
+        return this.#show(p);
       case "web.open":
         return this.#web(p);
       case "machines.list":
@@ -1472,6 +1489,105 @@ export class Hub {
       }
     }
     throw err(`unknown method ${m}`, "unknown_method");
+  }
+
+  /** A picture or a PDF of an agent's machine (this Mac too), for the app's viewer: a copy in the cache,
+   * named by when it was written, so one drawn again is seen anew. A picture is shown from its path; a PDF
+   * or an SVG by a web view, from an address (door.ts). */
+  async #show(p: any): Promise<{ size: number; path?: string; url?: string }> {
+    const at = split(String(p.id ?? ""));
+    const link = at && at.slug !== "local" ? this.#need(at.slug) : null;
+    if (link && (link.state !== "online" || !link.tunnel)) throw this.#offline(link);
+    const path = String(p.path ?? "");
+    const ext = extname(path).slice(1).toLowerCase();
+    if (!SHOWN_EXT.has(ext)) throw err("Only pictures and PDFs are shown here.", "bad_request");
+    const id = at?.id ?? p.id;
+    // Asked for twice before it is here (the pane and the sheet, or pressed again): fetched once.
+    const key = `${link ? link.rec.slug : "local"}\n${id}\n${path}`;
+    let f = this.#showing.get(key);
+    if (f) f.turn = ++this.#shows;
+    else {
+      f = { turn: ++this.#shows } as { turn: number; done: Promise<{ file: string; size: number }> };
+      this.#showing.set(key, f);
+      f.done = this.#fetchShown(link, id, path, ext, key, f).finally(() => this.#showing.delete(key));
+    }
+    const { file, size } = await f.done;
+    return { size, ...(throughDoor(ext) ? { url: await this.#door.url(file) } : { path: file }) };
+  }
+  #shows = 0;
+  #showing = new Map<string, { turn: number; done: Promise<{ file: string; size: number }> }>();
+  /** The copy each file has here, by when it was written: asked about, not fetched again. */
+  #shownAs = new Map<string, { stamp: string; file: string }>();
+
+  async #fetchShown(link: Link | null, id: string, path: string, ext: string, key: string, me: { turn: number }): Promise<{ file: string; size: number }> {
+    const had = this.#shownAs.get(key);
+    const have = had && existsSync(had.file) ? had : undefined;
+    // (Small pages from another machine, as an image's.)
+    const size = link ? IMAGE_PAGE : FILE_PAGE_MAX;
+    const page = async (offset: number, limit: number) => {
+      const q = { id, path, offset, limit, ...(offset || !have ? {} : { have: have.stamp }) };
+      const r: any = link ? await this.#paged(link, me, () => this.#call(link, link.tunnel ?? fail(this.#offline(link)), "files.page", q)) : await this.#o.local["files.page"](q, { via: "app" });
+      const total = Number(r?.total);
+      const b = Buffer.from(String(r?.data ?? ""), "base64");
+      if (!Number.isInteger(total) || total < 0 || total > SHOW_MAX || !str(r.stamp)) throw err("That file came back wrong.", "protocol");
+      return { total, stamp: r.stamp as string, name: str(r.file) ? (r.file as string) : `${id}\n${path}`, b };
+    };
+    const used = (file: string) => {
+      const t = new Date(this.#now());
+      utimesSync(file, t, t); // the LRU's "used"
+    };
+    const first = await page(0, size);
+    if (have && first.stamp === have.stamp) {
+      used(have.file);
+      return { file: have.file, size: first.total };
+    }
+    // (Whole pages only: a machine that sends crumbs would be asked for millions of them.)
+    if (first.b.length !== Math.min(size, first.total)) throw err("That file came back wrong.", "protocol");
+    if (ext === "pdf" && !first.b.subarray(0, 1024).includes("%PDF-")) throw err("This file can't be shown: it may be damaged, or of another kind than its name says.", "damaged");
+    const dir = join(this.#shownRoot, link ? link.rec.slug : "local");
+    const file = join(dir, `${createHash("sha256").update(`${first.name}\n${first.stamp}`).digest("hex")}.${ext}`);
+    const here = () => {
+      this.#shownAs.delete(key);
+      this.#shownAs.set(key, { stamp: first.stamp, file });
+      for (const k of [...this.#shownAs.keys()].slice(0, -200)) this.#shownAs.delete(k);
+      return { file, size: first.total };
+    };
+    if (existsSync(file)) return used(file), here();
+    const offsets: number[] = [];
+    for (let o = size; o < first.total; o += size) offsets.push(o);
+    const parts = new Map<number, Buffer>([[0, first.b]]);
+    const lane = async () => {
+      for (let o = offsets.shift(); o !== undefined; o = offsets.shift()) {
+        const want = Math.min(size, first.total - o);
+        const r = await page(o, want);
+        if (r.stamp !== first.stamp || r.b.length !== want) throw err("The file is being written just now. Open it again in a moment.", "changed");
+        parts.set(o, r.b);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(link ? IMAGE_PAGES_IN_FLIGHT : 1, offsets.length) }, () => lane().catch((e) => ((offsets.length = 0), Promise.reject(e)))));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.tmp-${process.pid}-${++this.#shows}`;
+    writeFileSync(tmp, Buffer.concat([...parts.keys()].sort((x, y) => x - y).map((o) => parts.get(o)!)), { mode: 0o600 });
+    renameSync(tmp, file);
+    this.#pruneCache(this.#shownRoot);
+    return here();
+  }
+
+  /** A page of a shown file, a few at a time from each machine, the file asked for last first: one closed again
+   * doesn't hold up the next. */
+  async #paged<T>(link: Link, me: { turn: number }, go: () => Promise<T>): Promise<T> {
+    const q = link.pages;
+    if (q.busy >= IMAGE_PAGES_IN_FLIGHT) await new Promise<void>((start) => q.waiting.push({ me, start }));
+    else q.busy++;
+    try {
+      return await go();
+    } finally {
+      // (The place is handed on, not given back, to one that waits.)
+      let n = -1;
+      q.waiting.forEach((w, i) => (n < 0 || w.me.turn > q.waiting[n]!.me.turn) && (n = i));
+      if (n >= 0) q.waiting.splice(n, 1)[0]!.start();
+      else q.busy--;
+    }
   }
 
   /** An address as the browser pane may load it here. One of the agent's machine (localhost there)
@@ -1688,6 +1804,7 @@ export class Hub {
     for (const [file, f] of this.#fetches) if (f.link === link) this.#fetches.delete(file);
     this.#save();
     rmSync(join(this.#cacheRoot, slug), { recursive: true, force: true });
+    rmSync(join(this.#shownRoot, slug), { recursive: true, force: true });
     this.#o.log(`${slug}: removed`);
     this.#emitAgents();
     this.#emitSwarms();

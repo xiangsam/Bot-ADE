@@ -2,15 +2,15 @@
 // and notes, newest at the bottom.
 import { tr } from "../lib/i18n";
 import { askNote, asksOf, askStates, type Asked } from "../lib/asks";
-import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
+import { linkWorkers, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
 import { fileName, splitAttached } from "../lib/attached";
 import { quotedIn, splitQuote } from "../lib/quotes";
 import { autoTranslate, engineSet, languageLabel, noteSent, originalOf, shownText as readText, toggleTranslation, translationOf, turnTranslation } from "../translate";
 import { fileEdits, folderIn, lineCount, type FileEdit } from "../lib/edits";
-import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, openUrl, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
+import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, Scroll, signal, Text, untracked, View, type JSX, type ListRef } from "nsh";
 import { keyLabel } from "../lib/commands";
-import { linkFiles, linkFolderFiles, parseFileLink } from "../lib/filelinks";
+import { linkFiles, linkFolderFiles } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
@@ -24,8 +24,8 @@ import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
 import { NewsLine, ReportBody } from "./Report";
 import { newsRows, shapeOf, type NewsRow } from "../lib/report";
-import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, openLinkedFile, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText } from "../store";
-import { isLoopback, openPage } from "../lib/web";
+import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, fileUrl, showCopiedImage } from "../store";
+import { codeActions, followLink, linkMenu, type LinkPress } from "./links";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
 import { language } from "../lib/i18n";
@@ -38,7 +38,7 @@ import { WHEEL_LINE, dur, glides, reduced, settle } from "../ui/motion";
 import { Spinner } from "../ui/Status";
 import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
-import { markdownClasses } from "../ui/markdown";
+import { markdownClasses, quietMarkdown } from "../ui/markdown";
 import { tip } from "../ui/Tip";
 import { TopFade } from "../ui/TopFade";
 
@@ -495,7 +495,6 @@ export function AttachedFiles(props: { files: string[]; agent?: string; start?: 
 }
 
 const THUMBS = 4;
-const fileUrl = (path: string) => "file://" + path.split("/").map(encodeURIComponent).join("/");
 
 /** A message's images as Messages shows them: rounded tiles above the bubble, the fourth saying
  * how many more there are. A press opens the image in Preview. */
@@ -520,17 +519,25 @@ function Thumbnail(props: { path: string; more: number; agent?: string }) {
   // named by what that machine sent: shown here only, never handed to `open` (the core refuses).
   const owner = () => (props.agent && capsOf(props.agent).reveal ? props.agent : undefined);
   const remote = () => !!props.agent && isRemote(agentById(ownerOf(props.agent)));
+  // Large, in the viewer. (A message still waiting to be sent has no agent to read it by.)
+  const open = () => {
+    if (!props.agent) return void openFile(props.path);
+    const id = ownerOf(props.agent);
+    if (remote()) showCopiedImage(id, props.path);
+    else showProjectFile(id, props.path);
+  };
   return (
     <If when={props.path} else={<PendingThumbnail more={props.more} agent={props.agent} />}>
     <View
-      role={remote() ? undefined : "button"}
-      focusable={!remote()}
+      role="button"
+      focusable
       accessibilityLabel={props.more ? `${name()} and ${props.more} more images` : name()}
       tooltip={tip(name())}
-      onPress={remote() ? undefined : () => openFile(props.path, owner())}
+      onPress={open}
       onContextMenu={(e: { pagePosition: { x: number; y: number } }) =>
         Menu.popup(
           [
+            ...(props.agent ? [{ label: "View", onSelect: open }] : []),
             ...(remote() ? [] : [{ label: "Open in Preview", onSelect: () => openFile(props.path, owner()) }]),
             ...(owner() ? [{ label: "Show in Finder", onSelect: () => revealInFinder(props.path, owner()) }] : []),
             // A remote image is the hub's copy here; the machine's own path never reaches this Mac.
@@ -720,17 +727,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
     const st = agentById(props.agent)?.state;
     if (r && st !== "working" && st !== "starting" && st !== "blocked") autoTranslate(replyParts(props.agent, r), r.ts);
   });
-  const onLink = ({ url }: { url: string }) => {
-    const w = workerOfLink(url);
-    if (w) return void (agentById(w) && select(w));
-    const f = parseFileLink(url);
-    if (f) return showProjectFile(owner(), f.path, f.line);
-    // A page of the agent's own machine: beside the chat, wherever it runs.
-    if (/^https?:/i.test(url) && isLoopback(url) && !bot()) return void openPage(owner(), { url });
-    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
-    // A link the reply wrote itself, to a file: `[a.ts](src/a.ts:42)`.
-    openLinkedFile(owner(), url, props.news?.news.short);
-  };
+  const onLink = (e: LinkPress) => followLink(owner(), e, props.news?.news.short);
   // Shepherd's: a worker's news, or a question with options, as a card or a line (lib/report.ts), once
   // the reply is whole. A find match shows in the text itself.
   const shape = computed(() => (bot() && props.reply && !props.find?.ranges.length ? shapeOf(props.item(), props.news?.news) : undefined));
@@ -763,6 +760,8 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
           selectable
           links="report"
           onLinkPress={onLink}
+          {...linkMenu()}
+          codeBlockActions={codeActions()}
           extensions={[WORKER_EXTENSION]}
           renderCustom={(n) => (workerOfNode(n) ? <WorkerChip id={workerOfNode(n)!} /> : <Text>{n.text ?? ""}</Text>)}
           searchMatches={props.find?.ranges ?? []}
@@ -893,6 +892,8 @@ export function thoughtLabel(start: string | undefined, end: string | undefined)
   return sec < 60 ? `Thought for ${sec}s` : `Thought for ${Math.floor(sec / 60)}m ${sec % 60}s`;
 }
 
+/** A thought longer than this is plain text: laid out as Markdown it holds the window up. */
+const THOUGHT_MARKDOWN = 50_000;
 function ThinkingRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "thinking" }>; endTs?: string }) {
   const parts = () => [{ key: `${props.agent}:${props.item().id}`, text: props.item().text }];
   const translated = () => translationOf(parts());
@@ -922,10 +923,23 @@ function ThinkingRow(props: { agent: string; item: () => Extract<ChatItem, { kin
       </If>
       </View>
       <If when={open()}>
-        <Text class="select-text mt-1 border-l-2 border-line pl-3 text-[13px] leading-[20px] text-muted-foreground">
+        <View class="mt-1 border-l-2 border-line pl-3">
           {/* Its blank lines at either end would show as space under the bar, more than above it. */}
-          {readText(parts()[0]!.key, props.item().text).trim()}
-        </Text>
+          <If when={props.item().text.length < THOUGHT_MARKDOWN} else={
+            <Text class="select-text text-[13px] leading-[20px] text-muted-foreground">{readText(parts()[0]!.key, props.item().text).trim()}</Text>
+          }>
+          <TextView
+            markdown={readText(parts()[0]!.key, props.item().text).trim()}
+            options={{ preserveLineBreaks: true, html: false, images: false }}
+            selectable
+            links="report"
+            onLinkPress={(e) => followLink(ownerOf(props.agent), e)}
+            {...linkMenu()}
+            codeBlockActions={codeActions()}
+            classes={quietMarkdown("text-[13px] leading-[20px]")}
+          />
+          </If>
+        </View>
       </If>
     </View>
   );

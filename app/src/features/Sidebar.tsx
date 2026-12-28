@@ -44,6 +44,7 @@ import { steady, stopAgent,
   isCmdHeld,
   agentNumberOf,
   setPaletteOpen,
+  chooseWorkspace,
   setWorkspace,
   sidebarWidth,
   TIME_ORDER,
@@ -557,7 +558,7 @@ function ProjectBar() {
       ...groups.flatMap((g) => [
         { type: "separator" as const },
         ...(groups.length > 1 || g.machine ? [{ label: g.machine ? machineName(g.machine) : tr("This Mac"), disabled: true }] : []),
-        ...g.tags.map((w) => ({ id: w.key, label: nameOf(w), checked: w.key === selectedWorkspace(), dot: w.attention > 0, onSelect: () => setWorkspace(w.key) })),
+        ...g.tags.map((w) => ({ id: w.key, label: nameOf(w), checked: w.key === selectedWorkspace(), dot: w.attention > 0, onSelect: () => chooseWorkspace(w.key) })),
       ]),
     ];
   };

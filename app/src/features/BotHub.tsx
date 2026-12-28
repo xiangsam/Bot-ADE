@@ -1,6 +1,7 @@
 // Shepherd's own things, tabs of the pane beside its main chat (features/Work.tsx). Routines: the
 // built-in nightly dream, then prompts it gets on a schedule, as Reminders lists them. Notes: what
 // it wrote down, about the projects and about the user.
+import { codeActions, followLink, linkMenu } from "./links";
 import { computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
@@ -671,7 +672,7 @@ export function BotDocsView() {
             </Text>
           }
         >
-          <TextView markdown={shown()!.text!} selectable classes={markdownClasses("text-[13px] leading-[19px]")} />
+          <TextView markdown={shown()!.text!} selectable links="report" onLinkPress={(e) => followLink(botAgent()?.id ?? "", e)} {...linkMenu()} codeBlockActions={codeActions()} classes={markdownClasses("text-[13px] leading-[19px]")} />
         </If>
       </View>
     </Scroll>
@@ -719,7 +720,7 @@ export function ProjectNotesView(props: { project: string }) {
           when={text()}
           else={<Text class="text-[13px] leading-[19px] text-muted-foreground">{tr(failed() ? "Couldn't read the notes. Try Reload." : text() === undefined ? "Reading…" : "Nothing yet. Decisions you make in this thread are kept here.")}</Text>}
         >
-          <TextView markdown={text()!} selectable classes={markdownClasses("text-[13px] leading-[19px]")} />
+          <TextView markdown={text()!} selectable links="report" onLinkPress={(e) => followLink(botAgent()?.id ?? "", e)} {...linkMenu()} codeBlockActions={codeActions()} classes={markdownClasses("text-[13px] leading-[19px]")} />
         </If>
       </View>
     </Scroll>

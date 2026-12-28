@@ -33,7 +33,7 @@ import { findSession, listSessions, said, saidStream, type CliSession } from "./
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, routineNote, routineOf, scheduleOf, scheduleText as routineWhen, stamp, type Routine } from "./routines.ts";
 import { forget, remember, shownChange, undo as undoChange, CHANGES_KEPT } from "./memory.ts";
-import { firstDay, gist, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
+import { firstDay, gist, noteRoutine, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { cleanModels, COORDINATOR, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
@@ -6900,9 +6900,8 @@ export class AgentManager extends EventEmitter {
       const routine = routineOf(t.asked);
       if (routine) {
         const quiet = !routine.once && isQuietReply(t.reply);
-        // (Said on the way, before it was known that there was nothing.)
-        if (same) days.rows = days.rows.filter((r) => !(r.id === s.id && r.routine === routine.title && r.at === seen!.at && r.turns === 1 && !!r.quiet !== quiet));
-        noteTurn(days, { id: s.id, at: when, title: this.view(s).title, routine: routine.title, text: quiet ? "" : said, work: true, ...(t.item ? { item: t.item } : {}), ...(routine.once ? { once: true } : {}), ...(quiet ? { quiet: true } : {}), ...failed }, more);
+        const kept = noteRoutine(days, { id: s.id, at: when, title: this.view(s).title, routine: routine.title, text: quiet ? "" : said, work: true, ...(t.item ? { item: t.item } : {}), ...(routine.once ? { once: true } : {}), ...(quiet ? { quiet: true } : {}), ...failed }, same ? seen : undefined);
+        Object.assign(days.seen[s.id]!, kept);
         this.dayChanged();
         continue;
       }

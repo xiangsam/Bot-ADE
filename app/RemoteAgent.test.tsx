@@ -262,12 +262,19 @@ test("an image not fetched yet is a placeholder tile, then the image", async () 
   expect(app.shows("label:Image from another machine, loading")).toBe(false);
 });
 
-test("a remote agent's image is shown only: no press, no Open in Preview (the core refuses its cache)", async () => {
+test("a remote agent's image opens large here, never in another app (the core refuses its cache)", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Port the parser");
   await app.press("Play fill image");
   await app.waitFor("label:3f9a.png");
-  await app.press("label:3f9a.png").catch(() => {});
+  await app.press("label:3f9a.png");
+  await app.waitFor("label:/^File .*3f9a\\.png$/");
+  await app.press("label:File Actions");
+  offers(app, "Copy Path on This Mac");
+  expect(app.shows("role:menuitem[Open in Default App]")).toBe(false);
+  await app.keyboard.press("Escape");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("label:/^File .*3f9a/"));
   expect(callList(app)).not.toContain("fs.openIn");
   await app.rightClick("label:3f9a.png");
   const menu = app.menu()!.map((e) => e.label);
@@ -367,6 +374,18 @@ test("a remote agent's Files pane shows that machine's files; its Changes pane, 
   // A binary file says so instead of showing bytes.
   await app.type("Filter files", "logo");
   await app.press("label:assets/logo.png");
+  await app.waitFor("label:logo.png");
+  expect(callList(app)).toContain("files.show");
+  // An SVG is a picture with a source.
+  await app.clear("Filter files");
+  await app.type("Filter files", "mark");
+  await app.press("label:assets/mark.svg");
+  await app.waitFor("label:mark.svg");
+  await app.press("Source");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("<title>mark</title>")));
+  await app.clear("Filter files");
+  await app.type("Filter files", "data");
+  await app.press("label:assets/data.bin");
   await app.waitFor("text:A binary file: nothing to show as text.");
   // Changes takes the same place: one inspector at a time.
   await app.press("Show Changes");

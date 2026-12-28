@@ -35,10 +35,12 @@ const allGroups = (): { title: string; rows: [string, string][] }[] => [
     title: "Agent",
     rows: [
       ["Go to an agent in the sidebar (hold ⌘ to see their numbers)", "⌘1 – ⌘9"],
+      ["Back / forward through the agents you opened", `${k("back")}  ${k("forward")}`],
       ["Previous / next agent", `${k("prevAgent")}  ${k("nextAgent")}`],
       ["Move through the sidebar", "↑  ↓"],
       ["Your previous / next message", "⌃⌘↑ / ⌃⌘↓"],
       ["Mention a file", "@"],
+      ["Open a file link in your editor", "⌘-click"],
       ["Recall an earlier message", "↑ in an empty field"],
       ["Go to the message field", k("focusComposer")],
       ["Pin or unpin", k("pin")],

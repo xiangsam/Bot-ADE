@@ -1,6 +1,7 @@
 // A Shepherd reply as a card (lib/report.ts takes it apart): the worker it is about, the outcome, a few
 // facts, and a question whose options are buttons. The worker's own report opens in it; routine news is
 // one line. Used in a project's thread (ChatView) and in the main chat (Inbox).
+import { codeActions, linkMenu, type LinkPress } from "./links";
 import { computed, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView } from "nsh/base";
 import { core, type ChatItem } from "../lib/core";
@@ -158,7 +159,7 @@ export function AsksStrip(props: { thread: string }) {
 
 // ---- the card ------------------------------------------------------------------------------------------
 
-type OnLink = (e: { url: string }) => void;
+type OnLink = (e: LinkPress) => void;
 
 /** A part of the reply, its workers and files as links like in any reply. */
 function Said(props: { text: string; onLink: OnLink; size: string; strong?: boolean }) {
@@ -173,6 +174,8 @@ function Said(props: { text: string; onLink: OnLink; size: string; strong?: bool
       selectable
       links="report"
       onLinkPress={props.onLink}
+      {...linkMenu()}
+      codeBlockActions={codeActions()}
       extensions={[WORKER_EXTENSION]}
       renderCustom={(n) => (workerOfNode(n) ? <WorkerChip id={workerOfNode(n)!} /> : <Text>{n.text ?? ""}</Text>)}
       classes={classes()}
@@ -443,7 +446,7 @@ export function ReportBody(props: { thread: string; item: string; text: string; 
               <Text class="text-[12px] leading-[18px] text-muted-foreground">{tr("Couldn't read its report. Open the worker to see its chat.")}</Text>
             </If>
           }>
-            <TextView markdown={report()!.text!} selectable links="report" onLinkPress={props.onLink} classes={markdownClasses("text-[13px] leading-[19px]")} />
+            <TextView markdown={report()!.text!} selectable links="report" onLinkPress={props.onLink} {...linkMenu()} codeBlockActions={codeActions()} classes={markdownClasses("text-[13px] leading-[19px]")} />
           </If>
         </View>
       </If>

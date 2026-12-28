@@ -110,3 +110,23 @@ test("a machine's image, cached under ~/.ade/remote, is shown only: never opened
   await refused("fs.openIn", { id: "l1", path: join(cwd, "session.term") });
   assert.deepEqual(opened, []);
 });
+
+test("fs.openIn opens a picture or a PDF from anywhere for an agent, by both its names; copies of a machine's stay here", async () => {
+  opened.length = 0;
+  writeFileSync(join(elsewhere, "paper.pdf"), "x");
+  await call("fs.openIn", { id: "l1", path: join(elsewhere, "paper.pdf") });
+  assert.deepEqual(opened.splice(0), [["/usr/bin/open", join(elsewhere, "paper.pdf")]]);
+  // Another thing behind a picture's name, a folder called one, another app, Finder, no agent.
+  symlinkSync(join(cwd, "tool"), join(elsewhere, "tool.png"));
+  mkdirSync(join(elsewhere, "dir.pdf"));
+  const copy = join(scratch, "ade", "remote", "shown", "box", "a.png");
+  mkdirSync(join(copy, ".."), { recursive: true });
+  writeFileSync(copy, "x");
+  symlinkSync(join(elsewhere, "secret.txt"), join(elsewhere, "s.png"));
+  for (const path of [join(elsewhere, "s.png"), join(elsewhere, "dir.pdf"), copy]) await refused("fs.openIn", { id: "l1", path });
+  await refused("fs.openIn", { id: "l1", path: join(elsewhere, "tool.png") });
+  await refused("fs.openIn", { id: "l1", path: join(elsewhere, "paper.pdf"), app: "Terminal" });
+  await refused("fs.reveal", { id: "l1", path: join(elsewhere, "paper.pdf") });
+  await refused("fs.openIn", { path: join(elsewhere, "paper.pdf") });
+  assert.deepEqual(opened, []);
+});

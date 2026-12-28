@@ -261,6 +261,9 @@ export const METHODS: Record<string, MethodSpec> = table({
   "agents.inspect": I({ cli: true, prefix: true, reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug, ...("shortened" in r ? {} : { shortened: OLD_INSPECT }) } : r) }),
   "files.list": I(),
   "files.read": I(),
+  // A picture or a PDF for the viewer: the hub asks for its pages and hands the app a copy here.
+  "files.page": CONTROL,
+  "files.show": HUB(),
   // The browser pane: a machine's listening ports, a page of a project there.
   "web.ports": I(),
   "web.page": I(),

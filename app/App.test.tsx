@@ -713,6 +713,26 @@ test("file paths in replies become links; code blocks and links stay", async () 
   expect(linkFiles("/private/tmp/w/README.md", "/tmp/w", files)).toBe("[/private/tmp/w/README.md](ade-file:README.md)");
 });
 
+test("replies: a file named by its end alone, or from the top of its repository; addresses in code", async () => {
+  const { linkFiles, linkFolderFiles, codeAddress, markCut } = await import("./src/lib/filelinks");
+  const files = new Set(["src/features/Files.tsx", "src/a/index.ts", "src/b/index.ts", "bin/build", "Makefile"]);
+  const link = (s: string) => linkFiles(s, "/w/packages/app", files);
+  expect(link("See Files.tsx and `features/Files.tsx:12`")).toBe("See [Files.tsx](ade-file:src%2Ffeatures%2FFiles.tsx) and [`features/Files.tsx:12`](ade-file:src%2Ffeatures%2FFiles.tsx#L12)");
+  expect(link("packages/app/src/a/index.ts")).toBe("[packages/app/src/a/index.ts](ade-file:src%2Fa%2Findex.ts)");
+  // Two end so; a command; one above the folder; another project's.
+  for (const s of ["index.ts", "`build`", "../Files.tsx", "/other/Files.tsx", "`eatures/Files.tsx`"]) expect(link(s)).toBe(s);
+  expect(link("Open `localhost:5173`, `http://10.0.0.2:8788/a?b=1` or `my.local:80/x`")).toBe("Open [`localhost:5173`](http://localhost:5173), [`http://10.0.0.2:8788/a?b=1`](http://10.0.0.2:8788/a?b=1) or [`my.local:80/x`](http://my.local:80/x)");
+  expect(linkFolderFiles("`localhost:3000`", [])).toBe("[`localhost:3000`](http://localhost:3000)");
+  for (const s of ["app.py:3", "0.0.0.0:8788", "http://0.0.0.0:80", "curl http://x", "http://localhost:<port>", "http://", "https://a.b/...", "localhost", "12:30", "http://${HOST}/", "127.0.0.1:5432", "10.0.0.5:22", "10.0.0.0:8080/16", "localhost:99999", "https://api.x.com/:id"]) expect(codeAddress(s)).toBe(null);
+  expect(link("``localhost:5173``")).toBe("``localhost:5173``");
+  // A project's own names, others' code, and a list that left files out.
+  const more = new Set(["docs/README.md", "vendor/lib/zip.ts", "src/one.ts"]);
+  expect(linkFiles("README.md zip.ts one.ts", "/w", more)).toBe("README.md zip.ts [one.ts](ade-file:src%2Fone.ts)");
+  const some = new Set(more);
+  markCut(some);
+  expect(linkFiles("one.ts src/one.ts", "/w", some)).toBe("one.ts [src/one.ts](ade-file:src%2Fone.ts)");
+});
+
 test("file paths in replies: Chinese text and quotes around them, line ranges, #L, parentheses", async () => {
   const { linkFiles, linkedFile, linkFolderFiles } = await import("./src/lib/filelinks");
   const files = new Set(["src/app.ts", "src/a(b.ts"]);

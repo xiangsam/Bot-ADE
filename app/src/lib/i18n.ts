@@ -492,6 +492,8 @@ const ZH: Record<string, string> = {
   "The phone shows this key before it pairs: check that they match. Anyone with the code can pair until it is used.": "手机在配对前会显示此密钥：请确认二者一致。在二维码被使用前，任何拿到它的人都可以配对。",
   "New Code": "新二维码",
   "Copy Link": "拷贝链接",
+  "Copy Link or Path": "拷贝链接或路径",
+  "Copy Code": "拷贝代码",
   "Copied the pairing link": "已拷贝配对链接",
   // ---- The shared list, and the architecture page
   "Filter": "筛选",

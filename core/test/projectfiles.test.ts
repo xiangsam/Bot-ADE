@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectPath } from "../src/projectfiles.ts";
@@ -119,4 +119,49 @@ test("files that never answer are given up on, and only two are waited for at on
   await new Promise((r) => setImmediate(r));
   assert.equal(await inTime("ok", async () => 7, 1000), 7);
   assert.equal(started, 2, "the one given up on never starts");
+});
+
+test("a picture's bytes come in pages, marked by when it was written; one too large says its size", async () => {
+  const { filePage, SHOW_MAX } = await import("../src/projectfiles.ts");
+  const cwd = mkdtempSync(join(tmpdir(), "ade-pg-"));
+  const png = Buffer.from([0x89, 0x50, 0, 1, 2, 3, 4]);
+  writeFileSync(join(cwd, "a.png"), png);
+  try {
+    const all = await filePage(cwd, "a.png");
+    assert.deepEqual([Buffer.from(all.data, "base64"), all.total], [png, 7]);
+    const end = await filePage(cwd, "a.png", 5, 100);
+    assert.deepEqual([[...Buffer.from(end.data, "base64")], end.stamp], [[3, 4], all.stamp]);
+    assert.equal((await filePage(cwd, "a.png", 99)).data, "");
+    assert.equal((await filePage(cwd, "a.png", 0, 100, all.stamp)).data, "");
+    // Another file put there with the same time and size.
+    writeFileSync(join(cwd, "b.png"), Buffer.alloc(7, 9));
+    const { atime, mtime } = statSync(join(cwd, "a.png"));
+    utimesSync(join(cwd, "b.png"), atime, mtime);
+    await new Promise((r) => setTimeout(r, 5));
+    renameSync(join(cwd, "b.png"), join(cwd, "a.png"));
+    assert.notEqual((await filePage(cwd, "a.png", 0, 100, all.stamp)).data, "");
+    writeFileSync(join(cwd, "a.png"), Buffer.concat([png, png]));
+    assert.notEqual((await filePage(cwd, "a.png")).stamp, all.stamp);
+    writeFileSync(join(cwd, "big.pdf"), "");
+    truncateSync(join(cwd, "big.pdf"), SHOW_MAX + 1);
+    await assert.rejects(() => filePage(cwd, "big.pdf"), (e: any) => e.kind === "too_big" && /26 MB: files up to 25 MB/.test(e.message));
+    await assert.rejects(() => filePage(cwd, "gone.png"), /There is no file gone\.png/);
+    await assert.rejects(() => filePage(cwd, "."), /is a folder/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("files.list says when it left files out", async () => {
+  const { listFiles } = await import("../src/projectfiles.ts");
+  const cwd = mkdtempSync(join(tmpdir(), "ade-cut-"));
+  try {
+    mkdirSync(join(cwd, "1/2/3/4/5/6/7/8/9"), { recursive: true });
+    writeFileSync(join(cwd, "a.txt"), "a");
+    assert.equal(((await listFiles(cwd, { hash: "" })) as any).cut, true);
+    rmSync(join(cwd, "1"), { recursive: true });
+    assert.equal(((await listFiles(cwd, { hash: "", fresh: true })) as any).cut, undefined);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

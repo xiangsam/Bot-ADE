@@ -12,7 +12,7 @@ import { splitQuote } from "./lib/quotes";
 import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
-import { folderOf, linkedFile } from "./lib/filelinks";
+import { folderOf, linkedFile, markCut } from "./lib/filelinks";
 import { core, type Agent, type AlmaPairing, type AlmaSettings, type ChatItem, type HarnessId, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
 import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
 import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setOpenSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
@@ -472,6 +472,57 @@ const uncover = () => untracked(archSig) && select(untracked(selectedId));
  * rows under it don't move between the two presses of a double-click. */
 const justLeft = signal<string | null>(null);
 const LEFT_STAYS_MS = 600;
+
+// ---- where the user has been ----------------------------------------------------------------------
+/** The agents opened, in order, and where in them the user is: Back and Forward go along it. */
+const trailSig = signal<{ ids: string[]; at: number }>({ ids: [], at: -1 });
+const TRAIL_MAX = 50;
+/** Set while Back or Forward opens one: the trail stays as it is. */
+let onTrail = false;
+function noteVisit(id: string | null) {
+  if (!id || onTrail) return;
+  const { ids, at } = untracked(trailSig);
+  if (ids[at] === id) return;
+  const next = [...ids.slice(0, at + 1), id].slice(-TRAIL_MAX);
+  trailSig.set({ ids: next, at: next.length - 1 });
+  seenOrder = [id, ...seenOrder.filter((x) => x !== id)].slice(0, TRAIL_MAX);
+}
+/** The same agents, the latest opened first, each once. */
+let seenOrder: string[] = [];
+/** The agents opened before the one shown, latest first, that are still there. */
+export const lastVisited = (max: number): Agent[] => {
+  trailSig();
+  return seenOrder.filter((id) => id !== selectedId()).flatMap((id) => agentsById()[id] ?? []).slice(0, max);
+};
+function trailTo(by: 1 | -1): number {
+  const { ids, at } = trailSig();
+  const here = selectedId();
+  // (From the start screen, back to the one left for it.)
+  for (let i = here || by > 0 ? at + by : at; i >= 0 && i < ids.length; i += by) if (ids[i] !== here && agentsById()[ids[i]!]) return i;
+  return -1;
+}
+/** The open chat has a map or Settings over it: Back first goes to the chat. */
+const covered = () => !!selectedId() && (settingsOpen().open || !!archSig());
+export const canVisit = (by: 1 | -1) => (by < 0 && covered()) || trailTo(by) >= 0;
+/** Back (-1) or Forward (1) along the agents opened, past those archived since. */
+export function visit(by: 1 | -1) {
+  if (by < 0 && untracked(covered)) {
+    closeSettings();
+    return uncover();
+  }
+  const i = untracked(() => trailTo(by));
+  if (i < 0) return;
+  const { ids } = untracked(trailSig);
+  closeSettings();
+  onTrail = true;
+  try {
+    select(ids[i]!);
+  } finally {
+    onTrail = false;
+  }
+  trailSig.set({ ids, at: i });
+  seenOrder = [ids[i]!, ...seenOrder.filter((x) => x !== ids[i])];
+}
 let leftTimer: ReturnType<typeof setTimeout> | undefined;
 export function select(id: string | null, under = false) {
   const prev = selectedId();
@@ -493,8 +544,12 @@ export function select(id: string | null, under = false) {
   closeSubSheet();
   justLeft.set(prev);
   clearTimeout(leftTimer);
-  leftTimer = setTimeout(() => justLeft.set(null), LEFT_STAYS_MS);
+  leftTimer = setTimeout(() => {
+    justLeft.set(null);
+    if (untracked(staysSig)?.id !== untracked(selectedId)) staysSig.set(null);
+  }, LEFT_STAYS_MS);
   selectedId.set(id);
+  noteVisit(id);
   // A new session left without a message goes (the core keeps it if one arrived meanwhile).
   if (left && unlisted(left, null)) {
     agentsById.update(({ [left.id]: _, ...rest }) => rest);
@@ -689,6 +744,8 @@ const projectFileLists = signal<Record<string, string[]>>({});
 const filesAsked: Record<string, number> = {};
 /** The core's hash of each list held: it answers {same:true} when the list hasn't changed. */
 const filesHashes: Record<string, string> = {};
+/** Agents whose list left files out. */
+const cutLists = new Set<string>();
 /** How long a list stands before it is asked for again: another machine's crosses the link (20k
  * paths are a few hundred KB), so it stands until a turn ends there (which may have changed it). */
 const FILES_LOCAL_MS = 20_000;
@@ -700,12 +757,14 @@ function askFiles(id: string, fresh?: true): Promise<void> {
   filesAsked[id] = Date.now();
   const hash = untracked(projectFileLists)[id] ? filesHashes[id] : undefined;
   return core
-    .call<string[] | { files?: string[]; same?: true; hash?: string }>("files.list", { id, ...(fresh ? { fresh } : {}), hash: hash ?? "" })
+    .call<string[] | { files?: string[]; same?: true; hash?: string; cut?: true }>("files.list", { id, ...(fresh ? { fresh } : {}), hash: hash ?? "" })
     .then((r) => {
       // An older core (or machine) sends the list alone.
       const files = Array.isArray(r) ? r : r?.same ? untracked(projectFileLists)[id] : r?.files;
       if (!Array.isArray(r) && typeof r?.hash === "string") filesHashes[id] = r.hash;
       if (!Array.isArray(files)) return;
+      if (!Array.isArray(r) && r.cut) cutLists.add(id);
+      else cutLists.delete(id);
       batch(() => {
         // Kept as it is when nothing changed, so replies aren't linked and drawn again.
         projectFileLists.update((m) => (m[id] && m[id].join("\0") === files.join("\0") ? m : { ...m, [id]: files }));
@@ -734,6 +793,7 @@ export function fileSetOf(id: string): Set<string> {
   const hit = fileSets.get(id);
   if (hit && hit.list === list) return hit.set;
   const set = new Set(list);
+  if (cutLists.has(id)) markCut(set);
   fileSets.set(id, { list, set });
   return set;
 }
@@ -741,7 +801,7 @@ export function fileSetOf(id: string): Set<string> {
 /** The file open in Shepherd's own viewer (a sheet over the window): a path from an agent's folder, or
  * written in full (or from "~"), read through the core of the machine the agent is on. Any file the
  * account there can read: its permissions decide, Shepherd adds none. */
-const fileSheetSig = signal<{ id: string; path: string; line?: number; read?: FileText } | null>(null);
+const fileSheetSig = signal<{ id: string; path: string; line?: number; read?: FileText; /** A chat's image from another machine: shown from the copy here, which has no path there to ask for. */ copy?: true } | null>(null);
 export const fileSheet = () => fileSheetSig();
 export const showProjectFile = (id: string, rel: string, line?: number) => void showFileOf([id], rel, line);
 let fileAsk = 0;
@@ -783,6 +843,7 @@ async function showFileOf(ids: string[], rel: string, line?: number, its = false
 }
 /** Why a file can't be shown. An older Shepherd there opens only the project's files. */
 export const fileErrorText = (e: unknown, id: string) =>
+  (e as { kind?: string })?.kind === "unknown_method" ? `${errorText(e, id)} to see its pictures and PDFs` :
   /isn't one of this project's files/.test((e as { message?: string })?.message ?? "") && isRemote(untracked(agentsById)[id]) ? `Update Shepherd on ${machineName(untracked(agentsById)[id]?.machine)} to open this file` : errorText(e, id);
 /** The folders agents work in (not Shepherd's own), one per line: where its replies' paths point. */
 export const agentFolders = computed(() => [...new Set(agents().filter((a) => a.role !== "bot" && a.cwd).map((a) => a.cwd))].sort().join("\n"));
@@ -815,6 +876,11 @@ export function openLinkedFile(id: string, url: string, worker?: string): boolea
   return true;
 }
 export const closeFileSheet = () => fileSheetSig.set(null);
+/** An image of a remote agent's chat, large: its copy on this Mac. */
+export function showCopiedImage(id: string, file: string) {
+  fileAsk++;
+  fileSheetSig.set({ id, path: file, copy: true, read: { path: file, size: 0, view: { path: file } } });
+}
 
 /** A file in the editor chosen in Settings, at a line when given. */
 export function openProjectFile(id: string, rel: string, line?: number) {
@@ -1880,6 +1946,19 @@ export function setWorkspace(key: string | null) {
   workspaceSel.set(key);
   core.call("prefs.set", { workspace: key }).catch(() => {});
 }
+/** A project chosen in the sidebar: the chat follows, to an agent there that needs the user, else the one last
+ * open there. Neither: it stays (opening another would mark what it said as read). So does Shepherd's own
+ * chat, a map, or a message being written to a new agent. */
+export function chooseWorkspace(key: string | null) {
+  setWorkspace(key);
+  untracked(() => {
+    const a = selected();
+    if (!key || !a || a.blank || a.role === "bot" || archSig() || repoKey(a) === key) return;
+    const there = (x: Agent | undefined) => !!x && x.role !== "bot" && repoKey(x) === key;
+    const next = timeSections().needs.find(there) ?? lastVisited(TRAIL_MAX).find(there);
+    if (next) select(next.id);
+  });
+}
 /** The workspace a folder is, by any path to it. */
 export const placeKey = (path: string, machine?: string) => keyNow(onMachine(machine, path));
 /** The repos agents work in, most recent first, for the workspace chips. */
@@ -1951,10 +2030,14 @@ const listedAgents = computed(() => {
 });
 
 /** A new session no one has written to stays out of the sidebar, except while it is open, needs
- * you, or has a message on its way. */
+ * you, has words in its field not sent yet, or has a message on its way. */
 function unlisted(a: Agent, sel: string | null) {
-  return !!a.blank && a.id !== sel && sectionOf(a) !== "needs" && !pendingSendsOf(a.id).length;
+  return !!a.blank && a.id !== sel && !draftOf(a.id).trim() && !attachmentsOf(a.id).length && sectionOf(a) !== "needs" && !pendingSendsOf(a.id).length;
 }
+
+/** The open agent when its turn ends: its row stays in Working until another is opened (or it needs the user),
+ * so it doesn't move away from who is reading it, nor the rows and numbers under it. `since`: its place there. */
+const staysSig = signal<{ id: string; since: number } | null>(null);
 
 /** Agents in the chosen workspace: what needs you, what works, then the rest by when it last moved. */
 export const timeSections = computed(() => bySection(listedAgents()));
@@ -1993,16 +2076,24 @@ export function nestedShown(a: Agent): Agent[] {
   return team.filter((w) => w.id === selectedId() || w.id === justLeft() || asks.includes(w));
 }
 
+function noteStays(was: Agent | undefined, now: Agent) {
+  if (now.id !== untracked(selectedId)) return;
+  if (isBusy(was?.state) && (now.state === "idle" || now.state === "done")) staysSig.set({ id: now.id, since: was!.workingSinceMs ?? was!.activityMs });
+  else if (untracked(staysSig)?.id === now.id && now.state !== "idle" && now.state !== "done") staysSig.set(null);
+}
+
 function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   const t0 = today();
   const day = 86_400_000;
+  const stays = staysSig();
   const out: Record<TimeKey, Agent[]> = { needs: [], pinned: [], working: [], today: [], yesterday: [], week: [], older: [], shepherd: [] };
   // A swarm's workers are drawn under their coordinator, where it is listed.
   const listed = new Set(list.map((a) => a.id));
   for (const a of list) {
     const lead = workerIn(a)?.coordinator;
     if (lead && listed.has(lead)) continue;
-    const s = rowSection(a);
+    const own = rowSection(a);
+    const s = stays?.id === a.id && own !== "needs" && own !== "ended" ? "working" : own;
     // Shepherd's own (dispatched, or handed over): its business, folded together, unless pinned.
     if (isManagedAgent(a) && !a.pinned) {
       out.shepherd.push(a);
@@ -2024,7 +2115,7 @@ function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   // top), not by its last write, which would swap two working agents as each one writes.
   // A swarm at work too: by when it started, whoever of it works now.
   const steady = (a: Agent) => {
-    if (rowSection(a) !== "working") return a.activityMs;
+    if (rowSection(a) !== "working") return stays?.id === a.id ? stays.since : a.activityMs;
     if (leadsSwarm(a) && swarmOf(a)?.status !== "done") return swarmOf(a)?.createdMs ?? a.activityMs;
     return a.workingSinceMs ?? a.activityMs;
   };
@@ -3846,6 +3937,7 @@ export function startStore() {
         else if (filesAsked[a.id]) refreshFiles(a.id);
       }
       noteBusy(a.id, coreAgents[a.id]?.state, a.state);
+      noteStays(coreAgents[a.id], a);
       notePassedOn(a.id, coreAgents[a.id]?.queued, a.queued);
       coreAgents[a.id] = a;
       noteMode(a);
@@ -3918,6 +4010,14 @@ export function startStore() {
     void refreshGit(d.id);
   });
   core.on("agent.removed", (d: { id: string }) => {
+    // A new session the core cleared away (unused for a day, or its CLI gone) with words not sent yet, which only
+    // this app knows of: they go on in New Agent's field.
+    const unsent = untracked(() => (agentsById()[d.id]?.blank && !archiving.has(d.id) ? draftOf(d.id).trim() : ""));
+    if (unsent) {
+      emptyDraft.set(joined(untracked(emptyDraft), unsent));
+      drafts.update(({ [d.id]: _, ...rest }) => rest);
+      toast("A new session was cleared away. What you had written is in New Agent.", "hint");
+    }
     delete coreAgents[d.id];
     dropPicksOf(d.id);
     pendingSends.update(({ [d.id]: _, ...rest }) => rest);
@@ -3927,6 +4027,7 @@ export function startStore() {
         return rest;
       });
       if (selectedId() === d.id) selectedId.set(null);
+      if (untracked(staysSig)?.id === d.id) staysSig.set(null);
     });
     if (subSheet()?.agent === d.id) closeSubSheet();
     chatsHeld = chatsHeld.filter((x) => x !== d.id);
@@ -4382,11 +4483,27 @@ export function startNewSwarm(place?: StartPlace) {
 export interface FileText {
   path: string;
   size: number;
+  /** A picture's copy on this Mac, or the address a PDF or an SVG loads from. */
+  view?: { path?: string; url?: string };
   text?: string;
   binary?: true;
   truncated?: true;
 }
 export const readProjectFile = (id: string, path: string) => core.call<FileText>("files.read", { id, path });
+export const fileUrl = (path: string) => "file://" + path.split("/").map(encodeURIComponent).join("/");
+/** Files shown as what they are, not as text. An SVG is both. */
+export const isPicturePath = (path: string) => /\.(png|jpe?g|gif|webp|hei[cf]|bmp|tiff?|pdf|svg)$/i.test(path);
+export const isSvgPath = (path: string) => /\.svg$/i.test(path);
+/** A file as the viewer shows it: a picture or a PDF as a copy fetched now, anything else as its text (`read`,
+ * when that was read already). */
+export async function readForView(id: string, path: string, read?: FileText): Promise<FileText> {
+  if (!isPicturePath(path)) return read ?? readProjectFile(id, path);
+  const shown = core.call<{ size: number; path?: string; url?: string }>("files.show", { id, path }).then((r): FileText => ({ path, size: r.size, view: r.path ? { path: r.path } : { url: r.url } }));
+  if (!isSvgPath(path)) return shown;
+  // Its source at least, when it can't be drawn.
+  const [view, text] = await Promise.all([shown.catch(() => null), read ?? readProjectFile(id, path)]);
+  return view ? { ...text, view: view.view } : text;
+}
 /** The project's files again now, not when the 20 s cache lapses. */
 export function refreshFiles(id: string) {
   askFiles(id, true);

@@ -7,12 +7,69 @@ export const FILE_SCHEME = "ade-file:";
 
 /** A path as the project knows it (relative), or null when it isn't one of its files. */
 function known(path: string, cwd: string, files: ReadonlySet<string>): string | null {
+  // (A reply is gone through again with each piece that streams in.)
+  let m = answers.get(files);
+  if (!m) answers.set(files, (m = new Map()));
+  const key = `${cwd}\n${path}`;
+  let to = m.get(key);
+  if (to === undefined) m.set(key, (to = lookUp(path, cwd, files)));
+  return to;
+}
+const answers = new WeakMap<ReadonlySet<string>, Map<string, string | null>>();
+function lookUp(path: string, cwd: string, files: ReadonlySet<string>): string | null {
   let p = path.replace(/^\.\//, "");
   // The folder as written, and through macOS's /tmp → /private/tmp kind of link.
   const roots = [cwd, cwd.startsWith("/private/") ? cwd.slice(8) : `/private${cwd}`];
   const root = roots.find((r) => p.startsWith(`${r}/`));
   if (root) p = p.slice(root.length + 1);
-  return files.has(p) ? p : null;
+  if (files.has(p)) return p;
+  if (/^[~/]/.test(p) || p.includes("..")) return null;
+  // From the top of a repository the agent works in a folder of: "packages/app/src/a.ts" in packages/app.
+  const at = cwd.split("/").filter(Boolean);
+  for (let i = at.length - 1; i >= 0; i--) {
+    const above = `${at.slice(i).join("/")}/`;
+    if (p.startsWith(above) && files.has(p.slice(above.length))) return p.slice(above.length);
+  }
+  // Only its end ("Files.tsx", "features/Files.tsx"), when one file alone ends so. (A bare word is a file's
+  // name only with an extension: `build` is a command.)
+  if (!/[./]/.test(p) || ANYWHERE.test(p)) return null;
+  const named = byName(files).get(p.slice(p.lastIndexOf("/") + 1)) ?? [];
+  const ends = named.filter((f) => f.endsWith(`/${p}`) && !/(^|\/)(vendor|third_party|node_modules)\//.test(f));
+  return ends.length === 1 ? ends[0]! : null;
+}
+/** Names a project has its own of, or that are no file at all: one deep in a folder isn't what was meant. */
+const ANYWHERE = /^(readme|license|changelog|contributing|package|tsconfig|cargo|pyproject|makefile|dockerfile)(\.\w+)?$|^(node|next|vue|nuxt|express|three|d3)\.js$/i;
+/** Lists that left files out: that a name is there once says nothing. An older core doesn't say; these are its caps. */
+const cut = new WeakSet<ReadonlySet<string>>();
+export const markCut = (files: ReadonlySet<string>) => void cut.add(files);
+const isCut = (files: ReadonlySet<string>) => cut.has(files) || files.size >= 20_000 || files.size === 5_000;
+const names = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
+/** The files by their names, worked out once for each list. */
+function byName(files: ReadonlySet<string>): Map<string, string[]> {
+  let m = names.get(files);
+  if (m) return m;
+  names.set(files, (m = new Map()));
+  if (isCut(files)) return m;
+  for (const f of files) {
+    const name = f.slice(f.lastIndexOf("/") + 1);
+    const had = m.get(name);
+    if (had) had.push(f);
+    else m.set(name, [f]);
+  }
+  return m;
+}
+
+/** An address alone in `code`, as agents write a dev server's: `http://10.0.0.2:8788/`, `localhost:5173`. Not
+ * a command with one in it, a pattern, or 0.0.0.0, which is where a server listens. */
+const NOT_WEB = new Set(["22", "25", "53", "1433", "2379", "3306", "5432", "5672", "6379", "9092", "11211", "27017"]);
+export function codeAddress(code: string): string | null {
+  if (!/^[^\s<>{}$|"'\\*…]+$/.test(code) || code.includes("...")) return null;
+  const url = /^https?:\/\//i.test(code) ? code : /^(localhost|127(\.\d{1,3}){3}|\d{1,3}(\.\d{1,3}){3}|[\w-]+(\.[\w-]+)*\.local(host)?):\d{2,5}(\/\S*)?$/i.test(code) ? `http://${code}` : null;
+  const at = /^[^/]*:(\d+)(\/\S*)?$/.exec(code);
+  // (A database's or a login's port; an address range.)
+  if (at && (Number(at[1]) > 65_535 || NOT_WEB.has(at[1]!) || /^\/\d{1,2}$/.test(at[2] ?? ""))) return null;
+  if (!url || /\/:\w/.test(url.slice(8)) || !/^https?:\/\/[\w.[\]:@-]*[\w\]]([/?#]|$)/i.test(url) || /^https?:\/\/0\.0\.0\.0/i.test(url)) return null;
+  return url.replace(/[()]/g, (c) => (c === "(" ? "%28" : "%29"));
 }
 
 /** "src/a.ts:42:7", "src/a.ts:42-50", "src/a.ts#L42-L50" → its path and (first) line. */
@@ -53,7 +110,7 @@ export function folderOf(path: string, folders: readonly string[]): { folder: st
 /** Shepherd's replies name its workers' files in full: an absolute path of a file in one of
  * `folders` (the agents'), or elsewhere on the disk, becomes a link, looked up when it is pressed. */
 export function linkFolderFiles(markdown: string, folders: readonly string[]): string {
-  if (!markdown.includes("/")) return markdown;
+  if (!/[/`]/.test(markdown)) return markdown;
   return linkPaths(markdown, (path, line) => {
     // With an extension: a folder isn't opened.
     if (!onDisk(path) && !(path.startsWith("/") && /\.[A-Za-z0-9]+$/.test(path) && folderOf(path, folders))) return null;
@@ -89,7 +146,7 @@ const PROSE_PATH = new RegExp(`(^|[\\s(*"'${WIDE}])((?:~\\/|\\.?\\/?)(?:[\\w@.-]
 
 /** The markdown with known file paths made links; code blocks and existing links stay as they are. */
 export function linkFiles(markdown: string, cwd: string, files: ReadonlySet<string>): string {
-  if (!files.size && !markdown.includes("/")) return markdown;
+  if (!files.size && !/[/`]/.test(markdown)) return markdown;
   return linkPaths(markdown, (path, line) => {
     const rel = known(path, cwd, files);
     // (In the project but not on its list, as one git ignores: from its folder all the same.)
@@ -127,12 +184,14 @@ function linkPaths(markdown: string, target: (path: string, line?: number) => st
       continue;
     }
     // Split off code spans and links, which are handled (or kept) whole.
-    const parts = line.split(/(`[^`\n]+`|\[[^\]\n]*\]\([^)\n]*\))/);
+    const parts = line.split(/(``.+?``|`[^`\n]+`|\[[^\]\n]*\]\([^)\n]*\))/);
     out.push(
       parts
         .map((part, i) => {
           if (i % 2 === 1) {
-            if (!part.startsWith("`")) return part;
+            if (!part.startsWith("`") || part.startsWith("``")) return part;
+            const web = codeAddress(part.slice(1, -1).trim());
+            if (web) return `[${part}](${web})`;
             const { path, line: n } = split(part.slice(1, -1).trim());
             const to = target(path, n);
             return to ? `[${part}](${to})` : part;

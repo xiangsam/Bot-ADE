@@ -599,3 +599,98 @@ test("a swarm started on a machine: from an agent there or in a new one; its com
     await k.done();
   }
 });
+
+test("files.show: a machine's picture or PDF as a copy here, a PDF from an address; one written again is fetched anew", async () => {
+  let bytes = Buffer.alloc(600 * 1024, 7);
+  let stamp = "1-a";
+  let torn = false;
+  const page = (p: any) => ({ data: bytes.subarray(p.offset, p.offset + (p.limit ?? 4 << 20)).toString("base64"), total: bytes.length, stamp: torn && p.offset ? "9-z" : stamp });
+  const box = new FakeMachine({ "files.page": page });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box }, local: { "files.page": page } });
+  const show = (id: string, path: string): Promise<any> => k.hub.request("files.show", { id, path }, "app") as Promise<any>;
+  const asked = () => box.calls.filter((c) => c.m === "files.page");
+  try {
+    await online(k);
+    const r = await show("buildbox:a1", "out/plot.png");
+    assert.match(r.path, /\/remote\/shown\/buildbox\/[0-9a-f]{64}\.png$/);
+    assert.deepEqual([readFileSync(r.path).equals(bytes), r.size, r.url], [true, bytes.length, undefined]);
+    assert.deepEqual(asked().map((c) => [c.p.id, c.p.path, c.p.offset]), [["a1", "out/plot.png", 0], ["a1", "out/plot.png", 256 << 10], ["a1", "out/plot.png", 512 << 10]]);
+    // Again: only a look at whether it changed.
+    assert.equal((await show("buildbox:a1", "out/plot.png")).path, r.path);
+    assert.equal(asked().length, 4);
+    bytes = Buffer.from("%PDF-1.4 new");
+    stamp = "2-b";
+    assert.notEqual((await show("buildbox:a1", "out/plot.png")).path, r.path);
+    // A PDF on this Mac: the web view's, under a key.
+    const pdf = await show("l1", "/w/paper.pdf");
+    assert.match(pdf.url, /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{24}$/);
+    const got = await fetch(pdf.url);
+    assert.deepEqual([got.headers.get("content-type"), await got.text()], ["application/pdf", "%PDF-1.4 new"]);
+    assert.equal((await fetch(new URL("/nope", pdf.url))).status, 404);
+    // An SVG: a picture in a page, which runs nothing; nor does it by its own address.
+    const svg = (await show("l1", "a.svg")).url;
+    const doc = await fetch(svg);
+    assert.match(doc.headers.get("content-security-policy")!, /^default-src 'none'; img-src 'self'/);
+    const img = /<img src="([^"]+)"/.exec(await doc.text())![1]!;
+    assert.match((await fetch(new URL(img, svg))).headers.get("content-security-policy")!, /^sandbox; default-src 'none'/);
+    // Not a PDF, whatever its name says.
+    bytes = Buffer.from("plain words");
+    stamp = "2-c";
+    await assert.rejects(show("l1", "/w/paper.pdf"), (e: any) => e.kind === "damaged");
+    await assert.rejects(show("l1", "a.sh"), (e: any) => e.kind === "bad_request");
+    bytes = Buffer.alloc(600 * 1024, 8);
+    stamp = "3-c";
+    torn = true;
+    await assert.rejects(show("buildbox:a1", "out/plot.png"), (e: any) => e.kind === "changed");
+    await assert.rejects(k.hub.request("files.show", { id: "l1", path: "a.png" }, "cli"), (e: any) => e.kind === "unknown_method");
+  } finally {
+    await k.done();
+  }
+});
+
+test("files.show: asked for twice, fetched once; a file asked for later goes first; crumbs are refused", async () => {
+  const size = 3 << 20;
+  let hold: (() => void)[] = [];
+  let held = false;
+  let crumbs = false;
+  const box = new FakeMachine({
+    "files.page": async (p: any) => {
+      if (held && p.offset) await new Promise<void>((r) => hold.push(r));
+      const total = p.path === "small.png" ? 1000 : size;
+      if (p.have === `s-${p.path}`) return { data: "", total, stamp: p.have };
+      return { data: Buffer.alloc(crumbs ? 1 : Math.min(p.limit, total - p.offset), 5).toString("base64"), total, stamp: `s-${p.path}`, file: `/r/${p.path}` };
+    },
+  });
+  const k = makeHub({ recs: [record("buildbox")], machines: { buildbox: box } });
+  const show = (path: string, id = "a1"): Promise<any> => k.hub.request("files.show", { id: `buildbox:${id}`, path }, "app") as Promise<any>;
+  const asked = (path: string) => box.calls.filter((c) => c.m === "files.page" && c.p.path === path);
+  try {
+    await online(k);
+    held = true;
+    const big = [show("big.png"), show("big.png")];
+    await until(() => hold.length === 4);
+    // The big one has all the places; the small one takes the next that is free, before its other pages.
+    const small = show("small.png");
+    await tick(20);
+    assert.equal(asked("small.png").length, 0);
+    hold.shift()!();
+    assert.equal((await small).size, 1000);
+    held = false;
+    const free = () => (hold.splice(0).forEach((f) => f()), hold.length);
+    free();
+    const [a, b] = await Promise.all(big);
+    assert.equal(a.path, b.path);
+    assert.equal(asked("big.png").length, 12);
+    // Again: no bytes. For another agent: its first page alone, and the same copy.
+    await show("big.png");
+    assert.deepEqual(asked("big.png").slice(12).map((c) => c.p.have), ["s-big.png"]);
+    assert.equal((await show("big.png", "a2")).path, a.path);
+    assert.equal(asked("big.png").length, 14);
+    crumbs = true;
+    await assert.rejects(show("other.png"), (e: any) => e.kind === "protocol");
+    assert.equal(asked("other.png").length, 1);
+  } finally {
+    hold.forEach((f) => f());
+    await k.done();
+  }
+});

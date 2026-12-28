@@ -30,6 +30,7 @@ const real = (p: string) => {
 };
 
 /** Opened without a chosen app, these run something (or open a link): Finder and Open In refuse them. */
+const PICTURE = /\.(png|jpe?g|gif|webp|hei[cf]|bmp|tiff?|pdf)$/i;
 const RUNS = new Set([".app", ".command", ".tool", ".terminal", ".term", ".workflow", ".scpt", ".scptd", ".pkg", ".mpkg", ".webloc", ".inetloc", ".fileloc"]);
 
 type SinkMgr = Pick<AgentManager, "list" | "imagesInUse"> & { state: { state: { worktrees?: { id: string; path: string }[] } } };
@@ -63,7 +64,9 @@ export function sinkPath(mgr: SinkMgr, p: any, o: { open: boolean }): string {
   if (!at) throw err(`Not found: ${want}`, "not_found");
   const inside = roots.map(real).some((r) => !!r && within(at, r));
   const image = path !== undefined && (images.has(path) || [...images].some((i) => real(i) === at));
-  if (!inside && !image) throw err("That file isn't this agent's to open.", "forbidden");
+  // (A picture or a PDF, by both its names, runs nothing: opened from wherever the account can read it.)
+  const harmless = o.open && str(p?.id) && !str(p?.app) && PICTURE.test(want) && PICTURE.test(at);
+  if (!inside && !image && !harmless) throw err("That file isn't this agent's to open.", "forbidden");
   // Paired machines' keys, and the copies of their images (named by what a machine sent): those
   // images are shown in the chat, never handed to Finder or `open` (C1).
   const remote = real(join(adeHome(), "remote"));

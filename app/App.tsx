@@ -38,7 +38,7 @@ import {
   logsPath,
   openFind,
   revealInFinder,
-  selectAdjacent,
+  canVisit, visit, selectAdjacent,
   selected,
   selectedAgentId,
   setSidebarWidth,
@@ -188,6 +188,8 @@ function applicationMenu() {
                 { label: "Archive…", shortcut: shortcutOf("archive"), when: "notEditing" as const, disabled: true },
               ]),
           { type: "separator" },
+          { label: "Back", shortcut: shortcutOf("back"), disabled: !canVisit(-1), onSelect: () => visit(-1) },
+          { label: "Forward", shortcut: shortcutOf("forward"), disabled: !canVisit(1), onSelect: () => visit(1) },
           { label: "Previous Agent", shortcut: shortcutOf("prevAgent"), onSelect: () => selectAdjacent(-1) },
           { label: "Next Agent", shortcut: shortcutOf("nextAgent"), onSelect: () => selectAdjacent(1) },
           // ⌘1–⌘9: the sidebar's first nine, by name (in the menu bar, so they work from the terminal too).

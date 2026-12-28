@@ -12,7 +12,7 @@ import { listModels } from "./models.ts";
 import { ownersOf } from "./arch.ts";
 import { Pages } from "./pages.ts";
 import { listening, webPorts } from "./ports.ts";
-import { listFiles, readProjectFile } from "./projectfiles.ts";
+import { filePage, listFiles, readProjectFile } from "./projectfiles.ts";
 import { hasGit } from "./worktrees.ts";
 import { EFFORTS, harnessNames, isHarness, MODES, ownModes, piCommandsFile } from "./providers.ts";
 import { searchArchived } from "./sessions.ts";
@@ -115,6 +115,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "arch.ask": (p) => mgr.archAsk(folder(p.cwd), archKind(p.kind)),
     "arch.owners": (p) => ownersOf(mgr.cwdOf(String(p.id)), strings(p.paths)),
     "files.read": (p) => readProjectFile(mgr.cwdOf(String(p.id)), String(p.path ?? "")),
+    "files.page": (p) => filePage(mgr.cwdOf(String(p.id)), String(p.path ?? ""), p.offset, p.limit, p.have),
     // Swarms: teams of agents on one task, with a board the app shows (swarm.ts).
     "swarms.list": () => mgr.swarms.views(),
     "swarm.start": (p, c) => (user(c), sends.run("swarm.start", p.mid, () => mgr.startSwarm(p), (r) => mgr.has(r.agent.id))),

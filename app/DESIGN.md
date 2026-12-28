@@ -207,8 +207,8 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   quoted. Mentions are tinted in the sent bubble.
 - **File links in replies**: a project path in prose or a code span (`src/app.ts`, `a.txt:12`)
   becomes a link in the link colour; code keeps its well but takes the link's colour. Clicking
-  opens it in the first installed editor at that line (VS Code, Cursor, Windsurf, Zed, Xcode,
-  Sublime), else with `open`. Web links open in the browser. Fenced code is
+  opens it in Shepherd's viewer; with ⌘, in the first installed editor at that line (VS Code, Cursor,
+  Windsurf, Zed, Xcode, Sublime), else with `open`. Web links open in the browser. Fenced code is
   left alone. A link the reply wrote itself (`[a.ts](src/a.ts:42)`) opens the file too, or says it
   isn't one of the project's. In Shepherd's replies, full paths inside its agents' folders are links.
 - **Prompt cards say what they ask**: a small icon and label above the title — Permission,
@@ -727,6 +727,27 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   (12; 4 to 48; `swarmWorkers`, sent to each machine with the upkeep rules, so it holds for swarms under way; lowered, none
   is stopped), and the models workers may run on besides their coordinator's. Never what for: nobody can say that for tasks to come. None by default; a swarm keeps those it began with. What
   the user says in the task comes first. New Swarm… starts its coordinator as the start screen's row says.
+
+## Links, files and the way back (v0.18.132)
+
+- **What becomes a link**: also a file named by its end alone (`Files.tsx`), when one file of the project ends so, or from the top
+  of its repository; and an address alone in code (`localhost:5173`). Worked out from the list held: no disk is asked. A bare word
+  without an extension, and a name two files share, stay text.
+- **One rule for every link** (`features/links.ts`): replies, reports, thinking, the Work and bot pages, Markdown files. Its right
+  click has Open and Copy Link or Path. nsh shows an app's own items everywhere in a text, not over links alone, so there are no more.
+- **The viewer** (`features/FileView.tsx`; the pane and the sheet): code in its colours, the line a link named marked and in the
+  middle; one whose lines over 1,000 characters come to more than 50,000 has no colours (they
+  would hold the window up, or take gigabytes). A picture whole, never enlarged past
+  its size, on a mid grey where dark and light lines both show. A PDF in a web view; an SVG there too, as a picture on a white card.
+  From any machine: fetched when opened, 25 MB at most, the latest asked for first, kept as a copy named by when it was written, so a
+  plot drawn again isn't the old one. The copies have a folder and a limit of their own (`remote/shown`). A chat's thumbnail opens there too.
+- **The open agent stays in Working when its turn ends**, until another is opened or it needs you: its row doesn't leave from under
+  the reader. Its own mark says it is done. Left, it holds still for a double-click's length, then moves.
+- **⌘K opens on Recent**: the five agents seen last, not the open one, so ⌘K ↩ goes back. Back and Forward are in the Agent menu,
+  without keys (the user's choice) until given some. From a map or Settings, Back goes to the chat under it first.
+- **A project chosen** takes the chat to an agent there that needs you, else the one last open there; else it stays, since opening
+  one marks it read. Shepherd's own chat, a map, the start screen and a new session stay too. A new session with words not sent yet is
+  never dropped by the app: it is listed. When the core clears it away (unused for a day), the words go to New Agent.
 
 ## The side panes
 - One pane beside the chat at a time: Changes, Files, Swarm, Browser. Each has its own toolbar button, ⌘K entry

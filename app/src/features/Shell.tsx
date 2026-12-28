@@ -40,6 +40,7 @@ import { steady,
   filesOf,
   forkAgent,
   interrupt,
+  lastVisited,
   showProjectFile,
   openAtMatch,
   searchMessages,
@@ -497,6 +498,8 @@ function OptionReturn(props: { onPress: () => void }) {
   return null;
 }
 
+/** How many of the agents seen last ⌘K opens on. */
+const RECENT = 5;
 export function CommandPalette() {
   // Messages across all agents, asked of the core as the query changes (after a short pause).
   const query = signal("");
@@ -547,6 +550,9 @@ export function CommandPalette() {
       { id: "shortcuts", label: "Keyboard Shortcuts", group: "Actions", shortcut: shortcutOf("shortcuts"), keywords: ["keys", "keyboard", "help"] },
       ...SETTINGS_PANES.map((p) => ({ id: `settings:${p.id}`, label: `${p.label} Settings`, group: "Settings", keywords: ["settings", "preferences", ...p.keywords] })),
     ];
+    // Opened to be typed in or to go back: the agents seen last come first.
+    const last = query() ? [] : lastVisited(RECENT);
+    list.unshift(...last.map((x) => ({ id: `go:${x.id}`, label: x.title, group: "Recent", keywords: [x.project] })));
     if (archTarget()) list.push({ id: "arch", label: archShown() ? "Hide Architecture" : `Show Architecture of ${archTarget()!.name}`, group: "Actions", shortcut: shortcutOf("arch"), keywords: ["map", "blocks", "structure", "design", "diagram"] });
     // The others', once looked for: a project needs no agent for its map.
     if (/arch|map|diag/i.test(query()))
@@ -578,7 +584,7 @@ export function CommandPalette() {
       const rest = q.slice(1).trim().toLowerCase();
       return list.filter((x) => !rest || `${x.label} ${(x.keywords ?? []).join(" ")}`.toLowerCase().includes(rest));
     }
-    for (const x of agents()) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel, x.worktree?.branch ?? ""] });
+    for (const x of agents().filter((x) => !last.includes(x))) list.push({ id: `go:${x.id}`, label: x.title, group: "Agents", keywords: [x.project, x.providerLabel, x.worktree?.branch ?? ""] });
     hits().forEach((h, i) => list.push({ id: `msg:${i}`, label: h.snippet, group: "Messages", keywords: [found().q, h.title] }));
     // The chosen agent's project files, once something is typed.
     if (a && a.provider !== "shell" && q.trim().length >= 2)

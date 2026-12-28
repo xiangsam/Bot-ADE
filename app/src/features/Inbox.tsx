@@ -2,12 +2,13 @@
 // conversation only, as bubbles: what the user said on the right, Shepherd's replies on the left, no
 // tools or thinking; the workers a reply dispatched sit in its bubble. Projects and topics have their
 // own threads. Reply on a bubble quotes it.
-import { cleanup, computed, effect, List, openUrl, signal, Text, untracked, View, type ListRef } from "nsh";
+import { cleanup, computed, effect, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { glides, reduced, WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
 import { isQuietReply, queuedText, routineHead, routineNote, routinesMade, type Made } from "../lib/routines";
+import { codeActions, followLink, linkMenu, type LinkPress } from "./links";
 import { QuietChecks, RoutineCard } from "./BotHub";
 import { keptIn, type Kept } from "../lib/kept";
 import { KeptLine } from "./Kept";
@@ -18,8 +19,8 @@ import { splitAttached } from "../lib/attached";
 import { quotedIn, quoteOf, splitQuote } from "../lib/quotes";
 import { askNote, asksOf, askStates, type Asked } from "../lib/asks";
 import { linkFolderFiles } from "../lib/filelinks";
-import { linkWorkers, workerOfLink, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { laterCount, inTurn, jumpRequest, setInSight, agentFolders, chatFull, earlierCount, loadEarlier, openLinkedFile, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
+import { linkWorkers, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
+import { laterCount, inTurn, jumpRequest, setInSight, agentFolders, chatFull, earlierCount, loadEarlier, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
 import { tr } from "../lib/i18n";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
@@ -473,12 +474,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
   });
   // The workers it names, as chips that open them.
   const shown = computed(() => linkWorkers(linkFolderFiles(readText(props.b.key, props.b.text), agentFolders().split("\n").filter(Boolean)), workerNames()));
-  const onLink = ({ url }: { url: string }) => {
-    const w = workerOfLink(url);
-    if (w) return agentById(w) && select(w);
-    if (/^(https?|mailto):/i.test(url)) return void openUrl(url);
-    openLinkedFile(props.b.thread, url, props.b.news?.short);
-  };
+  const onLink = (e: LinkPress) => followLink(props.b.thread, e, props.b.news?.short);
   const item = () => props.b.key.slice(props.b.thread.length + 1);
   const shape = computed(() => (props.b.whole ? shapeOf(props.b.text, props.b.news) : undefined));
   const end = () => (
@@ -524,6 +520,8 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           selectable
           links="report"
           onLinkPress={onLink}
+          {...linkMenu()}
+          codeBlockActions={codeActions()}
           extensions={[WORKER_EXTENSION]}
           renderCustom={(n) => (workerOfNode(n) ? <WorkerChip id={workerOfNode(n)!} /> : <Text>{n.text ?? ""}</Text>)}
           classes={markdownClasses(chatTextClass())}

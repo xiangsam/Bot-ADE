@@ -25,6 +25,8 @@ export const COMMANDS: readonly Command[] = [
   { id: "sidebar", label: "Show or hide the sidebar", group: "General", key: "" },
   { id: "arch", label: "Show or hide the architecture", group: "General", key: "" },
   { id: "shortcuts", label: "Keyboard shortcuts", group: "General", key: "" },
+  { id: "back", label: "Back to the last agent", group: "Agent", key: "" },
+  { id: "forward", label: "Forward", group: "Agent", key: "" },
   { id: "prevAgent", label: "Previous agent", group: "Agent", key: "" },
   { id: "nextAgent", label: "Next agent", group: "Agent", key: "" },
   { id: "focusComposer", label: "Go to the message field", group: "Agent", key: "" },

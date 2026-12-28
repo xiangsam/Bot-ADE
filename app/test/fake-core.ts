@@ -424,7 +424,7 @@ async function handle(m: string, p: any): Promise<unknown> {
       return { number: 12, url: "https://github.com/example/app/pull/12", title: "Port the parser", state: "OPEN", draft: false, checks: "pass" };
     // buildbox's project, read there: the Files pane and the Changes pane of a remote agent.
     case "files.list":
-      return ["README.md", "src/parse.ts", "src/lex/token.ts", "assets/logo.png"];
+      return ["README.md", "src/parse.ts", "src/lex/token.ts", "assets/logo.png", "assets/data.bin", "assets/mark.svg"];
     case "arch.get": {
       if (state.archFails) throw new Error(state.archFails);
       const v = { state: "none", git: true, ...(state.arch[p.id] ?? {}), scope: p.scope, branch: false };
@@ -466,7 +466,13 @@ async function handle(m: string, p: any): Promise<unknown> {
       if (state.webPort && known) u.port = String(state.webPort);
       return { url: u.href, listening: known, ...(String(p.id).includes(":") ? { ports: { [u.port]: there }, ...(state.webTaken.length ? { taken: state.webTaken } : {}) } : {}) };
     }
+    // A picture's copy on this Mac, a PDF's address.
+    case "files.show":
+      if (/gone/.test(p.path)) throw Object.assign(new Error(`There is no file ${p.path}.`), { kind: "not_found" });
+      return /\.(pdf|svg)$/.test(p.path) ? { size: 4096, url: "http://127.0.0.1:41000/key" } : { size: 2048, path: "/Users/me/.ade/remote/cache/local/9c.png" };
     case "files.read":
+      if (p.path === "assets/mark.svg") return { path: p.path, size: 40, text: "<svg><title>mark</title></svg>\n" };
+      if (p.path === "assets/data.bin") return { path: p.path, size: 2048, binary: true };
       if (p.path === "assets/logo.png") return { path: p.path, size: 2048, binary: true };
       if (p.path === "README.md") return { path: p.path, size: README.length, text: README };
       if (p.id === "bot" && p.path === "PROJECTS.md") return { path: p.path, size: 60, text: "# Projects\n\n## In flight\n\n- **app**: login fix, worker 1a2b3c4d\n" };
