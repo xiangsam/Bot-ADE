@@ -1,6 +1,7 @@
 // Shepherd's agents and chat rows, as Alma's phone app reads them: its "herdr" snapshot (workspaces,
 // tabs, panes) and its chat items. The app has no published format; these follow its sources
 // (ios-native/Alma/Agents/AgentModels.swift).
+import { isQuietReply } from "../routines.ts";
 import type { ChatItem } from "../chat.ts";
 import { isTerminalAgent } from "../remote/phone-api.ts";
 
@@ -284,6 +285,7 @@ export function itemsOf(it: ChatItem): Record<string, unknown>[] {
       return [{ id: it.id, kind: "user", text, images: images(it.imagePaths), ...at }];
     }
     case "assistant":
+      if (isQuietReply(it.text)) return [{ id: it.id, kind: "notice", text: "Nothing to report.", ...at }];
     case "thinking":
       return [{ id: it.id, kind: it.kind, text: it.text, ...at }];
     case "tool": {

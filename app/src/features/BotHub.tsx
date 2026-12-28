@@ -8,8 +8,12 @@ import { markdownClasses } from "../ui/markdown";
 import { Segmented } from "../ui/Segmented";
 import { AlertDialog, Dialog, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { tr } from "../lib/i18n";
+import { language, tr } from "../lib/i18n";
+import { clockTime, fullTime } from "../lib/format";
+import type { Made } from "../lib/routines";
+import { tip } from "../ui/Tip";
 import {
+  agentById,
   botAgent,
   botThreads,
   readProjectFile,
@@ -85,23 +89,47 @@ export function whenText(ms: number, now = Date.now()): string {
   if (diff === 0) return tr("Today %{time}", { time: t });
   if (diff === 1) return tr("Tomorrow %{time}", { time: t });
   if (diff === -1) return tr("Yesterday %{time}", { time: t });
-  return `${d.toLocaleDateString([], diff > -7 && diff < 7 ? { weekday: "short" } : { month: "short", day: "numeric" })} ${t}`;
+  return `${dateText(ms, diff > -7 && diff < 7 ? { weekday: true } : { day: true })} ${t}`;
 }
 
-export function scheduleText(s: Schedule): string {
+/** "Wed", "Dec 30" or "Wed, Dec 30" in the app's language, written out for Chinese: the runtime names days in the
+ * Mac's language, whatever is asked for. */
+function dateText(ms: number, o: { weekday?: boolean; day?: boolean; year?: boolean }): string {
+  const d = new Date(ms);
+  if (language() === "zh") return [o.day ? `${o.year ? `${d.getFullYear()}年` : ""}${d.getMonth() + 1}月${d.getDate()}日` : "", o.weekday ? `周${"日一二三四五六"[d.getDay()]}` : ""].filter(Boolean).join(" ");
+  return d.toLocaleDateString([], { ...(o.weekday ? { weekday: "short" } : {}), ...(o.day ? { month: "short", day: "numeric" } : {}), ...(o.year ? { year: "numeric" } : {}) });
+}
+/** A day as a routine's time names it: "Today", "Tomorrow", "Wed, Dec 30". */
+export function dayText(ms: number, now = Date.now()): string {
+  const diff = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / DAY);
+  return diff === 0 ? tr("Today") : diff === 1 ? tr("Tomorrow") : dateText(ms, { weekday: true, day: true, year: Math.abs(ms - now) > 180 * DAY });
+}
+/** "Mon", as the Mac shows it (2023 began on a Sunday). */
+const weekday = (d: number) => dateText(new Date(2023, 0, 1 + d).getTime(), { weekday: true });
+/** Monday first, as the editor has them. */
+const inOrder = (days: readonly number[]) => [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+/** A reminder that has gone. */
+const isGone = (r: Routine) => r.schedule.kind === "once" && !r.enabled && !!r.last?.ok;
+
+export function scheduleText(s: Schedule, now = Date.now()): string {
+  if (s.kind === "once") return tr("Once · %{when}", { when: `${dayText(s.at, now)} ${clock(s.at)}` });
+  if (s.kind === "weekly") return tr("%{days} at %{time}", { days: inOrder(s.days).map(weekday).join(language() === "zh" ? "、" : ", "), time: timeText(s.time) });
   if (s.kind === "every") return s.minutes % 60 === 0 ? (s.minutes === 60 ? tr("Every hour") : tr("Every %{n} hours", { n: s.minutes / 60 })) : tr("Every %{n} minutes", { n: s.minutes });
   return tr(s.kind === "daily" ? "Daily at %{time}" : "Weekdays at %{time}", { time: timeText(s.time) });
 }
 
 /** When it runs, and next. */
-export function routineLine(r: Routine, now = Date.now()): string {
-  const parts = [scheduleText(r.schedule)];
-  if (r.enabled && r.next) parts.push(tr("Next: %{when}", { when: whenText(r.next, now) }));
-  if (!r.enabled) parts.push(tr("Off"));
+export function routineLine(r: Routine, now = Date.now(), here?: string): string {
+  const parts = [scheduleText(r.schedule, now)];
+  if (r.queued) parts.push(tr("Waiting for Shepherd"));
+  if (r.enabled && r.next && r.schedule.kind !== "once") parts.push(tr("Next: %{when}", { when: r.schedule.kind === "weekly" && r.next - now >= 3_600_000 ? dayText(r.next, now) : whenText(r.next, now) }));
+  if (!r.enabled) parts.push(isGone(r) ? tr("Done") : tr("Off"));
+  const to = r.thread && r.thread !== here ? agentById(r.thread) : undefined;
+  if (to) parts.push(to.thread?.project ? `#${to.thread.project}` : to.title);
   return parts.join(" · ");
 }
 /** How its last run went, on a line of its own; "" before the first. */
-export const routineLast = (r: Routine, now = Date.now()): string => (r.last ? tr(r.last.ok ? "Last: ✓ %{when}" : "Last: failed · %{when}", { when: whenText(r.last.at, now) }) : "");
+export const routineLast = (r: Routine, now = Date.now()): string => (r.last && !r.queued && !isGone(r) ? tr(r.last.ok ? "Last: ✓ %{when}" : "Last: failed · %{when}", { when: whenText(r.last.at, now) }) : "");
 
 const TEMPLATES: Omit<Routine, "id" | "createdAt" | "enabled">[] = [
   { title: "Morning summary", schedule: { kind: "weekdays", time: "09:00" }, prompt: "Read `ade overview` and tell me in a few lines what my agents did since yesterday and what needs me today." },
@@ -110,7 +138,22 @@ const TEMPLATES: Omit<Routine, "id" | "createdAt" | "enabled">[] = [
 
 const editing = signal<Partial<Routine> | null>(null);
 /** The sheet shows a time as the Mac does ("9:00 AM"); it is saved as "HH:MM". */
-const editRoutine = (r: Partial<Routine>) => editing.set({ ...r, schedule: r.schedule && r.schedule.kind !== "every" ? { ...r.schedule, time: timeText(r.schedule.time) } : r.schedule });
+const editRoutine = (r: Partial<Routine>) => {
+  const s = r.schedule;
+  if (s?.kind === "once") onceTime.set(clock(s.at));
+  editing.set({ ...r, schedule: s && "time" in s ? { ...s, time: timeText(s.time) } : s });
+};
+/** The moment as it was, when only its seconds differ: its time wasn't changed. */
+const sameMinute = (at: number, was?: Schedule) => (was?.kind === "once" && Math.floor(was.at / 60_000) === Math.floor(at / 60_000) ? was.at : at);
+/** A reminder's time as typed; its day is in the schedule. */
+const onceTime = signal("");
+/** The moment they name together, or null. */
+function onceAt(at: number): number | null {
+  const t = parseTime(onceTime());
+  if (!t) return null;
+  const [h, m] = t.split(":").map(Number) as [number, number];
+  return new Date(at).setHours(h, m, 0, 0);
+}
 
 export function RoutinesView() {
   void refreshRoutines();
@@ -120,11 +163,12 @@ export function RoutinesView() {
     const t = setInterval(() => void refreshRoutines(), 60_000);
     return () => clearInterval(t);
   });
-  const list = () => routines() ?? [];
+  // What is still to come first; reminders that have gone after it.
+  const list = () => [...(routines() ?? [])].sort((a, b) => Number(isGone(a)) - Number(isGone(b)));
   return (
     <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 px-3 pb-6 pt-1">
       <View class="flex-row items-center gap-3 px-1">
-        <Text class="min-w-0 flex-1 text-[12px] leading-[17px] text-muted-foreground">{tr("Shepherd gets each prompt at its time, while the app is open.")}</Text>
+        <Text class="min-w-0 flex-1 text-[12px] leading-[17px] text-muted-foreground">{tr("Ask Shepherd for a reminder or a routine, or add one here. They run while the app is open.")}</Text>
         <Button label={tr("New Routine")} size="small" onPress={() => editRoutine({ title: "", prompt: "", schedule: { kind: "daily", time: "09:00" }, enabled: true })} />
       </View>
       <If when={dream()}>
@@ -158,12 +202,12 @@ export function RoutinesView() {
 }
 
 /** Delete a routine once the user says so. True when it went. */
-async function confirmRemoveRoutine(r: { id?: string; title?: string }) {
+async function confirmRemoveRoutine(r: Partial<Routine>) {
   const ans = await AlertDialog.show({
-    title: tr("Delete the routine “%{title}”?", { title: r.title ?? "" }),
+    title: tr(r.schedule?.kind === "once" ? "Delete the reminder “%{title}”?" : "Delete the routine “%{title}”?", { title: r.title ?? "" }),
     actions: [
       { id: "cancel", label: tr("Cancel"), role: "cancel" },
-      { id: "delete", label: tr("Delete Routine"), role: "destructive" },
+      { id: "delete", label: tr(r.schedule?.kind === "once" ? "Delete Reminder" : "Delete Routine"), role: "destructive" },
     ],
   });
   if (ans.action !== "delete") return false;
@@ -171,21 +215,81 @@ async function confirmRemoveRoutine(r: { id?: string; title?: string }) {
   return true;
 }
 
+const routineMenu = (r: Routine, at?: { x: number; y: number }) =>
+  Menu.popup([
+    { label: tr("Edit…"), symbol: "pencil", onSelect: () => editRoutine(r) },
+    ...(isGone(r) || r.queued ? [] : [{ label: tr("Run Now"), symbol: "play", onSelect: () => void runRoutineNow(r) }]),
+    { type: "separator" as const },
+    { label: tr("Delete…"), symbol: "trash", destructive: true, onSelect: () => void confirmRemoveRoutine(r) },
+  ], at);
+
+/** A routine Shepherd made or changed, in the reply that says so: what it is and when, as it is now. A press edits it. */
+export function RoutineCard(props: { made: Made; /** The thread it is shown in: not named there. */ here?: string }) {
+  untracked(() => routines() === null && void refreshRoutines());
+  const r = computed(() => routines()?.find((x) => x.id === props.made.id));
+  const title = () => r()?.title ?? (props.made.title || tr("Routine"));
+  const once = () => (r() ? r()!.schedule.kind === "once" : props.made.once);
+  const line = () => (r() ? routineLine(r()!, Date.now(), props.here) : routines() === null ? "" : tr("Deleted"));
+  return (
+    <View class={`group -mx-1.5 flex-row items-center rounded-[8px] ${r() ? "hover:bg-hover" : ""}`} onContextMenu={(ev) => r() && routineMenu(r()!, ev.pagePosition)}>
+      <View
+        role={r() ? "button" : undefined}
+        focusable={!!r()}
+        accessibilityLabel={`${title()}. ${line()}${r() ? `. ${tr("Edit")}` : ""}`}
+        onPress={() => r() && editRoutine(r()!)}
+        class="min-w-0 flex-1 flex-row items-center gap-2.5 rounded-[8px] px-1.5 py-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Icon name={once() ? "bell" : "clock"} size={14} tint={tint(r()?.enabled ? "muted-foreground" : "faint")} />
+        <View class="min-w-0 flex-1">
+          <Text class={`text-[13px] font-medium ${r()?.enabled ? "text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>{title()}</Text>
+          <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>{line()}</Text>
+        </View>
+      </View>
+      <If when={r()}>
+        <View class="pr-1">
+          <IconButton icon="more" label={tr("More for %{name}", { name: title() })} size="small" tone="muted" onPress={() => routineMenu(r()!)} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** Checks that had nothing to report, one after another, as one small line; a press opens what there is under it. */
+export function QuietChecks(props: { names: string[]; times: number; ts?: string; mute?: boolean; center?: boolean; open?: boolean; onPress?: () => void }) {
+  const who = () => (props.names.length > 1 ? tr("%{n} checks", { n: props.times }) : props.names[0]!);
+  const rest = () => (props.names.length === 1 && props.times > 1 ? `× ${props.times} ` : "") + "· " + [tr(props.mute ? "Ended without a word" : "Nothing to report"), clockTime(props.ts)].filter(Boolean).join(" · ");
+  return (
+    <View
+      role={props.onPress ? "button" : undefined}
+      focusable={!!props.onPress}
+      accessibilityLabel={`${who()} ${rest()}`}
+      accessibilityState={props.onPress ? { expanded: !!props.open } : undefined}
+      onPress={props.onPress}
+      tooltip={tip([props.names.join(", "), fullTime(props.ts)].filter(Boolean).join("\n"))}
+      class={`max-w-full flex-row items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 ${props.center ? "self-center" : "-ml-1.5 self-start"} ${props.onPress ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <Icon name="clock" size={11} tint={tint("faint")} />
+      {/* A long name gives way; what is said of it doesn't. */}
+      <View class="min-w-0 shrink flex-row items-center gap-[3px]">
+        <Text class="min-w-0 shrink text-[11px] font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>{who()}</Text>
+        <Text class="shrink-0 text-[11px] font-medium text-muted-foreground">{rest()}</Text>
+      </View>
+      <If when={props.onPress}>
+        <Icon name={props.open ? "chevron-down" : "chevron-right"} size={9} tint={tint("faint")} />
+      </If>
+    </View>
+  );
+}
+
 function RoutineRow(props: { r: Routine; first: boolean }) {
   const r = () => props.r;
-  const menu = (at?: { x: number; y: number }) =>
-    Menu.popup([
-      { label: tr("Edit…"), symbol: "pencil", onSelect: () => editRoutine(r()) },
-      { label: tr("Run Now"), symbol: "play", onSelect: () => void runRoutineNow(r()) },
-      { type: "separator" as const },
-      { label: tr("Delete…"), symbol: "trash", destructive: true, onSelect: () => void confirmRemoveRoutine(r()) },
-    ], at);
+  const menu = (at?: { x: number; y: number }) => routineMenu(r(), at);
   return (
     <View
       class={`group min-h-[52px] flex-row items-center gap-3 px-3.5 py-2 ${props.first ? "" : "border-t border-line"}`}
       onContextMenu={(ev) => menu(ev.pagePosition)}
     >
-      <Icon name="clock" size={16} tint={tint(r().enabled ? "muted-foreground" : "faint")} />
+      <Icon name={r().schedule.kind === "once" ? "bell" : "clock"} size={16} tint={tint(r().enabled ? "muted-foreground" : "faint")} />
       <View
         role="button"
         focusable
@@ -205,10 +309,12 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
           </Text>
         </If>
       </View>
-      <View class="hidden group-hover:flex group-focus-within:flex">
-        <IconButton icon="play" label={tr("Run Now")} size="small" tone="muted" onPress={() => void runRoutineNow(r())} />
-      </View>
-      <Toggle checked={r().enabled} onChange={(e) => void saveRoutine({ id: r().id, enabled: e.checked })} accessibilityLabel={`${r().title} on`} />
+      <If when={!isGone(r()) && !r().queued}>
+        <View class="hidden group-hover:flex group-focus-within:flex">
+          <IconButton icon="play" label={tr("Run Now")} size="small" tone="muted" onPress={() => void runRoutineNow(r())} />
+        </View>
+        <Toggle checked={r().enabled} onChange={(e) => void saveRoutine({ id: r().id, enabled: e.checked })} accessibilityLabel={tr("%{name} on", { name: r().title })} />
+      </If>
     </View>
   );
 }
@@ -338,37 +444,58 @@ export function RoutineSheet() {
   const close = () => editing.set(null);
   const set = (patch: Partial<Routine>) => editing.set({ ...editing()!, ...patch });
   const s = () => e()?.schedule ?? ({ kind: "daily", time: "09:00" } as Schedule);
-  const timeOk = () => s().kind === "every" || !!parseTime((s() as { time: string }).time);
-  const ready = () => !!e()?.title?.trim() && !!e()?.prompt?.trim() && timeOk();
+  const once = () => (s().kind === "once" ? (s() as { at: number }).at : 0);
+  /** A reminder that has gone, or was moved, needs a time still to come. */
+  const ahead = () => (onceAt(once()) ?? 0) > Date.now();
+  const timeOk = () => { const x = s(); return x.kind === "every" ? true : x.kind === "once" ? ahead() : !!parseTime(x.time); };
+  const daysOk = () => { const x = s(); return x.kind !== "weekly" || x.days.length > 0; };
+  /** A reminder is called one, here too. */
+  const name = () => tr(s().kind === "once" ? (e()?.id ? "Edit Reminder" : "New Reminder") : e()?.id ? "Edit Routine" : "New Routine");
+  const typed = () => { const x = s(); return x.kind === "once" ? onceTime() : "time" in x ? x.time : "09:00"; };
+  const pickOnce = () => {
+    onceTime.set(typed());
+    set({ schedule: { kind: "once", at: Date.now() + DAY } });
+  };
+  /** The next two weeks, and the day it has when that is later. */
+  const dayItems = () => {
+    const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + i); return d.getTime(); });
+    const same = (a: number) => new Date(a).toDateString() === new Date(once()).toDateString();
+    if (once() > days.at(-1)! && !days.some(same)) days.push(once());
+    return days.map((d) => ({ label: dayText(d), checked: same(d), onSelect: () => set({ schedule: { kind: "once", at: d } }) }));
+  };
+  const ready = () => !!e()?.title?.trim() && !!e()?.prompt?.trim() && timeOk() && daysOk();
   // One save at a time: a second press (or ⌘↩) while it goes would add the routine twice.
   const busy = signal(false);
   const save = async () => {
     if (!ready() || busy()) return;
     const sc = s();
-    const schedule = sc.kind === "every" ? sc : { ...sc, time: parseTime(sc.time)! };
+    const before = routines()?.find((x) => x.id === e()!.id);
+    const schedule: Schedule = sc.kind === "every" ? sc : sc.kind === "once" ? { kind: "once", at: sameMinute(onceAt(sc.at)!, before?.schedule) } : { ...sc, time: parseTime(sc.time)! };
     busy.set(true);
-    const ok = await saveRoutine({ ...e()!, schedule });
+    // (Whether it is on is the core's to say: given a new time, one that has gone goes again.)
+    const { id, title, prompt } = e()!;
+    const ok = await saveRoutine({ ...(id ? { id } : {}), title, prompt, schedule });
     busy.set(false);
     if (ok) close();
   };
   effect(() => {
     if (e()) return keymap.bind({ "mod+enter": () => void save() }, { when: "always" });
   });
-  const kindLabel = () => tr(s().kind === "daily" ? "Daily at" : s().kind === "weekdays" ? "Weekdays at" : "Every");
+  const kindLabel = () => tr({ once: "Once", daily: "Daily at", weekdays: "Weekdays at", weekly: "Weekly at", every: "Every" }[s().kind]);
   return (
     <Dialog
       open={!!e()}
       // Kept open while it saves: a close then would leave the answer to close the next one.
       onOpenChange={(ev) => !ev.open && !busy() && close()}
       closeOnEscape={!busy()}
-      accessibilityLabel={tr(e()?.id ? "Edit Routine" : "New Routine")}
+      accessibilityLabel={name()}
       animation="fade"
       backdropClass="bg-transparent"
       class="mx-auto mt-[12%] w-[460px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
     >
       <If when={e()}>
         <Text role="header" class="text-[15px] font-semibold text-foreground">
-          {tr(e()!.id ? "Edit Routine" : "New Routine")}
+          {name()}
         </Text>
         <View class="overflow-hidden rounded-[10px] border border-line bg-card">
           <View class="min-h-[40px] flex-row items-center gap-3 border-b border-line px-3.5">
@@ -389,17 +516,22 @@ export function RoutineSheet() {
               label={kindLabel()}
               a11y={`${tr("Schedule")}: ${kindLabel()}`}
               items={() => [
-                    { label: tr("Daily at…"), checked: s().kind === "daily", onSelect: () => set({ schedule: { kind: "daily", time: "time" in s() ? (s() as any).time : "09:00" } }) },
-                    { label: tr("Weekdays at…"), checked: s().kind === "weekdays", onSelect: () => set({ schedule: { kind: "weekdays", time: "time" in s() ? (s() as any).time : "09:00" } }) },
+                    { label: tr("Once…"), checked: s().kind === "once", onSelect: () => s().kind !== "once" && pickOnce() },
+                    { label: tr("Daily at…"), checked: s().kind === "daily", onSelect: () => set({ schedule: { kind: "daily", time: typed() } }) },
+                    { label: tr("Weekdays at…"), checked: s().kind === "weekdays", onSelect: () => set({ schedule: { kind: "weekdays", time: typed() } }) },
+                    { label: tr("Weekly at…"), checked: s().kind === "weekly", onSelect: () => s().kind !== "weekly" && set({ schedule: { kind: "weekly", days: [new Date().getDay()], time: typed() } }) },
                     { label: tr("Every…"), checked: s().kind === "every", onSelect: () => set({ schedule: { kind: "every", minutes: 60 } }) },
               ]}
             />
+            <If when={s().kind === "once"}>
+              <PickDown placement="bottom" label={dayText(once())} a11y={`${tr("Day")}: ${dayText(once())}`} items={dayItems} />
+            </If>
             <If
               when={s().kind === "every"}
               else={
                 <Input
-                  value={(s() as { time: string }).time ?? ""}
-                  onChange={({ value }) => set({ schedule: { ...(s() as any), time: value } })}
+                  value={typed()}
+                  onChange={({ value }) => (s().kind === "once" ? onceTime.set(value) : set({ schedule: { ...(s() as any), time: value } }))}
                   placeholder={timeText("09:00")}
                   accessibilityLabel={tr("Time")}
                   class={`h-[24px] w-[84px] rounded-[6px] border px-2 text-center text-[12px] text-foreground focus:outline-2 focus:outline-ring ${timeOk() ? "border-input" : "border-destructive"}`}
@@ -415,6 +547,32 @@ export function RoutineSheet() {
               />
             </If>
           </View>
+          <If when={s().kind === "weekly"}>
+            <View class="flex-row items-center gap-1 px-3.5 pb-2.5 pl-[91px]" role="group" accessibilityLabel={tr("Days")}>
+              <Each of={[1, 2, 3, 4, 5, 6, 0]} key={(d) => d}>
+                {(d) => {
+                  const days = () => (s().kind === "weekly" ? (s() as { days: number[] }).days : []);
+                  const on = () => days().includes(d());
+                  return (
+                    <View
+                      role="checkbox"
+                      focusable
+                      accessibilityLabel={weekday(d())}
+                      accessibilityState={{ checked: on() }}
+                      onPress={() => set({ schedule: { ...(s() as Extract<Schedule, { kind: "weekly" }>), days: (on() ? days().filter((x) => x !== d()) : [...days(), d()]).sort() } })}
+                      class={`h-[24px] min-w-[38px] items-center justify-center rounded-[6px] border px-1.5 ${on() ? "border-primary bg-selection" : "border-input hover:bg-hover"} focus-visible:outline-2 focus-visible:outline-ring`}
+                    >
+                      <Text class={`text-[12px] ${on() ? "font-medium text-foreground" : "text-muted-foreground"}`}>{weekday(d())}</Text>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+          {/* Under the days: they stay where the pointer is. */}
+          <If when={(s().kind === "once" && !!onceAt(once()) && !ahead()) || !daysOk()}>
+            <Text class="px-3.5 pb-2 pl-[91px] text-[12px] text-destructive">{tr(daysOk() ? "That time has passed" : "Choose a day")}</Text>
+          </If>
         </View>
         <Text class="-mb-1.5 px-1 text-[12px] font-semibold text-muted-foreground">{tr("Prompt")}</Text>
         <Input
@@ -439,7 +597,7 @@ export function RoutineSheet() {
           </If>
           <View class="flex-1" />
           <Button label={tr("Cancel")} disabled={busy()} onPress={close} />
-          <Button label={tr(e()!.id ? "Save" : "Add Routine")} variant="prominent" disabled={!ready() || busy()} onPress={() => void save()} />
+          <Button label={tr(e()!.id ? "Save" : s().kind === "once" ? "Add Reminder" : "Add Routine")} variant="prominent" disabled={!ready() || busy()} onPress={() => void save()} />
         </View>
       </If>
     </Dialog>

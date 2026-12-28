@@ -12,15 +12,15 @@ export interface CliSocket {
 }
 
 /** Installs `ade` and answers it, a line at a time. Resolves once it listens (rejects when it
- * can't be opened): whether the socket is still this core's, and what closes it again. */
-export async function openCliSocket(handle: (line: string, reply: (msg: unknown) => void) => void, log: (s: string) => void): Promise<CliSocket> {
+ * can't be opened; `gone`: whoever asked has left): whether the socket is still this core's, and what closes it again. */
+export async function openCliSocket(handle: (line: string, reply: (msg: unknown) => void, gone: () => boolean) => void, log: (s: string) => void): Promise<CliSocket> {
   installCli();
   const sock = socketPath();
   let ino: number | undefined;
   rmSync(sock, { force: true });
   const server = createServer((conn) => {
     const lines = createInterface({ input: conn });
-    lines.on("line", (line) => handle(line, (m) => conn.write(JSON.stringify(m) + "\n")));
+    lines.on("line", (line) => handle(line, (m) => conn.write(JSON.stringify(m) + "\n"), () => conn.destroyed));
     conn.on("error", () => {});
   });
   await new Promise<void>((resolve, reject) => {

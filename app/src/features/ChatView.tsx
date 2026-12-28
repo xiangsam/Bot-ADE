@@ -15,6 +15,8 @@ import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
+import { isQuietReply, queuedText, quietRows, routineHead, routineNote, routinesMade, type QuietRow } from "../lib/routines";
+import { QuietChecks, RoutineCard } from "./BotHub";
 import { codeSpans, effortText, modelText } from "./Composer";
 import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
@@ -44,7 +46,7 @@ export const expanded = signal<Record<string, boolean>>({});
  * so what grows (or shrinks) does so under the pointer instead of scrolling away from it. */
 const reshaping = signal(false);
 let reshapeTimer: ReturnType<typeof setTimeout> | undefined;
-const toggle = (id: string) => {
+export const toggle = (id: string) => {
   reshaping.set(true);
   clearTimeout(reshapeTimer);
   reshapeTimer = setTimeout(() => reshaping.set(false), 700);
@@ -238,6 +240,8 @@ export function noteWorker(text: string, ids: readonly string[]): string | undef
  * place, the question, its last reply. */
 export function noteParts(text: string): { head: string; rest: string } {
   const body = noteBody(text);
+  const r = routineNote(text);
+  if (r) return { head: routineHead(r), rest: r.prompt };
   const m = /^(Worker “[^”]*”) \(([^)]*)\) (finished its turn\.|stopped with an error\.|ended\.|is waiting for an answer: )([\s\S]*)$/.exec(body);
   if (!m) return { head: body.split("\n")[0], rest: body.includes("\n") ? body.slice(body.indexOf("\n") + 1) : "" };
   const waiting = m[3].startsWith("is waiting");
@@ -331,7 +335,7 @@ function NoteRow(props: { text: string }) {
           tooltip={tip(worker() ? opens() : undefined)}
           class={`min-w-0 shrink flex-row items-center gap-2 rounded-[6px] px-1.5 py-1 transition-colors duration-150 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
         >
-          <Icon name={between() ? "chat" : "bolt"} size={12} tint={tint("faint")} />
+          <Icon name={between() ? "chat" : routineNote(props.text) ? (routineNote(props.text)!.once ? "bell" : "clock") : "bolt"} size={12} tint={tint("faint")} />
           <Text class="min-w-0 shrink text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 1 }}>
             {parts().head}
           </Text>
@@ -648,10 +652,10 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   // Shown before the core has queued it: its actions wait for the core's own key.
   const local = () => props.item.key.startsWith("local:");
   const body = () => splitQuote(props.item.text, n() > 0).text.trim();
-  const text = () => originalOf(props.agentId, props.item.key)?.original ?? body();
+  const text = () => originalOf(props.agentId, props.item.key)?.original ?? queuedText(body());
   const quote = () => splitQuote(props.item.text, n() > 0).quote;
   const queuedMenu = () => [
-    { label: n() > 0 ? "Edit (not with images attached)" : "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) },
+    ...(routineNote(props.item.text) ? [] : [{ label: n() > 0 ? "Edit (not with images attached)" : "Edit", disabled: n() > 0, onSelect: () => editQueued(props.agentId, props.item.key) }]),
     { label: `Send to ${props.to}`, onSelect: () => sendQueuedNow(props.agentId, props.item.key) },
     { type: "separator" as const },
     { label: "Remove", onSelect: () => removeQueued(props.agentId, props.item.key) },
@@ -686,7 +690,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
         <Text class="text-[11px] text-muted-foreground" tooltip={tip(n() > 0 ? "A message with images can't go back into the message field to edit: remove it and send it again." : undefined)}>
           Queued · sends when this turn ends
         </Text>
-        <QueuedAction label="Edit" hidden={n() > 0 || local()} onPress={() => editQueued(props.agentId, props.item.key)} />
+        <QueuedAction label="Edit" hidden={n() > 0 || local() || !!routineNote(props.item.text)} onPress={() => editQueued(props.agentId, props.item.key)} />
         <QueuedAction label={`Send to ${props.to}`} hidden={local()} tooltip={`Hands it to ${props.to}'s own queue now, instead of waiting for this turn to end`} onPress={() => sendQueuedNow(props.agentId, props.item.key)} />
         <QueuedAction label="Remove" hidden={local()} onPress={() => removeQueued(props.agentId, props.item.key)} />
       </View>
@@ -729,7 +733,14 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   // the reply is whole. A find match shows in the text itself.
   const shape = computed(() => (bot() && props.reply && !props.find?.ranges.length ? shapeOf(props.item(), props.news?.news) : undefined));
   const stepsMenu = () => (props.news ? [{ label: expanded()[`steps:${props.item().id}`] ? tr("Hide Steps") : tr("Show Steps"), onSelect: () => toggle(`steps:${props.item().id}`) }] : []);
+  // A routine that found nothing: a word, not a reply.
+  const quiet = computed(() => bot() && isQuietReply(props.item().text));
   return (
+    <If when={!quiet()} else={
+      <View class={`${COLUMN()} py-1`}>
+        <Text class="text-[12px] text-faint">{[tr("Nothing to report"), clockTime(props.item().ts)].filter(Boolean).join(" · ")}</Text>
+      </View>
+    }>
     <If when={shape() !== "line"} else={
       <View class={`${COLUMN()} py-1`}>
         <NewsLine thread={owner()} text={said()} news={props.news!.news} ts={props.item().ts} onLink={onLink} onMenu={(e) => copyMenu([["Copy Message", said(), "Message"]], stepsMenu())(e)} />
@@ -770,6 +781,7 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
         <ReplyActions agent={props.agent} reply={props.reply!} first={stepsMenu()} />
       </If>
     </View>
+    </If>
     </If>
   );
 }
@@ -1146,6 +1158,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
   return (
     <If when={!isWorkflow()} else={<WorkflowCard agent={props.agent} item={props.item} find={props.find} />}>
     <If when={!dispatchOf(props.item())} else={<View class={COLUMN()}><DispatchCard id={dispatchOf(props.item())!} /></View>}>
+    <If when={!routinesMade(props.item()).length} else={<View class={`${COLUMN()} py-0.5`}><Each of={routinesMade(props.item())} key={(r) => r.id}>{(r) => <RoutineCard made={r()} here={props.agent} />}</Each></View>}>
     <If when={!asksOf(props.item()).length} else={<AskRows agent={props.agent} item={props.item()} />}>
     <View class={`${COLUMN()} py-[2px]`}>
       <View class="max-w-full flex-row items-center gap-1 self-start">
@@ -1240,6 +1253,7 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         </View>
       </If>
     </View>
+    </If>
     </If>
     </If>
     </If>
@@ -1531,7 +1545,7 @@ function RecapCard(props: { text: string }) {
 /** The worker an `ade dispatch` step started: its id, from the JSON the command printed. */
 export function dispatchOf(it: ChatItem): string | undefined {
   if (it.kind !== "tool" || !/bash|shell|exec|command/i.test(it.name)) return undefined;
-  if (!/(^|[\s/])ade\s+dispatch\b/.test(it.detail ?? "")) return undefined;
+  if (!/(^|[\s/])ade\s+dispatch\b/.test(it.detail ?? "") || routinesMade(it).length) return undefined;
   return /"id":\s*"([0-9a-f-]{8,})"/.exec(it.result ?? "")?.[1];
 }
 
@@ -1696,7 +1710,7 @@ const foldsSeen = new WeakMap<ChatItem, { head?: Fold; rest?: Fold; tail?: Fold 
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
   // A dispatched worker's card, or a workflow's, stays in sight: it ends a stretch instead of folding into it.
-  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !asksOf(it).length && !it.workflow) || it.kind === "thinking";
+  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !routinesMade(it).length && !asksOf(it).length && !it.workflow) || it.kind === "thinking";
   for (let i = 0; i < items.length; ) {
     if (!isStep(items[i])) {
       i++;
@@ -1808,7 +1822,8 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 /** What one row shows of the find: its ranges, and which of them is current (or the row). */
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
-export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply; news?: NewsRow }) {
+const NO_CHECKS = new Map<number, QuietRow>();
+export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply; news?: NewsRow; checks?: QuietRow }) {
   // Through computeds: the chat's folds and replies are worked out again on each streamed chunk,
   // but a row whose own fold or reply is the same object isn't touched.
   const fold = computed(() => props.fold);
@@ -1822,7 +1837,10 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
   // What a worker's news made needless: its note and the steps to the reply, until asked for.
   const news = computed(() => props.news);
   const needless = () => !!news() && news()!.at !== "reply" && !expanded()[`steps:${news()!.reply}`] && !props.find;
-  const hidden = () => quiet() || needless() || (!!fold() && !fold()!.open && !fold()!.head && !fold()!.tail);
+  // Checks that found nothing: one line for them, on the last row, the rest under it until asked for.
+  const checks = computed(() => props.checks);
+  const folded = () => !!checks() && !expanded()[`quiet:${checks()!.key}`] && !props.find;
+  const hidden = () => quiet() || (folded() && checks()!.at !== "last") || needless() || (!!fold() && !fold()!.open && !fold()!.head && !fold()!.tail);
   const body = () => (
           <>
             {kind() === "user" ? (
@@ -1844,10 +1862,15 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
     <If when={!hidden()} else={<Seen id={id()} />}>
       <Enter id={id()}>
         <View>
-          <If when={fold()?.head}>
+          <If when={checks()?.at === (folded() ? "last" : "first") && !props.find}>
+            <View class={`${COLUMN()} py-1`}>
+              <QuietChecks {...checks()!.line!} open={!folded()} onPress={() => toggle(`quiet:${checks()!.key}`)} />
+            </View>
+          </If>
+          <If when={fold()?.head && !folded()}>
             <FoldRow fold={fold()!} />
           </If>
-          <If when={!fold() || fold()!.open || fold()!.tail}>
+          <If when={!folded() && (!fold() || fold()!.open || fold()!.tail)}>
             {/* Under a fold's summary, as in Alma: indented, on a line from its icon. */}
             <If when={fold()} else={body()}>
               <View class={COLUMN()}>
@@ -2057,7 +2080,8 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
   const replies = computed(() => replyEnds(items(), turnOpen(), agent()?.cwd));
   // Shepherd's: a worker's note and the reply it brought are one.
-  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!asksOf(it).length) : NO_NEWS));
+  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!asksOf(it).length) : NO_NEWS));
+  const checks = computed(() => (agent()?.role === "bot" ? quietRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!asksOf(it).length) : NO_CHECKS));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();
@@ -2275,7 +2299,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
           </View>
         }
       >
-        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} news={news().get(index())} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} news={news().get(index())} checks={checks().get(index())} />}
       </List>
       <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={pinnedBot()} rise={-6}>

@@ -31,8 +31,20 @@ export function pruneImages(days = 30, keep: ReadonlySet<string> = new Set()) {
 }
 
 /** An inline image's file, written the first time it is seen (named by its content). */
+/** Read `f` without writing out the pictures it comes across: a search only wants the words. */
+let wordsOnly = false;
+export function withoutImages<T>(f: () => T): T {
+  const was = wordsOnly;
+  wordsOnly = true;
+  try {
+    return f();
+  } finally {
+    wordsOnly = was;
+  }
+}
+
 export function inlineImage(mediaType: string | undefined, base64: string | undefined): string | undefined {
-  if (!base64 || typeof base64 !== "string") return undefined;
+  if (wordsOnly || !base64 || typeof base64 !== "string") return undefined;
   const ext = EXT[String(mediaType ?? "").toLowerCase()];
   if (!ext) return undefined;
   const dir = join(adeHome(), "images");

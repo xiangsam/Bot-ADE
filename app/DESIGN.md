@@ -356,10 +356,15 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **Routines:** a Reminders-style list: title, "Weekdays at 09:00 · Next: Tomorrow 09:00", then how the last run
   went on its own line (red only when it failed), Run Now (an icon) on hover, a switch; a press edits, a right-click offers Edit, Run Now,
   Delete. Empty, it offers two templates (Morning summary, Check on workers). New Routine is a
-  sheet: Title, When (Daily at / Weekdays at a time, or Every 15 min … 8 h), Prompt; ⌘↩ saves.
+  sheet: Title, When (Once on a day, Daily, Weekdays or Weekly at a time, or Every 15 min … 8 h), Prompt; ⌘↩ saves. Once is
+  a reminder, and called one; gone, it stays a week, dimmed, without a switch.
+- **Routines from the chat:** Shepherd makes them with `ade routine`; the reply shows each as a card (bell or clock, title,
+  when and next), a press edits, "…" has Edit, Run Now, Delete. It comes back to the thread it was asked for in. A
+  reminder has its own notification at its time, whatever Shepherd is at. A check that replies `(nothing to report)` is no
+  news: no notification, no unread, and one small line for all of them in a row, which opens to what is under it.
 - The core keeps routines in state.json and looks every 30 s while it runs: a due routine's
-  prompt goes to the bot as "Routine “title”: …" (started if needed; queued while it works). A
-  daily run missed while ADE was closed runs once on opening the same day, never a day late. A
+  prompt goes to the bot as "[ADE] Routine “title” (id): …", a reminder's as "[ADE] Reminder … (id, due …)" (started if needed; queued while it works). A
+  daily run missed while ADE was closed runs once on opening the same day, never a day late; a reminder runs however late. A
   prompt can't start with "!". The built-in nightly dream sits above them (see "Shepherd's
   dream").
 

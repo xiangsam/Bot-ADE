@@ -31,7 +31,7 @@ import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type Cle
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, look, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { findSession, listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
-import { cleanSchedule, isDue, nextRun, type Routine } from "./routines.ts";
+import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, routineNote, routineOf, scheduleOf, scheduleText as routineWhen, stamp, type Routine } from "./routines.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { cleanModels, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
@@ -345,6 +345,11 @@ export interface AgentView {
   unasked?: string[];
   /** Its latest turn is for another thread's question: no news for the user. */
   answering?: boolean;
+  /** Its latest turn is a routine's, and no news for the user: "quiet" once it said there is nothing to
+   * report, "wait" until what it said has been read to its end. */
+  hush?: "quiet" | "wait";
+  /** Its latest turn is a reminder's: the app has told the user itself (the `reminder` event). */
+  reminding?: boolean;
   /** Which of the bot's threads started it. */
   by?: string;
   /** The project it was started for, as its thread's key (a worker in a subfolder is its repo's). */
@@ -506,6 +511,8 @@ export class Session {
   /** A worktree setup's end was acted on. */
   setupHandled = false;
   lastTranscriptMs = 0;
+  /** The latest "(nothing to report)" of a thread already counted as read. */
+  quietItem?: string;
   /** When transcript lines last arrived (now, not their dates). */
   lastLinesMs = 0;
   /** Codex and Pi: the model a "/model <id>" switched to, shown until the transcript names another
@@ -1548,6 +1555,8 @@ export class AgentManager extends EventEmitter {
     this.followBackgroundWaits();
     this.followWorkers();
     this.followAsks();
+    this.followHush();
+    this.followReminders();
     this.followTurns();
     this.followForks();
     this.followQueues();
@@ -2147,6 +2156,7 @@ export class AgentManager extends EventEmitter {
     }
     const scratch = !wt && this.isScratch(s.term.cwd);
     const answering = s.term.labels?.[L.role] === "bot" && this.answersAsk(s);
+    const { hush, reminding } = this.hushed(s);
     // The bot is Shepherd (one started before it had that name is still labelled "Bot").
     const botTitle = s.term.labels?.[L.role] === "bot" && s.customTitle === "Bot" ? "Shepherd" : undefined;
     const title =
@@ -2182,6 +2192,8 @@ export class AgentManager extends EventEmitter {
       workProject: (s.term.labels?.[L.dispatcher] && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
       asks: s.term.labels?.[L.role] === "bot" && !working && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined,
       answering: answering || undefined,
+      hush,
+      reminding,
       asking: this.state.state.asks?.some((a) => a.from === s.id) ? this.state.state.asks.filter((a) => a.from === s.id).map((a) => ({ id: a.id, ...(a.workers ? { workers: a.workers } : {}) })) : undefined,
       unasked: this.state.state.stoppedAsks?.some((a) => a.from === s.id) ? this.state.state.stoppedAsks.filter((a) => a.from === s.id).map((a) => a.id) : undefined,
       thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
@@ -2197,7 +2209,7 @@ export class AgentManager extends EventEmitter {
       turn,
       // Shepherd's workers (dispatched, or handed over) report to it: their turns aren't news for
       // the user, only a Mark as Unread is.
-      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s) && !swarm?.quiet && !answering) || !!this.state.state.markedUnread?.includes(s.id),
+      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s) && !swarm?.quiet && !answering && !hush) || !!this.state.state.markedUnread?.includes(s.id),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
       asleep: (state === "ended" && this.state.state.asleep?.includes(s.id)) || undefined,
       resumeAtMs: this.state.state.resumeAt?.[s.id]?.at,
@@ -2209,7 +2221,7 @@ export class AgentManager extends EventEmitter {
       exitCode: s.term.exit_code,
       exitReason: state === "ended" ? s.exitReason : undefined,
       prompt: state === "blocked" ? s.prompt : null,
-      lastText: preview(s.lastText),
+      lastText: s.term.labels?.[L.role] === "bot" && isQuietReply(s.lastText) ? "Nothing to report" : preview(s.lastText),
       items: s.items.size || s.shelved?.count || 0,
       // Its first message waits (for a worktree's setup), or some message has gone to the CLI.
       firstWaiting: s.pendingPrompt ? true : undefined,
@@ -2558,7 +2570,17 @@ export class AgentManager extends EventEmitter {
       this.unqueue(id, m.key);
       (m.feed ? this.sendFed(id, m.text, m.images) : this.send(id, m.text, m.images))
         .catch((e) => {
-          this.requeue(id, m);
+          // A routine deleted, moved or switched off meanwhile stays so; one typed without an answer is looked
+          // for in the chat before it goes again (see followReminders).
+          const note = routineOf(m.text);
+          const r = note && this.state.state.routines?.find((x) => x.id.slice(0, 8) === note.short);
+          const goes = !!r && r.enabled && (r.schedule.kind !== "once" || !!r.queued);
+          if (goes && e?.kind === "timeout") {
+            delete r.queued;
+            r.last = { at: Date.now(), ok: false, error: e.message, unsure: id };
+            this.state.save();
+            this.emit("routines", {});
+          } else if (!note || goes) this.requeue(id, m);
           this.emit("log", `queue ${id}: ${e.message}`);
         })
         .finally(() => {
@@ -4342,6 +4364,11 @@ export class AgentManager extends EventEmitter {
     if (this.state.state.pinned) this.state.state.pinned = this.state.state.pinned.filter((x) => x !== id);
     this.wake(id, false);
     if (this.state.state.resumeAt) delete this.state.state.resumeAt[id];
+    // A reminder that waited for this thread comes due again, for the main chat.
+    for (const text of [...(this.state.state.queue?.[id] ?? []).map((m) => m.text), s.pendingPrompt ?? ""]) {
+      const r = this.state.state.routines?.find((x) => x.schedule.kind === "once" && x.id.slice(0, 8) === routineOf(text)?.short);
+      if (r) delete r.queued, delete r.last, (r.enabled = true);
+    }
     if (this.state.state.queue) delete this.state.state.queue[id];
     this.noteRetry.delete(id);
     if (this.state.state.markedUnread) this.state.state.markedUnread = this.state.state.markedUnread.filter((x) => x !== id);
@@ -4372,6 +4399,78 @@ export class AgentManager extends EventEmitter {
 
   /** Messages across every agent's chat that hold `q` (case-insensitive; "quoted" for the exact
    * case), newest agents first: a few per agent, each with a snippet around the match. */
+  /** `ade search`: what was said in any chat here, the threads' and archived ones too, newest first. A
+   * message matches when it has every word ("quoted": the exact words together). Kept apart from the
+   * app's search, where a newer query ends an older one. One at a time, and none for someone who has left:
+   * each reads every transcript. */
+  searchSaid(p: { q?: unknown; in?: unknown; limit?: unknown; caller?: unknown; gone?: () => boolean }): Promise<unknown[]> {
+    const run = this.searching.then(() => (p.gone?.() ? [] : this.searchNow(p)));
+    this.searching = run.catch(() => {});
+    return run;
+  }
+  private searching: Promise<unknown> = Promise.resolve();
+  private async searchNow(p: { q?: unknown; in?: unknown; limit?: unknown; caller?: unknown; gone?: () => boolean }) {
+    const q = String(p.q ?? "").trim();
+    const exact = /^["“].+["”]$/.test(q) ? new RegExp(q.slice(1, -1).trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")) : undefined;
+    const words = exact ? [] : [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))].sort((a, b) => b.length - a.length);
+    // (One character is a word in Chinese.)
+    if (!exact && words.join("").length < 2 && !/[^\x00-\x7f]/.test(q)) throw new Error("Search for two letters or more.");
+    const limit = Math.max(1, Math.min(50, Number(p.limit) || 20));
+    // One chat: a thread by any of its names, or an agent, archived or not, by its id.
+    let only: string | undefined;
+    if (typeof p.in === "string" && p.in.trim()) {
+      const want = p.in.trim();
+      only = matchThread(want, this.threadRefs())?.id ?? (want.length >= 4 ? [...this.sessions.keys(), ...this.state.state.archived.map((a) => a.id)].find((id) => id.startsWith(want)) : undefined);
+      if (!only) throw new HcError(`No chat “${want}”. \`ade threads\` and \`ade overview\` list them; an archived one goes by its id in a search.`, "not_found");
+    }
+    const caller = this.agentOfTerminal(typeof p.caller === "string" ? p.caller : undefined);
+    const each = only ? limit : 4;
+    type Hit = { id: string; title: string; project?: string; chat: "thread" | "agent"; archived?: true; by: "user" | "assistant" | "shepherd" | "shepherd or user"; ts?: string; when?: string; text: string; moreInThisChat?: number };
+    const out: Hit[] = [];
+    const look = async (chat: Pick<Hit, "id" | "title" | "project" | "chat" | "archived">, items: AsyncIterable<any> | Iterable<any>, worker: boolean, skip?: string) => {
+      const found: Hit[] = [];
+      let more = 0;
+      for await (const it of items) {
+        if (p.gone?.()) return;
+        if ((it.kind !== "user" && it.kind !== "assistant") || !it.text || it.id === skip) continue;
+        if (it.kind === "user" && (it.dream || isDreamText(it.text))) continue;
+        const text: string = it.kind === "user" ? ownWords(it.text) : it.text;
+        // ADE's own notes are nobody's words (a worker's news is in the worker's chat).
+        if (it.kind === "user" && /^\s*\[ADE\]/.test(text)) continue;
+        const low = exact ? text : text.toLowerCase();
+        // Around the longest word: the one that says most.
+        const at = exact ? text.search(exact) : words.every((w) => low.includes(w)) ? low.indexOf(words[0]!) : -1;
+        if (at < 0) continue;
+        const from = Math.max(0, at - 160);
+        const ms = it.ts ? Date.parse(it.ts) : NaN;
+        found.push({ ...chat, by: it.kind === "assistant" ? "assistant" : /^\s*\[From /.test(text) ? "shepherd" : worker ? "shepherd or user" : "user", ts: it.ts, ...(Number.isFinite(ms) ? { when: stamp(ms) } : {}), text: `${from ? "…" : ""}${text.slice(from, at + 340).replace(/\s+/g, " ").trim()}${at + 340 < text.length ? "…" : ""}` });
+        if (found.length > each) found.shift(), more++;
+      }
+      if (more) found[0]!.moreInThisChat = more;
+      out.push(...found);
+    };
+    for (const s of [...this.sessions.values()]) {
+      if (s.provider === "shell" || (only && s.id !== only)) continue;
+      if (p.gone?.()) return [];
+      const v = this.view(s);
+      const bot = s.term.labels?.[L.role] === "bot";
+      const chat = { id: s.id, title: bot && threadKindOf(s.term.labels) === "general" ? "Shepherd's main chat" : v.title, ...(bot ? {} : { project: v.project }), chat: bot ? ("thread" as const) : ("agent" as const) };
+      // The question that is being looked up isn't its own answer.
+      const asked = s.id === caller ? s.lastUser(400)?.id : undefined;
+      const worker = !!s.term.labels?.[L.dispatcher];
+      if (!s.shelved) await look(chat, [...s.list()], worker, asked);
+      else if (s.sessionId) await look(chat, saidStream(s.provider, s.term.cwd, s.sessionId), worker, asked);
+    }
+    for (const a of this.state.state.archived) {
+      if (!a.sessionId || !(a.provider in PROVIDERS) || (a.provider as string) === "shell" || (only && a.id !== only)) continue;
+      // Looking for a transcript that is gone reads whole folders: the rest of the core in between.
+      await new Promise((r) => setImmediate(r));
+      if (p.gone?.()) return [];
+      await look({ id: a.id, title: a.title, project: a.role === "bot" ? undefined : projectName(a.cwd), chat: a.role === "bot" ? "thread" : "agent", archived: true }, saidStream(a.provider as any, a.cwd, a.sessionId), !!a.dispatcher);
+    }
+    return out.sort((x, y) => (Date.parse(y.ts ?? "") || 0) - (Date.parse(x.ts ?? "") || 0)).slice(0, limit);
+  }
+
   async search(q: string, limit = 40): Promise<{ id: string; title: string; item: string; kind: "user" | "assistant"; snippet: string; ts?: string }[]> {
     const exact = /^".+"$/.test(q.trim());
     const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
@@ -5859,9 +5958,9 @@ export class AgentManager extends EventEmitter {
     if (s.term.state !== "live") await this.resume(s.id);
     const st = this.viewState(s);
     // (A question has its turn to itself: not while a command of the last one still runs.)
-    const queued = st === "working" || st === "blocked" || st === "starting" || (isQuestion(body) && this.waitsOnHelpers(s));
+    let queued = st === "working" || st === "blocked" || st === "starting" || (isQuestion(body) && this.waitsOnHelpers(s));
     if (queued) this.queueMessage(s.id, body);
-    else await this.send(s.id, body);
+    else queued = !!((await this.send(s.id, body)) as { queued?: boolean } | undefined)?.queued;
     const t = this.threadRefs().find((x) => x.id === s.id);
     return { thread: s.id, title: t?.kind === "general" ? "Shepherd" : this.view(s).title, queued };
   }
@@ -5961,7 +6060,15 @@ export class AgentManager extends EventEmitter {
   /** Before a turn that is no news for the user: a reply to them they haven't seen stays marked. */
   private keepUnread(s: Session, text: string) {
     if (s.term.labels?.[L.role] !== "bot" || (s.term.turn ?? 0) <= (this.state.state.seenTurn[s.id] ?? 0) || this.answersAsk(s)) return;
-    if (isQuestion(text) || this.awaited(s.id, newsFrom(text))) this.markUnread(s.id);
+    // What said there is nothing to report is no reply to read. (The same one again: its transcript is behind,
+    // and the turn since was another.)
+    const { hush, item } = this.hushed(s);
+    if (hush === "quiet" && item !== s.quietItem) {
+      s.quietItem = item;
+      this.state.state.seenTurn[s.id] = s.term.turn ?? 0;
+      return;
+    }
+    if (isQuestion(text) || routineOf(text) || this.awaited(s.id, newsFrom(text))) this.markUnread(s.id);
   }
   private awaited(thread: string, worker: string | undefined): boolean {
     return !!worker && !!this.state.state.asks?.some((a) => a.to === thread && a.workers?.some((x) => sameWorker(x, worker)));
@@ -5974,6 +6081,44 @@ export class AgentManager extends EventEmitter {
     if (!last?.text) return false;
     if (isQuestion(last.text)) return true;
     return this.awaited(s.id, newsFrom(last.text));
+  }
+
+  /** Whether a thread's latest turn is a routine's with nothing to tell the user, or a reminder's, which
+   * always has (see AgentView.hush). */
+  private hushed(s: Session, now = Date.now()): { hush?: "quiet" | "wait"; reminding?: true; item?: string } {
+    if (s.term.labels?.[L.role] !== "bot") return {};
+    let said: string | undefined;
+    let item: string | undefined;
+    for (let i = s.order.length - 1, n = 0; i >= 0 && n < 400; i--, n++) {
+      const it = s.items.get(s.order[i]!);
+      if (it?.kind === "assistant" && it.text?.trim() && said === undefined) (said = it.text), (item = it.id);
+      if (it?.kind !== "user") continue;
+      const r = routineOf(it.text);
+      if (!r) return {};
+      if (r.once) return { reminding: true };
+      if (isQuietReply(said)) return { hush: "quiet", item };
+      // A turn may end before its last words are read; one with none at all is news of its own.
+      const still = now - Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs);
+      return this.viewState(s) === "working" || still < (said === undefined ? 10_000 : 3_000) ? { hush: "wait" } : {};
+    }
+    return {};
+  }
+  private hushWas = new Map<string, string>();
+  /** The bot's threads as time settles them: a routine's turn becomes news, or is over and read. */
+  private followHush(now = Date.now()) {
+    for (const s of this.botSessions()) {
+      const { hush, item } = this.hushed(s, now);
+      const turn = s.term.turn ?? 0;
+      const st = this.viewState(s);
+      if (hush === "quiet" && item !== s.quietItem && turn > (this.state.state.seenTurn[s.id] ?? 0) && st !== "working" && st !== "starting" && now - Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs) >= 3_000) {
+        s.quietItem = item;
+        this.state.state.seenTurn[s.id] = turn;
+        this.state.save();
+      }
+      const is = `${hush ?? ""}`;
+      if ((this.hushWas.get(s.id) ?? "") !== is) this.markDirty(s.id);
+      this.hushWas.set(s.id, is);
+    }
   }
 
   /** Answers on their way back, and when to try one again that didn't get there. */
@@ -6423,7 +6568,15 @@ export class AgentManager extends EventEmitter {
       st.routinesCheckedAt = now;
       // Saved when something ran (runRoutine saves); otherwise kept in memory: last.at and the
       // today-only rule already stop a run twice or late.
-      for (const r of due) await this.runRoutine(r.id, now);
+      // (One deleted or failing meanwhile doesn't keep the others from going.)
+      for (const r of due) await this.runRoutine(r.id, now, true).catch((e) => this.emit("log", `routine: ${e.message}`));
+      // A reminder that has gone is only a record: it leaves the list after a week.
+      const kept = (st.routines ?? []).filter((r) => !(r.schedule.kind === "once" && !r.enabled && r.last?.ok && now - r.last.at > ONCE_KEPT_MS));
+      if (kept.length !== (st.routines ?? []).length) {
+        st.routines = kept;
+        this.state.save();
+        this.emit("routines", {});
+      }
       await this.tickResumes(now);
       await this.tickNotes(now).catch((e) => this.emit("log", `notes: ${e.message}`));
       await this.tickDream(now).catch((e) => this.emit("log", `dream: ${e.message}`));
@@ -6437,18 +6590,32 @@ export class AgentManager extends EventEmitter {
     return (this.state.state.routines ?? []).map((r) => ({ ...r, next: r.enabled ? nextRun(r.schedule, now, r.last?.at, r.createdAt) : undefined }));
   }
 
-  saveRoutine(p: { id?: string; title?: string; prompt?: string; schedule?: unknown; enabled?: boolean }) {
+  saveRoutine(p: { id?: string; title?: string; prompt?: string; schedule?: unknown; enabled?: boolean; thread?: string }) {
     const list = (this.state.state.routines ??= []);
     const old = p.id ? list.find((r) => r.id === p.id) : undefined;
     if (p.id && !old) throw new Error("That routine is gone.");
     const schedule = p.schedule === undefined && old ? old.schedule : cleanSchedule(p.schedule);
     if (!schedule) throw new Error("Choose when it runs: a time like 09:00, or every 5 minutes or more.");
-    const title = String(p.title ?? old?.title ?? "").trim().slice(0, 80);
+    const moved = !old || JSON.stringify(old.schedule) !== JSON.stringify(schedule);
+    const gone = !!old && old.schedule.kind === "once" && !old.enabled && !!old.last?.ok;
+    // Given a new time, a reminder is meant to go, and one that has gone is a routine again.
+    const enabled = p.enabled ?? (moved && (gone || schedule.kind === "once") ? true : old?.enabled ?? true);
+    // (One that has gone can be renamed; to go again it needs a new time.)
+    if (schedule.kind === "once" && enabled && schedule.at <= Date.now() && (moved || !old?.enabled)) throw new Error("That time has passed. Choose a later one.");
+    const title = String(p.title ?? old?.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
     const prompt = String(p.prompt ?? old?.prompt ?? "").trim();
+    if (prompt.length > 4000) throw new Error("That prompt is too long: 4,000 characters at most.");
     if (!title) throw new Error("Give the routine a name.");
     if (!prompt) throw new Error("Say what the bot should do.");
     if (/^\s*!/.test(prompt)) throw new Error("A routine's prompt can't start with “!” (that runs a shell command).");
-    const r: Routine = { id: old?.id ?? randomUUID(), title, prompt: prompt.slice(0, 4000), schedule, enabled: p.enabled ?? old?.enabled ?? true, last: old?.last, createdAt: old?.createdAt ?? Date.now() };
+    const r: Routine = { id: old?.id ?? randomUUID(), title, prompt: prompt.slice(0, 4000), schedule, enabled, ...(old?.thread ?? p.thread ? { thread: old?.thread ?? p.thread } : {}), last: (schedule.kind === "once" || gone) && moved ? undefined : old?.last, createdAt: old?.createdAt ?? Date.now() };
+    // One that waits for its thread waits on, in its new words; moved or switched off, it doesn't go.
+    if (old && !moved && enabled) {
+      if (old.queued) r.queued = true;
+      if (old.told) r.told = true;
+      for (const [thread, waiting] of Object.entries(this.state.state.queue ?? {}))
+        for (const m of waiting) if (routineOf(m.text)?.short === r.id.slice(0, 8)) (m.text = routineNote(r, Date.now())), this.markDirty(thread);
+    } else if (old) this.dropQueuedRoutine(old.id);
     if (old) list.splice(list.indexOf(old), 1, r);
     else list.push(r);
     this.state.save();
@@ -6456,28 +6623,151 @@ export class AgentManager extends EventEmitter {
     return r;
   }
 
+  /** Its message out of every queue. */
+  private dropQueuedRoutine(id: string) {
+    for (const [thread, list] of Object.entries(this.state.state.queue ?? {}))
+      for (const m of list) if (routineOf(m.text)?.short === id.slice(0, 8)) this.unqueue(thread, m.key);
+  }
+  /** A reminder whose thread was busy is over once it is out of the queue: read by the thread, or taken out by
+   * the user, who was told of it when it came. One archived with its thread comes due again (see archive). */
+  private followReminders(now = Date.now()) {
+    let changed = false;
+    for (const r of this.state.state.routines ?? []) {
+      const mine = (text: string | undefined) => routineOf(text)?.short === r.id.slice(0, 8);
+      if (r.last?.unsure) {
+        // It was typed, or not: the chat says.
+        const s = this.sessions.get(r.last.unsure);
+        const at = r.last.at;
+        const there = !!s && [...s.items.values()].some((it) => it.kind === "user" && mine(it.text) && (!it.ts || Date.parse(it.ts) >= at - 60_000));
+        if (!there && now - at < 2 * 60_000) continue;
+        r.last = there ? { at, ok: true } : { at, ok: false, error: r.last.error };
+        if (there && r.schedule.kind === "once") r.enabled = false;
+        changed = true;
+      }
+      if (!r.queued) continue;
+      const thread = Object.entries(this.state.state.queue ?? {}).find(([, l]) => l.some((m) => mine(m.text)))?.[0];
+      const s = thread ? this.sessions.get(thread) : undefined;
+      if (thread) {
+        // Its CLI ended while it waited: woken for it, as it would have been had it ended before.
+        if (s && s.term.state !== "live" && !s.waking && now >= (this.wokenFor.get(r.id)?.next ?? 0)) {
+          // (One that can't start is tried less and less often, up to an hour apart.)
+          const wait = Math.min(3_600_000, (this.wokenFor.get(r.id)?.wait ?? 30_000) * 2);
+          this.wokenFor.set(r.id, { next: now + wait, wait });
+          void Promise.resolve(this.resume(s.id)).catch((e) => this.emit("log", `reminder: ${e.message}`));
+        }
+        continue;
+      }
+      // (On its way out of the queue: it comes back there if it can't be sent.)
+      if (this.botSessions().some((b) => b.flushingQueue)) continue;
+      this.wokenFor.delete(r.id);
+      delete r.queued;
+      r.enabled = false;
+      changed = true;
+    }
+    if (!changed) return;
+    this.state.save();
+    this.emit("routines", {});
+  }
+  private wokenFor = new Map<string, { next: number; wait: number }>();
+
   removeRoutine(id: string) {
+    this.dropQueuedRoutine(id);
     this.state.state.routines = (this.state.state.routines ?? []).filter((r) => r.id !== id);
     this.state.save();
     this.emit("routines", {});
   }
 
+  private sendingRoutines = new Set<string>();
   /** Send a routine's prompt to the bot now (started if it isn't running); queued while it works. */
-  async runRoutine(id: string, now = Date.now()) {
+  async runRoutine(id: string, now = Date.now(), due = false) {
     const r = (this.state.state.routines ?? []).find((x) => x.id === id);
     if (!r) throw new Error("That routine is gone.");
-    try {
-      const bot = await this.ensureBot();
-      const text = `Routine “${r.title}”: ${r.prompt}`;
-      if (bot.state === "working" || bot.state === "blocked" || bot.state === "starting") this.queueMessage(bot.id, text);
-      else await this.send(bot.id, text);
-      r.last = { at: now, ok: true };
-    } catch (e) {
-      r.last = { at: now, ok: false, error: (e as Error).message };
+    // A second press on Run Now while the first goes, or just after.
+    if (this.sendingRoutines.has(id) || (!due && r.last?.ok && now >= r.last.at && now - r.last.at < 2_000)) return r.last ?? { at: now, ok: true };
+    this.sendingRoutines.add(id);
+    // The user hears of a reminder at its time, whatever Shepherd is at (and once, when sending it is tried again).
+    if (due && r.schedule.kind === "once" && !r.told) {
+      r.told = true;
+      this.emit("reminder", { id: r.id, title: r.title, thread: r.thread && this.sessions.has(r.thread) ? r.thread : this.bot()?.id });
     }
+    let last: Routine["last"];
+    let queued = false;
+    let to: string | undefined;
+    try {
+      // Where it was asked for, while that thread is there; else the main chat.
+      const own = r.thread ? this.botSessions().find((s) => s.id === r.thread) : undefined;
+      const s = own ?? this.need((await this.ensureBot()).id);
+      to = s.id;
+      // Its last run still waits for the thread: once is enough.
+      queued = !!this.state.state.queue?.[s.id]?.some((m) => routineOf(m.text)?.short === r.id.slice(0, 8));
+      // (Waiting there since its CLI ended: nothing else may wake it.)
+      if (queued && s.term.state !== "live") await this.resume(s.id);
+      queued ||= (await this.typeIntoThread(s, routineNote(r, now))).queued;
+      last = { at: now, ok: true };
+    } catch (e) {
+      last = { at: now, ok: false, error: (e as Error).message, ...(to && (e as HcError).kind === "timeout" ? { unsure: to } : {}) };
+    } finally {
+      this.sendingRoutines.delete(id);
+    }
+    // As it is now: it may have been changed, or deleted, while it went.
+    const cur = (this.state.state.routines ?? []).find((x) => x.id === id);
+    if (cur?.schedule.kind === "once") {
+      // (One tried before its time still comes then; so does one given a new time meanwhile.)
+      if (now >= cur.schedule.at && JSON.stringify(cur.schedule) === JSON.stringify(r.schedule)) {
+        cur.last = last;
+        if (last.ok && queued) cur.queued = true;
+        else if (last.ok) cur.enabled = false;
+      }
+    } else if (cur) cur.last = last;
     this.state.save();
     this.emit("routines", {});
-    return r.last;
+    return last;
+  }
+
+  /** `ade routine …`: Shepherd makes, changes and removes routines for the user. One made in a project's
+   * or a topic's thread comes back there. */
+  async routineCommand(p: Record<string, unknown>) {
+    // (A core just started finds its agents a moment later.)
+    if (typeof p.caller === "string" && !this.agentOfTerminal(p.caller)) await this.foundAgents(5_000);
+    const caller = this.agentOfTerminal(typeof p.caller === "string" ? p.caller : undefined);
+    const thread = caller ? this.threadRefs().find((t) => t.id === caller) : undefined;
+    if (caller && !thread) throw new HcError("Only Shepherd makes routines. Say in your reply what should happen when, and it can.", "refused");
+    const now = Date.now();
+    const row = (r: Routine) => {
+      const to = r.thread ? this.threadRefs().find((t) => t.id === r.thread) : undefined;
+      return {
+        id: r.id,
+        title: r.title,
+        when: routineWhen(r.schedule),
+        on: r.enabled,
+        ...(r.queued ? { waiting: "it has come, and waits for its thread to be free" } : r.enabled ? { next: stamp(nextRun(r.schedule, now, r.last?.at, r.createdAt)) } : {}),
+        ...(r.last ? { last: `${stamp(r.last.at)}${r.last.ok ? "" : `, failed: ${r.last.error ?? "unknown"}`}` } : {}),
+        thread: !to || to.kind === "general" ? "main" : to.project ?? to.title,
+        prompt: r.prompt,
+      };
+    };
+    const all = this.state.state.routines ?? [];
+    if (p.verb === "list") return { now: stamp(now), routines: all.map(row) };
+    const words = (k: string) => (typeof p[k] === "string" && (p[k] as string).trim() ? (p[k] as string).trim() : undefined);
+    const schedule = scheduleOf(p, now);
+    if (p.verb === "add") {
+      if (!schedule) throw new Error("Say when: --at, --in, --every, --daily, --weekdays or --weekly.");
+      const prompt = words("prompt");
+      if (!prompt) throw new Error("Say what you should do at that time.");
+      return { now: stamp(now), ...row(this.saveRoutine({ title: words("title") ?? prompt.split("\n")[0]!.slice(0, 60), prompt, schedule, thread: thread && thread.kind !== "general" ? thread.id : undefined })) };
+    }
+    const id = words("id") ?? "";
+    const hits = id.length >= 4 ? all.filter((r) => r.id.startsWith(id)) : [];
+    if (hits.length !== 1) throw new HcError(hits.length ? `“${id}” matches ${hits.length} routines; give more of the id.` : `No routine “${id}”. \`ade routine list\` has their ids.`, "not_found");
+    const r = hits[0]!;
+    if (p.verb === "remove") {
+      this.removeRoutine(r.id);
+      return { removed: true, id: r.id, title: r.title };
+    }
+    if (p.verb !== "edit") throw new Error("ade routine: list, add, edit or remove.");
+    const enabled = p.on === true ? true : p.off === true ? false : undefined;
+    if (!schedule && enabled === undefined && !words("title") && !words("prompt")) throw new Error("Say what to change: a time, --title, --prompt, --on or --off.");
+    return { now: stamp(now), ...row(this.saveRoutine({ id: r.id, title: words("title"), prompt: words("prompt"), ...(schedule ? { schedule } : {}), ...(enabled === undefined ? {} : { enabled }) })) };
   }
 
   // ---- Shepherd's nightly dream (see dream.ts) ---------------------------------------------

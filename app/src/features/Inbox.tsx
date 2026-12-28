@@ -7,6 +7,8 @@ import { glides, reduced, WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
 import { clockTime, isDreamItem, stripFeed } from "../lib/format";
+import { isQuietReply, queuedText, routineHead, routineNote, routinesMade, type Made } from "../lib/routines";
+import { QuietChecks, RoutineCard } from "./BotHub";
 import { isDecisionRequest } from "../lib/decisions";
 import { newsOf, shapeOf, type News } from "../lib/report";
 import { NewsLine, quoteFor, ReportBody } from "./Report";
@@ -22,7 +24,7 @@ import { markdownClasses } from "../ui/markdown";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
-import { askHead, AskLine, askThread, AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
+import { expanded, toggle, askHead, AskLine, askThread, AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
 import { Presence } from "../ui/Presence";
 import { autoTranslate, languageLabel, originalOf, shownText as readText } from "../translate";
 
@@ -30,7 +32,9 @@ import { autoTranslate, languageLabel, originalOf, shownText as readText } from 
 export type InboxSource = { id: string; title: string; general: boolean; items: readonly ChatItem[]; working?: boolean; /** How its questions to other threads stand. */ asked?: ReturnType<typeof askStates> };
 export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[]; attached?: number }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
+  /** Routines that had nothing to report, one after another: one line for all of them. */
+  | { kind: "quiet"; key: string; thread: string; title: string; general: boolean; text: ""; names: string[]; times: number; /** What was said on the way all the same. */ said: { text: string; ts?: string }[]; /** It ended without a word. */ mute?: true; ts?: string }
+  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; /** Routines made or changed in this turn. */ routines?: Made[]; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
 const MOVING = /^\s*\[ADE\] Your notes move/;
@@ -44,6 +48,9 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     let last = 0;
     let workers: string[] = [];
     let asks: Asked[] = [];
+    let routines: Made[] = [];
+    /** The routine whose turn this is, and where its bubbles begin. */
+    let routine: { id: string; title: string; from: number; once: boolean } | undefined;
     const asked = src.asked ?? askStates(src.items, undefined, true);
     let from: { name: string; thread?: string } | undefined;
     let tag: string | undefined;
@@ -62,17 +69,27 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     const settle = () => {
       if (last_) last_.whole = true;
       if (news && last_ && !waiting && shapeOf(lastItem!, news)) (last_.news = news), delete last_.tag;
+      // A routine's turn that ended with nothing said: known here at least.
+      if (routine && all.length === routine.from && !workers.length && !asks.length && !routines.length) push({ kind: "quiet", key: `${src.id}:${routine.id}:mute`, ...base, text: "", names: [routine.title], times: 1, said: [], mute: true });
+      routine = undefined;
       waiting = !!news && !last_;
       news = last_ = undefined;
     };
     for (const it of src.items) {
       if (it.kind === "user") {
         // Its turn ended with nothing said: what it asked isn't the next reply's.
-        if (asks.length) push({ kind: "reply", key: `${src.id}:${it.id}:asks`, ...base, text: "", workers: [], asks });
+        if (asks.length || routines.length) push({ kind: "reply", key: `${src.id}:${it.id}:asks`, ...base, text: "", workers: [], ...(routines.length ? { routines } : {}), ...(asks.length ? { asks } : {}) });
         asks = [];
+        routines = [];
         settle();
         news = newsOf(it);
         from = undefined;
+        const due = routineNote(it.text);
+        routine = due && { id: it.id, title: due.title, from: all.length, once: due.once };
+        if (due) {
+          tag = routineHead(due);
+          continue;
+        }
         // The nightly dream: its digest is a result, tagged as the dream's.
         if (isDreamItem(it)) {
           tag = "Dream";
@@ -99,12 +116,30 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(images.length ? { images } : {}), ...(attached ? { attached } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
+        if (routine && !routine.once && isQuietReply(it.text) && !workers.length && !asks.length && !routines.length) {
+          // What it said on the way ("Checking…") goes too; what it started stays.
+          const began = all.slice(routine.from).findIndex((x) => x.b.kind !== "reply" || x.b.workers.length || x.b.asks?.length || x.b.routines?.length);
+          const said = began < 0 ? all.splice(routine.from).map((x) => ({ text: x.b.text, ts: x.b.ts })) : [];
+          const before = all.at(-1)?.b;
+          if (before?.kind === "quiet" && !before.mute && before.thread === src.id) {
+            before.times++;
+            if (!before.names.includes(routine.title)) before.names.push(routine.title);
+            before.said.push(...said);
+            before.ts = it.ts;
+          } else push({ kind: "quiet", key: `${src.id}:${it.id}`, ...base, text: "", names: [routine.title], times: 1, said, ts: it.ts });
+          routine = undefined;
+          last_ = undefined;
+          tag = from = undefined;
+          continue;
+        }
         lastItem = it;
-        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(asks.length ? { asks } : {}), ...(tag ? { tag } : {}), ...(from ? { from } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
+        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(routines.length ? { routines } : {}), ...(asks.length ? { asks } : {}), ...(tag ? { tag } : {}), ...(from ? { from } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
         workers = [];
         asks = [];
+        routines = [];
         tag = from = undefined;
       } else if (it.kind === "tool") {
+        for (const made of routinesMade(it)) routines = [...routines.filter((r) => r.id !== made.id), made];
         const w = dispatchOf(it);
         if (w && !workers.includes(w)) workers = [...workers, w];
         const put = asksOf(it);
@@ -113,7 +148,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     }
     if (!src.working) settle();
     // Workers dispatched in a turn that hasn't replied yet: their own bubble.
-    if (workers.length || asks.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers, ...(asks.length ? { asks } : {}) });
+    if (workers.length || asks.length || routines.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers, ...(routines.length ? { routines } : {}), ...(asks.length ? { asks } : {}) });
   });
   all.sort((x, y) => x.at - y.at || x.src - y.src || x.n - y.n);
   return all.map((x) => x.b);
@@ -292,12 +327,12 @@ export function InboxView(props: { agentId: string; inset?: number }) {
           <View class={`${COLUMN()} gap-4`}>
           <Each of={queued()} key={(x) => `${x.thread.id}:${x.q.key}`}>
             {(x) => (
-              <View class="max-w-[80%] gap-1.5 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)}: ${splitQuote(x().q.text).text}`}>
+              <View class="max-w-[80%] gap-1.5 self-end rounded-[14px] border border-dashed border-line px-4 py-2.5" accessibilityLabel={`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)}: ${queuedText(splitQuote(x().q.text).text)}`}>
                 <Text class="text-[12px] text-faint">{`Queued for ${x().thread.id === props.agentId ? "Shepherd" : threadLabel(x().thread)} · sent when its turn ends`}</Text>
                 <If when={splitQuote(x().q.text).quote}>
                   <QuoteBlock text={splitQuote(x().q.text).quote!} />
                 </If>
-                <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{originalOf(x().thread.id, x().q.key)?.original ?? splitQuote(x().q.text).text}</Text>
+                <Text class={`select-text text-muted-foreground ${chatTextClass()}`}>{originalOf(x().thread.id, x().q.key)?.original ?? queuedText(splitQuote(x().q.text).text)}</Text>
                 <View class="flex-row justify-end gap-3">
                   <View role="button" focusable onPress={() => void removeQueued(x().thread.id, x().q.key)} accessibilityLabel="Remove" class="rounded-[6px] px-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
                     <Text class="text-[12px] text-muted-foreground">Remove</Text>
@@ -335,7 +370,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     >
       {(b) => (
         <View class={`${COLUMN()} pb-4`}>
-          {b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onQuote={toQuoted} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />}
+          {b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onQuote={toQuoted} /> : b().kind === "quiet" ? <QuietLine b={b() as Extract<InboxBubble, { kind: "quiet" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />}
         </View>
       )}
     </List>
@@ -450,7 +485,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
     </View>
   );
   return (
-    <If when={!shape() || props.b.workers.length > 0} else={
+    <If when={!shape() || props.b.workers.length > 0 || !!props.b.routines?.length} else={
       <If when={shape() === "card" || !!props.b.asks?.length} else={<NewsLine thread={props.b.thread} text={readText(props.b.key, props.b.text)} news={props.b.news!} ts={props.b.ts} onLink={onLink} />}>
         <View class={`overflow-hidden rounded-[14px] border ${replying() ? "border-primary" : "border-border"} bg-card`}>
           <Flash id={props.b.key} />
@@ -472,7 +507,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           </If>
           <If when={props.b.tag}>
             <If when={!props.b.from} else={<FromTag b={props.b} />}>
-              <Text class="text-[12px] text-faint">{`${props.b.general ? "" : "· "}${props.b.tag}`}</Text>
+              <Text class="min-w-0 shrink text-[12px] text-faint" style={{ numberOfLines: 1 }}>{`${props.b.general ? "" : "· "}${props.b.tag}`}</Text>
             </If>
           </If>
         </View>
@@ -495,11 +530,16 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           </Each>
         </View>
       </If>
+      <If when={props.b.routines?.length}>
+        <View class={`gap-0.5 ${props.b.text ? "border-t border-line pt-1.5" : ""}`}>
+          <Each of={props.b.routines!} key={(r) => r.id}>{(r) => <RoutineCard made={r()} here={props.b.thread} />}</Each>
+        </View>
+      </If>
       <If when={props.b.asks?.length}>
         <AsksPart asks={props.b.asks!} />
       </If>
       <If when={props.b.text}>
-        <View class={`flex-row items-center justify-between ${props.b.asks?.length || props.b.workers.length ? "" : "border-t border-line pt-1.5"}`}>
+        <View class={`flex-row items-center justify-between ${props.b.asks?.length || props.b.workers.length || props.b.routines?.length ? "" : "border-t border-line pt-1.5"}`}>
           <View class="flex-row items-center gap-2">
             {/* A reply asking the user to decide: waiting until read (here, on a phone, or by the bot). */}
             <If when={props.b.decision}>
@@ -532,6 +572,25 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
       </If>
     </View>
     </If>
+  );
+}
+
+/** Routines that ran and had nothing to say: a small line, as the dream's, however many in a row. */
+function QuietLine(props: { b: Extract<InboxBubble, { kind: "quiet" }> }) {
+  // (Kept by the line's key: the row is made again when more arrives.)
+  const key = () => `quiet:${props.b.key}`;
+  const open = () => !!expanded()[key()];
+  const more = () => props.b.said.length > 0;
+  return (
+    <View class="gap-1.5">
+      <Flash id={props.b.key} />
+      <QuietChecks names={props.b.names} times={props.b.times} ts={props.b.ts} mute={props.b.mute} center open={open()} onPress={more() ? () => toggle(key()) : undefined} />
+      <If when={open() && more()}>
+        <View class="max-w-[80%] gap-1 self-center">
+          <Each of={props.b.said} key="index">{(s) => <Text class="select-text text-[12px] leading-[17px] text-muted-foreground">{[clockTime(s().ts), s().text].filter(Boolean).join("  ")}</Text>}</Each>
+        </View>
+      </If>
+    </View>
   );
 }
 

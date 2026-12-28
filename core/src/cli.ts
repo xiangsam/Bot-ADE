@@ -1,13 +1,14 @@
 // `ade`: ADE from a shell, for the personal bot (and the user). It talks to the running ADE core
 // over $ADE_HOME/core.sock and prints JSON.
 //   ade overview | dispatch | inspect | message | answer | archive | worktrees | projects | machines
-//       | threads | thread read | thread ask | thread send | thread route | decisions [read]
+//       | routine | search | threads | thread read | thread ask | thread send | thread route | decisions [read]
 // Ids of agents on another machine start with it ("buildbox:1a2b3c4d").
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { readFileSync } from "node:fs";
 import { cliPath, projectKey, socketPath } from "./bot.ts";
+import { WHEN_FLAGS } from "./routines.ts";
 import { mailCall } from "./swarm.ts";
 
 const USAGE = `usage:
@@ -31,6 +32,12 @@ const USAGE = `usage:
   ade instructions <project>
   ade instructions <project> suggest "<one rule>"
   ade profiles
+  ade routine list
+  ade routine add --title "<name>" <when> "<what to do then>"
+  ade routine edit <id> [<when>] [--title "<name>"] [--prompt "<what to do then>"] [--on|--off]
+  ade routine remove <id>
+    <when>: --at "2026-12-31 09:00" | --in 20m | --daily 09:00 | --weekdays 09:00 | --weekly "mon,thu 09:00" | --every 2h
+  ade search "<words>" [--in <id>] [--limit 20]
   ade swarm …   (in a swarm: see \`ade swarm\`)
   ade arch …    (a project's architecture map: see \`ade arch\`)`;
 
@@ -49,11 +56,12 @@ A text of - is read from stdin.`;
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
   const flags: Record<string, string | true> = {};
   const rest: string[] = [];
-  const bool = new Set(["worktree", "no-project", "full", "all", "later"]);
+  const bool = new Set(["worktree", "no-project", "full", "all", "later", "on", "off"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--") && a.length > 2) {
-      const [k, v] = a.slice(2).split("=", 2);
+      const eq = a.indexOf("=");
+      const [k, v] = eq < 0 ? [a.slice(2)] : [a.slice(2, eq), a.slice(eq + 1)];
       if (v !== undefined) flags[k] = v;
       else if (bool.has(k) || i + 1 >= argv.length || argv[i + 1].startsWith("--")) flags[k] = true;
       else flags[k] = argv[++i];
@@ -130,6 +138,17 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
       if (rest[1] === "suggest") return { m: "cli.suggestRule", p: { project, text: need(rest.slice(2).join(" ").trim(), "the rule") } };
       throw new Error(`Only the user changes a project's instructions; suggest one with: ade instructions ${project} suggest "<one rule>"`);
     }
+    case "search":
+      return { m: "cli.search", p: { q: need(rest.join(" ").trim(), "what to look for"), ...(typeof flags.in === "string" ? { in: flags.in } : {}), limit: Math.max(1, Math.min(50, Number(flags.limit) || 20)), caller: env.HC_TERMINAL_ID } };
+    case "routine": {
+      const [verb, ...words] = rest;
+      const p: Record<string, unknown> = { verb: need(verb, "list, add, edit or remove"), caller: env.HC_TERMINAL_ID };
+      for (const k of [...WHEN_FLAGS, "title", "on", "off"]) if (flags[k] !== undefined) p[k] = flags[k];
+      if (verb === "list") return { m: "cli.routine", p };
+      if (verb === "add") return { m: "cli.routine", p: { ...p, prompt: need(words.join(" ").trim() || flags.prompt, "what to do then") } };
+      if (verb === "edit" || verb === "remove") return { m: "cli.routine", p: { ...p, id: need(words[0], "the id"), ...(typeof flags.prompt === "string" ? { prompt: flags.prompt } : verb === "edit" && words.length > 1 ? { prompt: words.slice(1).join(" ") } : {}) } };
+      throw new Error(USAGE);
+    }
     case "profiles":
       return { m: "cli.profiles", p: {} };
     case "decisions":
@@ -189,6 +208,13 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
     default:
       throw new Error(USAGE);
   }
+}
+
+/** Every machine's hits as one list, the newest first, and the machines that couldn't be asked. */
+export function searchAnswer(rows: any[], limit: number) {
+  const hits = rows.filter((r) => !r.notSearched).sort((x, y) => (Date.parse(y.ts) || 0) - (Date.parse(x.ts) || 0));
+  const away = rows.filter((r) => r.notSearched).map((r) => r.machine);
+  return { hits: hits.slice(0, limit).map(({ ts: _, ...h }) => h), ...(hits.length > limit ? { more: hits.length - limit } : {}), ...(away.length ? { notSearched: away } : {}) };
 }
 
 class NoSocket extends Error {
@@ -257,7 +283,11 @@ if (import.meta.main) {
   try {
     const { m, p } = toRequest(process.argv.slice(2));
     if (m === "cli.swarm" && p.text === "-") p.text = readFileSync(0, "utf8");
-    const all = await (m === "cli.swarm" ? swarmCall(p) : call(m, p));
+    let all = await (m === "cli.swarm" ? swarmCall(p) : call(m, p));
+    // Each machine gave its own: the newest of them all.
+    if (m === "cli.search" && Array.isArray(all)) {
+      all = searchAnswer(all, Number(p.limit));
+    }
     const r = m === "bot.overview" ? ofProject(all, parseArgs(process.argv.slice(3)).flags.project) : all;
     process.stdout.write(JSON.stringify(r, null, 2) + "\n");
   } catch (e: any) {

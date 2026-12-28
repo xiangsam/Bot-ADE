@@ -619,6 +619,20 @@ export class Hub {
     }
     // As their events keep them: no machine is waited for.
     if (m === "swarms.list") return this.#allSwarms((await this.#local(m, { ...p }, via)) as any[]);
+    // One chat: only its machine is asked. And a machine gets only the words: the terminal it is asked from is
+    // this Mac's.
+    if (m === "cli.search") {
+      const at = str(p.in) ? split(p.in) : null;
+      if (at) {
+        const link = this.#links.get(at.slug);
+        // (No machine of that name: a thread's title with a colon in it.)
+        if (link && link.state !== "removing") return this.#fanoutOne(link, m, { q: p.q, limit: p.limit, in: at.id }, spec);
+      }
+      const here = this.#local(m, { ...p }, via) as Promise<any[]>;
+      if (str(p.in)) return here;
+      const links = [...this.#links.values()].filter((l) => l.state !== "removing");
+      return (await Promise.all([here, ...links.map((l) => this.#fanoutOne(l, m, { q: p.q, limit: p.limit }, spec))])).flat();
+    }
     // The local answer and the machines' together: the slower of them, not the sum.
     const links = [...this.#links.values()].filter((l) => l.state !== "removing");
     const [local, ...parts] = await Promise.all([this.#local(m, { ...p }, via), ...links.map((l) => this.#fanoutOne(l, m, p, spec))]);
@@ -639,12 +653,16 @@ export class Hub {
         return this.#slice(link);
       }
       try {
-        return await this.#fanoutCall(link, m, p, spec, QUICK.has(m) || m === "agents.list" ? this.#t.quickMs : this.#t.fanoutMs);
+        return await this.#fanoutCall(link, m, p, spec, QUICK.has(m) || m === "agents.list" ? this.#t.quickMs : m === "cli.search" ? this.#t.forwardMs : this.#t.fanoutMs);
       } catch (e: any) {
+        // It answered: there is no such chat there.
+        if (m === "cli.search" && e?.kind === "not_found") throw e;
         this.#o.log(`${link.rec.slug} ${m}: ${e?.message ?? e}`);
       }
     }
     if (m === "agents.list") return this.#slice(link);
+    // Said, so the bot doesn't take its silence for "never said".
+    if (m === "cli.search") return [{ id: link.rec.slug, machine: link.rec.slug, notSearched: true }];
     const cached = CACHED.has(m) ? link.cache.get(m) : undefined;
     return cached ? cached.map((x) => ({ ...x, machineOffline: true })) : [];
   }
@@ -652,8 +670,11 @@ export class Hub {
   async #fanoutCall(link: Link, m: string, p: any, spec: MethodSpec, timeoutMs: number): Promise<any[]> {
     const t = link.tunnel!;
     let r: unknown;
+    // One given long is checked on the way: a dead link doesn't hold the others' answers all that time.
+    const stall = timeoutMs > this.#t.fanoutMs ? setTimeout(() => this.#probe(link, t), this.#t.stallMs) : undefined;
+    stall?.unref?.();
     try {
-      r = await t.call(m, this.#strip(link, spec, p), { timeoutMs });
+      r = await t.call(m, this.#strip(link, spec, p), { timeoutMs }).finally(() => clearTimeout(stall));
     } catch (e: any) {
       // Too slow for a list: is the link itself still there?
       if (e?.kind === "timeout") this.#probe(link, t);

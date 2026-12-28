@@ -2,9 +2,10 @@
 // needs them, finishes or fails, and the count of agents waiting on the Dock icon.
 import { effect, Notifications } from "nsh";
 import type { WindowRef } from "nsh/desktop";
-import type { Agent, AgentState, Swarm } from "../lib/core";
+import { core, type Agent, type AgentState, type Swarm } from "../lib/core";
+import { tr } from "../lib/i18n";
 import { leadsSwarm, swarmAsks, swarmOf, swarms, workerIn } from "../lib/swarms";
-import { agents, needsUser, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId, closeSettings, settingsWindow, archShown } from "../store";
+import { agents, botAgent, needsUser, isManagedAgent, isRemote, machineName, notifyOn, sectionOf, select, selectedAgentId, closeSettings, settingsWindow, archShown } from "../store";
 
 export interface AttentionNote {
   id: string;
@@ -42,7 +43,7 @@ export function attentionNotes(
       out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
     } else if (a.state === "error") {
       out.push({ id, title: `${title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
-    } else if (a.state === "done" && (was === "working" || was === "blocked") && !isManagedAgent(a) && !a.swarm?.quiet && !a.answering) {
+    } else if (a.state === "done" && (was === "working" || was === "blocked") && !isManagedAgent(a) && !a.swarm?.quiet && !a.answering && !a.hush && !a.reminding) {
       // Shepherd's workers (dispatched, or handed over) finish quietly: it reports them in the Inbox.
       out.push({ id, title: `${title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
     }
@@ -68,6 +69,14 @@ export function swarmNotes(prev: Map<string, string>, next: readonly Swarm[], lo
 /** The Dock badge: agents waiting on the user, plus finished work not yet looked at. */
 export const badgeCount = (list: readonly Agent[]) => list.filter((a) => needsUser(a) || sectionOf(a) === "review").length;
 
+/** The states as last seen, for the next look. A routine's turn may end a moment before its words are read:
+ * it counts as over once they say whether there is news. */
+export function remember(prev: Map<string, AgentState>, list: readonly Agent[]) {
+  const was = new Map(prev);
+  prev.clear();
+  for (const a of list) prev.set(a.id, a.hush && a.state === "done" ? (was.get(a.id) ?? a.state) : a.state);
+}
+
 /** Starts notifications and the Dock badge for `win`. Call once, while the root renders. */
 export function startAttention(win: WindowRef) {
   const prev = new Map<string, AgentState>();
@@ -85,8 +94,7 @@ export function startAttention(win: WindowRef) {
   effect(() => {
     const list = agents();
     const notes = [...attentionNotes(prev, list, looking), ...swarmNotes(asked, swarms(), looking)];
-    prev.clear();
-    for (const a of list) prev.set(a.id, a.state);
+    remember(prev, list);
     if (!notes.length) return;
     allowed().then((p) => {
       for (const n of notes) {
@@ -95,6 +103,15 @@ export function startAttention(win: WindowRef) {
         if (p === "granted") Notifications.show({ id: n.id, title: n.title, body: n.body, silent: !notifyOn("sound") }).catch(() => {});
         else if (n.urgent) win.requestAttention();
       }
+    });
+  });
+
+  // A reminder is told at its time in its own name, whatever Shepherd is at and whether or not finished agents are
+  // told of: the user asked for this one.
+  core.on("reminder", (r: { id: string; title: string; thread?: string }) => {
+    void allowed().then((p) => {
+      if (p === "granted") Notifications.show({ id: `reminder:${r.id}:${r.thread ?? ""}`, title: tr("Reminder"), body: clipLine(r.title), silent: !notifyOn("sound") }).catch(() => {});
+      else win.requestAttention();
     });
   });
 
@@ -108,11 +125,13 @@ export function startAttention(win: WindowRef) {
 
   try {
     return Notifications.on("press", ({ id }) => {
-      if (!id.startsWith("agent:")) return;
+      // (A reminder's has an id of its own, or two at once would show as one.)
+      const agent = id.startsWith("agent:") ? id.slice("agent:".length) : id.startsWith("reminder:") ? id.split(":").slice(2).join(":") || botAgent()?.id : undefined;
+      if (!agent) return;
       win.show();
       win.focus();
       closeSettings();
-      select(id.slice("agent:".length));
+      select(agent);
     });
   } catch {
     return () => {};

@@ -11,7 +11,7 @@ import { checkUrl, EVENTS, METHODS, ns, split, remoteSwarm, remoteAgent } from "
 const stub: any = { list: () => [], on() {}, off() {} };
 const handlerNames = [...Object.keys(portableHandlers(stub, { dispatcher: () => undefined })), ...Object.keys(macHandlers(stub, { version: "0", logDir: "/" }))];
 /** main.ts's CLI_METHODS. */
-const CLI = ["hello", "bot.overview", "agents.inspect", "agents.answer", "cli.dispatch", "cli.message", "cli.archive", "cli.threads", "cli.threadRead", "cli.threadRoute", "cli.threadSend", "cli.threadAsk", "cli.rules", "cli.suggestRule", "cli.decisions", "cli.decisionsRead", "cli.profiles", "worktrees.list", "worktrees.branches", "projects.list", "machines.list", "cli.swarm"];
+const CLI = ["hello", "bot.overview", "agents.inspect", "agents.answer", "cli.dispatch", "cli.message", "cli.archive", "cli.threads", "cli.threadRead", "cli.threadRoute", "cli.threadSend", "cli.threadAsk", "cli.rules", "cli.suggestRule", "cli.decisions", "cli.decisionsRead", "cli.profiles", "cli.routine", "cli.search", "worktrees.list", "worktrees.branches", "projects.list", "machines.list", "cli.swarm"];
 
 test("every handler has a row, and every row names a handler, machines.* or tunnel.*", () => {
   for (const h of handlerNames) assert.ok(METHODS[h], `${h} has no METHODS row`);
@@ -94,6 +94,7 @@ const REPLIES: Record<string, unknown> = {
   "sessions.import": AGENT,
   "sessions.resume": AGENT,
   "scripts.run": AGENT,
+  "cli.search": [{ id: "a1", title: "x", project: "app", chat: "agent", by: "user", ts: "2026-12-01T00:00:00Z", when: "w", text: "s" }],
   "agents.search": [{ id: "a1", title: "x", item: "i1", kind: "user", snippet: "s" }],
   "agents.inspect": { id: "a1", title: "x", items: [{ kind: "user", text: "x" }], worktree: { branch: "b", repo: "/r" } },
   "chat.open": { items: ITEMS, more: 0, agent: AGENT },

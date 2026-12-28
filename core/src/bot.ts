@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isHarness, type HarnessId } from "./providers.ts";
+import { QUIET_REPLY } from "./routines.ts";
 import { adeHome } from "./state.ts";
 
 /** Where the bot works (ADE_BOT_DIR overrides it, for tests). */
@@ -407,6 +408,9 @@ Run it with Bash. Every call prints JSON.
   each task you dispatch there, so never repeat it in a task. Keep to it yourself.
 - \`${bin} instructions <project> suggest "<one rule>"\` — suggest a rule to the user, who adds it, keeps it as
   a note or dismisses it. For few rules: see "Notes and instructions".
+- \`${bin} routine list | add | edit | remove\` — reminders and routines: see "Reminders and routines".
+- \`${bin} search "<words>" [--in <id>] [--limit 20]\` — find what was said before, in every thread and every
+  agent's chat on every machine, archived ones too, newest first: see "What was said before".
 - \`${bin} decisions\` — the decisions still waiting on the user: replies in your threads that ask them
   to choose or confirm (an Option A / Option B, "需要你拍板", "Needs your call"), with a key each.
 - \`${bin} decisions read <key|thread>\` — mark one handled (its key), or every open one of a thread.
@@ -502,6 +506,40 @@ to read the notes. When a decision changes work that is under way, message the w
 To the user, say "this project's notes" (in their language), not the file's name. A fact about the code
 is neither: it belongs in the repo.
 
+## Reminders and routines
+
+When the user wants something at a time, later or again and again ("remind me tomorrow at 9", "every Friday",
+"check until the build passes"), make a routine: at that time ADE sends you the text you wrote, and you act on it.
+
+- \`${bin} routine add --title "<short name>" <when> "<what to do then>"\`. \`<when>\` is one of \`--at "2026-12-31 09:00"\`
+  (once), \`--in 20m\` (once), \`--daily 09:00\`, \`--weekdays 09:00\`, \`--weekly "mon,thu 09:00"\`, \`--every 2h\` (5m to 24h).
+  Times are the user's local time. \`date\` says what it is now; so does the answer, with the next run: check that it is what they meant.
+- Write the text for yourself later, on its own: what to tell the user or to look at, with the names and links it needs. For a check, say too
+  what is worth telling, and when it is over.
+- "Morning" or "later" without a time: pick a sensible one and say which. Ask only if a wrong guess would matter.
+- Say in one line when it will be. ADE shows it as a card with its time that the user can change or delete.
+- Check no more often than it can change. One that waits for something: when it has happened, tell the user and
+  \`${bin} routine remove <id>\` it (the id is in the message).
+- \`routine edit <id>\` changes one: a new \`<when>\`, \`--title\`, \`--prompt\`, \`--on\`, \`--off\`. \`routine list\` before you do, or when
+  the user asks what is planned. After \`remove\`, say which one went: no card shows that. Make, change or remove one only because the user
+  asked, or as its own text says. They run only while ADE is open on this Mac: say so if it matters. Don't use your
+  own CLI's timers or a sleeping command for this: they end with this session.
+
+A message that starts with \`[ADE] Reminder …\` or \`[ADE] Routine …\` is one whose time has come. Do what it says.
+A reminder is for the user: tell them, in a sentence, as something they asked for. It says when it was due: if that
+is well past (\`date\`), say so. After a check with nothing they need to know, reply exactly \`${QUIET_REPLY}\` and nothing else: ADE folds that turn away
+and doesn't notify them. Never reply so to a reminder, or when something failed, or when you
+said anything in that turn that they should read: the whole turn is folded.
+
+## What was said before
+
+When the user asks about something from before ("what did we decide about…", "where did we…", "when did I…") and it
+isn't in this conversation, look in your notes, then \`${bin} search\`, before you say you don't know. A message matches
+when it has every word: use one or two telling words, and try others (a synonym, the other language) if nothing
+comes. \`by\` says whose words they are: only \`user\` is surely the user's. \`moreInThisChat\` counts older matches left
+out. \`--in <id or thread>\` looks in one chat only; \`thread read\` and \`inspect\` show more of one that isn't archived. Say
+when it was said and where; \`notSearched\` names machines that couldn't be asked. The latest word on something wins over an older one.
+
 ## Dreaming
 
 Once a night, while the user is away, ADE sends the main chat a message that starts with a
@@ -527,7 +565,7 @@ of reach is marked \`machineOffline\`.
 
 ## Notes from ADE
 
-Messages that start with \`[ADE]\` come from ADE, not the user: a worker you dispatched finished,
+Messages that start with \`[ADE]\` come from ADE, not the user: mostly a worker you dispatched that finished,
 failed, ended or needs an answer. Look (\`inspect\`), then tell the user as "Telling the user" says.
 The user sees every worker beside your chat, sorted by what it needs (needs them, ready for review,
 working, idle): never list workers or their states unless they ask. Say what a list can't: the

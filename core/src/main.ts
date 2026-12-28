@@ -93,14 +93,14 @@ alma = new AlmaHost({
   relays: () => phones?.relays() ?? [],
 });
 
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "notice", "update", "inbox.decisions", "managed", "projectRules", "swarms"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "reminder", "notice", "update", "inbox.decisions", "managed", "projectRules", "swarms"]) {
   mgr.on(ev, (d) => hub.localEvent(ev, d));
 }
 mgr.startRoutines();
 mgr.on("log", (s) => log(s));
 
 /** One request line, answered through `reply` (the app's stdout, or a CLI's socket). */
-async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set<string>) {
+async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set<string>, gone?: () => boolean) {
   if (!line.trim()) return;
   let msg: any;
   try {
@@ -118,7 +118,7 @@ async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set
   try {
     const m = String(msg.m);
     // Settings ▸ Phone: the app's alone (the bot's socket never gets here with phone.*).
-    const r = !allowed && ALMA_APP_METHODS.has(m) ? await alma!.appCall(m, msg.p ?? {}) : !allowed && HOST_APP_METHODS.has(m) ? await phones!.appCall(m, msg.p ?? {}).finally(() => m === "phone.set" && alma?.keyChanged()) : allowed ? await hub.request(m, msg.p ?? {}, "cli") : await share.request("app", m, msg.p ?? {}, "app");
+    const r = !allowed && ALMA_APP_METHODS.has(m) ? await alma!.appCall(m, msg.p ?? {}) : !allowed && HOST_APP_METHODS.has(m) ? await phones!.appCall(m, msg.p ?? {}).finally(() => m === "phone.set" && alma?.keyChanged()) : allowed ? await hub.request(m, m === "cli.search" ? { ...msg.p, gone } : (msg.p ?? {}), "cli") : await share.request("app", m, msg.p ?? {}, "app");
     if (CHANGES_GIT.has(msg.m)) mgr.staleStatus();
     if (msg.id != null) reply({ id: msg.id, r: r ?? null });
   } catch (e: any) {
@@ -154,6 +154,8 @@ const CLI_METHODS = new Set([
   "cli.decisions",
   "cli.profiles",
   "cli.decisionsRead",
+  "cli.routine",
+  "cli.search",
   "worktrees.list",
   "worktrees.branches",
   "projects.list",
@@ -161,7 +163,7 @@ const CLI_METHODS = new Set([
   "cli.swarm",
 ]);
 let closeCli = () => {};
-openCliSocket((line, reply) => void handle(line, reply, CLI_METHODS), (e) => log(e)).then(
+openCliSocket((line, reply, gone) => void handle(line, reply, CLI_METHODS, gone), (e) => log(e)).then(
   (s) => void (closeCli = s.close),
   (e: any) => log("cli socket", e?.message),
 );

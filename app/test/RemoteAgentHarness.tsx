@@ -27,7 +27,7 @@ Promise.all([
   import("../src/features/Shell"),
   import("../src/features/Files"),
   import("../src/features/ResumeSession"),
-]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet }, chatView, { EmptyState }, { FileSheet }, { ResumeSessionDialog }]) => {
+]).then(([store, { Sidebar }, { AgentView }, { NewWorkspaceDialog, startHere }, pane, composer, presence, { DreamSheet, RoutineSheet }, chatView, { EmptyState }, { FileSheet }, { ResumeSessionDialog }]) => {
   store.startStore();
   // TerminalPane counts its resets in a plain variable: shown here on demand.
   const resets = signal(0);
@@ -102,6 +102,7 @@ Promise.all([
           <Control label="Play local worktrees" run={() => emit("worktrees", {})} />
           <Control label="Play snoozed" run={play.snoozed} />
           <Control label="Play pi" run={play.pi} />
+          <Control label="Play routines" run={() => (play.routines(), setTimeout(() => store.select("bot"), 50))} />
           <Control label="Play dream" run={() => (play.dream(), setTimeout(() => store.select("bot"), 50))} />
         </View>
         <View class="flex-1 flex-row">
@@ -114,6 +115,7 @@ Promise.all([
             <ResumeSessionDialog />
           </If>
           <DreamSheet />
+        <RoutineSheet />
           <FileSheet />
         </View>
       </View>

@@ -103,6 +103,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "routines.save": (p) => mgr.saveRoutine(p ?? {}),
     "routines.remove": (p) => mgr.removeRoutine(String(p.id)),
     "routines.run": (p) => mgr.runRoutine(String(p.id)),
+    "cli.routine": (p) => mgr.routineCommand(p ?? {}),
     // Shepherd's nightly dream: its switch and time, and Dream Now.
     "dream.get": () => mgr.dream(),
     "dream.set": (p) => mgr.setDream(p ?? {}),

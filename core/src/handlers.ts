@@ -126,6 +126,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "swarm.end": (p) => mgr.swarms.stop(String(p.id)),
     "swarm.remove": (p) => mgr.swarms.remove(mgr.swarms.need(String(p.id)), String(p.name)),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
+    "cli.search": (p) => mgr.searchSaid(p ?? {}),
     "agents.queue": (p, c) => (wrote(c, p.id), sends.run(String(p.id), p.mid, () => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" }))),
     "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
     "agents.sendQueued": (p, c) => (user(c), mgr.sendQueuedNow(String(p.id), String(p.key))),

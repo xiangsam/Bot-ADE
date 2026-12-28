@@ -1448,7 +1448,8 @@ export const ruleAsks = computed(() =>
 /** A project's instructions, beside its thread (made if there is none yet). */
 export const openRules = (project: string) => openProjectTab(project, "rules");
 
-export type Schedule = { kind: "daily"; time: string } | { kind: "weekdays"; time: string } | { kind: "every"; minutes: number };
+/** `once`: a reminder, at a moment (ms). `weekly`: on `days`, 0 (Sunday) to 6. */
+export type Schedule = { kind: "once"; at: number } | { kind: "daily"; time: string } | { kind: "weekdays"; time: string } | { kind: "weekly"; days: number[]; time: string } | { kind: "every"; minutes: number };
 export interface Routine {
   id: string;
   title: string;
@@ -1457,6 +1458,10 @@ export interface Routine {
   enabled: boolean;
   last?: { at: number; ok: boolean; error?: string };
   createdAt: number;
+  /** A reminder that has come and waits for its thread to be free. */
+  queued?: boolean;
+  /** The thread it goes to, when not the main chat. */
+  thread?: string;
   /** When it runs next (enabled ones). */
   next?: number;
 }

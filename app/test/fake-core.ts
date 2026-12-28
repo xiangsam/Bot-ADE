@@ -155,6 +155,7 @@ export const state = {
   boards: {} as Record<string, SwarmPost[]>,
   chats: CHATS,
   /** Shepherd's nightly dream, as dream.get gives it. */
+  routines: [] as any[],
   dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
 };
 /** Every call the app made, newest last (harnesses show the names, tests read them). */
@@ -555,6 +556,19 @@ async function handle(m: string, p: any): Promise<unknown> {
       state.agents = state.agents.filter((x) => x.id !== p.id);
       emit("agents", { agents: state.agents, full: true });
       return { archived: true };
+    case "routines.list":
+      return state.routines.map((r) => ({ ...r }));
+    case "routines.save": {
+      const old = state.routines.find((r) => r.id === p.id);
+      const next = { id: "new", createdAt: Date.now(), enabled: true, ...old, ...p };
+      state.routines = old ? state.routines.map((r) => (r === old ? next : r)) : [...state.routines, next];
+      emit("routines", {});
+      return next;
+    }
+    case "routines.remove":
+      state.routines = state.routines.filter((r) => r.id !== p.id);
+      emit("routines", {});
+      return null;
     // Shepherd's nightly dream.
     case "dream.get":
       return { ...state.dream };
@@ -697,6 +711,41 @@ export const play = {
       agent({ id: "bot-notes", title: "Release notes", ...bot, thread: { kind: "custom" }, unread: true, activityMs: Date.now() - 120_000 }),
     ];
     emit("agents", { agents: state.agents, full: true });
+  },
+  /** The user asked for a reminder and a weekly look; hourly checks found nothing, then the reminder came. */
+  routines() {
+    const now = Date.now();
+    const at = (min: number) => new Date(now - min * 60_000).toISOString();
+    const call = "7d6f0a11-0000-4000-8000-000000000001", week = "7d6f0a11-0000-4000-8000-000000000002", build = "7d6f0a11-0000-4000-8000-000000000003";
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(9, 0, 0, 0);
+    const step = (n: number, id: string, min: number) => ({ id: `s${n}`, kind: "tool", name: "Bash", title: "ade", detail: '/x/.ade/bin/ade routine add --title "x" --at "09:00" "y"', result: JSON.stringify({ now: "x", id, title: "x" }, null, 2), status: "done", ts: at(min) });
+    const due = (n: number, min: number) => [
+      { id: `n${n}`, kind: "user", text: "[ADE] Routine “Build check” (7d6f0a11): See whether the build passed.", ts: at(min) },
+      { id: `c${n}`, kind: "assistant", text: "Checking the build.", ts: at(min) },
+      { id: `q${n}`, kind: "assistant", text: "(nothing to report)", ts: at(min) },
+    ];
+    CHATS.bot = [
+      { id: "u1", kind: "user", text: "Remind me to call the bank tomorrow at 9, and look at open pull requests on Mondays and Thursdays.", ts: at(300) },
+      step(1, call, 300),
+      step(2, week, 300),
+      { id: "r1", kind: "assistant", text: "Both are set. The first one is tomorrow at 9.", ts: at(299) },
+      ...due(1, 180),
+      ...due(2, 120),
+      ...due(3, 60),
+      { id: "n9", kind: "user", text: "[ADE] Reminder “Send the invoice” (7d6f0a19): Tell the user to send the invoice.", ts: at(5) },
+      { id: "r9", kind: "assistant", text: "Time to send the invoice, as you asked.", ts: at(5) },
+    ] as any;
+    state.routines = [
+      { id: call, title: "Call the bank", prompt: "Tell the user to call the bank.", schedule: { kind: "once", at: tomorrow.getTime() }, enabled: true, createdAt: now, next: tomorrow.getTime() },
+      { id: week, title: "Open pull requests", prompt: "Look at the open pull requests.", schedule: { kind: "weekly", days: [1, 4], time: "18:30" }, enabled: true, createdAt: now, next: now + 86_400_000 },
+      { id: build, title: "Build check", prompt: "See whether the build passed.", schedule: { kind: "every", minutes: 60 }, enabled: true, createdAt: now, last: { at: now - 3_600_000, ok: true }, next: now + 600_000 },
+      { id: "7d6f0a19-0000-4000-8000-000000000004", title: "Send the invoice", prompt: "x", schedule: { kind: "once", at: now - 300_000 }, enabled: false, createdAt: now, last: { at: now - 300_000, ok: true } },
+    ];
+    state.agents = [...state.agents.filter((a) => a.role !== "bot"), agent({ id: "bot", title: "Shepherd", role: "bot", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "general" } })];
+    emit("agents", { agents: state.agents, full: true });
+    emit("routines", {});
   },
   /** Shepherd dreamt last night: the core's dream row (marked, its digest left out), its reply,
    * and how it went. */

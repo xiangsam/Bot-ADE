@@ -1,6 +1,7 @@
 // The CLIs' own recent sessions, ADE's or not, so one started in a terminal can be picked up in ADE.
 // Read from their transcripts: Claude Code (~/.claude/projects), Codex (~/.codex/sessions), Pi
 // (~/.pi/agent/sessions) and Antigravity (~/.gemini/antigravity-cli/brain). Only the start of each file is read.
+import { withoutImages } from "./images.ts";
 import { closeSync, createReadStream, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -258,7 +259,7 @@ export async function said(provider: ProviderId, cwd: string, sessionId: string)
     for await (const line of createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity })) {
       if (!line) continue;
       try {
-        for (const it of projector.push(line).upserts)
+        for (const it of withoutImages(() => projector.push(line)).upserts)
           if ((it.kind === "user" || it.kind === "assistant") && it.text) items.set(it.id, { id: it.id, kind: it.kind, text: it.text, ts: it.ts });
       } catch {
         // a line the projector can't read
@@ -280,7 +281,7 @@ export async function* saidStream(provider: ProviderId, cwd: string, sessionId: 
   for await (const line of createInterface({ input: createReadStream(path!, "utf8"), crlfDelay: Infinity })) {
     if (!line) continue;
     try {
-      for (const it of projector.push(line).upserts) if ((it.kind === "user" || it.kind === "assistant") && it.text) yield { id: it.id, kind: it.kind, text: it.text, ts: it.ts };
+      for (const it of withoutImages(() => projector.push(line)).upserts) if ((it.kind === "user" || it.kind === "assistant") && it.text) yield { id: it.id, kind: it.kind, text: it.text, ts: it.ts };
     } catch {}
     if (projector.full?.size) releaseOutputs(projector.full);
   }

@@ -417,6 +417,8 @@ export const METHODS: Record<string, MethodSpec> = table({
   "cli.decisions": { route: "L", cli: true },
   "cli.profiles": { route: "L", cli: true },
   "cli.decisionsRead": { route: "L", cli: true },
+  "cli.routine": { route: "L", cli: true },
+  "cli.search": F({ cli: true, reply: idEntries }),
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({
     cli: true,
@@ -488,5 +490,6 @@ export const EVENTS: Record<string, EventFn | null> = table<EventFn | null>({
   connection: null,
   // The daemon runs none.
   routines: null,
+  reminder: null,
   notice: (d, slug, name) => (obj(d) && str(d.text) ? { text: `${name}: ${d.text}`, machine: slug } : undefined),
 });
