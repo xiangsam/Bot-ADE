@@ -15,6 +15,7 @@ import { tint } from "../ui/theme";
 import { codeSpans } from "./Composer";
 import { fill, tr } from "../lib/i18n";
 import { tip } from "../ui/Tip";
+import { OtherMacs } from "./OtherMacs";
 
 /** Words with `commands` in them: the commands monospaced, as the user would type them. VoiceOver
  * (and tests) read it without the backticks. */
@@ -64,11 +65,23 @@ function stateWords(m: StateOf, tr: (text: string, vars?: Record<string, string>
 
 /** What went wrong pairing (the core's error `kind`), in words that say what to do next. */
 export function pairErrorText(e: { kind?: string; message?: string }, preview?: PairPreview | null): string {
+  if (e.kind === "own_link") return tr("This link is this Mac's own. Paste it in Shepherd on your other Mac.");
+  if (e.kind === "phone_link") return tr("That link is for an iPhone. On the other Mac, open Settings ▸ Machines and choose Pair a Mac….");
+  if (preview?.kind === "mac")
+    switch (e.kind) {
+      case "link_used":
+      case "unauthorized":
+        return tr("This link was already used, or has been replaced. Make a new one on the other Mac.");
+      case "link_pending":
+        return tr("The other Mac hasn't let this link in yet. Try again in a few seconds; if it still fails, make a new link there.");
+      case "route_offline":
+        return tr("The other Mac isn't on the relay. It has to be awake with Shepherd open, and Settings ▸ Machines there has to let your other Macs in.");
+    }
   switch (e.kind) {
     case "link_invalid":
-      return tr("That isn't a pairing link. Paste the whole ade://pair#… line that `ade-core serve pair` prints on the machine.");
+      return tr("That isn't a pairing link. Paste the whole ade://pair#… line, from `ade-core serve pair` on the machine or Pair a Mac… on another Mac.");
     case "link_expired":
-      return tr("This link has expired. Run `ade-core serve pair` on the machine for a new one.");
+      return tr("This link has expired. Make a new one where it came from.");
     case "link_used":
       return tr("This link was already used. On the machine, run `ade-core serve devices` to see who paired.");
     case "relay_unreachable":
@@ -95,11 +108,12 @@ export function pairErrorText(e: { kind?: string; message?: string }, preview?: 
 /** Why a machine stopped, and what brings it back (said once, in red). */
 export const refusedText = (m: Machine) =>
   m.state === "revoked"
-    ? tr("%{reason} To use it again, pair it with a new link from the machine.", { reason: m.error ?? tr("%{name} revoked this Mac's access.", { name: m.name }) })
+    ? tr(m.mac ? "%{reason} To use it again, pair it with a new link from that Mac." : "%{reason} To use it again, pair it with a new link from the machine.", { reason: m.error ?? tr("%{name} revoked this Mac's access.", { name: m.name }) })
     : (m.error ?? tr("Update Shepherd on %{name}.", { name: m.name }));
 
 /** A removed machine still out of reach: what happens, and how to cut it off at once. */
 export const tombstoneText = (m: Machine) =>
+  m.mac ? tr("Waiting for %{name} to drop this Mac (up to 30 seconds). To cut it off now, remove this Mac there, in Settings ▸ Machines.", { name: m.name }) :
   tr("Waiting for %{name} to drop this Mac (up to 30 seconds). To cut it off now, run `%{command}` there.", { name: m.name, command: `ade-core serve devices rm ${m.device ?? "d_…"}` });
 
 const relayText = (m: Machine) => (m.relay ? `${m.relay.endpoint} · ${m.relay.useTls ? "TLS" : tr("E2EE over ws")}` : "");
@@ -120,7 +134,7 @@ export const versionNote = (theirs: string | undefined, ours: string | undefined
   coreBehind(theirs, ours) ? tr(" (older than this Mac's)") : coreBehind(ours, theirs) ? tr(" (newer than this Mac's · update Shepherd here)") : "";
 /** "Linux x86_64 · core 0.16.81 (older than this Mac's) · herdr-core 0.1.23" (or "herdr-core not running"). */
 const systemText = (m: Machine) =>
-  [[m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${versionNote(m.core, coreInfo().version)}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? tr(" (not connected)") : ""}` : m.hcConnected === false ? (m.hcProblem ?? tr("herdr-core not running")) : ""]
+  [[m.os === "darwin" ? "macOS" : m.os, m.arch].filter(Boolean).join(" "), m.core ? `core ${m.core}${versionNote(m.core, coreInfo().version)}` : "", m.hc ? `herdr-core ${m.hc}${m.hcConnected === false ? tr(" (not connected)") : ""}` : m.hcConnected === false ? (m.hcProblem ?? tr("herdr-core not running")) : ""]
     .filter(Boolean)
     .join(" · ");
 const statusText = (m: Machine) =>
@@ -282,15 +296,17 @@ function RevokeCard(props: { revoke: () => PendingRevoke }) {
     );
   return (
     <Group a11y={tr("Not yet revoked on %{name}", { name: r().name })}>
-      <Row label={r().name} dot="bg-destructive" detail={tr("Not yet revoked")} help={tr("This Mac's key still works there until you run this command on it.")}>
+      <Row label={r().name} dot="bg-destructive" last={!!r().mac} detail={r().mac ? tr("Not yet removed there: Settings ▸ Machines on that Mac") : tr("Not yet revoked")} help={r().mac ? tr("This Mac can still get in there until you remove it in Settings ▸ Machines on that Mac.") : tr("This Mac's key still works there until you run this command on it.")}>
         <Button label={tr("Dismiss")} size="small" onPress={() => void dismissRevoke(r().device)} />
       </Row>
+      <If when={!r().mac}>
       <View class="min-h-[40px] flex-row items-center gap-3 px-3.5 py-[7px]">
         <Text class="min-w-0 flex-1 font-mono text-[12px] text-foreground" style={{ numberOfLines: 2 }}>
           {r().command}
         </Text>
         <Button label={tr("Copy")} accessibilityLabel={tr("Copy Command")} icon="copy" size="small" onPress={() => void copy()} />
       </View>
+      </If>
     </Group>
   );
 }
@@ -324,6 +340,7 @@ export function MachinesPane() {
       <Each of={pendingRevokes()} key={(r) => r.device}>
         {(r) => <RevokeCard revoke={r} />}
       </Each>
+      <OtherMacs />
       <AddMachineSheet open={adding()} onClose={() => adding.set(false)} />
     </>
   );
@@ -383,7 +400,7 @@ export function AddMachineSheet(props: { open: boolean; onClose: () => void }) {
         <Text role="header" class="text-[15px] font-semibold text-foreground">
           {tr("Add Machine")}
         </Text>
-        <CodeText class="text-[12px] leading-[16px] text-muted-foreground" text={tr("On the machine, run `ade-core serve pair` and paste the link it prints. A link works once, for a few minutes.")} />
+        <CodeText class="text-[12px] leading-[16px] text-muted-foreground" text={tr("Paste a link from `ade-core serve pair` on a Linux machine, or from Settings ▸ Machines ▸ Pair a Mac… on another Mac. A link works once, for a few minutes.")} />
       </View>
       <Input
         autoFocus
@@ -411,7 +428,7 @@ export function AddMachineSheet(props: { open: boolean; onClose: () => void }) {
             <View />
           </Row>
         </View>
-        <Text class="text-[11px] leading-[15px] text-muted-foreground">{tr("Check that the fingerprint is the one the machine printed before you add it.")}</Text>
+        <Text class="text-[11px] leading-[15px] text-muted-foreground">{tr("Check that the fingerprint is the one shown there before you add it.")}</Text>
       </If>
       <If when={error()}>
         <CodeText class="text-[12px] leading-[16px] text-destructive" text={error()} />

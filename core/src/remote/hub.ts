@@ -60,6 +60,8 @@ export interface Machine {
   /** The most workers a swarm has there, when it connected (a core before v0.18.118 doesn't say, and has 12). */
   swarmLimit?: number;
   fingerprint?: string;
+  /** Another Mac, not a machine that runs `ade-core serve`. */
+  mac?: true;
   deviceFingerprint?: string;
   device?: string;
   relay?: { endpoint: string; useTls: boolean };
@@ -72,7 +74,9 @@ export interface PendingRevoke {
   slug: string;
   name: string;
   device: string;
+  /** What to run there; on another Mac (`mac`), where to look. */
   command: string;
+  mac?: true;
   atMs: number;
 }
 
@@ -88,6 +92,8 @@ export interface MachineRecord {
   addedMs: number;
   lastSeenMs?: number;
   removing?: boolean;
+  /** Another Mac, paired from its Settings ▸ Machines. */
+  mac?: true;
   /** The machine cut this Mac off: not dialed again until Reconnect, or a new pairing. */
   revoked?: boolean;
   botWorkers?: string[];
@@ -149,6 +155,8 @@ export interface HubOptions {
   connect?: (m: MachineTarget, o?: ConnectOptions) => Promise<Tunnel>;
   timing?: Partial<HubTiming>;
   tunnel?: Partial<TunnelOptions>;
+  /** This Mac's own key as a machine of the user's other Macs: a link with it isn't another's. */
+  ownKey?: () => string | undefined;
   /** This Mac's name, as machines see it (tests). */
   macName?: string;
 }
@@ -1323,7 +1331,8 @@ export class Hub {
     }
     // Reconnect on a machine that cut this Mac off, and it didn't work: it still has.
     if (link.rec.revoked && !link.rec.removing) return this.#revoked(link);
-    if (kind === "route_offline") {
+    if (kind === "route_offline" && link.rec.mac) link.error = `${link.rec.name} isn't on the relay. It has to be awake with Shepherd open, and its Settings ▸ Machines has to let your other Macs in.`;
+    else if (kind === "route_offline") {
       // `serve rekey` and `rotate-route` move the machine to a new route: this one never comes back.
       if (!link.routeGoneSince) link.routeGoneSince = now;
       if (now - link.routeGoneSince >= this.#t.routeGoneMs && link.rec.lastSeenMs) {
@@ -1372,11 +1381,12 @@ export class Hub {
   #giveUp(link: Link): void {
     if (this.#links.get(link.rec.slug) !== link) return;
     const name = link.rec.name;
-    const command = `ade-core serve devices rm ${link.rec.device.id}`;
-    this.#revokes = [...this.#revokes.filter((r) => r.device !== link.rec.device.id), { slug: link.rec.slug, name, device: link.rec.device.id, command, atMs: this.#now() }];
+    const mac = link.rec.mac;
+    const command = mac ? "Settings ▸ Machines ▸ Your other Macs" : `ade-core serve devices rm ${link.rec.device.id}`;
+    this.#revokes = [...this.#revokes.filter((r) => r.device !== link.rec.device.id), { slug: link.rec.slug, name, device: link.rec.device.id, command, ...(mac ? { mac } : {}), atMs: this.#now() }];
     this.#saveRevokes();
     this.#forget(link);
-    this.#o.emit("notice", { text: `Removed ${name} from this Mac, but couldn't reach it to drop this Mac's key. On ${name}, run \`${command}\`.`, tone: "error" });
+    this.#o.emit("notice", { text: `Removed ${name} from this Mac, but couldn't reach it to drop this Mac's key. On ${name}, ${mac ? `remove this Mac in ${command}` : `run \`${command}\``}.`, tone: "error" });
   }
 
   #saveRevokes(): void {
@@ -1464,7 +1474,7 @@ export class Hub {
       }
       case "machines.parse": {
         const l = decodeLink(String(p.link ?? ""), this.#now());
-        return { name: l.name, relay: l.relay, fingerprint: fingerprint(fromB64url(l.dk)), expMs: l.exp };
+        return { name: l.name, relay: l.relay, fingerprint: fingerprint(fromB64url(l.dk)), expMs: l.exp, ...(l.kind ? { kind: l.kind } : {}) };
       }
       case "machines.pair":
         return this.#pair(String(p.link ?? ""));
@@ -1649,6 +1659,7 @@ export class Hub {
 
   async #pair(text: string): Promise<Machine> {
     const l = decodeLink(text, this.#now());
+    if (l.dk === this.#o.ownKey?.()) throw err("This link is this Mac's own. Paste it in Shepherd on your other Mac.", "own_link");
     // Taken now, before any wait: a second pairing in flight gets its own.
     const slug = this.#slugFor(l.name);
     this.#reserved.add(slug);
@@ -1698,12 +1709,18 @@ export class Hub {
       if (closedWith === 4003) throw used();
       throw e?.kind === "machine_offline" ? err("The machine closed the connection while pairing.", "relay_unreachable") : e;
     }
+    // A code for a phone: that host answers, but has nothing for a Mac.
+    if (hello.kind === "mac" && !hello.peer) {
+      await t.call("tunnel.revokeSelf", {}, { timeoutMs: this.#t.callMs }).catch(() => {});
+      t.close(1000, "");
+      throw err("That link is for an iPhone. On the other Mac, open Settings ▸ Machines and choose Pair a Mac….", "phone_link");
+    }
     if (!str(hello.relayToken) || !str(hello.device)) {
       t.close(1000, "");
       throw err("The machine didn't enroll this Mac.", "unauthorized");
     }
     const now = this.#now();
-    const fresh = { sid: l.sid, dk: l.dk, relay: l.relay, device: { id: hello.device, ...device }, relayToken: hello.relayToken, lastSeenMs: now };
+    const fresh = { sid: l.sid, dk: l.dk, relay: l.relay, device: { id: hello.device, ...device }, relayToken: hello.relayToken, lastSeenMs: now, ...(hello.peer ? { mac: true as const } : {}) };
     // A machine paired before (its key is the same): its record, slug, name and open chats stay,
     // with this Mac's new device key and token; the old device is dropped there if it can be.
     let link = [...this.#links.values()].find((x) => x.rec.dk === l.dk);
@@ -1846,6 +1863,7 @@ export class Hub {
       deviceFingerprint: fp(l.rec.device.pub),
       device: l.rec.device.id,
       relay: l.rec.relay,
+      mac: l.rec.mac,
       swarms: typeof l.info?.swarms === "boolean" ? l.info.swarms : undefined,
       web: l.info?.web === true || undefined,
       swarmModels: l.info?.swarmModels === true || undefined,

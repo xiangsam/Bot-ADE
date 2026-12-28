@@ -105,7 +105,7 @@ test("New Thread lists the workspaces and a topic thread; a topic asks for a nam
   expect(app.texts().filter((t) => t === "app").length).toBeGreaterThan(0);
 });
 
-test("in the main chat, # lists the other threads; the one picked gets the message, as typed; not in another thread", async () => {
+test("in the main chat, # lists the other threads; the one picked gets the message, as typed", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await threads(app);
   await app.type("Message", "#rel");
@@ -122,12 +122,70 @@ test("in the main chat, # lists the other threads; the one picked gets the messa
   // It isn't part of this conversation: a toast says where it went.
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("toasts: ") && t.includes("Sent to Release notes")));
   expect(app.shows("label:/^Sends to /")).toBe(false);
-  // Another thread's composer: "#" is just text.
+  // Further on in a message, the one picked is named in it.
+  await app.clear("Message");
+  await app.type("Message", "Compare with #rel");
+  await app.waitFor("label:Mention Release notes");
+  await app.keyboard.press("tab");
+  expect(app.value("Message")).toBe('Compare with #"Release notes" ');
+  await app.clear("Message");
+});
+
+test("in a project's thread, # and @ list the other threads anywhere in a message, and name the one picked", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
   await app.press("label:/^Release notes, Thread/");
   await app.waitFor("text:Drafted the release notes.");
-  await app.type("Message", "#app");
-  await new Promise((r) => setTimeout(r, 200));
-  expect(app.shows("label:Send to app")).toBe(false);
+  await app.type("Message", "Ask #");
+  await app.waitFor("label:Mention app");
+  // Not itself; the main chat too.
+  expect(app.shows("label:Mention Release notes")).toBe(false);
+  expect(app.shows("label:/^Send to/")).toBe(false);
+  await app.type("Message", "ap");
+  await app.keyboard.press("tab");
+  expect(app.value("Message")).toBe("Ask #app ");
+  await app.type("Message", "how sign-in works, then @");
+  await app.waitFor("label:Mention app");
+  // By mouse too, though the press takes the focus from the field, and the pointer hasn't moved.
+  await app.press("label:Mention app");
+  expect(app.value("Message")).toBe("Ask #app how sign-in works, then #app ");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("sends: ") && t.includes("Ask #app how sign-in works")));
+  const sends = JSON.parse(app.texts().find((t) => t.startsWith("sends: "))!.slice(7));
+  expect(sends.at(-1)[0]).not.toBe("bot");
+});
+
+test("the # list says whether it sends or names; the main chat is found as main; written in full, Return sends", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await threads(app);
+  await app.type("Message", "#");
+  await app.waitFor("text:Send to");
+  await app.clear("Message");
+  await app.type("Message", "Compare with #");
+  await app.waitFor("text:Mention");
+  await app.clear("Message");
+  await app.press("label:/^Release notes, Thread/");
+  await app.waitFor("text:Drafted the release notes.");
+  await app.type("Message", "Ask #mai");
+  await app.waitFor("label:Mention Shepherd");
+  await app.keyboard.press("tab");
+  expect(app.value("Message")).toBe("Ask #main ");
+  await app.clear("Message");
+  await app.type("Message", "Ask #app");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("sends: ") && t.includes('"Ask #app"')));
+});
+
+test("a file picked by mouse from @ goes into the message", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("text:Fix the login form");
+  await app.waitFor("label:Message");
+  await app.type("Message", "see @pars");
+  await app.waitFor("label:src/parse.ts");
+  await app.hover("label:src/parse.ts");
+  await app.press("label:src/parse.ts");
+  await app.waitUntil(() => app.value("Message") === "see @src/parse.ts ");
 });
 
 test("a queued reply taken back to edit: its quote in the reply bar, only the user's words in the field", async () => {

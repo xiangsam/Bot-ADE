@@ -749,6 +749,23 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   one marks it read. Shepherd's own chat, a map, the start screen and a new session stay too. A new session with words not sent yet is
   never dropped by the app: it is listed. When the core clears it away (unused for a day), the words go to New Agent.
 
+## Naming a thread in a message (v0.18.133)
+
+- In any of Shepherd's chats, `#` or `@` lists its other threads, anywhere in the message; the one picked is written in it (`#app`,
+  `#main`, `#"Release notes"`). Shepherd asks that thread, or passes it work, as the message wants. Only at the start of a message in
+  the main chat is it where the message goes, shown as a chip.
+- A list over the field stays while the pointer is on it: a press on a row takes the focus from the field first.
+
+## Your other Macs (v0.18.133; docs/remote.md)
+
+- A Mac hosts the Daemon a Linux machine runs, over the core that is there already (`core/src/remote/mac-host.ts`), so the other Mac
+  meets a machine like any other. The switch, the link and the Macs let in are one group in Settings ▸ Machines, off until turned on.
+- Its place is under the machines this Mac uses: those are the other way round. A token the relay refuses is asked for again there.
+- Only ids exactly as given out are taken from another Mac, so none has a second spelling. A session of Shepherd's is no session there.
+- **What stays**: Shepherd's threads (also by id, archive and search), paired machines, upkeep settings. Ids of either are "no such agent".
+- **Whose worker**: `hub:<device>` as dispatcher is another Mac's Shepherd. Where a Shepherd runs (`hasShepherd`) it isn't followed.
+- A chat open on both is closed when both let go; a message given back goes to the Mac that asked for it.
+
 ## The side panes
 - One pane beside the chat at a time: Changes, Files, Swarm, Browser. Each has its own toolbar button, ⌘K entry
   and width; opening one puts the other away. Their words are English, as the CLIs' are.

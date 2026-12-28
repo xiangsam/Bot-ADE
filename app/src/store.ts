@@ -13,7 +13,7 @@ import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
 import { folderOf, linkedFile, markCut } from "./lib/filelinks";
-import { core, type Agent, type AlmaPairing, type AlmaSettings, type ChatItem, type HarnessId, type Machine, type MachineCaps, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
+import { core, type Agent, type AlmaPairing, type AlmaSettings, type ChatItem, type HarnessId, type Machine, type MachineCaps, type MacPairing, type MacsSettings, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
 import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
 import { boardFocus, forgetBoards, isBoardItem, leadsSwarm, refreshSwarms, setOpenSwarms, setSwarms, setSwarmTab, swarmAsks, swarmById, swarmOf, swarms, swarmUnfolded, workerIn } from "./lib/swarms";
 
@@ -1682,7 +1682,9 @@ export interface PendingRevoke {
   slug: string;
   name: string;
   device: string;
+  /** What to run there; on another Mac (`mac`), where to look. */
   command: string;
+  mac?: true;
   atMs: number;
 }
 const pendingRevokesSig = signal<PendingRevoke[]>([]);
@@ -1800,6 +1802,28 @@ export const reconnectMachine = (slug: string) => run(tr("Couldn't reconnect"), 
 export async function renameMachine(slug: string, name: string) {
   const m = await run(tr("Couldn't rename the machine"), () => core.call<Machine>("machines.rename", { slug, name }));
   if (m) machinesSig.update((l) => l.map((x) => (x.slug === slug ? m : x)));
+}
+
+// ---- your other Macs: this Mac as a machine they use (remote/mac-host.ts in the core) ------
+const macsSig = signal<MacsSettings | null>(null);
+export const macsSettings = () => macsSig();
+const macPairedSig = signal<{ name: string; at: number } | null>(null);
+/** The Mac that paired last, while the Pair a Mac sheet waits for it. */
+export const macPaired = () => macPairedSig();
+export async function refreshMacs() {
+  try {
+    macsSig.set(await core.call<MacsSettings>("macs.get"));
+  } catch {}
+}
+/** Rejects with the core's words (a bad address, no token). */
+export async function setMacs(p: { enabled?: boolean; endpoint?: string; useTls?: boolean; token?: string }) {
+  macsSig.set(await core.call<MacsSettings>("macs.set", p));
+}
+export const pairMac = () => core.call<MacPairing>("macs.pair");
+export async function removeMac(id: string) {
+  const r = await run(tr("Couldn't remove the Mac"), () => core.call("macs.remove", { id }));
+  if (r) await refreshMacs();
+  return !!r;
 }
 
 // ---- phone: this Mac as a host an iPhone pairs with over the relay -------------------
@@ -3994,6 +4018,8 @@ export function startStore() {
   core.on("notice", (d: { text: string; machine?: string; tone?: string }) => (d.tone === "error" ? toast(d.text, "error") : toast(d.text)));
   core.on("update", (d: UpdateState) => updateSig.set(d));
   core.on("phone", (d: PhoneSettings) => phoneSig.set(d));
+  core.on("macs", (d: MacsSettings) => macsSig.set(d));
+  core.on("macs.paired", (d: { name: string }) => macPairedSig.set({ name: d.name, at: Date.now() }));
   core.on("alma", (d: AlmaSettings) => almaSig.set(d));
   core.on("phone.paired", (d: { id: string; name: string; fingerprint: string }) => phonePairedSig.set({ ...d, at: Date.now() }));
   core.on("routines", () => (void refreshRoutines(), void refreshDream()));

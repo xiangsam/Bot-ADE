@@ -90,7 +90,7 @@ import { TodoStrip, todoStripShown } from "./Todos";
 import { WHEEL_LINE, dur, iconPressClass, reduced, settle } from "../ui/motion";
 import { tint } from "../ui/theme";
 import { PickDown } from "../ui/PickMenu";
-import { matchFiles, matchParts, mentionAt, mentionText } from "../lib/mentions";
+import { matchFiles, matchParts, mentionAt, mentionText, threadQuery } from "../lib/mentions";
 import { splitQuote, withQuote } from "../lib/quotes";
 import { recommendedAnswer } from "../lib/decisions";
 import { decides } from "../lib/report";
@@ -512,6 +512,7 @@ function FileList(props: { items: string[]; query: string; selected: number; onP
           return (
             <BaseButton
               role="option"
+              focusable={false}
               accessibilityLabel={f()}
               accessibilityState={{ selected: on() }}
               onPress={() => props.onPick(f())}
@@ -553,10 +554,12 @@ function ManagedBar(props: { agent: Agent }) {
   );
 }
 
-/** Shepherd's other threads over the composer while "#" is typed in one of them. */
-function ThreadList(props: { items: Agent[]; selected: number; onPick: (t: Agent) => void }) {
+/** Shepherd's other threads over the composer while "#" is typed in one of them. `sends`: the message goes to
+ * the one picked; else it is named in it. */
+function ThreadList(props: { items: Agent[]; selected: number; sends: boolean; onPick: (t: Agent) => void }) {
   return (
     <View role="listbox" accessibilityLabel="Threads" class="gap-[1px] border-b border-line px-1.5 py-1.5">
+      <Text class="px-2.5 pb-0.5 pt-1 text-[11px] text-faint">{tr(props.sends ? "Send to" : "Mention")}</Text>
       <Each of={props.items} key={(t) => t.id}>
         {(t, i) => {
           const on = () => i() === props.selected;
@@ -564,15 +567,21 @@ function ThreadList(props: { items: Agent[]; selected: number; onPick: (t: Agent
           return (
             <BaseButton
               role="option"
-              accessibilityLabel={`Send to ${threadTitle(t())}`}
+              focusable={false}
+              accessibilityLabel={`${props.sends ? "Send to" : "Mention"} ${threadTitle(t())}`}
               accessibilityState={{ selected: on() }}
               onPress={() => props.onPick(t())}
               class={`h-[28px] flex-row items-center gap-2 rounded-[7px] px-2.5 ${on() ? "bg-primary" : "hover:bg-hover"}`}
             >
               <Icon name={kind() === "general" ? "tray" : kind() === "project" ? "hash" : "chat"} size={13} tint={on() ? tint("primary-foreground") : tint("muted-foreground")} />
-              <Text class={`flex-1 text-[13px] ${on() ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+              <Text class={`min-w-0 shrink text-[13px] ${on() ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
                 {threadTitle(t())}
               </Text>
+              {/* The main chat goes by another name in a message. */}
+              <If when={kind() === "general" && !props.sends}>
+                <Text class={`text-[12px] ${on() ? "text-primary-foreground" : "text-faint"}`}>#main</Text>
+              </If>
+              <View class="flex-1" />
             </BaseButton>
           );
         }}
@@ -591,6 +600,7 @@ function SlashList(props: { items: SlashCommand[]; selected: number; onPick: (c:
         {(c, i) => (
           <BaseButton
             role="option"
+            focusable={false}
             accessibilityLabel={`/${c().name}${c().description ? `, ${c().description}` : ""}`}
             accessibilityState={{ selected: i() === props.selected }}
             onPress={() => props.onPick(c())}
@@ -786,7 +796,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     slashSel.set(0);
   });
   // Shepherd's Inbox: "#" (or "@") at the start of its draft lists the other threads; the one
-  // picked is where the message goes, shown as a chip over the field. Only in the Inbox.
+  // picked is where the message goes, shown as a chip over the field. Further on in it, and anywhere in another
+  // of Shepherd's threads, the one picked is named in the message ("#app"): Shepherd asks it, or passes work on.
   const isInbox = () => props.agent.role === "bot" && threadKind(props.agent) === "general";
   const locked = () => isManaged(props.agent.id);
   // Kept in the store: a bubble's Reply in the Inbox sets it too.
@@ -814,16 +825,39 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       tellHeld(props.agent);
     });
   });
+  // A press on a row may take the focus from the field first: the list stays for it while the pointer is there.
+  const overList = signal(false);
+  // (Nor may the pointer have moved since the list came: it stays a moment.)
+  const lately = signal(false);
+  let lateTimer: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    if (focused()) return void (clearTimeout(lateTimer), lately.set(true));
+    lateTimer = setTimeout(() => lately.set(false), 250);
+  });
+  cleanup(() => clearTimeout(lateTimer));
+  const listing = () => focused() || lately() || overList();
   const threadSuggestions = () => {
-    if (!isInbox() || slashHidden() === draft()) return [];
-    const m = draft().match(/^[#@]([^\s#@]*)$/);
+    if (props.agent.role !== "bot" || slashHidden() === draft()) return [];
+    const m = threadQuery(draft());
     if (!m) return [];
-    const q = m[1].toLowerCase();
+    const q = m.query.toLowerCase();
+    // Written out in full: it is named, and Return sends.
+    if (q && !(isInbox() && m.start === 0) && botThreads().some((t) => t.id !== props.agent.id && calledIn(t).toLowerCase() === q)) return [];
     return botThreads()
-      .filter((t) => t.id !== props.agent.id && (!q || threadTitle(t).toLowerCase().includes(q) || (t.thread?.project ?? "").includes(q)))
+      .filter((t) => t.id !== props.agent.id && (threadKind(t) === "general" && !!q && "main".startsWith(q)) || t.id !== props.agent.id && (!q || threadTitle(t).toLowerCase().includes(q) || (t.thread?.project ?? "").includes(q)))
       .slice(0, 8);
   };
+  /** What a thread is called in a message, after the "#". */
+  const calledIn = (t: Agent) => (threadKind(t) === "project" ? (t.thread?.project ?? t.title) : threadKind(t) === "general" ? "main" : threadTitle(t));
+  /** At the start of a message in the main chat: that is where it goes. */
+  const sendsTo = () => isInbox() && threadQuery(draft())?.start === 0;
   const completeThread = (t: Agent) => {
+    const m = threadQuery(draft());
+    if (m && !sendsTo()) {
+      const name = calledIn(t);
+      setDraft(props.agent.id, `${draft().slice(0, m.start)}#${/\s/.test(name) ? `"${name}"` : name} `);
+      return void input?.focus();
+    }
     target.set({ id: t.id, title: threadKind(t) === "project" ? `#${t.thread?.project ?? t.title}` : threadTitle(t) });
     setDraft(props.agent.id, "");
     input?.focus();
@@ -834,8 +868,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   };
   // File mentions: "@query" at the end of the draft lists the project's files, the same way.
   const fileSuggestions = () => {
-    // The Inbox's "@" lists threads, not the bot folder's files.
-    if (slashHidden() === draft() || props.agent.provider === "shell" || isInbox() || suggestions().length) return [];
+    // "@" lists threads in Shepherd's chats, not the bot folder's files.
+    if (slashHidden() === draft() || props.agent.provider === "shell" || props.agent.role === "bot" || suggestions().length) return [];
     const m = mentionAt(draft());
     return m ? matchFiles(m.query, filesOf(props.agent.id) ?? []) : [];
   };
@@ -990,15 +1024,17 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       </If>
       {/* Shepherd's (handed over, or a worker it dispatched): no field, only Take Over. */}
       <If when={!locked()} else={<ManagedBar agent={props.agent} />}>
-      <If when={focused() && suggestions().length > 0}>
+      <View onMouseEnter={() => overList.set(true)} onMouseLeave={() => overList.set(false)}>
+      <If when={listing() && suggestions().length > 0}>
         <SlashList items={suggestions()} selected={slashSel()} onPick={complete} onForget={(c) => forgetCommand(props.agent.id, c.name)} />
       </If>
-      <If when={focused() && fileSuggestions().length > 0}>
+      <If when={listing() && fileSuggestions().length > 0}>
         <FileList items={fileSuggestions()} query={mentionAt(draft())?.query ?? ""} selected={slashSel()} onPick={completeFile} />
       </If>
-      <If when={focused() && threadSuggestions().length > 0}>
-        <ThreadList items={threadSuggestions()} selected={slashSel()} onPick={completeThread} />
+      <If when={listing() && threadSuggestions().length > 0}>
+        <ThreadList items={threadSuggestions()} sends={sendsTo()} selected={slashSel()} onPick={completeThread} />
       </If>
+      </View>
       {/* A reply: whose message it answers, and what that said, as its bubble will show it. */}
       <If when={targetNow()?.quote}>
         <View class="flex-row items-center gap-2 pl-4 pr-2.5 pt-3">
@@ -1068,7 +1104,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           multiline
           submitBehavior="submit"
           autoFocus={!isListActive()}
-          placeholder={offline() ? offlineText(props.agent) : offered() ? tr("%{text} · Tab to use it", { text: offered()! }) : targetNow() ? tr("Message %{name}", { name: targetNow()!.title }) : shownBusy() ? tr("Queue a message for %{name}", { name: props.agent.role === "bot" ? "Shepherd" : props.agent.providerLabel }) : isInbox() ? tr("Message Shepherd · # sends to a thread") : props.agent.role === "bot" ? tr("Message Shepherd about %{name}", { name: threadKind(props.agent) === "project" ? `#${props.agent.thread?.project ?? props.agent.title}` : props.agent.title }) : tr("Message %{name}", { name: props.agent.providerLabel })}
+          placeholder={offline() ? offlineText(props.agent) : offered() ? tr("%{text} · Tab to use it", { text: offered()! }) : targetNow() ? tr("Message %{name}", { name: targetNow()!.title }) : shownBusy() ? tr("Queue a message for %{name}", { name: props.agent.role === "bot" ? "Shepherd" : props.agent.providerLabel }) : isInbox() ? tr("Message Shepherd · # sends to a thread") : props.agent.role === "bot" ? tr(botThreads().length > 1 ? "Message Shepherd · # mentions a thread" : "Message Shepherd about %{name}", { name: threadKind(props.agent) === "project" ? `#${props.agent.thread?.project ?? props.agent.title}` : props.agent.title }) : tr("Message %{name}", { name: props.agent.providerLabel })}
           accessibilityLabel="Message"
           class="max-h-[200px] min-h-[44px] px-3.5 pb-1 pt-3 text-[14px] leading-[20px] text-foreground"
         />

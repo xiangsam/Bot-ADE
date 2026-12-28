@@ -465,6 +465,10 @@ something works, where it stands), ask it: \`${bin} thread ask app "<question>"\
 for, as that thread sees none of this conversation. If its latest messages would do, \`thread read\` is
 quicker. Asking changes nothing there: work for that project still goes by \`thread send\`.
 
+\`#app\` in the user's message names that project's thread (\`#main\`, the main chat; \`#"a title"\`, another
+thread). They picked it from a list: \`thread ask\` it when they want to know something from there, \`thread send\`
+when they want something done there.
+
 - ADE shows the user whom you asked and what. So after asking, say in one short line what you'll do with the
   answer, and end your turn. It comes as \`[ADE] Answer … from #app: …\`: never wait, poll or ask again.
 - Then finish what the user asked for, with what you now know. They haven't seen the answer; ADE says above your

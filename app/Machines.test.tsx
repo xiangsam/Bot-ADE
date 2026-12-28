@@ -53,10 +53,10 @@ test("each error kind shows its own words in the sheet", async () => {
   await app.waitFor("text:buildbox");
   await app.press("Add Machine…");
   await app.type("Pairing link", "https://example.com");
-  await app.waitFor("label:That isn't a pairing link. Paste the whole ade://pair#… line that ade-core serve pair prints on the machine.");
+  await app.waitFor("label:That isn't a pairing link. Paste the whole ade://pair#… line, from ade-core serve pair on the machine or Pair a Mac… on another Mac.");
   await app.clear("Pairing link");
   await app.type("Pairing link", "ade://pair#old");
-  await app.waitFor("label:This link has expired. Run ade-core serve pair on the machine for a new one.");
+  await app.waitFor("label:This link has expired. Make a new one where it came from.");
   expect(app.enabled("Add")).toBe(false);
   // A link that parses but was already used: the error comes from pairing.
   await app.clear("Pairing link");
@@ -140,7 +140,7 @@ test("with nothing paired, one quiet line and no keys note; the Add Machine shee
   await app.waitFor("text:No other machines");
   expect(app.shows("label:/machines\\.json/")).toBe(false);
   await app.press("Add Machine…");
-  expect(app.shows("label:On the machine, run ade-core serve pair and paste the link it prints. A link works once, for a few minutes.")).toBe(true);
+  expect(app.shows("label:Paste a link from ade-core serve pair on a Linux machine, or from Settings ▸ Machines ▸ Pair a Mac… on another Mac. A link works once, for a few minutes.")).toBe(true);
 });
 
 test("a machine's core older than this Mac's says so; newer, equal or unknown doesn't", async () => {
@@ -318,4 +318,75 @@ test("Add Model: Return takes the first match, a pick doesn't move the list, and
   await app.wait(100);
   expect(picked()).toContain("gpt-5.5-mini");
   expect(picked().length).toBe(12);
+});
+
+test("Your other Macs: on asks for a relay the first time; a link to copy; a paired Mac is listed and removed", async () => {
+  const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 900 });
+  await app.waitFor("text:Your other Macs");
+  expect(app.enabled("Pair a Mac…")).toBe(false);
+  // Pressed again with nothing typed, the questions go away.
+  await app.press("label:Let your other Macs use this Mac");
+  expect(app.enabled("Turn On")).toBe(false);
+  await app.press("label:Let your other Macs use this Mac");
+  expect(app.shows("label:Relay address")).toBe(false);
+  await app.press("label:Let your other Macs use this Mac");
+  await app.type("Relay address", "relay.example.net:7440");
+  await app.type("Operator token", "tok");
+  await app.press("Turn On");
+  await app.waitFor("text:Ready for your other Macs");
+  expect(app.shows("label:Relay address")).toBe(false);
+  await app.press("Play mac paired soon");
+  await app.press("Pair a Mac…");
+  await app.waitFor("text:sha256:77aa10bc");
+  expect(app.enabled("Copy Link")).toBe(true);
+  await app.waitUntil(() => !app.shows("text:sha256:77aa10bc"));
+  await app.waitFor("label:Mac Air, Online");
+  await app.press("Remove…");
+  await app.waitUntil(() => app.dialogs().length > 0);
+});
+
+test("pairing with another Mac: its errors speak of that Mac, not of a command", async () => {
+  const { pairErrorText, tombstoneText } = await import("./src/features/Machines");
+  const mac = { name: "Air", relay: { endpoint: "r:1", useTls: false }, fingerprint: "f", expMs: 0, kind: "mac" as const };
+  for (const kind of ["link_used", "link_pending", "route_offline", "unauthorized"]) expect(pairErrorText({ kind }, mac)).not.toContain("ade-core");
+  expect(pairErrorText({ kind: "own_link", message: "This link is this Mac's own." }, mac)).toBe("This link is this Mac's own. Paste it in Shepherd on your other Mac.");
+  expect(tombstoneText({ name: "Air", mac: true } as any)).not.toContain("ade-core");
+});
+
+test("a token the relay refuses is asked for again, right there; Escape closes the pairing sheet, not Settings", async () => {
+  const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 900 });
+  await app.waitFor("text:Your other Macs");
+  await app.press("Play mac refused");
+  await app.waitFor("text:The relay refused the token. Enter its operator token again.");
+  expect(app.enabled("Save")).toBe(false);
+  await app.type("Operator token", "right");
+  await app.press("Save");
+  await app.waitFor("text:Ready for your other Macs");
+  expect(app.shows("label:Operator token")).toBe(false);
+  await app.press("Pair a Mac…");
+  await app.waitFor("text:sha256:77aa10bc");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("text:sha256:77aa10bc"));
+  expect(app.shows("text:Your other Macs")).toBe(true);
+});
+
+test("an address that is wrong can be put right where it was typed, with the token kept", async () => {
+  const app = await open("test/MachinesHarness.tsx", { ...OPTS, height: 900 });
+  await app.waitFor("text:Your other Macs");
+  await app.press("Play relay away");
+  await app.waitFor("text:Can't reach the relay at relay.exmple.net:7440. Still trying…");
+  expect(app.enabled("Save")).toBe(false);
+  // Return with nothing changed does nothing: the fields stay.
+  await app.submit("Relay address");
+  expect(app.shows("label:Relay address")).toBe(true);
+  await app.press("Play too often");
+  await app.waitFor("text:Too many tries. The relay lets this Mac try again in a few minutes.");
+  await app.press("Play not a relay");
+  await app.waitFor("text:That address isn't a Shepherd relay.");
+  await app.clear("Relay address");
+  await app.type("Relay address", "relay.example.net:7440");
+  expect(app.enabled("Save")).toBe(true);
+  await app.press("Save");
+  await app.waitFor("text:Ready for your other Macs");
+  await app.waitUntil(() => !app.shows("label:Relay address"));
 });

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { b64url, fromB64url, tokenHash } from "./channel.ts";
 import { readJson, readJsonToWrite, withLock, writeJson0600 } from "./store.ts";
 
-export interface PairLink { v: 1; name: string; sid: string; dk: string; relay: { endpoint: string; useTls: boolean }; pt: string; ct: string; exp: number }
+export interface PairLink { v: 1; name: string; sid: string; dk: string; relay: { endpoint: string; useTls: boolean }; pt: string; ct: string; exp: number; /** Another Mac's (Settings ▸ Machines there). */ kind?: "mac" }
 
 export interface Device {
   id: string;
@@ -45,8 +45,8 @@ export function decodeLink(s: string, now = Date.now()): PairLink {
     l && typeof l === "object" && l.v === 1 && str(l.name) && /^[A-Za-z0-9_-]{43}$/.test(l.sid ?? "") && /^[A-Za-z0-9_-]{43}$/.test(l.dk ?? "") &&
     l.relay && str(l.relay.endpoint) && typeof l.relay.useTls === "boolean" && str(l.pt, 128) && str(l.ct, 128) && Number.isFinite(l.exp);
   if (!ok) throw linkError("link_invalid", l?.v !== undefined && l?.v !== 1 ? "This pairing link is from another version of Shepherd." : "That pairing link is damaged.");
-  if (l.exp <= now) throw linkError("link_expired", "This pairing link has expired. Run `ade-core serve pair` again.");
-  return { v: 1, name: cleanName(l.name), sid: l.sid, dk: l.dk, relay: { endpoint: l.relay.endpoint, useTls: l.relay.useTls }, pt: l.pt, ct: l.ct, exp: l.exp };
+  if (l.exp <= now) throw linkError("link_expired", l.kind === "mac" ? "This pairing link has expired. Make a new one on the other Mac." : "This pairing link has expired. Run `ade-core serve pair` again.");
+  return { v: 1, name: cleanName(l.name), sid: l.sid, dk: l.dk, relay: { endpoint: l.relay.endpoint, useTls: l.relay.useTls }, pt: l.pt, ct: l.ct, exp: l.exp, ...(l.kind === "mac" ? { kind: "mac" as const } : {}) };
 }
 
 /** A name another machine sent: no control or format characters (no terminal escapes), ≤ 64 chars. */

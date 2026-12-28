@@ -13,6 +13,7 @@ import { pruneImages } from "./images.ts";
 import { macHandlers } from "./mac.ts";
 import { Hub } from "./remote/hub.ts";
 import { ALMA_APP_METHODS, AlmaHost } from "./alma/host.ts";
+import { MacHost, MACS_APP_METHODS } from "./remote/mac-host.ts";
 import { ChatShare, HOST_APP_METHODS, PhoneHost } from "./remote/phone.ts";
 import { adeHome } from "./state.ts";
 import { mailDir, SwarmMail } from "./swarm.ts";
@@ -39,6 +40,7 @@ function out(msg: unknown) {
 }
 
 const mgr = new AgentManager();
+mgr.hasShepherd = true;
 // After the agents' transcripts have been read once, which touches the images they still use.
 setTimeout(() => pruneImages(30, mgr.imagesInUse()), 60_000).unref();
 
@@ -55,23 +57,41 @@ const handlers = {
 // Paired phones hear what the app hears, filtered (remote/phone.ts); `phones` is made just below.
 let phones: PhoneHost | undefined;
 let alma: AlmaHost | undefined;
+let macs: MacHost | undefined;
 const hub = new Hub({
   mgr,
   local: handlers,
   home: adeHome(),
   emit: (ev, d) => {
     // A message Alma's app took back to send again is its to hold, not the Mac's composer's too.
-    if (ev === "composer.fill" && alma?.takes(d)) return;
+    if (ev === "composer.fill" && (alma?.takes(d) || macs?.takes((d as { id?: unknown })?.id))) return;
     out({ ev, d });
     // Before the phones: they mark a chat's new rows as seen.
     alma?.event(ev, d);
     phones?.event(ev, d);
   },
   log: (s) => log(s),
+  ownKey: () => macs?.key(),
 });
 // The app and the phones each hold chats open; the manager closes one when the last lets go.
 const share = new ChatShare((m, p, via) => hub.request(m, p, via));
-phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m) => CHANGES_GIT.has(m) && mgr.staleStatus() });
+phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m, id) => (macs?.acted(m, id), CHANGES_GIT.has(m) && mgr.staleStatus()) });
+
+// This Mac as a machine of the user's other Macs, on the same relay (remote/mac-host.ts).
+macs = new MacHost({
+  home: adeHome(),
+  mgr,
+  share,
+  relay: () => phones?.knownRelay(),
+  setRelay: async (p) => {
+    // (A relay known only from a paired machine is set here too: the token goes with it.)
+    const known = phones!.knownRelay();
+    return phones!.set({ ...p, endpoint: p.endpoint ?? known?.endpoint, useTls: p.useTls ?? known?.useTls });
+  },
+  name: () => hub.machines()[0]!.name,
+  emit: (ev, d) => out({ ev, d }),
+  log: (s) => log(s),
+});
 
 // Alma's own iPhone and iPad app, with Shepherd in Alma's place (alma/host.ts).
 alma = new AlmaHost({
@@ -79,6 +99,7 @@ alma = new AlmaHost({
   version: CORE_VERSION,
   hub: {
     request: async (m, p) => {
+      macs?.acted(m, p?.id);
       const r = await share.request("alma", m, p, "app");
       if (CHANGES_GIT.has(m)) mgr.staleStatus();
       return r;
@@ -94,7 +115,8 @@ alma = new AlmaHost({
 });
 
 for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "reminder", "memory", "today", "notice", "update", "inbox.decisions", "managed", "projectRules", "swarms"]) {
-  mgr.on(ev, (d) => hub.localEvent(ev, d));
+  // (Another Mac's terminals aren't the app's.)
+  mgr.on(ev, (d) => (ev === "term.data" || ev === "term.closed") && macs?.owns(d?.stream) ? undefined : hub.localEvent(ev, d));
 }
 mgr.startRoutines();
 mgr.on("log", (s) => log(s));
@@ -118,7 +140,8 @@ async function handle(line: string, reply: (msg: unknown) => void, allowed?: Set
   try {
     const m = String(msg.m);
     // Settings ▸ Phone: the app's alone (the bot's socket never gets here with phone.*).
-    const r = !allowed && ALMA_APP_METHODS.has(m) ? await alma!.appCall(m, msg.p ?? {}) : !allowed && HOST_APP_METHODS.has(m) ? await phones!.appCall(m, msg.p ?? {}).finally(() => m === "phone.set" && alma?.keyChanged()) : allowed ? await hub.request(m, m === "cli.search" ? { ...msg.p, gone } : (msg.p ?? {}), "cli") : await share.request("app", m, msg.p ?? {}, "app");
+    if (!allowed) macs?.acted(m, msg.p?.id);
+    const r = !allowed && MACS_APP_METHODS.has(m) ? await macs!.appCall(m, msg.p ?? {}).finally(() => m === "macs.set" && alma?.keyChanged()) : !allowed && ALMA_APP_METHODS.has(m) ? await alma!.appCall(m, msg.p ?? {}) : !allowed && HOST_APP_METHODS.has(m) ? await phones!.appCall(m, msg.p ?? {}).finally(() => m === "phone.set" && (alma?.keyChanged(), macs?.relayChanged())) : allowed ? await hub.request(m, m === "cli.search" ? { ...msg.p, gone } : (msg.p ?? {}), "cli") : await share.request("app", m, msg.p ?? {}, "app");
     if (CHANGES_GIT.has(msg.m)) mgr.staleStatus();
     if (msg.id != null) reply({ id: msg.id, r: r ?? null });
   } catch (e: any) {
@@ -181,6 +204,7 @@ rl.on("close", () => {
   try {
     alma?.stop();
     void phones?.stop();
+    void macs?.stop();
     void hub.stop();
   } finally {
     process.exit(0);

@@ -121,6 +121,7 @@ export const state = {
   /** What Settings saved (prefs.set). */
   prefs: {} as Record<string, unknown>,
   /** Settings ▸ Phone, as phone.get gives it: off, nothing paired. */
+  macs: { enabled: false, state: "off", relay: null, hasToken: false, devices: [] } as any,
   phone: {
     enabled: false,
     relay: null,
@@ -235,6 +236,22 @@ async function handle(m: string, p: any): Promise<unknown> {
       setPhone(ph);
       return state.phone;
     }
+    case "macs.get":
+      return state.macs;
+    case "macs.set": {
+      const m = { ...state.macs };
+      if (p.endpoint) m.relay = { endpoint: p.endpoint, useTls: false };
+      if (p.token) m.hasToken = true;
+      if (p.enabled && (!m.relay || !m.hasToken)) throw fail("macs_setup", "Enter the relay's address and its operator token first.");
+      if (p.enabled !== undefined) (m.enabled = p.enabled), (m.state = p.enabled ? "connected" : "off");
+      state.macs = m;
+      return m;
+    }
+    case "macs.pair":
+      return { link: "ade://pair#mac-test", fingerprint: "sha256:77aa10bc", expMs: Date.now() + 300_000, name: "Studio" };
+    case "macs.remove":
+      state.macs = { ...state.macs, devices: state.macs.devices.filter((d: any) => d.id !== p.id) };
+      return { removed: true };
     case "alma.get":
       return state.alma;
     case "alma.set": {

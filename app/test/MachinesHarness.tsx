@@ -4,7 +4,7 @@
 import { mount, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { callNames, calls, installFakeCore, play } from "./fake-core";
+import { callNames, calls, emit, installFakeCore, play, state } from "./fake-core";
 
 const Control = (props: { label: string; run: () => void }) => (
   <BaseButton onPress={props.run} accessibilityLabel={props.label} class="h-[14px] px-1">
@@ -19,7 +19,7 @@ Promise.all([import("../src/store"), import("../src/features/Settings")]).then((
   mount(() => (
     <Window id="main" defaultSize={{ width: 700, height: 640 }}>
       <View class="flex-1">
-        <View class="h-[16px] flex-row items-center gap-1">
+        <View class="flex-row flex-wrap items-center gap-1">
           <Control label="Play revoked" run={play.revoked} />
           <Control label="Play outdated" run={play.outdated} />
           <Control label="Play long name" run={play.longName} />
@@ -27,6 +27,21 @@ Promise.all([import("../src/store"), import("../src/features/Settings")]).then((
           <Control label="Play offline" run={play.offline} />
           <Control label="Play newer core" run={play.newerCore} />
           <Control label="Play pending revoke" run={play.pendingRevoke} />
+          <Control label="Play relay away" run={() => {
+            state.macs = { ...state.macs, enabled: true, state: "connecting", error: "relay unreachable", relay: { endpoint: "relay.exmple.net:7440", useTls: false }, hasToken: true };
+            emit("macs", state.macs);
+          }} />
+          <Control label="Play too often" run={() => emit("macs", (state.macs = { ...state.macs, state: "connecting", error: "relay answered 429" }))} />
+          <Control label="Play not a relay" run={() => emit("macs", (state.macs = { ...state.macs, state: "refused", error: "not a Shepherd relay" }))} />
+          <Control label="Play mac refused" run={() => {
+            state.macs = { ...state.macs, enabled: true, state: "refused", relay: { endpoint: "relay.example.net:7440", useTls: false }, hasToken: true };
+            emit("macs", state.macs);
+          }} />
+          <Control label="Play mac paired soon" run={() => setTimeout(() => {
+            state.macs = { ...state.macs, devices: [{ id: "d_1", name: "Air", fingerprint: "sha256:1", addedMs: 1, online: true }] };
+            emit("macs", state.macs);
+            emit("macs.paired", { name: "Air" });
+          }, 1200)} />
           <Control label="Play agents pane" run={() => store.setSettingsPane("agents")} />
           <Control label="Play shepherd pane" run={() => store.setSettingsPane("shepherd")} />
         </View>

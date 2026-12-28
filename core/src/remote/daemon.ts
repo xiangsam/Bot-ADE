@@ -147,9 +147,19 @@ export class Daemon {
   onChange: () => void = () => {};
   /** A session ended: when its device was last seen. */
   onSeen: (device: string, ms: number) => void = () => {};
+  /** A device just paired left before it took its token (its first hello): it can't come back. */
+  onUnclaimed: (device: string) => void = () => {};
+  /** On a Mac (mac-host.ts): what is refused before any handler, an event as a device hears it (undefined: it
+   * doesn't), and what its hello says besides. */
+  #refuse: (m: string, p: any, device: string) => void;
+  #shape: (ev: string, d: any, device: string) => unknown;
+  #about: () => Partial<HelloReply>;
 
-  constructor(o: { mgr: Mgr; log: (s: string) => void; now?: () => number; handlers?: Record<string, Handler>; tunnel?: Partial<TunnelOptions> }) {
+  constructor(o: { mgr: Mgr; log: (s: string) => void; now?: () => number; handlers?: Record<string, Handler>; tunnel?: Partial<TunnelOptions>; guard?: (m: string, p: any, device: string) => void; shape?: (ev: string, d: any, device: string) => unknown; hello?: () => Partial<HelloReply> }) {
     this.#mgr = o.mgr;
+    this.#refuse = o.guard ?? (() => {});
+    this.#shape = o.shape ?? ((_ev, d) => d);
+    this.#about = o.hello ?? (() => ({}));
     this.#log = o.log;
     this.#now = o.now ?? Date.now;
     this.#tunnel = o.tunnel ?? {};
@@ -196,6 +206,7 @@ export class Daemon {
     if (s.ended) return;
     s.ended = true;
     this.sessions.delete(s.id);
+    if (s.relayToken) this.onUnclaimed(s.device);
     if (code !== undefined) s.tunnel.close(code, reason);
     for (const stream of s.streams) {
       if (this.#owner.get(stream) === s) this.#owner.delete(stream);
@@ -215,6 +226,11 @@ export class Daemon {
     this.onSeen(s.device, this.#now());
     this.#log(`remote ${s.device} disconnected`);
     this.onChange();
+  }
+
+  /** A terminal's stream one of its sessions attached. */
+  owns(stream: string): boolean {
+    return this.#owner.has(stream);
   }
 
   /** Ends every session of a device (revoked: 4009). */
@@ -264,6 +280,7 @@ export class Daemon {
         this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes, archKeep: p.archKeep, swarmWorkers: p.swarmWorkers });
         return { ok: true };
     }
+    this.#refuse(m, p, s.device);
     this.#guard(m, p);
     switch (m) {
       case "chat.open": {
@@ -432,6 +449,7 @@ export class Daemon {
       swarmModels: true,
       swarmLimit: workerLimit((this.#mgr as Partial<AgentManager>).state?.state.prefs),
       device: s.device,
+      ...this.#about(),
     };
     // Only once, right after enrollment: the hub keeps it and uses it to reach the relay.
     if (s.relayToken) {
@@ -508,7 +526,10 @@ export class Daemon {
       }
       return o.tunnel.emit(ev, d);
     }
-    for (const s of this.sessions.values()) s.tunnel.emit(ev, d);
+    for (const s of this.sessions.values()) {
+      const x = this.#shape(ev, d, s.device);
+      if (x !== undefined) s.tunnel.emit(ev, x);
+    }
   }
 
   /** Rows a session knows, and those after where its chat ended; an old row outside its window

@@ -70,6 +70,9 @@ export interface HelloReply {
   swarmLimit?: number;
   device: string;
   relayToken?: string;
+  /** A Mac, not `ade-core serve`; `peer`: it is there for other Macs (without it, it is a phone's host). */
+  kind?: "mac";
+  peer?: true;
 }
 
 /** Whether the two ends speak a common version; throws RemoteError("incompatible") when not. */

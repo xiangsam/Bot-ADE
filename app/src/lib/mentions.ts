@@ -64,6 +64,12 @@ export function mentionSpans(text: string): Array<{ text: string; mention: boole
   return out;
 }
 
+/** The "#query" (or "@query") at the end of a message to Shepherd, which names one of its threads. */
+export function threadQuery(draft: string): { start: number; query: string } | null {
+  const m = draft.match(/(^|\s)[#@]([^\s#@]*)$/);
+  return m ? { start: draft.length - m[2].length - 1, query: m[2] } : null;
+}
+
 /** Text cut where `query` matches it (the first place, any case), for bolding. A file name is matched
  * by the query's last part: "src/ap" bolds "ap" in "app.ts" (`byName`). */
 export function matchParts(name: string, path: string, byName = true): { text: string; hit: boolean }[] {

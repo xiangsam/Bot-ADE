@@ -229,6 +229,8 @@ export interface Machine {
   swarmModels?: boolean;
   /** The most workers a swarm has there, as its core had it when it connected; an older one doesn't say, and has 12. */
   swarmLimit?: number;
+  /** Another Mac, paired from its Settings ▸ Machines. */
+  mac?: true;
   caps: MachineCaps;
 }
 /** What a pairing link says, before it is used (`machines.parse`). */
@@ -237,6 +239,27 @@ export interface PairPreview {
   relay: { endpoint: string; useTls: boolean };
   fingerprint: string;
   expMs: number;
+  /** Another Mac's link. */
+  kind?: "mac";
+}
+
+/** Settings ▸ Machines ▸ Your other Macs, as `macs.get` and the `macs` event give it. */
+export interface MacsSettings {
+  enabled: boolean;
+  state: "off" | "connecting" | "connected" | "displaced" | "refused";
+  error?: string;
+  /** The relay this Mac knows (Settings ▸ Phone has the same), and whether its token is kept. */
+  relay: { endpoint: string; useTls: boolean } | null;
+  hasToken: boolean;
+  fingerprint?: string;
+  devices: PhoneDevice[];
+}
+/** A one-time link for another Mac (`macs.pair`). */
+export interface MacPairing {
+  link: string;
+  fingerprint: string;
+  expMs: number;
+  name: string;
 }
 
 /** A phone paired with this Mac (Settings ▸ Phone). */

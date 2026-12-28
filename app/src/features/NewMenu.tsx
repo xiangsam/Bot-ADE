@@ -347,7 +347,7 @@ export function NewWorkspaceDialog() {
         />
         <If when={remote() && noAgents()}>
           <Text class="text-[11px] leading-[15px] text-muted-foreground">
-            {`No Claude Code, Codex, Pi or Antigravity on ${machineName(machine())} yet: install one there, for the account its daemon runs as. A terminal starts meanwhile.`}
+            {`No Claude Code, Codex, Pi or Antigravity on ${machineName(machine())} yet: install one there${machineBySlug(machine())?.mac ? "" : ", for the account its daemon runs as"}. A terminal starts meanwhile.`}
           </Text>
         </If>
       </View>

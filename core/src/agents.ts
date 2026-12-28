@@ -276,6 +276,10 @@ export interface AgentView {
   blank?: boolean;
   /** Shepherd's: handed over to it, or dispatched by it and not taken over. */
   managed?: boolean;
+  /** News for the user, but for it being Shepherd's (who hears of it); and marked unread by them. For another
+   * of the user's Macs, where it is no Shepherd's (mac-host.ts). */
+  fresh?: true;
+  marked?: true;
   /** The swarm it is in and its name there ("coordinator", or a worker's); `quiet`: its latest turn was
    * the board's, not the user's, so its end isn't news. */
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
@@ -1200,7 +1204,7 @@ export class AgentManager extends EventEmitter {
     }
   }
 
-  private searchGen = 0;
+  private searchGen = new Map<string, number>();
   private toRead: Session[] = [];
   private readTimer?: NodeJS.Timeout;
   private readLater(s: Session) {
@@ -2165,6 +2169,8 @@ export class AgentManager extends EventEmitter {
     const scratch = !wt && this.isScratch(s.term.cwd);
     const answering = s.term.labels?.[L.role] === "bot" && this.answersAsk(s);
     const { hush, reminding } = this.hushed(s);
+    const fresh = (state === "done" || state === "ended" || state === "idle") && turn > seen && !swarm?.quiet && !answering && !hush;
+    const marked = !!this.state.state.markedUnread?.includes(s.id);
     // The bot is Shepherd (one started before it had that name is still labelled "Bot").
     const botTitle = s.term.labels?.[L.role] === "bot" && s.customTitle === "Bot" ? "Shepherd" : undefined;
     const title =
@@ -2195,9 +2201,9 @@ export class AgentManager extends EventEmitter {
       scratch: scratch || undefined,
       worktree: wt ? { id: wt.id, branch: wt.branch, repo: wt.repo, repoName: basename(wt.repo), path: wt.path } : undefined,
       role: (["setup", "service", "bot", "script"] as const).find((r) => r === s.term.labels?.[L.role]),
-      dispatched: !!s.term.labels?.[L.dispatcher] || undefined,
+      dispatched: !!this.ours(s.term.labels) || undefined,
       by: s.term.labels?.[L.dispatcher],
-      workProject: (s.term.labels?.[L.dispatcher] && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
+      workProject: (this.ours(s.term.labels) && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
       asks: s.term.labels?.[L.role] === "bot" && !working && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined,
       answering: answering || undefined,
       hush,
@@ -2218,7 +2224,9 @@ export class AgentManager extends EventEmitter {
       turn,
       // Shepherd's workers (dispatched, or handed over) report to it: their turns aren't news for
       // the user, only a Mark as Unread is.
-      unread: ((state === "done" || state === "ended" || state === "idle") && turn > seen && !this.shepherds(s) && !swarm?.quiet && !answering && !hush) || !!this.state.state.markedUnread?.includes(s.id),
+      unread: (fresh && !this.shepherds(s)) || marked,
+      ...(fresh && this.shepherds(s) ? { fresh: true as const } : {}),
+      ...(marked ? { marked: true as const } : {}),
       pinned: this.state.state.pinned?.includes(s.id) || undefined,
       asleep: (state === "ended" && this.state.state.asleep?.includes(s.id)) || undefined,
       resumeAtMs: this.state.state.resumeAt?.[s.id]?.at,
@@ -2385,16 +2393,34 @@ export class AgentManager extends EventEmitter {
     for (const s of this.sessions.values()) if (s.sessionId) owned.add(s.sessionId);
     for (const a of this.state.state.archived) if (a.sessionId) owned.add(a.sessionId);
     const bot = botDir();
-    return listSessions().filter((x) => !owned.has(x.sessionId) && existsSync(x.cwd) && x.cwd !== bot);
+    return listSessions().filter((x) => !owned.has(x.sessionId) && existsSync(x.cwd) && x.cwd !== bot && real(x.cwd) !== real(bot));
   }
 
+  /** A session of Shepherd's own, one of now or from before a /clear: by where its transcript says it ran, whatever
+   * folder is named, and however the id is written (the disk doesn't tell capitals apart). One that can't be found
+   * for sure counts as one. */
+  private isThreadSession(p: { provider: string; sessionId: string; cwd: string }): boolean {
+    const id = p.sessionId.toLowerCase();
+    const bot = real(botDir());
+    if ([...this.sessions.values()].some((s) => s.term.labels?.[L.role] === "bot" && s.sessionId?.toLowerCase() === id)) return true;
+    if (this.state.state.archived.some((a) => a.role === "bot" && a.sessionId?.toLowerCase() === id)) return true;
+    if (real(p.cwd) === bot) return true;
+    try {
+      const hit = findSession(p.sessionId, p.provider as ProviderId);
+      return !hit || hit.sessionId.toLowerCase() !== id || real(hit.cwd) === bot;
+    } catch {
+      return true;
+    }
+  }
   /** Pick up a CLI session in ADE: a new agent that resumes it in its own folder. */
-  async importSession(p: { provider: string; sessionId: string; cwd: string; title?: string }): Promise<AgentView> {
+  /** `outside`: another Mac asks, to whom a session of Shepherd's own is none. */
+  async importSession(p: { provider: string; sessionId: string; cwd: string; title?: string }, outside = false): Promise<AgentView> {
     if (!isProvider(p.provider) || p.provider === "shell") throw new Error(`unknown provider ${p.provider}`);
     if (!p.sessionId || !/^[\w.-]+$/.test(p.sessionId)) throw new Error("That isn't a session id.");
+    if (outside && this.isThreadSession(p)) throw new HcError(`No session ${p.sessionId} on this machine.`, "not_found");
     const live = [...this.sessions.values()].find((x) => x.sessionId === p.sessionId);
-    if (live) return this.view(live);
     const archived = this.state.state.archived.find((a) => a.sessionId === p.sessionId);
+    if (live) return this.view(live);
     if (archived) return this.restoreArchived(archived.id);
     if (!existsSync(p.cwd)) throw new Error(`Folder not found: ${p.cwd}`);
     if (!this.canResume(p.provider, p.cwd, p.sessionId)) throw new Error("The CLI has no transcript for that session any more.");
@@ -2408,7 +2434,7 @@ export class AgentManager extends EventEmitter {
   /** Resume a CLI session by its id: a new agent that goes on with it. The CLI and the folder are
    * found from the session's transcript unless given (a folder given wins: the session is resumed
    * there, as the CLI's own --resume would be). */
-  async resumeSession(p: { sessionId: string; provider?: string; cwd?: string }): Promise<AgentView> {
+  async resumeSession(p: { sessionId: string; provider?: string; cwd?: string }, outside = false): Promise<AgentView> {
     const sid = String(p.sessionId ?? "").trim();
     if (!/^[\w.-]{8,}$/.test(sid)) throw new Error("Paste the session's id (at least its first 8 characters).");
     const provider = p.provider && p.provider !== "auto" ? p.provider : undefined;
@@ -2417,7 +2443,8 @@ export class AgentManager extends EventEmitter {
     const cwd = p.cwd?.trim() ? p.cwd.trim().replace(/^~(?=\/|$)/, homedir()) : hit?.cwd;
     const which = (provider ?? hit?.provider) as ProviderId | undefined;
     if (!hit && !(provider && cwd)) throw Object.assign(new Error(`No ${provider ? PROVIDERS[provider as ProviderId].label + " " : ""}session ${sid} on this machine.`), { kind: "not_found" });
-    return this.importSession({ provider: which!, sessionId: hit?.sessionId ?? sid, cwd: cwd! });
+    if (outside && hit && real(hit.cwd) === real(botDir())) throw new HcError(`No session ${sid} on this machine.`, "not_found");
+    return this.importSession({ provider: which!, sessionId: hit?.sessionId ?? sid, cwd: cwd! }, outside);
   }
 
   /** A new agent whose conversation starts as a copy of this one's (the CLI's own fork), in the same
@@ -4481,16 +4508,18 @@ export class AgentManager extends EventEmitter {
     return out.sort((x, y) => (Date.parse(y.ts ?? "") || 0) - (Date.parse(x.ts ?? "") || 0)).slice(0, limit);
   }
 
-  async search(q: string, limit = 40): Promise<{ id: string; title: string; item: string; kind: "user" | "assistant"; snippet: string; ts?: string }[]> {
+  /** `by`: who asks. A newer search of theirs stops the one before, not another's. */
+  async search(q: string, limit = 40, by = "app"): Promise<{ id: string; title: string; item: string; kind: "user" | "assistant"; snippet: string; ts?: string }[]> {
     const exact = /^".+"$/.test(q.trim());
     const needle = exact ? q.trim().slice(1, -1) : q.trim().toLowerCase();
     if (needle.length < 2) return [];
     const out: Awaited<ReturnType<AgentManager["search"]>> = [];
     // A newer query (the user still typing) stops this one: its answer is no longer wanted.
-    const gen = ++this.searchGen;
+    const gen = (this.searchGen.get(by) ?? 0) + 1;
+    this.searchGen.set(by, gen);
     const order = [...this.sessions.values()].filter((s) => s.provider !== "shell").sort((a, b) => this.view(b).activityMs - this.view(a).activityMs);
     for (const s of order) {
-      if (gen !== this.searchGen) return [];
+      if (gen !== this.searchGen.get(by)) return [];
       // A shelved chat is searched in its transcript (the archive search's bounded reader).
       let items: { id: string; kind: string; text?: string; ts?: string }[] = s.shelved && s.sessionId ? await said(s.provider, s.term.cwd, s.sessionId) : s.list();
       // Too big for that reader's cache: streamed through, keeping only the latest few matches.
@@ -4498,7 +4527,7 @@ export class AgentManager extends EventEmitter {
         const found: typeof items = [];
         let n = 0;
         for await (const m of saidStream(s.provider, s.term.cwd, s.sessionId)) {
-          if (++n % 2000 === 0 && gen !== this.searchGen) return [];
+          if (++n % 2000 === 0 && gen !== this.searchGen.get(by)) return [];
           const t = exact ? m.text : m.text.toLowerCase();
           if (!t.includes(needle)) continue;
           found.push(m);
@@ -5733,6 +5762,15 @@ export class AgentManager extends EventEmitter {
   // As the Paseo personal bot's "托管": Shepherd watches the agent as one of its own workers (its
   // news goes to the project's thread, made if there is none) until the user writes to it again.
 
+  /** One of Shepherd's threads, live or archived, by its id or the start of it (as `resolve` takes it). Asked on
+   * every call another Mac makes: by the labels, no view is built. */
+  isThread(idOrPrefix: string): boolean {
+    const q = String(idOrPrefix ?? "").trim();
+    if (!q) return false;
+    const is = (id: string) => id === q || (q.length >= 4 && id.startsWith(q));
+    for (const s of this.sessions.values()) if (s.term.labels?.[L.role] === "bot" && is(s.id)) return true;
+    return this.state.state.archived.some((a) => a.role === "bot" && is(a.id));
+  }
   /** The agents handed over, by id (a remote one's "<machine>:<id>" too). */
   managedIds(): string[] {
     return Object.keys(this.state.state.managed ?? {});
@@ -5744,9 +5782,16 @@ export class AgentManager extends EventEmitter {
   isReleased(id: string): boolean {
     return !!this.state.state.released?.includes(id);
   }
+  /** Shepherd runs in this core (a Mac's): a worker another Mac's Shepherd started here is that one's. */
+  hasShepherd = false;
+  /** Who dispatched it, when that is the Shepherd this core works for. */
+  private ours(labels: Record<string, string> | undefined): string | undefined {
+    const by = labels?.[L.dispatcher];
+    return by && !(this.hasShepherd && by.startsWith("hub:")) ? by : undefined;
+  }
   /** Shepherd's to follow: handed over, or dispatched by it and not taken over since. */
   private shepherds(s: Session): boolean {
-    return this.isManaged(s.id) || (!!s.term.labels?.[L.dispatcher] && !this.isReleased(s.id));
+    return this.isManaged(s.id) || (!!this.ours(s.term.labels) && !this.isReleased(s.id));
   }
   /** For the app and the phones: who is handed over, and which dispatched workers were taken over. */
   managedState() {
@@ -5792,7 +5837,7 @@ export class AgentManager extends EventEmitter {
     // A worker Shepherd dispatched (here, or on another machine, which this Mac follows) stays the
     // user's from now on.
     const s = this.sessions.get(id);
-    const dispatched = s ? !!s.term.labels?.[L.dispatcher] : id.includes(":");
+    const dispatched = s ? !!this.ours(s.term.labels) : id.includes(":");
     if (dispatched && !this.isReleased(id)) this.state.state.released = [...(this.state.state.released ?? []), id].slice(-500);
     else if (!handed) return { managed: false };
     this.state.save();
@@ -7040,7 +7085,7 @@ export class AgentManager extends EventEmitter {
     }
     const workers: DigestWorker[] = [];
     for (const s of this.sessions.values()) {
-      if (!s.term.labels?.[L.dispatcher]) continue;
+      if (!this.ours(s.term.labels)) continue;
       const v = this.view(s);
       const started = v.createdMs > since;
       const settled = v.activityMs > since && ["idle", "done", "error", "ended"].includes(v.state);
@@ -7338,7 +7383,7 @@ export class AgentManager extends EventEmitter {
     let threads: ReturnType<AgentManager["threadRefs"]> | undefined;
     for (const s of this.sessions.values()) {
       // Taken over by the user: no longer Shepherd's worker.
-      const by = this.isReleased(s.id) ? undefined : s.term.labels?.[L.dispatcher];
+      const by = this.isReleased(s.id) ? undefined : this.ours(s.term.labels);
       // One handed over to Shepherd is followed as its own worker, for its project's thread.
       const handed = this.state.state.managed?.[s.id];
       if (!by && !handed) continue;
@@ -7568,7 +7613,7 @@ export class AgentManager extends EventEmitter {
   private async mapAfterTurn(s: Session, from: string, to: string, since = 0) {
     if (this.mapAsked.delete(s.id)) return;
     if (this.state.state.prefs.archKeep === false || from === to) return;
-    const managed = s.term.labels?.[L.dispatcher] && !this.isReleased(s.id);
+    const managed = this.ours(s.term.labels) && !this.isReleased(s.id);
     if (managed || this.view(s).swarm) return;
     const at = await findMap(s.term.cwd);
     if (at.state !== "map") return;

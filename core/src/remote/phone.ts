@@ -169,7 +169,7 @@ export interface PhoneHostOptions {
   /** Known project folders: a phone starts a local agent only in one of these or the home folder. */
   projects?: () => { path: string }[];
   /** After each of a phone's calls that went through (main.ts: a worktree's status goes stale). */
-  onCall?: (m: string) => void;
+  onCall?: (m: string, id?: unknown) => void;
   now?: () => number;
   timing?: Partial<RelayLinkTiming> & { pollMs?: number; tickMs?: number; handshakeTimeoutMs?: number };
   tunnel?: Partial<TunnelOptions>;
@@ -435,8 +435,10 @@ export class PhoneHost {
       }
       return withPhoneItems(r);
     }
+    // (Before it: what it gives back is this phone's.)
+    this.#o.onCall?.(m, q.id);
     const r = await this.#o.hub.request(m, q, "app");
-    this.#o.onCall?.(m);
+    this.#o.onCall?.(m, q.id);
     return r;
   }
 

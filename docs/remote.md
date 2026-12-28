@@ -59,6 +59,24 @@ A link works once. Anyone who has the link before it is used can pair with it, s
 - **If the machine goes offline,** its agents stay in the sidebar, dimmed, with "offline since …", and Send is disabled. Shepherd reconnects by itself, with backoff, and at once after your Mac wakes from sleep. Open chats and terminals pick up where they were, and a terminal redraws its screen.
 - **The bot** sees every machine: `ade machines` lists them, and `ade dispatch --machine buildbox --repo ~/src/app "…"` starts a worker there. Remote ids start with the machine, as in `buildbox:1a2b3c4d`. The bot has the same limits everywhere: it can't pick a mode, effort or fast tier, start a terminal, or type into one.
 
+## Your other Macs
+
+A Mac can be a machine too. The agents on your Studio then show in Shepherd on your Air, under the Studio's name, and work as a Linux machine's do. It uses the same relay, and nothing to install.
+
+1. On the Mac you want to reach, open **Settings ▸ Machines** and turn on **Let them use this Mac**. If it doesn't know your relay yet, it asks for the relay's address and operator token. They are the same ones as in Settings ▸ Phone.
+2. Click **Pair a Mac…** and copy the link. It works once, for 5 minutes.
+3. On the other Mac, open **Settings ▸ Machines ▸ Add Machine…**, paste the link, check that the key is the one the first Mac shows, and click **Add**.
+
+It goes one way. To reach each from the other, do the same the other way round.
+
+- **It has to be awake, with Shepherd open.** Otherwise its agents show as offline, and come back by themselves.
+- **What a paired Mac can do:** what you can. It runs agents and terminals there and reads any file your account can, so pair only your own Macs.
+- **What stays on each Mac:** Shepherd itself (its chats, threads, memory and routines), the machines it is paired with (pair those with each Mac), and its settings.
+- **Workers:** one that your Air's Shepherd starts on the Studio reports to the Air's Shepherd. On the Studio it is an agent like any other.
+- **To stop it:** click **Remove…** by a Mac under **Your other Macs**, or turn the switch off for all of them.
+
+Don't run `ade-core serve` on a Mac that has Shepherd: two cores would manage the same agents.
+
 ## Revoke access
 
 - **From the Mac:** in **Settings ▸ Machines**, click **Remove…**. If the machine is online, it drops this Mac's key at once. If it is offline, the row shows "Removing…" for up to 30 seconds while the Mac tries to reach it. If it can't, the Mac forgets the machine anyway and shows the `ade-core serve devices rm <id>` command to run on the machine, which cuts this Mac off there. You can run the command the row shows at any time.

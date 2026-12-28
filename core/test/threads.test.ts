@@ -12,6 +12,8 @@ mkdirSync(root, { recursive: true });
 const home = mkdtempSync(join(root, "ade-threads-"));
 process.env.ADE_HOME = home;
 process.env.ADE_BOT_DIR = join(home, "bot");
+// (Never the user's own sessions.)
+process.env.CLAUDE_CONFIG_DIR = join(home, "claude");
 /** Managers made here: their transcript tails stop at the end, so the file's process can end. */
 const made: any[] = [];
 after(() => {
@@ -421,6 +423,36 @@ test("Shepherd's workers aren't unread for the user: one it dispatched or was ha
   assert.equal(mgr.view(h).unread, false);
   mgr.state.state.markedUnread = ["h1"];
   assert.equal(mgr.view(h).unread, true);
+  // One the Shepherd of another of the user's Macs started here is that one's; on a machine without a Shepherd it is as ever.
+  const o = mk("o1", { [L.dispatcher]: "hub:d_0000beef" });
+  assert.deepEqual([mgr.view(o).managed, mgr.view(o).dispatched], [true, true]);
+  mgr.hasShepherd = true;
+  assert.deepEqual([mgr.view(o).unread, mgr.view(o).managed, mgr.view(o).dispatched, mgr.view(o).by], [true, undefined, undefined, "hub:d_0000beef"]);
+  assert.equal(mgr.view(mk("d2", { [L.dispatcher]: "bot" })).managed, true);
+  // For another Mac: news but for being Shepherd's; and which are Shepherd's threads, by the start of an id too.
+  assert.equal(mgr.view(mk("d3", { [L.dispatcher]: "bot" })).fresh, true);
+  mk("threadid-1", { [L.role]: "bot" }).sessionId = "sess-of-shepherd";
+  assert.deepEqual(["threadid-1", " thre", "th", "o1", ""].map((x) => mgr.isThread(x)), [true, true, false, false, false]);
+  await assert.rejects(mgr.importSession({ provider: "claude", sessionId: "sess-of-shepherd", cwd: "/w" }, true), (e: any) => e.kind === "not_found");
+  assert.equal((await mgr.importSession({ provider: "claude", sessionId: "sess-of-shepherd", cwd: "/w" })).id, "threadid-1");
+  // In capitals; one from before a /clear, with another folder named; and an ordinary one, which opens.
+  const { botDir } = await import("../src/bot.ts");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { claudeProjectsDir } = await import("../src/claude.ts");
+  const put = (sid: string, cwd: string) => {
+    const dir = join(claudeProjectsDir(), cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(dir, `${sid}.jsonl`), JSON.stringify({ type: "user", sessionId: sid, cwd, uuid: "u", timestamp: new Date().toISOString(), message: { role: "user", content: "hello" } }) + "\n");
+  };
+  const old = "aaaaaaaa-1111-4222-8333-444444444444", plain = "bbbbbbbb-1111-4222-8333-444444444444";
+  const work = join(botDir(), "..", "work-elsewhere");
+  put(old, botDir());
+  put(plain, work);
+  for (const sessionId of ["SESS-of-shepherd", old, old.toUpperCase(), "cccccccc-1111-4222-8333-444444444444"]) await assert.rejects(mgr.importSession({ provider: "claude", sessionId, cwd: work }, true), (e: any) => e.kind === "not_found", sessionId);
+  await assert.rejects(mgr.resumeSession({ sessionId: old.slice(0, 8), cwd: work }, true), (e: any) => e.kind === "not_found");
+  assert.ok((await mgr.importSession({ provider: "claude", sessionId: plain, cwd: work }, true)).id);
 });
 
 test("after an update each resting bot thread is resumed with the new instructions; busy ones later; unread stays; a message waits", async () => {
