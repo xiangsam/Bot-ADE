@@ -170,13 +170,16 @@ export class MacApi {
   leave = () => this.link.call("tunnel.revokeSelf", {}, { timeoutMs: 3_000 });
   projects = (machine: string) => this.link.call<Array<{ path: string; name: string }>>("projects.list", onMachine(machine));
 
-  async providers(machine: string): Promise<ProviderLists> {
+  /** A list that didn't come is left out; one its core doesn't know of is empty. */
+  async providers(machine: string): Promise<Partial<ProviderLists>> {
     const p = onMachine(machine);
-    const [models, modes, efforts] = await Promise.all([
-      this.link.call<ProviderLists["models"]>("providers.models", p).catch(() => ({})),
-      this.link.call<ProviderLists["modes"]>("providers.modes", p).catch(() => ({})),
-      this.link.call<ProviderLists["efforts"]>("providers.efforts", p).catch(() => ({})),
-    ]);
-    return { models: models ?? {}, modes: modes ?? {}, efforts: efforts ?? {} };
+    const list = async <K extends keyof ProviderLists>(k: K): Promise<Partial<ProviderLists>> => {
+      try {
+        return { [k]: (await this.link.call<ProviderLists[K]>(`providers.${k}`, p)) ?? {} };
+      } catch (e) {
+        return ["unknown_method", "phone_refused", "remote_unsupported"].includes((e as { kind?: string })?.kind ?? "") ? { [k]: {} } : {};
+      }
+    };
+    return Object.assign({}, ...(await Promise.all([list("models"), list("modes"), list("efforts")])));
   }
 }

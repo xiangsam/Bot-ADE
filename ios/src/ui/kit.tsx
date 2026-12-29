@@ -37,7 +37,7 @@ export function IconButton(props: { icon: IconName; label: string; onPress: () =
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: !!props.disabled }}
       onPress={() => !props.disabled && props.onPress()}
-      class={`h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed ${props.disabled ? "opacity-40" : ""}`}
+      class={`h-[44px] w-[44px] items-center justify-center rounded-full ${props.disabled ? "opacity-40" : "hover:bg-hover active:bg-pressed"}`}
     >
       <Icon name={props.icon} size={22} tint={tint(props.tone ?? "primary")} />
     </View>
@@ -109,7 +109,7 @@ const rowClass = "min-h-[50px] flex-row items-center gap-3 px-4 py-2";
 /** A line that opens a page of its own; `value` is how it stands now. */
 export function NavRow(props: { label: string; value?: string; dot?: ColorRole; onPress: () => void; last?: boolean }) {
   return (
-    <View role="button" accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")} onPress={props.onPress} class={`${rowClass} active:bg-pressed ${props.last ? "" : "border-b border-line"}`}>
+    <View role="button" accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")} onPress={props.onPress} class={`${rowClass} hover:bg-hover active:bg-pressed ${props.last ? "" : "border-b border-line"}`}>
       <If when={props.dot}>
         <View class="h-[8px] w-[8px] rounded-full" style={{ backgroundColor: tint(props.dot!) }} />
       </If>
@@ -129,7 +129,7 @@ export function SwitchRow(props: { label: string; note?: string; on: boolean; on
     props.onChange(!props.on);
   };
   return (
-    <View role="switch" accessibilityLabel={props.label} accessibilityState={{ checked: props.on }} onPress={flip} class={`${rowClass} active:bg-pressed ${props.last === false ? "border-b border-line" : ""}`}>
+    <View role="switch" accessibilityLabel={props.label} accessibilityState={{ checked: props.on }} onPress={flip} class={`${rowClass} hover:bg-hover active:bg-pressed ${props.last === false ? "border-b border-line" : ""}`}>
       <View class="min-w-0 flex-1">
         <Text class={`${type.body} text-foreground`}>{props.label}</Text>
         <If when={props.note}>
@@ -146,7 +146,7 @@ export function SwitchRow(props: { label: string; note?: string; on: boolean; on
 /** The last line of a Section: something it does. */
 export function ActionRow(props: { label: string; destructive?: boolean; onPress: () => void }) {
   return (
-    <View role="button" accessibilityLabel={props.label} onPress={props.onPress} class="min-h-[50px] justify-center px-4 py-2 active:bg-pressed">
+    <View role="button" accessibilityLabel={props.label} onPress={props.onPress} class="min-h-[50px] justify-center px-4 py-2 hover:bg-hover active:bg-pressed">
       <Text class={`${type.body} ${props.destructive ? "text-destructive-text" : "text-primary-text"}`}>{props.label}</Text>
     </View>
   );

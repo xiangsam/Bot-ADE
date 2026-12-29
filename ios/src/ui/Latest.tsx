@@ -33,6 +33,10 @@ export function createLatest() {
       missed.set(false);
       list?.scrollToEnd({ animated: true });
     },
+    /** The user's own message was put at the end: there, once it is laid out. */
+    sent() {
+      if (untracked(away)) setTimeout(() => this.go(), 60);
+    },
   };
 }
 

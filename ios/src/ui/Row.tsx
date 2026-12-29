@@ -10,7 +10,7 @@ import { statusOf, type Status } from "../lib/status";
 import { projectName } from "../lib/crew";
 import { macOf } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOff, askingMember, crewOf, flock, machineName, macs, manyMachines, markUnread, pinAgent, stopAgent, type Mac } from "../store";
+import { agentOff, askingMember, crewOf, flock, handOver, hasUnread, isGeneral, isManaged, machineName, macs, manyMachines, markRead, markUnread, pinAgent, renameAgent, resumeAgent, shepherdOf, stopAgent, takeBack, type Mac } from "../store";
 import { Icon, ProviderGlyph } from "./Icon";
 import { StatusMark } from "./Status";
 import { tint } from "./theme";
@@ -78,27 +78,47 @@ export async function askStop(a: Agent) {
   if (r.action === "stop") void stopAgent(a.id);
 }
 
-/** What a held (or right-clicked) row offers: the few things done to an agent from outside its chat. */
-function RowMenu(props: { a: () => Agent; children: JSX.Element }) {
+/** What can be done to an agent or a thread: in its chat's menu, and in its row's. */
+export const actionsFor = (a: Agent): MenuButtonItem[] => [
+  // (The Inbox is one row and one name, whatever its Shepherds are called.)
+  ...(isGeneral(a.id) ? [] : [{ id: "rename", label: "Rename…", icon: "pencil" }, { id: "pin", label: a.pinned ? "Unpin" : "Pin", icon: a.pinned ? "pin.slash" : "pin" }]),
+  hasUnread(a.id) ? { id: "read", label: "Mark as Read", icon: "checkmark.circle" } : { id: "unread", label: "Mark as Unread", icon: "circlebadge" },
+  ...(!a.role ? [isManaged(a.id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a.id)}`, icon: "hand.raised" } : { id: "handOver", label: `Hand Over to ${shepherdOf(a.id)}`, icon: "dog" }] : []),
+  { id: "end", label: "", inline: true, items: [a.state === "ended" ? { id: "resume", label: "Resume", icon: "play" } : { id: "stop", label: "Stop Agent…", icon: "stop.circle", destructive: true }] },
+];
+export async function act(a: Agent, action: string) {
+  switch (action) {
+    case "rename": {
+      const n = await AlertDialog.show({ title: "Rename", input: { defaultValue: a.title, placeholder: "Name" }, actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "ok", label: "Rename" }] });
+      if (n.action === "ok" && typeof n.value === "string") await renameAgent(a.id, n.value);
+      return;
+    }
+    case "pin":
+      return void pinAgent(a.id, !a.pinned);
+    case "read":
+      return markRead(a.id);
+    case "unread":
+      return void markUnread(a.id);
+    case "handOver":
+      return void handOver(a);
+    case "takeBack":
+      return takeBack(a.id);
+    case "stop":
+      return void askStop(a);
+    case "resume":
+      return void resumeAgent(a.id);
+  }
+}
+
+/** The same, on a held (or right-clicked) row. */
+export function RowMenu(props: { a: () => Agent | undefined; children: JSX.Element }) {
   const a = () => props.a();
-  const live = () => a().state !== "ended";
-  const items = (): MenuButtonItem[] => [
-    { id: "pin", label: a().pinned ? "Unpin" : "Pin", icon: a().pinned ? "pin.slash" : "pin" },
-    ...(a().unread ? [] : [{ id: "unread", label: "Mark as Unread", icon: "circlebadge" }]),
-    ...(live() ? [{ id: "stop", label: "Stop Agent…", icon: "stop.circle", destructive: true }] : []),
-  ];
-  const choose = async (id: string) => {
-    const x = untracked(a);
-    if (id === "pin") return void pinAgent(x.id, !x.pinned);
-    if (id === "unread") return void markUnread(x.id);
-    void askStop(x);
-  };
-  return <ContextMenu disabled={agentOff(a()) || away(a().id)} items={items()} onSelect={(e) => void choose(e.id)} trigger={props.children} />;
+  return <ContextMenu disabled={!a() || agentOff(a()!) || away(a()!.id)} items={a() ? actionsFor(a()!) : []} onSelect={(e) => a() && void act(untracked(a)!, e.id)} trigger={props.children} />;
 }
 
 export function Row(props: { label: string; title: string; strong?: boolean; dim?: boolean; marked?: boolean; lead: JSX.Element; mark?: JSX.Element; under?: JSX.Element; cue?: JSX.Element; /** Hangs from the row above. */ nested?: "last" | "more"; onPress: () => void }) {
   return (
-    <View role="button" accessibilityLabel={props.label} accessibilityState={{ selected: !!props.marked }} onPress={() => props.onPress()} class={`mx-2 min-h-[56px] flex-row items-center gap-3 rounded-[10px] py-2 pr-3 active:bg-pressed ${props.nested ? "pl-[48px]" : "pl-3"} ${props.marked ? "bg-selection" : ""}`}>
+    <View role="button" accessibilityLabel={props.label} accessibilityState={{ selected: !!props.marked }} onPress={() => props.onPress()} class={`mx-2 min-h-[56px] flex-row items-center gap-3 rounded-[10px] py-2 pr-3 active:bg-pressed ${props.nested ? "pl-[48px]" : "pl-3"} ${props.marked ? "bg-selection" : "hover:bg-hover"}`}>
       <If when={props.nested}>
         <Elbow last={props.nested === "last"} />
       </If>
@@ -191,7 +211,7 @@ export function Heading(props: { title: string; count?: number; folded?: boolean
 
 /** The last row of a list that shows only its first few. */
 export const MoreRow = (props: { count: number; onPress: () => void }) => (
-  <View role="button" accessibilityLabel={`${props.count} More`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center rounded-[10px] pl-[48px] pr-3 active:bg-pressed">
+  <View role="button" accessibilityLabel={`${props.count} More`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center rounded-[10px] pl-[48px] pr-3 hover:bg-hover active:bg-pressed">
     <Text class={`${type.second} text-primary-text`}>{`${props.count} more`}</Text>
   </View>
 );

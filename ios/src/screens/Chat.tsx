@@ -1,8 +1,8 @@
 // One agent's (or Shepherd thread's) chat: its messages as the Mac app shows them (Markdown
 // replies, tool rows folded to one line, a tap opens one), streamed live; a prompt card answerable
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
-import { cleanup, colorScheme, computed, effect, keyboardFrame, List, safeArea, signal, Text, untracked, View } from "nsh";
-import { AlertDialog, Input, MenuButton, type MenuButtonItem } from "nsh/base";
+import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, List, safeArea, signal, Text, untracked, View, type InputRef } from "nsh";
+import { Input, MenuButton } from "nsh/base";
 import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
 import { foldChat, type Fold, type Folded } from "../lib/folds";
@@ -34,7 +34,6 @@ import {
   openChatId,
   setInboxDraft,
   unsentIn,
-  handOver,
   isManaged,
   whenClosed,
   editQueued,
@@ -78,11 +77,8 @@ import {
   interrupt,
   loadEarlier,
   machineName,
-  markUnread,
   openChat,
-  pinAgent,
   reconnect,
-  renameAgent,
   resumeAgent,
   resuming,
   queuedRows,
@@ -100,7 +96,7 @@ import { Banner, Bubble, Empty, SmallButton, TextButton, Waiting } from "../ui/p
 import { copy, Markdown } from "../ui/Reply";
 import { Spinner, StatusMark } from "../ui/Status";
 import { says, stands } from "../lib/stands";
-import { askStop, away, macAway } from "../ui/Row";
+import { act, actionsFor, away, macAway } from "../ui/Row";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -113,7 +109,7 @@ const rowKey = (chat: string, id: string) => `${chat}\n${id}`;
 const toggle = (key: string) => expanded.update((m) => ({ ...m, [key]: !m[key] }));
 
 /** A step's line: its words start where a reply's do, its pressed ground a little before them. */
-const stepClass = "min-h-[44px] max-w-full flex-row items-center gap-2 self-start rounded-[10px] px-2 active:bg-pressed";
+const stepClass = "min-h-[44px] max-w-full flex-row items-center gap-2 self-start rounded-[10px] px-2 hover:bg-hover active:bg-pressed";
 
 /** A stretch of steps as one line; a tap opens it in place, and the line stays over its steps. */
 function FoldRow(props: { chat: string; fold: Fold }) {
@@ -252,7 +248,7 @@ function ReplyFoot(props: { item: Extract<ChatItem, { kind: "assistant" }> }) {
   return (
     <View class="-mb-1 flex-row items-center">
       <Text class={`${type.note} text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.item.ts) ?? ""}</Text>
-      <View role="button" accessibilityLabel="Copy Reply" onPress={() => copy(props.item.text, "Reply")} class={`h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed ${props.item.ts ? "" : "-ml-3.5"}`}>
+      <View role="button" accessibilityLabel="Copy Reply" onPress={() => copy(props.item.text, "Reply")} class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-hover active:bg-pressed ${props.item.ts ? "" : "-ml-3.5"}`}>
         <Icon name="copy" size={16} tint={tint("faint")} />
       </View>
     </View>
@@ -341,7 +337,7 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
   );
 }
 
-function Composer(props: { agent: () => Agent; inbox?: boolean }) {
+function Composer(props: { agent: () => Agent; inbox?: boolean; /** Its field, to put the cursor in. */ field: (f: InputRef | undefined) => void; /** A message was put at the chat's end. */ onSent: () => void }) {
   const text = () => draftOf(props.agent().id);
   // In the Inbox, a bubble's Reply sends to its thread, quoting it.
   const target = () => (props.inbox ? inboxTarget() : null);
@@ -367,7 +363,9 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
     if (reply) inboxTarget.set(null);
     else if (inbox) wroteTo(id);
     tapSent();
-    const why = await sendMessage(id, words);
+    const going = sendMessage(id, words, { inbox, to: whom, decision });
+    props.onSent();
+    const why = await going;
     // Forgotten meanwhile: the words meant for that Mac go with it.
     if (!untracked(() => isPaired(id))) return;
     if (why === undefined) return void (decision && markDecision(decision, true));
@@ -384,12 +382,19 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
   const again = async (u: Unsent) => {
     dropUnsent(u.key);
     // Through the Mac that reaches it now: it is the same agent, and the message keeps its id.
-    const why = await sendMessage(untracked(() => otherPath(u.id)) ?? u.id, u.text, true);
+    const going = sendMessage(untracked(() => otherPath(u.id)) ?? u.id, u.text, { again: true, inbox: u.inbox, to: u.to, decision: u.decision });
+    props.onSent();
+    const why = await going;
     if (why === undefined) return void (u.decision && markDecision(u.decision, true));
     if (!untracked(() => isPaired(u.id))) return;
     keepUnsent(u);
     toast(`Couldn't send to ${u.to}: ${why}`, "error");
   };
+  // With a hardware keyboard Return makes a new line, and Command-Return sends.
+  const writing = signal(false);
+  effect(() => {
+    if (writing()) return keymap.bind({ "mod+enter": () => void send() }, { when: "always" });
+  });
   /** "Claude Code", or Shepherd: whom the field speaks to, in few words. */
   const whomShort = () => (to()?.role === "bot" ? "Shepherd" : (to()?.providerLabel ?? "it"));
   /** The user's own choice, when the one written to is gone. */
@@ -466,6 +471,9 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
       {/* One box, as on the Mac: the words over what runs them, and Send. */}
       <View class="rounded-[20px] border border-input bg-field">
         <Input
+          ref={(f) => props.field(f ?? undefined)}
+          onFocus={() => writing.set(true)}
+          onBlur={() => writing.set(false)}
           accessibilityLabel="Message"
           placeholder={!to() ? "Message" : stopping(toId()) ? "Stopping…" : working() ? `Queue a message for ${whomShort()}` : `Message ${whomShort()}`}
           multiline
@@ -585,42 +593,18 @@ function Controls(props: { agent: () => Agent; off: boolean }) {
 /** What can be done with the agent, in the system's own menu. */
 function ActionsMenu(props: { agent: Agent; onLeave: () => void }) {
   const a = () => props.agent;
-  const items = (): MenuButtonItem[] => [
-    { id: "rename", label: "Rename…", icon: "pencil" },
-    { id: "pin", label: a().pinned ? "Unpin" : "Pin", icon: a().pinned ? "pin.slash" : "pin" },
-    { id: "unread", label: "Mark as Unread", icon: "circlebadge" },
-    ...(!a().role ? [isManaged(a().id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a().id)}`, icon: "hand.raised" } : { id: "handOver", label: `Hand Over to ${shepherdOf(a().id)}`, icon: "dog" }] : []),
-    { id: "end", label: "", inline: true, items: [a().state === "ended" ? { id: "resume", label: "Resume", icon: "play" } : { id: "stop", label: "Stop Agent…", icon: "stop.circle", destructive: true }] },
-  ];
+  const choose = (id: string) => {
+    if (id !== "unread") return void act(a(), id);
+    // An open chat is read at once: out of it first, or the mark wouldn't last.
+    const x = a();
+    props.onLeave();
+    whenClosed(x.id, () => void act(x, id));
+  };
   return (
-    <MenuButton items={items()} title={isGeneral(a().id) && several() ? shepherdOf(a().id) : undefined} accessibilityLabel="Agent Actions" onSelect={(e) => void act(a(), e.id, props.onLeave)} class="h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed">
+    <MenuButton items={actionsFor(a())} title={isGeneral(a().id) && several() ? shepherdOf(a().id) : undefined} accessibilityLabel="Agent Actions" onSelect={(e) => choose(e.id)} class="h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-hover active:bg-pressed">
       <Icon name="more" size={22} tint={tint("primary")} />
     </MenuButton>
   );
-}
-
-async function act(a: Agent, action: string, leave: () => void) {
-  switch (action) {
-    case "rename": {
-      const n = await AlertDialog.show({ title: "Rename", input: { defaultValue: a.title, placeholder: "Name" }, actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "ok", label: "Rename" }] });
-      if (n.action === "ok" && typeof n.value === "string") await renameAgent(a.id, n.value);
-      break;
-    }
-    case "pin":
-      return void pinAgent(a.id, !a.pinned);
-    case "unread":
-      // An open chat is read at once: out of it first, or the mark wouldn't last.
-      leave();
-      return void whenClosed(a.id, () => void markUnread(a.id));
-    case "handOver":
-      return void handOver(a);
-    case "takeBack":
-      return takeBack(a.id);
-    case "stop":
-      return void askStop(a);
-    case "resume":
-      return void resumeAgent(a.id);
-  }
 }
 
 export function Chat(props: { id: string; onBack?: () => void; backLabel?: string; onOpen?: (id: string) => void; /** Out of this chat. */ onLeave?: () => void; /** Another worker of the same thread in its place. */ onSwap?: (id: string) => void; /** Its workers, on a page of their own. */ onCrew?: () => void; /** The same chat, another way. */ onMove?: (id: string) => void }) {
@@ -659,6 +643,8 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     return out;
   });
   const latest = createLatest();
+  const inboxLatest = createLatest();
+  let field: InputRef | undefined;
   // Something new at the end while it is scrolled up.
   latest.follow(() => items().at(-1)?.id);
   const stepping = computed(() => !!folded().of.get(items().at(-1)?.id ?? "")?.fold.live);
@@ -794,7 +780,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         <TopFade />
       </If>
       <If when={inbox()}>
-        <InboxTimeline id={props.id} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
+        <InboxTimeline id={props.id} latest={inboxLatest} onReply={() => field?.focus()} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
       </If>
       {/* Its Shepherd is gone and no other Mac has one: the page moves on when one is back. */}
       <If when={gone() && !other()}>
@@ -851,7 +837,11 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
                   <View class="flex-row items-center">
                     <Text class={`${type.note} pr-1 text-muted-foreground`}>Queued</Text>
                     {/* (The Mac has yet to say it has it: nothing to do with it before.) */}
-                    <TextButton label="Edit" disabled={!q().at} onPress={() => q().at && void editQueued(props.id, q().at!)} />
+                    <TextButton label="Edit" disabled={!q().at} onPress={() => {
+                      if (!q().at) return;
+                      if (!draftOf(props.id).trim()) field?.focus();
+                      void editQueued(props.id, q().at!);
+                    }} />
                     <TextButton label="Send Now" disabled={!q().at} onPress={() => q().at && void sendQueuedNow(props.id, q().at!)} />
                   </View>
                 </View>
@@ -891,7 +881,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         </View>
       </If>
       <If when={agent()}>
-        <Composer agent={() => agent()!} inbox={inbox()} />
+        <Composer agent={() => agent()!} inbox={inbox()} field={(f) => (field = f)} onSent={() => (inbox() ? inboxLatest : latest).sent()} />
       </If>
     </View>
     <If when={pane()}>

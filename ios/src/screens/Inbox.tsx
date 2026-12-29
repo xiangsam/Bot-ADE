@@ -14,7 +14,7 @@ import { IconButton } from "../ui/kit";
 import { Bubble, Dot, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
 import { quoteOf, splitQuote } from "../lib/quotes";
-import { createLatest, Latest } from "../ui/Latest";
+import { Latest, type createLatest } from "../ui/Latest";
 import { copy, Markdown } from "../ui/Reply";
 import { Spinner, StatusMark } from "../ui/Status";
 import { says, stands } from "../lib/stands";
@@ -25,7 +25,7 @@ const label = (t: ThreadRow) => (t.kind === "project" ? `#${agentOf(t.id)?.threa
 /** Who is at work, or waits: a Mac's Shepherd, or a thread (and its Mac, when there are several). */
 const who = (t: ThreadRow) => (t.kind === "general" ? shepherdOf(t.id) : several() ? `${label(t)} on ${macNameOf(t.id)}` : label(t));
 
-export function InboxTimeline(props: { id: string; onOpen: (id: string) => void; onAnswer: (general: string) => void }) {
+export function InboxTimeline(props: { id: string; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
   // The other threads, followed while the Inbox shows.
   effect(() => followFeeds(threads().filter((t) => t.id !== props.id).map((t) => t.id)));
   cleanup(() => followFeeds([]));
@@ -49,8 +49,9 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
   const reply = (b: InboxBubble) => {
     inboxDraftTo.set(null);
     inboxTarget.set({ id: b.thread, title: `${b.general ? (b.place ? "Shepherd" : "Inbox") : b.title}${b.place ? ` on ${b.place}` : ""}`, quote: quoteOf(b.text) || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
+    props.onReply();
   };
-  const latest = createLatest();
+  const latest = props.latest;
   latest.follow(() => bubbles().at(-1)?.key);
   return (
     <>
@@ -199,7 +200,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
               if (!own) return <Text>{n.text ?? ""}</Text>;
               const w = appId(mac(), own);
               return (
-                <View role="button" accessibilityLabel={`Worker ${worker(w)?.title ?? ""}. Open`} onPress={() => worker(w) && props.onOpen(w)} hitSlop={{ top: 11, bottom: 11 }} class="mx-[1px] max-w-[220px] flex-row items-center self-center rounded-full border border-line bg-well px-2 active:bg-pressed">
+                <View role="button" accessibilityLabel={`Worker ${worker(w)?.title ?? ""}. Open`} onPress={() => worker(w) && props.onOpen(w)} hitSlop={{ top: 11, bottom: 11 }} class="mx-[1px] max-w-[220px] flex-row items-center self-center rounded-full border border-line bg-well px-2 hover:bg-hover active:bg-pressed">
                   <Text class={`${type.second} shrink text-foreground`} style={{ numberOfLines: 1 }}>{worker(w)?.title ?? own.slice(0, 8)}</Text>
                 </View>
               );

@@ -40,7 +40,7 @@ export function PickList(props: { options: Option[]; value?: string; onPick: (id
                 accessibilityLabel={o().label}
                 accessibilityState={{ selected: props.value === o().id, disabled: !!props.disabled }}
                 onPress={() => !props.disabled && props.onPick(o().id)}
-                class={`min-h-[50px] flex-row items-center gap-3 rounded-[10px] px-3 py-2 active:bg-pressed ${props.disabled ? "opacity-50" : ""}`}
+                class={`min-h-[50px] flex-row items-center gap-3 rounded-[10px] px-3 py-2 hover:bg-hover active:bg-pressed ${props.disabled ? "opacity-50" : ""}`}
               >
                 {/* (One without a glyph lines up with those that have one.) */}
                 <If when={icons()}>
@@ -88,7 +88,7 @@ export function Pick(props: { title: string; label: string; button: JSX.Element;
   };
   const list = () => <PickList options={props.options} value={props.value} onPick={pick} footer={props.footer} empty={props.empty} disabled={props.disabled} />;
   const button = (onPress?: () => void) => (
-    <View role="button" accessibilityLabel={props.label} accessibilityState={{ expanded: open() }} onPress={onPress} hitSlop={{ top: 4, bottom: 4 }} class={`min-h-[36px] flex-row items-center rounded-[10px] px-2 active:bg-pressed ${props.class ?? ""}`}>
+    <View role="button" accessibilityLabel={props.label} accessibilityState={{ expanded: open() }} onPress={onPress} hitSlop={{ top: 4, bottom: 4 }} class={`min-h-[36px] flex-row items-center rounded-[10px] px-2 hover:bg-hover active:bg-pressed ${props.class ?? ""}`}>
       {props.button}
     </View>
   );

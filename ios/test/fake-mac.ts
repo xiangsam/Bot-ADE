@@ -3,7 +3,7 @@
 // Connector whose pairing accepts any well-formed link. A second one ("Laptop") uses the same ids for
 // other agents, and reaches the same buildbox under a name of its own. A harness installs it before it imports
 // the app, then drives it with its own buttons ("Play …").
-import { signal } from "nsh";
+import { signal, Storage } from "nsh";
 import { setConnector, setVault } from "../src/connector";
 import type { Agent, ChatItem, Machine } from "../src/lib/types";
 import { decodeLink } from "../src/remote/pairing";
@@ -152,6 +152,10 @@ export class FakeMac implements MacLink {
   slowMs = 0;
   /** The next of those fails, after that long. */
   failsNext = false;
+  /** What fails the next time it is asked for: a connection that isn't there yet for all of it. */
+  flaky = new Set<string>();
+  /** Its next message comes with the whole chat anew, not as a row. */
+  resets = false;
   /** How long a dial takes. */
   dialMs = 20;
   #queued = 0;
@@ -201,12 +205,12 @@ export class FakeMac implements MacLink {
     this.#set({ state: "online", since: Date.now() });
     this.emit("link.open", null);
   }
-  /** An Antigravity agent whose plan waits for approval. */
   /** The same question again, as another asking: an edit of the same file, then the next one. */
   asksAgain() {
     const again = this.#agent("a2").prompt?.id === "first";
     this.#update("a2", { state: "blocked", prompt: { ...PROMPT, id: again ? "second" : "first" } });
   }
+  /** An Antigravity agent whose plan waits for approval. */
   plan() {
     this.agents.push(agent({ id: "a4", title: "Release script", provider: "agy", providerLabel: "Antigravity" }));
     this.#update("a4", { state: "blocked", statusMsg: "Approve plan", prompt: { question: "Approve this plan?", options: [{ label: "Approve and start", keys: ["plan:approve"] }, { label: "Ask for changes", keys: ["plan:change"], input: true }] } });
@@ -224,6 +228,23 @@ export class FakeMac implements MacLink {
     const id = "0a1b2c3d";
     if (!this.#agent(id)) this.agents.push(agent({ id, title: "Cache warmer", dispatched: true, by: "bot1" }));
     this.#update(id, p);
+  }
+  /** Away, and what changed there meanwhile: the login form's agent has another name and one more message, the
+   * parser's turn is over. Back at once. `fails`: the first of each question it gets then. */
+  awayAndBack(fails: boolean) {
+    this.goOffline();
+    this.agents = this.agents.map((a) => (a.id === "a1" ? { ...a, title: "Fix the sign-in form" } : a.id === "buildbox:b1" ? { ...a, state: "idle", activity: undefined } : a));
+    this.chats.a1 = [...this.chats.a1, { id: "r7", kind: "assistant", text: "Meanwhile, done." }];
+    this.managed.add("a1");
+    if (fails) this.flaky = new Set(["agents.list", "threads.list", "machines.list", "agents.managed", "inbox.decisions", "chat.open", "providers.models", "providers.modes", "providers.efforts"]);
+    setTimeout(() => this.goOnline(), 100);
+  }
+  /** Chats longer than any page. */
+  long() {
+    for (const id of ["a1", "bot1"]) {
+      this.chats[id] = Array.from({ length: 40 }, (_, i): ChatItem => ({ id: `l${i}`, kind: i % 2 ? "assistant" : "user", text: `Line ${i} of a long talk.` }));
+      this.emit("chat.reset", { id, items: this.chats[id], more: 0 });
+    }
   }
   goOffline() {
     this.#set({ state: "offline", since: Date.now(), error: "Couldn't reach the relay.", retryAt: Date.now() + 8_000 });
@@ -268,6 +289,7 @@ export class FakeMac implements MacLink {
   async call<T = any>(m: string, p: Record<string, unknown> = {}): Promise<T> {
     if (this.#st.state !== "online") throw Object.assign(new Error("Your Mac is offline."), { kind: "machine_offline" });
     calls.update((l) => [...l, { m, p, mac: this.name }]);
+    if (this.flaky.delete(m)) throw Object.assign(new Error("timeout"), { kind: "timeout" });
     const id = String(p.id ?? "");
     if (m === "agents.send" && this.late) {
       this.late = false;
@@ -292,6 +314,9 @@ export class FakeMac implements MacLink {
       await new Promise((res) => setTimeout(res, this.lag));
       throw Object.assign(new Error("timeout"), { kind: "timeout" });
     }
+    // What came to it while the app was closed (a test's own word, in the app's storage).
+    const since = m === "chat.open" ? await Storage.getItem(`fake:${id}`) : null;
+    if (since) this.chats[id] = [...(this.chats[id] ?? []).filter((x) => x.id !== "since"), { id: "since", kind: "user", text: since }];
     const r = ((): unknown => {
       switch (m) {
         case "hello":
@@ -337,6 +362,11 @@ export class FakeMac implements MacLink {
           const items: ChatItem[] = [{ id: `u${Date.now()}`, kind: "user", text: String(p.text) }];
           // Kept: the chat opened again has it.
           this.chats[id] = [...(this.chats[id] ?? []), ...items];
+          if (this.resets) {
+            this.resets = false;
+            setTimeout(() => this.emit("chat.reset", { id, items: this.chats[id], more: 0 }), 20);
+            return null;
+          }
           setTimeout(() => {
             this.emit("chat.items", { id, items });
             this.stream(id);

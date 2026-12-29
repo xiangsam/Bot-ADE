@@ -24,6 +24,15 @@ const CLIS: Cli[] = ["claude", "codex", "pi", "agy"];
 type Page = "form" | "project" | "machine" | "model" | "effort" | "mode";
 
 const PANEL_WIDTH = 540;
+const PANEL_HEIGHT = 640;
+/** The iPad's panel, in the middle of what the keyboard leaves of the window. */
+const panel = () => {
+  const { top } = safeArea();
+  const bottom = Math.max(keyboardFrame().height, safeArea().bottom);
+  const room = windowSize().height - top - bottom - 32;
+  const height = Math.min(PANEL_HEIGHT, room);
+  return { width: PANEL_WIDTH, height, marginLeft: "auto", marginRight: "auto", marginTop: top + 16 + (room - height) / 2, marginBottom: "auto" } as const;
+};
 /** Large text: what stands beside each other goes under each other. */
 const large = () => fontScale() > 1.3;
 
@@ -47,7 +56,7 @@ function CliTile(props: { cli: Cli; selected: boolean; half: boolean; onPress: (
 /** A row that says what is chosen and opens the list to change it. */
 function ChoiceRow(props: { icon: IconName; title: string; value: string; note?: string; last?: boolean; onPress: () => void }) {
   return (
-    <View role="button" accessibilityLabel={`${props.title}: ${props.value}`} onPress={() => props.onPress()} class="flex-row items-center gap-3 pl-4 active:bg-pressed">
+    <View role="button" accessibilityLabel={`${props.title}: ${props.value}`} onPress={() => props.onPress()} class="flex-row items-center gap-3 pl-4 hover:bg-hover active:bg-pressed">
       <View class="w-[22px] items-center">
         <Icon name={props.icon} size={22} tint={tint("muted-foreground")} />
       </View>
@@ -254,7 +263,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
               onPress={() => folders().length && page.set("project")}
             />
           }>
-            <View role="button" accessibilityLabel="Load Projects Again" onPress={() => tries.set(tries() + 1)} class="min-h-[50px] flex-row items-center gap-2 px-4 py-2 active:bg-pressed">
+            <View role="button" accessibilityLabel="Load Projects Again" onPress={() => tries.set(tries() + 1)} class="min-h-[50px] flex-row items-center gap-2 px-4 py-2 hover:bg-hover active:bg-pressed">
               <Text class={`${type.second} min-w-0 flex-1 text-muted-foreground`}>{`${machineName(machine())}'s projects didn't load.`}</Text>
               <Text class={`${type.second} font-semibold text-primary-text`}>Try Again</Text>
             </View>
@@ -322,7 +331,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
         <Body />
       </Sheet>
     }>
-      <Dialog open={props.open} onOpenChange={(e) => !e.open && props.onClose()} accessibilityLabel="New Agent" class="m-auto h-[640px] max-h-[92%] max-w-full overflow-hidden rounded-[20px] bg-popover shadow-2xl" style={{ width: PANEL_WIDTH }} backdropClass="bg-scrim">
+      <Dialog open={props.open} onOpenChange={(e) => !e.open && props.onClose()} accessibilityLabel="New Agent" class="max-w-full overflow-hidden rounded-[20px] bg-popover shadow-2xl" style={panel()} backdropClass="bg-scrim">
         <Body />
       </Dialog>
     </If>

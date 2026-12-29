@@ -11,7 +11,7 @@ import { Icon } from "../ui/Icon";
 import { Header, IconButton } from "../ui/kit";
 import { crewWidth, hidePane } from "../ui/layout";
 import { Empty } from "../ui/parts";
-import { AgentRow, Cue, Heading, MoreRow, Row } from "../ui/Row";
+import { AgentRow, Cue, Heading, MoreRow, Row, RowMenu } from "../ui/Row";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -93,6 +93,7 @@ export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => vo
       <Scroll class="flex-1" contentClass="w-full max-w-[720px] pb-[env(safe-area-inset-bottom)] pt-1">
         <Each of={waiting().threads} key={(t) => t.id}>
           {(t) => (
+            <RowMenu a={() => agentOf(t().id)}>
             <Row
               label={`${t().title}, Needs you`}
               title={t().title}
@@ -101,6 +102,7 @@ export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => vo
               cue={<Cue of={t().stands} activityMs={t().activityMs} />}
               onPress={() => props.onOpen(t().id)}
             />
+            </RowMenu>
           )}
         </Each>
         <Each of={waiting().agents} key={(a) => a.id}>
@@ -119,7 +121,7 @@ export function CrewStrip(props: { id: string; onPress: () => void }) {
   const line = () => crewLine(crewGroups(props.id));
   return (
     <If when={line()}>
-      <View role="button" accessibilityLabel={`${crewWord(props.id)}: ${[line()?.needs, line()?.rest].filter(Boolean).join(" · ")}`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center gap-2 rounded-[10px] px-3 active:bg-pressed">
+      <View role="button" accessibilityLabel={`${crewWord(props.id)}: ${[line()?.needs, line()?.rest].filter(Boolean).join(" · ")}`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center gap-2 rounded-[10px] px-3 hover:bg-hover active:bg-pressed">
         <Icon name="flow" size={16} tint={tint("muted-foreground")} />
         <Text class={`${type.second} min-w-0 flex-1 text-muted-foreground`} style={{ numberOfLines: 1 }}>
           <If when={line()?.needs}>
