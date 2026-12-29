@@ -182,22 +182,23 @@ export class PushHost {
   }
   reminder(d: any): void {
     const thread = typeof d?.thread === "string" ? d.thread : "";
-    void this.#tell({ agent: thread, kind: "reminder", title: "Reminder", body: "Something you asked to be reminded of is due.", mark: `reminder:${d?.id}` });
+    void this.#tell({ agent: thread, kind: "reminder", title: "Reminder", body: "Something you asked to be reminded of is due.", mark: `reminder:${d?.id}` }).catch(this.#threw);
   }
 
   /** A moment's grace; longer while the user is at the Mac, where they see it anyway. */
   #plan(n: Note): void {
     clearTimeout(this.#due.get(n.agent));
     const go = async (waited: number) => {
-      if (this.#stopped || !this.#to().length) return;
-      if (!stillNews(n, this.#agents.get(n.agent))) return void this.#due.delete(n.agent);
+      if (this.#stopped) return;
+      // (Let go of, or the lock screen's card would wait for it for ever.)
+      if (!this.#to().length || !stillNews(n, this.#agents.get(n.agent))) return void this.#due.delete(n.agent);
       const atMac = this.#o.timing?.atMacMs ?? 60_000;
       if (waited < atMac && (await (this.#o.idleMs ?? macIdleMs)()) < 120_000) return wait(atMac - waited, atMac);
       this.#due.delete(n.agent);
       if (stillNews(n, this.#agents.get(n.agent))) await this.#tell(n);
     };
     const wait = (ms: number, waited: number) => {
-      const t = setTimeout(() => void go(waited), ms);
+      const t = setTimeout(() => void go(waited).catch(this.#threw), ms);
       t.unref?.();
       this.#due.set(n.agent, t);
     };
@@ -227,7 +228,7 @@ export class PushHost {
   #cardSoon(): void {
     this.#cardTimer ??= Object.assign(setTimeout(() => {
       this.#cardTimer = undefined;
-      void this.#cards();
+      void this.#cards().catch(this.#threw);
     }, this.#o.timing?.cardMs ?? 30_000));
     this.#cardTimer.unref?.();
   }
@@ -278,6 +279,8 @@ export class PushHost {
     this.#fail(r.reason === "DeviceTokenNotForTopic" ? "This certificate is for another app than the one on the phone." : r.status === 403 ? "Apple refused the certificate. Make a new one and choose it here." : `Apple didn't take the notification (${r.reason ?? r.status}).`);
     return false;
   }
+  /** Its own failure (a full disk) is never the core's. */
+  #threw = (e: any) => this.#o.log(`push: ${e?.message ?? e}`);
   #fail(text: string | undefined): void {
     if (this.#error === text) return;
     this.#error = text;

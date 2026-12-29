@@ -4,6 +4,8 @@
 export interface NewsAgent {
   id: string;
   title: string;
+  /** Its title is a name, not the start of what the user wrote (AgentView). An older machine doesn't say. */
+  titled?: boolean;
   provider: string;
   providerLabel?: string;
   project?: string;
@@ -58,7 +60,12 @@ const isThread = (a: NewsAgent) => a.role === "bot";
 const silent = (a: NewsAgent) => a.provider === "shell" || (!!a.role && !isThread(a)) || !!a.blank;
 /** A swarm's member speaks through its coordinator. */
 const isMember = (a: NewsAgent) => !!a.swarm && a.swarm.name !== "coordinator";
-const name = (a: NewsAgent) => clip(isThread(a) && (a.thread?.kind ?? "general") === "general" ? "Shepherd" : a.title.replace(/\s+/g, " ").trim() || "An agent", 60);
+/** By its title only where that is a name: else it could be the user's own message. */
+const name = (a: NewsAgent) => {
+  if (isThread(a) && (a.thread?.kind ?? "general") === "general") return "Shepherd";
+  const title = a.titled ? String(a.title ?? "").replace(/\s+/g, " ").trim() : "";
+  return clip(title || (isThread(a) ? "A thread" : a.providerLabel ? `${a.providerLabel} agent` : "An agent"), 60);
+};
 const place = (a: NewsAgent) => (isThread(a) || a.scratch ? "" : a.worktree?.repoName || a.project || "");
 
 /** How an agent stands, as far as news goes. */

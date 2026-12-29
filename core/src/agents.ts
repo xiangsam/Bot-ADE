@@ -272,6 +272,9 @@ export interface AgentView {
   /** Works in a scratch folder (~/.ade/scratch), not a project. */
   scratch?: boolean;
   title: string;
+  /** Its title is a name: not the user's own first message, which some agents go by until they have
+   * one. Only such a title is put into a phone's notification. */
+  titled?: boolean;
   /** A coding agent no one has written to yet: the sidebar leaves it out until its first message. */
   blank?: boolean;
   /** Shepherd's: handed over to it, or dispatched by it and not taken over. */
@@ -2181,6 +2184,7 @@ export class AgentManager extends EventEmitter {
       (s.provider === "shell" ? "Terminal" : `New ${def.label} session`);
     return {
       id: s.id,
+      titled: !!botTitle || (!!(s.customTitle || (s.title && firstUser?.text)) && !saysMessage(title, firstUser?.text)) || undefined,
       terminal: s.term.address,
       provider: s.provider,
       providerLabel: def.label,
@@ -7804,6 +7808,13 @@ export class AgentManager extends EventEmitter {
 export const onOtherMachine = (address: string | undefined) => !!address && address.includes("/");
 
 /** The same question, read twice: a status line caught above it may have ticked ("✻ Working (12s)"). */
+/** Whether a title is only the start of the message (Codex names its threads so; a fork adds "(fork)"). */
+export function saysMessage(title: string, message: string | undefined): boolean {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+  const t = flat(title).replace(/(?: \(fork\))+$/, "").replace(/…$/, "").trim();
+  return !!message && !!t && flat(message).startsWith(t);
+}
+
 export function sameQuestion(a: string, b: string): boolean {
   return stillText(a) === stillText(b);
 }

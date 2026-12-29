@@ -74,14 +74,17 @@ export class Apns {
   #cert: PushCert;
   #hosts: Record<PushEnv, string>;
   #ca?: string;
+  #waitMs: number;
   #open = new Map<PushEnv, http2.ClientHttp2Session>();
   #idle = new Map<PushEnv, NodeJS.Timeout>();
+  #closed = false;
 
-  /** `hosts` and `ca`: a stand-in for Apple's servers, in tests. */
-  constructor(cert: PushCert, o: { hosts?: Record<PushEnv, string>; ca?: string } = {}) {
+  /** `hosts`, `ca` and `waitMs`: a stand-in for Apple's servers, in tests. */
+  constructor(cert: PushCert, o: { hosts?: Record<PushEnv, string>; ca?: string; waitMs?: number } = {}) {
     this.#cert = cert;
     this.#hosts = o.hosts ?? APNS;
     this.#ca = o.ca;
+    this.#waitMs = o.waitMs ?? 20_000;
   }
 
   #session(env: PushEnv): http2.ClientHttp2Session {
@@ -97,7 +100,19 @@ export class Apns {
     return s;
   }
 
-  send(env: PushEnv, r: PushRequest): Promise<PushAnswer> {
+  /** Tried once more, on a new connection, when the one held gave no answer: after the Mac slept or
+   * changed networks it is dead without saying so. (Sent twice, the second takes the first's place.) */
+  async send(env: PushEnv, r: PushRequest): Promise<PushAnswer> {
+    const held = this.#open.has(env);
+    try {
+      return await this.#once(env, r);
+    } catch (e) {
+      if (!held || this.#closed) throw e;
+      return this.#once(env, r);
+    }
+  }
+
+  #once(env: PushEnv, r: PushRequest): Promise<PushAnswer> {
     return new Promise((ok, no) => {
       const s = this.#session(env);
       const req = s.request({
@@ -112,14 +127,21 @@ export class Apns {
       });
       let status = 0;
       let body = "";
-      const fail = (e: Error) => no(Object.assign(new Error(`Apple's push service can't be reached: ${e.message}`), { kind: "push_unreachable" }));
+      const fail = (e: Error) => {
+        // Never used again, whether or not it knows it is gone.
+        if (this.#open.get(env) === s) this.#open.delete(env);
+        s.destroy();
+        no(Object.assign(new Error(`Apple's push service can't be reached: ${e.message}`), { kind: "push_unreachable" }));
+      };
       s.once("error", fail);
-      req.setTimeout(20_000, () => req.destroy(new Error("no answer in 20 seconds")));
+      req.setTimeout(this.#waitMs, () => req.destroy(new Error("no answer in time")));
       req.setEncoding("utf8");
       req.on("response", (h) => (status = Number(h[":status"]) || 0));
       req.on("data", (d) => (body += d));
       req.on("error", fail);
       req.on("end", () => {
+        // Ended with no answer: the connection went.
+        if (!status) return fail(new Error("the connection closed"));
         s.off("error", fail);
         let reason: string | undefined;
         try {
@@ -137,6 +159,7 @@ export class Apns {
   }
 
   close(): void {
+    this.#closed = true;
     for (const t of this.#idle.values()) clearTimeout(t);
     for (const s of this.#open.values()) s.close();
     this.#open.clear();

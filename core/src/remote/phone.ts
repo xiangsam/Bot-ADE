@@ -263,8 +263,8 @@ export class PhoneHost {
     });
     // What there is now: from here on, only what changes is news.
     setImmediate(() => {
-      o.hub.request("agents.managed", {}, "app").then((d) => this.#push.setManaged(d), () => {});
-      o.hub.request("agents.list", {}, "app").then((l) => Array.isArray(l) && this.#push.agents(l, true), () => {});
+      o.hub.request("agents.managed", {}, "app").then((d) => this.#push.setManaged(d)).catch(() => {});
+      o.hub.request("agents.list", {}, "app").then((l) => Array.isArray(l) && this.#push.agents(l, true)).catch(() => {});
     });
     if (this.#cfg?.enabled && this.#cfg.relay && this.#token()) this.#startLink();
   }
@@ -407,10 +407,15 @@ export class PhoneHost {
   // ---- events: the hub's, to the phones -----------------------------------------------------
 
   event(ev: string, d: any): void {
-    if (ev === "agents" && Array.isArray(d?.agents)) this.#push.agents(d.agents, !!d.full);
-    else if (ev === "agent.removed" && d?.id) this.#push.removed(String(d.id));
-    else if (ev === "managed") this.#push.setManaged(d);
-    else if (ev === "reminder") this.#push.reminder(d);
+    // (A row a machine sent broken costs its notification, never the event itself.)
+    try {
+      if (ev === "agents" && Array.isArray(d?.agents)) this.#push.agents(d.agents, !!d.full);
+      else if (ev === "agent.removed" && d?.id) this.#push.removed(String(d.id));
+      else if (ev === "managed") this.#push.setManaged(d);
+      else if (ev === "reminder") this.#push.reminder(d);
+    } catch (e: any) {
+      this.#o.log(`push: ${e?.message ?? e}`);
+    }
     const share = this.#o.share;
     const chat = (ev === "chat.items" || ev === "chat.reset") && obj(d) && typeof d.id === "string";
     const kind = PHONE_EVENTS[ev];

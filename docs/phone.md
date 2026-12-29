@@ -53,7 +53,7 @@ The Mac tells your phones when an agent needs you, stops with an error or finish
 2. On the Mac, open **Settings ▸ Phone ▸ Notifications**, choose the file and enter its password. The app it is for is read from the certificate; it has to be the app on your phone.
 3. In the phone app, turn on **Settings ▸ Notifications**. **Lock Screen Status** there is the card that says how many agents need you and how many work, on the lock screen and in the Dynamic Island. It goes up while the app is open; from then on each notification brings it up to date, and after 30 minutes without news it says how old it is.
 
-- They pass through Apple unencrypted, so they name the agent, its project and machine, and the kind of answer it waits for ("Wants to run a command."). A command, a file, a question's text and a reply are never in them.
+- They pass through Apple unencrypted, so they name the agent, its project and machine, and the kind of answer it waits for ("Wants to run a command."). A command, a file, a question's text and a reply are never in them. An agent that still goes by the first words you wrote to it is called by its kind ("Codex agent").
 - A worker's end isn't told: its thread tells you. Its question is.
 - The Mac waits a few seconds first, and a minute while you are using it. What you answer or read meanwhile isn't sent. Neither is anything while the phone app is open.
 - The Mac has to be awake, as for everything else on the phone.

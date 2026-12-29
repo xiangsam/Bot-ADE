@@ -49,10 +49,12 @@ let held: Record<string, MacCard> = {};
 const save = () => void Storage.setItem(KEY, JSON.stringify(untracked(wantsSig))).catch(() => {});
 const keep = () => void Storage.setItem(CARDS, JSON.stringify(held)).catch(() => {});
 
-/** Tells every connected Mac this phone's token and wishes. */
+/** Tells every connected Mac this phone's token and wishes. Turned off needs no token: a Mac that was
+ * away then hears it when it is back, though iOS gives this start of the app none. */
 async function tellMacs() {
-  if (!app || !token) return;
+  if (!app) return;
   const w = untracked(wantsSig);
+  if (w.on && !token) return;
   for (const m of untracked(app.macs)) {
     if (!untracked(m.online)) continue;
     const r = w.on ? await m.register({ token, app: LiveFlock.appId(), sandbox: LiveFlock.sandbox(), done: w.done, card: w.card && LiveFlock.showing() }).catch(() => undefined) : await m.unregister().then(() => undefined, () => undefined);
@@ -173,10 +175,16 @@ export async function startNotify(a: NotifyApp) {
   // Each Mac as it connects; and whether the app is in front, since then the Mac needn't push.
   let was = new Set<string>();
   effect(() => {
-    const on = a.macs().filter((m) => m.online()).map((m) => m.key);
-    const fresh = on.some((k) => !was.has(k));
-    was = new Set(on);
-    if (fresh) void untracked(tellMacs);
+    const on = a.macs().filter((m) => m.online());
+    const fresh = on.filter((m) => !was.has(m.key));
+    was = new Set(on.map((m) => m.key));
+    if (!fresh.length) return;
+    untracked(() => {
+      // A Mac takes a new connection for an app in front: one iOS woke in the background says it isn't.
+      const active = lifecycle() === "active";
+      for (const m of fresh) void m.front(active).catch(() => {});
+      void tellMacs();
+    });
   });
   let front: boolean | undefined;
   effect(() => {
