@@ -7,7 +7,7 @@ import { Chat } from "./screens/Chat";
 import { Crew, Waiting } from "./screens/Crew";
 import { Home, type Nav } from "./screens/Home";
 import { NewAgentSheet } from "./screens/NewAgent";
-import { Settings } from "./screens/Settings";
+import { MacPage, Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 import { restoreAppearance } from "./platform/appearance";
 import { heardAll, openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
@@ -16,7 +16,7 @@ import { Button } from "./ui/kit";
 import { LIST_WIDTH, hideList, listBeside, listHidden, restoreLayout, wide } from "./ui/layout";
 import { Spinner } from "./ui/Status";
 
-type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}` | "waiting";
+type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}` | `mac:${string}` | "waiting";
 
 const chatOf = (r: Route | undefined) => (r?.startsWith("chat:") ? r.slice(5) : undefined);
 /** Two routes to one chat: any Mac's Inbox, or an agent through another Mac. One that has stopped
@@ -101,7 +101,10 @@ function Main() {
                 </If>
               </If>
               <If when={route === "settings"}>
-                <Settings onBack={back()} onPair={() => stack.push("pair")} />
+                <Settings onBack={back()} onPair={() => stack.push("pair")} onMac={(key) => stack.push(`mac:${key}`)} />
+              </If>
+              <If when={route.startsWith("mac:")}>
+                <MacPage id={route.slice(4)} onBack={() => stack.pop()} />
               </If>
               <If when={route === "pair"}>
                 <Welcome onBack={() => stack.pop()} onDone={() => stack.remove("pair")} />

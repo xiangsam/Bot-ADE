@@ -74,6 +74,20 @@ export async function turnOn(): Promise<boolean> {
   void tellMacs();
   return true;
 }
+/** The one choice in Settings: none, only what waits for the user (and reminders, which they asked for), or
+ * also what is finished. */
+export type Level = "off" | "needs" | "all";
+export const level = (): Level => (!wantsSig().on ? "off" : wantsSig().done ? "all" : "needs");
+/** False when iOS doesn't allow them. */
+export async function setLevel(l: Level): Promise<boolean> {
+  if (l === "off") return setWants({ on: false }), true;
+  wantsSig.update((w) => ({ ...w, done: l === "all" }));
+  if (untracked(allowed) === "granted") {
+    void Push.register().catch(() => {});
+    return setWants({ on: true }), true;
+  }
+  return turnOn();
+}
 export function setWants(p: Partial<Wants>) {
   wantsSig.update((w) => ({ ...w, ...p }));
   save();
@@ -118,9 +132,11 @@ function fromPush(payload: unknown): string | undefined {
   const mac = untracked(app.macs).find((m) => m.tag === p.mac);
   if (!mac) return undefined;
   const agent = typeof p.agent === "string" && p.agent ? app.agentId(mac.key, p.agent.slice(0, 200)) : undefined;
-  const c = readCard(p.card);
+  // Its rows name the Mac's own agents; an older Mac's one row is who the push is about, if anyone asks.
+  const x = p.card as { rows?: unknown } | null;
+  const c = readCard(Array.isArray(x?.rows) ? x : { ...x, agent: p.agent });
   if (c && c.at >= (held[mac.key]?.at ?? 0)) {
-    held = { ...held, [mac.key]: { ...c, agent: agent && c.needs ? agent : undefined } };
+    held = { ...held, [mac.key]: { ...c, rows: c.rows.map((r) => ({ ...r, agent: r.agent && (r.ask || Array.isArray(x?.rows)) ? app!.agentId(mac.key, r.agent) : undefined })) } };
     keep();
     showCard();
   }

@@ -6,7 +6,7 @@ import { batch, computed, effect, lifecycle, network, signal, untracked, UrlSche
 import { getConnector, getVault } from "./connector.ts";
 import { appId, idOnMachine, isLocalSlug, macOf, ownId } from "./lib/ids.ts";
 import { MacApi, type CreateParams, type ManagedSets, type ProviderLists, type ThreadInfo } from "./mac.ts";
-import { readOpenLink, type MacCard } from "./lib/flock.ts";
+import { CARD_ROWS, readOpenLink, type CardRow, type MacCard } from "./lib/flock.ts";
 import { promptKind, type PromptKind } from "./lib/promptkind.ts";
 import { DEVICE } from "./platform/device.ts";
 import { startNotify } from "./platform/notify.ts";
@@ -282,13 +282,13 @@ const macCards = computed(() => {
     const ask = all.filter(asksItself).sort((x, y) => y.activityMs - x.activityMs);
     const at = shepherdNeeds().threads.filter((t) => macOf(t.id) === m.key);
     const work = all.filter((a) => busy(a) && !asksItself(a)).sort((x, y) => (x.workingSinceMs ?? x.activityMs) - (y.workingSinceMs ?? y.activityMs));
-    const f = ask[0] ?? (at.length ? undefined : work[0]);
     const words = (a: Agent) => (a.state === "error" ? "Stopped with an error" : ASK_WORDS[promptKind(a.prompt?.question ?? "")]);
+    const row = (a: Agent, asks: boolean): CardRow => ({ agent: a.id, title: a.title.slice(0, 60), ...(a.scratch ? {} : { place: projectName(a).slice(0, 40) }), ...(asks ? { ask: words(a) } : a.workingSinceMs ? { since: a.workingSinceMs } : {}) });
     out[m.key] = {
       at: Date.now(),
       needs: ask.length + at.length,
       working: work.length,
-      ...(f ? { front: { title: f.title.slice(0, 60), ...(f.scratch ? {} : { place: projectName(f).slice(0, 40) }), ...(ask[0] ? { ask: words(f) } : f.workingSinceMs ? { since: f.workingSinceMs } : {}) }, agent: f.id } : at[0] ? { front: { title: at[0].title.slice(0, 60), ask: "Has a question for you" }, agent: at[0].id } : {}),
+      rows: [...ask.map((a) => row(a, true)), ...at.map((t) => ({ agent: t.id, title: t.title.slice(0, 60), ask: t.state === "error" ? "Stopped with an error" : "Asks you to choose" })), ...work.map((a) => row(a, false))].slice(0, CARD_ROWS),
     };
   }
   return out;
@@ -450,6 +450,8 @@ export const machineName = (machine: string | undefined) => (!machine ? "Mac" : 
 /** Shepherd's threads on every Mac: the Inboxes first, then the latest active. From `threads.list`
  * when a Mac answers it, else from its bot's agents (role "bot"). */
 export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; unread: boolean; activityMs: number; lastReply?: string; project?: string };
+/** A thread that asks the user to choose waits for them as one with a question does. */
+const threadState = (a: Agent): Agent["state"] => (a.asks && (a.state === "done" || a.state === "idle") ? "blocked" : a.state);
 export const threads = computed((): ThreadRow[] => {
   const byId = agentsById();
   const rows = macs().flatMap((m): ThreadRow[] => {
@@ -457,11 +459,11 @@ export const threads = computed((): ThreadRow[] => {
     return known.length
       ? known.map((t) => {
           const a = byId[t.id];
-          return { id: t.id, title: t.title, kind: t.kind, state: a?.state ?? t.state, unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply, project: t.project ?? a?.thread?.project };
+          return { id: t.id, title: t.title, kind: t.kind, state: a ? threadState(a) : t.state, unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply, project: t.project ?? a?.thread?.project };
         })
       : Object.values(byId)
           .filter((a) => a.role === "bot" && macOf(a.id) === m.key)
-          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
+          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: threadState(a), unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
   });
   const rank = (k: ThreadRow["kind"]) => (k === "general" ? 0 : 1);
   return rows.sort((x, y) => rank(x.kind) - rank(y.kind) || (x.kind === "general" ? 0 : y.activityMs - x.activityMs));
@@ -575,10 +577,10 @@ const asksItself = (a: Agent) => (needs(a) || a.state === "error") && !agentOff(
 /** The first of its swarm that waits for the user: its row is away, so the coordinator's says it. */
 export const askingMember = (a: Agent) => crew().under.get(a.id)?.find(asksItself);
 const asks = (a: Agent) => asksItself(a) || !!askingMember(a);
-/** What of Shepherd's waits for the user: its workers, and its threads but the Inbox, which is on top anyway. */
+/** What of Shepherd's waits for the user: its workers, and its threads. */
 export const shepherdNeeds = computed(() => ({
   workers: crew().workers.filter(asks).sort((x, y) => y.activityMs - x.activityMs),
-  threads: threads().filter((t) => t.kind !== "general" && (t.state === "blocked" || t.state === "error") && statusOf(t.id).state === "online"),
+  threads: threads().filter((t) => (t.state === "blocked" || t.state === "error") && statusOf(t.id).state === "online"),
 }));
 
 // ---- the Agents list: narrowed to a project or a machine, by what the user does next ------------
@@ -612,6 +614,14 @@ export const agentSections = computed(() => {
 });
 /** All that waits for the user, wherever it is: Shepherd's first, then the user's own. */
 export const waiting = computed(() => ({ threads: shepherdNeeds().threads, agents: [...shepherdNeeds().workers, ...crew().own.filter((a) => asks(a) && !crew().home.has(a.id)).sort((x, y) => y.activityMs - x.activityMs)] }));
+/** The same as one list, each with what it asks in a line. */
+export const waitingList = computed(() => [
+  ...waiting().threads.map((t) => ({ id: t.id, title: t.title, ask: t.state === "error" ? "Stopped with an error" : (agentsById()[t.id]?.prompt?.question.split("\n")[0] ?? "Asks you to choose") })),
+  ...waiting().agents.map((a) => {
+    const w = asksItself(a) ? a : (askingMember(a) ?? a);
+    return { id: a.id, title: a.title, ask: w.state === "error" ? "Stopped with an error" : (w.prompt?.question.split("\n")[0] ?? "Waiting for your answer") };
+  }),
+]);
 export const agentsAsk = computed(() => crew().own.some(asks));
 /** The whole flock, for the line under the app's name: who waits for the user, who is at work. */
 export const flock = computed(() => {

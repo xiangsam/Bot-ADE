@@ -44,6 +44,8 @@ export interface Agent {
   title: string;
   /** The swarm it is in; `ask`: on its coordinator, what a member asks the user. */
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
+  /** One of Shepherd's threads whose reply asks the user to choose, not answered yet. */
+  asks?: string;
   /** No one has written to it yet: listed only while its chat is open. */
   blank?: boolean;
   /** Shepherd's: handed over to it, or a worker it dispatched not taken over. */

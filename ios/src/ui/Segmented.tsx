@@ -2,6 +2,7 @@
 // to the chosen segment. A segment may carry the amber dot: something there waits for the user.
 import { Text, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
+import { tapChoice } from "../platform/haptics";
 
 export function Segmented<T extends string>(props: { options: readonly { value: T; label: string; asks?: boolean }[]; value: T; onChange: (value: T) => void; label: string }) {
   return (
@@ -13,7 +14,7 @@ export function Segmented<T extends string>(props: { options: readonly { value: 
     >
       <Each of={props.options} key={(o) => o.value}>
         {(o) => (
-          <Tab selected={props.value === o().value} onPress={() => o().value !== props.value && props.onChange(o().value)} accessibilityLabel={`${o().label}${o().asks ? ", needs you" : ""}`} class="h-[32px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[8px]">
+          <Tab selected={props.value === o().value} onPress={() => o().value !== props.value && (tapChoice(), props.onChange(o().value))} accessibilityLabel={`${o().label}${o().asks ? ", needs you" : ""}`} class="h-[32px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[8px]">
             <Text class={`text-[14px] font-medium ${props.value === o().value ? "text-foreground" : "text-muted-foreground"}`}>{o().label}</Text>
             <If when={o().asks}>
               <View class="h-[7px] w-[7px] rounded-full bg-warning" />

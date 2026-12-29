@@ -147,14 +147,18 @@ test("a new thread asks which Mac makes it", async () => {
 test("forget one: its link closes and all of it goes, the other stays; then the last", async () => {
   const app = await both();
   await app.press("label:Settings");
-  await app.waitFor("label:Paired Mac: Laptop");
-  expect(app.texts()).toContain("other.example.net:7440 (TLS)");
+  await app.press("label:Laptop, Online");
+  await app.waitFor("text:other.example.net:7440");
+  expect(app.texts()).toContain("TLS");
+  await app.press("label:Settings");
+  await app.press("label:Studio, Online");
   app.onDialog(() => "Forget");
-  await app.press("Forget Studio");
+  await app.press("Forget This Mac");
   await app.waitUntil(() => readout(app, "vault") === "Laptop");
   expect(readout(app, "closed")).toBe("Studio");
-  // One left: said as with one Mac.
-  await app.waitFor("text:Forget This Mac");
+  // Back at the list, without it.
+  await app.waitFor("label:Laptop, Online");
+  expect(app.shows("label:Studio, Online")).toBe(false);
   await app.press("label:Home");
   await app.waitFor("label:Connected to Laptop");
   expect(app.shows("label:cache, Project thread, Idle")).toBe(true);
@@ -162,6 +166,7 @@ test("forget one: its link closes and all of it goes, the other stays; then the 
   await app.waitFor("label:Port the parser, Working");
   expect(app.shows("label:Fix the login form, Idle")).toBe(false);
   await app.press("label:Settings");
+  await app.press("label:Laptop, Online");
   await app.press("Forget This Mac");
   await app.waitFor("text:Scan QR Code");
   expect(readout(app, "vault")).toBe("none");
@@ -176,7 +181,7 @@ test("pair another from Settings: both are kept, and Home shows both", async () 
   await app.waitFor("label:Pairing preview");
   expect(app.shows("text:/already paired/")).toBe(false);
   await app.press("Pair");
-  await app.waitFor("label:Paired Mac: Laptop");
+  await app.waitFor("label:Laptop, Online");
   expect(readout(app, "vault")).toBe("Studio+Laptop");
   await app.press("label:Home");
   await app.waitFor("label:Connected to Studio and Laptop");
@@ -431,8 +436,9 @@ test("forgetting a Mac takes the words meant for it", async () => {
   await app.type("label:Message", "For Studio");
   await app.press("label:Home");
   await app.press("label:Settings");
+  await app.press("label:Studio, Online");
   app.onDialog(() => "Forget");
-  await app.press("Forget Studio");
+  await app.press("Forget This Mac");
   await app.waitUntil(() => readout(app, "vault") === "Laptop");
   await app.press("label:Home");
   await app.press("label:/^Inbox, Inbox/");

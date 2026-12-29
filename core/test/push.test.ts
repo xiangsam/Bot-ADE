@@ -57,7 +57,12 @@ test("what is news, in words that say nothing private", () => {
   assert.ok(noteFor(agent({ state: "blocked", managed: true }), "busy", 0, ctx));
   const thread = { role: "bot", title: "app", thread: { kind: "project" } };
   assert.deepEqual(noteFor(agent({ ...thread, state: "done" }), "busy", 0, ctx)!.title, "app has news");
-  assert.deepEqual(noteFor(agent({ ...thread, state: "done", asks: "k" }), "busy", 0, ctx)!.body, "Asks you to decide.");
+  assert.deepEqual(noteFor(agent({ ...thread, state: "done", asks: "k" }), "busy", 0, ctx)!.body, "Asks you to choose.");
+  // What it asks is read a moment after its turn ends: news then, and gone once it is answered.
+  const choice = agent({ ...thread, state: "done", asks: "k" });
+  assert.equal(noteFor(choice, "done", undefined, ctx)!.kind, "needs");
+  assert.equal(markOf(agent({ ...thread, state: "done" })), "done");
+  assert.deepEqual([cardOf([choice], 9).needs, cardOf([choice], 9).rows[0].ask], [1, "Asks you to choose"]);
   assert.equal(noteFor(agent({ ...thread, state: "done", answering: true }), "busy", 0, ctx), undefined);
   // Terminals, and a swarm's members when they finish.
   assert.equal(noteFor(agent({ provider: "shell", state: "error" }), "busy", 0, ctx), undefined);
@@ -142,7 +147,12 @@ test("the card and the badge count as the phone's home page does", () => {
     agent({ id: "6", state: "done", unread: true, managed: true }),
     agent({ id: "7", state: "working", machineState: "offline" }),
   ];
-  assert.deepEqual(cardOf(list, 9), { at: 9, needs: 1, working: 2, front: { title: "Deploy", place: "app", ask: "Wants to run a command" } });
+  assert.deepEqual(cardOf(list, 9), {
+    at: 9, needs: 1, working: 2,
+    rows: [{ agent: "3", title: "Deploy", place: "app", ask: "Wants to run a command" }, { agent: "2", title: "Tests", place: "app", since: 3 }, { agent: "1", title: "Port the parser", place: "app", since: 5 }],
+    // (What an app from before the rows reads.)
+    front: { title: "Deploy", place: "app", ask: "Wants to run a command" },
+  });
   assert.deepEqual(cardOf(list.slice(0, 2), 9).front, { title: "Tests", place: "app", since: 3 });
   assert.equal(badgeOf(list, ctx.managed), 2);
 });

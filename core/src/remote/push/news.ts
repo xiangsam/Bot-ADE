@@ -54,6 +54,7 @@ export function askWords(p: NewsAgent["prompt"]): string {
   return "Has a question for you.";
 }
 
+const CHOOSE = "Asks you to choose.";
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const isThread = (a: NewsAgent) => a.role === "bot";
 /** Terminals ADE runs, and an agent no one has written to: never news. */
@@ -75,11 +76,14 @@ const hash = (s: string) => {
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
   return h.toString(36);
 };
+/** A thread at rest whose reply asks the user to choose, not answered yet. */
+const decides = (a: NewsAgent) => isThread(a) && !!a.asks && (a.state === "done" || a.state === "idle");
 export function markOf(a: NewsAgent): Mark {
   if (silent(a)) return "";
   if (a.swarm?.ask) return `needs:${hash(a.swarm.ask)}`;
   if (a.state === "blocked") return `needs:${hash(a.prompt?.question ?? "")}`;
   if (a.state === "error") return "error";
+  if (decides(a)) return `needs:${hash(a.asks!)}`;
   if (a.state === "working" || a.state === "starting" || a.waiting) return "busy";
   if (a.state === "done" || a.state === "idle") return "done";
   return "";
@@ -103,13 +107,13 @@ export function noteFor(a: NewsAgent, was: Mark | undefined, busySince: number |
   const base = { agent: a.id, subtitle, mark };
   if (mark.startsWith("needs:")) {
     if (a.swarm?.ask) return { ...base, kind: "needs", title: `${name(a)} waits for your reply`, body: "Someone in its swarm has a question." };
-    return { ...base, kind: "needs", title: `${name(a)} needs you`, body: askWords(a.prompt) };
+    return { ...base, kind: "needs", title: `${name(a)} needs you`, body: decides(a) ? CHOOSE : askWords(a.prompt) };
   }
   if (mark === "error") return { ...base, kind: "error", title: `${name(a)} stopped with an error`, body: `${isThread(a) ? "It" : who} stopped${after}.` };
   // Done: only at the end of a turn, and only what the user would hear of on the Mac.
   if (was !== "busy" && !was.startsWith("needs:")) return undefined;
   if (isMember(a) || a.swarm?.quiet || a.answering || a.hush || a.reminding || ctx.managed(a)) return undefined;
-  if (isThread(a)) return a.asks ? { ...base, kind: "needs", title: `${name(a)} needs you`, body: "Asks you to decide." } : { ...base, kind: "done", title: `${name(a)} has news`, body: "A new reply is ready." };
+  if (isThread(a)) return { ...base, kind: "done", title: `${name(a)} has news`, body: "A new reply is ready." };
   return { ...base, kind: "done", title: `${name(a)} is done`, body: `${who} finished${after}.` };
 }
 
@@ -122,9 +126,13 @@ export interface Card {
   at: number;
   needs: number;
   working: number;
-  /** The one to name: who asks, else who has worked the longest. */
-  front?: { title: string; place?: string; ask?: string; since?: number };
+  /** The ones to name, three at most: who asks, then who has worked the longest. */
+  rows: CardRow[];
+  /** The first of them, for an app from before `rows`. */
+  front?: Omit<CardRow, "agent">;
 }
+export interface CardRow { agent: string; title: string; place?: string; ask?: string; since?: number }
+const CARD_ROWS = 3;
 export function cardOf(list: Iterable<NewsAgent>, now: number): Card {
   const needs: NewsAgent[] = [];
   const working: NewsAgent[] = [];
@@ -136,13 +144,15 @@ export function cardOf(list: Iterable<NewsAgent>, now: number): Card {
     else if (m === "busy" && !isThread(a)) working.push(a);
   }
   working.sort((x, y) => (x.workingSinceMs ?? now) - (y.workingSinceMs ?? now));
-  const f = needs[0] ?? working[0];
-  const front = f && {
-    title: name(f),
-    ...(place(f) ? { place: clip(place(f), 40) } : {}),
-    ...(needs[0] ? { ask: f.state === "error" ? "Stopped with an error" : askWords(f.prompt).replace(/\.$/, "") } : f.workingSinceMs ? { since: f.workingSinceMs } : {}),
-  };
-  return { at: now, needs: needs.length, working: working.length, ...(front ? { front } : {}) };
+  const row = (a: NewsAgent, asks: boolean): CardRow => ({
+    agent: a.id,
+    title: name(a),
+    ...(place(a) ? { place: clip(place(a), 40) } : {}),
+    ...(asks ? { ask: (a.state === "error" ? "Stopped with an error" : decides(a) ? CHOOSE : askWords(a.prompt)).replace(/\.$/, "") } : a.workingSinceMs ? { since: a.workingSinceMs } : {}),
+  });
+  const rows = [...needs.map((a) => row(a, true)), ...working.map((a) => row(a, false))].slice(0, CARD_ROWS);
+  const { agent: _a, ...front } = rows[0] ?? {};
+  return { at: now, needs: needs.length, working: working.length, rows, ...(rows[0] ? { front: front as Card["front"] } : {}) };
 }
 /** The app icon's number: who waits, and what is finished and not looked at. */
 export const badgeOf = (list: Iterable<NewsAgent>, managed: (a: NewsAgent) => boolean): number => {

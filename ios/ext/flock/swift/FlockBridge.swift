@@ -7,13 +7,17 @@ import Foundation
 private let freshFor: TimeInterval = 30 * 60
 
 private struct Wire: Decodable {
+  struct Row: Decodable {
+    var title: String
+    var place: String?
+    var ask: String?
+    var since: Double?
+    var link: String?
+  }
   var at: Double
   var needs: Int
   var working: Int
-  var title: String?
-  var place: String?
-  var ask: String?
-  var since: Double?
+  var rows: [Row]
   var link: String?
 }
 
@@ -21,7 +25,8 @@ private struct Wire: Decodable {
 private func state(_ json: String) -> FlockAttributes.ContentState? {
   guard let data = json.data(using: .utf8), let w = try? JSONDecoder().decode(Wire.self, from: data) else { return nil }
   let date = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000) }
-  return .init(at: date(w.at), needs: w.needs, working: w.working, title: w.title, place: w.place, ask: w.ask, since: w.since.map(date), link: w.link)
+  let rows = w.rows.map { FlockState.Row(title: $0.title, place: $0.place, ask: $0.ask, since: $0.since.map(date), link: $0.link) }
+  return .init(at: date(w.at), needs: w.needs, working: w.working, rows: rows, link: w.link)
 }
 
 @available(iOS 16.2, *)

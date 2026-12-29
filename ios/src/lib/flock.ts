@@ -5,12 +5,13 @@ export interface MacCard {
   at: number;
   needs: number;
   working: number;
-  front?: { title: string; place?: string; ask?: string; since?: number };
-  /** The agent to open, as this app knows it. */
-  agent?: string;
+  /** The ones to name: who asks first, then who has worked the longest. `agent`: as this app knows it. */
+  rows: CardRow[];
 }
+export interface CardRow { title: string; place?: string; ask?: string; since?: number; agent?: string }
 /** What the extension draws (ext/flock/swift/FlockBridge.swift reads it). */
-export interface CardState { at: number; needs: number; working: number; title?: string; place?: string; ask?: string; since?: number; link?: string }
+export interface CardState { at: number; needs: number; working: number; rows: (Omit<CardRow, "agent"> & { link?: string })[]; link?: string }
+export const CARD_ROWS = 3;
 
 const LINK = "ade://open#";
 /** The link that opens an agent's chat here, or home. */
@@ -34,21 +35,25 @@ export function readCard(x: unknown): MacCard | undefined {
   const needs = n(o?.needs);
   const working = n(o?.working);
   if (at === undefined || needs === undefined || working === undefined) return undefined;
-  const f = o!.front;
-  const title = s(f?.title);
-  return { at, needs: Math.max(0, Math.trunc(needs)), working: Math.max(0, Math.trunc(working)), ...(title ? { front: { title, ...(s(f.place) ? { place: s(f.place) } : {}), ...(s(f.ask) ? { ask: s(f.ask) } : {}), ...(n(f.since) ? { since: n(f.since) } : {}) } } : {}), ...(s(o!.agent, 200) ? { agent: s(o!.agent, 200) } : {}) };
+  const row = (f: any, agent: unknown): CardRow[] => {
+    const title = s(f?.title);
+    return title ? [{ title, ...(s(f.place) ? { place: s(f.place) } : {}), ...(s(f.ask) ? { ask: s(f.ask) } : {}), ...(n(f.since) ? { since: n(f.since) } : {}), ...(s(agent, 200) ? { agent: s(agent, 200) } : {}) }] : [];
+  };
+  // (A Mac from before `rows` names one.)
+  const rows = Array.isArray(o!.rows) ? o!.rows.slice(0, CARD_ROWS).flatMap((r) => row(r, r?.agent)) : row(o!.front, o!.agent);
+  return { at, needs: Math.max(0, Math.trunc(needs)), working: Math.max(0, Math.trunc(working)), rows };
 }
 
 /** A Mac's card older than this says nothing about now: it doesn't hold the others' back. */
 const OLD = 12 * 3_600_000;
-/** Every Mac's card as one: the counts together, the one that asks first, else the longest at work. */
+/** Every Mac's card as one: the counts together, who asks first, then who has worked the longest. */
 export function mergeCards(cards: readonly MacCard[], now: number): CardState | undefined {
   const live = cards.filter((c) => now - c.at < OLD);
   if (!live.length) return undefined;
-  const asks = live.filter((c) => c.needs && c.front).sort((a, b) => b.at - a.at)[0];
-  const works = live.filter((c) => c.working && c.front).sort((a, b) => (a.front!.since ?? now) - (b.front!.since ?? now))[0];
-  const c = asks ?? works;
+  const asks = [...live].sort((a, b) => b.at - a.at).flatMap((c) => c.rows.filter((r) => r.ask));
+  const works = live.flatMap((c) => c.rows.filter((r) => !r.ask)).sort((a, b) => (a.since ?? now) - (b.since ?? now));
+  const rows = [...asks, ...works].slice(0, CARD_ROWS);
   const needs = live.reduce((n, x) => n + x.needs, 0);
   const working = live.reduce((n, x) => n + x.working, 0);
-  return { at: Math.max(...live.map((x) => x.at)), needs, working, ...(c?.front ?? {}), link: openLink(needs + working === 1 || (needs === 1 && asks) ? c?.agent : undefined) };
+  return { at: Math.max(...live.map((x) => x.at)), needs, working, rows: rows.map(({ agent, ...r }) => ({ ...r, ...(agent ? { link: openLink(agent) } : {}) })), link: openLink(needs + working === 1 || (needs === 1 && asks.length) ? rows[0]?.agent : undefined) };
 }

@@ -168,7 +168,7 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 
 The model has no method of its own: it is a `/model <id>` message (`agents.send`, or `agents.queue` while Codex or Pi works). A Mac from before `agents.setMode`, `agents.setEffort` and `agents.setPlan` refuses them with `phone_refused`.
 
-A push carries, beside Apple's `aps`, `shepherd: {v: 1, mac, agent?, kind?, card}`. `mac` is the last 16 characters of the Mac's fingerprint, `agent` the id its press opens, `kind` one of `needs`, `error`, `done` and `reminder`, and `card` is `{at, needs, working, front?: {title, place?, ask?, since?}}`, as things stood at `at` (ms). An alert also has `content-available`, so that the woken app can bring the lock screen up to date; a silent push has the card alone.
+A push carries, beside Apple's `aps`, `shepherd: {v: 1, mac, agent?, kind?, card}`. `mac` is the last 16 characters of the Mac's fingerprint, `agent` the id its press opens, `kind` one of `needs`, `error`, `done` and `reminder`, and `card` is `{at, needs, working, rows: [{agent, title, place?, ask?, since?}], front?}`, as things stood at `at` (ms): `rows` names three at most, who asks first (`ask`), then who has worked the longest (`since`, ms), and `front` is the first of them for an app from before `rows`. An alert also has `content-available`, so that the woken app can bring the lock screen up to date; a silent push has the card alone.
 
 Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt`, `agents.resume`, `agents.setMode`, `agents.setEffort` and `agents.setPlan`.
 

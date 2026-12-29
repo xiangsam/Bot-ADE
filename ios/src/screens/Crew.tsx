@@ -89,8 +89,8 @@ export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => vo
             <Row
               label={`${t().title}, Needs you`}
               title={t().title}
-              lead={<Icon name={t().kind === "project" ? "hash" : "chat"} size={20} tint={tint("foreground")} />}
-              under={<Text class="text-[13px] leading-[18px] text-warning-text" style={{ numberOfLines: 1 }}>{t().state === "error" ? "Stopped with an error" : (agentOf(t().id)?.prompt?.question.split("\n")[0] ?? "Waiting for your answer")}</Text>}
+              lead={<Icon name={t().kind === "general" ? "tray" : t().kind === "project" ? "hash" : "chat"} size={20} tint={tint("foreground")} />}
+              under={<Text class="text-[13px] leading-[18px] text-warning-text" style={{ numberOfLines: 1 }}>{t().state === "error" ? "Stopped with an error" : (agentOf(t().id)?.prompt?.question.split("\n")[0] ?? "Asks you to choose")}</Text>}
               cue={<Cue state={t().state} unread={false} activityMs={t().activityMs} />}
               onPress={() => props.onOpen(t().id)}
             />

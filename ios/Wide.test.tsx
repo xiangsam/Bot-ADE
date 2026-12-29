@@ -24,7 +24,7 @@ test("the list stays beside the chat; another row takes its place; its row is ma
   await app.press("label:Inbox");
   await app.waitFor("label:Open Release notes");
   await app.press("label:Settings");
-  await app.waitFor("label:Paired Mac");
+  await app.waitFor("label:Paired Macs");
   expect(app.shows("label:Agents and threads")).toBe(true);
 });
 

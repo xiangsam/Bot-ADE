@@ -3,6 +3,7 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Icon, type IconName } from "./Icon";
+import { tapChoice } from "../platform/haptics";
 import { pressClass } from "./motion";
 import { tint, type ColorRole } from "./theme";
 
@@ -127,6 +128,45 @@ export function InfoRow(props: { label: string; value: string; mono?: boolean; l
       <If when={props.note}>
         <Text class="text-[13px] leading-[18px] text-muted-foreground">{props.note}</Text>
       </If>
+    </View>
+  );
+}
+
+const rowClass = "min-h-[50px] flex-row items-center gap-3 px-4 py-2";
+
+/** A line that opens a page of its own; `value` is how it stands now. */
+export function NavRow(props: { label: string; value?: string; dot?: ColorRole; onPress: () => void; last?: boolean }) {
+  return (
+    <View role="button" accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")} onPress={props.onPress} class={`${rowClass} active:bg-pressed ${props.last ? "" : "border-b border-line"}`}>
+      <If when={props.dot}>
+        <View class="h-[8px] w-[8px] rounded-full" style={{ backgroundColor: tint(props.dot!) }} />
+      </If>
+      <Text class="min-w-0 flex-1 text-[16px] text-foreground" style={{ numberOfLines: 1 }}>{props.label}</Text>
+      <If when={props.value}>
+        <Text class="text-[16px] text-muted-foreground">{props.value}</Text>
+      </If>
+      <Icon name="chevron-right" size={15} tint={tint("faint")} />
+    </View>
+  );
+}
+
+/** A line with a switch: the whole line turns it. Its label has to be enough; `note` only for what would surprise. */
+export function SwitchRow(props: { label: string; note?: string; on: boolean; onChange: (on: boolean) => void; last?: boolean }) {
+  const flip = () => {
+    tapChoice();
+    props.onChange(!props.on);
+  };
+  return (
+    <View role="switch" accessibilityLabel={props.label} accessibilityState={{ checked: props.on }} onPress={flip} class={`${rowClass} active:bg-pressed ${props.last === false ? "border-b border-line" : ""}`}>
+      <View class="min-w-0 flex-1">
+        <Text class="text-[16px] text-foreground">{props.label}</Text>
+        <If when={props.note}>
+          <Text class="text-[13px] leading-[18px] text-muted-foreground">{props.note}</Text>
+        </If>
+      </View>
+      <View class={`h-[31px] w-[51px] justify-center rounded-full p-[2px] transition-colors duration-[180ms] ${props.on ? "bg-primary" : "bg-selection"}`} style={{ pointerEvents: "none" }}>
+        <View class={`h-[27px] w-[27px] rounded-full bg-white shadow-sm transition-transform duration-[180ms] motion-reduce:transition-none ${props.on ? "translate-x-[20px]" : ""}`} />
+      </View>
     </View>
   );
 }

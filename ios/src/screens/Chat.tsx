@@ -1,18 +1,19 @@
 // One agent's (or Shepherd thread's) chat: its messages as the Mac app shows them (Markdown
 // replies, tool rows folded to one line, a tap opens one), streamed live; a prompt card answerable
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
-import { cleanup, colorScheme, computed, effect, keyboardFrame, List, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, colorScheme, computed, effect, keyboardFrame, List, safeArea, signal, Text, untracked, View } from "nsh";
 import { AlertDialog, Input, MenuButton, type MenuButtonItem } from "nsh/base";
 import { clockTime, standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
 import { foldChat, type Fold, type Folded } from "../lib/folds";
-import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
-import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
+import type { Agent, ChatItem } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
 import { BottomFade, TopFade } from "../ui/Fade";
+import { tapRefused, tapSent } from "../platform/haptics";
 import { CrewPane, CrewStrip } from "./Crew";
+import { NextWaiting, PromptCard } from "./PromptCard";
 import { DiffView, Output } from "../ui/Diff";
 import { FileChips } from "../ui/Files";
 import { createLatest, Latest } from "../ui/Latest";
@@ -28,6 +29,7 @@ import {
   inboxDraftTo,
   isPaired,
   wroteTo,
+  waitingList,
   markDecision,
   openChatId,
   setInboxDraft,
@@ -78,7 +80,6 @@ import {
   markUnread,
   openChat,
   pinAgent,
-  pressKeys,
   renameAgent,
   resumeAgent,
   sendMessage,
@@ -343,113 +344,6 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
   );
 }
 
-/** The CLI asks: a permission, a question or a plan. Each option is a tap; a row that takes a
- * typed answer opens a field first; checkboxes tick, and the submit row sends them. */
-function PromptCard(props: { agent: () => Agent; card: () => Card }) {
-  const answered = signal<string | null>(null);
-  const typingRow = signal<string | null>(null);
-  const typed = signal("");
-  let lastKey = "";
-  const card = () => props.card();
-  // A different card (the CLI asked again) is answerable again.
-  effect(() => {
-    const key = JSON.stringify(props.card());
-    if (key === lastKey) return;
-    lastKey = key;
-    answered.set(null);
-    typingRow.set(null);
-  });
-  const items = () => chats()[props.agent().id] ?? [];
-  const tool = () => waitingTool(items());
-  const kind = () => (card().submit ? "question" : promptKind(card().question, tool()));
-  /** What is to be approved, to read before the answers. */
-  const plan = () => (kind() !== "plan" ? undefined : tool()?.name === "ExitPlanMode" ? tool()?.detail : proposedPlan(items()));
-  const answer = async (o: { label: string; keys: string[] }, text?: string) => {
-    if (answered() || off()) return;
-    answered.set(o.label);
-    const r = await pressKeys(props.agent().id, o.keys, o.label, text, card().question);
-    if (r === undefined) answered.set(null);
-  };
-  const choose = (o: PromptOption) => {
-    if (off()) return;
-    if (card().submit) return void pressKeys(props.agent().id, o.keys, o.label, undefined, card().question);
-    if (o.input) return typingRow.set(o.label);
-    void answer(o);
-  };
-  /** Its Mac or machine is away: there is no one to take the answer. */
-  const off = () => statusOf(props.agent().id).state !== "online" || props.agent().machineState === "offline";
-  const lines = () => card().question.split("\n\n").filter(Boolean);
-  /** At most this much of what the keyboard leaves: the question stays, the rest scrolls under it. */
-  const room = () => Math.max(160, (windowSize().height - keyboardFrame().height) * 0.6 - 90);
-  return (
-    <View accessibilityLabel="The agent asks" class="mx-3 mb-2 gap-2.5 rounded-[20px] border border-line bg-card px-4 pb-4 pt-3.5">
-      <View class="flex-row items-center gap-1.5">
-        <Icon name={PROMPT_KIND[kind()].icon} size={14} tint={tint(kind() === "question" || kind() === "plan" ? "primary" : "warning")} />
-        <Text class="text-[13px] font-medium text-muted-foreground">{PROMPT_KIND[kind()].label}</Text>
-      </View>
-      <Text class="text-[16px] font-medium leading-[21px] text-foreground" style={{ numberOfLines: 6 }}>{lines()[0] ?? ""}</Text>
-      <Scroll style={{ maxHeight: room() }} contentClass="gap-2.5" keyboardShouldPersistTaps="handled">
-        <Each of={lines().slice(1)} key="index">
-          {(l) => <Text class={`select-text ${l().startsWith("$ ") ? "font-mono text-[13px] text-foreground" : "text-[14px] text-muted-foreground"} leading-[21px]`}>{l()}</Text>}
-        </Each>
-      <If when={plan()}>
-        <Scroll class="max-h-[240px] rounded-[10px] bg-well" contentClass="px-3 py-2">
-          <Markdown text={plan() ?? ""} class="text-[15px] leading-[21px]" />
-        </Scroll>
-      </If>
-      <View class="gap-1.5">
-        <Each of={card().options} key={(o) => o.label}>
-          {(o, i) => (
-            <View>
-              <View
-                role="button"
-                accessibilityLabel={o().label}
-                accessibilityState={{ disabled: !!answered() || off(), selected: answered() === o().label || !!o().checked }}
-                onPress={() => choose(o())}
-                class={`min-h-[48px] flex-row items-center gap-3 rounded-[12px] px-3 ${answered() === o().label ? "bg-primary" : "bg-hover"} active:bg-pressed ${off() || (answered() && answered() !== o().label) ? "opacity-50" : ""}`}
-              >
-                <If when={card().submit} else={<Text class={`w-[22px] text-center text-[15px] font-medium ${answered() === o().label ? "text-primary-foreground" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>{String(i() + 1)}</Text>}>
-                  <View class={`h-[22px] w-[22px] items-center justify-center rounded-full ${o().checked ? "bg-primary" : "border border-input bg-field"}`}>
-                    <If when={o().checked}>
-                      <Icon name="check" size={13} weight={2.4} tint={tint("primary-foreground")} />
-                    </If>
-                  </View>
-                </If>
-                <View class="min-w-0 flex-1 py-2">
-                  <Text class={`text-[16px] leading-[21px] ${answered() === o().label ? "text-primary-foreground" : "text-foreground"}`}>{o().label}</Text>
-                  <If when={o().detail}>
-                    <Text class={`text-[13px] ${answered() === o().label ? "text-primary-foreground" : "text-muted-foreground"}`}>{o().detail}</Text>
-                  </If>
-                </View>
-              </View>
-              <If when={typingRow() === o().label}>
-                <View class="mt-1.5 flex-row items-center gap-2">
-                  <Input
-                    accessibilityLabel="Your answer"
-                    autoFocus
-                    value={typed()}
-                    onChange={(e) => typed.set(e.value)}
-                    onSubmit={() => typed().trim() && void answer(o(), typed().trim())}
-                    returnKeyType="send"
-                    class="min-h-[40px] flex-1 rounded-[10px] bg-field border border-input px-3 text-[15px] text-foreground"
-                  />
-                  <IconButton icon="send" label="Send Answer" disabled={!typed().trim() || off()} onPress={() => void answer(o(), typed().trim())} />
-                </View>
-              </If>
-            </View>
-          )}
-        </Each>
-      </View>
-      </Scroll>
-        <If when={card().submit}>
-          <View role="button" accessibilityLabel={card().submit!.label} accessibilityState={{ disabled: off() }} onPress={() => void answer(card().submit!)} class={`min-h-[48px] items-center justify-center rounded-[12px] bg-primary ${off() ? "opacity-50" : ""}`}>
-            <Text class="text-[15px] font-semibold text-primary-foreground">{card().submit!.label}</Text>
-          </View>
-        </If>
-    </View>
-  );
-}
-
 function Composer(props: { agent: () => Agent; inbox?: boolean }) {
   const text = () => draftOf(props.agent().id);
   // In the Inbox, a bubble's Reply sends to its thread, quoting it.
@@ -475,10 +369,12 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
     type("");
     if (reply) inboxTarget.set(null);
     else if (inbox) wroteTo(id);
+    tapSent();
     const why = await sendMessage(id, words);
     // Forgotten meanwhile: the words meant for that Mac go with it.
     if (!untracked(() => isPaired(id))) return;
     if (why === undefined) return void (decision && markDecision(decision, true));
+    tapRefused();
     // Back in the field only where nothing new is, and only for the same one; else in a row of its own.
     const free = untracked(() => (inbox ? !inboxDraft() && !inboxTarget() && (reply || inboxThread(id) === id) : !draftOf(id)));
     if (!free) return keepUnsent({ inbox, id, to: whom, text: words, decision });
@@ -815,6 +711,10 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     if (way && showing()) moving = setTimeout(() => props.onMove?.(way), gone() ? 0 : 1500);
   });
   cleanup(() => clearTimeout(moving));
+  /** An answer went from here: what waits next is offered, once. */
+  const cleared = signal(false);
+  const waitingElse = computed(() => waitingList().filter((w) => w.id !== props.id));
+  const next = () => (props.onSwap ? waitingElse()[0] : undefined);
   /** To another Mac's Shepherd, unless what is typed is meant for this one. */
   const answer = (general: string) => {
     if (draftOf(props.id)) return toast("Send or clear your message first.");
@@ -975,7 +875,12 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <BottomFade />
       <If when={agent()?.prompt}>
         <View class="w-full max-w-[820px] self-center">
-          <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} />
+          <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} onAnswered={() => cleared.set(true)} />
+        </View>
+      </If>
+      <If when={cleared() && !agent()?.prompt && next()}>
+        <View class="w-full max-w-[820px] self-center">
+          <NextWaiting next={next()!} more={waitingElse().length - 1} onOpen={(id) => props.onSwap?.(id)} />
         </View>
       </If>
       {/* What a worker of its swarm asks: an answer sent here reaches it through the coordinator. */}
