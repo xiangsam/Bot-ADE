@@ -155,7 +155,7 @@ export class FakeMac implements MacLink {
     this.name = name;
     this.agents = laptop ? laptopAgents() : crowded ? crowd() : initialAgents();
     this.machines = laptop ? LAPTOP_MACHINES : MACHINES;
-    this.chats = JSON.parse(JSON.stringify(laptop ? LAPTOP_CHATS : CHATS));
+    this.chats = JSON.parse(JSON.stringify(laptop ? LAPTOP_CHATS : crowded ? { ...CHATS, ...CROWD_CHATS } : CHATS));
     fakes[name] = this;
     setTimeout(() => this.goOnline(), 30);
   }
@@ -419,6 +419,28 @@ function crowd(): Agent[] {
     agent({ id: "a8", title: "Try the new linter", lastText: "It finds 14 things.", activityMs: now - 20 * 24 * h }),
   ];
 }
+
+/** A long turn's steps: over for a4, under way for a2. */
+const minute = (m: number, s = 0) => new Date(Date.UTC(2026, 11, 29, 9, m, s)).toISOString();
+const STEPS: ChatItem[] = [
+  { id: "s1", kind: "thinking", text: "The settings are in one long list. I'll look at how they are **used** first.\n\nThen group them.", ts: minute(0) },
+  { id: "s2", kind: "tool", name: "Read", title: "Read src/settings.tsx", detail: "src/settings.tsx", status: "done", result: "export function Settings() {}", ts: minute(0, 8) },
+  { id: "s3", kind: "tool", name: "Grep", title: "Searched for useSetting", status: "done", ts: minute(0, 20) },
+  { id: "s4", kind: "tool", name: "Edit", title: "Edited src/settings.tsx", detail: "src/settings.tsx", diff: "+ <Group title=\"Agents\">", status: "done", ts: minute(0, 41) },
+  { id: "s5", kind: "tool", name: "Bash", title: "npm test", detail: "npm test", status: "error", result: "1 failed", ts: minute(1, 2) },
+  { id: "s6", kind: "tool", name: "Bash", title: "npm test -- settings", detail: "npm test -- settings", status: "done", ts: minute(1, 30) },
+];
+const CROWD_CHATS: Record<string, ChatItem[]> = {
+  a4: [
+    { id: "u1", kind: "user", text: "Group the settings by what they are for" },
+    ...STEPS,
+    { id: "r1", kind: "assistant", text: "Grouped the settings by use: **Agents**, **Phone** and **Appearance**. One test needed its old label changed." },
+    { id: "u2", kind: "user", text: "Is the search still working?" },
+    { id: "s7", kind: "thinking", text: "The search reads the labels, which I kept." },
+    { id: "r2", kind: "assistant", text: "Yes. It reads the labels, and those are the same." },
+  ],
+  a2: [{ id: "u1", kind: "user", text: "Index the docs for search" }, ...STEPS.slice(0, 5), { ...STEPS[5], status: "running" } as ChatItem],
+};
 
 export function installFakeMac(o: { paired: boolean; two?: boolean; crowded?: boolean }) {
   crowded = !!o.crowded;

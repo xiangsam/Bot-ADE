@@ -5,6 +5,7 @@ import { cleanup, computed, effect, keyboardFrame, List, safeArea, Scroll, signa
 import { AlertDialog, Input, MenuButton, TextView, type MenuButtonItem } from "nsh/base";
 import { standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
+import { foldChat, type Fold, type Folded } from "../lib/folds";
 import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
 import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
@@ -88,10 +89,95 @@ import { tint } from "../ui/theme";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
 
+/** The rows opened, by chat and row: two chats can have rows of the same ids (a fork, another Mac's). */
 const expanded = signal<Record<string, boolean>>({});
+const rowKey = (chat: string, id: string) => `${chat}\n${id}`;
 
-function ToolRow(props: { item: () => Tool }) {
-  const open = () => !!expanded()[props.item().id];
+const toggle = (key: string) => expanded.update((m) => ({ ...m, [key]: !m[key] }));
+
+/** A stretch of steps as one line; a tap opens it in place, and the line stays over its steps. */
+function FoldRow(props: { chat: string; fold: Fold }) {
+  const key = () => rowKey(props.chat, `fold:${props.fold.id}`);
+  const open = () => !!expanded()[key()];
+  return (
+    <View class="px-4 py-[2px]">
+      <View
+        role="button"
+        accessibilityLabel={`${props.fold.summary}${props.fold.failed ? `, ${props.fold.failed} failed` : ""}`}
+        accessibilityState={{ expanded: open(), busy: props.fold.live }}
+        onPress={() => toggle(key())}
+        class="min-h-[36px] max-w-full flex-row items-center gap-2 self-start rounded-[8px] px-1.5 active:bg-pressed"
+      >
+        <View class="w-[16px] items-center">
+          <If when={props.fold.live} else={<Icon name="tool" size={13} tint={tint("faint")} />}>
+            <Spinner size={12} />
+          </If>
+        </View>
+        <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }}>{props.fold.summary}</Text>
+        <If when={props.fold.failed}>
+          <Text class="shrink-0 text-[14px] text-destructive">{`· ${props.fold.failed} failed`}</Text>
+        </If>
+        <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tint={tint("faint")} />
+      </View>
+    </View>
+  );
+}
+
+/** What it thought: its first line, and all of it after a tap. */
+function ThinkingRow(props: { chat: string; item: () => Extract<ChatItem, { kind: "thinking" }> }) {
+  const text = () => props.item().text.trim();
+  const first = () => firstLine(text().replace(/[*_`#>]+/g, ""), 140);
+  const key = () => rowKey(props.chat, props.item().id);
+  const open = () => !!expanded()[key()] && !!text();
+  return (
+    <View class="px-4 py-[2px]">
+      <View role="button" accessibilityLabel={`Thinking: ${first() || "…"}`} accessibilityState={text() ? { expanded: open() } : undefined} onPress={() => text() && toggle(key())} class="min-h-[32px] max-w-full flex-row items-center gap-2 self-start rounded-[8px] px-1.5 active:bg-pressed">
+        <View class="w-[16px] items-center">
+          <Icon name="sparkle" size={13} tint={tint("faint")} />
+        </View>
+        <Text class={`min-w-0 shrink text-[14px] text-muted-foreground ${open() ? "" : "italic"}`} style={{ numberOfLines: 1 }}>{open() ? "Thought" : first() || "Thinking…"}</Text>
+        <If when={text()}>
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tint={tint("faint")} />
+        </If>
+      </View>
+      <If when={open()}>
+        <View class="ml-[13px] border-l border-line pl-4 pt-0.5 opacity-75">
+          <TextView markdown={text()} links="report" classes={markdownClasses("text-[15px] leading-[21px] text-muted-foreground")} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** A row of the chat: itself, or in a folded stretch the line over its steps and those that show. */
+function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Folded }) {
+  // Computeds: the folds are worked out again on each streamed chunk, and a row whose own didn't change isn't drawn again.
+  const at = computed(() => props.folded().of.get(props.item().id));
+  const head = computed(() => !!at()?.head);
+  const bare = computed(() => !!at()?.bare);
+  const inside = computed(() => !!at());
+  return (
+    <View>
+      <If when={head()}>
+        <FoldRow chat={props.chat} fold={at()!.fold} />
+      </If>
+      <If when={!bare()}>
+        <If when={inside()} else={<Item chat={props.chat} item={props.item} />}>
+          {/* Under the line, on a rule from its glyph. */}
+          <View class="ml-[29px] border-l border-line">
+            <View class="-ml-1.5">
+              <Item chat={props.chat} item={props.item} />
+            </View>
+          </View>
+        </If>
+      </If>
+    </View>
+  );
+}
+
+function ToolRow(props: { chat: string; item: () => Tool }) {
+  const key = () => rowKey(props.chat, props.item().id);
+  const open = () => !!expanded()[key()];
   const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
   const state = computed(() => props.item().status);
   return (
@@ -100,7 +186,7 @@ function ToolRow(props: { item: () => Tool }) {
         role="button"
         accessibilityLabel={`${props.item().title}, ${state() === "running" ? "running" : state() === "error" ? "failed" : "done"}`}
         accessibilityState={hasMore() ? { expanded: open() } : undefined}
-        onPress={() => hasMore() && expanded.update((m) => ({ ...m, [props.item().id]: !m[props.item().id] }))}
+        onPress={() => hasMore() && toggle(key())}
         class="min-h-[32px] flex-row items-center gap-2 self-start rounded-[8px] px-1.5 active:bg-pressed"
       >
         <View class="w-[16px] items-center">
@@ -140,7 +226,7 @@ function ToolRow(props: { item: () => Tool }) {
 
 const boardOf = (it: ChatItem) => (it.kind === "user" ? it.swarm?.posts : undefined);
 
-function Item(props: { item: () => ChatItem }) {
+function Item(props: { chat: string; item: () => ChatItem }) {
   const it = () => props.item();
   // The user's message, the one it answers apart.
   const said = () => splitQuote((it() as { text?: string }).text ?? "", !!(it() as { images?: number }).images);
@@ -197,12 +283,10 @@ function Item(props: { item: () => ChatItem }) {
         </View>
       </If>
       <If when={it().kind === "thinking"}>
-        <Text class="px-4 py-1 text-[14px] italic text-faint" style={{ numberOfLines: 2 }}>
-          {firstLine((it() as { text: string }).text, 140) || "Thinking…"}
-        </Text>
+        <ThinkingRow chat={props.chat} item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} />
       </If>
       <If when={it().kind === "tool"}>
-        <ToolRow item={props.item as () => Tool} />
+        <ToolRow chat={props.chat} item={props.item as () => Tool} />
       </If>
       <If when={it().kind === "system"}>
         <Text class={`px-6 py-1.5 text-center text-[13px] ${(it() as { tone?: string }).tone === "error" ? "text-destructive" : "text-muted-foreground"}`}>
@@ -634,6 +718,18 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   // In the Inbox, the Shepherd that is written to (while it is there).
   const agent = () => (isGeneral(props.id) ? agentOf(inboxThread(props.id)) : undefined) ?? agentOf(props.id);
   const items = () => chats()[props.id] ?? [];
+  const inTurn = computed(() => ["working", "starting", "blocked"].includes(agent()?.state ?? ""));
+  const folded = computed(() => foldChat(items(), inTurn(), (id) => !!expanded()[rowKey(props.id, `fold:${id}`)]));
+  const stepping = computed(() => !!folded().of.get(items().at(-1)?.id ?? "")?.fold.live);
+  // Folded to a few lines, what was loaded may not fill the page, and nothing would scroll to ask for more.
+  let more = 0;
+  let fetching = false;
+  effect(() => {
+    if (inbox() || fetching || more >= 3 || !items().length || folded().rows.length >= 12 || !((chatMore()[props.id] ?? 0) > 0)) return;
+    more++;
+    fetching = true;
+    void untracked(() => loadEarlier(props.id)).finally(() => (fetching = false));
+  });
   // Shepherd's Inbox (its General thread): every thread's results, not one chat's steps.
   const inbox = () => isGeneral(props.id);
   // Its Mac dropped but another reaches the agent, or that Mac's Shepherd is gone: on the other way,
@@ -732,7 +828,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <List
         class="w-full max-w-[820px] flex-1 self-center"
         contentClass="py-2"
-        each={items()}
+        each={folded().rows}
         keyExtractor={(it) => it.id}
         initialScrollAtEnd
         keyboardDismissMode="interactive"
@@ -785,7 +881,8 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
             </Each>
           </View>
         </If>
-        <If when={agent()?.state === "working" && agent()?.activity}>
+        {/* (Steps under way have their own line, with its spinner.) */}
+        <If when={agent()?.state === "working" && agent()?.activity && !stepping()}>
           <View class="flex-row items-center gap-2 px-4 py-2">
             <Spinner size={12} role="info" />
             <Text class="text-[14px] text-muted-foreground">{agent()?.activity}</Text>
@@ -794,7 +891,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
           </View>
         }
       >
-        {(it) => <Item item={it} />}
+        {(it) => <ChatRow chat={props.id} item={it} folded={folded} />}
       </List>
       </If>
       <BottomFade />
