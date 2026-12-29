@@ -10,7 +10,7 @@ import { NewAgentSheet } from "./screens/NewAgent";
 import { Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 import { restoreAppearance } from "./platform/appearance";
-import { waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
+import { heardAll, openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
 import { ShepherdAvatar } from "./ui/Icon";
 import { Button } from "./ui/kit";
 import { LIST_WIDTH, hideList, listBeside, listHidden, restoreLayout, wide } from "./ui/layout";
@@ -65,6 +65,17 @@ function Main() {
     untracked(() => {
       newOpen.set(false);
       if (top() !== "pair") stack.push("pair");
+    });
+  });
+  // From a notification or the lock screen: that chat, once its Mac has said it is there (or home).
+  effect(() => {
+    const to = openAsked();
+    if (to === null || (to && !agentOf(to) && !heardAll())) return;
+    openAsked.set(null);
+    untracked(() => {
+      newOpen.set(false);
+      if (to && agentOf(to)) stack.setRoutes(["home", `chat:${to}`]);
+      else if (!to) stack.setRoutes(["home"]);
     });
   });
   return (

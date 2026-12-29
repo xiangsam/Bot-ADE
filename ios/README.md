@@ -34,7 +34,17 @@ iPad: when the window is wide enough (700 pt and a regular size class), Home sta
 
 The app reconnects with backoff (1 s, doubling, up to 30 s). It reconnects at once when it comes back to the foreground, when the network returns, after pull to refresh, and when you tap **Try Again**. While it's offline, the banner and chats say so and Send is off.
 
+## Notifications and the lock screen
+
+The Mac sends notifications through Apple (`docs/phone.md`, "Notifications"); `src/platform/notify.ts` asks for them (**Settings ▸ Notifications**), hands each Mac this device's token and opens what a press names. NSH's `nsh-extra` receives them.
+
+One card for all agents, "2 need you · 4 working", stands on the lock screen and in the Dynamic Island (iOS 16.2 or later): `ext/flock` is a small crate whose Swift starts and updates it, and `ext/flock/swift/FlockWidget.swift` draws it in an extension of its own. iOS puts it up only from the app in front. After that a push wakes the app, which updates it from what the push carries. (A push certificate can't update it directly: Apple wants an APNs key for that.) After 30 minutes without news it says how old it is. `src/lib/flock.ts` puts several Macs' counts together.
+
+The collie's faces are drawn by `node scripts/collie.ts`.
+
 ## Develop
+
+NSH builds the two native modules with Rust ([rustup](https://rustup.rs)); for iOS add its targets: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
 ```sh
 cd ios
@@ -51,15 +61,23 @@ node --test test/remote/phone-client-interop.test.ts
 
 ## Run on a simulator or an iPhone
 
-This needs full Xcode (not just the Command Line Tools) with an iOS runtime:
+This needs full Xcode (not just the Command Line Tools) with an iOS runtime. Build the lock screen extension first, for the id the app is signed with; its own id is that with `.Flock` after it, and it needs a provisioning profile too (a wildcard one will do):
 
 ```sh
 cd ios && npm ci
+scripts/widget.sh dev.ade.shepherd       # your own app id
 nsh run --target ios                     # the simulator
 nsh run --target ios --device <udid>     # a phone, with a development profile
 ```
 
 `capabilities.network.hosts` is `["*"]`, because the relay is whatever host your pairing link names. NSH takes no narrower pattern for a host the user enters.
+
+To put it on a device under an id that isn't in `nsh.json`, package it (the id, identity and profiles stay out of the repository):
+
+```sh
+scripts/widget.sh "$APP_ID" iphoneos
+nsh package --target ios --id "$APP_ID" --sign "$IDENTITY" --profile App.mobileprovision --profile Flock.mobileprovision
+```
 
 ## TestFlight
 

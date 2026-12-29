@@ -1,0 +1,40 @@
+// The lock screen's card and the links that open the app from it (src/lib/flock.ts). The card itself and the
+// pushes are iOS's: they are checked in the simulator or on a device.
+import { expect, open, test } from "nsh/test";
+import { mergeCards, openLink, readCard, readOpenLink } from "./src/lib/flock";
+
+const NOW = 1_800_000_000_000;
+
+test("several Macs make one card: the counts together, who asks first, else the longest at work", () => {
+  const a = { at: NOW - 5000, needs: 0, working: 2, front: { title: "Port the parser", since: NOW - 900_000 }, agent: "A/1" };
+  const b = { at: NOW - 1000, needs: 1, working: 1, front: { title: "Rebuild the archive", place: "app", ask: "Wants to run a command" }, agent: "B/2" };
+  const both = mergeCards([a, b], NOW)!;
+  expect([both.needs, both.working, both.title, both.ask, both.at]).toEqual([1, 3, "Rebuild the archive", "Wants to run a command", NOW - 1000]);
+  // One that waits: a press goes to it. Several at work: home.
+  expect(readOpenLink(both.link!)).toBe("B/2");
+  expect(readOpenLink(mergeCards([a], NOW)!.link!)).toBe("");
+  expect(mergeCards([a], NOW)!.title).toBe("Port the parser");
+  // A Mac that has said nothing for half a day doesn't count; with none, there is no card.
+  expect(mergeCards([{ ...a, at: NOW - 13 * 3_600_000 }, b], NOW)!.working).toBe(1);
+  expect(mergeCards([], NOW)).toBe(undefined);
+});
+
+test("what a push carries is taken only in its own form", () => {
+  expect(readCard({ at: 1, needs: 2.7, working: -3, front: { title: "x".repeat(200), ask: 5 }, more: 1 })).toEqual({ at: 1, needs: 2, working: 0, front: { title: "x".repeat(80) } });
+  for (const bad of [null, "x", {}, { at: "1", needs: 1, working: 1 }, { at: NaN, needs: 1, working: 1 }]) expect(readCard(bad)).toBe(undefined);
+  expect(readOpenLink("ade://pair#abc")).toBe(undefined);
+  expect(readOpenLink(openLink("mac/buildbox:1a"))).toBe("mac/buildbox:1a");
+});
+
+test("such a link opens that chat, over whatever shows; one without an agent goes home", async () => {
+  const app = await open("test/CrewHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:Settings");
+  await app.openWithUrl(openLink(`${"A".repeat(43)}/a1`));
+  await app.waitFor("label:The agent asks");
+  await app.press("label:Home");
+  await app.waitFor("label:Shepherd's threads");
+  await app.press("label:Settings");
+  await app.openWithUrl(openLink());
+  await app.waitFor("label:Shepherd's threads");
+});

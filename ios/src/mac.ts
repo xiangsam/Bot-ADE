@@ -98,6 +98,11 @@ export class MacApi {
     return () => off.forEach((f) => f());
   }
 
+  /** Notifications (docs/phone.md): a Mac from before them refuses these. */
+  pushRegister = (p: { token: string; app: string; sandbox: boolean; done: boolean; card: boolean }) => this.link.call<{ on: boolean; reason?: string }>("push.register", p);
+  pushUnregister = () => this.link.call("push.unregister");
+  pushFront = (on: boolean) => this.link.call("push.front", { on });
+  pushCard = (on: boolean) => this.link.call("push.card", { on });
   hello = () => this.link.call<MacHello>("hello");
   agents = async () => ((await this.link.call<Agent[] | null>("agents.list")) ?? []).map(this.#agent);
   machines = async () => {

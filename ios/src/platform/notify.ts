@@ -1,0 +1,197 @@
+// Notifications and the lock screen's card on this device. The Mac sends the notifications through Apple
+// (docs/phone.md in the repository's docs); here the app asks for them, hands the Mac its token, opens what a
+// press names, and keeps the card: from its own data while it is in front, from what a push carries when
+// iOS wakes it.
+import { LiveFlock } from "flock";
+import { effect, lifecycle, Notifications, signal, Storage, untracked } from "nsh";
+import { Push } from "nsh-extra";
+import { mergeCards, readCard, type MacCard } from "../lib/flock.ts";
+
+/** A Mac as this needs it. */
+export interface NotifyMac {
+  key: string;
+  /** How its pushes name it: the end of its fingerprint. */
+  tag: string;
+  online: () => boolean;
+  register: (p: { token: string; app: string; sandbox: boolean; done: boolean; card: boolean }) => Promise<{ on: boolean; reason?: string }>;
+  unregister: () => Promise<unknown>;
+  front: (on: boolean) => Promise<unknown>;
+  cardUp: (on: boolean) => Promise<unknown>;
+}
+export interface NotifyApp {
+  macs: () => NotifyMac[];
+  /** How each connected Mac's flock stands now, by its key. */
+  cards: () => Record<string, MacCard>;
+  /** This app's id for a Mac's own agent. */
+  agentId: (mac: string, own: string) => string;
+  open: (agent: string) => void;
+}
+
+export type Wants = { on: boolean; done: boolean; card: boolean };
+const KEY = "notify";
+const CARDS = "flock";
+const wantsSig = signal<Wants>({ on: false, done: true, card: true });
+export const wants = () => wantsSig();
+/** "ask": not asked yet; "denied": only iOS's settings change it; "none": this build or device has none. */
+export const allowed = signal<"ask" | "granted" | "denied" | "none">("none");
+/** Whether the device has the lock screen's card: "off" is iOS's own switch. */
+export const cardSupport = signal<"none" | "off" | "on">("none");
+/** By Mac: why it can't send them, in the Mac's word; "" when it can. */
+export const refusals = signal<Record<string, string>>({});
+
+let app: NotifyApp | undefined;
+let token = "";
+/** The user swiped it away, or it ended: not put up again until the flock has rested once. */
+let dismissed = false;
+let wasUp = false;
+let held: Record<string, MacCard> = {};
+
+const save = () => void Storage.setItem(KEY, JSON.stringify(untracked(wantsSig))).catch(() => {});
+const keep = () => void Storage.setItem(CARDS, JSON.stringify(held)).catch(() => {});
+
+/** Tells every connected Mac this phone's token and wishes. */
+async function tellMacs() {
+  if (!app || !token) return;
+  const w = untracked(wantsSig);
+  for (const m of untracked(app.macs)) {
+    if (!untracked(m.online)) continue;
+    const r = w.on ? await m.register({ token, app: LiveFlock.appId(), sandbox: LiveFlock.sandbox(), done: w.done, card: w.card && LiveFlock.showing() }).catch(() => undefined) : await m.unregister().then(() => undefined, () => undefined);
+    refusals.update((x) => ({ ...x, [m.key]: r && !r.on ? (r.reason ?? "off") : "" }));
+  }
+}
+
+/** On, from the switch in Settings or the first question: iOS asks the user once. */
+export async function turnOn(): Promise<boolean> {
+  const p = await Notifications.requestPermission().catch(() => "unavailable" as const);
+  allowed.set(p === "granted" ? "granted" : p === "denied" ? "denied" : p === "default" ? "ask" : "none");
+  if (p !== "granted") return false;
+  wantsSig.update((w) => ({ ...w, on: true }));
+  save();
+  // (Offline it stays pending: the token comes as an event.)
+  void Push.register().catch(() => {});
+  void tellMacs();
+  return true;
+}
+export function setWants(p: Partial<Wants>) {
+  wantsSig.update((w) => ({ ...w, ...p }));
+  save();
+  if (p.card === false) endCard();
+  if (p.on === false) void Notifications.setBadge(0).catch(() => {});
+  void tellMacs();
+  untracked(showCard);
+}
+
+// ---- the card ---------------------------------------------------------------------------------
+
+function endCard() {
+  if (LiveFlock.showing()) LiveFlock.end();
+  wasUp = false;
+}
+/** Up to date with `held`; put up only from the front, when something works or waits. */
+function showCard() {
+  const w = untracked(wantsSig);
+  if (!app || !w.card || untracked(cardSupport) !== "on") return;
+  const s = mergeCards(Object.values(held), Date.now());
+  const up = LiveFlock.showing();
+  if (wasUp && !up) dismissed = true;
+  wasUp = up;
+  if (!s) return;
+  if (!s.needs && !s.working) {
+    dismissed = false;
+    if (up) LiveFlock.end(JSON.stringify(s));
+    wasUp = false;
+    return;
+  }
+  const front = untracked(lifecycle) === "active";
+  if (!up && (dismissed || !front)) return;
+  const now = LiveFlock.show(JSON.stringify(s), front);
+  if (now !== up && app) for (const m of untracked(app.macs)) if (untracked(m.online)) void m.cardUp(now).catch(() => {});
+  wasUp = now;
+}
+
+/** What a push carried: its Mac's card, unless a newer one is held. */
+function fromPush(payload: unknown): string | undefined {
+  const p = (payload as { shepherd?: Record<string, unknown> } | null)?.shepherd;
+  if (!p || p.v !== 1 || !app) return undefined;
+  const mac = untracked(app.macs).find((m) => m.tag === p.mac);
+  if (!mac) return undefined;
+  const agent = typeof p.agent === "string" && p.agent ? app.agentId(mac.key, p.agent.slice(0, 200)) : undefined;
+  const c = readCard(p.card);
+  if (c && c.at >= (held[mac.key]?.at ?? 0)) {
+    held = { ...held, [mac.key]: { ...c, agent: agent && c.needs ? agent : undefined } };
+    keep();
+    showCard();
+  }
+  return agent;
+}
+
+/** Once, when the app starts. */
+export async function startNotify(a: NotifyApp) {
+  app = a;
+  cardSupport.set(LiveFlock.available() as "none" | "off" | "on");
+  const [w, c] = await Promise.all([Storage.getItem(KEY), Storage.getItem(CARDS)]).catch(() => [null, null]);
+  try {
+    if (w) wantsSig.set({ on: false, done: true, card: true, ...JSON.parse(w) });
+    for (const [k, v] of Object.entries(c ? JSON.parse(c) : {})) {
+      const card = readCard(v);
+      if (card) held[k] = card;
+    }
+  } catch {
+    // Not readable: as on the first start.
+  }
+  const push = await Push.available().catch(() => false);
+  if (push) {
+    const p = await Notifications.permission().catch(() => "unavailable" as const);
+    allowed.set(p === "granted" ? "granted" : p === "denied" ? "denied" : p === "default" ? "ask" : "none");
+    Push.on("token", (t) => {
+      token = t.token;
+      void tellMacs();
+    });
+    Push.on("press", ({ payload }) => {
+      const agent = fromPush(payload);
+      if (agent) a.open(agent);
+    });
+    // (In front: the page says it already.)
+    Push.setForegroundPresentation({ banner: false, sound: false });
+    Push.on("background", ({ payload }) => {
+      fromPush(payload);
+      return "newData";
+    });
+    if (untracked(wantsSig).on && p === "granted") void Push.register().catch(() => {});
+  }
+  // Its own data while it is connected: newer than any push.
+  effect(() => {
+    const now = a.cards();
+    if (!Object.keys(now).length) return;
+    untracked(() => {
+      const known = new Set(untracked(a.macs).map((m) => m.key));
+      held = Object.fromEntries([...Object.entries(held), ...Object.entries(now)].filter(([k]) => known.has(k)));
+      keep();
+      showCard();
+    });
+  });
+  // Each Mac as it connects; and whether the app is in front, since then the Mac needn't push.
+  let was = new Set<string>();
+  effect(() => {
+    const on = a.macs().filter((m) => m.online()).map((m) => m.key);
+    const fresh = on.some((k) => !was.has(k));
+    was = new Set(on);
+    if (fresh) void untracked(tellMacs);
+  });
+  let front: boolean | undefined;
+  effect(() => {
+    const active = lifecycle() === "active";
+    if (active === front) return;
+    const first = front === undefined;
+    front = active;
+    untracked(() => {
+      if (!first || !active) for (const m of a.macs()) if (untracked(m.online)) void m.front(active).catch(() => {});
+      if (!active) return;
+      cardSupport.set(LiveFlock.available() as "none" | "off" | "on");
+      // Seen now: nothing left to tell.
+      void Notifications.closeAll().catch(() => {});
+      void Notifications.permission().then((p) => untracked(allowed) !== "none" && allowed.set(p === "granted" ? "granted" : p === "denied" ? "denied" : "ask"), () => {});
+      showCard();
+    });
+  });
+}

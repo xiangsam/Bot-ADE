@@ -12,6 +12,7 @@
       "hosts": ["*"]
     },
     "clipboard": true,
+    "notifications": true,
     "openUrl": {
       "schemes": ["https", "http"]
     },
@@ -19,6 +20,19 @@
       "read": ["${dataDir}"],
       "write": ["${dataDir}"]
     }
+  },
+  "dependencies": {
+    "nsh-extra": { "version": "^0.10.0", "features": ["push"] },
+    "flock": { "path": "ext/flock" }
+  },
+  "ios": {
+    "infoPlist": { "NSSupportsLiveActivities": true },
+    "extensions": [
+      {
+        "path": "ext/flock/build/iphoneos/Flock.appex",
+        "simulatorPath": "ext/flock/build/iphonesimulator/Flock.appex"
+      }
+    ]
   },
   "store": {
     "ios": {

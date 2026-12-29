@@ -6,7 +6,11 @@ import { batch, computed, effect, lifecycle, network, signal, untracked, UrlSche
 import { getConnector, getVault } from "./connector.ts";
 import { appId, idOnMachine, isLocalSlug, macOf, ownId } from "./lib/ids.ts";
 import { MacApi, type CreateParams, type ManagedSets, type ProviderLists, type ThreadInfo } from "./mac.ts";
+import { readOpenLink, type MacCard } from "./lib/flock.ts";
+import { promptKind, type PromptKind } from "./lib/promptkind.ts";
 import { DEVICE } from "./platform/device.ts";
+import { startNotify } from "./platform/notify.ts";
+import { fingerprint, fromB64url } from "./remote/bytes.ts";
 import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote/pairing.ts";
 import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
@@ -266,9 +270,36 @@ export async function loadMacs() {
   for (const m of list) follow(m);
 }
 
+/** A chat to open, asked for from outside the app: a notification, or the lock screen's card ("" is home). */
+export const openAsked = signal<string | null>(null);
+
+/** How each connected Mac's flock stands, for the lock screen: names and kinds, nothing an agent said. */
+const macCards = computed(() => {
+  const out: Record<string, MacCard> = {};
+  for (const m of macs()) {
+    if (!online(m) || !m.heard()) continue;
+    const all = agentList().filter((a) => macOf(a.id) === m.key && !agentOff(a));
+    const ask = all.filter(asksItself).sort((x, y) => y.activityMs - x.activityMs);
+    const at = shepherdNeeds().threads.filter((t) => macOf(t.id) === m.key);
+    const work = all.filter((a) => busy(a) && !asksItself(a)).sort((x, y) => (x.workingSinceMs ?? x.activityMs) - (y.workingSinceMs ?? y.activityMs));
+    const f = ask[0] ?? (at.length ? undefined : work[0]);
+    const words = (a: Agent) => (a.state === "error" ? "Stopped with an error" : ASK_WORDS[promptKind(a.prompt?.question ?? "")]);
+    out[m.key] = {
+      at: Date.now(),
+      needs: ask.length + at.length,
+      working: work.length,
+      ...(f ? { front: { title: f.title.slice(0, 60), ...(f.scratch ? {} : { place: projectName(f).slice(0, 40) }), ...(ask[0] ? { ask: words(f) } : f.workingSinceMs ? { since: f.workingSinceMs } : {}) }, agent: f.id } : at[0] ? { front: { title: at[0].title.slice(0, 60), ask: "Has a question for you" }, agent: at[0].id } : {}),
+    };
+  }
+  return out;
+});
+const ASK_WORDS: Record<PromptKind, string> = { trust: "Asks for permission", command: "Wants to run a command", edit: "Wants to change a file", read: "Wants to read something", plan: "Has a plan to approve", question: "Has a question for you", permission: "Asks for permission" };
+
 export async function boot() {
-  // A pairing link the Camera opened, at launch or later.
+  // A pairing link the Camera opened, at launch or later; or the lock screen's card.
   UrlScheme.on("open", ({ url }) => {
+    const to = readOpenLink(url);
+    if (to !== undefined) return openAsked.set(to);
     if (!url.startsWith(LINK_PREFIX)) return;
     if (untracked(pairing)) {
       nextLinks = [...nextLinks.filter((l) => l !== url), url];
@@ -277,6 +308,12 @@ export async function boot() {
     askToPair(url);
   });
   await loadMacs();
+  void startNotify({
+    macs: () => macs().map((m) => ({ key: m.key, tag: fingerprint(fromB64url(m.record.dk)).slice(-16), online: () => m.status().state === "online", register: m.api.pushRegister, unregister: m.api.pushUnregister, front: m.api.pushFront, cardUp: m.api.pushCard })),
+    cards: () => macCards(),
+    agentId: appId,
+    open: (agent) => openAsked.set(agent),
+  });
   // Back in the foreground, or the network came back: reconnect now, not after the backoff.
   const kickAll = () => untracked(macs).forEach((m) => m.link.kick());
   let wasActive = true;
