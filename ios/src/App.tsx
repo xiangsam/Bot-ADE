@@ -1,7 +1,7 @@
 // The app's shell: welcome until a Mac is paired, then a navigation stack (Home, a chat, Settings,
 // Pair Another Mac, a thread's workers), with Home beside it on an iPad's wide window; New Agent in a sheet over it,
 // and the toasts at the top, clear of the field and what stands over it.
-import { effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Chat } from "./screens/Chat";
 import { anyWaiting, Crew, Waiting } from "./screens/Crew";
@@ -10,7 +10,7 @@ import { NewAgentSheet } from "./screens/NewAgent";
 import { MacPage, Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 import { restoreAppearance } from "./platform/appearance";
-import { openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts, macs, macName, toast } from "./store";
+import { openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts, macs, macName, toast, reconnect } from "./store";
 import { macOf } from "./lib/ids";
 import { ShepherdAvatar } from "./ui/Icon";
 import { Divider } from "./ui/Divider";
@@ -77,25 +77,49 @@ function Main() {
       if (top() !== "pair") stack.push("pair");
     });
   });
-  // From a notification or the lock screen: that chat, once its own Mac has said it is there (or home). One
-  // that is slow to connect is waited for, and said to be; other Macs have no say in it.
-  const waitedFor = signal<string | null>(null);
+  // From a notification or the lock screen: that chat, once its own Mac's list has come since (or home). One
+  // that is slow to connect is waited for, and said to be; other Macs have no say in it, and going elsewhere
+  // meanwhile ends the wait.
+  const coming = signal<{ to: string; ms: number; from: string } | null>(null);
+  let waits: ReturnType<typeof setTimeout>[] = [];
+  const settle = (why?: string) => {
+    waits.forEach(clearTimeout);
+    waits = [];
+    coming.set(null);
+    if (why) toast(why, "error");
+  };
+  cleanup(() => waits.forEach(clearTimeout));
+  const macFor = (to: string) => macs().find((m) => m.key === macOf(to));
   effect(() => {
     const to = openAsked();
     if (to === null) return;
-    const mac = to ? macs().find((m) => m.key === macOf(to)) : undefined;
-    if (to && !agentOf(to) && mac && !mac.heard() && waitedFor() !== to) {
-      const say = setTimeout(() => toast(`Opening from ${macName(mac)}…`), 600);
-      const enough = setTimeout(() => waitedFor.set(to), 10_000);
-      return () => (clearTimeout(say), clearTimeout(enough));
-    }
     openAsked.set(null);
     untracked(() => {
-      waitedFor.set(null);
+      settle();
       newOpen.set(false);
       if (to && agentOf(to)) return stack.setRoutes(["home", `chat:${to}`]);
       stack.setRoutes(["home"]);
-      if (to) toast(mac && !mac.heard() ? `${macName(mac)} is offline` : "That agent is gone.", "error");
+      const mac = to ? macFor(to) : undefined;
+      if (!to) return;
+      if (!mac) return settle("That agent's Mac isn't paired here any more.");
+      coming.set({ to, ms: Date.now(), from: stack.routes().join() });
+      reconnect(mac);
+      waits = [setTimeout(() => toast(`Opening from ${macName(mac)}…`), 600), setTimeout(() => settle(untracked(mac.status).state === "online" ? `${macName(mac)} didn't answer in time.` : `${macName(mac)} is offline`), 12_000)];
+    });
+  });
+  effect(() => {
+    const c = coming();
+    if (!c) return;
+    const there = !!agentOf(c.to);
+    const listed = (macFor(c.to)?.listedMs() ?? 0) >= c.ms;
+    const moved = stack.routes().join() !== c.from;
+    untracked(() => {
+      if (moved) return settle();
+      if (there) {
+        settle();
+        return stack.setRoutes(["home", `chat:${c.to}`]);
+      }
+      if (listed) settle("That agent is gone.");
     });
   });
   return (

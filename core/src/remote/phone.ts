@@ -20,6 +20,7 @@ import { b64url, CLOSE, fingerprint, fromB64url, generateKeypair, respond, route
 import { CORE_VERSION, MAX_HANDSHAKES, rowsFor } from "./daemon.ts";
 import { DEFAULT_TTL_MS, MAX_TTL_MS, cleanName, createPairing, deviceByKey, encodeLink, enrollDevice, ensurePairingDir, openPairings, readDevices, redeem, revokeDevice } from "./pairing.ts";
 import { isTerminalAgent, PHONE_EVENTS, PHONE_METHODS, PHONE_PROVIDERS, phoneParams, phoneRefused } from "./phone-api.ts";
+import { SendOnce } from "../once.ts";
 import { PushHost, type PushHostOptions, type PushSettings } from "./push/host.ts";
 import { RelayServerLink, type RelayLinkTiming, type RelayState } from "./relay-server-link.ts";
 import { readJson, remoteDir, writeJson0600 } from "./store.ts";
@@ -181,6 +182,9 @@ export interface PhoneHostOptions {
   push?: Pick<PushHostOptions, "idleMs" | "timing" | "apns">;
 }
 
+/** What makes an agent: never twice for one press. */
+const MAKES = new Set(["agents.create", "threads.create"]);
+
 interface Session {
   id: number;
   device: string;
@@ -191,7 +195,7 @@ interface Session {
   /** Where the chat ended for this phone: a row from there on is new to it. */
   end: Map<string, number>;
   relayToken?: string;
-  /** The app is in front there (it says when it isn't). */
+  /** The app is in front there: it says so as it connects, and when it isn't any more. */
   front: boolean;
   ended: boolean;
 }
@@ -242,6 +246,7 @@ export class PhoneHost {
   #lastTick = 0;
   #stopped = false;
   #push: PushHost;
+  #made = new SendOnce();
 
   constructor(o: PhoneHostOptions) {
     this.#o = o;
@@ -287,6 +292,8 @@ export class PhoneHost {
         return this.remove(String(p.id ?? ""));
       // {file, password?}: the push certificate, as a .p12; {remove: true}; {test: true}.
       case "phone.push":
+        // (Each phone asks again whether its notifications can come.)
+        if (!p.test) setTimeout(() => [...this.#sessions.values()].forEach((s) => s.tunnel.emit("push.changed", {})), 0);
         if (p.remove) this.#push.removeCert();
         else if (p.test) return this.#push.test();
         else {
@@ -483,7 +490,10 @@ export class PhoneHost {
     }
     // (Before it: what it gives back is this phone's.)
     this.#o.onCall?.(m, q.id);
-    const r = await this.#o.hub.request(m, q, "app");
+    // (Started once: a phone whose link gave out before the answer asks again with the same id.)
+    const { mid, ...rest } = q;
+    const go = () => this.#o.hub.request(m, MAKES.has(m) ? rest : q, "app");
+    const r = MAKES.has(m) ? await this.#made.run(m, mid, go, (x) => !!x?.id && !!this.#o.hub.agent(x.id)) : await go();
     this.#o.onCall?.(m, q.id);
     return r;
   }
@@ -570,7 +580,7 @@ export class PhoneHost {
   #addSession(ch: FrameChannel, device: string, relayToken?: string): Session {
     for (const old of [...this.#sessions.values()]) if (old.device === device) this.#endSession(old, CLOSE.WAKE, "replaced");
     const id = this.#nextId++;
-    const s: Session = { id, device, holder: `phone:${id}`, tunnel: new Tunnel(ch, { ...this.#o.tunnel, role: "daemon" }), chats: new Set(), known: new Map(), end: new Map(), relayToken, front: true, ended: false };
+    const s: Session = { id, device, holder: `phone:${id}`, tunnel: new Tunnel(ch, { ...this.#o.tunnel, role: "daemon" }), chats: new Set(), known: new Map(), end: new Map(), relayToken, front: false, ended: false };
     this.#sessions.set(id, s);
     s.tunnel.onRequest((m, p) => this.#call(s, m, p));
     s.tunnel.onNotify((m, p) => {
@@ -586,7 +596,7 @@ export class PhoneHost {
     if (s.ended) return;
     s.ended = true;
     this.#sessions.delete(s.id);
-    if (s.front) this.#push.left(s.device);
+    if (s.front) this.#push.left(s.device, true);
     if (code !== undefined) s.tunnel.close(code, reason);
     this.#o.share.releaseAll(s.holder);
     s.chats.clear();

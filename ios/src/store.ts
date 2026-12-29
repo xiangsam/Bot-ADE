@@ -9,7 +9,7 @@ import { MacApi, type CreateParams, type ManagedSets, type ProviderLists, type T
 import { CARD_ROWS, readOpenLink, type CardRow, type MacCard } from "./lib/flock.ts";
 import { promptKind, type PromptKind } from "./lib/promptkind.ts";
 import { DEVICE } from "./platform/device.ts";
-import { startNotify } from "./platform/notify.ts";
+import { startNotify, tellMacs } from "./platform/notify.ts";
 import { fingerprint, fromB64url } from "./remote/bytes.ts";
 import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote/pairing.ts";
 import type { MacRecord } from "./remote/link.ts";
@@ -80,6 +80,8 @@ function newMac(record: MacRecord, link: MacLink) {
     loading: signal(false),
     /** Its agents and threads have come at least once: only then is nothing really nothing. */
     heard: signal(false),
+    /** When its list of agents last came. */
+    listedMs: signal(0),
     threadsTimer: null as ReturnType<typeof setTimeout> | null,
     stop: () => {},
   };
@@ -183,7 +185,12 @@ export async function pairPending(): Promise<boolean> {
       r.link.close();
       throw e;
     }
-    list.find((x) => x.key === m.key)?.stop();
+    const before = list.find((x) => x.key === m.key);
+    if (before) {
+      // (Its old entry on the Mac goes with it.)
+      if (untracked(before.status).state === "online") await before.api.leave().catch(() => {});
+      before.stop();
+    }
     batch(() => {
       pending.set(null);
       pairAsked.set(false);
@@ -217,6 +224,8 @@ const without = <T,>(all: Record<string, T>, mac: string) => Object.fromEntries(
 /** Forgets one Mac: drops the connection, its keys and all it showed here. The Mac keeps this
  * device listed until it is removed there; the keys it would need are gone from here. */
 export async function forgetMac(m: Mac) {
+  // (Told while it can be: else it would go on sending notifications here.)
+  if (untracked(m.status).state === "online") await m.api.leave().catch(() => {});
   m.stop();
   for (const id of [...feeds]) if (macOf(id) === m.key) feeds.delete(id);
   for (const id of [...written]) if (macOf(id) === m.key) written.delete(id);
@@ -330,11 +339,13 @@ export async function boot() {
     }
     wasActive = active;
   });
-  let wasOnline = true;
+  // (From Wi-Fi to cellular the old connection is dead without a word of it.)
+  let route = "";
   effect(() => {
-    const on = network().online;
-    if (on && !wasOnline) kickAll();
-    wasOnline = on;
+    const { online, kind } = network();
+    const now = online ? kind : "";
+    if (now && route !== now) kickAll();
+    route = now;
   });
 }
 
@@ -352,6 +363,7 @@ function follow(m: Mac) {
       notice: (text) => toast(untracked(several) ? `${untracked(() => macName(m))}: ${text}` : text),
       managed: (d) => setManaged(m.key, d),
       decisions: (read) => setDecisions(m.key, read),
+      push: () => void tellMacs(),
     }),
   ];
   m.stop = () => {
@@ -401,6 +413,7 @@ async function refreshMac(m: Mac) {
     batch(() => {
       agentsById.update((x) => ({ ...without(x, m.key), ...Object.fromEntries(list.map((g) => [g.id, g])) }));
       list.forEach(heard);
+      m.listedMs.set(Date.now());
     });
     void refreshThreads(m).finally(() => m.heard.set(true));
     void a.decisions().then((d) => current(m) && setDecisions(m.key, d), () => {});
@@ -1229,12 +1242,22 @@ export async function createAgent(p: CreateParams): Promise<Agent | string> {
   const api = apiAt(p.machine);
   if (!api) return "Its Mac is no longer paired.";
   try {
-    const a = await api.create(p);
+    const a = await once(`agent ${JSON.stringify(p)}`, (mid) => api.create(p, mid));
     if (apiAt(a.id)) agentsById.update((m) => ({ ...m, [a.id]: a }));
     return a;
   } catch (e) {
     return untracked(() => errorText(e, p.machine));
   }
+}
+/** The one thing being made, and the id it is asked for with: the same press again, after no answer came, is
+ * the same one, and the Mac makes no second. */
+let making: { what: string; mid: string } | undefined;
+async function once<T>(what: string, go: (mid: string) => Promise<T>): Promise<T> {
+  if (making?.what !== what) making = { what, mid: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}` };
+  const mine = making;
+  const r = await go(mine.mid);
+  if (making === mine) making = undefined;
+  return r;
 }
 /** A queued message back into the field, over nothing that is typed there. */
 export async function editQueued(id: string, q: { key: string; text: string }) {
@@ -1322,7 +1345,7 @@ export async function pickPlan(id: string, on: boolean) {
 }
 
 export async function createThread(title: string, m: Mac): Promise<Agent | undefined> {
-  const a = await run("Couldn't make the thread", appId(m.key, ""), (api) => api.createThread(title));
+  const a = await run("Couldn't make the thread", appId(m.key, ""), (api) => once(`thread ${m.key} ${title}`, (mid) => api.createThread(title, mid)));
   if (a && current(m)) {
     agentsById.update((x) => ({ ...x, [a.id]: a }));
     refreshThreadsSoon(m);

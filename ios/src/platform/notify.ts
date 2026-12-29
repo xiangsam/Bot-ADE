@@ -40,10 +40,19 @@ export const cardSupport = signal<"none" | "off" | "on">("none");
 export const refusals = signal<Record<string, string>>({});
 
 let app: NotifyApp | undefined;
+let loaded = false;
 let token = "";
 /** The user swiped it away, or it ended: not put up again until the flock has rested once. */
 let dismissed = false;
 let wasUp = false;
+/** When the card was put up (ms, kept). iOS takes one down after eight hours: no wish of the user's. */
+let since = 0;
+const CARD_MAX = 8 * 3_600_000 - 5 * 60_000;
+const CARD_RENEW = 4 * 3_600_000;
+const setSince = (ms: number) => {
+  since = ms;
+  void Storage.setItem("flockSince", String(ms)).catch(() => {});
+};
 let held: Record<string, MacCard> = {};
 
 const save = () => void Storage.setItem(KEY, JSON.stringify(untracked(wantsSig))).catch(() => {});
@@ -51,8 +60,9 @@ const keep = () => void Storage.setItem(CARDS, JSON.stringify(held)).catch(() =>
 
 /** Tells every connected Mac this phone's token and wishes. Turned off needs no token: a Mac that was
  * away then hears it when it is back, though iOS gives this start of the app none. */
-async function tellMacs() {
-  if (!app) return;
+export async function tellMacs() {
+  // (Not before what the user chose is read: unread is not Off.)
+  if (!app || !loaded) return;
   const w = untracked(wantsSig);
   if (w.on && !token) return;
   for (const m of untracked(app.macs)) {
@@ -135,8 +145,8 @@ function showCard() {
   const all = Object.entries(held).map(([k, c]) => (told(k) ? c : { ...c, rows: c.rows.map(({ since: _, ...r }) => r) }));
   const merged = mergeCards(all, Date.now());
   const s = merged && { ...merged, fresh: Object.keys(held).every(told) ? 30 : 10 };
-  const up = LiveFlock.showing();
-  if (wasUp && !up) dismissed = true;
+  let up = LiveFlock.showing();
+  if (wasUp && !up) dismissed = Date.now() - since < CARD_MAX;
   wasUp = up;
   if (!s) return;
   if (!s.needs && !s.working) {
@@ -147,6 +157,12 @@ function showCard() {
   }
   const front = untracked(lifecycle) === "active";
   if (!up && (dismissed || !front)) return;
+  // (Half its time gone, and the app in front, where a new one may start: another eight hours.)
+  if (up && front && since && Date.now() - since > CARD_RENEW) {
+    LiveFlock.end();
+    up = false;
+  }
+  if (!up) setSince(Date.now());
   const now = LiveFlock.show(JSON.stringify(s), front);
   if (now !== up && app) for (const m of untracked(app.macs)) if (untracked(m.online)) void m.cardUp(now).catch(() => {});
   wasUp = now;
@@ -170,20 +186,34 @@ function fromPush(payload: unknown): string | undefined {
   return agent;
 }
 
-/** Once, when the app starts. */
-export async function startNotify(a: NotifyApp) {
-  app = a;
-  cardSupport.set(LiveFlock.available() as "none" | "off" | "on");
-  const [w, c] = await Promise.all([Storage.getItem(KEY), Storage.getItem(CARDS)]).catch(() => [null, null]);
+/** What was chosen, and the last cards. False when the device can't read it yet (just started, still locked). */
+async function readKept(): Promise<boolean> {
+  if (loaded) return true;
+  let w: string | null, c: string | null, up: string | null;
+  try {
+    [w, c, up] = await Promise.all([Storage.getItem(KEY), Storage.getItem(CARDS), Storage.getItem("flockSince")]);
+  } catch {
+    return false;
+  }
+  loaded = true;
+  since = Number(up) || 0;
   try {
     if (w) wantsSig.set({ on: false, done: true, card: true, ...JSON.parse(w) });
     for (const [k, v] of Object.entries(c ? JSON.parse(c) : {})) {
       const card = readCard(v);
-      if (card) held[k] = card;
+      if (card) held[k] ??= card;
     }
   } catch {
-    // Not readable: as on the first start.
+    // Not in a form this version knows: as on the first start.
   }
+  return true;
+}
+
+/** Once, when the app starts. */
+export async function startNotify(a: NotifyApp) {
+  app = a;
+  cardSupport.set(LiveFlock.available() as "none" | "off" | "on");
+  await readKept();
   const push = await Push.available().catch(() => false);
   if (push) {
     const p = await Notifications.permission().catch(() => "unavailable" as const);
@@ -224,7 +254,8 @@ export async function startNotify(a: NotifyApp) {
       if (!Object.keys(now).length && !gone.length) return;
       held = Object.fromEntries([...Object.entries(held), ...Object.entries(now)].filter(([k]) => known.has(k)));
       keep();
-      setBadge(Object.values(now));
+      // (Going behind, the Macs' connections close one by one: the number stays all of theirs.)
+      setBadge(Object.values(untracked(lifecycle) === "active" ? now : held));
       // (The last Mac forgotten: nothing is known of anyone.)
       if (!Object.keys(held).length) return endCard();
       showCard();
@@ -253,6 +284,12 @@ export async function startNotify(a: NotifyApp) {
     untracked(() => {
       if (!first || !active) for (const m of a.macs()) if (untracked(m.online)) void m.front(active).catch(() => {});
       if (!active) return;
+      if (!loaded)
+        void readKept().then((ok) => {
+          if (!ok) return;
+          if (untracked(wantsSig).on) void Push.register().catch(() => {});
+          void tellMacs();
+        });
       cardSupport.set(LiveFlock.available() as "none" | "off" | "on");
       // Whatever a push left on the icon, it says what Home says.
       const now = a.cards();

@@ -107,7 +107,7 @@ function MacDetails(props: { mac: Mac; onGone: () => void }) {
   const forget = async () => {
     const r = await AlertDialog.show({
       title: `Forget ${name()}?`,
-      description: `To use it again, pair with a new QR code. Remove this ${DEVICE} in the Mac's Settings too.`,
+      description: `To use it again, pair with a new QR code.${props.mac.status().state === "online" ? "" : ` It is offline: remove this ${DEVICE} in its Settings ▸ Phone too, or its notifications go on.`}`,
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "forget", label: "Forget", role: "destructive" },

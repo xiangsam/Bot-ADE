@@ -194,15 +194,114 @@ test("dealt with on the Mac: the notification is taken back at once, and the loc
   host.agents([ask("b", false)], false);
   await wait(60);
   assert.equal(sent.length, n + 1);
-  // Left with the card amber and no notification of it: a silent one.
+  // Left with the card amber and no notification of it: the number alone.
   host.agents([ask("c", true)], false);
   await wait(40);
   host.left("d");
   st.front = false;
   host.agents([ask("c", false)], false);
   await wait(60);
-  assert.deepEqual([sent.length, sent.at(-1).type, sent.at(-1).payload.shepherd.card.needs], [n + 2, "background", 0]);
+  assert.deepEqual([sent.length, sent.at(-1).payload.aps.alert, sent.at(-1).payload.aps.badge, sent.at(-1).payload.shepherd.card.needs], [n + 2, undefined, 0, 0]);
   host.stop();
+});
+
+const plain = (home: string, sent: any[], st: { front: boolean }) =>
+  new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => st.front, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 15 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+const withCert = (name: string) => {
+  const home = mkdtempSync(join(dir, name));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  return home;
+};
+const asks = (id: string) => agent({ id, title: id, state: "blocked", prompt: { question: "?" } });
+
+test("asked while the phone's connection was dying: told once that is known, but not what was seen in the app", async () => {
+  const sent: any[] = [];
+  const st = { front: true };
+  const host = plain(withCert("l-"), sent, st);
+  host.register("d", { token: TOKEN });
+  host.agents(["a", "b"].map((id) => agent({ id, title: id, state: "working" })), true);
+  host.agents([asks("a"), asks("b")], false);
+  await wait(40);
+  assert.equal(sent.length, 0, "the app is in front, as far as is known");
+  // One answered meanwhile isn't told of.
+  host.agents([agent({ id: "b", title: "b", state: "working" })], false);
+  st.front = false;
+  host.left("d", true);
+  await wait(30);
+  assert.deepEqual(sent.map((r) => r.payload.aps.alert.title), ["a needs you"]);
+  // Left by the user, who saw it: nothing.
+  st.front = true;
+  host.agents([asks("b")], false);
+  await wait(30);
+  st.front = false;
+  host.left("d");
+  await wait(30);
+  assert.equal(sent.length, 1);
+  host.stop();
+});
+
+test("seen or archived on the Mac: what was told of it is taken back, and the number without a card too", async () => {
+  const sent: any[] = [];
+  const host = plain(withCert("s-"), sent, { front: false });
+  host.register("d", { token: TOKEN });
+  const done = (id: string, unread: boolean) => agent({ id, title: id, state: "done", unread });
+  host.agents(["a", "b"].map((id) => agent({ id, title: id, state: "working" })), true);
+  host.agents([done("a", true), done("b", true)], false);
+  await wait(40);
+  assert.equal(sent.length, 2);
+  host.agents([done("a", false)], false);
+  await wait(30);
+  host.removed("b");
+  await wait(30);
+  assert.deepEqual(sent.slice(2).map((r) => [r.payload.shepherd.kind, r.payload.aps.alert.title, r.payload.aps.alert.body]), [["over", "a", "Seen."], ["over", "b", "Seen."]]);
+  // Seen asking in the app, and left: answered on the Mac, the number goes, though no card is up.
+  host.agents([asks("c")], false);
+  host.left("d");
+  const n = sent.length;
+  host.agents([agent({ id: "c", title: "c", state: "working" })], false);
+  await wait(40);
+  assert.deepEqual(sent.slice(n).map((r) => [r.payload.aps.badge, r.payload.aps.alert]), [[0, undefined]]);
+  host.stop();
+});
+
+test("a phone paired again is told once, by its latest wishes", async () => {
+  const sent: any[] = [];
+  const host = plain(withCert("t-"), sent, { front: false });
+  host.register("old", { token: TOKEN });
+  host.register("new", { token: TOKEN });
+  assert.equal(host.settings().phones, 1);
+  host.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  host.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 1);
+  host.unregister("new");
+  host.agents([agent({ id: "a", title: "a", state: "working" })], false);
+  host.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 1);
+  host.stop();
+});
+
+test("answered after the core started anew: taken back, but not before it knows", async () => {
+  const sent: any[] = [];
+  const home = withCert("r-");
+  const one = plain(home, sent, { front: false });
+  one.register("d", { token: TOKEN });
+  one.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  one.agents([asks("a")], false);
+  await wait(40);
+  one.stop();
+  const two = plain(home, sent, { front: false });
+  // Another machine's agents come first: of "a" nothing is known yet.
+  two.agents([agent({ id: "z", title: "z", state: "idle" })], true);
+  await wait(40);
+  two.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 1);
+  two.agents([agent({ id: "a", title: "a", state: "working" })], false);
+  await wait(40);
+  assert.deepEqual([sent.length, sent.at(-1).payload.shepherd.kind, sent.at(-1).payload.aps.alert.title], [2, "over", "a"]);
+  two.stop();
 });
 
 test("a clock on the lock screen is corrected when that agent stops, though no alert tells of it", async () => {

@@ -84,6 +84,9 @@ public func flockShow(_ json: UnsafePointer<CChar>, _ start: Bool) -> Bool {
     return true
   }
   guard start, ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+  // (One iOS has ended may still stand on the lock screen: the new one takes its place.)
+  let ended = Activity<FlockAttributes>.activities.filter { $0.activityState == .ended }
+  if !ended.isEmpty { finish { for a in ended { await a.end(nil, dismissalPolicy: .immediate) } } }
   return (try? Activity.request(attributes: FlockAttributes(), content: content(s))) != nil
 }
 

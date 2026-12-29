@@ -15,7 +15,7 @@ export function Controls() {
     <View class="min-h-[16px] flex-row flex-wrap items-center gap-1 bg-background">
       <Text class="text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
       <Text class="text-[1px] opacity-0">{`last: ${JSON.stringify(calls()[calls().length - 1] ?? null)}`}</Text>
-      <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
+      <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null, (k, v) => (k === "mid" ? undefined : v))}`}</Text>
       <Text class="text-[1px] opacity-0">{`send: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").pop()?.p ?? null)}`}</Text>
       <Text class="text-[1px] opacity-0">{`keys: ${JSON.stringify(calls().filter((c) => c.m === "agents.keys").pop()?.p ?? null)}`}</Text>
       <Text class="text-[1px] opacity-0">{`answers: ${JSON.stringify(calls().filter((c) => c.m === "agents.keys").map((c) => c.p.option))}`}</Text>
