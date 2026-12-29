@@ -24,6 +24,8 @@ export interface NewsAgent {
   hush?: string;
   reminding?: boolean;
   waiting?: boolean;
+  /** What it started itself still runs: not finished (see app/src/lib/status.ts). */
+  waitsFor?: { kind: string; n: number };
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   prompt?: { question?: string; submit?: unknown } | null;
   workingSinceMs?: number;
@@ -84,7 +86,7 @@ export function markOf(a: NewsAgent): Mark {
   if (a.state === "blocked") return `needs:${hash(a.prompt?.question ?? "")}`;
   if (a.state === "error") return "error";
   if (decides(a)) return `needs:${hash(a.asks!)}`;
-  if (a.state === "working" || a.state === "starting" || a.waiting) return "busy";
+  if (a.state === "working" || a.state === "starting" || a.waiting || a.waitsFor) return "busy";
   if (a.state === "done" || a.state === "idle") return "done";
   return "";
 }

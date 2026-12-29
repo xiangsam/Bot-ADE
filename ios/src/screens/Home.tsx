@@ -17,7 +17,8 @@ import type { Mood } from "../ui/shepherd";
 import { IconButton } from "../ui/kit";
 import { AgentRow, Cue, Heading, MoreRow, Row } from "../ui/Row";
 import { Segmented } from "../ui/Segmented";
-import { Spinner, stateLabel } from "../ui/Status";
+import { Spinner } from "../ui/Status";
+import { asksYou, says } from "../lib/stands";
 import { tint } from "../ui/theme";
 
 export type Nav = { chat(id: string): void; newAgent(): void; settings(): void; /** All that waits for the user. */ waiting(): void; /** The chat beside the list. */ selected?(): string | undefined; /** The page that shows. */ page(): string };
@@ -135,13 +136,13 @@ function ThreadItem(props: { t: () => ThreadRow; nav: Nav; bare?: boolean }) {
   return (
     <View>
       <Row
-        label={`${t().title}, ${threadKind(t())}${threadMac(t()) ? ` on ${threadMac(t())}` : ""}, ${stateLabel(t().state, t().unread)}${crewSaid() ? `, ${crewSaid()}` : ""}`}
+        label={`${t().title}, ${threadKind(t())}${threadMac(t()) ? ` on ${threadMac(t())}` : ""}, ${says(t().stands)}${crewSaid() ? `, ${crewSaid()}` : ""}`}
         title={t().title}
         strong={t().unread}
         dim={dim()}
         marked={marked()}
         onPress={() => props.nav.chat(t().id)}
-        lead={<Icon name={threadIcon(t())} size={20} tint={tint(t().unread || t().state === "blocked" || t().state === "working" ? "foreground" : "faint")} />}
+        lead={<Icon name={threadIcon(t())} size={20} tint={tint(t().unread || t().stands.mark !== "none" ? "foreground" : "faint")} />}
         under={
           <View>
             <If when={said()}>
@@ -157,7 +158,7 @@ function ThreadItem(props: { t: () => ThreadRow; nav: Nav; bare?: boolean }) {
             </If>
           </View>
         }
-        cue={<Cue state={t().state} unread={t().unread} activityMs={t().activityMs} since={agentOf(t().id)?.workingSinceMs} off={dim()} />}
+        cue={<Cue of={t().stands} activityMs={t().activityMs} since={agentOf(t().id)?.workingSinceMs} off={dim()} />}
       />
       <Each of={asking()} key={(a) => a.id}>
         {(a, i) => <AgentRow a={a} worker place="" nested={i() === asking().length - 1 ? "last" : "more"} on={several() ? machineName(a().machine) : undefined} marked={markedBy(props.nav, a().id)} onOpen={(id) => props.nav.chat(id)} />}
@@ -189,10 +190,10 @@ const moreOpen = signal<Record<string, boolean>>({});
 function ThreadsSide(props: { nav: Nav }) {
   // Those with something to answer first; else as they last moved.
   const of = (kind: ThreadRow["kind"]) => {
-    const asks = (t: ThreadRow) => Number(t.state === "blocked" || t.state === "error" || crewGroups(t.id).needs.length > 0);
+    const asks = (t: ThreadRow) => Number(asksYou(t.stands) || crewGroups(t.id).needs.length > 0);
     return threadRows().filter((t) => t.kind === kind).sort((x, y) => asks(y) - asks(x));
   };
-  const loud = (t: ThreadRow) => t.unread || t.state !== "idle" && t.state !== "done" && t.state !== "ended" || crewGroups(t.id).needs.length > 0 || markedBy(props.nav, t.id);
+  const loud = (t: ThreadRow) => t.unread || t.stands.mark !== "none" || crewGroups(t.id).needs.length > 0 || markedBy(props.nav, t.id);
   const shown = (kind: ThreadRow["kind"]) => (moreOpen()[kind] ? of(kind) : of(kind).filter((t, i) => i < THREADS_SHOWN || loud(t)));
   const Threads = (p: { kind: ThreadRow["kind"] }) => (
     <>

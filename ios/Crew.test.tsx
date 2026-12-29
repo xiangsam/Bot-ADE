@@ -1,6 +1,9 @@
 // Shepherd's workers on the phone (test/fake-mac.ts, `crowded`): under their threads and never among the
 // user's agents; what waits for the user in sight; a swarm as one row; the menu, folds and search.
 import { expect, open, test } from "nsh/test";
+import { groupCrew } from "./src/lib/crew";
+import { says, stands } from "./src/lib/stands";
+import type { Agent } from "./src/lib/types";
 
 const busy = async (o?: { width: number; height: number; platform?: "macos" }) => {
   const app = await open("test/CrewHarness.tsx", o);
@@ -127,4 +130,14 @@ test("on an iPad a worker opened from the pane keeps the pane, and takes the las
   // One step back is the thread, however many were read.
   await app.press("label:app");
   await app.waitFor("text:Shepherd · Working");
+});
+
+test("a worker whose shell or sub-agent still runs is at work, not idle or finished", () => {
+  const a = { id: "w", title: "Train the ranker", provider: "claude", providerLabel: "Claude Code", state: "done", unread: true, activityMs: 1, cwd: "/w", project: "w", turn: 1, items: 1, createdMs: 1, terminal: "t" } as Agent;
+  const shell = { ...a, waitsFor: { kind: "shell" as const, title: "python train.py", n: 1 } };
+  expect(groupCrew([shell]).working.length).toBe(1);
+  expect(says(stands(shell))).toBe("Waiting on a shell");
+  expect(says(stands({ ...a, waitsFor: { kind: "agent", title: "x", n: 2 } }))).toBe("Waiting on 2 sub-agents");
+  expect(groupCrew([a]).done.length).toBe(1);
+  expect(says(stands(a))).toBe("New reply");
 });

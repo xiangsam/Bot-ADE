@@ -90,8 +90,8 @@ export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => vo
               label={`${t().title}, Needs you`}
               title={t().title}
               lead={<Icon name={t().kind === "general" ? "tray" : t().kind === "project" ? "hash" : "chat"} size={20} tint={tint("foreground")} />}
-              under={<Text class="text-[13px] leading-[18px] text-warning-text" style={{ numberOfLines: 1 }}>{t().state === "error" ? "Stopped with an error" : (agentOf(t().id)?.prompt?.question.split("\n")[0] ?? "Asks you to choose")}</Text>}
-              cue={<Cue state={t().state} unread={false} activityMs={t().activityMs} />}
+              under={<Text class="text-[13px] leading-[18px] text-warning-text" style={{ numberOfLines: 1 }}>{t().stands.standing === "error" ? "Stopped with an error" : (agentOf(t().id)?.prompt?.question.split("\n")[0] ?? "Asks you to choose")}</Text>}
+              cue={<Cue of={t().stands} activityMs={t().activityMs} />}
               onPress={() => props.onOpen(t().id)}
             />
           )}

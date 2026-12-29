@@ -46,6 +46,10 @@ export interface Agent {
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   /** One of Shepherd's threads whose reply asks the user to choose, not answered yet. */
   asks?: string;
+  /** Claude Code goes on by itself when a helper of its own reports. */
+  waiting?: boolean;
+  /** Its turn is over, but this, which it started, still runs. */
+  waitsFor?: { kind: "agent" | "shell"; title: string; n: number; sinceMs?: number };
   /** No one has written to it yet: listed only while its chat is open. */
   blank?: boolean;
   /** Shepherd's: handed over to it, or a worker it dispatched not taken over. */

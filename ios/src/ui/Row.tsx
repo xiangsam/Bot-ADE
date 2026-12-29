@@ -4,40 +4,31 @@
 import { signal, Text, untracked, View } from "nsh";
 import { AlertDialog, ContextMenu, type MenuButtonItem } from "nsh/base";
 import type { JSX } from "nsh";
-import { elapsed, firstLine, listTime, standing } from "../lib/format";
+import { elapsed, firstLine, listTime } from "../lib/format";
+import { says, stands } from "../lib/stands";
+import { statusOf, type Status } from "../lib/status";
 import { projectName } from "../lib/crew";
 import type { Agent } from "../lib/types";
 import { agentOff, askingMember, crewOf, flock, machineName, manyMachines, markUnread, pinAgent, stopAgent } from "../store";
 import { Icon, ProviderGlyph } from "./Icon";
-import { Spinner, stateLabel } from "./Status";
+import { StatusMark } from "./Status";
 import { tint } from "./theme";
 
 const now = signal(Date.now());
 setInterval(() => untracked(flock).working && now.set(Date.now()), 1000);
 
-/** One cue at the right, as the Mac's rows have: asks, failed, at work (and how long), unread, else the time. */
-export function Cue(props: { state: Agent["state"]; unread: boolean; activityMs: number; since?: number; off?: boolean }) {
+/** One cue at the right, as the Mac's rows have: how it stands (and for how long it has worked), else when it
+ * last moved. */
+export function Cue(props: { of: Status; activityMs: number; since?: number; off?: boolean }) {
   // (Out of reach: whether it still works isn't known.)
-  const kind = () => {
-    if (props.state === "blocked" || props.state === "error") return props.state;
-    if (!props.off && (props.state === "working" || props.state === "starting")) return "working";
-    return props.unread ? "unread" : "time";
-  };
+  const shows = () => props.of.mark !== "none" && !(props.off && props.of.busy);
   return (
     <View class={`min-w-[20px] flex-row items-center justify-end gap-1.5 ${props.off ? "opacity-60" : ""}`}>
-      <If when={kind() === "working"}>
-        <If when={props.since}>
-          <Text class="text-[13px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{elapsed(now() - props.since!)}</Text>
+      <If when={shows()} else={<Text class="text-[13px] leading-[18px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{listTime(props.activityMs)}</Text>}>
+        <If when={props.of.standing === "working" && props.since}>
+          <Text class="text-[13px] leading-[18px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{elapsed(now() - props.since!)}</Text>
         </If>
-        <Spinner size={14} role="info" />
-      </If>
-      <If when={kind() === "blocked" || kind() === "error" || kind() === "unread"}>
-        <View class={`h-[10px] w-[10px] rounded-full ${kind() === "blocked" ? "bg-warning" : kind() === "error" ? "bg-destructive" : "bg-info"}`} />
-      </If>
-      <If when={kind() === "time"}>
-        <Text class="text-[13px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-          {listTime(props.activityMs)}
-        </Text>
+        <StatusMark of={props.of} />
       </If>
     </View>
   );
@@ -99,7 +90,10 @@ export function Row(props: { label: string; title: string; strong?: boolean; dim
 
 const asked = (a: Agent) => a.swarm?.ask ?? (a.prompt?.question ? firstLine(a.prompt.question, 90) : a.statusMsg ? firstLine(a.statusMsg, 90) : "");
 const words = (a: Agent) => {
-  if (standing(a) === "blocked") return asked(a) || "Waiting for your answer";
+  const s = stands(a);
+  if (s.standing === "needs") return asked(a) || "Waiting for your answer";
+  if (s.standing === "waiting") return `${says(s)}${a.waitsFor?.title ? `: ${firstLine(a.waitsFor.title, 60)}` : ""}`;
+  if (s.standing === "paused") return `${says(s)} · continues at ${listTime(a.resumeAtMs!)}`;
   if (a.state === "error") return firstLine(a.exitReason ?? "", 90) || "Stopped with an error";
   if (a.state === "working" || a.state === "starting") return a.step || a.activity || firstLine(a.lastText ?? "", 90);
   return firstLine((a.lastText ?? "").replace(/[*_`#>]+/g, ""), 90);
@@ -111,27 +105,27 @@ export function AgentRow(props: { a: () => Agent; onOpen: (id: string) => void; 
   const a = () => props.a();
   const off = () => agentOff(a());
   // A swarm is one row, its coordinator's: a member that asks speaks through it.
-  const member = () => (standing(a()) === "blocked" ? undefined : askingMember(a()));
-  const state = () => (member() ? "blocked" : standing(a()));
+  const member = () => (stands(a()).standing === "needs" ? undefined : askingMember(a()));
   const said = () => (member() ? `${member()!.swarm?.name ?? member()!.title}: ${words(member()!)}` : words(a()));
   const team = () => crewOf(a().id).length;
   const where = () => [props.place ?? projectName(a()), team() ? `swarm of ${team() + 1}` : "", manyMachines() || props.worker ? (props.on ?? (a().id.includes(":") ? machineName(a().machine) : "")) : ""].filter(Boolean).join(" · ");
   // (A worker's news is its thread's to tell: its own row isn't unread.)
   const unread = () => a().unread && !props.worker;
+  const s = () => (member() ? statusOf({ state: "blocked" }) : stands(unread() === a().unread ? a() : { ...a(), unread: false }));
   return (
     <RowMenu a={a}>
     <Row
-      label={`${a().title}${props.on ? ` on ${props.on}` : ""}, ${stateLabel(state(), unread())}`}
+      label={`${a().title}${props.on ? ` on ${props.on}` : ""}, ${says(s())}`}
       title={a().title}
       strong={unread()}
       dim={off()}
       marked={props.marked}
       nested={props.nested}
       onPress={() => props.onOpen(a().id)}
-      lead={<ProviderGlyph provider={a().provider} size={props.nested ? 16 : 20} active={!off() && (unread() || !!props.marked || state() === "blocked" || a().state === "working")} />}
+      lead={<ProviderGlyph provider={a().provider} size={props.nested ? 16 : 20} active={!off() && (unread() || !!props.marked || s().mark !== "none")} />}
       under={
         <View class={`flex-row items-center gap-1.5 ${off() ? "opacity-60" : ""}`}>
-          <Text class={`min-w-0 shrink text-[13px] leading-[18px] ${state() === "blocked" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+          <Text class={`min-w-0 shrink text-[13px] leading-[18px] ${s().standing === "needs" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
             {said() || where()}
           </Text>
           <If when={said() && where()}>
@@ -139,7 +133,7 @@ export function AgentRow(props: { a: () => Agent; onOpen: (id: string) => void; 
           </If>
         </View>
       }
-      cue={<Cue state={state()} unread={unread()} activityMs={a().activityMs} since={a().workingSinceMs} off={off()} />}
+      cue={<Cue of={s()} activityMs={a().activityMs} since={a().workingSinceMs} off={off()} />}
     />
     </RowMenu>
   );

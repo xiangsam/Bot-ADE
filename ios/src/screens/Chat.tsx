@@ -3,7 +3,7 @@
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
 import { cleanup, colorScheme, computed, effect, keyboardFrame, List, safeArea, signal, Text, untracked, View } from "nsh";
 import { AlertDialog, Input, MenuButton, type MenuButtonItem } from "nsh/base";
-import { clockTime, standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
+import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
 import { foldChat, type Fold, type Folded } from "../lib/folds";
 import type { Agent, ChatItem } from "../lib/types";
@@ -91,7 +91,8 @@ import { Icon, type IconName } from "../ui/Icon";
 import { Header, IconButton, Pill } from "../ui/kit";
 import { crewBeside, hideList, listHidden, wide } from "../ui/layout";
 import { copy, Markdown } from "../ui/Reply";
-import { isQuiet, Spinner, stateLabel, StatusDot } from "../ui/Status";
+import { Spinner, StatusMark } from "../ui/Status";
+import { says, stands } from "../lib/stands";
 import { tint } from "../ui/theme";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
@@ -732,7 +733,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     const a = agent();
     if (!a) return undefined;
     const where = a.role === "bot" ? (several() ? `Shepherd on ${short(macNameOf(a.id), 18)}` : "Shepherd") : `${a.providerLabel} · ${short(machineName(a.machine), 16)}`;
-    return `${where} · ${stateLabel(standing(a), a.unread)}`;
+    return `${where} · ${says(stands(a))}`;
   };
   const cut = () => statusOf(agent()?.id ?? props.id).state !== "online";
   const loaded = () => (inbox() ? generals().some((g) => chats()[g.id]?.length) : items().length > 0);
@@ -755,8 +756,8 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         title={title()}
         subtitle={
           <View class="flex-row items-center gap-1.5">
-            <If when={agent() && !offline() && !isQuiet(standing(agent()!), agent()!.unread)}>
-              <StatusDot state={standing(agent()!)} unread={agent()!.unread} size={6} />
+            <If when={agent() && !offline() && stands(agent()!).mark !== "none"}>
+              <StatusMark of={stands(agent()!)} size={10} />
             </If>
             <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{subtitle() ?? ""}</Text>
           </View>

@@ -52,6 +52,11 @@ test("what is news, in words that say nothing private", () => {
   assert.ok(noteFor(agent({ state: "blocked", prompt: { question: "Which region first?" } }), markOf(asks), 0, ctx));
   assert.equal(noteFor(agent({ state: "done" }), "busy", 0, { ...ctx, now: 24 * 60_000 })!.body, "Codex finished after 24 min.");
   assert.equal(noteFor(agent({ state: "error" }), "busy", 0, { ...ctx, now: 12 * 60_000 })!.title, "Port the parser stopped with an error");
+  // Its turn is over but a shell it started runs on: at work, and done only after.
+  const shell = agent({ state: "done", waitsFor: { kind: "shell", n: 1 } });
+  assert.equal(markOf(shell), "busy");
+  assert.equal(noteFor(shell, "busy", 0, ctx), undefined);
+  assert.equal(noteFor(agent({ state: "done" }), markOf(shell), 0, ctx)!.kind, "done");
   // A worker's end is its thread's to tell; its question isn't.
   assert.equal(noteFor(agent({ state: "done", managed: true }), "busy", 0, ctx), undefined);
   assert.ok(noteFor(agent({ state: "blocked", managed: true }), "busy", 0, ctx));

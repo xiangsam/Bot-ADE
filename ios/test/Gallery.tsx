@@ -53,7 +53,7 @@ void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("..
           </Part>
           <Part name="Dots">
             <View class="flex-row gap-5 px-4">
-              <Each of={["needs", "error", "new", "on", "off"] as const} key={(t) => t}>{(t) => <View class="flex-row items-center gap-1.5"><Dot tone={t()} /><Text class={`${type.note} text-muted-foreground`}>{t()}</Text></View>}</Each>
+              <Each of={["needs", "error", "on", "off"] as const} key={(t) => t}>{(t) => <View class="flex-row items-center gap-1.5"><Dot tone={t()} /><Text class={`${type.note} text-muted-foreground`}>{t()}</Text></View>}</Each>
             </View>
           </Part>
           <Part name="The collie">

@@ -40,7 +40,7 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
   const workers = computed(() => Object.values(agentsById()).filter((a) => a.role !== "bot").map((a) => ({ id: a.id, title: a.title })));
   const queued = computed(() => threads().flatMap((t) => (agentOf(t.id)?.queued ?? []).map((q) => ({ t, q }))));
   // (By what its CLI does: a choice it asks for is a bubble of its own here.)
-  const busy = computed(() => threads().filter((t) => statusOf(t.id).state === "online").map((t) => ({ ...t, state: agentOf(t.id)?.state ?? t.state })).filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
+  const busy = computed(() => threads().filter((t) => statusOf(t.id).state === "online").filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
   // A thread opens its chat. A Shepherd at work is only said; one that waits can be answered.
   const opens = (t: ThreadRow) => t.kind !== "general" || (t.state === "blocked" && several());
   const reply = (b: InboxBubble) => {

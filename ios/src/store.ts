@@ -15,7 +15,9 @@ import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote
 import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
 import type { Agent, ChatItem, Machine } from "./lib/types.ts";
-import { hasFeed, isBoardItem, standing, stripFeed } from "./lib/format.ts";
+import { hasFeed, isBoardItem, stripFeed } from "./lib/format.ts";
+import { asksYou, stands } from "./lib/stands.ts";
+import type { Status } from "./lib/status.ts";
 import { groupCrew, isMember, matchesAgent, projectName, sections, threadFor } from "./lib/crew.ts";
 
 // ---- toasts ---------------------------------------------------------------------------------
@@ -449,9 +451,7 @@ export const machineName = (machine: string | undefined) => (!machine ? "Mac" : 
 
 /** Shepherd's threads on every Mac: the Inboxes first, then the latest active. From `threads.list`
  * when a Mac answers it, else from its bot's agents (role "bot"). */
-export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; unread: boolean; activityMs: number; lastReply?: string; project?: string };
-/** A thread that asks the user to choose waits for them as one with a question does. */
-const threadState = (a: Agent): Agent["state"] => (a.asks && (a.state === "done" || a.state === "idle") ? "blocked" : a.state);
+export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; stands: Status; unread: boolean; activityMs: number; lastReply?: string; project?: string };
 export const threads = computed((): ThreadRow[] => {
   const byId = agentsById();
   const rows = macs().flatMap((m): ThreadRow[] => {
@@ -459,11 +459,11 @@ export const threads = computed((): ThreadRow[] => {
     return known.length
       ? known.map((t) => {
           const a = byId[t.id];
-          return { id: t.id, title: t.title, kind: t.kind, state: a ? threadState(a) : t.state, unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply, project: t.project ?? a?.thread?.project };
+          return { id: t.id, title: t.title, kind: t.kind, state: a?.state ?? t.state, stands: stands(a ?? { state: t.state, unread: t.unread }), unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply, project: t.project ?? a?.thread?.project };
         })
       : Object.values(byId)
           .filter((a) => a.role === "bot" && macOf(a.id) === m.key)
-          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: threadState(a), unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
+          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, stands: stands(a), unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
   });
   const rank = (k: ThreadRow["kind"]) => (k === "general" ? 0 : 1);
   return rows.sort((x, y) => rank(x.kind) - rank(y.kind) || (x.kind === "general" ? 0 : y.activityMs - x.activityMs));
@@ -479,11 +479,12 @@ export const threadRows = computed((): ThreadRow[] => {
   const all = generals();
   if (all.length < 2) return threads();
   const latest = all.reduce((x, y) => (y.activityMs > x.activityMs ? y : x));
-  const first = (s: (t: ThreadRow) => boolean) => all.find(s)?.state;
+  const most = all.find((t) => t.stands.standing === "needs") ?? all.find((t) => t.stands.busy) ?? all.find((t) => t.stands.standing === "error") ?? all.find((t) => t.unread) ?? latest;
   const inbox: ThreadRow = {
     // Opened on a Mac that answers.
     ...(all.find((t) => statusOf(t.id).state === "online") ?? all[0]),
-    state: first((t) => t.state === "blocked") ?? first((t) => t.state === "working" || t.state === "starting") ?? first((t) => t.state === "error") ?? latest.state,
+    state: most.state,
+    stands: most.stands,
     unread: all.some((t) => t.unread),
     activityMs: latest.activityMs,
     lastReply: latest.lastReply,
@@ -492,12 +493,11 @@ export const threadRows = computed((): ThreadRow[] => {
 });
 
 const HIDDEN_ROLES = new Set(["bot", "setup", "service", "script"]);
-const needs = (a: Agent) => standing(a) === "blocked";
-const busy = (a: Agent) => a.state === "working" || a.state === "starting";
+const busy = (a: Agent) => stands(a).busy;
 /** Sent to from this phone: not blank, whatever the Mac's list still says. */
 const written = new Set<string>();
 /** A new agent no one has written to stays off the list, except while its chat is open, words wait in its field, or it needs you. */
-const unlisted = (a: Agent) => !!a.blank && !written.has(a.id) && a.id !== openChatId() && !needs(a) && !draftOf(a.id);
+const unlisted = (a: Agent) => !!a.blank && !written.has(a.id) && a.id !== openChatId() && stands(a).standing !== "needs" && !draftOf(a.id);
 /** One machine, however many of the Macs reach it: by its key, else by its place on its Mac. */
 const machineKey = (machine: string) => machineAt(machine)?.fingerprint ?? machine;
 const reachable = (a: Agent) => statusOf(a.id).state === "online" && a.machineState !== "offline";
@@ -573,14 +573,14 @@ export const workerCount = () => crew().workers.length;
 /** Out of reach: its Mac (said on the row only with several: one Mac's banner says it), or its machine. */
 export const agentOff = (a: Agent) => (several() && statusOf(a.id).state !== "online") || (!isLocalSlug(a.machine) && machineAt(a.machine)?.state !== "online");
 /** Waits for the user, and can hear the answer. */
-const asksItself = (a: Agent) => (needs(a) || a.state === "error") && !agentOff(a);
+const asksItself = (a: Agent) => asksYou(stands(a)) && !agentOff(a);
 /** The first of its swarm that waits for the user: its row is away, so the coordinator's says it. */
 export const askingMember = (a: Agent) => crew().under.get(a.id)?.find(asksItself);
 const asks = (a: Agent) => asksItself(a) || !!askingMember(a);
 /** What of Shepherd's waits for the user: its workers, and its threads. */
 export const shepherdNeeds = computed(() => ({
   workers: crew().workers.filter(asks).sort((x, y) => y.activityMs - x.activityMs),
-  threads: threads().filter((t) => (t.state === "blocked" || t.state === "error") && statusOf(t.id).state === "online"),
+  threads: threads().filter((t) => asksYou(t.stands) && statusOf(t.id).state === "online"),
 }));
 
 // ---- the Agents list: narrowed to a project or a machine, by what the user does next ------------

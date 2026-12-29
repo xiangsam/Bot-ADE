@@ -20,8 +20,8 @@ It is the Mac app's sibling (`../app/DESIGN.md`): the same colours, words and co
 | `primary` | what can be pressed and is the main thing; the choice made | a state |
 | `primary-text` | blue words | on a filled button |
 | `warning`, `warning-text`, `warning-tint` | someone waits for you; something is away | decoration, "note" |
-| `info` | at work; new | |
-| `success`, `success-text` | connected; done, right after | at work |
+| `info` | at work, and waiting on what it started | |
+| `success`, `success-text` | connected; a new reply | at work |
 | `destructive`, `destructive-text`, `danger-tint` | failed; what can't be undone | |
 | `foreground` / `muted-foreground` / `faint` | what is read / beside it / times and hints | `faint` for anything one must read |
 | `background`, `card`, `well` | the page, a box on it, sunk into either | |
@@ -71,9 +71,9 @@ A screen draws none of these itself. What is missing goes into `src/ui/` and the
 
 ## How an agent stands
 
-One function says it, for every page, the card and the notifications: `src/lib/status.ts`, the same file as the Mac's. In this order: needs you, failed, starting, working, waiting on what it started itself, held by a usage limit, new reply, idle, snoozed, ended. A list never decides this on its own.
+One function says it, for every page, the card and the notifications: `src/lib/status.ts`, the same file as the Mac's. In this order: snoozed or ended, needs you, held by a usage limit, failed, starting, working, waiting on what it started itself, new reply, idle. A list never decides this on its own.
 
-At the right of a row there is one cue: an amber dot, a red dot, a turning ring with its time, a still ring, a blue dot, or when it last moved.
+At the right of a row there is one cue: an amber dot, a red dot, a turning ring with its time, a still ring, two bars, a green dot, or when it last moved (`StatusMark`).
 
 ## Words
 

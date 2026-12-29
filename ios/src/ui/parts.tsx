@@ -10,9 +10,9 @@ import { Spinner } from "./Status";
 import { tint } from "./theme";
 import { type } from "./type";
 
-/** One thing to say about a row or a line: amber asks, red failed, blue is new, green is connected, grey is away. */
-export function Dot(props: { tone: "needs" | "error" | "new" | "on" | "off" }) {
-  const c = () => ({ needs: "bg-warning", error: "bg-destructive", new: "bg-info", on: "bg-success", off: "bg-faint" })[props.tone];
+/** One thing to say about a row or a line: amber asks, red failed, green is new or connected, grey is away. */
+export function Dot(props: { tone: "needs" | "error" | "on" | "off" }) {
+  const c = () => ({ needs: "bg-warning", error: "bg-destructive", on: "bg-success", off: "bg-faint" })[props.tone];
   return <View class={`h-[8px] w-[8px] rounded-full ${c()}`} accessibilityElementsHidden />;
 }
 

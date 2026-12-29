@@ -1,75 +1,34 @@
-// Agent state indicators: a breathing dot while working, a solid dot for the
-// rest, and an indeterminate spinner.
-import { Canvas, computed, createMotion, effect, Text, View } from "nsh";
-import type { AgentState } from "../lib/types";
+// How an agent stands, drawn: a dot, a turning ring at work, a still ring while what it started runs on, two
+// bars at a usage limit, or nothing. What stands behind each is lib/status.ts's to say.
+import { Canvas, createMotion, effect, View } from "nsh";
+import type { Status } from "../lib/status";
 import { reduced } from "./motion";
 import { tint, type ColorRole } from "./theme";
 
-export function stateColor(state: AgentState, unread = false): ColorRole {
-  switch (state) {
-    case "blocked":
-      return "warning";
-    case "error":
-      return "destructive";
-    case "working":
-    case "starting":
-      return "info";
-    case "done":
-      return unread ? "info" : "faint";
-    case "ended":
-      return "faint";
-    default:
-      return unread ? "info" : "faint";
-  }
-}
-
-export function stateLabel(state: AgentState, unread = false): string {
-  switch (state) {
-    case "blocked":
-      return "Needs you";
-    case "error":
-      return "Error";
-    case "working":
-      return "Working";
-    case "starting":
-      return "Starting";
-    case "done":
-      return unread ? "Done" : "Idle";
-    case "ended":
-      return "Ended";
-    default:
-      return unread ? "New reply" : "Idle";
-  }
-}
-
-/** A status dot; while working it breathes, at rest it is still. */
-export function StatusDot(props: { state: AgentState; unread?: boolean; size?: number }) {
-  const m = createMotion();
-  const size = () => props.size ?? 8;
-  // A computed: callers pass an agent's state, read on each of its updates; the breathing restarts
-  // (a blink) only when it starts or stops.
-  const live = computed(() => props.state === "working" || props.state === "starting");
-  effect(() => {
-    if (live() && !reduced()) {
-      m.play({ keyframes: { opacity: [1, 0.45, 1] }, duration: 1600, iterations: "infinite", easing: "easeInOut" });
-    } else {
-      m.reset();
-    }
-  });
-  const hollow = () => props.state === "ended" || (props.state !== "blocked" && props.state !== "error" && !props.unread && props.state !== "working" && props.state !== "starting");
+/** Its mark; nothing for one at rest. */
+export function StatusMark(props: { of: Status; size?: number }) {
+  const size = () => props.size ?? 14;
+  const c = () => tint(props.of.role);
   return (
-    <View
-      accessibilityElementsHidden
-      style={{
-        ...m.style,
-        width: size(),
-        height: size(),
-        borderRadius: size() / 2,
-        backgroundColor: hollow() ? "transparent" : tint(stateColor(props.state, props.unread)),
-        borderWidth: hollow() ? 1.25 : 0,
-        borderColor: tint(stateColor(props.state, props.unread)),
-      }}
-    />
+    <>
+      <If when={props.of.mark === "spin"}>
+        <Spinner size={size()} role="info" />
+      </If>
+      <If when={props.of.mark === "dot"}>
+        <View accessibilityElementsHidden style={{ width: size() * 0.7, height: size() * 0.7, borderRadius: size(), backgroundColor: c() }} />
+      </If>
+      <If when={props.of.mark === "ring"}>
+        <View accessibilityElementsHidden style={{ width: size(), height: size(), borderRadius: size(), borderWidth: 1.6, borderColor: c(), alignItems: "center", justifyContent: "center" }}>
+          <View style={{ width: size() * 0.3, height: size() * 0.3, borderRadius: size(), backgroundColor: c() }} />
+        </View>
+      </If>
+      <If when={props.of.mark === "pause"}>
+        <View accessibilityElementsHidden class="flex-row justify-center" style={{ width: size(), height: size() * 0.75, gap: size() * 0.22 }}>
+          <View style={{ width: size() * 0.22, borderRadius: 1, backgroundColor: c() }} />
+          <View style={{ width: size() * 0.22, borderRadius: 1, backgroundColor: c() }} />
+        </View>
+      </If>
+    </>
   );
 }
 
@@ -99,19 +58,6 @@ export function Spinner(props: { size?: number; role?: ColorRole }) {
           c.stroke();
         }}
       />
-    </View>
-  );
-}
-
-/** Whether a state is worth showing at all: quiet idle sessions show nothing. */
-export const isQuiet = (state: AgentState, unread = false) => !unread && (state === "idle" || state === "done");
-
-/** A small capsule with a dot and a word: the agent's state in the header. */
-export function StatePill(props: { state: AgentState; unread?: boolean }) {
-  return (
-    <View class="h-[22px] flex-row items-center gap-1.5 rounded-full bg-selection px-2.5">
-      <StatusDot state={props.state} unread={props.unread} size={7} />
-      <Text class="text-[11px] font-medium text-muted-foreground">{stateLabel(props.state, props.unread)}</Text>
     </View>
   );
 }
