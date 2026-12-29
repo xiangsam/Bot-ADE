@@ -191,6 +191,14 @@ function closesOnLeave(id: string): boolean {
   if (followed.has(id)) return false;
   return !(keptOpen.has(id) && chatsHeld.includes(id) && isRemote(untracked(agentsById)[id]));
 }
+/** Done with a chat that was only read beside another, or looked at once: closed, unless it is the
+ * selected one, a pane follows it, or it is held open. (Closed while still in `keptOpen`, it would
+ * be taken for current when next selected, and nothing new would ever come to it.) */
+export function letGo(id: string) {
+  if (id === untracked(selectedId) || !closesOnLeave(id)) return;
+  keptOpen.delete(id);
+  core.call("chat.close", { id }).catch(() => {});
+}
 /** Each chat's window, numbered: a page asked for under one window isn't put into the next (a
  * chat.reset, a jump to an old message or back to the latest while it was on its way). */
 const chatEpochs = new Map<string, number>();
@@ -2360,11 +2368,9 @@ export function followChats(ids: readonly string[]) {
   for (const id of [...followed]) {
     if (ids.includes(id)) continue;
     followed.delete(id);
-    if (id !== untracked(selectedId)) core.call("chat.close", { id }).catch(() => {});
+    letGo(id);
   }
 }
-
-export const isFollowed = (id: string) => followed.has(id);
 
 /** Where the Inbox's composer sends: a thread picked with "#", or the one a reply quotes (with
  * its text; `bubble` is that bubble's key). Null: the Inbox's own agent. */

@@ -11,7 +11,7 @@ import { tr } from "../lib/i18n";
 import { quoteOf, withQuote } from "../lib/quotes";
 import { answersIn, answerText, parseReport, pickedIn, reportOf, type Answer, type News, type Option, type Report } from "../lib/report";
 import { linkWorkers, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { agentById, agentFolders, agentOffline, agents, chatOf, decisionMarks, decisionSetTo, focusComposer, goToItem, inboxTarget, inSight, isFollowed, markDecision, onTakenBack, openWebUrl, pendingSendsOf, pullRequestOf, queuedOf, removeQueued, replyQuoteOf, retryUnsent, selectedAgentId, sendMessage, setInboxTarget, setReplyQuote, showChanges, showWorker, threadKind, workerNames } from "../store";
+import { agentById, agentFolders, agentOffline, agents, chatOf, decisionMarks, decisionSetTo, focusComposer, goToItem, inboxTarget, inSight, letGo, markDecision, onTakenBack, openWebUrl, pendingSendsOf, pullRequestOf, queuedOf, removeQueued, replyQuoteOf, retryUnsent, sendMessage, setInboxTarget, setReplyQuote, showChanges, showWorker, threadKind, workerNames } from "../store";
 import { shownText as readText } from "../translate";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -347,8 +347,8 @@ async function loadReport(key: string, worker: string, ts: string | undefined) {
   const set = (r: { text?: string; error?: true }) => reports.update((m) => ({ ...m, [key]: { open: m[key]?.open ?? true, ...r } }));
   try {
     const { items } = await core.call<{ items: ChatItem[] }>("chat.open", { id: worker });
-    // Only looked at: not followed, unless it is what shows.
-    if (untracked(selectedAgentId) !== worker && !isFollowed(worker)) core.call("chat.close", { id: worker }).catch(() => {});
+    // Only looked at: not followed, unless it shows or is held open.
+    letGo(worker);
     const till = ts ? Date.parse(ts) + 5_000 : Infinity;
     const said = items.filter((it): it is Extract<ChatItem, { kind: "assistant" }> => it.kind === "assistant" && !!it.text.trim() && !(it.ts && Date.parse(it.ts) > till)).at(-1);
     set(said ? { text: said.text } : { error: true });

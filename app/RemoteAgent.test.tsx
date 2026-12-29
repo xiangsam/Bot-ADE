@@ -848,6 +848,28 @@ test("going back to a remote chat still held shows it at once: no chat.open agai
   expect(chatCalls(app)).toContain("close a1");
 });
 
+test("a remote chat handed over, read beside Shepherd's, and taken back is still followed", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", { ...OPTS, width: 1280 });
+  await app.waitFor("text:Port the parser");
+  await app.press("Play select parser");
+  await app.waitUntil(() => chatCalls(app).includes("open buildbox:b1") && app.texts().includes("Here is the trace"));
+  await app.press("Play hand over parser");
+  await app.press("Play threads");
+  await app.waitUntil(() => chatCalls(app).includes("open bot"));
+  // The pane beside Shepherd's chat reads it, then lets go of it.
+  await app.press("Play parser beside");
+  await app.waitUntil(() => chatCalls(app).filter((c) => c === "open buildbox:b1").length === 2);
+  await app.press("Play none beside");
+  await new Promise((r) => setTimeout(r, 200));
+  await app.press("Play select parser");
+  await app.press("Play take back parser");
+  await new Promise((r) => setTimeout(r, 200));
+  // Open as far as its machine knows: closed and not opened again, nothing new would come.
+  expect(chatCalls(app).filter((c) => c.endsWith(" buildbox:b1")).at(-1)).toBe("open buildbox:b1");
+  await app.press("Play parser row");
+  await app.waitFor("text:Found the bug in the lexer.");
+});
+
 test("a machine's worktrees event asks that machine only; this Mac's asks this Mac", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
