@@ -78,7 +78,8 @@ test("a worker whose shell runs on past ten minutes is at work, not up for revie
   await app.waitFor("label:Benchmark the parser, Waiting on a shell · Run the whole benchmark");
   // It ends: now there is something to review.
   await app.press("Play waited");
-  await app.waitFor("label:Benchmark the parser, 2 commits · 1 file not committed");
+  // (What its worktree holds, or by then its pull request.)
+  await app.waitFor("label:/^Benchmark the parser, (2 commits · 1 file not committed|#12 · )/");
   expect(group()).toBe("Ready for review");
 });
 
