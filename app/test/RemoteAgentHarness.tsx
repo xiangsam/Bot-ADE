@@ -91,6 +91,10 @@ Promise.all([
           <Control label="Play old daemon" run={() => (state.fail["clis.installed"] = "unknown_method")} />
           <Control label="Play short image wait" run={() => (chatView.pendingImage.waitMs = 300)} />
           <Control label="Play select parser" run={() => store.select("buildbox:b1")} />
+          <Control label="Play hand over parser" run={() => void store.handOver("buildbox:b1")} />
+          <Control label="Play parser beside" run={() => store.showWorker("bot", "buildbox:b1")} />
+          <Control label="Play none beside" run={() => store.showWorker("bot", null)} />
+          <Control label="Play take back parser" run={() => store.takeBack("buildbox:b1", true)} />
           <Control label="Play start here" run={startHere} />
           <Control label="Play decision" run={play.decision} />
           <Control label="Play round" run={() => (play.round(), setTimeout(() => store.select("bot"), 50))} />

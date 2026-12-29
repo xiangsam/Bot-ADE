@@ -6,12 +6,17 @@ import { batch, computed, effect, lifecycle, network, signal, untracked, UrlSche
 import { getConnector, getVault } from "./connector.ts";
 import { appId, idOnMachine, isLocalSlug, macOf, ownId } from "./lib/ids.ts";
 import { MacApi, type CreateParams, type ManagedSets, type ProviderLists, type ThreadInfo } from "./mac.ts";
+import { readOpenLink, type MacCard } from "./lib/flock.ts";
+import { promptKind, type PromptKind } from "./lib/promptkind.ts";
 import { DEVICE } from "./platform/device.ts";
+import { startNotify } from "./platform/notify.ts";
+import { fingerprint, fromB64url } from "./remote/bytes.ts";
 import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote/pairing.ts";
 import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
 import type { Agent, ChatItem, Machine } from "./lib/types.ts";
 import { hasFeed, isBoardItem, standing, stripFeed } from "./lib/format.ts";
+import { groupCrew, isMember, matchesAgent, projectName, sections, threadFor } from "./lib/crew.ts";
 
 // ---- toasts ---------------------------------------------------------------------------------
 export type Toast = { id: number; text: string; tone: "info" | "error" };
@@ -71,6 +76,8 @@ function newMac(record: MacRecord, link: MacLink) {
     machines: signal<Machine[]>([]),
     threads: signal<ThreadInfo[]>([]),
     loading: signal(false),
+    /** Its agents and threads have come at least once: only then is nothing really nothing. */
+    heard: signal(false),
     threadsTimer: null as ReturnType<typeof setTimeout> | null,
     stop: () => {},
   };
@@ -263,9 +270,36 @@ export async function loadMacs() {
   for (const m of list) follow(m);
 }
 
+/** A chat to open, asked for from outside the app: a notification, or the lock screen's card ("" is home). */
+export const openAsked = signal<string | null>(null);
+
+/** How each connected Mac's flock stands, for the lock screen: names and kinds, nothing an agent said. */
+const macCards = computed(() => {
+  const out: Record<string, MacCard> = {};
+  for (const m of macs()) {
+    if (!online(m) || !m.heard()) continue;
+    const all = agentList().filter((a) => macOf(a.id) === m.key && !agentOff(a));
+    const ask = all.filter(asksItself).sort((x, y) => y.activityMs - x.activityMs);
+    const at = shepherdNeeds().threads.filter((t) => macOf(t.id) === m.key);
+    const work = all.filter((a) => busy(a) && !asksItself(a)).sort((x, y) => (x.workingSinceMs ?? x.activityMs) - (y.workingSinceMs ?? y.activityMs));
+    const f = ask[0] ?? (at.length ? undefined : work[0]);
+    const words = (a: Agent) => (a.state === "error" ? "Stopped with an error" : ASK_WORDS[promptKind(a.prompt?.question ?? "")]);
+    out[m.key] = {
+      at: Date.now(),
+      needs: ask.length + at.length,
+      working: work.length,
+      ...(f ? { front: { title: f.title.slice(0, 60), ...(f.scratch ? {} : { place: projectName(f).slice(0, 40) }), ...(ask[0] ? { ask: words(f) } : f.workingSinceMs ? { since: f.workingSinceMs } : {}) }, agent: f.id } : at[0] ? { front: { title: at[0].title.slice(0, 60), ask: "Has a question for you" }, agent: at[0].id } : {}),
+    };
+  }
+  return out;
+});
+const ASK_WORDS: Record<PromptKind, string> = { trust: "Asks for permission", command: "Wants to run a command", edit: "Wants to change a file", read: "Wants to read something", plan: "Has a plan to approve", question: "Has a question for you", permission: "Asks for permission" };
+
 export async function boot() {
-  // A pairing link the Camera opened, at launch or later.
+  // A pairing link the Camera opened, at launch or later; or the lock screen's card.
   UrlScheme.on("open", ({ url }) => {
+    const to = readOpenLink(url);
+    if (to !== undefined) return openAsked.set(to);
     if (!url.startsWith(LINK_PREFIX)) return;
     if (untracked(pairing)) {
       nextLinks = [...nextLinks.filter((l) => l !== url), url];
@@ -274,6 +308,12 @@ export async function boot() {
     askToPair(url);
   });
   await loadMacs();
+  void startNotify({
+    macs: () => macs().map((m) => ({ key: m.key, tag: fingerprint(fromB64url(m.record.dk)).slice(-16), online: () => m.status().state === "online", register: m.api.pushRegister, unregister: m.api.pushUnregister, front: m.api.pushFront, cardUp: m.api.pushCard })),
+    cards: () => macCards(),
+    agentId: appId,
+    open: (agent) => openAsked.set(agent),
+  });
   // Back in the foreground, or the network came back: reconnect now, not after the backoff.
   const kickAll = () => untracked(macs).forEach((m) => m.link.kick());
   let wasActive = true;
@@ -333,6 +373,8 @@ export function reconnect(only?: Mac) {
 export const agentsById = signal<Record<string, Agent>>({});
 /** Every machine of every Mac, each Mac itself among them. */
 export const machines = computed(() => macs().flatMap((m) => m.machines()));
+/** Every Mac that is connected has said what it has. */
+export const heardAll = () => macs().some((m) => m.heard()) && macs().every((m) => m.heard() || m.status().state !== "online");
 export const refreshing = () => macs().some((m) => m.loading());
 
 async function refreshMac(m: Mac) {
@@ -344,7 +386,7 @@ async function refreshMac(m: Mac) {
     const list = await a.agents();
     if (!current(m)) return;
     agentsById.update((x) => ({ ...without(x, m.key), ...Object.fromEntries(list.map((g) => [g.id, g])) }));
-    void refreshThreads(m);
+    void refreshThreads(m).finally(() => m.heard.set(true));
     void a.decisions().then((d) => current(m) && setDecisions(m.key, d), () => {});
     void a.managed().then((d) => current(m) && setManaged(m.key, d), () => {});
     const open = untracked(openChatId);
@@ -376,6 +418,15 @@ function onAgents(m: Mac, d: { agents: Agent[]; full?: boolean }) {
     for (const a of d.agents) next[a.id] = a;
     return next;
   });
+  for (const a of d.agents) {
+    turnOver(a);
+    // (Only when the Mac agrees: an update on its way from before the pick isn't its answer.)
+    const p = untracked(picks)[a.id];
+    if (p?.modeLabel && p.modeLabel === a.modeLabel) setPick(a.id, "modeLabel", undefined);
+    if (p?.effort && p.effort === a.effort) setPick(a.id, "effort", undefined);
+    if (p?.modelChoice && p.modelChoice.id === a.modelChoice?.id) setPick(a.id, "modelChoice", undefined);
+    if (p?.plan !== undefined && p.plan === !!a.plan) setPick(a.id, "plan", undefined);
+  }
   if (d.agents.some((a) => a.role === "bot")) refreshThreadsSoon(m);
   for (const a of d.agents) if (a.unread && untracked(() => inView(a.id))) void m.api.seen(a.id).catch(() => {});
 }
@@ -398,7 +449,7 @@ export const machineName = (machine: string | undefined) => (!machine ? "Mac" : 
 
 /** Shepherd's threads on every Mac: the Inboxes first, then the latest active. From `threads.list`
  * when a Mac answers it, else from its bot's agents (role "bot"). */
-export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; unread: boolean; activityMs: number; lastReply?: string };
+export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; unread: boolean; activityMs: number; lastReply?: string; project?: string };
 export const threads = computed((): ThreadRow[] => {
   const byId = agentsById();
   const rows = macs().flatMap((m): ThreadRow[] => {
@@ -406,11 +457,11 @@ export const threads = computed((): ThreadRow[] => {
     return known.length
       ? known.map((t) => {
           const a = byId[t.id];
-          return { id: t.id, title: t.title, kind: t.kind, state: a?.state ?? t.state, unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply };
+          return { id: t.id, title: t.title, kind: t.kind, state: a?.state ?? t.state, unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply, project: t.project ?? a?.thread?.project };
         })
       : Object.values(byId)
           .filter((a) => a.role === "bot" && macOf(a.id) === m.key)
-          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText }));
+          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
   });
   const rank = (k: ThreadRow["kind"]) => (k === "general" ? 0 : 1);
   return rows.sort((x, y) => rank(x.kind) - rank(y.kind) || (x.kind === "general" ? 0 : y.activityMs - x.activityMs));
@@ -460,12 +511,10 @@ export const otherPath = (id: string) => {
   if (!a || reachable(a) || agentKey(id) === id) return undefined;
   return Object.values(agentsById()).find((x) => x.id !== id && reachable(x) && agentKey(x.id) === agentKey(id))?.id;
 };
-/** The agents by machine: each Mac, then the machines it reaches by name; each needing-you, then
- * working, then pinned, then the latest. Terminals are left out (the app has no terminal). A
- * machine that several Macs reach is there once, with each of its agents once: through a Mac that
- * reaches it now, and whose Shepherd has it if one does. */
-export const agentGroups = computed(() => {
-  const groups = new Map<string, Map<string, Agent>>();
+/** Every coding agent once. Terminals are left out (the app has no terminal). One on a machine that
+ * several Macs reach comes through a Mac that reaches it now, and whose Shepherd has it if one does. */
+const agentList = computed(() => {
+  const held = new Map<string, Agent>();
   const better = (a: Agent) => (reachable(a) ? 4 : 0) + (isManaged(a.id) ? 2 : 0) + (a.id === openChatId() ? 1 : 0);
   const inReach = new Set(machines().filter((m) => m.state === "online" && statusOf(m.slug).state === "online").map((m) => machineKey(m.slug)));
   for (const a of Object.values(agentsById())) {
@@ -475,26 +524,111 @@ export const agentGroups = computed(() => {
     const k = machineKey(a.machine!);
     // What a Mac out of reach last knew of a machine another reaches now is old.
     if (k !== a.machine && inReach.has(k) && !reachable(a)) continue;
-    const group = groups.get(k) ?? new Map<string, Agent>();
-    const own = k === a.machine ? a.id : idOnMachine(a.id);
-    const held = group.get(own);
-    if (!held || better(a) > better(held)) group.set(own, a);
-    groups.set(k, group);
+    const key = agentKey(a.id);
+    const x = held.get(key);
+    if (!x || better(a) > better(x)) held.set(key, a);
   }
-  const score = (a: Agent) => (needs(a) ? 3 : busy(a) ? 2 : a.pinned ? 1 : 0);
-  const order = (machine: string) => macs().findIndex((m) => m.key === macOf(machine));
-  return [...groups.entries()]
-    .map(([key, held]) => {
-      const list = [...held.values()].sort((x, y) => score(y) - score(x) || y.activityMs - x.activityMs);
-      const paths = machines().filter((m) => machineKey(m.slug) === key).map((m) => m.slug);
-      const at = paths[0] ?? list[0].machine!;
-      const local = isLocalSlug(at);
-      // A Mac out of reach stands on its banner; with several, its agents are dimmed too.
-      const off = (slug: string) => (several() && statusOf(slug).state !== "online") || (!isLocalSlug(slug) && machineAt(slug)?.state !== "online");
-      return { slug: key, name: machineName(at), through: several() && !local ? listed(paths.map(macNameOf), 28) : undefined, offline: paths.length ? paths.every(off) : off(at), agents: list, local, order: order(at) };
-    })
-    .sort((x, y) => x.order - y.order || Number(y.local) - Number(x.local) || x.name.localeCompare(y.name));
+  return [...held.values()];
 });
+
+/** Whose each agent is: the user's own, a worker under the Shepherd thread its news goes to, or a
+ * swarm's member under its coordinator. The user's own are the only ones the Agents list has. */
+const crew = computed(() => {
+  const own: Agent[] = [];
+  const workers: Agent[] = [];
+  const under = new Map<string, Agent[]>();
+  const home = new Map<string, string>();
+  const put = (id: string, a: Agent) => void under.set(id, [...(under.get(id) ?? []), a]);
+  const all = agentList();
+  const swarmKey = (a: Agent) => `${machineKey(a.machine!)}/${a.swarm!.id}`;
+  const leads = new Map(all.filter((a) => a.swarm && !isMember(a)).map((a) => [swarmKey(a), a.id]));
+  const byMac = new Map<string, ThreadRow[]>();
+  for (const t of threads()) byMac.set(macOf(t.id), [...(byMac.get(macOf(t.id)) ?? []), t]);
+  for (const a of all) {
+    const lead = isMember(a) ? leads.get(swarmKey(a)) : undefined;
+    // (Without a Shepherd on its Mac there is no thread to stand under: it is listed.)
+    const at = lead ? undefined : isManaged(a.id) ? threadFor(a, byMac.get(macOf(a.id)) ?? []) : undefined;
+    if (lead) put(lead, a);
+    else if (at) {
+      workers.push(a);
+      put(at.home, a);
+      if (at.also) put(at.also, a);
+      // One the user pinned is theirs to see among their own too.
+      if (a.pinned) own.push(a);
+    } else own.push(a);
+    const place = lead ?? at?.home;
+    if (place) home.set(a.id, place);
+  }
+  return { own, workers, under, home };
+});
+/** The agents under this one: a thread's workers (the Inbox: every Mac's main chat's), or a swarm's members. */
+export const crewOf = (id: string | undefined): Agent[] => (!id ? [] : isGeneral(id) ? generals().flatMap((g) => crew().under.get(g.id) ?? []) : (crew().under.get(id) ?? []));
+export const crewGroups = (id: string | undefined) => groupCrew(crewOf(id));
+/** The thread (or coordinator) a worker stands under. */
+export const crewHome = (id: string | undefined) => (id ? crew().home.get(id) : undefined);
+export const workerCount = () => crew().workers.length;
+
+/** Out of reach: its Mac (said on the row only with several: one Mac's banner says it), or its machine. */
+export const agentOff = (a: Agent) => (several() && statusOf(a.id).state !== "online") || (!isLocalSlug(a.machine) && machineAt(a.machine)?.state !== "online");
+/** Waits for the user, and can hear the answer. */
+const asksItself = (a: Agent) => (needs(a) || a.state === "error") && !agentOff(a);
+/** The first of its swarm that waits for the user: its row is away, so the coordinator's says it. */
+export const askingMember = (a: Agent) => crew().under.get(a.id)?.find(asksItself);
+const asks = (a: Agent) => asksItself(a) || !!askingMember(a);
+/** What of Shepherd's waits for the user: its workers, and its threads but the Inbox, which is on top anyway. */
+export const shepherdNeeds = computed(() => ({
+  workers: crew().workers.filter(asks).sort((x, y) => y.activityMs - x.activityMs),
+  threads: threads().filter((t) => t.kind !== "general" && (t.state === "blocked" || t.state === "error") && statusOf(t.id).state === "online"),
+}));
+
+// ---- the Agents list: narrowed to a project or a machine, by what the user does next ------------
+export type AgentFilter = { kind: "project" | "machine"; id: string };
+const chosenFilter = signal<AgentFilter | null>(null);
+export const setAgentFilter = (f: AgentFilter | null) => chosenFilter.set(f);
+/** The machine, whichever Mac reaches it. */
+const placeOf = (a: Agent) => machineKey(a.machine!);
+const filterHas = (f: AgentFilter, a: Agent) => (f.kind === "project" ? projectName(a) === f.id : placeOf(a) === f.id);
+/** What the list can be narrowed to: projects, then machines, each only when there are several to choose from. */
+export const agentFilters = computed((): (AgentFilter & { label: string; asks: boolean; off: boolean })[] => {
+  const list = [...crew().own].sort((x, y) => y.activityMs - x.activityMs);
+  const chips = (kind: AgentFilter["kind"], idOf: (a: Agent) => string, label: (a: Agent) => string) => {
+    const by = new Map<string, Agent[]>();
+    for (const a of list) by.set(idOf(a), [...(by.get(idOf(a)) ?? []), a]);
+    return by.size < 2 ? [] : [...by].map(([id, l]) => ({ kind, id, label: label(l[0]), asks: l.some(asks), off: kind === "machine" && l.every(agentOff) }));
+  };
+  const byName = (x: { label: string }, y: { label: string }) => x.label.localeCompare(y.label);
+  return [...chips("project", projectName, projectName).sort(byName), ...chips("machine", placeOf, (a) => machineName(a.machine)).sort(byName)];
+});
+/** The one chosen, while it is still there. */
+export const agentFilter = computed(() => {
+  const f = chosenFilter();
+  return f && agentFilters().some((x) => x.kind === f.kind && x.id === f.id) ? f : null;
+});
+export const manyMachines = computed(() => new Set(crew().own.map(placeOf)).size > 1);
+export const ownAgents = () => crew().own;
+export const agentSections = computed(() => {
+  const f = agentFilter();
+  return sections(f ? crew().own.filter((a) => filterHas(f, a)) : crew().own, asks);
+});
+/** All that waits for the user, wherever it is: Shepherd's first, then the user's own. */
+export const waiting = computed(() => ({ threads: shepherdNeeds().threads, agents: [...shepherdNeeds().workers, ...crew().own.filter((a) => asks(a) && !crew().home.has(a.id)).sort((x, y) => y.activityMs - x.activityMs)] }));
+export const agentsAsk = computed(() => crew().own.some(asks));
+/** The whole flock, for the line under the app's name: who waits for the user, who is at work. */
+export const flock = computed(() => {
+  const all = agentList().filter((a) => !agentOff(a));
+  const needs = all.filter(asksItself).length + shepherdNeeds().threads.length;
+  return { needs, working: all.filter((a) => busy(a) && !asksItself(a)).length, reachable: anyOnline() };
+});
+
+/** Every thread and agent a search finds, Shepherd's workers too. */
+export function searchAll(text: string) {
+  const q = text.trim().toLowerCase();
+  if (!q) return { threads: [], agents: [] };
+  return {
+    threads: threadRows().filter((t) => `${t.title} ${t.lastReply ?? ""}`.toLowerCase().includes(q)),
+    agents: agentList().filter((a) => matchesAgent(a, q, machineName(a.machine))).sort((x, y) => y.activityMs - x.activityMs),
+  };
+}
 
 /** A new agent can start there now: that very way to the machine is up. */
 export const canStart = (machine: string) => statusOf(machine).state === "online" && (isLocalSlug(machine) || machineAt(machine)?.state === "online");
@@ -916,6 +1050,15 @@ export const interrupt = (id: string) => run("Couldn't stop", id, (api) => api.i
 export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => run("Couldn't answer", id, (api) => api.pressKeys(id, keys, option, text, question));
 export const stopAgent = (id: string) => run("Couldn't stop", id, (api) => api.stop(id));
 export const resumeAgent = (id: string) => run("Couldn't resume", id, (api) => api.resume(id));
+/** Once this chat is no longer the open one (its page may still be sliding away). */
+export function whenClosed(id: string, then: () => void) {
+  let left = 40;
+  const t = setInterval(() => {
+    if (untracked(openChatId) === id && --left > 0) return;
+    clearInterval(t);
+    then();
+  }, 50);
+}
 export const markUnread = (id: string) => run("Couldn't mark as unread", id, (api) => api.unread(id));
 
 function patch(id: string, p: Partial<Agent>) {
@@ -945,6 +1088,91 @@ export async function createAgent(p: CreateParams): Promise<Agent | string> {
     return untracked(() => errorText(e, p.machine));
   }
 }
+/** A queued message back into the field, over nothing that is typed there. */
+export async function editQueued(id: string, q: { key: string; text: string }) {
+  if (untracked(() => draftOf(id)).trim()) return toast("Send or clear your message first.");
+  if ((await change("Couldn't take the message back", id, (api) => api.unqueue(id, q.key))) === undefined) return;
+  if (!untracked(() => draftOf(id)).trim()) setDraft(id, q.text);
+}
+export const sendQueuedNow = (id: string, q: { key: string }) => change("Couldn't send it now", id, (api) => api.sendQueued(id, q.key));
+
+// ---- what runs an agent: its model, mode and effort, changed from its message box ---------------
+/** A pick just made: shown at once over what the Mac says, until the Mac says the same or it doesn't come. */
+type Picks = Partial<Pick<Agent, "modelChoice" | "modeLabel" | "effort" | "plan">>;
+const picks = signal<Record<string, Picks>>({});
+const PICK_MS = 8000;
+const pickTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function setPick<K extends keyof Picks>(id: string, k: K, v: Picks[K] | undefined) {
+  const key = `${id} ${k}`;
+  clearTimeout(pickTimers.get(key));
+  pickTimers.delete(key);
+  picks.update((m) => {
+    const { [k]: _, ...rest } = m[id] ?? {};
+    const next = v === undefined ? rest : { ...rest, [k]: v };
+    const { [id]: __, ...others } = m;
+    return Object.keys(next).length ? { ...others, [id]: next } : others;
+  });
+}
+/** The Mac has it: its own word follows in a moment, and stands from then on. */
+function landPick(id: string, k: keyof Picks) {
+  const key = `${id} ${k}`;
+  clearTimeout(pickTimers.get(key));
+  pickTimers.set(key, setTimeout(() => setPick(id, k, undefined), PICK_MS));
+}
+/** An agent as its controls show it. */
+export const asPicked = (a: Agent): Agent => (picks()[a.id] ? { ...a, ...picks()[a.id] } : a);
+/** What changes once the turn under way ends, in words. */
+export const afterTurn = signal<Record<string, string>>({});
+const setAfter = (id: string, text: string | undefined) => afterTurn.update(({ [id]: _, ...rest }) => (text ? { ...rest, [id]: text } : rest));
+function turnOver(a: Agent) {
+  if (a.state !== "working" && a.state !== "starting" && a.state !== "blocked" && untracked(afterTurn)[a.id]) setAfter(a.id, undefined);
+}
+/** Undefined once it is said that it failed. */
+async function change<T>(what: string, id: string, fn: (api: MacApi) => Promise<T>): Promise<T | null | undefined> {
+  const api = apiAt(id);
+  if (!api) return void toast(`${what}: its Mac is no longer paired.`, "error");
+  try {
+    return (await fn(api)) ?? null;
+  } catch (e) {
+    const old = (e as { kind?: string })?.kind === "phone_refused";
+    toast(old ? `${what}: update Shepherd on ${untracked(several) ? untracked(() => macNameOf(id)) : "your Mac"} first.` : `${what}: ${untracked(() => errorText(e, id))}`, "error");
+    return undefined;
+  }
+}
+/** The model, by the CLI's own /model. Codex and Pi don't take it during a turn: it waits in the queue. */
+export async function pickModel(a: Agent, model: string, label: string) {
+  const going = a.state === "working" || a.state === "starting" || a.state === "blocked";
+  const text = `/model ${model}`;
+  if (going) {
+    const now = a.provider === "claude" || (a.provider === "agy" && a.state === "working");
+    if ((await change("Couldn't change the model", a.id, (api) => (now ? api.send(a.id, text) : api.queue(a.id, text)))) !== undefined) setAfter(a.id, `Switches to ${label} after this turn`);
+    return;
+  }
+  setPick(a.id, "modelChoice", { id: model, label });
+  if ((await change("Couldn't change the model", a.id, (api) => api.send(a.id, text))) === undefined) setPick(a.id, "modelChoice", undefined);
+  else landPick(a.id, "modelChoice");
+}
+export async function pickMode(id: string, mode: string) {
+  setPick(id, "modeLabel", mode);
+  const r = await change("Couldn't change the mode", id, (api) => api.setMode(id, mode));
+  if (r === undefined || r?.queued || r?.confirming || (r?.mode && r.mode !== mode)) setPick(id, "modeLabel", undefined);
+  else landPick(id, "modeLabel");
+  if (r?.queued) setAfter(id, `Switches to ${mode} after this turn`);
+  else if (r?.mode && r.mode !== mode && !r.confirming) toast(`It is in ${r.mode}`);
+}
+export async function pickEffort(id: string, effort: string, label: string) {
+  setPick(id, "effort", effort);
+  const r = await change("Couldn't change the thinking level", id, (api) => api.setEffort(id, effort));
+  if (r === undefined || r?.queued) setPick(id, "effort", undefined);
+  else landPick(id, "effort");
+  if (r?.queued) setAfter(id, `Switches to ${label} after this turn`);
+}
+export async function pickPlan(id: string, on: boolean) {
+  setPick(id, "plan", on);
+  if ((await change("Couldn't change Plan mode", id, (api) => api.setPlan(id, on))) === undefined) setPick(id, "plan", undefined);
+  else landPick(id, "plan");
+}
+
 export async function createThread(title: string, m: Mac): Promise<Agent | undefined> {
   const a = await run("Couldn't make the thread", appId(m.key, ""), (api) => api.createThread(title));
   if (a && current(m)) {

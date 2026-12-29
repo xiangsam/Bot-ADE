@@ -6,7 +6,7 @@ const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWit
 
 test("the paired Mac, then Forget This Mac", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("label:Settings");
   await app.waitFor("label:Paired Mac");
   expect(app.texts()).toContain("relay.example.net:7440 (no TLS)");

@@ -145,15 +145,17 @@ export class FakeMac implements MacLink {
   slow = false;
   /** Its next start fails after a moment. */
   startFails = false;
+  /** From before a phone could change an agent's mode and effort. */
+  old = false;
   /** Goes offline once its folders were asked for. */
   leaves = false;
 
   constructor(name = "Studio") {
     const laptop = name === "Laptop";
     this.name = name;
-    this.agents = laptop ? laptopAgents() : initialAgents();
+    this.agents = laptop ? laptopAgents() : crowded ? crowd() : initialAgents();
     this.machines = laptop ? LAPTOP_MACHINES : MACHINES;
-    this.chats = JSON.parse(JSON.stringify(laptop ? LAPTOP_CHATS : CHATS));
+    this.chats = JSON.parse(JSON.stringify(laptop ? LAPTOP_CHATS : crowded ? { ...CHATS, ...CROWD_CHATS } : CHATS));
     fakes[name] = this;
     setTimeout(() => this.goOnline(), 30);
   }
@@ -280,7 +282,6 @@ export class FakeMac implements MacLink {
           return { items: [], more: 0 };
         case "chat.close":
         case "agents.seen":
-        case "agents.unread":
         case "agents.interrupt":
         case "agents.stop":
         case "agents.resume":
@@ -291,6 +292,12 @@ export class FakeMac implements MacLink {
           return { discarded: gone };
         }
         case "agents.send": {
+          // The CLI's own command: no row of the chat, and its model is the one named.
+          const model = /^\/model (\S+)$/.exec(String(p.text))?.[1];
+          if (model) {
+            setTimeout(() => this.#update(id, { modelChoice: { id: model, label: model } }), 30);
+            return null;
+          }
           this.#update(id, { blank: undefined });
           const items: ChatItem[] = [{ id: `u${Date.now()}`, kind: "user", text: String(p.text) }];
           // Kept: the chat opened again has it.
@@ -303,6 +310,19 @@ export class FakeMac implements MacLink {
         }
         case "agents.queue":
           return { key: "q1" };
+        case "agents.setMode":
+        case "agents.setEffort":
+          // (A Mac from before these refuses them.)
+          if (this.old) throw Object.assign(new Error(`A phone can't use ${m}.`), { kind: "phone_refused" });
+          setTimeout(() => this.#update(id, m === "agents.setMode" ? { modeLabel: String(p.mode) } : { effort: String(p.effort) }), 30);
+          return m === "agents.setMode" ? { mode: p.mode } : { effort: p.effort };
+        case "agents.unqueue":
+        case "agents.sendQueued":
+          setTimeout(() => this.#update(id, { queued: (this.#agent(id).queued ?? []).filter((q) => q.key !== p.key) }), 10);
+          return null;
+        case "agents.unread":
+          setTimeout(() => this.#update(id, { unread: true }), 10);
+          return null;
         case "agents.managed":
           return [...this.managed];
         case "agents.handOver":
@@ -359,9 +379,12 @@ export class FakeMac implements MacLink {
             : { claude: { models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }] }, codex: { models: [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "high"] }] }, agy: { models: [{ id: "gemini-4-carbon", label: "Gemini Carbon", efforts: ["low", "medium", "high"] }, { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" }], default: "gemini-4-carbon" } };
         case "providers.modes":
           // (buildbox's core is from before Antigravity: it doesn't name it.)
-          return { claude: { label: "Mode", options: [{ id: "default", label: "Manual" }, { id: "plan", label: "Plan" }] }, ...((p.machine === "buildbox" || p.machine === "bb") ? {} : { agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "auto", label: "Auto" }] } }) };
+          return {
+            claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "auto", label: "Auto" }, { id: "acceptEdits", label: "Accept edits" }, { id: "bypassPermissions", label: "Bypass permissions" }] },
+            codex: { label: "Access", options: [{ id: "read-only", label: "Read Only" }, { id: "on-request", label: "Ask for approval" }, { id: "approve-for-me", label: "Approve for me" }, { id: "full-access", label: "Full Access" }] },
+            pi: { label: "Thinking", options: [{ id: "off", label: "Thinking off" }, { id: "low", label: "Low" }, { id: "high", label: "High" }] }, ...((p.machine === "buildbox" || p.machine === "bb") ? {} : { agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "auto", label: "Auto" }] } }) };
         case "providers.efforts":
-          return { claude: [{ id: "high", label: "High" }, { id: "max", label: "Max" }] };
+          return { claude: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }, { id: "xhigh", label: "Extra High" }, { id: "max", label: "Max" }] };
       }
       throw Object.assign(new Error(`unknown method ${m}`), { kind: "unknown_method" });
     })();
@@ -376,7 +399,64 @@ export const pairedWith = signal<string | null>(null);
 export const slowPairing = { on: false, fails: false };
 /** The fake network side; `paired`: start with a Mac already paired; `two`: with Laptop too. */
 export const vaultHas = signal<string>("none");
-export function installFakeMac(o: { paired: boolean; two?: boolean }) {
+/** A busy day: Shepherd's threads with workers of theirs, a swarm, and the user's own agents in several projects. */
+let crowded = false;
+function crowd(): Agent[] {
+  const h = 3_600_000;
+  const worker = (a: Partial<Agent> & Pick<Agent, "id" | "title">) => agent({ dispatched: true, by: "bot2", workProject: "app", ...a });
+  return [
+    agent({ id: "bot1", title: "Shepherd", role: "bot", thread: { kind: "general" }, cwd: "/Users/me/.ade/bot", project: "bot", unread: true, activityMs: now - 4 * 60_000, lastText: "The login fix is merged. The parser port needs a word from you: keep the old anchors, or drop them?" }),
+    agent({ id: "bot2", title: "app", role: "bot", thread: { kind: "project", project: "app" }, state: "working", activityMs: now - 20_000, lastText: "Three workers are on the release." }),
+    agent({ id: "bot3", title: "website", role: "bot", thread: { kind: "project", project: "website" }, activityMs: now - 2 * h, lastText: "The new pricing page is live." }),
+    agent({ id: "bot4", title: "Release notes", role: "bot", thread: { kind: "custom" }, unread: true, activityMs: now - 3 * h, lastText: "Draft for 0.18.135 is ready to read." }),
+    worker({ id: "w1", title: "Rebuild the archive", state: "blocked", prompt: PROMPT, activityMs: now - 60_000 }),
+    worker({ id: "w2", title: "Flaky login tests", state: "working", step: "Running npm test", unread: true, workingSinceMs: now - 8 * 60_000 }),
+    worker({ id: "buildbox:w3", title: "Port the parser", machine: "buildbox", provider: "codex", providerLabel: "Codex", state: "working", activity: "Reading the lexer", workingSinceMs: now - 3 * 60_000 }),
+    worker({ id: "w4", title: "Fix the login form", unread: true, lastText: "Fixed in `login.tsx`, with a test.", activityMs: now - h }),
+    worker({ id: "w5", title: "Pricing page", workProject: "website", by: "bot3", project: "website", cwd: "/Users/me/src/website", lastText: "Deployed.", activityMs: now - 2 * h }),
+    worker({ id: "w6", title: "Compare three note apps", scratch: true, workProject: undefined, by: "bot1", project: "scratch", lastText: "Bear, Obsidian and Notes, side by side.", activityMs: now - 5 * h }),
+    agent({ id: "a1", title: "Ship relay 1.4", project: "relay", provider: "codex", providerLabel: "Codex", state: "blocked", prompt: { question: "Which region first?", options: [{ label: "Europe", keys: ["1"] }, { label: "US", keys: ["2"] }] }, activityMs: now - 90_000 }),
+    agent({ id: "a2", title: "Search the docs", state: "working", step: "Editing src/index.ts", queued: [{ key: "q7", text: "Then add a test", images: [], ms: now - 30_000 }], workingSinceMs: now - 6 * 60_000, swarm: { id: "sw1", name: "coordinator" } }),
+    agent({ id: "a3", title: "Index builder", state: "working", activity: "Writing", workingSinceMs: now - 5 * 60_000, swarm: { id: "sw1", name: "indexer" } }),
+    agent({ id: "a4", title: "Settings redesign", model: "opus", modeLabel: "Accept edits", effort: "high", unread: true, lastText: "Grouped the settings by use.", activityMs: now - 40 * 60_000 }),
+    agent({ id: "buildbox:a5", title: "Nightly benchmarks", machine: "buildbox", project: "relay", provider: "pi", providerLabel: "Pi", lastText: "All 40 runs passed.", activityMs: now - 4 * h }),
+    agent({ id: "a6", title: "Landing page copy", project: "website", lastText: "Rewrote the hero in two versions.", pinned: true, activityMs: now - 26 * h }),
+    agent({ id: "a7", title: "Old import script", lastText: "Done.", activityMs: now - 12 * 24 * h }),
+    agent({ id: "a8", title: "Try the new linter", lastText: "It finds 14 things.", activityMs: now - 20 * 24 * h }),
+  ];
+}
+
+/** A long turn's steps: over for a4, under way for a2. */
+const minute = (m: number, s = 0) => new Date(Date.UTC(2026, 11, 29, 9, m, s)).toISOString();
+const STEPS: ChatItem[] = [
+  { id: "s1", kind: "thinking", text: "The settings are in one long list. I'll look at how they are **used** first.\n\nThen group them.", ts: minute(0) },
+  { id: "s2", kind: "tool", name: "Read", title: "Read src/settings.tsx", detail: "src/settings.tsx", status: "done", result: "export function Settings() {}", ts: minute(0, 8) },
+  { id: "s3", kind: "tool", name: "Grep", title: "Searched for useSetting", status: "done", ts: minute(0, 20) },
+  { id: "s4", kind: "tool", name: "Edit", title: "Edited src/settings.tsx", detail: "src/settings.tsx", diff: "+ <Group title=\"Agents\">", status: "done", ts: minute(0, 41) },
+  { id: "s5", kind: "tool", name: "Bash", title: "npm test", detail: "npm test", status: "error", result: "1 failed", ts: minute(1, 2) },
+  { id: "s6", kind: "tool", name: "Bash", title: "npm test -- settings", detail: "npm test -- settings", status: "done", ts: minute(1, 30) },
+];
+const CROWD_CHATS: Record<string, ChatItem[]> = {
+  a4: [
+    { id: "u1", kind: "user", text: "Group the settings by what they are for" },
+    ...STEPS,
+    { id: "r1", kind: "assistant", text: "Grouped the settings by use: **Agents**, **Phone** and **Appearance**. One test needed its old label changed." },
+    { id: "u2", kind: "user", text: "Is the search still working?" },
+    { id: "s7", kind: "thinking", text: "The search reads the labels, which I kept." },
+    { id: "r2", kind: "assistant", text: "Yes. It reads the labels, and those are the same." },
+  ],
+  // A reply with everything in it: code, a table, links; pictures sent without a word.
+  a6: [
+    { id: "u1", kind: "user", text: "", images: 2 },
+    { id: "u2", kind: "user", text: "Make the hero shorter. What changed in speed?" },
+    { id: "e1", kind: "tool", name: "Edit", title: "Edited src/hero.tsx", detail: "src/hero.tsx", diff: "@@ -1,3 +1,3 @@\n export function Hero() {\n-  return <h1>Everything your agents do, in one place</h1>;\n+  return <h1>Your agents, together</h1>;\n }", status: "done" },
+    { id: "r1", kind: "assistant", ts: minute(12), text: "Shorter now, in [hero.tsx](/Users/me/src/website/src/hero.tsx). The [guide](https://example.com/guide) has the rest.\n\n| Page | Before | Now |\n|---|---:|---:|\n| Home | 840 ms | 120 ms |\n| Pricing | 410 ms | 95 ms |\n\n```ts\nconst hero = await load(\"hero\");\nrender(hero.title);\n```\n\nWant the same for **Pricing**?" },
+  ],
+  a2: [{ id: "u1", kind: "user", text: "Index the docs for search" }, ...STEPS.slice(0, 5), { ...STEPS[5], status: "running" } as ChatItem],
+};
+
+export function installFakeMac(o: { paired: boolean; two?: boolean; crowded?: boolean }) {
+  crowded = !!o.crowded;
   const names = (l: readonly MacRecord[]) => l.map((r) => r.name).join("+") || "none";
   void vault.save(o.two ? [RECORD, LAPTOP] : o.paired ? [RECORD] : []);
   vaultHas.set(names(vault.current()));

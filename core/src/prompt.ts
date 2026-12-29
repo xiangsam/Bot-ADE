@@ -130,6 +130,11 @@ export function parsePrompt(screen: string): PromptCard | null {
       const at = submitRow.selected ? options.length : Math.max(0, options.findIndex((o) => o.selected));
       submit = { label: submitRow.label, keys: [...Array(options.length - at).fill("down"), "enter"] };
     }
+    // Pi's ask_user_question plugin (rpiv) ends several questions with a page to send them. It numbers
+    // its rows as the questions' are, but takes only the arrows and Return there: a digit does nothing.
+    // (Claude Code's page has the same words, and takes digits; its key line has another order.)
+    const at = options.findIndex((o) => o.selected);
+    if (at >= 0 && options.length === 2 && options[0]!.label === "Submit answers" && /^\s*Enter to select · ↑\/↓ to navigate/.test(lines.slice(end + 1).find((l) => l.trim()) ?? "")) options.forEach((o, i) => (o.keys = [...Array(Math.abs(i - at)).fill(i > at ? "down" : "up"), "enter"]));
   } else {
     // Arrow menu: one marked line, others indented.
     const opts = block.filter((l) => l.trim().length > 0);

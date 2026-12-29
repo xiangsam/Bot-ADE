@@ -1,0 +1,15 @@
+[package]
+name = "flock"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Shepherd's card on the lock screen and in the Dynamic Island"
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.10.0"
+
+[package.metadata.nsh.ios]
+# The bridge is Swift: its runtime is the system's.
+linkerArgs = ["-Wl,-rpath,/usr/lib/swift"]

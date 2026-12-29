@@ -40,10 +40,25 @@ A code works once. Anyone who has the code or the link before it is used can pai
 
 A phone can pair with more than one Mac. Turn on Phone access on each, then in the phone app choose **Settings ▸ Pair Another Mac**, or point the Camera at the other Mac's code. The Macs can share a relay or use different ones, and they learn nothing of each other.
 
-- Home lists each Mac's agents, then those of the machines it reaches. A machine paired with several of your Macs is listed once, and the phone reaches it through whichever Mac is online.
+- Home's **Agents** side lists the agents of every Mac and of the machines it reaches, together; each row says where it runs, and the menu over the list narrows it to one machine or project. A machine paired with several of your Macs is there once, and the phone reaches it through whichever Mac is online. Shepherd's workers are in its threads, not in this list.
 - The Inbox is every Mac's Shepherd in one timeline, and each message says which Mac it came from. A reply goes to that Mac. For a new message, choose the Mac above the field.
 - When one Mac sleeps, its own agents, its Shepherd and threads, and the machines that no other Mac reaches are out of reach. The rest goes on.
 - Pairing with the same Mac again replaces the old pairing in the app. The Mac still lists the old one under **Paired phones** until you remove it.
+
+## Notifications
+
+The Mac tells your phones when an agent needs you, stops with an error or finishes, when one of Shepherd's threads has news, and when a reminder is due. Apple delivers them, and takes them only from someone who holds the app's push certificate:
+
+1. Export the app's push certificate **with its private key** from Keychain Access as a `.p12` file.
+2. On the Mac, open **Settings ▸ Phone ▸ Notifications**, choose the file and enter its password. The app it is for is read from the certificate; it has to be the app on your phone.
+3. In the phone app, turn on **Settings ▸ Notifications**. **Lock Screen Status** there is the card that says how many agents need you and how many work, on the lock screen and in the Dynamic Island. It goes up while the app is open; from then on each notification brings it up to date, and after 30 minutes without news it says how old it is.
+
+- They pass through Apple unencrypted, so they name the agent, its project and machine, and the kind of answer it waits for ("Wants to run a command."). A command, a file, a question's text and a reply are never in them. An agent that still goes by the first words you wrote to it is called by its kind ("Codex agent").
+- A worker's end isn't told: its thread tells you. Its question is.
+- The Mac waits a few seconds first, and a minute while you are using it. What you answer or read meanwhile isn't sent. Neither is anything while the phone app is open.
+- The Mac has to be awake, as for everything else on the phone.
+
+The certificate and its key are kept in `~/.ade/remote/host/push.pem` and the phones' push tokens in `push.json` beside it (both 0600). Whoever has the certificate and a token can send that phone notifications in the app's name, but can't read anything.
 
 ## Remove a phone
 
@@ -56,6 +71,7 @@ A phone is you, away from the Mac. It can:
 - list agents and Shepherd's threads, and hear when they change;
 - open a chat, page back through it, and get its new rows as they come;
 - send a message, queue one, take it back or send it now, interrupt, and answer a permission prompt or a question;
+- change what runs an agent: its model, its mode (permissions, access or thinking) and its effort;
 - mark an agent seen or unread, rename it, pin it, stop it, and resume it;
 - start Claude Code, Codex, Pi or Antigravity on this Mac or another machine, with the model, mode and effort you choose, as the Mac's New Agent does;
 - start a thread.
@@ -116,6 +132,10 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `tunnel.ping` | `{t?}` | `{t}` |
 | `tunnel.revokeSelf` | | `{revoked: true}`; the Mac forgets the phone and closes with 4009. |
 | `hello` | | `{version, core, connected, hc, machines: Machine[], device}` |
+| `push.register` | `{token, sandbox?, app?, done?, card?}` | `{on, reason?}`: this phone's push token (hex). `app`: its bundle id, which has to be the certificate's. `done: false`: not when work finishes. `card`: its lock screen shows the flock. `reason`: `no_certificate` or `other_app`. |
+| `push.unregister` | | `null` |
+| `push.front` | `{on}` | `null`: whether the app is in front. While it is (a new connection counts as in front), nothing is pushed. |
+| `push.card` | `{on}` | `Card`: the lock screen's card came or went; how things stand now |
 | `agents.list` | | `Agent[]` (as `app/src/lib/core.ts` declares it) |
 | `agents.create` | `{provider: "claude"\|"codex"\|"pi", cwd?, prompt?, title?, model?, mode?, effort?, fast?, worktree?: {branch?, base?, name?}, scratch?, machine?}` | `Agent`. `machine` is a machine's slug (absent or `"local"`: this Mac); `cwd` is a path there. `scratch: true` needs no `cwd`. Modes and efforts are those `providers.modes` / `providers.efforts` list. |
 | `agents.send` | `{id, text, mid?}` | `null`. `mid`: the message's own id (8–64 of `\w-`): sent again under it, it goes only if it hadn't. |
@@ -124,6 +144,9 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `agents.unqueue` | `{id, key}` | |
 | `agents.sendQueued` | `{id, key}` | |
 | `agents.interrupt` | `{id}` | |
+| `agents.setMode` | `{id, mode}` | `{mode?, queued?, confirming?}`: a mode by its label ("Plan", "Full Access", "High" for Pi). `queued`: once the turn ends; `confirming`: the CLI asks first, with a card. |
+| `agents.setEffort` | `{id, effort}` | `{effort?, queued?}`: a level's id ("xhigh") |
+| `agents.setPlan` | `{id, on}` | `{plan}`: Codex's Plan mode |
 | `agents.resume` | `{id}` | `Agent` |
 | `agents.stop` | `{id}` | |
 | `agents.seen` / `agents.unread` | `{id}` | |
@@ -143,7 +166,11 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `providers.modes` | `{machine?}` | `{claude: {label, options: [{id, label}]}, …}` |
 | `providers.efforts` | `{machine?}` | the effort levels per harness |
 
-Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt` and `agents.resume`.
+The model has no method of its own: it is a `/model <id>` message (`agents.send`, or `agents.queue` while Codex or Pi works). A Mac from before `agents.setMode`, `agents.setEffort` and `agents.setPlan` refuses them with `phone_refused`.
+
+A push carries, beside Apple's `aps`, `shepherd: {v: 1, mac, agent?, kind?, card}`. `mac` is the last 16 characters of the Mac's fingerprint, `agent` the id its press opens, `kind` one of `needs`, `error`, `done` and `reminder`, and `card` is `{at, needs, working, front?: {title, place?, ask?, since?}}`, as things stood at `at` (ms). An alert also has `content-available`, so that the woken app can bring the lock screen up to date; a silent push has the card alone.
+
+Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt`, `agents.resume`, `agents.setMode`, `agents.setEffort` and `agents.setPlan`.
 
 Error kinds the phone should know: `phone_refused` (not a phone's to call), `forbidden` (a folder outside the home folder and the known projects), `not_found`, `machine_offline` (the agent's machine is out of reach), `unknown_machine`, `bad_request`.
 

@@ -1,0 +1,250 @@
+// Notifications for the phones (src/remote/push): what is news and in which words, when it is held back or
+// dropped, and the real protocol against a stand-in for Apple's server that asks for the certificate.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync, chmodSync, renameSync } from "node:fs";
+import http2 from "node:http2";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { Apns, openCertFile, readCert } from "../src/remote/push/apns.ts";
+import { PushHost } from "../src/remote/push/host.ts";
+import { saysMessage } from "../src/agents.ts";
+import { askWords, badgeOf, cardOf, markOf, noteFor, type NewsAgent } from "../src/remote/push/news.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "ade-push-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+const ssl = (...a: string[]) => execFileSync("/usr/bin/openssl", a, { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+const TOPIC = "com.example.shepherd";
+// A certificate as Apple's is named, one that isn't a push certificate, and the stand-in server's own.
+ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "push.key", "-out", "push.crt", "-days", "30", "-subj", `/UID=${TOPIC}/CN=Apple Push Services: ${TOPIC}/OU=TEAM`);
+ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "other.key", "-out", "other.crt", "-days", "30", "-subj", "/CN=iPhone Distribution: Example");
+writeFileSync(join(dir, "san.cnf"), "[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=localhost\n[v3]\nsubjectAltName=DNS:localhost\n");
+ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.crt", "-days", "30", "-config", "san.cnf");
+ssl("pkcs12", "-export", "-inkey", "push.key", "-in", "push.crt", "-out", "push.p12", "-passout", "pass:s3cret word");
+ssl("pkcs12", "-export", "-inkey", "other.key", "-in", "other.crt", "-out", "other.p12", "-passout", "pass:x");
+const read = (f: string) => readFileSync(join(dir, f), "utf8");
+
+test("a push certificate from Keychain Access's .p12: its app is read from it; others are refused in words", async () => {
+  const c = readCert(await openCertFile(join(dir, "push.p12"), "s3cret word"));
+  assert.equal(c.topic, TOPIC);
+  assert.ok(c.expiresMs > Date.now());
+  await assert.rejects(openCertFile(join(dir, "push.p12"), "wrong"), /password doesn't open/);
+  const other = await openCertFile(join(dir, "other.p12"), "x");
+  assert.throws(() => readCert(other), /isn't an Apple push certificate/);
+  assert.throws(() => readCert(read("push.crt")), /private key/);
+  assert.throws(() => readCert(read("push.crt") + read("push.key"), Date.now() + 40 * 86_400_000), /expired/);
+});
+
+const TOKEN = "ab".repeat(32);
+const agent = (a: Partial<NewsAgent>): NewsAgent => ({ id: "a1", title: "Port the parser", titled: true, provider: "codex", providerLabel: "Codex", project: "app", state: "idle", ...a });
+const ctx = { managed: (a: NewsAgent) => !!a.managed, machine: (a: NewsAgent) => (a.machine ? "buildbox" : ""), now: 10 * 60_000 };
+
+test("what is news, in words that say nothing private", () => {
+  const asks = agent({ state: "blocked", prompt: { question: "Run this command?\n\n$ cat ~/.ssh/id_rsa" }, machine: "bb" });
+  const n = noteFor(asks, "busy", 0, ctx)!;
+  assert.deepEqual([n.title, n.subtitle, n.body], ["Port the parser needs you", "app · buildbox", "Wants to run a command."]);
+  assert.ok(!JSON.stringify(n).includes("ssh"));
+  // First sight, or nothing new: not news.
+  assert.equal(noteFor(asks, undefined, 0, ctx), undefined);
+  assert.equal(noteFor(asks, markOf(asks), 0, ctx), undefined);
+  // Another question of the same agent is.
+  assert.ok(noteFor(agent({ state: "blocked", prompt: { question: "Which region first?" } }), markOf(asks), 0, ctx));
+  assert.equal(noteFor(agent({ state: "done" }), "busy", 0, { ...ctx, now: 24 * 60_000 })!.body, "Codex finished after 24 min.");
+  assert.equal(noteFor(agent({ state: "error" }), "busy", 0, { ...ctx, now: 12 * 60_000 })!.title, "Port the parser stopped with an error");
+  // A worker's end is its thread's to tell; its question isn't.
+  assert.equal(noteFor(agent({ state: "done", managed: true }), "busy", 0, ctx), undefined);
+  assert.ok(noteFor(agent({ state: "blocked", managed: true }), "busy", 0, ctx));
+  const thread = { role: "bot", title: "app", thread: { kind: "project" } };
+  assert.deepEqual(noteFor(agent({ ...thread, state: "done" }), "busy", 0, ctx)!.title, "app has news");
+  assert.deepEqual(noteFor(agent({ ...thread, state: "done", asks: "k" }), "busy", 0, ctx)!.body, "Asks you to decide.");
+  assert.equal(noteFor(agent({ ...thread, state: "done", answering: true }), "busy", 0, ctx), undefined);
+  // Terminals, and a swarm's members when they finish.
+  assert.equal(noteFor(agent({ provider: "shell", state: "error" }), "busy", 0, ctx), undefined);
+  assert.equal(noteFor(agent({ state: "done", swarm: { id: "s", name: "tests" } }), "busy", 0, ctx), undefined);
+  for (const [q, w] of [["Approve this plan? Proceed", "Has a plan to approve."], ["Do you want to make this edit to a.ts?", "Wants to change a file."], ["Allow reading outside the folder?", "Asks for permission."], ["Tabs or spaces?", "Has a question for you."]]) assert.equal(askWords({ question: q }), w);
+});
+
+test("an agent that goes by the user's own words isn't named by them", () => {
+  const said = agent({ title: "Log in to prod with password hunter2", titled: undefined, state: "blocked", prompt: { question: "?" } });
+  assert.equal(noteFor(said, "busy", 0, ctx)!.title, "Codex agent needs you");
+  assert.equal(cardOf([said], 9).front!.title, "Codex agent");
+  assert.equal(noteFor(agent({ role: "bot", thread: { kind: "custom" }, title: "hunter2", titled: undefined, state: "error" }), "busy", 0, ctx)!.title, "A thread stopped with an error");
+  // Codex's own name for a thread is its first message, cut; a fork of it adds to that.
+  const first = "Log in to prod with password hunter2\nand check";
+  assert.ok(saysMessage("Log in to prod with password hunter2", first));
+  assert.ok(saysMessage("Log in to prod with…", first));
+  assert.ok(saysMessage("Log in to prod with password hunter2 (fork) (fork)", first));
+  assert.ok(!saysMessage("Check production", first));
+  // A row with no title at all (a broken machine).
+  assert.equal(noteFor(agent({ title: undefined as any, state: "error" }), "busy", 0, ctx)!.title, "Codex agent stopped with an error");
+});
+
+test("a connection that died without saying so: the push goes again on a new one, once", async () => {
+  let taken = 0;
+  let mute = false;
+  let drop = false;
+  const conns = new Set<any>();
+  const srv = http2.createSecureServer({ key: read("srv.key"), cert: read("srv.crt") });
+  srv.on("session", (s) => {
+    conns.add(s);
+    s.on("error", () => {});
+  });
+  srv.on("stream", (st) => {
+    st.on("error", () => {});
+    // Quiet for what it holds now; a new connection is answered.
+    if (mute) return void (mute = false);
+    if (drop) return (drop = false), st.session!.destroy();
+    taken++;
+    st.respond({ ":status": 200 });
+    st.end();
+  });
+  await new Promise<void>((r) => srv.listen(0, () => r()));
+  const url = `https://localhost:${(srv.address() as any).port}`;
+  const apns = new Apns(readCert(read("push.crt") + read("push.key")), { hosts: { production: url, sandbox: url }, ca: read("srv.crt"), waitMs: 150 });
+  const send = () => apns.send("production", { token: TOKEN, payload: {}, type: "alert" });
+  assert.equal((await send()).status, 200);
+  mute = true;
+  assert.equal((await send()).status, 200);
+  assert.deepEqual([taken, conns.size], [2, 2]);
+  drop = true;
+  assert.equal((await send()).status, 200);
+  assert.deepEqual([taken, conns.size], [3, 3]);
+  // No one there at all: said, not tried for ever.
+  for (const c of conns) c.destroy();
+  await new Promise<void>((r) => srv.close(() => r()));
+  await assert.rejects(send(), /can't be reached/);
+  apns.close();
+});
+
+test("news from before there was a phone doesn't hold the lock screen's card back", async () => {
+  const sent: any[] = [];
+  const home = mkdtempSync(join(dir, "n-"));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  const host = new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => false, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 20, atMacMs: 20, cardMs: 30 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+  host.agents([agent({ state: "working" })], true);
+  host.agents([agent({ state: "done", unread: true })], false);
+  await wait(80);
+  host.register("d", { token: TOKEN, card: true });
+  host.agents([agent({ id: "a2", state: "idle" })], false);
+  await wait(120);
+  assert.deepEqual(sent.map((r) => r.type), ["background"]);
+  host.stop();
+});
+
+test("the card and the badge count as the phone's home page does", () => {
+  const list = [
+    agent({ id: "1", state: "working", workingSinceMs: 5 }),
+    agent({ id: "2", title: "Tests", state: "working", workingSinceMs: 3 }),
+    agent({ id: "3", title: "Deploy", state: "blocked", prompt: { question: "$ rm" } }),
+    agent({ id: "4", role: "bot", state: "working" }),
+    agent({ id: "5", state: "done", unread: true }),
+    agent({ id: "6", state: "done", unread: true, managed: true }),
+    agent({ id: "7", state: "working", machineState: "offline" }),
+  ];
+  assert.deepEqual(cardOf(list, 9), { at: 9, needs: 1, working: 2, front: { title: "Deploy", place: "app", ask: "Wants to run a command" } });
+  assert.deepEqual(cardOf(list.slice(0, 2), 9).front, { title: "Tests", place: "app", since: 3 });
+  assert.equal(badgeOf(list, ctx.managed), 2);
+});
+
+const write = (p: string, t: string) => (writeFileSync(`${p}.tmp`, t, { mode: 0o600 }), chmodSync(`${p}.tmp`, 0o600), renameSync(`${p}.tmp`, p));
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("over HTTP/2 with the certificate: the headers Apple wants; a token that is gone is dropped", async () => {
+  const got: { h: any; body: any; client: string }[] = [];
+  let answer = { status: 200, reason: "" };
+  const srv = http2.createSecureServer({ key: read("srv.key"), cert: read("srv.crt"), ca: read("push.crt"), requestCert: true, rejectUnauthorized: true });
+  srv.on("stream", (st, h) => {
+    let b = "";
+    st.on("data", (d) => (b += d));
+    st.on("end", () => {
+      got.push({ h, body: JSON.parse(b), client: String((st.session!.socket as any).getPeerCertificate().subject.CN) });
+      st.respond({ ":status": answer.status });
+      st.end(answer.reason ? JSON.stringify({ reason: answer.reason }) : "");
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, () => r()));
+  const url = `https://localhost:${(srv.address() as any).port}`;
+  const home = mkdtempSync(join(dir, "h-"));
+  let changed = 0;
+  const host = new PushHost({ dir: home, mac: () => "mac1", machineName: () => "", inFront: () => false, paired: () => true, write, changed: () => changed++, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 20, atMacMs: 20, cardMs: 30 }, apns: (c) => new Apns(c, { hosts: { production: url, sandbox: url }, ca: read("srv.crt") }) });
+  assert.deepEqual(host.register("d1", { token: TOKEN, app: TOPIC }), { on: false, reason: "no_certificate" });
+  await host.setCert(join(dir, "push.p12"), "s3cret word");
+  assert.deepEqual(host.register("d1", { token: TOKEN, app: "com.example.else" }), { on: false, reason: "other_app" });
+  assert.deepEqual(host.register("d1", { token: TOKEN, app: TOPIC, card: true }), { on: true });
+  for (const f of ["push.pem", "push.json"]) assert.equal(statSync(join(home, f)).mode & 0o777, 0o600, f);
+  assert.ok(!JSON.stringify(host.settings()).includes("PRIVATE"));
+  assert.deepEqual(await host.test(), { sent: 1 });
+  assert.equal(got[0].client, `Apple Push Services: ${TOPIC}`);
+  assert.equal(got[0].h[":path"], `/3/device/${TOKEN}`);
+  assert.equal(got[0].h["apns-topic"], TOPIC);
+  host.agents([agent({ state: "working" })], true);
+  host.agents([agent({ state: "blocked", prompt: { question: "$ ls" } })], false);
+  await wait(200);
+  const p = got[1];
+  assert.equal(p.h["apns-push-type"], "alert");
+  assert.equal(p.h["apns-priority"], "10");
+  assert.equal(p.body.aps["content-available"], 1);
+  assert.equal(p.body.aps.alert.title, "Port the parser needs you");
+  assert.equal(p.body.shepherd.agent, "a1");
+  assert.equal(p.body.shepherd.card.needs, 1);
+  // Answered at the Mac, no alert to say so: the card alone, silently.
+  host.agents([agent({ state: "working" })], false);
+  await wait(200);
+  const c = got[2];
+  assert.equal(c.h["apns-push-type"], "background");
+  assert.equal(c.h["apns-priority"], "5");
+  assert.equal(c.body.aps.alert, undefined);
+  assert.equal(c.body.shepherd.card.needs, 0);
+  // The app is gone from the phone.
+  answer = { status: 410, reason: "Unregistered" };
+  await assert.rejects(host.test());
+  assert.equal(host.settings().phones, 0);
+  assert.ok(changed > 0);
+  host.removeCert();
+  assert.equal(existsSync(join(home, "push.pem")), false);
+  host.stop();
+  srv.close();
+});
+
+const quiet = (o: { front?: boolean; idle?: number; atMac?: number } = {}) => {
+  const sent: any[] = [];
+  const home = mkdtempSync(join(dir, "q-"));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  const st = { front: !!o.front };
+  const host = new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => st.front, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => o.idle ?? Infinity, timing: { graceMs: 30, atMacMs: o.atMac ?? 30, cardMs: 60_000 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+  host.register("d", { token: TOKEN });
+  host.agents([agent({ state: "working" })], true);
+  return { host, sent, st };
+};
+
+test("held back: answered within the grace, at the Mac, or with the app in front", async () => {
+  const a = quiet();
+  a.host.agents([agent({ state: "blocked", prompt: { question: "?" } })], false);
+  a.host.agents([agent({ state: "working" })], false);
+  await wait(80);
+  assert.equal(a.sent.length, 0, "answered at once");
+  const b = quiet({ idle: 1000, atMac: 150 });
+  b.host.agents([agent({ state: "done", unread: true })], false);
+  await wait(80);
+  assert.equal(b.sent.length, 0, "at the Mac: later");
+  b.host.agents([agent({ state: "done", unread: false })], false);
+  await wait(150);
+  assert.equal(b.sent.length, 0, "read at the Mac: not at all");
+  const c = quiet({ front: true });
+  c.host.agents([agent({ state: "error" })], false);
+  await wait(80);
+  assert.equal(c.sent.length, 0, "the app shows it");
+  // Only what needs the user, when that is what the phone asked for; a reminder always comes.
+  const d = quiet();
+  d.host.register("d", { token: TOKEN, done: false });
+  d.host.agents([agent({ state: "done", unread: true })], false);
+  await wait(80);
+  assert.equal(d.sent.length, 0);
+  d.host.reminder({ id: "r1", title: "Call the bank", thread: "" });
+  await wait(20);
+  assert.equal(d.sent.length, 1);
+  assert.ok(!JSON.stringify(d.sent).includes("bank"));
+  for (const x of [a, b, c, d]) x.host.stop();
+});

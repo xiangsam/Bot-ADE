@@ -284,6 +284,8 @@ export interface PhoneSettings {
   /** A paired machine's relay: offered when none is set. */
   suggestedRelay?: { endpoint: string; useTls: boolean };
   devices: PhoneDevice[];
+  /** Notifications (none from an older core): the push certificate's app and end, and the phones that asked for them. */
+  push?: { on: boolean; app?: string; expiresMs?: number; phones: number; error?: string };
 }
 /** A one-time pairing link for a phone (`phone.pair`), and its QR code. */
 export interface PhonePairing {

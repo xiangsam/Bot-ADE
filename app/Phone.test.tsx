@@ -1,6 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 const OPTS = { platform: "macos", width: 700, height: 680 } as const;
+const callCount = (app: { texts(): string[] }, m: string) => (app.texts().find((t) => t.startsWith("calls: ")) ?? "").split(" ").filter((x) => x === m).length;
 const called = (app: { texts(): string[] }, m: string) => app.texts().some((t) => t.startsWith("calls: ") && t.split(" ").includes(m));
 const setParams = (app: { texts(): string[] }) => JSON.parse(app.texts().find((t) => t.startsWith("params: "))!.slice("params: ".length));
 
@@ -153,4 +154,23 @@ test("phone words: states, dots and the countdown", async () => {
   expect(countdownText(59_000)).toBe("0:59");
   expect(countdownText(-5)).toBe("0:00");
   expect(phoneSeenText({ id: "d", name: "x", fingerprint: "f", addedMs: 0, online: false })).toBe("Never connected");
+});
+
+test("notifications: the certificate and its password, a test push, and taken out again", async () => {
+  const app = await open("test/PhoneHarness.tsx", { ...OPTS, height: 1100 });
+  await app.waitFor("text:Push certificate");
+  await app.press("Choose…");
+  await app.waitFor("label:Certificate password");
+  await app.type("label:Certificate password", "wrong");
+  await app.press("Use");
+  await app.waitFor("text:The password doesn't open this file.");
+  await app.clear("label:Certificate password");
+  await app.type("label:Certificate password", "right");
+  await app.press("Use");
+  await app.waitFor("text:/^com.example.shepherd · until /");
+  await app.press("Send a Test");
+  await app.waitUntil(() => callCount(app, "phone.push") === 3);
+  app.onDialog((d) => (d.title === "Remove the push certificate?" ? "Remove" : null));
+  await app.press("label:Remove… >> nth=0");
+  await app.waitFor("text:None");
 });

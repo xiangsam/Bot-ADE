@@ -132,6 +132,7 @@ export const state = {
     fingerprint: "sha256:5e1f00aa",
     suggestedRelay: { endpoint: "relay.example.net:7440", useTls: false },
     devices: [],
+    push: { on: false, phones: 0 },
   } as PhoneSettings,
   /** Settings ▸ Phone ▸ Alma app, as alma.get gives it. */
   alma: { enabled: false, way: "direct", port: 7450, address: "192.168.1.20", addresses: ["192.168.1.20"], hasKey: false, suggestedRelay: "http://relay.example.net:7440", state: "off", phones: 0 } as AlmaSettings,
@@ -223,6 +224,14 @@ async function handle(m: string, p: any): Promise<unknown> {
     }
     case "phone.get":
       return state.phone;
+    case "fs.chooseFiles":
+      return { paths: ["/Users/me/Downloads/push.p12"] };
+    case "phone.push": {
+      if (p.test) return { sent: state.phone.push?.phones ?? 0 };
+      if (!p.remove && p.password !== "right") throw fail("bad_request", "The password doesn't open this file.");
+      setPhone({ ...state.phone, push: p.remove ? { on: false, phones: 1 } : { on: true, app: "com.example.shepherd", expiresMs: Date.UTC(2027, 11, 1), phones: 1 } });
+      return state.phone;
+    }
     case "phone.set": {
       const ph = { ...state.phone };
       if (p.endpoint !== undefined) {

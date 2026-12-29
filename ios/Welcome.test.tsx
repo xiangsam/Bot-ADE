@@ -22,10 +22,10 @@ test("paste a link, check the preview, pair, and land on Home", async () => {
   expect(app.texts().some((t) => t.startsWith(FP_START))).toBe(true);
   expect(readout(app, "vault")).toBe("none");
   await app.press("Pair");
-  await app.waitFor("text:Threads");
+  await app.waitFor("label:Shepherd's threads");
   expect(readout(app, "paired")).toBe("Studio as iPhone");
   expect(readout(app, "vault")).toBe("Studio");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
 });
 
 test("Scan QR Code says how; the Camera's link opens the preview", async () => {

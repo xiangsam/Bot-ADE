@@ -78,6 +78,8 @@ export interface Agent {
   firstText?: string;
   /** Some message of the user's has gone to the CLI. */
   sentAny?: boolean;
+  /** Shepherd stopped its CLI after it sat idle; a message wakes it. */
+  asleep?: boolean;
   /** The model and mode it was started with. */
   model?: string;
   modeLabel?: string;
@@ -101,6 +103,10 @@ export interface Agent {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot started it. */
   dispatched?: boolean;
+  /** Which of the bot's threads did. */
+  by?: string;
+  /** The project it was started for, as its thread's key. */
+  workProject?: string;
   /** One of Shepherd's threads (role "bot"): the General one (the Inbox), a project's (its key),
    * or one on a topic. A bot from an older core has none: it is the General thread. */
   thread?: { kind: "general" | "project" | "custom"; project?: string };
@@ -215,7 +221,7 @@ export type ChatItem =
   | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string; swarm?: { kind: "start" | "brief" | "posts"; posts?: { seq: number; from: string; text: string }[] } }
   | { id: string; kind: "assistant"; text: string; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
-  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; ts?: string }
+  | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; /** How long it ran. */ ms?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; ts?: string }
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
   | { id: string; kind: "command"; text: string; output?: string; ts?: string };
 

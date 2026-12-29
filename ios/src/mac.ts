@@ -73,7 +73,7 @@ export class MacApi {
   constructor(readonly mac: string, readonly link: MacLink) {}
 
   #id = (own: string) => appId(this.mac, own);
-  #agent = (a: Agent): Agent => ({ ...a, id: this.#id(a.id), machine: this.#id(a.machine || "local") });
+  #agent = (a: Agent): Agent => ({ ...a, id: this.#id(a.id), machine: this.#id(a.machine || "local"), ...(a.by ? { by: this.#id(a.by) } : {}) });
   #machines = (l: Machine[]): Machine[] => l.map((m) => ({ ...m, slug: this.#id(m.slug) }));
   #keys = (m: Record<string, number>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [this.#id(k), v]));
   #managed = (d: ManagedSets | string[] | null | undefined): ManagedSets => {
@@ -98,6 +98,11 @@ export class MacApi {
     return () => off.forEach((f) => f());
   }
 
+  /** Notifications (docs/phone.md): a Mac from before them refuses these. */
+  pushRegister = (p: { token: string; app: string; sandbox: boolean; done: boolean; card: boolean }) => this.link.call<{ on: boolean; reason?: string }>("push.register", p);
+  pushUnregister = () => this.link.call("push.unregister");
+  pushFront = (on: boolean) => this.link.call("push.front", { on });
+  pushCard = (on: boolean) => this.link.call("push.card", { on });
   hello = () => this.link.call<MacHello>("hello");
   agents = async () => ((await this.link.call<Agent[] | null>("agents.list")) ?? []).map(this.#agent);
   machines = async () => {
@@ -119,7 +124,7 @@ export class MacApi {
   /** Agents handed over to Shepherd (the Mac keeps which); hand one over, or take it back. */
   managed = async () => this.#managed(await this.link.call<ManagedSets | string[]>("agents.managed"));
   /** `view`: another machine's agent as this app holds it, which the Mac may not. */
-  handOver = (id: string, view?: Agent) => this.link.call<{ project?: string }>("agents.handOver", { id: ownId(id), view: view && { ...view, id: ownId(view.id), machine: ownId(view.machine ?? "local") } });
+  handOver = (id: string, view?: Agent) => this.link.call<{ project?: string }>("agents.handOver", { id: ownId(id), view: view && { ...view, id: ownId(view.id), machine: ownId(view.machine ?? "local"), ...(view.by ? { by: ownId(view.by) } : {}) } });
   release = (id: string) => this.link.call("agents.release", { id: ownId(id) });
   /** The Inbox's decisions read (or unread again), kept by the Mac; and one marked. */
   decisions = async () => this.#keys((await this.link.call<Record<string, number> | null>("inbox.decisions")) ?? {});
@@ -134,6 +139,13 @@ export class MacApi {
   send = (id: string, text: string, mid?: string) => this.link.call("agents.send", { id: ownId(id), text, images: [], mid });
   /** While it works: into the Mac's queue, sent when the turn ends. */
   queue = (id: string, text: string, mid?: string) => this.link.call<{ key?: string } | null>("agents.queue", { id: ownId(id), text, images: [], mid });
+  /** What runs it. A Mac from before these refuses them ("phone_refused"). */
+  setMode = (id: string, mode: string) => this.link.call<{ mode?: string; queued?: boolean; confirming?: boolean } | null>("agents.setMode", { id: ownId(id), mode });
+  setEffort = (id: string, effort: string) => this.link.call<{ effort?: string; queued?: boolean } | null>("agents.setEffort", { id: ownId(id), effort });
+  setPlan = (id: string, on: boolean) => this.link.call<{ plan?: boolean } | null>("agents.setPlan", { id: ownId(id), on });
+  /** Takes a queued message back; or sends it now. */
+  unqueue = (id: string, key: string) => this.link.call("agents.unqueue", { id: ownId(id), key });
+  sendQueued = (id: string, key: string) => this.link.call("agents.sendQueued", { id: ownId(id), key });
   interrupt = (id: string) => this.link.call("agents.interrupt", { id: ownId(id) });
   /** A prompt card's option (permission prompts and questions alike): its keys, and the label so
    * the core re-reads an arrow menu before moving; `text` for a row that takes a typed answer. */

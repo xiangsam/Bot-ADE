@@ -4,11 +4,12 @@
 import type { TextViewClasses } from "nsh/base";
 
 /** `text` is the body text's size and leading (the chat's setting, or a smaller one). */
-export function markdownClasses(text: string, opts: { compact?: boolean } = {}): TextViewClasses {
+export function markdownClasses(text: string, opts: { compact?: boolean; /** Beside the replies, not one: a thought. */ quiet?: boolean } = {}): TextViewClasses {
   const small = opts.compact;
+  const ink = opts.quiet ? "text-muted-foreground" : "text-foreground";
   return {
     root: small ? "gap-2" : "gap-2.5",
-    paragraph: `${text} text-foreground`,
+    paragraph: `${text} ${ink}`,
     heading: "font-semibold text-foreground",
     heading1: small ? "text-[14px] mt-0.5" : "text-[19px] leading-[26px] mt-1.5",
     heading2: small ? "text-[13px] mt-0.5" : "text-[16px] leading-[23px] mt-1",
@@ -16,12 +17,12 @@ export function markdownClasses(text: string, opts: { compact?: boolean } = {}):
     heading4: small ? "text-[13px]" : "text-[14px] leading-[21px]",
     heading5: "text-[13px] leading-[19px] text-muted-foreground",
     heading6: "text-[12px] leading-[18px] text-muted-foreground",
-    strong: "font-semibold text-foreground",
+    strong: `font-semibold ${ink}`,
     list: "gap-1",
-    listItem: `${text} text-foreground`,
+    listItem: `${text} ${ink}`,
     listMarker: "text-muted-foreground",
     taskMarker: "text-muted-foreground",
-    taskMarkerChecked: "text-primary",
+    taskMarkerChecked: "text-primary-text",
     // No colour of its own: code in a file link takes the link's.
     code: "font-mono bg-code rounded-[4px] px-1",
     keyboard: "font-mono bg-well border border-line rounded-[4px] px-1",
@@ -37,7 +38,7 @@ export function markdownClasses(text: string, opts: { compact?: boolean } = {}):
     alertWarning: "bg-warning-tint border-warning",
     alertCaution: "bg-danger-tint border-destructive",
     alertIcon: "text-[12px] font-semibold",
-    link: "text-primary no-underline hover:underline",
+    link: "text-primary-text no-underline hover:underline",
     highlight: "bg-find rounded-[3px]",
     rule: "border-t border-line my-1",
     image: "rounded-[8px]",
@@ -54,6 +55,6 @@ export function markdownClasses(text: string, opts: { compact?: boolean } = {}):
     footnotes: "border-t border-line pt-2 gap-1",
     footnote: `text-[12px] leading-[17px] text-muted-foreground`,
     footnoteLabel: "text-muted-foreground",
-    footnoteReference: "text-primary",
+    footnoteReference: "text-primary-text",
   };
 }

@@ -3,28 +3,24 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Icon, type IconName } from "./Icon";
-import { wide } from "./layout";
 import { pressClass } from "./motion";
 import { tint, type ColorRole } from "./theme";
 
-/** The top of a page, under the status bar: back, a title (and a line under it), actions. On a wide
- * window no line under it: the one beside the list is enough. */
-export function Header(props: { title: string; subtitle?: string; onBack?: () => void; backLabel?: string; right?: JSX.Element; large?: boolean }) {
+/** The top of a page, under the status bar: back, a title (and a line under it), actions. No line
+ * ends it: what scrolls beneath fades out (ui/Fade.tsx). */
+export function Header(props: { title: string; subtitle?: JSX.Element; onBack?: () => void; backLabel?: string; left?: JSX.Element; right?: JSX.Element }) {
   return (
-    <View class={`pt-[env(safe-area-inset-top)] bg-background ${wide() ? "" : "border-b border-line"}`}>
-      <View class="min-h-[48px] flex-row items-center gap-1 px-2">
+    <View class="bg-background pt-[env(safe-area-inset-top)]">
+      <View class="min-h-[52px] flex-row items-center gap-1 px-2">
+        {props.left}
         <If when={props.onBack}>
           <IconButton icon="chevron-left" label={props.backLabel ?? "Back"} onPress={() => props.onBack?.()} />
         </If>
-        <View class={`min-w-0 flex-1 ${props.onBack ? "" : "pl-2"}`}>
-          <Text role="header" class={`${props.large ? "text-[28px] font-bold" : "text-[17px] font-semibold"} text-foreground`} style={{ numberOfLines: 1 }}>
+        <View class={`min-w-0 flex-1 ${props.onBack || props.left ? "" : "pl-3"}`}>
+          <Text role="header" class="text-[17px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
             {props.title}
           </Text>
-          <If when={props.subtitle}>
-            <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {props.subtitle}
-            </Text>
-          </If>
+          {props.subtitle}
         </View>
         {props.right}
       </View>
@@ -50,7 +46,7 @@ export function Button(props: { label: string; onPress: () => void; kind?: "prim
   const kind = () => props.kind ?? "primary";
   const box = () =>
     kind() === "primary" ? "bg-primary" : kind() === "destructive" ? "bg-danger-tint" : kind() === "secondary" ? "bg-secondary" : "";
-  const text = () => (kind() === "primary" ? "text-primary-foreground" : kind() === "destructive" ? "text-destructive" : "text-primary");
+  const text = () => (kind() === "primary" ? "text-primary-foreground" : kind() === "destructive" ? "text-destructive-text" : "text-primary-text");
   const off = () => !!props.disabled || !!props.busy;
   return (
     <View
@@ -85,7 +81,7 @@ export function Pill(props: { text: string; tone?: "plain" | "info" | "warning" 
                 ? "bg-selection"
                 : "bg-secondary";
   const fg = () =>
-    props.selected ? "text-primary-foreground" : props.tone === "warning" ? "text-warning-text" : props.tone === "danger" ? "text-destructive" : props.tone === "info" ? "text-primary" : "text-muted-foreground";
+    props.selected ? "text-primary-foreground" : props.tone === "warning" ? "text-warning-text" : props.tone === "danger" ? "text-destructive-text" : props.tone === "info" ? "text-primary-text" : "text-muted-foreground";
   return (
     <View
       role={props.onPress ? "button" : undefined}
@@ -139,7 +135,7 @@ export function InfoRow(props: { label: string; value: string; mono?: boolean; l
 export function ActionRow(props: { label: string; destructive?: boolean; onPress: () => void }) {
   return (
     <View role="button" accessibilityLabel={props.label} onPress={props.onPress} class="min-h-[44px] justify-center px-4 py-2.5 active:bg-pressed">
-      <Text class={`text-[16px] ${props.destructive ? "text-destructive" : "text-primary"}`}>{props.label}</Text>
+      <Text class={`text-[16px] ${props.destructive ? "text-destructive-text" : "text-primary-text"}`}>{props.label}</Text>
     </View>
   );
 }
