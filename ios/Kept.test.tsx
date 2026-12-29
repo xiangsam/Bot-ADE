@@ -201,3 +201,27 @@ test("forgetting a Mac leaves none of the words meant for it on this device, nor
   await app.wait(3600);
   expect(app.storage().unsent ?? "").not.toContain("Private");
 });
+
+test("on a hardware keyboard Return sends, in a chat and in the Inbox; Shift-Return makes a new line; nothing typed, nothing sent", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await login(app);
+  const sent = () => JSON.parse(readout(app, "send"));
+  await app.type("label:Message", " ");
+  await app.keyboard.press("enter");
+  await app.wait(100);
+  expect(sent()).toBe(null);
+  expect(app.value("label:Message")).toBe(" ");
+  await app.type("label:Message", "First line");
+  await app.keyboard.press("shift+enter");
+  await app.wait(100);
+  expect(sent()).toBe(null);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => sent()?.text.startsWith("First line"));
+  await app.waitUntil(() => app.value("label:Message") === "");
+  await app.press("label:Home");
+  await app.press("label:/^Threads(, needs you)?$/");
+  await app.press("label:/^Inbox, Inbox/");
+  await app.type("label:Message", "And you?");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => sent()?.text === "And you?");
+});

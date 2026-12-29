@@ -90,6 +90,7 @@ At the right of a row there is one cue: an amber dot, a red dot, a turning ring 
 - A press shrinks to 97 % in 120 ms. A choice slides in 240 ms. A page moves as iOS moves it. Nothing bounces.
 - Only work moves by itself, and it stops out of sight and with Reduce Motion.
 - Four taps, by what happened: a choice moved (`tapChoice`), it was sent (`tapSent`), the open chat asks (`tapAsked`), it didn't go (`tapRefused`). A press that only opens something has none.
+- On a hardware keyboard Return sends and Shift-Return makes a new line, as on the Mac; the screen's keyboard makes new lines, and the button sends.
 - Everything that can be pressed shows it: a smaller shape, a `pressed` ground, or paler words.
 
 ## Lock screen and Dynamic Island (`ext/flock/swift/FlockCard.swift`)

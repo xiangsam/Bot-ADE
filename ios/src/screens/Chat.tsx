@@ -390,10 +390,11 @@ function Composer(props: { agent: () => Agent; inbox?: boolean; /** Its field, t
     keepUnsent(u);
     toast(`Couldn't send to ${u.to}: ${why}`, "error");
   };
-  // With a hardware keyboard Return makes a new line, and Command-Return sends.
+  // On a hardware keyboard Return sends, as on the Mac, and Shift-Return makes a new line. (These are its keys
+  // alone: Return on the screen's keyboard makes a new line. While characters are being chosen, it is theirs.)
   const writing = signal(false);
   effect(() => {
-    if (writing()) return keymap.bind({ "mod+enter": () => void send() }, { when: "always" });
+    if (writing()) return keymap.bind({ enter: () => void send(), "mod+enter": () => void send() }, { when: "always" });
   });
   /** "Claude Code", or Shepherd: whom the field speaks to, in few words. */
   const whomShort = () => (to()?.role === "bot" ? "Shepherd" : (to()?.providerLabel ?? "it"));
