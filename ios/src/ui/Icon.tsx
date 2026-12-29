@@ -734,7 +734,7 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
 /** Shepherd, the personal bot: the plush collie head of the app icon (the same shapes,
  * ui/shepherd.ts), acting out its state. Working, an ear twitches; done, it bobs; needing you,
  * its perked ears bob (still with Reduce Motion). `quiet` fades it, for a bot that isn't running. */
-export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean }) {
+export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean; /** Moves for a moment when its mood changes, then rests: one that is always on screen would redraw all day. */ brief?: boolean }) {
   const size = () => props.size ?? 16;
   // A computed: callers pass moodOf(agent), which changes with every update of the agent; only a
   // new mood restarts its moves and draws it again.
@@ -747,7 +747,16 @@ export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: bool
     if (reduced() || (m !== "work" && m !== "happy" && m !== "alert")) return motion.set(undefined);
     const played = moveShepherd(m);
     motion.set(played.motion);
-    return () => played.stop();
+    const rest = props.brief
+      ? setTimeout(() => {
+          played.stop();
+          motion.set(undefined);
+        }, 2400)
+      : undefined;
+    return () => {
+      clearTimeout(rest);
+      played.stop();
+    };
   });
   return (
     <Canvas

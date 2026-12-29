@@ -151,7 +151,7 @@ export class FakeMac implements MacLink {
   constructor(name = "Studio") {
     const laptop = name === "Laptop";
     this.name = name;
-    this.agents = laptop ? laptopAgents() : initialAgents();
+    this.agents = laptop ? laptopAgents() : crowded ? crowd() : initialAgents();
     this.machines = laptop ? LAPTOP_MACHINES : MACHINES;
     this.chats = JSON.parse(JSON.stringify(laptop ? LAPTOP_CHATS : CHATS));
     fakes[name] = this;
@@ -376,7 +376,35 @@ export const pairedWith = signal<string | null>(null);
 export const slowPairing = { on: false, fails: false };
 /** The fake network side; `paired`: start with a Mac already paired; `two`: with Laptop too. */
 export const vaultHas = signal<string>("none");
-export function installFakeMac(o: { paired: boolean; two?: boolean }) {
+/** A busy day: Shepherd's threads with workers of theirs, a swarm, and the user's own agents in several projects. */
+let crowded = false;
+function crowd(): Agent[] {
+  const h = 3_600_000;
+  const worker = (a: Partial<Agent> & Pick<Agent, "id" | "title">) => agent({ dispatched: true, by: "bot2", workProject: "app", ...a });
+  return [
+    agent({ id: "bot1", title: "Shepherd", role: "bot", thread: { kind: "general" }, cwd: "/Users/me/.ade/bot", project: "bot", unread: true, activityMs: now - 4 * 60_000, lastText: "The login fix is merged. The parser port needs a word from you: keep the old anchors, or drop them?" }),
+    agent({ id: "bot2", title: "app", role: "bot", thread: { kind: "project", project: "app" }, state: "working", activityMs: now - 20_000, lastText: "Three workers are on the release." }),
+    agent({ id: "bot3", title: "website", role: "bot", thread: { kind: "project", project: "website" }, activityMs: now - 2 * h, lastText: "The new pricing page is live." }),
+    agent({ id: "bot4", title: "Release notes", role: "bot", thread: { kind: "custom" }, unread: true, activityMs: now - 3 * h, lastText: "Draft for 0.18.135 is ready to read." }),
+    worker({ id: "w1", title: "Rebuild the archive", state: "blocked", prompt: PROMPT, activityMs: now - 60_000 }),
+    worker({ id: "w2", title: "Flaky login tests", state: "working", step: "Running npm test", unread: true, workingSinceMs: now - 8 * 60_000 }),
+    worker({ id: "buildbox:w3", title: "Port the parser", machine: "buildbox", provider: "codex", providerLabel: "Codex", state: "working", activity: "Reading the lexer", workingSinceMs: now - 3 * 60_000 }),
+    worker({ id: "w4", title: "Fix the login form", unread: true, lastText: "Fixed in `login.tsx`, with a test.", activityMs: now - h }),
+    worker({ id: "w5", title: "Pricing page", workProject: "website", by: "bot3", project: "website", cwd: "/Users/me/src/website", lastText: "Deployed.", activityMs: now - 2 * h }),
+    worker({ id: "w6", title: "Compare three note apps", scratch: true, workProject: undefined, by: "bot1", project: "scratch", lastText: "Bear, Obsidian and Notes, side by side.", activityMs: now - 5 * h }),
+    agent({ id: "a1", title: "Ship relay 1.4", project: "relay", provider: "codex", providerLabel: "Codex", state: "blocked", prompt: { question: "Which region first?", options: [{ label: "Europe", keys: ["1"] }, { label: "US", keys: ["2"] }] }, activityMs: now - 90_000 }),
+    agent({ id: "a2", title: "Search the docs", state: "working", step: "Editing src/index.ts", workingSinceMs: now - 6 * 60_000, swarm: { id: "sw1", name: "coordinator" } }),
+    agent({ id: "a3", title: "Index builder", state: "working", activity: "Writing", workingSinceMs: now - 5 * 60_000, swarm: { id: "sw1", name: "indexer" } }),
+    agent({ id: "a4", title: "Settings redesign", unread: true, lastText: "Grouped the settings by use.", activityMs: now - 40 * 60_000 }),
+    agent({ id: "buildbox:a5", title: "Nightly benchmarks", machine: "buildbox", project: "relay", provider: "pi", providerLabel: "Pi", lastText: "All 40 runs passed.", activityMs: now - 4 * h }),
+    agent({ id: "a6", title: "Landing page copy", project: "website", lastText: "Rewrote the hero in two versions.", pinned: true, activityMs: now - 26 * h }),
+    agent({ id: "a7", title: "Old import script", lastText: "Done.", activityMs: now - 12 * 24 * h }),
+    agent({ id: "a8", title: "Try the new linter", lastText: "It finds 14 things.", activityMs: now - 20 * 24 * h }),
+  ];
+}
+
+export function installFakeMac(o: { paired: boolean; two?: boolean; crowded?: boolean }) {
+  crowded = !!o.crowded;
   const names = (l: readonly MacRecord[]) => l.map((r) => r.name).join("+") || "none";
   void vault.save(o.two ? [RECORD, LAPTOP] : o.paired ? [RECORD] : []);
   vaultHas.set(names(vault.current()));

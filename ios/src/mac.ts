@@ -73,7 +73,7 @@ export class MacApi {
   constructor(readonly mac: string, readonly link: MacLink) {}
 
   #id = (own: string) => appId(this.mac, own);
-  #agent = (a: Agent): Agent => ({ ...a, id: this.#id(a.id), machine: this.#id(a.machine || "local") });
+  #agent = (a: Agent): Agent => ({ ...a, id: this.#id(a.id), machine: this.#id(a.machine || "local"), ...(a.by ? { by: this.#id(a.by) } : {}) });
   #machines = (l: Machine[]): Machine[] => l.map((m) => ({ ...m, slug: this.#id(m.slug) }));
   #keys = (m: Record<string, number>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [this.#id(k), v]));
   #managed = (d: ManagedSets | string[] | null | undefined): ManagedSets => {
@@ -119,7 +119,7 @@ export class MacApi {
   /** Agents handed over to Shepherd (the Mac keeps which); hand one over, or take it back. */
   managed = async () => this.#managed(await this.link.call<ManagedSets | string[]>("agents.managed"));
   /** `view`: another machine's agent as this app holds it, which the Mac may not. */
-  handOver = (id: string, view?: Agent) => this.link.call<{ project?: string }>("agents.handOver", { id: ownId(id), view: view && { ...view, id: ownId(view.id), machine: ownId(view.machine ?? "local") } });
+  handOver = (id: string, view?: Agent) => this.link.call<{ project?: string }>("agents.handOver", { id: ownId(id), view: view && { ...view, id: ownId(view.id), machine: ownId(view.machine ?? "local"), ...(view.by ? { by: ownId(view.by) } : {}) } });
   release = (id: string) => this.link.call("agents.release", { id: ownId(id) });
   /** The Inbox's decisions read (or unread again), kept by the Mac; and one marked. */
   decisions = async () => this.#keys((await this.link.call<Record<string, number> | null>("inbox.decisions")) ?? {});

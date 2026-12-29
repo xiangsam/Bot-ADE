@@ -101,6 +101,10 @@ export interface Agent {
   role?: "setup" | "service" | "bot" | "script";
   /** The bot started it. */
   dispatched?: boolean;
+  /** Which of the bot's threads did. */
+  by?: string;
+  /** The project it was started for, as its thread's key. */
+  workProject?: string;
   /** One of Shepherd's threads (role "bot"): the General one (the Inbox), a project's (its key),
    * or one on a topic. A bot from an older core has none: it is the General thread. */
   thread?: { kind: "general" | "project" | "custom"; project?: string };

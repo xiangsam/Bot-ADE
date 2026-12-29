@@ -12,31 +12,27 @@ const STUDIO = "A".repeat(43);
 const LAPTOP = "B".repeat(42) + "A";
 const both = async () => {
   const app = await open("test/TwoMacsHarness.tsx");
-  await app.waitFor("text:Connected to Studio and Laptop");
-  await app.waitFor("label:Tune the cache on Laptop, Idle");
+  await app.waitFor("label:Connected to Studio and Laptop");
   await app.waitFor("label:cache, Project thread on Laptop, Idle");
   return app;
 };
 
-test("both Macs' agents, each Mac then its machines; a machine both reach is there once", async () => {
+test("both Macs' threads and agents, each saying its Mac; a machine both reach is there once", async () => {
   const app = await both();
-  const t = app.texts();
-  expect(app.shows("label:Agents on Studio")).toBe(true);
-  expect(app.shows("label:Agents on Laptop")).toBe(true);
-  expect(app.shows("label:Agents on buildbox through Studio and Laptop")).toBe(true);
-  expect(app.count("label:Port the parser on buildbox, Working")).toBe(1);
-  expect(t.indexOf("Fix the login form")).toBeLessThan(t.indexOf("Port the parser"));
-  expect(t.indexOf("Port the parser")).toBeLessThan(t.indexOf("Tune the cache"));
-  // The same id on each is two agents.
-  expect(app.shows("label:Fix the login form on Studio, Idle")).toBe(true);
   // One Inbox, unread because Laptop's is; the other threads say their Mac.
   expect(app.count("label:/^Inbox, Inbox/")).toBe(1);
   expect(app.shows("label:Inbox, Inbox, New reply")).toBe(true);
   expect(app.shows("label:Release notes, Thread on Studio, New reply")).toBe(true);
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.waitFor("label:Tune the cache on Laptop, Idle");
+  expect(app.count("label:Port the parser on buildbox, Working")).toBe(1);
+  // The same id on each is two agents.
+  expect(app.shows("label:Fix the login form on Studio, Idle")).toBe(true);
 });
 
 test("a message goes to the Mac whose agent it is, under that Mac's own id", async () => {
   const app = await both();
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Tune the cache on Laptop, Idle");
   await app.waitFor("text:Codex · Laptop · Idle");
   await app.waitFor("text:/twice/");
@@ -55,7 +51,8 @@ test("one Mac out of reach: it says which, the other goes on, and the shared mac
   const app = await both();
   await app.press("Play offline");
   await app.waitFor("text:/^Studio is offline/");
-  expect(app.shows("text:Connected to Laptop")).toBe(true);
+  expect(app.shows("label:Connected to Laptop")).toBe(true);
+  await app.press("label:/^Agents(, needs you)?$/");
   expect(app.enabled("label:New Agent")).toBe(true);
   // buildbox is still reached, through Laptop.
   await app.press("label:Port the parser on buildbox, Working");
@@ -69,7 +66,7 @@ test("one Mac out of reach: it says which, the other goes on, and the shared mac
   expect(app.enabled("label:Send")).toBe(false);
   await app.press("label:Home");
   await app.press("label:Try Again: Studio");
-  await app.waitFor("text:Connected to Studio and Laptop");
+  await app.waitFor("label:Connected to Studio and Laptop");
 });
 
 test("one Inbox: each bubble names its Mac; a reply, a decision and a new message each go to the right one", async () => {
@@ -118,6 +115,7 @@ test("a new agent starts on the Mac chosen; that Mac gone, the choice stays and 
   const app = await both();
   // (While the sheet covers the harness's own buttons.)
   await app.press("Play Laptop gone after its folders");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
   await app.waitFor("label:Folder: site");
   expect(app.count("label:Machine: buildbox")).toBe(1);
@@ -156,11 +154,11 @@ test("forget one: its link closes and all of it goes, the other stays; then the 
   // One left: said as with one Mac.
   await app.waitFor("text:Forget This Mac");
   await app.press("label:Home");
-  await app.waitFor("text:Connected to Laptop");
-  expect(app.shows("label:Agents on Studio")).toBe(false);
-  expect(app.shows("label:Fix the login form, Idle")).toBe(false);
+  await app.waitFor("label:Connected to Laptop");
   expect(app.shows("label:cache, Project thread, Idle")).toBe(true);
-  await app.waitFor("label:Agents on buildbox");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.waitFor("label:Port the parser, Working");
+  expect(app.shows("label:Fix the login form, Idle")).toBe(false);
   await app.press("label:Settings");
   await app.press("Forget This Mac");
   await app.waitFor("text:Scan QR Code");
@@ -169,7 +167,7 @@ test("forget one: its link closes and all of it goes, the other stays; then the 
 
 test("pair another from Settings: both are kept, and Home shows both", async () => {
   const app = await open("test/PairedHarness.tsx", { clipboard: link("Laptop", LAPTOP) });
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("label:Settings");
   await app.press("Pair Another Mac");
   await app.press("Paste Link");
@@ -179,18 +177,18 @@ test("pair another from Settings: both are kept, and Home shows both", async () 
   await app.waitFor("label:Paired Mac: Laptop");
   expect(readout(app, "vault")).toBe("Studio+Laptop");
   await app.press("label:Home");
-  await app.waitFor("text:Connected to Studio and Laptop");
+  await app.waitFor("label:Connected to Studio and Laptop");
   expect(readout(app, "closed")).toBe("-");
 });
 
 test("the Camera's link while paired opens the pairing page; the same Mac again takes its own place", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.openWithUrl(link("Studio", STUDIO));
   await app.waitFor("label:Pairing preview");
   await app.waitFor("text:/already paired/");
   await app.press("Pair");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   expect(readout(app, "vault")).toBe("Studio");
   expect(readout(app, "closed")).toBe("Studio");
   expect(app.shows("label:Pairing preview")).toBe(false);
@@ -210,7 +208,7 @@ test("first pairing from the Camera's link lands on Home, not on the pairing pag
   await app.openWithUrl(link("Studio", STUDIO));
   await app.waitFor("label:Pairing preview");
   await app.press("Pair");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   expect(app.shows("text:Pair Another Mac")).toBe(false);
 });
 
@@ -298,6 +296,7 @@ test("a message that failed keeps its Mac, and what was typed since stays", asyn
 
 test("a chat on a shared machine goes on through the other Mac, with its draft", async () => {
   const app = await both();
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Port the parser on buildbox, Working");
   await app.waitFor("text:Codex · buildbox · Working");
   await app.type("label:Message", "Half a thou");
@@ -312,7 +311,7 @@ test("a chat on a shared machine goes on through the other Mac, with its draft",
 test("removed through the Mac in reach, a shared machine's agent isn't shown from the other's memory", async () => {
   const app = await both();
   await app.press("Play offline");
-  await app.waitFor("text:Connected to Laptop");
+  await app.waitFor("label:Connected to Laptop");
   await app.press("Play Laptop drops the parser");
   await app.waitUntil(() => !app.shows("label:/^Port the parser/"));
 });
@@ -336,12 +335,13 @@ test("the Inbox says which Mac is missing, and hears its Mac after a thread on t
 
 test("left while it pairs: what was opened since stays, with its draft", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("Play slow pairing");
   await app.openWithUrl(link("Laptop", LAPTOP));
   await app.waitFor("label:Pairing preview");
   await app.press("Pair");
   await app.press("label:Back");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Fix the login form, Idle");
   await app.type("label:Message", "Half a thou");
   // Another link meanwhile waits its turn.
@@ -363,7 +363,7 @@ test("a link opened during a pairing comes next", async () => {
   expect(readout(app, "vault")).toBe("Studio");
   expect(app.texts()).toContain("third.example.net:7440 (TLS)");
   await app.press("Pair");
-  await app.waitFor("text:Connected to Studio and Laptop");
+  await app.waitFor("label:Connected to Studio and Laptop");
 });
 
 test("pairings that can't be read are never taken for none", async () => {
@@ -449,6 +449,7 @@ test("the Inbox's own Shepherd removed while it is open: the page goes on with t
 test("New Agent: a late answer never puts another machine's folders under the one chosen", async () => {
   const app = await both();
   await app.press("Play slow folders");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
   await app.waitFor("label:Folder: site");
   await app.press("label:Machine: Laptop");
@@ -463,6 +464,7 @@ test("New Agent: a late answer never puts another machine's folders under the on
 
 test("a chat moves to the other Mac while agents are busy; the message sent again keeps its id", async () => {
   const app = await both();
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Port the parser on buildbox, Working");
   await app.waitFor("text:Codex · buildbox · Working");
   await app.press("Play Studio loses sends");
@@ -480,6 +482,7 @@ test("a chat moves to the other Mac while agents are busy; the message sent agai
 
 test("a message whose row came is sent, whatever the call says", async () => {
   const app = await both();
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Fix the login form on Studio, Idle");
   await app.waitFor("text:/never enabled/");
   await app.press("Play Studio answers late");
@@ -494,7 +497,7 @@ test("a message whose row came is sent, whatever the call says", async () => {
 
 test("a failed pairing says so though another link waits", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("Play slow pairing");
   await app.openWithUrl(link("Laptop", LAPTOP));
   await app.press("Play pairing fails");
@@ -522,6 +525,7 @@ test("a failed reply to a thread never overwrites what was typed since", async (
 
 test("a message that failed isn't taken for one that starts alike, nor for the same one sent again", async () => {
   const app = await both();
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Fix the login form on Studio, Idle");
   await app.waitFor("text:/never enabled/");
   for (const [first, then] of [["Yes", "Yesterday's log too"], ["Go on", "Go on"]]) {
@@ -557,7 +561,7 @@ test("after a message to one Mac's Shepherd, the next one is for it too", async 
 
 test("several links opened during a pairing are each offered in turn", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("Play slow pairing");
   await app.openWithUrl(link("Laptop", LAPTOP));
   await app.press("Pair");
@@ -573,6 +577,7 @@ test("several links opened during a pairing are each offered in turn", async () 
 test("a first message whose start failed is kept beside what was typed since", async () => {
   const app = await both();
   await app.press("Play Studio start fails");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
   await app.waitFor("label:Folder: site");
   await app.type("label:First message", "The first");
@@ -588,7 +593,7 @@ test("a first message whose start failed is kept beside what was typed since", a
 
 test("one Mac, its Shepherd removed while the Inbox is open: the page says so", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("label:/^Inbox, Inbox/");
   await app.waitFor("label:Message");
   await app.press("Play removes Studio's Shepherd");
@@ -597,6 +602,7 @@ test("one Mac, its Shepherd removed while the Inbox is open: the page says so", 
 
 test("the same words sent twice, one row: the one still to go has an id the Mac doesn't know", async () => {
   const app = await both();
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Fix the login form on Studio, Idle");
   await app.waitFor("text:/never enabled/");
   await app.press("Play Studio answers late");
@@ -618,7 +624,7 @@ test("the same words sent twice, one row: the one still to go has an id the Mac 
 
 test("a link that expired while it waited is said, and the one after it is offered", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("Play slow pairing");
   await app.openWithUrl(link("Laptop", LAPTOP));
   await app.press("Pair");
@@ -631,7 +637,7 @@ test("a link that expired while it waited is said, and the one after it is offer
 
 test("a Shepherd removed and back under its id: the open Inbox hears it again", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("label:/^Inbox, Inbox/");
   await app.waitFor("text:/^All quiet across/");
   await app.press("Play removes Studio's Shepherd");
@@ -646,6 +652,7 @@ test("a Shepherd removed and back under its id: the open Inbox hears it again", 
 test("a start that fails says why in the sheet, and the next try clears it", async () => {
   const app = await both();
   await app.press("Play Studio start fails");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
   await app.waitFor("label:Folder: site");
   await app.type("label:First message", "The first");
@@ -658,6 +665,7 @@ test("a start that fails says why in the sheet, and the next try clears it", asy
 
 test("the same words sent twice, the first failed before its row came: what is offered isn't the one that arrived", async () => {
   const app = await both();
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Fix the login form on Studio, Idle");
   await app.waitFor("text:/never enabled/");
   await app.press("Play Studio loses sends");

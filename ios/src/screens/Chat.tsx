@@ -10,6 +10,7 @@ import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
 import { BottomFade, TopFade } from "../ui/Fade";
+import { CrewPane, CrewStrip } from "./Crew";
 import { FileChips } from "../ui/Files";
 import { QuoteBlock } from "../ui/Quote";
 import { splitQuote, withQuote } from "../lib/quotes";
@@ -28,6 +29,7 @@ import {
   unsentIn,
   handOver,
   isManaged,
+  crewOf,
   takeBack,
   inboxTarget,
   inboxThread,
@@ -69,9 +71,9 @@ import {
 } from "../store";
 import { Icon } from "../ui/Icon";
 import { Header, IconButton, Pill } from "../ui/kit";
-import { wide } from "../ui/layout";
+import { crewBeside, listHidden, wide } from "../ui/layout";
 import { markdownClasses } from "../ui/markdown";
-import { Spinner, stateLabel } from "../ui/Status";
+import { isQuiet, Spinner, stateLabel, StatusDot } from "../ui/Status";
 import { tint } from "../ui/theme";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
@@ -357,7 +359,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
   // Above the keyboard while it shows, else above the home indicator.
   const bottom = () => Math.max(keyboardFrame().height, safeArea().bottom) + 8;
   return (
-    <View class={`${wide() ? "" : "border-t border-line"} bg-background px-3 pt-2`} style={{ paddingBottom: bottom() }}>
+    <View class={`bg-background px-3 pt-2`} style={{ paddingBottom: bottom() }}>
       <View class="w-full max-w-[796px] self-center">
       <Each of={unsentIn(props.agent().id)} key={(u) => u.key}>
         {(u) => (
@@ -495,7 +497,7 @@ async function moreActions(a: Agent) {
   }
 }
 
-export function Chat(props: { id: string; onBack?: () => void; backLabel?: string; onOpen?: (id: string) => void; /** The same chat, another way. */ onMove?: (id: string) => void }) {
+export function Chat(props: { id: string; onBack?: () => void; backLabel?: string; onOpen?: (id: string) => void; /** Its workers, on a page of their own. */ onCrew?: () => void; /** The same chat, another way. */ onMove?: (id: string) => void }) {
   void openChat(props.id);
   cleanup(() => closeChat(props.id));
   // Removed on its Mac and back under the same id: its chat is opened there again, once this page shows.
@@ -560,15 +562,33 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     return inbox() && several() && away().length ? `${listed(away())} ${away().length > 1 ? "are" : "is"} offline: newer messages there may be missing.` : "";
   };
   const offline = () => cut() || agent()?.machineState === "offline";
+  // Beside the chat where there is room; else a line over it opens them.
+  const pane = () => crewBeside() && crewOf(props.id).length > 0;
   return (
-    <View class="flex-1 bg-background">
+    <View class="flex-1 flex-row bg-background">
+    <View class="min-w-0 flex-1">
       <Header
         title={title()}
-        subtitle={subtitle()}
+        subtitle={
+          <View class="flex-row items-center gap-1.5">
+            <If when={agent() && !offline() && !isQuiet(standing(agent()!), agent()!.unread)}>
+              <StatusDot state={standing(agent()!)} unread={agent()!.unread} size={6} />
+            </If>
+            <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{subtitle() ?? ""}</Text>
+          </View>
+        }
         onBack={props.onBack}
         backLabel={props.backLabel ?? "Home"}
+        left={
+          <If when={wide()}>
+            <IconButton icon="sidebar" label={listHidden() ? "Show List" : "Hide List"} onPress={() => listHidden.update((x) => !x)} />
+          </If>
+        }
         right={<IconButton icon="more" label="Agent Actions" disabled={!agent()} onPress={() => agent() && void moreActions(agent()!)} />}
       />
+      <If when={!pane()}>
+        <CrewStrip id={props.id} onPress={() => props.onCrew?.()} />
+      </If>
       <If when={note()}>
         <View accessibilityLabel={offline() ? "Offline" : note()} class="bg-warning-tint px-4 py-2">
           <Text class="text-[13px] text-warning-text">{note()}</Text>
@@ -670,6 +690,10 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <If when={agent()}>
         <Composer agent={() => agent()!} inbox={inbox()} />
       </If>
+    </View>
+    <If when={pane()}>
+      <CrewPane id={props.id} onOpen={(id) => props.onOpen?.(id)} />
+    </If>
     </View>
   );
 }

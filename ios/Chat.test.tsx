@@ -5,7 +5,8 @@ import { expect, open, test, type App } from "nsh/test";
 const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
 
 async function openLogin(app: App) {
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Fix the login form, Idle");
   await app.waitFor("text:Fix the login form >> nth=0");
   await app.waitFor("label:Read src/login.tsx, done");
@@ -44,7 +45,8 @@ test("send a message: shown at once, then the reply streams in", async () => {
 
 test("while it works, Stop interrupts and a message is queued", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Port the parser, Working");
   await app.waitFor("text:Codex · buildbox · Working");
   await app.press("label:Stop");
@@ -58,8 +60,9 @@ test("while it works, Stop interrupts and a message is queued", async () => {
 
 test("a plan is there to read on the card that asks for its approval", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
   await app.press("Play plan");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Release script, Needs you");
   await app.waitFor("label:The agent asks");
   expect(app.texts()).toContain("PLAN");
@@ -70,7 +73,8 @@ test("a plan is there to read on the card that asks for its approval", async () 
 
 test("a permission prompt is answered with a tap", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("text:Connected to Studio");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Deploy the site, Needs you");
   // A swarm's posts are a card, not the user's bubble.
   await app.waitFor("text:From the board");
@@ -120,6 +124,7 @@ test("the Inbox: every thread's results as bubbles; a decision marked until read
 
 test("hand an agent over to Shepherd from its actions: the field locks until Take Over", async () => {
   const app = await open("test/PairedHarness.tsx");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.waitFor("label:Fix the login form, Idle");
   await app.press("label:Fix the login form, Idle");
   await app.waitFor("label:Message");
