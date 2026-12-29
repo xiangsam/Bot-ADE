@@ -101,6 +101,10 @@ One card for all agents. `scripts/cards.sh <folder>` draws every state without a
 - Island: the collie and one number, black on amber when someone asks, blue when not.
 - Its words are the app's language, times too. At 160 pt the system cuts it off.
 
+## The icon (`Shepherd.icon`)
+
+`node scripts/icon.ts` draws it from the app's own collie: a warm white ground by day, a night blue one with a light behind the head in dark mode, and iOS makes the tinted and clear ones. Its ground fills the whole icon. The Mac's (`icon.svg`) is a tile with room around it, which a phone fills with an edge.
+
 ## Notifications
 
 Off, **Needs You** (approvals, choices, errors, reminders), or Everything (also what is finished). They pass through Apple: an agent's name, where, and the kind of answer, never a command, a file, a question or a reply (`docs/phone.md`).

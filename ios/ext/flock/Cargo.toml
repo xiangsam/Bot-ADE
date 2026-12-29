@@ -8,7 +8,7 @@ description = "Shepherd's card on the lock screen and in the Dynamic Island"
 [workspace]
 
 [dependencies]
-nsh-core = "0.10.0"
+nsh-core = "0.11.0"
 
 [package.metadata.nsh.ios]
 # The bridge is Swift: its runtime is the system's.

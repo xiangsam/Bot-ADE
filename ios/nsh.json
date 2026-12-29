@@ -3,7 +3,7 @@
   "id": "dev.ade.shepherd",
   "version": "0.1.0",
   "build": 1,
-  "icon": "./icon.svg",
+  "icon": { "ios": "Shepherd.icon", "macos": "./icon.svg" },
   "appearance": "system",
   "theme": "./theme.json",
   "schemes": ["ade"],
@@ -22,7 +22,7 @@
     }
   },
   "dependencies": {
-    "nsh-extra": { "version": "^0.10.0", "features": ["push"] },
+    "nsh-extra": { "version": "^0.11.0", "features": ["push"] },
     "flock": { "path": "ext/flock" }
   },
   "ios": {

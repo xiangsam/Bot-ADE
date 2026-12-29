@@ -44,6 +44,8 @@ The collie's faces are drawn by `node scripts/collie.ts`.
 
 ## Develop
 
+Needs NSH 0.11 or later (`brew upgrade nsh`), for the icon with a dark version, and Rust for the native parts.
+
 NSH builds the two native modules with Rust ([rustup](https://rustup.rs)); for iOS add its targets: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
 ```sh
