@@ -16,7 +16,7 @@ import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
 import type { Agent, ChatItem, Machine } from "./lib/types.ts";
 import { hasFeed, isBoardItem, stripFeed } from "./lib/format.ts";
-import { asksYou, stands } from "./lib/stands.ts";
+import { asksYou, says, stands } from "./lib/stands.ts";
 import type { Status } from "./lib/status.ts";
 import { groupCrew, isMember, matchesAgent, projectName, sections, threadFor } from "./lib/crew.ts";
 
@@ -110,8 +110,8 @@ export function macName(m: Mac | undefined): string {
   return n > 0 ? `${name} (${n + 1})` : name;
 }
 export const macNameOf = (id: string | undefined) => macName(macAt(id));
-/** "Your Mac", or which one when there are several. */
-export const yourMac = (id: string | undefined) => (several() && macAt(id) ? macNameOf(id) : "Your Mac");
+/** A Mac by its name, as the banners say it; "Your Mac" where it isn't known which. */
+const yourMac = (id: string | undefined) => (macAt(id) ? macNameOf(id) : "Your Mac");
 /** Shepherd, and on which Mac when there are several: each Mac has its own. */
 export const shepherdOf = (id: string) => (several() ? `Shepherd on ${macNameOf(id)}` : "Shepherd");
 /** "Studio", "Studio and Laptop", "Studio, Laptop and Mini"; longer than `max`: "3 Macs". */
@@ -229,6 +229,8 @@ export async function forgetMac(m: Mac) {
     chats.update((x) => without(x, m.key));
     chatMore.update((x) => without(x, m.key));
     sending.update((x) => without(x, m.key));
+    queueing.update((x) => without(x, m.key));
+    answers.update((x) => without(x, m.key));
     drafts.update((x) => without(x, m.key));
     unsent.update((l) => l.filter((u) => macOf(u.id) !== m.key));
     listsCache.update((x) => without(x, m.key));
@@ -285,12 +287,13 @@ const macCards = computed(() => {
     const at = shepherdNeeds().threads.filter((t) => macOf(t.id) === m.key);
     const work = all.filter((a) => busy(a) && !asksItself(a)).sort((x, y) => (x.workingSinceMs ?? x.activityMs) - (y.workingSinceMs ?? y.activityMs));
     const words = (a: Agent) => (a.state === "error" ? "Stopped with an error" : ASK_WORDS[promptKind(a.prompt?.question ?? "")]);
-    const row = (a: Agent, asks: boolean): CardRow => ({ agent: a.id, title: a.title.slice(0, 60), ...(a.scratch ? {} : { place: projectName(a).slice(0, 40) }), ...(asks ? { ask: words(a) } : a.workingSinceMs ? { since: a.workingSinceMs } : {}) });
+    const row = (a: Agent, asks: boolean): CardRow => ({ agent: a.id, title: a.title.slice(0, 60), ...(a.scratch ? {} : { place: projectName(a).slice(0, 40) }), ...(asks ? { ask: words(a), ...(a.state === "error" ? { failed: true as const } : {}) } : stands(a).standing === "waiting" ? { wait: says(stands(a)) } : a.workingSinceMs ? { since: a.workingSinceMs } : {}) });
     out[m.key] = {
       at: Date.now(),
       needs: ask.length + at.length,
       working: work.length,
-      rows: [...ask.map((a) => row(a, true)), ...at.map((t) => ({ agent: t.id, title: t.title.slice(0, 60), ask: t.state === "error" ? "Stopped with an error" : "Asks you to choose" })), ...work.map((a) => row(a, false))].slice(0, CARD_ROWS),
+      rows: [...ask.map((a) => row(a, true)), ...at.map((t) => ({ agent: t.id, title: t.title.slice(0, 60), ask: t.state === "error" ? "Stopped with an error" : "Asks you to choose", ...(t.state === "error" ? { failed: true as const } : {}) })), ...work.map((a) => row(a, false))].slice(0, CARD_ROWS),
+      ...(all.length ? { ended: Math.max(...all.map((a) => a.activityMs)) } : {}),
     };
   }
   return out;
@@ -366,10 +369,18 @@ const current = (m: Mac) => untracked(macs).includes(m);
 /** Reconnect now (pull to refresh, Try Again); online: fetch everything again. One Mac, or all. */
 export function reconnect(only?: Mac) {
   for (const m of only ? [only] : untracked(macs)) {
-    if (untracked(m.status).state === "online") void refreshMac(m);
-    else m.link.kick();
+    const s = untracked(m.status);
+    if (s.state === "online") {
+      void refreshMac(m);
+      continue;
+    }
+    if (s.state === "offline") retried.update((x) => ({ ...x, [m.key]: s }));
+    m.link.kick();
   }
 }
+/** The word of each Mac's link that the user answered with Try Again: until its next, it is being dialed. */
+const retried = signal<Record<string, LinkStatus>>({});
+export const dialing = (m: Mac | undefined) => !!m && (m.status().state === "connecting" || retried()[m.key] === m.status());
 
 // ---- the Macs' data -------------------------------------------------------------------------
 export const agentsById = signal<Record<string, Agent>>({});
@@ -387,7 +398,10 @@ async function refreshMac(m: Mac) {
     void a.machines().then((ms) => ms && current(m) && m.machines.set(ms), () => {});
     const list = await a.agents();
     if (!current(m)) return;
-    agentsById.update((x) => ({ ...without(x, m.key), ...Object.fromEntries(list.map((g) => [g.id, g])) }));
+    batch(() => {
+      agentsById.update((x) => ({ ...without(x, m.key), ...Object.fromEntries(list.map((g) => [g.id, g])) }));
+      list.forEach(heard);
+    });
     void refreshThreads(m).finally(() => m.heard.set(true));
     void a.decisions().then((d) => current(m) && setDecisions(m.key, d), () => {});
     void a.managed().then((d) => current(m) && setManaged(m.key, d), () => {});
@@ -396,7 +410,7 @@ async function refreshMac(m: Mac) {
     // Back online: the Inbox's threads read again.
     for (const id of feeds) if (macOf(id) === m.key) void openFeed(id);
   } catch (e) {
-    if (current(m)) toast(`Couldn't load ${untracked(several) ? `${untracked(() => macName(m))}'s` : "your Mac's"} agents: ${untracked(() => errorText(e, appId(m.key, "")))}`, "error");
+    if (current(m)) toast(`Couldn't load ${untracked(() => macName(m))}'s agents: ${untracked(() => errorText(e, appId(m.key, "")))}`, "error");
   } finally {
     m.loading.set(false);
   }
@@ -414,11 +428,21 @@ const refreshThreadsSoon = (m: Mac | undefined) => {
   }, 300);
 };
 
+/** What was held here for an agent until its Mac spoke of it again. */
+function heard(a: Agent) {
+  settleQueued(a);
+  settleAct(a);
+  settleAnswer(a);
+}
+
 function onAgents(m: Mac, d: { agents: Agent[]; full?: boolean }) {
-  agentsById.update((x) => {
-    const next = d.full ? without(x, m.key) : { ...x };
-    for (const a of d.agents) next[a.id] = a;
-    return next;
+  batch(() => {
+    agentsById.update((x) => {
+      const next = d.full ? without(x, m.key) : { ...x };
+      for (const a of d.agents) next[a.id] = a;
+      return next;
+    });
+    d.agents.forEach(heard);
   });
   for (const a of d.agents) {
     turnOver(a);
@@ -694,7 +718,10 @@ async function openFeed(id: string) {
     batch(() => {
       chats.update((c) => ({ ...c, [id]: feedless(r.items ?? []) }));
       chatMore.update((m) => ({ ...m, [id]: r.more ?? 0 }));
-      if (r.agent) agentsById.update((x) => ({ ...x, [id]: r.agent! }));
+      if (r.agent) {
+        agentsById.update((x) => ({ ...x, [id]: r.agent! }));
+        heard(r.agent);
+      }
     });
     forgetArrived(id);
     if (r.agent?.unread && untracked(() => inView(id))) void m.api.seen(id).catch(() => {});
@@ -723,19 +750,36 @@ function setManaged(mac: string, d: ManagedSets) {
   });
 }
 export async function handOver(a: Agent) {
+  const was = untracked(released).has(a.id);
   managed.update((s) => new Set([...s, a.id]));
   released.update((s) => new Set([...s].filter((x) => x !== a.id)));
   const r = await run("Couldn't hand it over to Shepherd", a.id, (api) => api.handOver(a.id, isLocalSlug(a.machine) ? undefined : a));
   const to = untracked(() => shepherdOf(a.id));
-  if (r === undefined) managed.update((s) => new Set([...s].filter((x) => x !== a.id)));
-  else toast(r?.project ? `Handed over to ${to} · #${r.project} reports on it` : `Handed over to ${to}`);
+  if (r === undefined) {
+    managed.update((s) => new Set([...s].filter((x) => x !== a.id)));
+    if (was) released.update((s) => new Set([...s, a.id]));
+  } else toast(r?.project ? `Handed over to ${to} · #${r.project} reports on it` : `Handed over to ${to}`);
 }
-export function takeBack(id: string) {
+/** `quiet`: a message to it does it, and says itself what fails. */
+export function takeBack(id: string, quiet = false) {
   if (!untracked(() => isManaged(id))) return;
   const a = untracked(agentsById)[id];
-  managed.update((s) => new Set([...s].filter((x) => x !== id)));
-  if (a?.dispatched || a?.managed) released.update((s) => new Set([...s, id]));
-  void apiAt(id)?.release(id).catch(() => {});
+  const had = { managed: untracked(managed).has(id), released: untracked(released).has(id) };
+  batch(() => {
+    managed.update((s) => new Set([...s].filter((x) => x !== id)));
+    if (a?.dispatched || a?.managed) released.update((s) => new Set([...s, id]));
+  });
+  const api = apiAt(id);
+  if (!api) return;
+  api.release(id).catch((e) => {
+    if (!apiAt(id)) return;
+    // Still Shepherd's.
+    batch(() => {
+      if (had.managed) managed.update((s) => new Set([...s, id]));
+      if (!had.released) released.update((s) => new Set([...s].filter((x) => x !== id)));
+    });
+    if (!quiet) toast(`Couldn't take over: ${untracked(() => errorText(e, id))}`, "error");
+  });
 }
 
 /** Where the Inbox's composer sends: the thread of a bubble replied to (with its quote). */
@@ -768,8 +812,20 @@ export const inboxThread = (opened: string) => inboxDraftTo()?.id ?? generals().
 export const decisionsRead = signal<Record<string, number>>({});
 export const isDecisionRead = (key: string) => (decisionsRead()[key] ?? 0) > 0;
 export function markDecision(key: string, read: boolean) {
-  decisionsRead.update((m) => ({ ...m, [key]: read ? Date.now() : -Date.now() }));
-  void apiAt(key)?.markDecision(key, read).then((m) => m && setDecisions(macOf(key), m), () => {});
+  const api = apiAt(key);
+  if (!api) return;
+  const before = untracked(decisionsRead)[key];
+  const mine = read ? Date.now() : -Date.now();
+  decisionsRead.update((m) => ({ ...m, [key]: mine }));
+  api.markDecision(key, read).then(
+    (m) => m && setDecisions(macOf(key), m),
+    (e) => {
+      // (Marked again since, or the Mac has said: that stands.)
+      if (!apiAt(key) || untracked(decisionsRead)[key] !== mine) return;
+      decisionsRead.update(({ [key]: _, ...rest }) => (before === undefined ? rest : { ...rest, [key]: before }));
+      toast(`Couldn't mark it as ${read ? "read" : "needing your call"}: ${untracked(() => errorText(e, key))}`, "error");
+    },
+  );
 }
 function setDecisions(mac: string, read: Record<string, number>) {
   if (untracked(macs).some((m) => m.key === mac)) decisionsRead.update((x) => ({ ...without(x, mac), ...read }));
@@ -812,7 +868,10 @@ async function loadChat(id: string) {
     batch(() => {
       chats.update((c) => ({ ...c, [id]: feedless(r.items ?? []) }));
       chatMore.update((x) => ({ ...x, [id]: r.more ?? 0 }));
-      if (r.agent) agentsById.update((x) => ({ ...x, [id]: r.agent! }));
+      if (r.agent) {
+        agentsById.update((x) => ({ ...x, [id]: r.agent! }));
+        heard(r.agent);
+      }
     });
     forgetArrived(id);
     if (!left) void m.api.seen(id).catch(() => {});
@@ -873,6 +932,24 @@ export function setInboxDraft(general: string, text: string) {
     else if (!untracked(inboxTarget) && !untracked(inboxDraftTo)) inboxDraftTo.set({ id: general, title: untracked(() => shepherdOf(general)) });
   });
 }
+/** The same question, whatever ticks in it: a spinner at a line's start, and times (as the core compares). */
+const stillText = (q: string) => q.replace(/^[^\p{L}\p{N}$]+/gmu, "").replace(/\b\d+(\.\d+)?\s?(ms|s|m|h)\b( \d+(\.\d+)?\s?(ms|s|m|h)\b)*/g, "#");
+export const sameQuestion = (a: string, b: string) => stillText(a) === stillText(b);
+/** An answer being typed on an agent's card, for that question only: it outlives leaving the chat, and goes
+ * once it is given or the agent asks something else. `open`: its field shows. */
+export type Answer = { question: string; row: string; text: string; open: boolean };
+const answers = signal<Record<string, Answer>>({});
+export const answerOf = (id: string, question: string) => {
+  const x = answers()[id];
+  return x && sameQuestion(x.question, question) ? x : undefined;
+};
+export const setAnswer = (id: string, x: Answer | undefined) => answers.update(({ [id]: _, ...rest }) => (x ? { ...rest, [id]: x } : rest));
+function settleAnswer(a: Agent) {
+  const x = untracked(answers)[a.id];
+  // (A card gone for a moment, while the screen is drawn again, isn't an answer.)
+  if (x && (a.prompt ? !sameQuestion(a.prompt.question, x.question) : a.state !== "blocked")) setAnswer(a.id, undefined);
+}
+
 /** Messages that didn't go, with whom each was for: sent again only there. */
 export type Unsent = { key: number; inbox: boolean; id: string; to: string; text: string; decision?: string };
 export const unsent = signal<Unsent[]>([]);
@@ -930,6 +1007,30 @@ function onReset(d: { id: string; items: ChatItem[]; more?: number }) {
 export const sending = signal<Record<string, { key: number; text: string }[]>>({});
 let sendKeys = 0;
 
+/** Messages on their way into the Mac's queue, shown queued at once. `mac`: the Mac's own key, once it said;
+ * `had`: what was queued before it. */
+type Queueing = { key: string; text: string; mid: string; had: string[]; mac?: string };
+const queueing = signal<Record<string, Queueing[]>>({});
+/** The Mac's queued rows that took the place of one shown here, under that one's key: the same row goes on. */
+const queuedAs = signal<Record<string, string>>({});
+const dropQueueing = (id: string, is: (q: Queueing) => boolean) => untracked(queueing)[id]?.some(is) && queueing.update((m) => ({ ...m, [id]: m[id].filter((q) => !is(q)) }));
+/** An agent's queued messages, and after them those on their way there (with no `at`: nothing can be done
+ * with one yet). `key` stays when the Mac's row comes. */
+export const queuedRows = (id: string): { key: string; text: string; at?: { key: string; text: string } }[] => [
+  ...(agentOf(id)?.queued ?? []).map((q) => ({ key: queuedAs()[q.key] ?? q.key, text: q.text, at: q })),
+  ...(queueing()[id] ?? []).map((q) => ({ key: q.key, text: q.text })),
+];
+/** The Mac's own rows for them have come. */
+function settleQueued(a: Agent) {
+  for (const q of a.queued ?? []) {
+    if (untracked(queuedAs)[q.key]) continue;
+    const x = untracked(queueing)[a.id]?.find((p) => (p.mac ? p.mac === q.key : !p.had.includes(q.key) && words(p.text) === words(q.text)));
+    if (!x) continue;
+    queuedAs.update((m) => ({ ...m, [q.key]: x.key }));
+    dropQueueing(a.id, (p) => p === x);
+  }
+}
+
 /** Messages that failed with no answer. The same words sent again soon keep their id, so they
  * aren't sent twice (the link gave out after they got there), whichever Mac they go through: the
  * agent's own machine knows the id. `field`: the words are back in their chat's field. */
@@ -960,6 +1061,8 @@ function forgetArrived(id: string) {
   for (const l of awaited.filter((x) => sameAgent(x.id, id) && claims(id, x))) {
     l.arrived = true;
     awaited = awaited.filter((x) => x !== l);
+    // (Its turn came before its queued row did.)
+    dropQueueing(id, (q) => q.mid === l.mid);
   }
   for (const l of lost.filter((x) => sameAgent(x.id, id) && claims(id, x))) {
     lost = lost.filter((x) => x !== l);
@@ -995,7 +1098,7 @@ export async function sendMessage(id: string, text: string, again = false): Prom
   if (!api) return "Its Mac is no longer paired.";
   written.add(id);
   // Writing to an agent takes it back from Shepherd.
-  takeBack(id);
+  takeBack(id, true);
   const held = lost.find((l) => sameAgent(l.id, id) && l.text === t && (again || Date.now() - l.ms < 5 * 60_000));
   lost = lost.filter((l) => l !== held);
   const mid = held?.mid ?? newMid();
@@ -1033,13 +1136,26 @@ export async function sendMessage(id: string, text: string, again = false): Prom
   const a = untracked(agentsById)[id];
   // (Antigravity's waiting plan, put aside or not: a message is the reply to it, and its queue waits for that.)
   const planWaits = a?.provider === "agy" && (a.state === "blocked" || a.state === "done") && /^Approve plan\b/i.test(a.statusMsg ?? "");
-  if (a && !planWaits && (a.state === "working" || a.state === "starting" || (a.queued?.length ?? 0) > 0)) {
+  if (a && !planWaits && (a.state === "working" || a.state === "starting" || untracked(() => queuedRows(id)).length > 0)) {
+    const key = `here ${++sendKeys}`;
+    const shown = (q: Queueing) => q.key === key;
+    queueing.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text: t, mid, had: (a.queued ?? []).map((q) => q.key) }] }));
     try {
-      await api.queue(id, t, mid);
-      toast("Queued: it goes when the turn ends.");
+      const r = await api.queue(id, t, mid);
+      batch(() => {
+        if (r?.key) queueing.update((m) => ({ ...m, [id]: (m[id] ?? []).map((q) => (shown(q) ? { ...q, mac: r.key } : q)) }));
+        const now = untracked(agentsById)[id];
+        if (now) settleQueued(now);
+      });
+      // (Sent on before its row was heard of.)
+      setTimeout(() => dropQueueing(id, shown), 15_000);
       return undefined;
     } catch (e) {
-      return failed(e);
+      // Its row came, only the answer didn't.
+      if (untracked(() => queuedRows(id)).some((q) => q.key === key && q.at)) return undefined;
+      const why = failed(e);
+      dropQueueing(id, shown);
+      return why;
     }
   }
   const key = ++sendKeys;
@@ -1056,10 +1172,31 @@ export async function sendMessage(id: string, text: string, again = false): Prom
   }
 }
 
-export const interrupt = (id: string) => run("Couldn't stop", id, (api) => api.interrupt(id));
+/** Stop and Resume, from the press until the agent shows it. Pressed again meanwhile they do nothing: a
+ * second Ctrl+C quits Codex. */
+type Act = { act: "stop" | "resume"; turn: number };
+const acts = signal<Record<string, Act>>({});
+const endAct = (id: string, x: Act) => untracked(acts)[id] === x && acts.update(({ [id]: _, ...rest }) => rest);
+export const stopping = (id: string) => acts()[id]?.act === "stop";
+export const resuming = (id: string) => acts()[id]?.act === "resume";
+/** How long a press holds when nothing comes of it: then it can be pressed again. */
+const ACT_MS = { stop: 5000, resume: 30_000 };
+async function acting(act: Act["act"], id: string, go: () => Promise<unknown>) {
+  if (untracked(acts)[id]?.act === act) return;
+  const x: Act = { act, turn: untracked(agentsById)[id]?.turn ?? 0 };
+  acts.update((m) => ({ ...m, [id]: x }));
+  setTimeout(() => endAct(id, x), ACT_MS[act]);
+  if ((await go()) === undefined) endAct(id, x);
+}
+function settleAct(a: Agent) {
+  const x = untracked(acts)[a.id];
+  if (x && (x.act === "resume" ? a.state !== "ended" : (a.state !== "working" && a.state !== "starting") || a.turn !== x.turn)) endAct(a.id, x);
+}
+/** Stops its turn. */
+export const interrupt = (id: string) => acting("stop", id, () => run("Couldn't stop", id, async (api) => (await api.interrupt(id)) ?? null));
 export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => run("Couldn't answer", id, (api) => api.pressKeys(id, keys, option, text, question));
 export const stopAgent = (id: string) => run("Couldn't stop", id, (api) => api.stop(id));
-export const resumeAgent = (id: string) => run("Couldn't resume", id, (api) => api.resume(id));
+export const resumeAgent = (id: string) => acting("resume", id, () => run("Couldn't resume", id, async (api) => (await api.resume(id)) ?? null));
 /** Once this chat is no longer the open one (its page may still be sliding away). */
 export function whenClosed(id: string, then: () => void) {
   let left = 40;
@@ -1145,7 +1282,7 @@ async function change<T>(what: string, id: string, fn: (api: MacApi) => Promise<
     return (await fn(api)) ?? null;
   } catch (e) {
     const old = (e as { kind?: string })?.kind === "phone_refused";
-    toast(old ? `${what}: update Shepherd on ${untracked(several) ? untracked(() => macNameOf(id)) : "your Mac"} first.` : `${what}: ${untracked(() => errorText(e, id))}`, "error");
+    toast(old ? `${what}: update Shepherd on ${untracked(() => macNameOf(id))} first.` : `${what}: ${untracked(() => errorText(e, id))}`, "error");
     return undefined;
   }
 }

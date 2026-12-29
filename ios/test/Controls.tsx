@@ -18,6 +18,7 @@ export function Controls() {
       <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
       <Text class="text-[1px] opacity-0">{`send: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").pop()?.p ?? null)}`}</Text>
       <Text class="text-[1px] opacity-0">{`keys: ${JSON.stringify(calls().filter((c) => c.m === "agents.keys").pop()?.p ?? null)}`}</Text>
+      <Text class="text-[1px] opacity-0">{`answers: ${JSON.stringify(calls().filter((c) => c.m === "agents.keys").map((c) => c.p.option))}`}</Text>
       <Text class="text-[1px] opacity-0">{`paired: ${pairedWith() ?? "-"}`}</Text>
       <Control label="Play offline" run={() => mac?.goOffline()} />
       <Control label="Play an older Studio" run={() => fakes.Studio && (fakes.Studio.old = true)} />
@@ -47,6 +48,17 @@ export function Controls() {
           const t = setInterval(() => (++n > 40 ? clearInterval(t) : fakes.Laptop?.set("a1", { activityMs: Date.now() })), 200);
         }}
       />
+      <Control label="Play slow answers" run={() => fakes.Studio && (fakes.Studio.slowMs = 600)} />
+      <Control label="Play the next fails" run={() => fakes.Studio && (fakes.Studio.failsNext = true)} />
+      <Control label="Play slow dialing" run={() => fakes.Studio && (fakes.Studio.dialMs = 1500)} />
+      <Control label="Play choices" run={() => fakes.Studio?.choices()} />
+      <Control label="Play question 1" run={() => fakes.Studio?.asksInWords(1)} />
+      <Control label="Play question 2" run={() => fakes.Studio?.asksInWords(2)} />
+      <Control label="Play login ended" run={() => fakes.Studio?.set("a1", { state: "ended" })} />
+      <Control label="Play parser rests" run={() => fakes.Studio?.set("buildbox:b1", { state: "idle", activity: undefined })} />
+      <Control label="Play Studio's login is Shepherd's" run={() => fakes.Studio?.set("a1", { dispatched: true })} />
+      <Control label="Play a worker waits" run={() => fakes.Laptop?.worker({ waitsFor: { kind: "shell", n: 1 } } as never)} />
+      <Control label="Play a worker fails" run={() => fakes.Laptop?.worker({ state: "error" })} />
       <Control label="Play slow pairing" run={() => (slowPairing.on = true)} />
       <Text class="text-[1px] opacity-0">{`mids: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.queue").map((c) => c.p.mid))}`}</Text>
       <Text class="text-[1px] opacity-0">{`sent: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.create" || c.m === "agents.queue").map((c) => [c.mac, c.p.id ?? c.p.machine ?? "", c.p.text ?? c.p.cwd]))}`}</Text>

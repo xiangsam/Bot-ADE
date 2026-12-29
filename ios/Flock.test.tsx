@@ -16,6 +16,11 @@ test("several Macs make one card: the counts together, who asks first, else the 
   const x = { ...b, rows: [{ title: "Deploy", ask: "Wants to run a command", agent: "B/box:77" }], working: 0 };
   const y = { ...b, rows: [{ title: "Deploy", ask: "Wants to run a command", agent: "A/buildbox:77" }], working: 0 };
   expect([mergeCards([x, y], NOW)!.needs, mergeCards([x, y], NOW)!.rows.length]).toEqual([1, 1]);
+  // A closed laptop's work leaves the card while another Mac's news is fresh; what it asked stays.
+  const shut = { at: NOW - 40 * 60_000, needs: 1, working: 2, rows: [{ title: "Old question", ask: "Has a question for you", agent: "C/1" }, { title: "Old work", since: NOW - 9e6, agent: "C/2" }] };
+  expect([mergeCards([a, shut], NOW)!.working, mergeCards([a, shut], NOW)!.rows.map((r) => r.title)]).toEqual([2, ["Old question", "Port the parser", "Docs"]]);
+  // Alone it stays as it was: iOS says how old it is.
+  expect(mergeCards([shut], NOW)!.working).toBe(2);
   // One that waits: a press goes to it. Several at work: home.
   expect(readOpenLink(both.link!)).toBe("B/2");
   expect(readOpenLink(mergeCards([a], NOW)!.link!)).toBe("");
@@ -44,4 +49,12 @@ test("such a link opens that chat, over whatever shows; one without an agent goe
   await app.press("label:Settings");
   await app.openWithUrl(openLink());
   await app.waitFor("label:Shepherd's threads");
+});
+
+test("Answer on the lock screen waits for that agent's own Mac, not the first to connect", async () => {
+  const app = await open("test/TwoMacsHarness.tsx");
+  await app.waitFor("label:Connected to Studio and Laptop");
+  await app.openWithUrl(openLink(`${"A".repeat(43)}/nobody`));
+  // One no Mac has: said, not a page that does nothing.
+  await app.waitFor("text:That agent is gone.");
 });

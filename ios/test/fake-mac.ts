@@ -119,6 +119,7 @@ export const callNames = () => calls().map((c) => c.m);
 export const vault = memoryVault();
 
 type Fn = (d: any) => void;
+const SLOWED = new Set(["agents.queue", "agents.keys", "agents.interrupt", "agents.resume", "agents.release", "inbox.markDecision"]);
 
 /** The fake Macs by name, and those whose link was closed. */
 export const fakes: Record<string, FakeMac> = {};
@@ -147,6 +148,13 @@ export class FakeMac implements MacLink {
   startFails = false;
   /** From before a phone could change an agent's mode and effort. */
   old = false;
+  /** How long it takes over what a person waits for: an answer, a queued message, Stop, Resume … */
+  slowMs = 0;
+  /** The next of those fails, after that long. */
+  failsNext = false;
+  /** How long a dial takes. */
+  dialMs = 20;
+  #queued = 0;
   /** Goes offline once its folders were asked for. */
   leaves = false;
 
@@ -175,7 +183,7 @@ export class FakeMac implements MacLink {
   }
   kick() {
     this.kicks++;
-    if (this.#st.state === "offline") setTimeout(() => this.goOnline(), 20);
+    if (this.#st.state === "offline") setTimeout(() => this.goOnline(), this.dialMs);
   }
   close() {
     closed.update((l) => [...l, this.name]);
@@ -197,6 +205,20 @@ export class FakeMac implements MacLink {
   plan() {
     this.agents.push(agent({ id: "a4", title: "Release script", provider: "agy", providerLabel: "Antigravity" }));
     this.#update("a4", { state: "blocked", statusMsg: "Approve plan", prompt: { question: "Approve this plan?", options: [{ label: "Approve and start", keys: ["plan:approve"] }, { label: "Ask for changes", keys: ["plan:change"], input: true }] } });
+  }
+  /** It asks for several of a list; the ticks are in the card, as the CLI draws them. */
+  choices() {
+    this.#update("a1", { state: "blocked", statusMsg: "Which checks?", prompt: { question: "Which checks?", options: ["Lint", "Types", "Tests"].map((label, i) => ({ label, keys: [String(i + 1)], checked: false })), submit: { label: "Submit", keys: ["down", "enter"] } } });
+  }
+  /** It asks something one can answer in words; `n`: which question. */
+  asksInWords(n: number) {
+    this.#update("a1", { state: "blocked", statusMsg: "A name?", prompt: { question: `Question ${n}: a name?`, options: [{ label: "Atlas", keys: ["1"] }, { label: "Type something", keys: ["2"], input: true }] } });
+  }
+  /** The worker its Shepherd sent out (LAPTOP_CHATS), as it stands. */
+  worker(p: Partial<Agent>) {
+    const id = "0a1b2c3d";
+    if (!this.#agent(id)) this.agents.push(agent({ id, title: "Cache warmer", dispatched: true, by: "bot1" }));
+    this.#update(id, p);
   }
   goOffline() {
     this.#set({ state: "offline", since: Date.now(), error: "Couldn't reach the relay.", retryAt: Date.now() + 8_000 });
@@ -253,6 +275,12 @@ export class FakeMac implements MacLink {
       await new Promise((res) => setTimeout(res, 900));
       throw Object.assign(new Error("The CLI didn't start."), { kind: "failed" });
     }
+    if (SLOWED.has(m)) {
+      const fails = this.failsNext;
+      this.failsNext = false;
+      if (this.slowMs) await new Promise((res) => setTimeout(res, this.slowMs));
+      if (fails) throw Object.assign(new Error("timeout"), { kind: "timeout" });
+    }
     if (m === "projects.list" && this.slow) await new Promise((res) => setTimeout(res, 600));
     if ((m === "agents.send" || m === "agents.queue") && this.loses) {
       this.loses = false;
@@ -284,7 +312,9 @@ export class FakeMac implements MacLink {
         case "agents.seen":
         case "agents.interrupt":
         case "agents.stop":
+          return null;
         case "agents.resume":
+          setTimeout(() => this.#update(id, { state: "idle" }), 300);
           return null;
         case "agents.discard": {
           const gone = this.agents.some((a) => a.id === id && a.blank);
@@ -308,8 +338,11 @@ export class FakeMac implements MacLink {
           }, 20);
           return null;
         }
-        case "agents.queue":
-          return { key: "q1" };
+        case "agents.queue": {
+          const key = `q${++this.#queued}`;
+          setTimeout(() => this.#agent(id) && this.#update(id, { queued: [...(this.#agent(id).queued ?? []), { key, text: String(p.text), images: [], ms: Date.now() }] }), 80);
+          return { key };
+        }
         case "agents.setMode":
         case "agents.setEffort":
           // (A Mac from before these refuses them.)
@@ -339,9 +372,15 @@ export class FakeMac implements MacLink {
           this.decisions = { ...this.decisions, [String(p.key)]: p.read ? Date.now() : -Date.now() };
           setTimeout(() => this.emit("inbox.decisions", { read: this.decisions }), 10);
           return this.decisions;
-        case "agents.keys":
+        case "agents.keys": {
+          const card = this.#agent(id).prompt;
+          if (card?.submit && p.option !== card.submit.label) {
+            setTimeout(() => this.#update(id, { prompt: { ...card, options: card.options.map((o) => (o.label === p.option ? { ...o, checked: !o.checked } : o)) } }), 150);
+            return null;
+          }
           setTimeout(() => this.#update(id, { state: "working", prompt: null, statusMsg: undefined }), 20);
           return null;
+        }
         case "agents.rename":
           this.#update(id, { title: String(p.title) });
           return null;

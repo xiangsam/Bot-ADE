@@ -33,6 +33,7 @@ export interface NewsAgent {
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   prompt?: { question?: string; submit?: unknown; options?: unknown[] } | null;
   workingSinceMs?: number;
+  activityMs?: number;
   machine?: string;
   machineState?: string;
 }
@@ -137,15 +138,22 @@ export interface Card {
   working: number;
   /** The ones to name, three at most: who asks, then who has worked the longest. */
   rows: CardRow[];
+  /** With nobody at work or waiting: when the last one stopped. */
+  ended?: number;
   /** The first of them, for an app from before `rows`. */
   front?: Omit<CardRow, "agent">;
 }
-export interface CardRow { agent: string; title: string; place?: string; ask?: string; since?: number }
+/** `ask`: it waits for the user, or `failed`; `since`: at work; `wait`: it replied, and this still runs. */
+export interface CardRow { agent: string; title: string; place?: string; ask?: string; failed?: true; since?: number; wait?: string }
+const waitWords = (w: NewsAgent["waitsFor"]) => (!w ? undefined : `Waiting on ${w.n > 1 ? w.n : "a"} ${w.kind === "shell" ? "shell" : "sub-agent"}${w.n > 1 ? "s" : ""}`);
+const atWork = (a: NewsAgent) => a.state === "working" || a.state === "starting";
 const CARD_ROWS = 3;
 export function cardOf(list: Iterable<NewsAgent>, now: number): Card {
   const needs: NewsAgent[] = [];
   const working: NewsAgent[] = [];
+  let ended = 0;
   for (const a of list) {
+    if (!silent(a)) ended = Math.max(ended, a.activityMs ?? 0);
     if (silent(a) || a.machineState === "offline") continue;
     const m = markOf(a);
     if (m.startsWith("needs:") || m === "error") needs.push(a);
@@ -157,11 +165,11 @@ export function cardOf(list: Iterable<NewsAgent>, now: number): Card {
     agent: a.id,
     title: name(a),
     ...(place(a) ? { place: clip(place(a), 40) } : {}),
-    ...(asks ? { ask: (a.state === "error" ? "Stopped with an error" : decides(a) ? CHOOSE : askWords(a.prompt)).replace(/\.$/, "") } : a.workingSinceMs ? { since: a.workingSinceMs } : {}),
+    ...(asks ? { ask: (a.state === "error" ? "Stopped with an error" : decides(a) ? CHOOSE : askWords(a.prompt)).replace(/\.$/, ""), ...(a.state === "error" ? { failed: true as const } : {}) } : atWork(a) ? (a.workingSinceMs ? { since: a.workingSinceMs } : {}) : a.waitsFor ? { wait: waitWords(a.waitsFor) } : {}),
   });
   const rows = [...needs.map((a) => row(a, true)), ...working.map((a) => row(a, false))].slice(0, CARD_ROWS);
   const { agent: _a, ...front } = rows[0] ?? {};
-  return { at: now, needs: needs.length, working: working.length, rows, ...(rows[0] ? { front: front as Card["front"] } : {}) };
+  return { at: now, needs: needs.length, working: working.length, rows, ...(!rows.length && ended ? { ended } : {}), ...(rows[0] ? { front: front as Card["front"] } : {}) };
 }
 /** The app icon's number: who waits, and what is finished and not looked at. */
 export const badgeOf = (list: Iterable<NewsAgent>, managed: (a: NewsAgent) => boolean): number => {

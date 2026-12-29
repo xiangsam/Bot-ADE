@@ -10,7 +10,8 @@ import { NewAgentSheet } from "./screens/NewAgent";
 import { MacPage, Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 import { restoreAppearance } from "./platform/appearance";
-import { heardAll, openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
+import { openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts, macs, macName, toast } from "./store";
+import { macOf } from "./lib/ids";
 import { ShepherdAvatar } from "./ui/Icon";
 import { LIST_WIDTH, hideList, listBeside, listHidden, restoreLayout, wide } from "./ui/layout";
 import { Dot, Empty, SmallButton, Waiting as Loading } from "./ui/parts";
@@ -75,15 +76,25 @@ function Main() {
       if (top() !== "pair") stack.push("pair");
     });
   });
-  // From a notification or the lock screen: that chat, once its Mac has said it is there (or home).
+  // From a notification or the lock screen: that chat, once its own Mac has said it is there (or home). One
+  // that is slow to connect is waited for, and said to be; other Macs have no say in it.
+  const waitedFor = signal<string | null>(null);
   effect(() => {
     const to = openAsked();
-    if (to === null || (to && !agentOf(to) && !heardAll())) return;
+    if (to === null) return;
+    const mac = to ? macs().find((m) => m.key === macOf(to)) : undefined;
+    if (to && !agentOf(to) && mac && !mac.heard() && waitedFor() !== to) {
+      const say = setTimeout(() => toast(`Opening from ${macName(mac)}…`), 600);
+      const enough = setTimeout(() => waitedFor.set(to), 10_000);
+      return () => (clearTimeout(say), clearTimeout(enough));
+    }
     openAsked.set(null);
     untracked(() => {
+      waitedFor.set(null);
       newOpen.set(false);
-      if (to && agentOf(to)) stack.setRoutes(["home", `chat:${to}`]);
-      else if (!to) stack.setRoutes(["home"]);
+      if (to && agentOf(to)) return stack.setRoutes(["home", `chat:${to}`]);
+      stack.setRoutes(["home"]);
+      if (to) toast(mac && !mac.heard() ? `${macName(mac)} is offline` : "That agent is gone.", "error");
     });
   });
   return (

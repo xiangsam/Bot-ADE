@@ -8,7 +8,7 @@ import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, several, shepherdOf, statusOf, threads, type ThreadRow } from "../store";
+import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threads, type ThreadRow } from "../store";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/kit";
 import { Bubble, Dot, TextButton, Waiting } from "../ui/parts";
@@ -16,7 +16,8 @@ import { FileChips } from "../ui/Files";
 import { quoteOf, splitQuote } from "../lib/quotes";
 import { createLatest, Latest } from "../ui/Latest";
 import { copy, Markdown } from "../ui/Reply";
-import { Spinner } from "../ui/Status";
+import { Spinner, StatusMark } from "../ui/Status";
+import { says, stands } from "../lib/stands";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -40,7 +41,7 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
   });
   cleanup(() => openDecisions.set({}));
   const workers = computed(() => Object.values(agentsById()).filter((a) => a.role !== "bot").map((a) => ({ id: a.id, title: a.title })));
-  const queued = computed(() => threads().flatMap((t) => (agentOf(t.id)?.queued ?? []).map((q) => ({ t, q }))));
+  const queued = computed(() => threads().flatMap((t) => queuedRows(t.id).map((q) => ({ t, q }))));
   // (By what its CLI does: a choice it asks for is a bubble of its own here.)
   const busy = computed(() => threads().filter((t) => statusOf(t.id).state === "online").filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
   // A thread opens its chat. A Shepherd at work is only said; one that waits can be answered.
@@ -153,6 +154,22 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: 
   );
 }
 
+/** A worker a reply sent out: how it stands, and its name. None: it is archived. */
+function WorkerLine(props: { a?: Agent; onOpen: () => void }) {
+  const st = () => (props.a ? stands(props.a) : undefined);
+  const word = () => (st() ? says(st()!) : "Archived");
+  const ink = () => ({ warning: "text-warning-text", destructive: "text-destructive-text", success: "text-success-text", info: "text-muted-foreground", faint: "text-muted-foreground" })[st()?.role ?? "faint"];
+  return (
+    <View role="button" accessibilityLabel={`Worker ${props.a?.title ?? ""}, ${word()}${props.a ? ". Open" : ""}`} onPress={() => props.a && props.onOpen()} class={`min-h-[44px] flex-row items-center gap-2 ${props.a ? "active:opacity-60" : ""}`}>
+      <If when={st() && st()!.mark !== "none"} else={<Dot tone="off" />}>
+        <StatusMark of={st()!} size={12} />
+      </If>
+      <Text class={`${type.note} shrink-0 ${ink()}`}>{word()}</Text>
+      <Text class={`${type.note} min-w-0 flex-1 text-foreground`} style={{ numberOfLines: 1 }}>{props.a?.title ?? "Worker"}</Text>
+    </View>
+  );
+}
+
 function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; workers: { id: string; title: string }[]; onOpen: (id: string) => void; onReply: (b: InboxBubble) => void }) {
   const read = () => isDecisionRead(props.b.key);
   const worker = (id: string): Agent | undefined => agentOf(id);
@@ -191,15 +208,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
           />
         </If>
         <Each of={props.b.workers} key={(w) => w}>
-          {(w) => (
-            <View role="button" accessibilityLabel={`Worker ${worker(w())?.title ?? ""}, ${worker(w())?.state === "working" ? "Working" : worker(w())?.state === "blocked" ? "Needs you" : worker(w()) ? "Done" : "Archived"}. Open`} onPress={() => worker(w()) && props.onOpen(w())} class={`min-h-[44px] flex-row items-center gap-2 ${worker(w()) ? "active:opacity-60" : ""}`}>
-              <If when={worker(w())?.state === "working"} else={<Dot tone={worker(w())?.state === "blocked" ? "needs" : worker(w()) ? "on" : "off"} />}>
-                <Spinner size={12} role="info" />
-              </If>
-              <Text class={`${type.note} ${worker(w())?.state === "blocked" ? "text-warning-text" : worker(w())?.state === "working" || !worker(w()) ? "text-muted-foreground" : "text-success-text"}`}>{worker(w())?.state === "working" ? "Working" : worker(w())?.state === "blocked" ? "Needs you" : worker(w()) ? "Done" : "Archived"}</Text>
-              <Text class={`${type.note} min-w-0 flex-1 text-foreground`} style={{ numberOfLines: 1 }}>{worker(w())?.title ?? "Worker"}</Text>
-            </View>
-          )}
+          {(w) => <WorkerLine a={worker(w())} onOpen={() => props.onOpen(w())} />}
         </Each>
         <If when={props.b.text}>
           <View class={`-mb-2 flex-row items-center justify-between ${props.b.decision || props.b.ts ? "border-t border-line" : "-mt-1"}`}>

@@ -8,7 +8,6 @@ import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText
 import { foldChat, type Fold, type Folded } from "../lib/folds";
 import { macOf } from "../lib/ids";
 import type { Agent, ChatItem } from "../lib/types";
-import type { LinkStatus } from "../remote/session";
 import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
@@ -73,6 +72,7 @@ import {
   writeTo,
   chatLoading,
   chatMore,
+  dialing,
   chats,
   closeChat,
   interrupt,
@@ -84,10 +84,12 @@ import {
   reconnect,
   renameAgent,
   resumeAgent,
+  resuming,
+  queuedRows,
   sendMessage,
   sending,
   statusOf,
-  stopAgent,
+  stopping,
 } from "../store";
 import { Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { Header, IconButton, Pill, SwitchRow } from "../ui/kit";
@@ -97,6 +99,7 @@ import { Banner, Bubble, Empty, SmallButton, TextButton, Waiting } from "../ui/p
 import { copy, Markdown } from "../ui/Reply";
 import { Spinner, StatusMark } from "../ui/Status";
 import { says, stands } from "../lib/stands";
+import { askStop, away, macAway } from "../ui/Row";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -413,7 +416,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
         )}
       </Each>
       <If when={ended()}>
-        <Banner class="mb-2" text={props.agent().exitReason ?? "This agent has ended."} lines={4} action={<SmallButton label="Resume" onPress={() => void resumeAgent(props.agent().id)} />} />
+        <Banner class="mb-2" text={props.agent().exitReason ?? "This agent has ended."} lines={4} action={<SmallButton label={resuming(props.agent().id) ? "Resuming…" : "Resume"} disabled={resuming(props.agent().id)} onPress={() => void resumeAgent(props.agent().id)} />} />
       </If>
       {/* (Gone: the row under this one says so.) */}
       <If when={target() && to()}>
@@ -440,7 +443,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
           <Text class={`${type.note} text-muted-foreground`}>To Shepherd on</Text>
           <Each of={generals()} key={(g) => g.id}>
             {(g) => {
-              const off = () => (statusOf(g().id).state === "online" ? "" : " (offline)");
+              const off = () => (away(g().id) ? " (offline)" : "");
               return <Pill text={`${short(macNameOf(g().id))}${off()}`} label={`Write to ${shepherdOf(g().id)}${off()}`} selected={g().id === toId()} onPress={() => writeTo(g().id)} />;
             }}
           </Each>
@@ -463,9 +466,8 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
       <View class="rounded-[20px] border border-input bg-field">
         <Input
           accessibilityLabel="Message"
-          placeholder={!to() ? "Message" : online() && working() ? `Queue a message for ${whomShort()}` : `Message ${whomShort()}`}
+          placeholder={!to() ? "Message" : stopping(toId()) ? "Stopping…" : working() ? `Queue a message for ${whomShort()}` : `Message ${whomShort()}`}
           multiline
-          readonly={!online()}
           value={text()}
           onChange={(e) => write(e.value)}
           class={`${type.body} max-h-[160px] min-h-[44px] px-4 pb-1 pt-3 text-foreground`}
@@ -473,11 +475,11 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
         <View class="min-h-[44px] flex-row items-center pl-2 pr-1">
           <View class="min-w-0 flex-1 flex-row items-center">
             <If when={to()}>
-              <Controls agent={() => to()!} off={!online()} />
+              <Controls agent={() => to()!} off={away(toId()) || to()!.machineState === "offline"} />
             </If>
           </View>
           <If when={working() && !text().trim()} else={<RoundAction icon="send" label="Send" disabled={!online() || !text().trim()} onPress={() => void send()} />}>
-            <RoundAction icon="stop" label={props.inbox && several() ? `Stop ${toName()}` : "Stop"} disabled={!online()} onPress={() => void interrupt(toId())} />
+            <RoundAction icon="stop" busy={stopping(toId())} label={stopping(toId()) ? "Stopping…" : props.inbox && several() ? `Stop ${toName()}` : "Stop"} disabled={!online() || stopping(toId())} onPress={() => void interrupt(toId())} />
           </If>
         </View>
       </View>
@@ -487,12 +489,14 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
 }
 
 /** Send or Stop: a dark disc when there is something to do, else a soft one; a finger's room around it. */
-function RoundAction(props: { icon: "send" | "stop"; label: string; disabled: boolean; onPress: () => void }) {
+function RoundAction(props: { icon: "send" | "stop"; label: string; disabled: boolean; busy?: boolean; onPress: () => void }) {
   return (
     <View role="button" accessibilityLabel={props.label} accessibilityState={{ disabled: props.disabled }} onPress={() => !props.disabled && props.onPress()} class={`h-[44px] w-[44px] items-center justify-center ${props.disabled ? "" : iconPressClass}`}>
       <View class={`h-[32px] w-[32px] items-center justify-center rounded-full ${props.disabled ? "bg-selection" : props.icon === "stop" ? "bg-foreground dark:bg-selection" : "bg-foreground"}`}>
         {/* (Stop is lit as long as the agent works: in the dark, quietly.) */}
-        <Icon name={props.icon} size={props.icon === "stop" ? 12 : 16} weight={2.2} tint={tint(props.disabled ? "faint" : props.icon === "stop" && colorScheme() === "dark" ? "foreground" : "background")} />
+        <If when={props.busy} else={<Icon name={props.icon} size={props.icon === "stop" ? 12 : 16} weight={2.2} tint={tint(props.disabled ? "faint" : props.icon === "stop" && colorScheme() === "dark" ? "foreground" : "background")} />}>
+          <Spinner size={16} />
+        </If>
       </View>
     </View>
   );
@@ -585,7 +589,7 @@ function ActionsMenu(props: { agent: Agent; onLeave: () => void }) {
     { id: "pin", label: a().pinned ? "Unpin" : "Pin", icon: a().pinned ? "pin.slash" : "pin" },
     { id: "unread", label: "Mark as Unread", icon: "circlebadge" },
     ...(!a().role ? [isManaged(a().id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a().id)}`, icon: "hand.raised" } : { id: "handOver", label: `Hand Over to ${shepherdOf(a().id)}`, icon: "dog" }] : []),
-    { id: "end", label: "", inline: true, items: [a().state === "ended" ? { id: "resume", label: "Resume", icon: "play" } : { id: "stop", label: "Stop Agent", icon: "stop.circle", destructive: true }] },
+    { id: "end", label: "", inline: true, items: [a().state === "ended" ? { id: "resume", label: "Resume", icon: "play" } : { id: "stop", label: "Stop Agent…", icon: "stop.circle", destructive: true }] },
   ];
   return (
     <MenuButton items={items()} title={isGeneral(a().id) && several() ? shepherdOf(a().id) : undefined} accessibilityLabel="Agent Actions" onSelect={(e) => void act(a(), e.id, props.onLeave)} class="h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed">
@@ -612,7 +616,7 @@ async function act(a: Agent, action: string, leave: () => void) {
     case "takeBack":
       return takeBack(a.id);
     case "stop":
-      return void stopAgent(a.id);
+      return void askStop(a);
     case "resume":
       return void resumeAgent(a.id);
   }
@@ -706,32 +710,36 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     const where = a.role === "bot" ? (several() ? `Shepherd on ${short(macNameOf(a.id), 18)}` : "Shepherd") : `${a.providerLabel} · ${short(machineName(a.machine), 16)}`;
     return `${where} · ${says(stands(a))}`;
   };
-  const cut = () => statusOf(agent()?.id ?? props.id).state !== "online";
+  // (A drop that is over in a moment changes nothing here: Row.tsx ▸ macAway. A machine's too.)
+  const cut = () => away(agent()?.id ?? props.id);
+  const machineGone = signal(untracked(() => agent()?.machineState === "offline"));
+  const machineOff = computed(() => agent()?.machineState === "offline");
+  let brief: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    clearTimeout(brief);
+    if (!machineOff()) machineGone.set(false);
+    else if (!untracked(machineGone)) brief = setTimeout(() => machineGone.set(true), 2000);
+  });
+  cleanup(() => clearTimeout(brief));
   const loaded = () => (inbox() ? generals().some((g) => chats()[g.id]?.length) : items().length > 0);
   const own = () => macs().find((m) => m.key === macOf(agent()?.id ?? props.id));
-  const away = () => macs().filter((m) => m.status().state !== "online" && m.status().state !== "connecting");
+  const missing = () => macs().filter((m) => macAway(m) && m.status().state !== "connecting");
   /** The Macs that Try Again reaches for: not one that refuses this device, or speaks another version. */
-  const lost = () => (cut() ? [own()] : inbox() ? away() : []).filter((m) => m?.status().state === "offline") as Mac[];
-  /** Tried again, until the link says how that went. */
-  const trying = signal<LinkStatus[]>([]);
-  const dialing = () => own()?.status().state === "connecting" || lost().some((m) => trying().includes(m.status()));
-  const tryAgain = () => {
-    trying.set(lost().map((m) => m.status()));
-    for (const m of lost()) reconnect(m);
-  };
+  const lost = () => (cut() ? [own()] : inbox() ? missing() : []).filter((m) => m?.status().state === "offline") as Mac[];
+  const connecting = () => (cut() && dialing(own()) ? own() : lost().find(dialing));
   const note = () => {
-    if (dialing()) return `Connecting to ${macName(cut() ? own() : lost()[0])}…`;
+    if (connecting()) return `Connecting to ${macName(connecting())}…`;
     if (cut()) {
       const s = own()?.status();
       if (s && s.state !== "offline" && s.error) return s.error;
       return `${macNameOf(agent()?.id ?? props.id)} is offline. ${loaded() ? "Newer messages may be missing." : "This chat loads when it is back."}`;
     }
-    if (agent()?.machineState === "offline") return `${machineName(agent()?.machine)} is offline.`;
-    return inbox() && several() && away().length ? `${listed(away().map(macName))} ${away().length > 1 ? "are" : "is"} offline: newer messages there may be missing.` : "";
+    if (machineGone()) return `${machineName(agent()?.machine)} is offline.`;
+    return inbox() && several() && missing().length ? `${listed(missing().map(macName))} ${missing().length > 1 ? "are" : "is"} offline: newer messages there may be missing.` : "";
   };
-  const offline = () => cut() || agent()?.machineState === "offline";
+  const offline = () => cut() || machineGone();
   /** Read, and there is nothing in it: what to do here. */
-  const blank = () => !!chats()[props.id] && !items().length && !sending()[props.id]?.length && !agent()?.queued?.length && !agent()?.prompt && !agent()?.activity && !!agent();
+  const blank = () => !!chats()[props.id] && !items().length && !sending()[props.id]?.length && !queuedRows(props.id).length && !agent()?.prompt && !agent()?.activity && !!agent();
   // Beside the chat where there is room; else a line over it opens them.
   // A worker's chat keeps the pane of the thread it works for, with itself marked.
   const host = () => (crewOf(props.id).length ? props.id : crewHome(props.id));
@@ -768,14 +776,14 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <If when={note()}>
         <View class="w-full max-w-[820px] self-center px-4 pb-2 pt-1">
           <Banner
-            tone={dialing() ? "plain" : "warning"}
-            busy={dialing()}
-            label={offline() && !dialing() ? "Offline" : note()}
+            tone={connecting() ? "plain" : "warning"}
+            busy={!!connecting()}
+            label={offline() && !connecting() ? "Offline" : note()}
             text={note()}
             lines={4}
             action={
-              <If when={lost().length && !dialing()}>
-                <SmallButton label="Try Again" onPress={tryAgain} />
+              <If when={lost().length && !connecting()}>
+                <SmallButton label="Try Again" onPress={() => lost().forEach((m) => reconnect(m))} />
               </If>
             }
           />
@@ -833,16 +841,17 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
             </View>
           )}
         </Each>
-        <If when={(agent()?.queued?.length ?? 0) > 0}>
+        <If when={queuedRows(props.id).length}>
           <View class="gap-1 px-4 py-1.5">
-            <Each of={agent()?.queued ?? []} key={(q) => q.key}>
+            <Each of={queuedRows(props.id)} key={(q) => q.key}>
               {(q) => (
                 <View class="items-end">
                   <Bubble queued text={splitQuote(q().text).text} quote={splitQuote(q().text).quote} />
                   <View class="flex-row items-center">
                     <Text class={`${type.note} pr-1 text-muted-foreground`}>Queued</Text>
-                    <TextButton label="Edit" onPress={() => void editQueued(props.id, q())} />
-                    <TextButton label="Send Now" onPress={() => void sendQueuedNow(props.id, q())} />
+                    {/* (The Mac has yet to say it has it: nothing to do with it before.) */}
+                    <TextButton label="Edit" disabled={!q().at} onPress={() => q().at && void editQueued(props.id, q().at!)} />
+                    <TextButton label="Send Now" disabled={!q().at} onPress={() => q().at && void sendQueuedNow(props.id, q().at!)} />
                   </View>
                 </View>
               )}

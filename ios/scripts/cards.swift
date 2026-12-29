@@ -17,8 +17,10 @@ let states: [(String, FlockState, Bool)] = [
   ("2-several-ask", .init(at: now, needs: 3, working: 2, rows: [archive, pricing, plan]), false),
   ("3-one-works", .init(at: now, needs: 0, working: 1, rows: [parser]), false),
   ("4-several-work", .init(at: now, needs: 0, working: 4, rows: [docs, parser, tests]), false),
-  ("5-done", .init(at: now, needs: 0, working: 0, rows: []), false),
+  ("5-done", .init(at: now, needs: 0, working: 0, rows: [], ended: ago(3)), false),
   ("6-old", .init(at: ago(52), needs: 1, working: 3, rows: [archive]), true),
+  ("7-failed", .init(at: now, needs: 1, working: 0, rows: [Row(title: "Nightly benchmarks", place: "relay", ask: "Stopped with an error", failed: true)]), false),
+  ("8-waits", .init(at: now, needs: 0, working: 2, rows: [Row(title: "Train the ranker", place: "search", wait: "Waiting on a shell"), parser]), false),
 ]
 
 @main

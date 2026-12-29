@@ -1,40 +1,73 @@
 // The CLI asks: a permission, a question or a plan, answered by a tap over the message field. A permission
 // has its answers side by side, where the thumb is; any other question keeps the CLI's own rows.
-import { computed, effect, keyboardFrame, Scroll, signal, Text, View, windowSize } from "nsh";
+import { computed, effect, keyboardFrame, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { approvalOf, shortCommand } from "../lib/approve";
 import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
 import type { Agent, PromptCard as Card, PromptOption } from "../lib/types";
 import { tapAsked, tapChoice, tapRefused, tapSent } from "../platform/haptics";
-import { chats, pressKeys, statusOf } from "../store";
+import { answerOf, chats, pressKeys, sameQuestion, setAnswer, statusOf } from "../store";
 import { Icon } from "../ui/Icon";
 import { Button, IconButton } from "../ui/kit";
 import { Markdown } from "../ui/Reply";
 import { pressClass } from "../ui/motion";
 import { Dot, TextButton } from "../ui/parts";
 import { tint } from "../ui/theme";
+import { away } from "../ui/Row";
 import { hugeText, type } from "../ui/type";
 
 /** `onAnswered`: an answer has gone to the CLI. */
 export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnswered?: () => void }) {
   const answered = signal<string | null>(null);
-  const typingRow = signal<string | null>(null);
-  const typed = signal("");
   const whole = signal(false);
-  let lastKey = "";
+  /** The card as last drawn: what is still on its way when the chat is left goes on by it. */
+  let last: Card | undefined;
   const card = () => props.card();
+  /** The answer being typed, kept by the store for this question alone. */
+  const typing = () => answerOf(props.agent().id, card().question);
+  const typingRow = () => (typing()?.open && card().options.some((o) => o.label === typing()!.row) ? typing()!.row : undefined);
+  const typed = () => typing()?.text ?? "";
+  const write = (text: string) => typing() && setAnswer(props.agent().id, { ...typing()!, text });
+  /** Its field was opened here, not found open: only then the keyboard comes by itself. */
+  let opened = false;
+
+  /** Ticks as the user set them, over what the card says, until it says the same. */
+  type Tick = { on: boolean; busy: boolean };
+  const ticks = signal<Record<string, Tick>>({});
+  const setTick = (label: string, t: Tick | undefined) => ticks.update(({ [label]: _, ...rest }) => (t ? { ...rest, [label]: t } : rest));
+  const ticked = (o: PromptOption) => ticks()[o.label]?.on ?? !!o.checked;
+  /** The keys of a multi-choice card go one after another: each moves in the CLI's one menu. */
+  let line: Promise<unknown> = Promise.resolve();
+  const inLine = <T,>(go: () => Promise<T>): Promise<T> => {
+    const mine = line.then(go);
+    line = mine.catch(() => {});
+    return mine;
+  };
+  /** Which question this is, counted: what was meant for one before is dropped. */
+  let turn = 0;
+  let failedTicks = 0;
+  /** The rows still at it. */
+  const ticking = new Set<Promise<void>>();
+  let sending = false;
+
   // A different card (the CLI asked again) is answerable again.
   effect(() => {
-    const key = JSON.stringify(props.card());
-    if (key === lastKey) return;
+    const now = props.card();
+    if (last && JSON.stringify(last) === JSON.stringify(now)) return;
     // (A tick redraws the card: the same question.)
-    if (!lastKey || JSON.parse(lastKey).question !== props.card().question) {
+    if (!last || !sameQuestion(last.question, now.question)) {
       tapAsked();
       whole.set(false);
+      turn++;
+      sending = false;
+      ticks.set({});
+    } else {
+      const held = untracked(ticks);
+      for (const o of now.options) if (held[o.label] && !held[o.label].busy && held[o.label].on === !!o.checked) setTick(o.label, undefined);
     }
-    lastKey = key;
-    answered.set(null);
-    typingRow.set(null);
+    last = now;
+    // (An answer still waiting for its ticks: their redraw doesn't make it pressable again.)
+    if (!sending) answered.set(null);
   });
   const items = () => chats()[props.agent().id] ?? [];
   const tool = () => waitingTool(items());
@@ -44,24 +77,78 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
   const approval = computed(() => approvalOf(card(), kind()));
   const answer = async (o: { label: string; keys: string[] }, text?: string) => {
     if (answered() || off()) return;
+    const question = card().question;
+    const id = props.agent().id;
+    const at = turn;
+    const failures = failedTicks;
     answered.set(o.label);
+    sending = true;
     tapSent();
-    const r = await pressKeys(props.agent().id, o.keys, o.label, text, card().question);
-    if (r !== undefined) return props.onAnswered?.();
+    // (After the ticks, those pressed twice too. One that didn't go is no answer to send: it has said so.)
+    await Promise.all(ticking);
+    const r = await inLine(async () => (failures !== failedTicks || at !== turn ? undefined : await pressKeys(id, o.keys, o.label, text, question)));
+    if (at === turn) sending = false;
+    if (r !== undefined) {
+      if (untracked(() => answerOf(id, question))) setAnswer(id, undefined);
+      return props.onAnswered?.();
+    }
+    if (at !== turn) return;
     tapRefused();
     answered.set(null);
+  };
+  /** A tick shows at once. Its row pressed again while the key is on its way goes once more after it. */
+  const tick = async (o: PromptOption) => {
+    const at = turn;
+    const { label } = o;
+    const id = props.agent().id;
+    const on = !ticked(o);
+    tapChoice();
+    if (untracked(ticks)[label]?.busy) return setTick(label, { on, busy: true });
+    let there = !on;
+    setTick(label, { on, busy: true });
+    while (at === turn && untracked(ticks)[label] && untracked(ticks)[label].on !== there) {
+      const now = last!.options.find((x) => x.label === label) ?? o;
+      const r = await inLine(async () => (at !== turn ? undefined : pressKeys(id, now.keys, label, undefined, last!.question)));
+      if (at !== turn) return;
+      if (r === undefined) {
+        // (pressKeys has said why.)
+        failedTicks++;
+        tapRefused();
+        break;
+      }
+      there = !there;
+    }
+    if (at !== turn) return;
+    const mine: Tick = { on: there, busy: false };
+    setTick(label, mine);
+    const says = () => !!last!.options.find((x) => x.label === label)?.checked;
+    // Held until the card says so too, and not for ever: the CLI may have thought otherwise.
+    if (says() === there) setTick(label, undefined);
+    else setTimeout(() => untracked(ticks)[label] === mine && setTick(label, undefined), 4000);
   };
   const choose = (o: PromptOption) => {
     if (off() || answered()) return;
     if (card().submit) {
+      if (o.checked !== undefined) {
+        const t = tick(o).finally(() => ticking.delete(t));
+        return void ticking.add(t);
+      }
+      // (A row without a box: the CLI's own to open.)
       tapChoice();
-      return void pressKeys(props.agent().id, o.keys, o.label, undefined, card().question).then((r) => r === undefined && tapRefused());
+      const [id, question] = [props.agent().id, card().question];
+      return void inLine(() => pressKeys(id, o.keys, o.label, undefined, question)).then((r) => r === undefined && tapRefused());
     }
-    if (o.input) return typingRow.set(typingRow() === o.label ? null : o.label);
+    if (o.input) {
+      const x = typing();
+      opened = true;
+      return setAnswer(props.agent().id, { question: card().question, row: o.label, text: x?.row === o.label ? x.text : "", open: typingRow() !== o.label });
+    }
     void answer(o);
   };
   /** Its Mac or machine is away: there is no one to take the answer. */
   const off = () => statusOf(props.agent().id).state !== "online" || props.agent().machineState === "offline";
+  /** Said so, once it is more than a moment. */
+  const dim = () => away(props.agent().id) || props.agent().machineState === "offline";
   const lines = () => card().question.split("\n\n").filter(Boolean);
   /** At most this much of what the keyboard leaves: the question stays, the rest scrolls under it. */
   const room = () => Math.max(160, (windowSize().height - keyboardFrame().height) * 0.6 - 90);
@@ -73,7 +160,7 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
       accessibilityLabel={p.o.label}
       accessibilityState={{ disabled: !!answered() || off(), selected: answered() === p.o.label }}
       onPress={() => void answer(p.o)}
-      class={`min-h-[50px] items-center justify-center rounded-[14px] px-2 py-2 ${hugeText() ? "" : "flex-1"} ${p.main ? "bg-primary" : "bg-selection"} ${pressClass} ${off() || (answered() && answered() !== p.o.label) ? "opacity-50" : ""}`}
+      class={`min-h-[50px] items-center justify-center rounded-[14px] px-2 py-2 ${hugeText() ? "" : "flex-1"} ${p.main ? "bg-primary" : "bg-selection"} ${pressClass} ${dim() || (answered() && answered() !== p.o.label) ? "opacity-50" : ""}`}
     >
       <Text class={`${type.headline} ${p.main ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>{p.name}</Text>
     </View>
@@ -113,13 +200,13 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
                   <View
                     role="button"
                     accessibilityLabel={o().label}
-                    accessibilityState={{ disabled: !!answered() || off(), selected: answered() === o().label || !!o().checked }}
+                    accessibilityState={{ disabled: !!answered() || off(), selected: answered() === o().label || ticked(o()) }}
                     onPress={() => choose(o())}
-                    class={`min-h-[50px] flex-row items-center gap-3 rounded-[14px] px-3 ${answered() === o().label ? "bg-primary" : "bg-selection"} ${pressClass} ${off() || (answered() && answered() !== o().label) ? "opacity-50" : ""}`}
+                    class={`min-h-[50px] flex-row items-center gap-3 rounded-[14px] px-3 ${answered() === o().label ? "bg-primary" : "bg-selection"} ${pressClass} ${dim() || (answered() && answered() !== o().label) ? "opacity-50" : ""}`}
                   >
                     <If when={card().submit} else={<Text class={`${type.second} min-w-[22px] text-center ${answered() === o().label ? "text-primary-foreground" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>{String(card().options.findIndex((x) => x.label === o().label) + 1)}</Text>}>
-                      <View class={`h-[22px] w-[22px] items-center justify-center rounded-full ${o().checked ? "bg-primary" : "border border-input bg-field"}`}>
-                        <If when={o().checked}>
+                      <View class={`h-[22px] w-[22px] items-center justify-center rounded-full ${ticked(o()) ? "bg-primary" : "border border-input bg-field"}`}>
+                        <If when={ticked(o())}>
                           <Icon name="check" size={12} weight={2.4} tint={tint("primary-foreground")} />
                         </If>
                       </View>
@@ -135,14 +222,14 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
                     <View class="mt-2 flex-row items-center gap-1">
                       <Input
                         accessibilityLabel="Your answer"
-                        autoFocus
+                        autoFocus={opened}
                         value={typed()}
-                        onChange={(e) => typed.set(e.value)}
+                        onChange={(e) => write(e.value)}
                         onSubmit={() => typed().trim() && void answer(o(), typed().trim())}
                         returnKeyType="send"
                         class={`${type.body} min-h-[50px] min-w-0 flex-1 rounded-[10px] border border-input bg-field px-3 text-foreground`}
                       />
-                      <IconButton icon="send" label="Send Answer" disabled={!typed().trim() || off()} onPress={() => void answer(o(), typed().trim())} />
+                      <IconButton icon="send" label="Send Answer" disabled={!typed().trim() || off() || !!answered()} onPress={() => void answer(o(), typed().trim())} />
                     </View>
                   </If>
                 </View>

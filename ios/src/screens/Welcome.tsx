@@ -95,7 +95,7 @@ export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
             <InfoRow label="Fingerprint" value={groupFingerprint(p().preview.fingerprint)} mono last />
           </Section>
           <If when={pendingAgain()}>
-            <Text class={`${type.note} px-8 text-muted-foreground`}>This Mac is already paired. Pairing again replaces that; remove the old one on your Mac, under Paired phones.</Text>
+            <Text class={`${type.note} px-8 text-muted-foreground`}>Already paired. This replaces it. Then remove the old one on your Mac.</Text>
           </If>
           <View class="gap-2 px-4">
             <Button label="Pair" busy={pairing()} onPress={() => void pair()} />

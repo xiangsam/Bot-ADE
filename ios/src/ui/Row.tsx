@@ -72,6 +72,12 @@ function Elbow(props: { last: boolean }) {
   );
 }
 
+/** Stops an agent, once the user says so: from a list or a menu it is easily the wrong one. */
+export async function askStop(a: Agent) {
+  const r = await AlertDialog.show({ title: `Stop ${a.title}?`, description: "Its conversation stays, and you can resume it.", actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "stop", label: "Stop", role: "destructive" }] });
+  if (r.action === "stop") void stopAgent(a.id);
+}
+
 /** What a held (or right-clicked) row offers: the few things done to an agent from outside its chat. */
 function RowMenu(props: { a: () => Agent; children: JSX.Element }) {
   const a = () => props.a();
@@ -85,9 +91,7 @@ function RowMenu(props: { a: () => Agent; children: JSX.Element }) {
     const x = untracked(a);
     if (id === "pin") return void pinAgent(x.id, !x.pinned);
     if (id === "unread") return void markUnread(x.id);
-    // (Asked first: from a list it is easily the wrong one.)
-    const r = await AlertDialog.show({ title: `Stop ${x.title}?`, description: "Its conversation stays, and you can resume it.", actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "stop", label: "Stop", role: "destructive" }] });
-    if (r.action === "stop") void stopAgent(x.id);
+    void askStop(x);
   };
   return <ContextMenu disabled={agentOff(a()) || away(a().id)} items={items()} onSelect={(e) => void choose(e.id)} trigger={props.children} />;
 }

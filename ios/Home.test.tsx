@@ -50,7 +50,13 @@ test("offline: the banner says so with Try Again, Send is off; back online on re
   await app.waitFor("label:Connected to Studio");
   await app.press("Play offline");
   await app.waitFor("text:Try Again");
+  // It says at once that it dials, and still does while it takes its time.
+  await app.press("Play slow dialing");
   await app.press("Try Again");
+  expect(app.shows("text:Connecting to Studio…")).toBe(true);
+  expect(app.shows("text:Try Again")).toBe(false);
+  await app.wait(800);
+  expect(app.shows("text:Connecting to Studio…")).toBe(true);
   await app.waitFor("label:Connected to Studio");
 });
 

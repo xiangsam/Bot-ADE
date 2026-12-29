@@ -58,8 +58,10 @@ async function tellMacs() {
   for (const m of untracked(app.macs)) {
     if (!untracked(m.online)) continue;
     const r = w.on ? await m.register({ token, app: LiveFlock.appId(), sandbox: LiveFlock.sandbox(), done: w.done, card: w.card && LiveFlock.showing() }).catch(() => undefined) : await m.unregister().then(() => undefined, () => undefined);
-    refusals.update((x) => ({ ...x, [m.key]: r && !r.on ? (r.reason ?? "off") : "" }));
+    refusals.update((x) => ({ ...x, [m.key]: !w.on ? "" : !r ? "unknown" : r.on ? "" : (r.reason ?? "off") }));
   }
+  // (Whether its pushes come decides what the card may say.)
+  untracked(showCard);
 }
 
 /** On, from the switch in Settings or the first question: iOS asks the user once. */
@@ -107,7 +109,12 @@ function endCard() {
 function showCard() {
   const w = untracked(wantsSig);
   if (!app || !w.card || untracked(cardSupport) !== "on") return;
-  const s = mergeCards(Object.values(held), Date.now());
+  // A Mac whose pushes can't reach this device can't say either that something has ended: no clock runs for
+  // it, and the card is believed for a shorter while.
+  const told = (k: string) => w.on && !!token && untracked(refusals)[k] === "";
+  const all = Object.entries(held).map(([k, c]) => (told(k) ? c : { ...c, rows: c.rows.map(({ since: _, ...r }) => r) }));
+  const merged = mergeCards(all, Date.now());
+  const s = merged && { ...merged, fresh: Object.keys(held).every(told) ? 30 : 10 };
   const up = LiveFlock.showing();
   if (wasUp && !up) dismissed = true;
   wasUp = up;

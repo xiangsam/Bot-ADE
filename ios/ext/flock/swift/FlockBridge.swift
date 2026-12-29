@@ -3,14 +3,16 @@
 import ActivityKit
 import Foundation
 
-/// How long the card is taken at its word. Later it says how old it is: only a push brings it up to date.
-private let freshFor: TimeInterval = 30 * 60
+/// How long the card is taken at its word (minutes), unless the state says. Later it says how old it is.
+private var freshMinutes = 30.0
 
 private struct Wire: Decodable {
   struct Row: Decodable {
     var title: String
     var place: String?
     var ask: String?
+    var failed: Bool?
+    var wait: String?
     var since: Double?
     var link: String?
   }
@@ -19,20 +21,23 @@ private struct Wire: Decodable {
   var working: Int
   var rows: [Row]
   var link: String?
+  var ended: Double?
+  var fresh: Double?
 }
 
 @available(iOS 16.2, *)
 private func state(_ json: String) -> FlockAttributes.ContentState? {
   guard let data = json.data(using: .utf8), let w = try? JSONDecoder().decode(Wire.self, from: data) else { return nil }
+  freshMinutes = w.fresh ?? 30
   let date = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000) }
-  let rows = w.rows.map { FlockState.Row(title: $0.title, place: $0.place, ask: $0.ask, since: $0.since.map(date), link: $0.link) }
-  return .init(at: date(w.at), needs: w.needs, working: w.working, rows: rows, link: w.link)
+  let rows = w.rows.map { FlockState.Row(title: $0.title, place: $0.place, ask: $0.ask, failed: $0.failed, wait: $0.wait, since: $0.since.map(date), link: $0.link) }
+  return .init(at: date(w.at), needs: w.needs, working: w.working, rows: rows, link: w.link, ended: w.ended.map(date))
 }
 
 @available(iOS 16.2, *)
 private func content(_ s: FlockAttributes.ContentState) -> ActivityContent<FlockAttributes.ContentState> {
   // (Who asks comes before other apps' cards.)
-  ActivityContent(state: s, staleDate: s.at.addingTimeInterval(freshFor), relevanceScore: s.needs > 0 ? 100 : 50)
+  ActivityContent(state: s, staleDate: s.at.addingTimeInterval(freshMinutes * 60), relevanceScore: s.needs > 0 ? 100 : 50)
 }
 
 @available(iOS 16.2, *)

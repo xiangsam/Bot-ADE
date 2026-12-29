@@ -60,10 +60,12 @@ struct Clock: View {
 
 /// Who it is, by shape and colour both: a full amber dot asks, an open blue ring works.
 struct Mark: View {
-  let asks: Bool
+  let row: FlockState.Row
   var body: some View {
     Group {
-      if asks { Circle().fill(Color.needs) } else { Circle().strokeBorder(Color.work, lineWidth: 2) }
+      if row.failed == true { Circle().fill(.red) }
+      else if row.ask != nil { Circle().fill(Color.needs) }
+      else { Circle().strokeBorder(Color.work, lineWidth: row.wait == nil ? 2 : 1).overlay { if row.wait != nil { Circle().fill(Color.work).padding(3) } } }
     }
     .frame(width: 9, height: 9)
   }
@@ -73,10 +75,10 @@ struct LineView: View {
   let row: FlockState.Row
   var body: some View {
     HStack(spacing: 9) {
-      Mark(asks: row.ask != nil)
+      Mark(row: row)
       Text(row.title).font(.subheadline.weight(.medium)).lineLimit(1)
       Spacer(minLength: 8)
-      if let ask = row.ask {
+      if let ask = row.ask ?? row.wait {
         Text(ask).font(.footnote).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
       } else if let since = row.since {
         Clock(since: since).font(.footnote).foregroundStyle(.secondary)
@@ -107,7 +109,7 @@ struct FlockCard: View {
   var body: some View {
     Group {
       if old { quiet(Text("As of \(state.at, style: .time)"), Text(was)) }
-      else if state.over { quiet(Text("All done"), Text("Finished at \(state.at, style: .time)")) }
+      else if state.over { quiet(Text("All done"), state.ended.map { Text("Finished at \($0, style: .time)") }) }
       else if let r = state.only { one(r) }
       else { several }
     }
@@ -123,12 +125,12 @@ struct FlockCard: View {
     if !island { Collie(state: state, old: old, size: size) }
   }
 
-  private func quiet(_ title: Text, _ line: Text) -> some View {
+  private func quiet(_ title: Text, _ line: Text?) -> some View {
     HStack(spacing: 12) {
       dog(40)
       VStack(alignment: .leading, spacing: 2) {
         title.font(.headline)
-        line.font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        if let line { line.font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
       }
       Spacer(minLength: 0)
     }
@@ -146,13 +148,13 @@ struct FlockCard: View {
           Text(ask).font(.subheadline).modifier(Amber()).lineLimit(1)
           if !aside.isEmpty { Text(aside).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
         } else {
-          Text(aside.isEmpty ? "Working" : "Working · \(aside)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+          Text([r.wait ?? "Working", aside].filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         }
       }
       Spacer(minLength: 4)
       if r.ask != nil {
         Pressable(link: r.link) {
-          Text("Answer").font(.subheadline.weight(.semibold)).foregroundStyle(Color.black)
+          Text(r.failed == true ? "Open" : "Answer").font(.subheadline.weight(.semibold)).foregroundStyle(Color.black)
             .padding(.horizontal, 14).frame(height: 34)
             .background(Color.needs, in: Capsule())
         }

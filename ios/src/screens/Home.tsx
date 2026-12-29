@@ -10,7 +10,7 @@ import { AlertDialog, MenuButton, type MenuButtonItem } from "nsh/base";
 import { crewLine, LIST_SECTIONS } from "../lib/crew";
 import { firstLine, listTime } from "../lib/format";
 import { DEVICE } from "../platform/device";
-import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, flock, generals, heardAll, listed, machineName, macName, macNameOf, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, statusOf, threadRows, toast, workerCount, type Mac, type ThreadRow } from "../store";
+import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, dialing, flock, generals, heardAll, listed, machineName, macName, macNameOf, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, statusOf, threadRows, toast, workerCount, type Mac, type ThreadRow } from "../store";
 import { TopFade } from "../ui/Fade";
 import { Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
 import type { Mood } from "../ui/shepherd";
@@ -44,6 +44,7 @@ function LinkBanner(props: { mac: Mac }) {
   const name = () => macName(props.mac);
   /** What went wrong, and what to do about it. */
   const says = (): [text: string, note?: string] => {
+    if (dialing(props.mac)) return [`Connecting to ${name()}…`];
     switch (s().state) {
       case "revoked":
         return [`This ${DEVICE} was removed from ${name()}`, "Forget the Mac in Settings, then pair again."];
@@ -63,10 +64,10 @@ function LinkBanner(props: { mac: Mac }) {
       label={`Connection: ${says()[0]}`}
       text={says()[0]}
       note={says()[1]}
-      busy={s().state === "connecting"}
-      tone={s().state === "connecting" ? "plain" : s().state === "identity_changed" ? "danger" : "warning"}
+      busy={dialing(props.mac)}
+      tone={dialing(props.mac) ? "plain" : s().state === "identity_changed" ? "danger" : "warning"}
       action={
-        <If when={s().state === "offline"}>
+        <If when={s().state === "offline" && !dialing(props.mac)}>
           <SmallButton label="Try Again" says={several() ? `Try Again: ${name()}` : undefined} onPress={() => reconnect(props.mac)} />
         </If>
       }
@@ -86,7 +87,7 @@ async function askNewThread(nav: Nav) {
   const from = nav.page();
   const r = await AlertDialog.show({
     title: "New Thread",
-    description: "A project's name makes that project's thread.",
+    description: "Use a project's name to make its thread.",
     input: { defaultValue: "", placeholder: "Thread name" },
     actions: [
       { id: "cancel", label: "Cancel", role: "cancel" },

@@ -1,6 +1,6 @@
 // Answering an agent: a permission's answers side by side only where they are beyond doubt, a long command
 // folded, a typed answer alone with the keyboard, and the next one that waits.
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App } from "nsh/test";
 import { approvalOf, shortCommand } from "./src/lib/approve";
 import type { PromptCard } from "./src/lib/types";
 
@@ -54,4 +54,89 @@ test("Allow answers with the CLI's own option; then the next one that waits is a
   await app.press("label:/^Next: /");
   await app.waitFor("text:Which region first?");
   await app.waitFor("label:Europe");
+});
+
+const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
+const answers = (app: App): string[] => JSON.parse(readout(app, "answers"));
+const asking = async (play: string) => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press(play);
+  await app.press("label:Fix the login form, Needs you");
+  await app.waitFor("label:The agent asks");
+  return app;
+};
+const ticked = (app: App, label: string) => !!app.accessibility(`label:${label}`)?.selected;
+
+test("a typed answer is kept for its question alone: over leaving the chat, not into the next one", async () => {
+  const app = await asking("Play question 1");
+  await app.press("label:Type something");
+  await app.type("label:Your answer", "Meridian");
+  await app.press("label:Home");
+  await app.press("label:Fix the login form, Needs you");
+  await app.waitFor("label:Your answer");
+  expect(app.value("label:Your answer")).toBe("Meridian");
+  // Asked something else: its own field is empty, and Send is off.
+  await app.press("Play question 2");
+  await app.waitFor("text:Question 2: a name?");
+  expect(app.shows("label:Your answer")).toBe(false);
+  await app.press("label:Type something");
+  expect(app.value("label:Your answer")).toBe("");
+  expect(app.enabled("label:Send Answer")).toBe(false);
+  // Given, it is gone; one that didn't go stays.
+  await app.type("label:Your answer", "Polaris");
+  await app.press("Play the next fails");
+  await app.press("label:Send Answer");
+  await app.waitFor("text:Couldn't answer: Studio didn't answer in time");
+  expect(app.value("label:Your answer")).toBe("Polaris");
+  await app.press("label:Send Answer");
+  await app.waitUntil(() => !app.shows("label:The agent asks"));
+  await app.press("Play question 2");
+  await app.press("label:Type something");
+  expect(app.value("label:Your answer")).toBe("");
+});
+
+test("a tick shows at once and holds; pressed again it goes after the first; Submit after both", async () => {
+  const app = await asking("Play choices");
+  await app.press("Play slow answers");
+  await app.press("label:Lint");
+  expect(ticked(app, "Lint")).toBe(true);
+  await app.press("label:Lint");
+  expect(ticked(app, "Lint")).toBe(false);
+  await app.wait(100);
+  expect(answers(app)).toEqual(["Lint"]);
+  await app.press("label:Types");
+  expect(ticked(app, "Types")).toBe(true);
+  await app.press("label:Submit");
+  await app.waitUntil(() => answers(app).length === 4);
+  expect([...answers(app)].sort()).toEqual(["Lint", "Lint", "Submit", "Types"]);
+  expect(answers(app)[3]).toBe("Submit");
+  await app.waitUntil(() => !app.shows("label:The agent asks"));
+});
+
+test("Submit pressed and the chat left at once: the ticks and it still go", async () => {
+  const app = await asking("Play choices");
+  await app.press("Play slow answers");
+  await app.press("label:Lint");
+  await app.press("label:Submit");
+  await app.press("label:Home");
+  await app.waitUntil(() => answers(app).length === 2);
+  expect(answers(app)).toEqual(["Lint", "Submit"]);
+});
+
+test("a tick holds over the card's redraw, and goes back with a reason when it fails", async () => {
+  const app = await asking("Play choices");
+  await app.press("Play slow answers");
+  await app.press("label:Tests");
+  for (let i = 0; i < 30; i++) {
+    expect(ticked(app, "Tests")).toBe(true);
+    await app.wait(40);
+  }
+  await app.press("Play the next fails");
+  await app.press("label:Types");
+  expect(ticked(app, "Types")).toBe(true);
+  await app.waitFor("text:Couldn't answer: Studio didn't answer in time");
+  expect(ticked(app, "Types")).toBe(false);
+  expect(ticked(app, "Tests")).toBe(true);
 });

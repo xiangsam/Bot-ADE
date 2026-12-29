@@ -19,7 +19,7 @@ const openSystem = () => void AppSettings.open().catch(() => {});
 
 /** What each choice tells, in one line under it. */
 const TELLS: Record<Level, string> = {
-  off: "Apple relays them, but never a command or a reply.",
+  off: "Apple sees an agent's name, never its words.",
   needs: "Approvals, choices, errors and reminders.",
   all: "What needs you, and when work finishes.",
 };
@@ -28,7 +28,7 @@ function NotifySection() {
   const now = () => (allowed() === "granted" ? level() : "off");
   /** Why none come though they are on, when a Mac can't send them. */
   const missing = () => {
-    const m = now() === "off" ? undefined : macs().find((x) => refusals()[x.key]);
+    const m = now() === "off" ? undefined : macs().find((x) => ["other_app", "no_certificate"].includes(refusals()[x.key]));
     return m && (refusals()[m.key] === "other_app" ? `${macName(m)}'s push certificate is for another app.` : `${macName(m)} needs a push certificate, in its Settings ▸ Phone.`);
   };
   const choose = async (l: Level) => {

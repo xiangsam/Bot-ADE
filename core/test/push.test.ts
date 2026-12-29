@@ -151,6 +151,30 @@ test("news from before there was a phone doesn't hold the lock screen's card bac
   host.stop();
 });
 
+test("a clock on the lock screen is corrected when that agent stops, though no alert tells of it", async () => {
+  const sent: any[] = [];
+  const home = mkdtempSync(join(dir, "c-"));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  const host = new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => false, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 20, atMacMs: 20, cardMs: 30 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+  host.register("d", { token: TOKEN, card: true, done: false });
+  const two = (state: string) => [agent({ id: "a", title: "Port", state, workingSinceMs: 5, unread: state === "done" }), agent({ id: "b", title: "Tests", state: "working", workingSinceMs: 6 })];
+  host.agents(two("working"), true);
+  host.left("d");
+  await wait(80);
+  assert.equal(sent.length, 0);
+  host.agents(two("done"), false);
+  await wait(120);
+  assert.deepEqual(sent.map((r) => [r.type, r.payload.shepherd.card.rows.map((x: any) => x.title)]), [["background", ["Tests"]]]);
+  host.stop();
+});
+
+test("the card says what fails, what waits, and when the last one stopped", () => {
+  assert.equal(cardOf([agent({ state: "error" })], 9).rows[0].failed, true);
+  const w = cardOf([agent({ state: "done", workingSinceMs: 4, waitsFor: { kind: "agent", n: 2 } })], 9).rows[0];
+  assert.deepEqual([w.wait, w.since], ["Waiting on 2 sub-agents", undefined]);
+  assert.deepEqual([cardOf([agent({ state: "idle", activityMs: 7 }), agent({ id: "x", activityMs: 5 })], 9).ended], [7]);
+});
+
 test("the card and the badge count as the phone's home page does", () => {
   const list = [
     agent({ id: "1", state: "working", workingSinceMs: 5 }),
