@@ -8,8 +8,8 @@ import type { Agent } from "../lib/types";
 import { agentOf, crewGroups, crewHome, crewOf, isGeneral, machineName, several, waiting } from "../store";
 import { TopFade } from "../ui/Fade";
 import { Icon } from "../ui/Icon";
-import { Header } from "../ui/kit";
-import { CREW_WIDTH } from "../ui/layout";
+import { Header, IconButton } from "../ui/kit";
+import { crewWidth, hidePane } from "../ui/layout";
 import { Empty } from "../ui/parts";
 import { AgentRow, Cue, Heading, MoreRow, Row } from "../ui/Row";
 import { tint } from "../ui/theme";
@@ -63,9 +63,13 @@ export function Crew(props: { id: string; onBack?: () => void; backLabel?: strin
 /** The pane beside a chat. */
 export function CrewPane(props: { id: string; selected?: string; onOpen: (id: string) => void }) {
   return (
-    <View accessibilityLabel={crewWord(props.id)} class="border-l border-line pt-[env(safe-area-inset-top)]" style={{ width: CREW_WIDTH }}>
-      <View class="min-h-[52px] justify-center px-5">
-        <Text role="header" class={`${type.headline} text-foreground`}>{crewWord(props.id)}</Text>
+    <View accessibilityLabel={crewWord(props.id)} class="border-l border-line pt-[env(safe-area-inset-top)]" style={{ width: crewWidth() }}>
+      <View class="min-h-[52px] flex-row items-center pl-5 pr-2">
+        <Text role="header" class={`${type.headline} min-w-0 flex-1 text-foreground`} style={{ numberOfLines: 1 }}>{crewWord(props.id)}</Text>
+        {/* (Mirrored: the pane it puts away is at the right.) */}
+        <View class="-scale-x-100">
+          <IconButton icon="sidebar" label={`Hide ${crewWord(props.id)}`} onPress={() => hidePane("crew", true)} />
+        </View>
       </View>
       <TopFade />
       <CrewList id={props.id} selected={props.selected} onOpen={props.onOpen} />

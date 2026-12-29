@@ -93,6 +93,7 @@ import {
 } from "../store";
 import { Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { Header, IconButton, Pill, SwitchRow } from "../ui/kit";
+import { Divider } from "../ui/Divider";
 import { crewBeside, hideList, listHidden, wide } from "../ui/layout";
 import { iconPressClass } from "../ui/motion";
 import { Banner, Bubble, Empty, SmallButton, TextButton, Waiting } from "../ui/parts";
@@ -895,6 +896,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     </View>
     <If when={pane()}>
       <CrewPane id={host()!} selected={host() === props.id ? undefined : props.id} onOpen={(id) => id !== props.id && (host() === props.id ? props.onOpen?.(id) : props.onSwap?.(id))} />
+      <Divider side="crew" label="Workers width" />
     </If>
     </View>
   );

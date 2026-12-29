@@ -13,7 +13,8 @@ import { restoreAppearance } from "./platform/appearance";
 import { openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts, macs, macName, toast } from "./store";
 import { macOf } from "./lib/ids";
 import { ShepherdAvatar } from "./ui/Icon";
-import { LIST_WIDTH, hideList, listBeside, listHidden, restoreLayout, wide } from "./ui/layout";
+import { Divider } from "./ui/Divider";
+import { crewFits, hideList, hidePane, listBeside, listHidden, listWidth, restoreLayout, wide } from "./ui/layout";
 import { Dot, Empty, SmallButton, Waiting as Loading } from "./ui/parts";
 import { allAway } from "./ui/Row";
 import { type } from "./ui/type";
@@ -101,7 +102,7 @@ function Main() {
     <View class="flex-1">
       <View class="flex-1 flex-row">
         <If when={listBeside()}>
-          <View accessibilityLabel="Agents and threads" class="border-r border-line" style={{ width: LIST_WIDTH }}>
+          <View accessibilityLabel="Agents and threads" class="border-r border-line" style={{ width: listWidth() }}>
             <Home nav={nav} />
           </View>
         </If>
@@ -130,7 +131,7 @@ function Main() {
                 <Welcome onBack={() => stack.pop()} onDone={() => stack.remove("pair")} />
               </If>
               <If when={route.startsWith("chat:")}>
-                <Chat id={route.slice(5)} onBack={back()} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} onLeave={() => (stack.routes().length > 1 ? stack.pop() : undefined)} onSwap={(id) => stack.setRoutes(stack.routes().map((r, i) => (i === index() ? (`chat:${id}` as Route) : r)))} onCrew={() => stack.push(`crew:${route.slice(5)}`)} onMove={(id) => stack.setRoutes(stack.routes().includes(`chat:${id}`) ? stack.routes().filter((r) => r !== route) : stack.routes().map((r) => (r === route ? (`chat:${id}` as Route) : r)))} />
+                <Chat id={route.slice(5)} onBack={back()} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} onLeave={() => (stack.routes().length > 1 ? stack.pop() : undefined)} onSwap={(id) => stack.setRoutes(stack.routes().map((r, i) => (i === index() ? (`chat:${id}` as Route) : r)))} onCrew={() => (crewFits() ? hidePane("crew", false) : stack.push(`crew:${route.slice(5)}`))} onMove={(id) => stack.setRoutes(stack.routes().includes(`chat:${id}`) ? stack.routes().filter((r) => r !== route) : stack.routes().map((r) => (r === route ? (`chat:${id}` as Route) : r)))} />
               </If>
               <If when={route === "waiting"}>
                 <Waiting onBack={back()} onOpen={(id) => (wide() ? show(`chat:${id}`) : stack.push(`chat:${id}`))} />
@@ -141,6 +142,9 @@ function Main() {
             </NavPage>
           )}
         </NavStack>
+        <If when={listBeside()}>
+          <Divider side="list" label="List width" />
+        </If>
       </View>
       <NewAgentSheet
         open={newOpen()}
@@ -174,7 +178,7 @@ export function App() {
         <Main />
       </If>
       {/* Under the header, over the page (not the list beside it). */}
-      <View class="absolute right-0 top-0 items-center gap-1 px-4 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "none", left: listBeside() && phase() === "paired" ? LIST_WIDTH : 0 }}>
+      <View class="absolute right-0 top-0 items-center gap-1 px-4 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "none", left: listBeside() && phase() === "paired" ? listWidth() : 0 }}>
         <View class="h-[52px]" />
         <Each of={toasts()} key={(t) => t.id}>
           {(t) => (

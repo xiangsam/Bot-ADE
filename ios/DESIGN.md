@@ -49,7 +49,7 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 - **Heights:** 44 is the least a finger gets (a smaller capsule reaches it with `hitSlop`); 50 for form rows, answers and large buttons; 52 for a page's top; 56 for list rows.
 - **Corners:** 10 for fields, wells and rows; 14 for boxes, banners and buttons; 20 for bubbles, sheets, the message field and what the agent asks; full for capsules.
 - **Icons:** 12 beside a note, 16 in a line, 22 on their own.
-- **Wide windows:** text stays within 720 pt, a chat within 820.
+- **Wide windows:** text stays within 720 pt, a chat within 820. The list and a thread's workers stand beside the chat; their edge (`Divider`, a grip a finger wide) makes them wider, narrower or puts them away, the chat keeps 440 pt, and what was chosen is kept (`src/ui/layout.ts`). A pane put away still says who needs you, in the line over the chat.
 
 ## Parts
 
@@ -59,6 +59,7 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 | `Section` with `NavRow`, `SwitchRow`, `InfoRow`, `ActionRow` | `kit` | anything like a form; at most one footer, one sentence |
 | `Button` | `kit` | the page's one large act |
 | `SmallButton`, `TextButton` | `parts` | an act inside a card, a banner, an empty page |
+| `Divider` | `Divider` | the edge of a side pane |
 | `Segmented` | `Segmented` | two or three views or choices, one word each |
 | `Pick`, `PickList` | `Pick` | one of several: a sheet on a phone, a popover on an iPad |
 | `Banner` | `parts` | what the page says about itself: one line, one button |
