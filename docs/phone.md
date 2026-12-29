@@ -56,6 +56,7 @@ A phone is you, away from the Mac. It can:
 - list agents and Shepherd's threads, and hear when they change;
 - open a chat, page back through it, and get its new rows as they come;
 - send a message, queue one, take it back or send it now, interrupt, and answer a permission prompt or a question;
+- change what runs an agent: its model, its mode (permissions, access or thinking) and its effort;
 - mark an agent seen or unread, rename it, pin it, stop it, and resume it;
 - start Claude Code, Codex, Pi or Antigravity on this Mac or another machine, with the model, mode and effort you choose, as the Mac's New Agent does;
 - start a thread.
@@ -124,6 +125,9 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `agents.unqueue` | `{id, key}` | |
 | `agents.sendQueued` | `{id, key}` | |
 | `agents.interrupt` | `{id}` | |
+| `agents.setMode` | `{id, mode}` | `{mode?, queued?, confirming?}`: a mode by its label ("Plan", "Full Access", "High" for Pi). `queued`: once the turn ends; `confirming`: the CLI asks first, with a card. |
+| `agents.setEffort` | `{id, effort}` | `{effort?, queued?}`: a level's id ("xhigh") |
+| `agents.setPlan` | `{id, on}` | `{plan}`: Codex's Plan mode |
 | `agents.resume` | `{id}` | `Agent` |
 | `agents.stop` | `{id}` | |
 | `agents.seen` / `agents.unread` | `{id}` | |
@@ -143,7 +147,9 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `providers.modes` | `{machine?}` | `{claude: {label, options: [{id, label}]}, …}` |
 | `providers.efforts` | `{machine?}` | the effort levels per harness |
 
-Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt` and `agents.resume`.
+The model has no method of its own: it is a `/model <id>` message (`agents.send`, or `agents.queue` while Codex or Pi works). A Mac from before `agents.setMode`, `agents.setEffort` and `agents.setPlan` refuses them with `phone_refused`.
+
+Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt`, `agents.resume`, `agents.setMode`, `agents.setEffort` and `agents.setPlan`.
 
 Error kinds the phone should know: `phone_refused` (not a phone's to call), `forbidden` (a folder outside the home folder and the known projects), `not_found`, `machine_offline` (the agent's machine is out of reach), `unknown_machine`, `bad_request`.
 

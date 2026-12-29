@@ -78,6 +78,8 @@ export interface Agent {
   firstText?: string;
   /** Some message of the user's has gone to the CLI. */
   sentAny?: boolean;
+  /** Shepherd stopped its CLI after it sat idle; a message wakes it. */
+  asleep?: boolean;
   /** The model and mode it was started with. */
   model?: string;
   modeLabel?: string;

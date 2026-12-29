@@ -24,6 +24,8 @@ Home has two sides. **Threads** is Shepherd's: the Inbox, the project threads an
 
 The look is the Mac app's (`app/DESIGN.md`) at a finger's size: rows with no boxes or lines, the CLI's glyph in its colour while it is active, blue as the only accent, amber for what needs you. The collie in the header is the flock's: its ears go up when someone needs you. A Mac that is connected says nothing.
 
+The message box holds the words and, under them, what runs the agent: its model, how hard it thinks, and its permissions (`src/lib/controls.ts` has the names, levels and rules, the Mac app's). Each opens a list (`src/ui/Pick.tsx`): a sheet on a phone, a popover on an iPad. A pick shows at once and gives way to the Mac's word; one that has to wait for the turn's end is said over the box. New Agent uses the same lists, as pages of its own sheet. An agent's actions are the system's menu, which headless tests can only open with `platform: "macos"`.
+
 iPad: when the window is wide enough (700 pt and a regular size class), Home stays beside the open page (`src/App.tsx`). It is the same navigation stack at every width, so turning the iPad or narrowing the window keeps the chat and what you typed. With room for it, a thread's workers stand beside its chat, as in the Mac's Work pane. The button at the chat's top left puts the list away.
 
 The app reconnects with backoff (1 s, doubling, up to 30 s). It reconnects at once when it comes back to the foreground, when the network returns, after pull to refresh, and when you tap **Try Again**. While it's offline, the banner and chats say so and Send is off.

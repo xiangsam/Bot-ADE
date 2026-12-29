@@ -377,6 +377,15 @@ function onAgents(m: Mac, d: { agents: Agent[]; full?: boolean }) {
     for (const a of d.agents) next[a.id] = a;
     return next;
   });
+  for (const a of d.agents) {
+    turnOver(a);
+    // (Only when the Mac agrees: an update on its way from before the pick isn't its answer.)
+    const p = untracked(picks)[a.id];
+    if (p?.modeLabel && p.modeLabel === a.modeLabel) setPick(a.id, "modeLabel", undefined);
+    if (p?.effort && p.effort === a.effort) setPick(a.id, "effort", undefined);
+    if (p?.modelChoice && p.modelChoice.id === a.modelChoice?.id) setPick(a.id, "modelChoice", undefined);
+    if (p?.plan !== undefined && p.plan === !!a.plan) setPick(a.id, "plan", undefined);
+  }
   if (d.agents.some((a) => a.role === "bot")) refreshThreadsSoon(m);
   for (const a of d.agents) if (a.unread && untracked(() => inView(a.id))) void m.api.seen(a.id).catch(() => {});
 }
@@ -1027,6 +1036,83 @@ export async function createAgent(p: CreateParams): Promise<Agent | string> {
     return untracked(() => errorText(e, p.machine));
   }
 }
+// ---- what runs an agent: its model, mode and effort, changed from its message box ---------------
+/** A pick just made: shown at once over what the Mac says, until the Mac says the same or it doesn't come. */
+type Picks = Partial<Pick<Agent, "modelChoice" | "modeLabel" | "effort" | "plan">>;
+const picks = signal<Record<string, Picks>>({});
+const PICK_MS = 8000;
+const pickTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function setPick<K extends keyof Picks>(id: string, k: K, v: Picks[K] | undefined) {
+  const key = `${id} ${k}`;
+  clearTimeout(pickTimers.get(key));
+  pickTimers.delete(key);
+  picks.update((m) => {
+    const { [k]: _, ...rest } = m[id] ?? {};
+    const next = v === undefined ? rest : { ...rest, [k]: v };
+    const { [id]: __, ...others } = m;
+    return Object.keys(next).length ? { ...others, [id]: next } : others;
+  });
+}
+/** The Mac has it: its own word follows in a moment, and stands from then on. */
+function landPick(id: string, k: keyof Picks) {
+  const key = `${id} ${k}`;
+  clearTimeout(pickTimers.get(key));
+  pickTimers.set(key, setTimeout(() => setPick(id, k, undefined), PICK_MS));
+}
+/** An agent as its controls show it. */
+export const asPicked = (a: Agent): Agent => (picks()[a.id] ? { ...a, ...picks()[a.id] } : a);
+/** What changes once the turn under way ends, in words. */
+export const afterTurn = signal<Record<string, string>>({});
+const setAfter = (id: string, text: string | undefined) => afterTurn.update(({ [id]: _, ...rest }) => (text ? { ...rest, [id]: text } : rest));
+function turnOver(a: Agent) {
+  if (a.state !== "working" && a.state !== "starting" && a.state !== "blocked" && untracked(afterTurn)[a.id]) setAfter(a.id, undefined);
+}
+/** Undefined once it is said that it failed. */
+async function change<T>(what: string, id: string, fn: (api: MacApi) => Promise<T>): Promise<T | null | undefined> {
+  const api = apiAt(id);
+  if (!api) return void toast(`${what}: its Mac is no longer paired.`, "error");
+  try {
+    return (await fn(api)) ?? null;
+  } catch (e) {
+    const old = (e as { kind?: string })?.kind === "phone_refused";
+    toast(old ? `${what}: update Shepherd on ${untracked(several) ? untracked(() => macNameOf(id)) : "your Mac"} first.` : `${what}: ${untracked(() => errorText(e, id))}`, "error");
+    return undefined;
+  }
+}
+/** The model, by the CLI's own /model. Codex and Pi don't take it during a turn: it waits in the queue. */
+export async function pickModel(a: Agent, model: string, label: string) {
+  const going = a.state === "working" || a.state === "starting" || a.state === "blocked";
+  const text = `/model ${model}`;
+  if (going) {
+    const now = a.provider === "claude" || (a.provider === "agy" && a.state === "working");
+    if ((await change("Couldn't change the model", a.id, (api) => (now ? api.send(a.id, text) : api.queue(a.id, text)))) !== undefined) setAfter(a.id, `Switches to ${label} after this turn`);
+    return;
+  }
+  setPick(a.id, "modelChoice", { id: model, label });
+  if ((await change("Couldn't change the model", a.id, (api) => api.send(a.id, text))) === undefined) setPick(a.id, "modelChoice", undefined);
+  else landPick(a.id, "modelChoice");
+}
+export async function pickMode(id: string, mode: string) {
+  setPick(id, "modeLabel", mode);
+  const r = await change("Couldn't change the mode", id, (api) => api.setMode(id, mode));
+  if (r === undefined || r?.queued || r?.confirming || (r?.mode && r.mode !== mode)) setPick(id, "modeLabel", undefined);
+  else landPick(id, "modeLabel");
+  if (r?.queued) setAfter(id, `Switches to ${mode} after this turn`);
+  else if (r?.mode && r.mode !== mode && !r.confirming) toast(`It is in ${r.mode}`);
+}
+export async function pickEffort(id: string, effort: string, label: string) {
+  setPick(id, "effort", effort);
+  const r = await change("Couldn't change the thinking level", id, (api) => api.setEffort(id, effort));
+  if (r === undefined || r?.queued) setPick(id, "effort", undefined);
+  else landPick(id, "effort");
+  if (r?.queued) setAfter(id, `Switches to ${label} after this turn`);
+}
+export async function pickPlan(id: string, on: boolean) {
+  setPick(id, "plan", on);
+  if ((await change("Couldn't change Plan mode", id, (api) => api.setPlan(id, on))) === undefined) setPick(id, "plan", undefined);
+  else landPick(id, "plan");
+}
+
 export async function createThread(title: string, m: Mac): Promise<Agent | undefined> {
   const a = await run("Couldn't make the thread", appId(m.key, ""), (api) => api.createThread(title));
   if (a && current(m)) {

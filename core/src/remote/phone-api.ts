@@ -37,6 +37,11 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
   "agents.unqueue": { keep: ["id", "key"] },
   "agents.sendQueued": { keep: ["id", "key"], act: true },
   "agents.interrupt": { keep: ID, act: true },
+  // What runs it: its mode (permissions, access, Pi's thinking), its effort, Codex's Plan mode. No more
+  // than a phone has anyway: it starts an agent in any of them, and types the CLI's own commands.
+  "agents.setMode": { keep: ["id", "mode"], act: true },
+  "agents.setEffort": { keep: ["id", "effort"], act: true },
+  "agents.setPlan": { keep: ["id", "on"], act: true },
   "agents.resume": { keep: ID, act: true },
   "agents.stop": { keep: ID },
   // A new agent left with no message (the core keeps one that has any).

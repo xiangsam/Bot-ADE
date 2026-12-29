@@ -1,33 +1,62 @@
-// New Agent, in a bottom sheet: which machine (a Mac or one it reaches), which folder (that
-// machine's projects), which CLI (Claude Code, Codex, Pi, Antigravity; never a terminal), its model, mode and
-// effort (that machine's own lists), and the first message.
-import { effect, Scroll, signal, Text, untracked, View } from "nsh";
-import { Input, Sheet } from "nsh/base";
+// New Agent: first what it should do, then who does it (Claude Code, Codex, Pi, Antigravity; never a
+// terminal), then a few rows that say the rest and open a list each: the project and machine, the
+// model, how hard it thinks, and what it may do by itself, from that machine's own lists. Start stays
+// in reach at the bottom. A sheet on a phone, a panel in the middle of an iPad.
+import { effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import type { JSX } from "nsh";
+import { Dialog, Input, Sheet } from "nsh/base";
+import { effortOptions, modeIcon, modelOptions, modeWord, startModes, type Option } from "../lib/controls";
 import type { CreateParams } from "../mac";
 import { PROVIDER_LABEL, type ProviderId } from "../lib/types";
 import { canStart, createAgent, dropBlank, loadProviders, machineName, projectsOn, providerLists, several, startable, startChoices, toast } from "../store";
-import { Button, IconButton, Pill } from "../ui/kit";
+import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
+import { Button, IconButton } from "../ui/kit";
+import { wide } from "../ui/layout";
+import { pressClass } from "../ui/motion";
+import { PickList } from "../ui/Pick";
+import { tint } from "../ui/theme";
 
 type Cli = Exclude<ProviderId, "shell">;
 const CLIS: Cli[] = ["claude", "codex", "pi", "agy"];
 
-function Choices<T extends string>(props: { title: string; options: { id: T; label: string }[]; value: T | undefined; onChange: (v: T | undefined) => void; allowNone?: string }) {
+/** What the sheet shows: the form, or the list one of its rows opened. */
+type Page = "form" | "project" | "machine" | "model" | "effort" | "mode";
+
+/** One of the CLIs, as a tile: its glyph in its colour once chosen. */
+function CliTile(props: { cli: Cli; selected: boolean; onPress: () => void }) {
   return (
-    <View class="gap-2">
-      <Text role="header" class="px-1 text-[13px] font-medium uppercase text-muted-foreground">
-        {props.title}
-      </Text>
-      <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 pr-4">
-        <If when={props.allowNone}>
-          <Pill text={props.allowNone!} label={`${props.title}: ${props.allowNone}`} selected={props.value === undefined} onPress={() => props.onChange(undefined)} />
-        </If>
-        <Each of={props.options} key={(o) => o.id}>
-          {(o) => <Pill text={o().label} label={`${props.title}: ${o().label}`} selected={props.value === o().id} onPress={() => props.onChange(o().id)} />}
-        </Each>
-      </Scroll>
+    <View
+      role="button"
+      accessibilityLabel={`Agent: ${PROVIDER_LABEL[props.cli]}`}
+      accessibilityState={{ selected: props.selected }}
+      onPress={() => props.onPress()}
+      class={`h-[76px] min-w-0 flex-1 items-center justify-center gap-2 rounded-[14px] border ${pressClass} ${props.selected ? "border-primary bg-info-tint" : "border-line bg-card"}`}
+    >
+      <ProviderGlyph provider={props.cli} size={24} active={props.selected} />
+      <Text class={`text-[12px] font-medium ${props.selected ? "text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>{PROVIDER_LABEL[props.cli]}</Text>
     </View>
   );
 }
+
+/** A row that says what is chosen and opens the list to change it. */
+function ChoiceRow(props: { icon: IconName; title: string; value: string; note?: string; last?: boolean; onPress: () => void }) {
+  return (
+    <View role="button" accessibilityLabel={`${props.title}: ${props.value}`} onPress={() => props.onPress()} class="flex-row items-center gap-3 pl-3.5 active:bg-pressed">
+      <View class="w-[22px] items-center">
+        <Icon name={props.icon} size={18} tint={tint("muted-foreground")} />
+      </View>
+      <View class={`min-h-[50px] min-w-0 flex-1 flex-row items-center gap-2 pr-3 ${props.last ? "" : "border-b border-line"}`}>
+        <Text class="text-[16px] text-foreground">{props.title}</Text>
+        <View class="min-w-0 flex-1 items-end">
+          <Text class="text-[16px] text-muted-foreground" style={{ numberOfLines: 1 }}>{props.value}</Text>
+        </View>
+        <Icon name="chevron-right" size={13} tint={tint("faint")} />
+      </View>
+    </View>
+  );
+}
+
+const Group = (props: { children: JSX.Element }) => <View class="overflow-hidden rounded-[14px] border border-line bg-card">{props.children}</View>;
 
 export function NewAgentSheet(props: { open: boolean; onClose: () => void; onStarted: (id: string) => void }) {
   const machine = signal("");
@@ -93,22 +122,40 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
     effort.set(undefined);
   });
   const lists = () => providerLists(machine());
-  const models = () => (lists()?.models[cli()]?.models ?? []).map((m) => ({ id: m.id, label: m.label }));
-  const modes = () => lists()?.modes[cli()]?.options ?? [];
+  const models = () => modelOptions(lists(), cli());
+  const modes = () => startModes(lists(), cli());
   // A Mac or machine from before Antigravity doesn't list its modes, and can't start it.
   const clis = () => CLIS.filter((id) => id !== "agy" || !!lists()?.modes.agy);
-  const efforts = () => {
-    const known = lists()?.models[cli()];
-    const chosen = known?.models.find((m) => m.id === (model() ?? (cli() === "agy" ? known.default : undefined)));
-    // (An Antigravity model listed without levels takes none.)
-    if (cli() === "agy" && chosen && !chosen.efforts?.length) return [];
-    if (chosen?.efforts?.length) return chosen.efforts.map((id) => ({ id, label: id === "xhigh" ? "Extra High" : id.charAt(0).toUpperCase() + id.slice(1) }));
-    return lists()?.efforts[cli()] ?? [];
-  };
+  const efforts = () => effortOptions(lists(), cli(), model());
   // Known only once that machine's lists are here.
   effect(() => {
     if (lists() && !clis().includes(cli())) cli.set("claude");
   });
+  // Another model has other levels.
+  effect(() => {
+    if (effort() && !efforts().some((e) => e.id === effort())) effort.set(undefined);
+  });
+  const page = signal<Page>("form");
+  effect(() => {
+    if (!props.open) page.set("form");
+  });
+  const NONE = "";
+  /** "Default (Opus)": what the CLI takes when nothing is chosen. */
+  const defaultModel = () => {
+    const def = lists()?.models[cli()]?.default;
+    return def ? `Default (${models().find((m) => m.id === def)?.label ?? def})` : "Default";
+  };
+  const withDefault = (label: string, note: string, l: Option[]): Option[] => [{ id: NONE, label, note }, ...l];
+  const named = (l: Option[], id: string | undefined, none: string) => (id ? (l.find((o) => o.id === id)?.label ?? id) : none);
+  const thinks = () => cli() === "pi";
+  const pages = (): Record<Exclude<Page, "form">, { title: string; options: Option[]; value: string; pick: (id: string) => void; empty?: string }> => ({
+    project: { title: "Project", options: folders().map((f) => ({ id: f.path, label: f.name, note: f.path })), value: folder() ?? NONE, pick: (id) => folder.set(id) },
+    machine: { title: "Machine", options: startChoices(machine()).map((m) => ({ id: m.id, label: m.label })), value: machine(), pick: (id) => machine.set(id) },
+    model: { title: "Model", options: withDefault(defaultModel(), `What ${PROVIDER_LABEL[cli()]} starts with`, models()), value: model() ?? NONE, pick: (id) => model.set(id || undefined) },
+    effort: { title: "Thinking", options: withDefault("Default", "The model's own level", efforts()), value: effort() ?? NONE, pick: (id) => effort.set(id || undefined) },
+    mode: { title: modeWord(lists(), cli()), options: withDefault("Default", "As your settings on that computer say", modes()), value: mode() ?? NONE, pick: (id) => mode.set(id || undefined) },
+  });
+  const here = () => pages()[page() as Exclude<Page, "form">];
   // Closed while one starts: the sheet is free for the next, and the late one opens nothing.
   let opening = 0;
   effect(() => {
@@ -152,111 +199,124 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
     prompt.set("");
     props.onStarted(a.id);
   };
-  return (
-    <Sheet
-      open={props.open}
-      onOpenChange={(e) => !e.open && props.onClose()}
-      accessibilityLabel="New Agent"
-      closeOnSwipe
-      popupClass="w-full max-w-[640px] mx-auto rounded-t-[20px] bg-popover pb-[env(safe-area-inset-bottom)] max-h-[92%]"
-      backdropClass="bg-scrim"
-    >
-      <View class="h-[52px] flex-row items-center px-2">
-        <View role="button" accessibilityLabel="Cancel" onPress={() => props.onClose()} class="h-[44px] justify-center px-3">
-          <Text class="text-[17px] text-primary">Cancel</Text>
-        </View>
-        <Text role="header" class="flex-1 text-center text-[17px] font-semibold text-foreground">
-          New Agent
-        </Text>
-        <View class="w-[76px]" />
-      </View>
-      <Scroll ref={(r) => (scroll = r ?? undefined)} class="shrink" contentClass="gap-5 px-4 pb-4" keyboardShouldPersistTaps="handled">
-        <Choices title="Machine" options={startChoices(machine())} value={machine()} onChange={(v) => v && machine.set(v)} />
-        <View class="gap-2">
-          <Text role="header" class="px-1 text-[13px] font-medium uppercase text-muted-foreground">
-            Folder
-          </Text>
-          <View class="overflow-hidden rounded-[12px] border border-line bg-card">
-            <Each of={folders()} key={(f) => f.path}>
-              {(f, i) => (
-                <View
-                  role="button"
-                  accessibilityLabel={`Folder: ${f().name}`}
-                  accessibilityState={{ selected: folder() === f().path }}
-                  onPress={() => folder.set(f().path)}
-                  class={`min-h-[44px] flex-row items-center gap-2 px-4 active:bg-pressed ${i() === folders().length - 1 ? "" : "border-b border-line"}`}
-                >
-                  <View class="min-w-0 flex-1 py-2">
-                    <Text class="text-[16px] text-foreground">{f().name}</Text>
-                    <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {f().path}
-                    </Text>
-                  </View>
-                  <If when={folder() === f().path}>
-                    <Text class="text-[17px] text-primary">✓</Text>
-                  </If>
-                </View>
-              )}
-            </Each>
-            <If when={!folders().length}>
-              <If when={failed() && ready()} else={
-                <Text class="px-4 py-3 text-[15px] text-muted-foreground">{looking() ? "Loading…" : !ready() ? `${machineName(machine())} is offline.` : `No projects on ${machineName(machine())} yet.`}</Text>
-              }>
-                <View role="button" accessibilityLabel="Load Folders Again" onPress={() => tries.set(tries() + 1)} class="min-h-[44px] flex-row items-center gap-2 px-4 active:bg-pressed">
-                  <Text class="min-w-0 flex-1 text-[15px] text-muted-foreground">{`${machineName(machine())}'s folders didn't load.`}</Text>
-                  <Text class="text-[15px] text-primary">Try Again</Text>
-                </View>
-              </If>
-            </If>
-          </View>
-        </View>
-        <Choices title="Agent" options={clis().map((id) => ({ id, label: PROVIDER_LABEL[id] }))} value={cli()} onChange={(v) => v && cli.set(v)} />
-        <If when={models().length}>
-          <Choices title="Model" options={models()} value={model()} onChange={(v) => model.set(v)} allowNone="Default" />
-        </If>
-        <If when={modes().length}>
-          <Choices title={lists()?.modes[cli()]?.label ?? "Mode"} options={modes()} value={mode()} onChange={(v) => mode.set(v)} allowNone="Default" />
-        </If>
-        <If when={efforts().length}>
-          <Choices title="Effort" options={efforts()} value={effort()} onChange={(v) => effort.set(v)} allowNone="Default" />
-        </If>
-        <View class="gap-2">
-          <Text role="header" class="px-1 text-[13px] font-medium uppercase text-muted-foreground">
-            First Message
-          </Text>
-          <Input
-            accessibilityLabel="First message"
-            placeholder="What should it do?"
-            multiline
-            value={prompt()}
-            onChange={(e) => prompt.set(e.value)}
-            class="min-h-[88px] rounded-[12px] bg-field border border-input px-3.5 py-2.5 text-[16px] text-foreground"
-          />
-          <Each of={unstarted()} key="index">
-            {(t, i) => (
-              <View accessibilityLabel={`Not started: ${t().text}`} class="flex-row items-center gap-2 rounded-[12px] bg-danger-tint py-1.5 pl-3 pr-1">
-                <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
-                <View class="min-w-0 flex-1">
-                  <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{t().why ? `Not started: ${t().why}` : "Not started"}</Text>
-                  <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>{t().text}</Text>
-                </View>
-                {/* Changes places with what is typed. */}
-                <View role="button" accessibilityLabel="Use This Message" onPress={() => { const now = prompt(), kept = t().text, at = i(); prompt.set(kept); unstarted.update((l) => (now.trim() ? l.map((x, n) => (n === at ? { text: now } : x)) : l.filter((_, n) => n !== at))); }} class="min-h-[44px] justify-center px-2">
-                  <Text class="text-[14px] font-semibold text-primary">Use</Text>
-                </View>
-                <IconButton icon="close" label="Discard Message" onPress={() => { const at = i(); unstarted.update((l) => l.filter((_, n) => n !== at)); }} />
+  const startLabel = () => (several() && machine() ? `Start on ${machineName(machine())}` : "Start");
+  const Form = () => (
+    <>
+      <Scroll ref={(r) => (scroll = r ?? undefined)} class="flex-1" contentClass="gap-4 px-4 pb-4 pt-1" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+        <Input
+          accessibilityLabel="First message"
+          placeholder="What should it do?"
+          multiline
+          value={prompt()}
+          onChange={(e) => prompt.set(e.value)}
+          class="max-h-[240px] min-h-[112px] rounded-[20px] border border-input bg-field px-4 py-3 text-[17px] leading-[23px] text-foreground"
+        />
+        <Each of={unstarted()} key="index">
+          {(t, i) => (
+            <View accessibilityLabel={`Not started: ${t().text}`} class="flex-row items-center gap-2 rounded-[14px] bg-danger-tint py-1.5 pl-3 pr-1">
+              <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
+              <View class="min-w-0 flex-1">
+                <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{t().why ? `Not started: ${t().why}` : "Not started"}</Text>
+                <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>{t().text}</Text>
               </View>
-            )}
+              {/* Changes places with what is typed. */}
+              <View role="button" accessibilityLabel="Use This Message" onPress={() => { const now = prompt(), kept = t().text, at = i(); prompt.set(kept); unstarted.update((l) => (now.trim() ? l.map((x, n) => (n === at ? { text: now } : x)) : l.filter((_, n) => n !== at))); }} class="min-h-[44px] justify-center px-2">
+                <Text class="text-[14px] font-semibold text-primary">Use</Text>
+              </View>
+              <IconButton icon="close" label="Discard Message" onPress={() => { const at = i(); unstarted.update((l) => l.filter((_, n) => n !== at)); }} />
+            </View>
+          )}
+        </Each>
+        <View class="flex-row gap-2">
+          <Each of={clis()} key={(c) => c}>
+            {(c) => <CliTile cli={c()} selected={cli() === c()} onPress={() => cli.set(c())} />}
           </Each>
         </View>
+        <Group>
+          <If when={failed() && ready()} else={
+            <ChoiceRow
+              icon="folder"
+              title="Project"
+              value={folders().find((f) => f.path === folder())?.name ?? (looking() ? "Loading…" : !ready() ? "Offline" : "None yet")}
+              last={startChoices(machine()).length < 2}
+              onPress={() => folders().length && page.set("project")}
+            />
+          }>
+            <View role="button" accessibilityLabel="Load Projects Again" onPress={() => tries.set(tries() + 1)} class="min-h-[50px] flex-row items-center gap-2 px-3.5 active:bg-pressed">
+              <Text class="min-w-0 flex-1 text-[15px] text-muted-foreground">{`${machineName(machine())}'s projects didn't load.`}</Text>
+              <Text class="text-[15px] text-primary">Try Again</Text>
+            </View>
+          </If>
+          {/* (With one place to start, there is nothing to say.) */}
+          <If when={startChoices(machine()).length > 1}>
+            <ChoiceRow icon="laptop" title="Machine" value={startChoices(machine()).find((m) => m.id === machine())?.label ?? ""} last onPress={() => page.set("machine")} />
+          </If>
+        </Group>
+        <If when={models().length || efforts().length || modes().length}>
+          <Group>
+            <If when={models().length}>
+              <ChoiceRow icon="sparkle" title="Model" value={named(models(), model(), defaultModel())} last={!efforts().length && !modes().length} onPress={() => page.set("model")} />
+            </If>
+            <If when={efforts().length}>
+              <ChoiceRow icon="bars" title="Thinking" value={named(efforts(), effort(), "Default")} last={!modes().length} onPress={() => page.set("effort")} />
+            </If>
+            <If when={modes().length}>
+              <ChoiceRow icon={thinks() ? "bars" : modeIcon(cli(), modes().find((m) => m.id === mode())?.label)} title={modeWord(lists(), cli())} value={named(modes(), mode(), "Default")} last onPress={() => page.set("mode")} />
+            </If>
+          </Group>
+        </If>
         <If when={failure()}>
-          <View accessibilityLabel={`Couldn't start the agent: ${failure()}`} accessibilityLiveRegion="polite" class="flex-row items-center gap-2 rounded-[12px] bg-danger-tint px-3 py-2.5">
+          <View accessibilityLabel={`Couldn't start the agent: ${failure()}`} accessibilityLiveRegion="polite" class="flex-row items-center gap-2 rounded-[14px] bg-danger-tint px-3 py-2.5">
             <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
             <Text class="min-w-0 flex-1 text-[13px] text-foreground">{`Couldn't start the agent: ${failure()}`}</Text>
           </View>
         </If>
-        <Button label={several() && machine() ? `Start on ${machineName(machine())}` : "Start"} busy={busy()} disabled={!folder() || !clis().includes(cli()) || !ready()} onPress={() => void start()} />
       </Scroll>
-    </Sheet>
+      {/* In reach of the thumb, over the keyboard while it shows. */}
+      <View class="px-4 pt-2" style={{ paddingBottom: wide() ? 16 : Math.max(keyboardFrame().height, safeArea().bottom) + 10 }}>
+        <Button label={startLabel()} busy={busy()} disabled={!folder() || !clis().includes(cli()) || !ready()} onPress={() => void start()} />
+      </View>
+    </>
+  );
+  const Body = () => (
+    <View class="flex-1">
+      <View class="h-[52px] flex-row items-center px-2">
+        <View class="w-[88px] items-start">
+          <If when={page() === "form"} else={<IconButton icon="chevron-left" label="Back to New Agent" onPress={() => page.set("form")} />}>
+            <View role="button" accessibilityLabel="Cancel" onPress={() => props.onClose()} class="h-[44px] justify-center px-3">
+              <Text class="text-[17px] text-primary">Cancel</Text>
+            </View>
+          </If>
+        </View>
+        <Text role="header" class="flex-1 text-center text-[17px] font-semibold text-foreground">{page() === "form" ? "New Agent" : here().title}</Text>
+        <View class="w-[88px]" />
+      </View>
+      <If when={page() === "form"} else={
+        <View class="flex-1 pb-[env(safe-area-inset-bottom)]">
+          <PickList
+            options={here().options}
+            value={here().value}
+            onPick={(id) => {
+              here().pick(id);
+              page.set("form");
+            }}
+          />
+        </View>
+      }>
+        <Form />
+      </If>
+    </View>
+  );
+  // From the bottom on a phone; a panel in the middle of an iPad.
+  return (
+    <If when={wide()} else={
+      <Sheet open={props.open} onOpenChange={(e) => !e.open && props.onClose()} accessibilityLabel="New Agent" closeOnSwipe popupClass="h-[92%] w-full rounded-t-[20px] bg-popover" backdropClass="bg-scrim">
+        <Body />
+      </Sheet>
+    }>
+      <Dialog open={props.open} onOpenChange={(e) => !e.open && props.onClose()} accessibilityLabel="New Agent" class="m-auto h-[640px] max-h-[92%] w-[540px] max-w-full overflow-hidden rounded-[20px] bg-popover shadow-2xl" backdropClass="bg-scrim">
+        <Body />
+      </Dialog>
+    </If>
   );
 }

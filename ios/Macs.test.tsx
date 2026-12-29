@@ -117,11 +117,13 @@ test("a new agent starts on the Mac chosen; that Mac gone, the choice stays and 
   await app.press("Play Laptop gone after its folders");
   await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
-  await app.waitFor("label:Folder: site");
-  expect(app.count("label:Machine: buildbox")).toBe(1);
-  await app.press("label:Machine: Laptop");
-  await app.waitFor("label:Folder: cache");
-  expect(app.shows("label:Folder: site")).toBe(false);
+  await app.waitFor("label:Project: app");
+  await app.press("label:/^Machine: /");
+  // Once, though both reach it.
+  expect(app.count("label:buildbox")).toBe(1);
+  await app.press("label:Laptop");
+  await app.waitFor("label:Project: cache");
+  expect(app.shows("label:Project: app")).toBe(false);
   await app.waitFor("label:Machine: Laptop (offline)");
   expect(app.enabled("label:Start on Laptop")).toBe(false);
   // Back in the foreground it dials again.
@@ -347,7 +349,7 @@ test("left while it pairs: what was opened since stays, with its draft", async (
   // Another link meanwhile waits its turn.
   await app.waitFor("text:/^Paired with Laptop/");
   expect(readout(app, "vault")).toBe("Studio+Laptop");
-  expect(app.shows("label:Agent Actions")).toBe(true);
+  expect(app.shows("label:Message")).toBe(true);
   expect(app.enabled("label:Send")).toBe(true);
 });
 
@@ -451,12 +453,14 @@ test("New Agent: a late answer never puts another machine's folders under the on
   await app.press("Play slow folders");
   await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
-  await app.waitFor("label:Folder: site");
-  await app.press("label:Machine: Laptop");
-  await app.press("label:Machine: Studio");
-  await app.waitFor("label:Folder: site");
+  await app.waitFor("label:Project: app");
+  await app.press("label:/^Machine: /");
+  await app.press("label:Laptop");
+  await app.press("label:/^Machine: /");
+  await app.press("label:Studio");
+  await app.waitFor("label:Project: app");
   await new Promise((r) => setTimeout(r, 900));
-  expect(app.shows("label:Folder: cache")).toBe(false);
+  expect(app.shows("label:Project: cache")).toBe(false);
   await app.press("label:Start on Studio");
   await app.waitUntil(() => json(app, "sent").length === 1);
   expect(json(app, "sent")[0]).toEqual(["Studio", "", "/Users/me/src/app"]);
@@ -579,7 +583,7 @@ test("a first message whose start failed is kept beside what was typed since", a
   await app.press("Play Studio start fails");
   await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
-  await app.waitFor("label:Folder: site");
+  await app.waitFor("label:Project: app");
   await app.type("label:First message", "The first");
   await app.press("label:Start on Studio");
   await app.press("label:Cancel");
@@ -654,12 +658,12 @@ test("a start that fails says why in the sheet, and the next try clears it", asy
   await app.press("Play Studio start fails");
   await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
-  await app.waitFor("label:Folder: site");
+  await app.waitFor("label:Project: app");
   await app.type("label:First message", "The first");
   await app.press("label:Start on Studio");
   await app.waitFor("label:Couldn't start the agent: The CLI didn't start.");
   await app.press("label:Start on Studio");
-  await app.waitUntil(() => json(app, "sent").length === 2 || app.shows("label:Agent Actions"));
+  await app.waitUntil(() => json(app, "sent").length === 2 || app.shows("label:Message"));
   expect(app.shows("label:/^Couldn't start/")).toBe(false);
 });
 

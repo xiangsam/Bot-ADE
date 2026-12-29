@@ -134,6 +134,10 @@ export class MacApi {
   send = (id: string, text: string, mid?: string) => this.link.call("agents.send", { id: ownId(id), text, images: [], mid });
   /** While it works: into the Mac's queue, sent when the turn ends. */
   queue = (id: string, text: string, mid?: string) => this.link.call<{ key?: string } | null>("agents.queue", { id: ownId(id), text, images: [], mid });
+  /** What runs it. A Mac from before these refuses them ("phone_refused"). */
+  setMode = (id: string, mode: string) => this.link.call<{ mode?: string; queued?: boolean; confirming?: boolean } | null>("agents.setMode", { id: ownId(id), mode });
+  setEffort = (id: string, effort: string) => this.link.call<{ effort?: string; queued?: boolean } | null>("agents.setEffort", { id: ownId(id), effort });
+  setPlan = (id: string, on: boolean) => this.link.call<{ plan?: boolean } | null>("agents.setPlan", { id: ownId(id), on });
   interrupt = (id: string) => this.link.call("agents.interrupt", { id: ownId(id) });
   /** A prompt card's option (permission prompts and questions alike): its keys, and the label so
    * the core re-reads an arrow menu before moving; `text` for a row that takes a typed answer. */

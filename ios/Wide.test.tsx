@@ -50,7 +50,7 @@ test("a new agent left without a message goes when another row is chosen", async
   await app.waitFor("label:Connected to Studio");
   await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:New Agent");
-  await app.waitFor("label:Folder: site");
+  await app.waitFor("label:Project: app");
   await app.press("label:Start");
   await app.waitFor("label:Message");
   await app.press("label:Fix the login form, Idle");

@@ -145,6 +145,8 @@ export class FakeMac implements MacLink {
   slow = false;
   /** Its next start fails after a moment. */
   startFails = false;
+  /** From before a phone could change an agent's mode and effort. */
+  old = false;
   /** Goes offline once its folders were asked for. */
   leaves = false;
 
@@ -291,6 +293,12 @@ export class FakeMac implements MacLink {
           return { discarded: gone };
         }
         case "agents.send": {
+          // The CLI's own command: no row of the chat, and its model is the one named.
+          const model = /^\/model (\S+)$/.exec(String(p.text))?.[1];
+          if (model) {
+            setTimeout(() => this.#update(id, { modelChoice: { id: model, label: model } }), 30);
+            return null;
+          }
           this.#update(id, { blank: undefined });
           const items: ChatItem[] = [{ id: `u${Date.now()}`, kind: "user", text: String(p.text) }];
           // Kept: the chat opened again has it.
@@ -303,6 +311,12 @@ export class FakeMac implements MacLink {
         }
         case "agents.queue":
           return { key: "q1" };
+        case "agents.setMode":
+        case "agents.setEffort":
+          // (A Mac from before these refuses them.)
+          if (this.old) throw Object.assign(new Error(`A phone can't use ${m}.`), { kind: "phone_refused" });
+          setTimeout(() => this.#update(id, m === "agents.setMode" ? { modeLabel: String(p.mode) } : { effort: String(p.effort) }), 30);
+          return m === "agents.setMode" ? { mode: p.mode } : { effort: p.effort };
         case "agents.managed":
           return [...this.managed];
         case "agents.handOver":
@@ -359,9 +373,12 @@ export class FakeMac implements MacLink {
             : { claude: { models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }] }, codex: { models: [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex", efforts: ["low", "high"] }] }, agy: { models: [{ id: "gemini-4-carbon", label: "Gemini Carbon", efforts: ["low", "medium", "high"] }, { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" }], default: "gemini-4-carbon" } };
         case "providers.modes":
           // (buildbox's core is from before Antigravity: it doesn't name it.)
-          return { claude: { label: "Mode", options: [{ id: "default", label: "Manual" }, { id: "plan", label: "Plan" }] }, ...((p.machine === "buildbox" || p.machine === "bb") ? {} : { agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "auto", label: "Auto" }] } }) };
+          return {
+            claude: { label: "Permissions", options: [{ id: "plan", label: "Plan" }, { id: "auto", label: "Auto" }, { id: "acceptEdits", label: "Accept edits" }, { id: "bypassPermissions", label: "Bypass permissions" }] },
+            codex: { label: "Access", options: [{ id: "read-only", label: "Read Only" }, { id: "on-request", label: "Ask for approval" }, { id: "approve-for-me", label: "Approve for me" }, { id: "full-access", label: "Full Access" }] },
+            pi: { label: "Thinking", options: [{ id: "off", label: "Thinking off" }, { id: "low", label: "Low" }, { id: "high", label: "High" }] }, ...((p.machine === "buildbox" || p.machine === "bb") ? {} : { agy: { label: "Mode", options: [{ id: "default", label: "Request review" }, { id: "auto", label: "Auto" }] } }) };
         case "providers.efforts":
-          return { claude: [{ id: "high", label: "High" }, { id: "max", label: "Max" }] };
+          return { claude: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }, { id: "xhigh", label: "Extra High" }, { id: "max", label: "Max" }] };
       }
       throw Object.assign(new Error(`unknown method ${m}`), { kind: "unknown_method" });
     })();
@@ -395,7 +412,7 @@ function crowd(): Agent[] {
     agent({ id: "a1", title: "Ship relay 1.4", project: "relay", provider: "codex", providerLabel: "Codex", state: "blocked", prompt: { question: "Which region first?", options: [{ label: "Europe", keys: ["1"] }, { label: "US", keys: ["2"] }] }, activityMs: now - 90_000 }),
     agent({ id: "a2", title: "Search the docs", state: "working", step: "Editing src/index.ts", workingSinceMs: now - 6 * 60_000, swarm: { id: "sw1", name: "coordinator" } }),
     agent({ id: "a3", title: "Index builder", state: "working", activity: "Writing", workingSinceMs: now - 5 * 60_000, swarm: { id: "sw1", name: "indexer" } }),
-    agent({ id: "a4", title: "Settings redesign", unread: true, lastText: "Grouped the settings by use.", activityMs: now - 40 * 60_000 }),
+    agent({ id: "a4", title: "Settings redesign", model: "opus", modeLabel: "Accept edits", effort: "high", unread: true, lastText: "Grouped the settings by use.", activityMs: now - 40 * 60_000 }),
     agent({ id: "buildbox:a5", title: "Nightly benchmarks", machine: "buildbox", project: "relay", provider: "pi", providerLabel: "Pi", lastText: "All 40 runs passed.", activityMs: now - 4 * h }),
     agent({ id: "a6", title: "Landing page copy", project: "website", lastText: "Rewrote the hero in two versions.", pinned: true, activityMs: now - 26 * h }),
     agent({ id: "a7", title: "Old import script", lastText: "Done.", activityMs: now - 12 * 24 * h }),

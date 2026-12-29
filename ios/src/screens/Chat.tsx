@@ -2,8 +2,9 @@
 // replies, tool rows folded to one line, a tap opens one), streamed live; a prompt card answerable
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
 import { cleanup, computed, effect, keyboardFrame, List, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
-import { AlertDialog, Input, TextView } from "nsh/base";
+import { AlertDialog, Input, MenuButton, TextView, type MenuButtonItem } from "nsh/base";
 import { standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
+import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
 import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
 import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
@@ -12,6 +13,7 @@ import { splitAttached } from "../lib/attached";
 import { BottomFade, TopFade } from "../ui/Fade";
 import { CrewPane, CrewStrip } from "./Crew";
 import { FileChips } from "../ui/Files";
+import { Pick, PickNote } from "../ui/Pick";
 import { QuoteBlock } from "../ui/Quote";
 import { splitQuote, withQuote } from "../lib/quotes";
 import {
@@ -29,6 +31,14 @@ import {
   unsentIn,
   handOver,
   isManaged,
+  afterTurn,
+  asPicked,
+  loadProviders,
+  pickEffort,
+  pickMode,
+  pickModel,
+  pickPlan,
+  providerLists,
   crewOf,
   takeBack,
   inboxTarget,
@@ -69,7 +79,7 @@ import {
   statusOf,
   stopAgent,
 } from "../store";
-import { Icon } from "../ui/Icon";
+import { Icon, type IconName } from "../ui/Icon";
 import { Header, IconButton, Pill } from "../ui/kit";
 import { crewBeside, listHidden, wide } from "../ui/layout";
 import { markdownClasses } from "../ui/markdown";
@@ -245,10 +255,10 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
   const off = () => statusOf(props.agent().id).state !== "online" || props.agent().machineState === "offline";
   const lines = () => card().question.split("\n\n").filter(Boolean);
   return (
-    <View accessibilityLabel="The agent asks" class="mx-3 mb-2 gap-2 rounded-[16px] border border-line bg-card px-4 py-3">
+    <View accessibilityLabel="The agent asks" class="mx-3 mb-2 gap-2.5 rounded-[20px] border border-line bg-card px-4 pb-4 pt-3.5">
       <View class="flex-row items-center gap-1.5">
         <Icon name={PROMPT_KIND[kind()].icon} size={14} tint={tint(kind() === "question" || kind() === "plan" ? "primary" : "warning")} />
-        <Text class="text-[12px] font-semibold uppercase text-muted-foreground">{PROMPT_KIND[kind()].label}</Text>
+        <Text class="text-[13px] font-medium text-muted-foreground">{PROMPT_KIND[kind()].label}</Text>
       </View>
       <Each of={lines()} key="index">
         {(l, i) => <Text class={`${i() === 0 ? "text-[16px] font-medium text-foreground" : l().startsWith("$ ") ? "font-mono text-[13px] text-foreground" : "text-[14px] text-muted-foreground"} leading-[21px]`}>{l()}</Text>}
@@ -267,11 +277,17 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
                 accessibilityLabel={o().label}
                 accessibilityState={{ disabled: !!answered() || off(), selected: answered() === o().label || !!o().checked }}
                 onPress={() => choose(o())}
-                class={`min-h-[44px] flex-row items-center gap-2.5 rounded-[12px] px-3 ${answered() === o().label ? "bg-primary" : "bg-selection"} active:bg-pressed ${off() || (answered() && answered() !== o().label) ? "opacity-50" : ""}`}
+                class={`min-h-[48px] flex-row items-center gap-3 rounded-[12px] px-3 ${answered() === o().label ? "bg-primary" : "bg-selection"} active:bg-pressed ${off() || (answered() && answered() !== o().label) ? "opacity-50" : ""}`}
               >
-                <Text class={`text-[13px] font-semibold ${answered() === o().label ? "text-primary-foreground" : "text-faint"}`}>{card().submit ? (o().checked ? "☑" : "☐") : String(i() + 1)}</Text>
+                <If when={card().submit} else={<Text class={`w-[22px] text-center text-[15px] font-medium ${answered() === o().label ? "text-primary-foreground" : "text-faint"}`} style={{ fontVariant: ["tabular-nums"] }}>{String(i() + 1)}</Text>}>
+                  <View class={`h-[22px] w-[22px] items-center justify-center rounded-full ${o().checked ? "bg-primary" : "border border-input bg-field"}`}>
+                    <If when={o().checked}>
+                      <Icon name="check" size={13} weight={2.4} tint={tint("primary-foreground")} />
+                    </If>
+                  </View>
+                </If>
                 <View class="min-w-0 flex-1 py-2">
-                  <Text class={`text-[15px] ${answered() === o().label ? "text-primary-foreground" : "text-foreground"}`}>{o().label}</Text>
+                  <Text class={`text-[16px] leading-[21px] ${answered() === o().label ? "text-primary-foreground" : "text-foreground"}`}>{o().label}</Text>
                   <If when={o().detail}>
                     <Text class={`text-[13px] ${answered() === o().label ? "text-primary-foreground" : "text-muted-foreground"}`}>{o().detail}</Text>
                   </If>
@@ -295,7 +311,7 @@ function PromptCard(props: { agent: () => Agent; card: () => Card }) {
           )}
         </Each>
         <If when={card().submit}>
-          <View role="button" accessibilityLabel={card().submit!.label} accessibilityState={{ disabled: off() }} onPress={() => void answer(card().submit!)} class={`min-h-[44px] items-center justify-center rounded-[12px] bg-primary ${off() ? "opacity-50" : ""}`}>
+          <View role="button" accessibilityLabel={card().submit!.label} accessibilityState={{ disabled: off() }} onPress={() => void answer(card().submit!)} class={`min-h-[48px] items-center justify-center rounded-[12px] bg-primary ${off() ? "opacity-50" : ""}`}>
             <Text class="text-[15px] font-semibold text-primary-foreground">{card().submit!.label}</Text>
           </View>
         </If>
@@ -351,11 +367,10 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
     keepUnsent(u);
     toast(`Couldn't send to ${u.to}: ${why}`, "error");
   };
+  /** "Claude Code", or Shepherd: whom the field speaks to, in few words. */
+  const whomShort = () => (to()?.role === "bot" ? "Shepherd" : (to()?.providerLabel ?? "it"));
   /** The user's own choice, when the one written to is gone. */
   const writeHere = () => writeTo(props.agent().id);
-  // As the Mac's footer says them: "High", "Extra High".
-  const effortLabel = (e: string | undefined) => (!e ? undefined : e === "xhigh" ? "Extra High" : e.charAt(0).toUpperCase() + e.slice(1));
-  const chips = () => [props.agent().model, props.agent().modeLabel, effortLabel(props.agent().effort)].filter((x): x is string => !!x);
   // Above the keyboard while it shows, else above the home indicator.
   const bottom = () => Math.max(keyboardFrame().height, safeArea().bottom) + 8;
   return (
@@ -376,13 +391,6 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
           </View>
         )}
       </Each>
-      <If when={chips().length}>
-        <View accessibilityLabel="Model and mode" class="mb-2 flex-row flex-wrap gap-1.5">
-          <Each of={chips()} key="index">
-            {(c) => <Pill text={c()} />}
-          </Each>
-        </View>
-      </If>
       <If when={ended()}>
         <View class="mb-2 flex-row items-center justify-between rounded-[12px] bg-well px-3 py-2">
           <Text class="min-w-0 flex-1 text-[14px] text-muted-foreground">{props.agent().exitReason ?? "This agent has ended."}</Text>
@@ -435,7 +443,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
         <View accessibilityLabel={`${shepherdOf(props.agent().id)} manages this agent`} class="flex-row items-center gap-3 rounded-[14px] bg-well px-3.5 py-2.5">
           <View class="min-w-0 flex-1">
             <Text class="text-[15px] font-medium text-foreground">{`${shepherdOf(props.agent().id)} manages this agent`}</Text>
-            <Text class="text-[13px] text-muted-foreground">It reports in the Inbox.</Text>
+            <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{["It reports in the Inbox", modelText(props.agent(), providerLists(props.agent().machine!)), props.agent().modeLabel].filter(Boolean).join(" · ")}</Text>
           </View>
           <View role="button" accessibilityLabel="Take Over" onPress={() => takeBack(props.agent().id)} class="min-h-[36px] justify-center rounded-full bg-primary px-4">
             <Text class="text-[15px] font-semibold text-primary-foreground">Take Over</Text>
@@ -443,19 +451,30 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
         </View>
       </If>
       <If when={!isManaged(props.agent().id) || props.inbox}>
-      <View class="flex-row items-end gap-2">
+      <If when={afterTurn()[toId()]}>
+        <Text class="px-3 pb-1.5 text-[13px] text-muted-foreground">{afterTurn()[toId()]}</Text>
+      </If>
+      {/* One box, as on the Mac: the words over what runs them, and Send. */}
+      <View class="rounded-[20px] border border-input bg-field">
         <Input
           accessibilityLabel="Message"
-          placeholder={!to() ? "Message" : online() ? (working() ? "Queue a message" : "Message") : "Offline"}
+          placeholder={!to() ? "Message" : !online() ? "Offline" : working() ? `Queue a message for ${whomShort()}` : `Message ${whomShort()}`}
           multiline
           readonly={!online()}
           value={text()}
           onChange={(e) => type(e.value)}
-          class="max-h-[140px] min-h-[40px] flex-1 rounded-[20px] bg-field border border-input px-3.5 py-2 text-[16px] text-foreground"
+          class="max-h-[160px] min-h-[44px] px-4 pb-1 pt-3 text-[16px] leading-[21px] text-foreground"
         />
-        <If when={working() && !text().trim()} else={<IconButton icon="send" label="Send" disabled={!online() || !text().trim()} onPress={() => void send()} />}>
-          <IconButton icon="stop" label={props.inbox && several() ? `Stop ${toName()}` : "Stop"} tone="destructive" disabled={!online()} onPress={() => void interrupt(toId())} />
-        </If>
+        <View class="min-h-[44px] flex-row items-center pl-2 pr-1">
+          <View class="min-w-0 flex-1 flex-row items-center">
+            <If when={to()}>
+              <Controls agent={() => to()!} off={!online()} />
+            </If>
+          </View>
+          <If when={working() && !text().trim()} else={<RoundAction icon="send" label="Send" disabled={!online() || !text().trim()} onPress={() => void send()} />}>
+            <RoundAction icon="stop" label={props.inbox && several() ? `Stop ${toName()}` : "Stop"} disabled={!online()} onPress={() => void interrupt(toId())} />
+          </If>
+        </View>
       </View>
       </If>
       </View>
@@ -463,20 +482,119 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
   );
 }
 
-async function moreActions(a: Agent) {
-  const ended = a.state === "ended";
-  const r = await AlertDialog.show({
-    title: isGeneral(a.id) && several() ? shepherdOf(a.id) : a.title,
-    actions: [
-      { id: "rename", label: "Rename…" },
-      { id: "pin", label: a.pinned ? "Unpin" : "Pin" },
-      { id: "unread", label: "Mark as Unread" },
-      ...(!a.role ? [isManaged(a.id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a.id)}` } : { id: "handOver", label: `Hand Over to ${shepherdOf(a.id)}` }] : []),
-      ended ? { id: "resume", label: "Resume" } : { id: "stop", label: "Stop Agent", role: "destructive" },
-      { id: "cancel", label: "Cancel", role: "cancel" },
-    ],
+/** Send or Stop: a dark disc when there is something to do, else a soft one; a finger's room around it. */
+function RoundAction(props: { icon: "send" | "stop"; label: string; disabled: boolean; onPress: () => void }) {
+  return (
+    <View role="button" accessibilityLabel={props.label} accessibilityState={{ disabled: props.disabled }} onPress={() => !props.disabled && props.onPress()} class="h-[44px] w-[44px] items-center justify-center">
+      <View class={`h-[32px] w-[32px] items-center justify-center rounded-full ${props.disabled ? "bg-selection" : "bg-foreground"}`}>
+        <Icon name={props.icon} size={props.icon === "stop" ? 13 : 16} weight={2.2} tint={tint(props.disabled ? "faint" : "background")} />
+      </View>
+    </View>
+  );
+}
+
+/** What runs the agent, under the message: its model, how hard it thinks, and what it may do by itself. */
+function Controls(props: { agent: () => Agent; off: boolean }) {
+  const a = () => asPicked(props.agent());
+  const machine = () => a().machine!;
+  effect(() => {
+    if (!props.off && !providerLists(machine())) void loadProviders(machine());
   });
-  switch (r.action) {
+  const lists = () => providerLists(machine());
+  /** Why nothing can be changed now. */
+  const stopped = () => (props.off ? "Out of reach now." : a().state === "ended" ? (a().asleep ? "It is snoozed. Send a message to wake it first." : "It has ended. Resume it first.") : a().prompt ? "Answer its question first." : "");
+  /** Claude Code (its thinking) and Antigravity keep a pick as the user's own default. */
+  const kept = (what: "model" | "effort") => a().provider === "agy" || (a().provider === "claude" && what === "effort");
+  const foot = (what: "model" | "effort" | "mode") => <PickNote text={stopped() || (what !== "mode" && kept(what) ? "Also used for new sessions." : "")} />;
+  const efforts = () => effortOptions(lists(), a().provider, runsModel(a()));
+  const pi = () => a().provider === "pi";
+  const Label = (p: { icon?: IconName; text: string }) => (
+    <View class="min-w-0 shrink flex-row items-center gap-1.5">
+      <If when={p.icon}>
+        <Icon name={p.icon!} size={15} tint={tint("muted-foreground")} />
+      </If>
+      <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1 }}>{p.text}</Text>
+    </View>
+  );
+  // In a narrow window the mode gives way first: its glyph says it too.
+  return (
+    <View accessibilityLabel="Model, thinking and permissions" class={`min-w-0 flex-1 flex-row items-center ${stopped() ? "opacity-60" : ""}`}>
+      <Pick
+        title="Model"
+        label={`Model: ${modelText(a(), lists())}`}
+        class="max-w-[42%] shrink-0"
+        button={<Label text={modelText(a(), lists())} />}
+        options={modelOptions(lists(), a().provider)}
+        value={modelNow(a(), lists())}
+        disabled={!!stopped()}
+        empty="Its models aren't known yet."
+        footer={foot("model")}
+        onPick={(id) => void pickModel(props.agent(), id, modelOptions(lists(), a().provider).find((o) => o.id === id)?.label ?? id)}
+      />
+      {/* (Pi's thinking is its mode.) */}
+      <If when={!pi() && (efforts().length || a().effort)}>
+        <Pick
+          title="Thinking"
+          label={`Thinking: ${a().effort ? effortLabel(a().effort!) : "Default"}`}
+          class="shrink-0"
+          button={<Label icon="bars" text={a().effort ? effortLabel(a().effort!) : "Default"} />}
+          options={efforts()}
+          value={a().effort}
+          disabled={!!stopped()}
+          footer={foot("effort")}
+          onPick={(id) => void pickEffort(props.agent().id, id, effortLabel(id))}
+        />
+      </If>
+      <Pick
+        title={modeWord(lists(), a().provider)}
+        label={`${modeWord(lists(), a().provider)}: ${modeText(a(), lists())}`}
+        class="min-w-0 shrink"
+        button={<Label icon={modeIcon(a().provider, a().modeLabel)} text={modeText(a(), lists())} />}
+        options={runningModes(a())}
+        value={modeNow(a())}
+        disabled={!!stopped()}
+        footer={
+          <View>
+            <If when={a().provider === "codex" && !stopped()}>
+              <View role="switch" accessibilityLabel="Plan Mode" accessibilityState={{ checked: !!a().plan }} onPress={() => void pickPlan(props.agent().id, !a().plan)} class="mt-1 min-h-[48px] flex-row items-center gap-3 rounded-[10px] px-3 active:bg-pressed">
+                <View class="w-[22px] items-center">
+                  <Icon name="pause" size={19} tint={tint(a().plan ? "primary" : "muted-foreground")} />
+                </View>
+                <View class="min-w-0 flex-1">
+                  <Text class="text-[16px] text-foreground">Plan Mode</Text>
+                  <Text class="text-[13px] leading-[17px] text-muted-foreground">Makes a plan first, beside its access</Text>
+                </View>
+                <Text class={`text-[15px] ${a().plan ? "font-medium text-primary" : "text-muted-foreground"}`}>{a().plan ? "On" : "Off"}</Text>
+              </View>
+            </If>
+            {foot("mode")}
+          </View>
+        }
+        onPick={(m) => void pickMode(props.agent().id, m)}
+      />
+    </View>
+  );
+}
+
+/** What can be done with the agent, in the system's own menu. */
+function ActionsMenu(props: { agent: Agent }) {
+  const a = () => props.agent;
+  const items = (): MenuButtonItem[] => [
+    { id: "rename", label: "Rename…", icon: "pencil" },
+    { id: "pin", label: a().pinned ? "Unpin" : "Pin", icon: a().pinned ? "pin.slash" : "pin" },
+    { id: "unread", label: "Mark as Unread", icon: "circlebadge" },
+    ...(!a().role ? [isManaged(a().id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a().id)}`, icon: "hand.raised" } : { id: "handOver", label: `Hand Over to ${shepherdOf(a().id)}`, icon: "dog" }] : []),
+    { id: "end", label: "", inline: true, items: [a().state === "ended" ? { id: "resume", label: "Resume", icon: "play" } : { id: "stop", label: "Stop Agent", icon: "stop.circle", destructive: true }] },
+  ];
+  return (
+    <MenuButton items={items()} title={isGeneral(a().id) && several() ? shepherdOf(a().id) : undefined} accessibilityLabel="Agent Actions" onSelect={(e) => void act(a(), e.id)} class="h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed">
+      <Icon name="more" size={22} tint={tint("primary")} />
+    </MenuButton>
+  );
+}
+
+async function act(a: Agent, action: string) {
+  switch (action) {
     case "rename": {
       const n = await AlertDialog.show({ title: "Rename", input: { defaultValue: a.title, placeholder: "Name" }, actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "ok", label: "Rename" }] });
       if (n.action === "ok" && typeof n.value === "string") await renameAgent(a.id, n.value);
@@ -584,7 +702,11 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
             <IconButton icon="sidebar" label={listHidden() ? "Show List" : "Hide List"} onPress={() => listHidden.update((x) => !x)} />
           </If>
         }
-        right={<IconButton icon="more" label="Agent Actions" disabled={!agent()} onPress={() => agent() && void moreActions(agent()!)} />}
+        right={
+          <If when={agent()}>
+            <ActionsMenu agent={agent()!} />
+          </If>
+        }
       />
       <If when={!pane()}>
         <CrewStrip id={props.id} onPress={() => props.onCrew?.()} />

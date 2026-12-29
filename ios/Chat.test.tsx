@@ -12,7 +12,7 @@ async function openLogin(app: App) {
   await app.waitFor("label:Read src/login.tsx, done");
 }
 
-test("open a chat: Markdown reply, a folded tool row that opens, the model and mode chips", async () => {
+test("open a chat: Markdown reply, a folded tool row that opens, what runs it", async () => {
   const app = await open("test/PairedHarness.tsx");
   await openLogin(app);
   expect(readout(app, "calls")).toContain("chat.open");
@@ -20,9 +20,7 @@ test("open a chat: Markdown reply, a folded tool row that opens, the model and m
   expect(app.shows("text:export function Login() {}")).toBe(false);
   await app.press("label:Read src/login.tsx, done");
   await app.waitFor("text:export function Login() {}");
-  expect(app.shows("label:Model and mode")).toBe(true);
-  expect(app.texts()).toContain("Opus");
-  expect(app.texts()).toContain("Manual");
+  for (const c of ["Model: Opus", "Thinking: High", "Permissions: Manual"]) expect(app.shows(`label:${c}`)).toBe(true);
   expect(app.texts()).toContain("Claude Code · Studio · Idle");
 });
 
@@ -65,7 +63,7 @@ test("a plan is there to read on the card that asks for its approval", async () 
   await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Release script, Needs you");
   await app.waitFor("label:The agent asks");
-  expect(app.texts()).toContain("PLAN");
+  expect(app.texts()).toContain("Plan");
   expect(app.texts().join("\n")).toContain("Push it.");
   await app.press("label:Approve and start");
   await app.waitUntil(() => JSON.parse(readout(app, "keys"))?.option === "Approve and start");
@@ -79,7 +77,7 @@ test("a permission prompt is answered with a tap", async () => {
   // A swarm's posts are a card, not the user's bubble.
   await app.waitFor("text:From the board");
   await app.waitFor("label:The agent asks");
-  expect(app.texts()).toContain("RUN COMMAND");
+  expect(app.texts()).toContain("Run Command");
   expect(app.texts()).toContain("Run this command?");
   expect(app.texts()).toContain("$ npm test");
   await app.press("label:Yes, and don't ask again");
@@ -123,13 +121,14 @@ test("the Inbox: every thread's results as bubbles; a decision marked until read
 });
 
 test("hand an agent over to Shepherd from its actions: the field locks until Take Over", async () => {
-  const app = await open("test/PairedHarness.tsx");
+  const app = await open("test/PairedHarness.tsx", { platform: "macos", width: 390, height: 844 });
   await app.press("label:/^Agents(, needs you)?$/");
   await app.waitFor("label:Fix the login form, Idle");
   await app.press("label:Fix the login form, Idle");
   await app.waitFor("label:Message");
-  app.onDialog((d) => (d.buttons.includes("Hand Over to Shepherd") ? "Hand Over to Shepherd" : null));
+  // (The iPhone's menu is the system's, which a headless run can't open; the desktop's it can.)
   await app.press("label:Agent Actions");
+  await app.chooseMenuItem("Hand Over to Shepherd");
   await app.waitUntil(() => readout(app, "calls").split(" ").includes("agents.handOver"));
   // No field while Shepherd has it: Take Over brings it back.
   await app.waitFor("label:Shepherd manages this agent");
@@ -143,4 +142,58 @@ test("the Inbox keeps a reply that was only a picture: its quote, and that a pic
   const { inboxBubbles } = await import("./src/lib/inbox");
   const b = inboxBubbles([{ id: "p", title: "#app", general: false, items: [{ id: "u3", kind: "user", text: "> The fix is in.", images: 1 }] }]);
   expect(b.map((x: any) => [x.text, x.quote, x.attached])).toEqual([["", "The fix is in.", 1]]);
+});
+
+test("the model, thinking and permissions are changed under the message, each shown at once", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openLogin(app);
+  await app.press("label:Model: Opus");
+  await app.press("label:Sonnet");
+  await app.waitFor("label:Model: Sonnet");
+  expect(JSON.parse(readout(app, "last"))).toMatchObject({ m: "agents.send", p: { id: "a1", text: "/model sonnet" } });
+  await app.press("label:Thinking: High");
+  await app.press("label:Extra High");
+  await app.waitFor("label:Thinking: Extra High");
+  expect(JSON.parse(readout(app, "last"))).toMatchObject({ m: "agents.setEffort", p: { id: "a1", effort: "xhigh" } });
+  await app.press("label:Permissions: Manual");
+  // Each says what it means.
+  expect(app.texts()).toContain("Never asks");
+  await app.press("label:Plan");
+  await app.waitFor("label:Permissions: Plan");
+  expect(JSON.parse(readout(app, "last"))).toMatchObject({ m: "agents.setMode", p: { id: "a1", mode: "Plan" } });
+  // The one it is in, picked again, asks nothing of the Mac.
+  const n = readout(app, "calls").split(" ").length;
+  await app.press("label:Permissions: Plan");
+  await app.press("label:Plan");
+  expect(readout(app, "calls").split(" ").length).toBe(n);
+});
+
+test("while Codex works, a model waits for the turn's end, and the box says so", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press("label:Port the parser, Working");
+  await app.press("label:/^Model: /");
+  await app.press("label:GPT-5.5 Codex");
+  await app.waitFor("text:Switches to GPT-5.5 Codex after this turn");
+  expect(JSON.parse(readout(app, "last"))).toMatchObject({ m: "agents.queue", p: { id: "buildbox:b1", text: "/model gpt-5.5-codex" } });
+});
+
+test("nothing is changed under a question; a Mac from before says to update it, and the old value stays", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play an older Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press("label:Deploy the site, Needs you");
+  await app.press("label:/^Permissions: /");
+  await app.waitFor("text:Answer its question first.");
+  expect(app.enabled("label:Auto")).toBe(false);
+  const again = await open("test/PairedHarness.tsx");
+  await again.waitFor("label:Connected to Studio");
+  await again.press("Play an older Studio");
+  await openLogin(again);
+  await again.press("label:Permissions: Manual");
+  await again.press("label:Auto");
+  await again.waitFor("text:Couldn't change the mode: update Shepherd on your Mac first.");
+  await again.waitFor("label:Permissions: Manual");
 });

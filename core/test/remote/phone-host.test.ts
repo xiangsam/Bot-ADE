@@ -30,7 +30,7 @@ after(async () => {
 test("the phone's method table: exactly these, each one the hub knows, none of the dangerous ones", () => {
   assert.deepEqual(Object.keys(PHONE_METHODS).sort(), [
     "agents.create", "agents.discard", "agents.handOver", "agents.interrupt", "agents.keys", "agents.list", "agents.managed", "agents.pin", "agents.queue", "agents.release", "agents.rename", "agents.resume",
-    "agents.seen", "agents.send", "agents.sendQueued", "agents.stop", "agents.unqueue", "agents.unread",
+    "agents.seen", "agents.send", "agents.sendQueued", "agents.setEffort", "agents.setMode", "agents.setPlan", "agents.stop", "agents.unqueue", "agents.unread",
     "chat.around", "chat.close", "chat.later", "chat.open", "chat.page", "chat.users",
     "hello", "inbox.decisions", "inbox.markDecision", "machines.list", "projects.list", "providers.efforts", "providers.models", "providers.modes",
     "threads.create", "threads.list", "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf",
@@ -39,7 +39,7 @@ test("the phone's method table: exactly these, each one the hub knows, none of t
   for (const m of Object.keys(METHODS)) {
     if (/^(term|fs|git|prefs|routines|dream|scripts|images|files|worktrees|machines\.(pair|remove|parse|reconnect|rename)|cli|bot|archive|sessions|turns|changes)\b/.test(m)) assert.ok(!(m in PHONE_METHODS), `${m} is refused`);
   }
-  for (const m of ["agents.put", "agents.putChunk", "agents.setMode", "agents.setEffort", "agents.cycleMode", "agents.goal", "agents.answer", "chat.copy", "chat.output", "threads.archive", "constructor", "__proto__"]) assert.ok(!PHONE_METHODS[m], m);
+  for (const m of ["agents.put", "agents.putChunk", "agents.cycleMode", "agents.goal", "agents.answer", "chat.copy", "chat.output", "threads.archive", "constructor", "__proto__"]) assert.ok(!PHONE_METHODS[m], m);
   for (const m of HOST_APP_METHODS) assert.ok(!PHONE_METHODS[m], `${m} is the Mac app's`);
   assert.deepEqual(Object.keys(PHONE_EVENTS).sort(), ["agent.removed", "agents", "chat.items", "chat.reset", "inbox.decisions", "machines", "managed"]);
   // Params outside a row's list are dropped: no images, no bot role on a create.
@@ -70,6 +70,8 @@ test("pair a phone over the relay, drive agents as the user, be refused the rest
     "agents.send": rec("agents.send", () => null),
     "agents.keys": rec("agents.keys", () => null),
     "agents.seen": rec("agents.seen", () => null),
+    "agents.setMode": rec("agents.setMode", (p) => ({ mode: p.mode })),
+    "agents.setEffort": rec("agents.setEffort", (p) => ({ effort: p.effort })),
     "chat.open": rec("chat.open", (p) => ({ items: [{ id: "i1", kind: "user", text: "hi", images: 1, imagePaths: ["/Users/someone/.ade/images/x.png"] }], more: 0, agent: agents.find((a) => a.id === p.id) })),
     "chat.page": rec("chat.page", () => ({ items: [{ id: "i0", kind: "assistant", text: "older" }], more: 0 })),
     "chat.close": rec("chat.close", () => null),
@@ -190,6 +192,10 @@ test("pair a phone over the relay, drive agents as the user, be refused the rest
   await phone.call("agents.send", { id: "a1", text: "go on", images: ["/etc/hosts"] });
   assert.deepEqual(calls.findLast((c) => c.m === "agents.send")!.p, { id: "a1", text: "go on" });
   await phone.call("agents.keys", { id: "a1", keys: ["Enter"], option: 0 });
+  // What runs it: its mode and effort, as the user picks them on the phone.
+  assert.deepEqual(await phone.call("agents.setMode", { id: "a1", mode: "Plan", args: ["--x"] }), { mode: "Plan" });
+  assert.deepEqual(calls.findLast((c) => c.m === "agents.setMode")!.p, { id: "a1", mode: "Plan" });
+  assert.deepEqual(await phone.call("agents.setEffort", { id: "a1", effort: "high" }), { effort: "high" });
   // Creating: coding agents with the mode and effort the user picks; never a bot's role.
   const made: any = await phone.call("agents.create", { provider: "claude", cwd: scratch, mode: "plan", effort: "high", role: "bot", dispatcher: "x" });
   assert.equal(made.machine, "local");
@@ -212,7 +218,9 @@ test("pair a phone over the relay, drive agents as the user, be refused the rest
   await refused("dream.run");
   await refused("scripts.run", { id: "a1", name: "x" });
   await refused("agents.putChunk", { id: "a1" });
-  await refused("agents.setMode", { id: "a1", mode: "x" });
+  await refused("agents.setMode", { id: "t1", mode: "x" });
+  await refused("agents.setEffort", { id: "t1", effort: "high" });
+  await refused("agents.cycleMode", { id: "a1" });
   await refused("machines.pair", { link: pr.link });
   await refused("phone.pair");
   await refused("phone.remove", { id: hello.device });
