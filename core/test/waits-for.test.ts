@@ -13,7 +13,7 @@ after(() => rmSync(home, { recursive: true, force: true }));
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));
 const { AgentManager, Session, standsFor } = await import("../src/agents.ts");
 const { ClaudeProjector } = await import("../src/claude.ts");
-const { elapsedMs, parsePs, processes, under } = await import("../src/running.ts");
+const { elapsedMs, family, ownProcs, parsePs, processes, under } = await import("../src/running.ts");
 
 const MIN = 60_000;
 const ago = (min: number) => new Date(Date.now() - min * MIN).toISOString();
@@ -111,6 +111,68 @@ test("a shell whose end was never recorded: no process of it left, no wait", asy
   assert.equal(b.waits(), undefined);
 });
 
+test("what one command started is its own: a dev server beside it doesn't hold a finished test", async () => {
+  const cli = { pid: 100, ppid: 1, min: 600 };
+  const r = rig("codex");
+  r.shell("npm test", 30);
+  r.row("dev", { bg: "shell", title: "npm run dev", detail: "npm run dev", ts: ago(20) });
+  // The test's own runner, begun late under it, is still the test's.
+  await r.look([cli, { pid: 102, ppid: 100, min: 30 }, { pid: 103, ppid: 102, min: 5 }, { pid: 110, ppid: 100, min: 20 }]);
+  assert.equal(r.waits().title, "Run it");
+  await r.look([cli, { pid: 110, ppid: 100, min: 20 }, { pid: 111, ppid: 110, min: 4 }]);
+  assert.equal(r.waits(), undefined);
+  // Two begun together can't be told apart: neither is given up while one runs.
+  const at = Date.now();
+  const p = (pid: number, ago: number) => ({ pid, ppid: 1, startMs: at - ago });
+  const own = ownProcs([p(7, 60_000)], [{ id: "a", at: at - 60_000 }, { id: "b", at: at - 59_500 }]);
+  assert.deepEqual([own.get("a")!.length, own.get("b")!.length], [1, 1]);
+});
+
+test("a server under any name, and a wait without end: neither holds an agent for ever", async () => {
+  const cli = { pid: 100, ppid: 1, min: 6000 };
+  for (const [provider, command, min] of [["codex", "node build", 70], ["claude", "node index.js", 15], ["pi", "node index.js", 15]] as const) {
+    const r = rig(provider);
+    r.shell(command, min, provider === "pi" ? { term: "t7" } : {});
+    r.mgr.ports = async () => [{ port: 3000, pid: 102 }];
+    await r.look([cli, { pid: 102, ppid: 100, min }], { t7: { state: "live", pid: 102 } });
+    assert.equal(r.waits(), undefined, `${provider}: ${command}`);
+  }
+  // A test's own server is part of the test.
+  const t = rig("codex");
+  t.shell("npm run e2e", 15);
+  t.mgr.ports = async () => [{ port: 3000, pid: 102 }];
+  await t.look([cli, { pid: 102, ppid: 100, min: 15 }]);
+  assert.ok(t.waits());
+  // A bot that never ends: two days.
+  const b = rig("codex");
+  b.s.term.created_ms = Date.now() - 6000 * MIN;
+  b.shell("python bot.py", 47 * 60);
+  await b.look([cli, { pid: 102, ppid: 100, min: 47 * 60 }]);
+  assert.ok(b.waits());
+  b.shell("python bot.py", 49 * 60);
+  assert.equal(b.waits(), undefined);
+});
+
+test("ten minutes after its reply the user is told of it, though the shell runs on", () => {
+  const r = rig("claude");
+  r.shell("python train.py", 25);
+  r.s.term.status_ms = Date.now() - 3 * MIN;
+  assert.equal(r.waits().told, undefined);
+  r.s.term.status_ms = Date.now() - 11 * MIN;
+  assert.equal(r.waits().told, true);
+});
+
+test("a CLI's pid that couldn't be had is asked for again", async () => {
+  const r = rig("codex");
+  r.shell("npm run bench");
+  let asked = 0;
+  r.mgr.runningProcesses = async () => [{ pid: 100, ppid: 1, startMs: 0 }];
+  r.mgr.hc = { call: async () => (asked++ ? { pid: 100, state: "live" } : Promise.reject(new Error("busy"))) };
+  for (let i = 0; i < 2; i++) (r.mgr.behindLookMs = 0), await r.mgr.lookBehind(Date.now());
+  assert.equal(asked, 2);
+  assert.equal(r.waits(), undefined);
+});
+
 test("Pi's run in terminals of their own: one that is gone is waited for no more", async () => {
   const r = rig("pi");
   r.shell("npm run bench", 25, { term: "t7" });
@@ -152,11 +214,11 @@ test("ps, as both systems print it, and the real one", async () => {
   assert.deepEqual(["00:05", "02:03", "01:00:00", "2-03:00:01"].map(elapsedMs), [5000, 123_000, 3_600_000, 183_601_000]);
   assert.deepEqual(parsePs("  100     1 01:00\n 7 100 00:10\nx y z\n", 100_000), [{ pid: 100, ppid: 1, startMs: 40_000 }, { pid: 7, ppid: 100, startMs: 90_000 }]);
   const p = (pid: number, ppid: number) => ({ pid, ppid, startMs: 0 });
-  assert.deepEqual(under([p(1, 0), p(2, 1), p(3, 2), p(4, 1), p(9, 8)], 2)!.map((x) => x.pid), [3]);
-  assert.equal(under([p(1, 0)], 5), undefined);
+  assert.deepEqual(under(family([p(1, 0), p(2, 1), p(3, 2), p(4, 1), p(9, 8)]), 2)!.map((x) => x.pid), [3]);
+  assert.equal(under(family([p(1, 0)]), 5), undefined);
   const kid = spawn("sleep", ["20"]);
   try {
-    const mine = under((await processes())!, process.pid)!;
+    const mine = under(family((await processes())!), process.pid)!;
     assert.ok(mine.some((x) => x.pid === kid.pid && Math.abs(x.startMs - Date.now()) < 5000));
   } finally {
     kid.kill();

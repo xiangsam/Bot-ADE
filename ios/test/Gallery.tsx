@@ -70,7 +70,7 @@ void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("..
               <Button label="Start Agent" onPress={none} />
               <Button label="Pair Another Mac" kind="secondary" onPress={none} />
               <Button label="Starting" busy onPress={none} />
-              <View class="flex-row items-center gap-2">
+              <View class="flex-row flex-wrap items-center gap-2">
                 <SmallButton label="Take Over" kind="filled" onPress={none} />
                 <SmallButton label="Try Again" onPress={none} />
                 <TextButton label="Show All 40 Lines" onPress={none} />
@@ -138,11 +138,15 @@ void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("..
         </>
       ),
     ];
+    void store.boot();
     mount(() => (
       <View class="flex-1 bg-background">
         <Header title="Gallery" subtitle={<Text class={`${type.note} text-muted-foreground`}>{`Page ${page() + 1} of ${pages.length}`}</Text>} right={<kit.IconButton icon="chevron-right" label="Next Page" onPress={() => page.set((page() + 1) % pages.length)} />} />
         <Scroll class="flex-1" contentClass="pb-10">
-          <Each of={pages.map((_, i) => i).filter((i) => i === page())} key={(i) => i}>{(i) => pages[i()]()}</Each>
+          {/* (The rows and questions are the fake Mac's agents': once it has said who they are.) */}
+          <If when={agents().length}>
+            <Each of={pages.map((_, i) => i).filter((i) => i === page())} key={(i) => i}>{(i) => pages[i()]()}</Each>
+          </If>
         </Scroll>
       </View>
     ));

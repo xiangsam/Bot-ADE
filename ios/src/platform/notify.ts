@@ -180,11 +180,14 @@ export async function startNotify(a: NotifyApp) {
   // Its own data while it is connected: newer than any push.
   effect(() => {
     const now = a.cards();
-    if (!Object.keys(now).length) return;
+    const known = new Set(a.macs().map((m) => m.key));
     untracked(() => {
-      const known = new Set(untracked(a.macs).map((m) => m.key));
+      const gone = Object.keys(held).filter((k) => !known.has(k));
+      if (!Object.keys(now).length && !gone.length) return;
       held = Object.fromEntries([...Object.entries(held), ...Object.entries(now)].filter(([k]) => known.has(k)));
       keep();
+      // (The last Mac forgotten: nothing is known of anyone.)
+      if (!Object.keys(held).length) return endCard();
       showCard();
     });
   });

@@ -36,7 +36,7 @@ import { forget, remember, shownChange, undo as undoChange, CHANGES_KEPT } from 
 import { firstDay, gist, noteRoutine, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
 import { listening } from "./ports.ts";
-import { processes, under } from "./running.ts";
+import { processes, family, ownProcs, under } from "./running.ts";
 import { cleanModels, COORDINATOR, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
 import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
@@ -267,6 +267,8 @@ export interface WaitsFor {
   title: string;
   n: number;
   sinceMs?: number;
+  /** It replied ten minutes ago: the user is told of the reply now, as what it waits for may go on for hours. */
+  told?: boolean;
 }
 
 export interface AgentView {
@@ -767,8 +769,14 @@ const BEHIND_YOUNG_MS = 60_000;
 /** One that listens on a port after this long is a server, whatever its command's name (a test's own server
  * ends with the test). */
 const BEHIND_SERVER_MS = 10 * 60_000;
-/** Where its process can't be looked for, a command is waited for this long at most. */
+/** The same for one that builds or tests: its own server is part of the work for this long. */
+const BEHIND_TEST_SERVER_MS = 60 * 60_000;
+/** No command is waited for longer (a bot, a loop: nothing tells it from a job of days); one whose process
+ * can't be looked for, this long. */
+const BEHIND_MAX_MS = 48 * 3600_000;
 const BEHIND_BLIND_MS = 6 * 3600_000;
+/** At rest this long while something of its runs on, its reply is news. */
+const BEHIND_TELL_MS = 10 * 60_000;
 /** A sub-agent that writes nothing has stopped, unless a command it may be waiting for runs: this long at most. */
 const SUB_QUIET_MS = 15 * 60_000;
 const SUB_QUIET_MAX_MS = 2 * 3600_000;
@@ -2628,7 +2636,7 @@ export class AgentManager extends EventEmitter {
       if (bg && !bg.has(id)) continue;
       const at = Math.max(Date.parse(it.ts ?? "") || 0, s.projector?.mateSince?.(id) ?? 0);
       if (at && at < (s.term.created_ms ?? 0)) continue;
-      if (it.bg === "shell" && (neverEnds(it.detail ?? it.title) || (!s.procs && at && now - at > BEHIND_BLIND_MS))) continue;
+      if (it.bg === "shell" && (neverEnds(it.detail ?? it.title) || (at && now - at > (s.procs || it.term ? BEHIND_MAX_MS : BEHIND_BLIND_MS)))) continue;
       out.push(it);
     }
     return out;
@@ -2644,7 +2652,7 @@ export class AgentManager extends EventEmitter {
     if (!list.length) return undefined;
     const since = Math.min(...list.map((it) => Date.parse(it.ts ?? "") || Infinity));
     const first = list[0]!;
-    return { kind: agents.length ? "agent" : "shell", title: first.title.replace(/^Agent · /, ""), n: list.length, ...(since < Infinity ? { sinceMs: since } : {}) };
+    return { kind: agents.length ? "agent" : "shell", title: first.title.replace(/^Agent · /, ""), n: list.length, ...(since < Infinity ? { sinceMs: since } : {}), ...(now - Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs) > BEHIND_TELL_MS ? { told: true } : {}) };
   }
   /** What the agent waits for, as every view of it says (see AgentView). Most take their turn up again a
    * moment after the last one ends: until then it isn't finished either. */
@@ -2670,35 +2678,47 @@ export class AgentManager extends EventEmitter {
     this.lookingBehind = true;
     try {
       const procs = await this.runningProcesses();
-      const ports = new Set<number>();
-      let asked = false;
+      const all = procs && family(procs);
+      let ports: Set<number> | undefined;
+      const listens = async (own: { pid: number }[]) => {
+        ports ??= new Set((await this.ports().catch(() => [])).flatMap((l) => (l.pid ? [l.pid] : [])));
+        return own.some((p) => ports!.has(p.pid));
+      };
+      /** Listening for so long, it is a server, whatever its command is called. */
+      const serves = async (it: { detail?: string; title: string }, age: number, own: { pid: number }[]) =>
+        age > (TESTS.test(it.detail ?? it.title) ? BEHIND_TEST_SERVER_MS : BEHIND_SERVER_MS) && (await listens(own));
       for (const s of list) {
         const terminal = s.term.address;
-        if (s.root?.terminal !== terminal) s.root = { terminal, pid: await this.hc.call("terminal.get", { terminal }).then((t: any) => t?.pid ?? undefined, () => undefined) };
-        const kids = procs && s.root.pid ? under(procs, s.root.pid) : undefined;
+        // (One not found is asked for again at the next look.)
+        if (s.root?.terminal !== terminal || !s.root.pid) s.root = { terminal, pid: await this.hc.call("terminal.get", { terminal }).then((t: any) => t?.pid ?? undefined, () => undefined) };
+        const kids = all && s.root.pid ? under(all, s.root.pid) : undefined;
         // (One that was given more to do runs anew.)
         for (const id of s.behindIs.keys()) if ((s.items.get(id) as { status?: string } | undefined)?.status !== "running") s.behindIs.delete(id);
         s.procs = kids && { at: now, starts: kids.map((p) => p.startMs) };
+        // (All of its commands that run, a server too: what each started is its own.)
+        const commands = [...s.tasks].flatMap((id) => {
+          const it = s.items.get(id);
+          const at = it?.kind === "tool" && it.status === "running" && it.bg === "shell" && !it.term ? Date.parse(it.ts ?? "") : NaN;
+          return at ? [{ id, at }] : [];
+        });
+        const owned = kids && ownProcs(kids, commands);
         for (const it of this.behind(s, now)) {
+          const at = Date.parse(it.ts ?? "") || 0;
           // Shepherd's Pi tools run each in a terminal of its own.
           if (it.term) {
-            const gone = await this.hc.call("terminal.get", { terminal: it.term }).then((t: any) => !!t?.state && t.state !== "live", (e: any) => e?.kind === "not_found");
-            if (gone) s.behindIs.set(it.id, "gone");
+            const t: any = await this.hc.call("terminal.get", { terminal: it.term }).catch((e: any) => (e?.kind === "not_found" ? { state: "gone" } : null));
+            if (t?.state && t.state !== "live") s.behindIs.set(it.id, "gone");
+            else if (t?.pid && at && (await serves(it, now - at, [{ pid: t.pid }, ...((all && under(all, t.pid)) ?? [])]))) s.behindIs.set(it.id, "server");
             continue;
           }
-          const at = Date.parse(it.ts ?? "") || 0;
           if (it.bg !== "shell") {
             if (s.provider !== "claude" && at && this.subStopped(s, it.sub?.ref, now)) s.behindIs.set(it.id, "gone");
             continue;
           }
-          if (!kids || !at || now - at < BEHIND_YOUNG_MS) continue;
-          // (`ps` counts whole seconds.)
-          const own = kids.filter((p) => p.startMs > at - 5_000);
+          if (!owned || !at || now - at < BEHIND_YOUNG_MS) continue;
+          const own = owned.get(it.id) ?? [];
           if (!own.length) s.behindIs.set(it.id, "gone");
-          else if (now - at > BEHIND_SERVER_MS && !TESTS.test(it.detail ?? it.title)) {
-            if (!asked) for (const l of ((asked = true), await listening().catch(() => []))) if (l.pid) ports.add(l.pid);
-            if (own.some((p) => ports.has(p.pid))) s.behindIs.set(it.id, "server");
-          }
+          else if (await serves(it, now - at, own)) s.behindIs.set(it.id, "server");
         }
       }
     } catch (e: any) {
@@ -2708,6 +2728,7 @@ export class AgentManager extends EventEmitter {
     }
   }
   private runningProcesses = processes;
+  private ports = listening;
   /** A sub-agent of Codex or agy that says nothing of its end: its own transcript has long been quiet. */
   private subStopped(s: Session, ref: string | undefined, now: number): boolean {
     let quiet: number;

@@ -18,14 +18,18 @@ const ALWAYS = /^yes, (?:and )?(?:don['’]t ask again|allow all edits|always al
 
 export function approvalOf(card: PromptCard, kind: PromptKind): Approval | undefined {
   if (card.submit || (kind !== "command" && kind !== "edit" && kind !== "read" && kind !== "permission")) return undefined;
+  // ("Should I keep the old database?" is a yes or a no, but nothing one allows.)
+  if (kind === "permission" && !/\b(?:allow|permit|permission|approve|grant|access)\b/i.test(card.question)) return undefined;
   const o = card.options;
   if (o.length < 2 || o.length > 3 || o.some((x) => x.input || x.checked !== undefined)) return undefined;
-  const allow = o.filter((x) => YES.test(x.label.trim()));
-  const deny = o.filter((x) => NO.test(x.label.trim()));
-  const always = o.filter((x) => ALWAYS.test(x.label.trim()));
+  // A long row goes on underneath, on the CLI's screen: what it says there is part of what one agrees to.
+  const whole = (x: PromptOption) => `${x.label} ${x.detail ?? ""}`.replace(/\s+/g, " ").trim();
+  const allow = o.filter((x) => YES.test(whole(x)));
+  const deny = o.filter((x) => NO.test(whole(x)));
+  const always = o.filter((x) => ALWAYS.test(whole(x)));
   if (allow.length !== 1 || deny.length !== 1 || always.length !== o.length - 2) return undefined;
   if (!always.length) return { allow: allow[0], deny: deny[0] };
-  const label = always[0].label.trim().replace(/\s*\((?:shift\+tab|esc|[a-z])\)$/i, "");
+  const label = whole(always[0]).replace(/\s*\((?:shift\+tab|esc|[a-z])\)$/i, "");
   // "Yes, and don't ask again for npm commands in ~/app": said whole under the buttons, as it is what one agrees to.
   return { allow: allow[0], deny: deny[0], always: always[0], scope: label.replace(/^yes, (?:and )?/i, "").replace(/^./, (c) => c.toUpperCase()) };
 }

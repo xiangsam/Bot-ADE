@@ -31,19 +31,49 @@ export const processes = (): Promise<Proc[] | null> =>
     }),
   );
 
-/** Those under `root`, at any depth; undefined when `root` itself isn't there. */
-export function under(list: readonly Proc[], root: number): Proc[] | undefined {
-  if (!list.some((p) => p.pid === root)) return undefined;
+/** The processes by their parent: made once for a look at every agent (a Linux machine can have thousands). */
+export function family(list: readonly Proc[]): { pids: Set<number>; kids: Map<number, Proc[]> } {
   const kids = new Map<number, Proc[]>();
-  for (const p of list) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
+  for (const p of list) {
+    const l = kids.get(p.ppid);
+    if (l) l.push(p);
+    else kids.set(p.ppid, [p]);
+  }
+  return { pids: new Set(list.map((p) => p.pid)), kids };
+}
+
+/** Those under `root`, at any depth, each after its parent; undefined when `root` itself isn't there. */
+export function under(all: ReturnType<typeof family>, root: number): Proc[] | undefined {
+  if (!all.pids.has(root)) return undefined;
   const out: Proc[] = [];
   const seen = new Set([root]);
   for (const next = [root]; next.length; )
-    for (const p of kids.get(next.pop()!) ?? []) {
+    for (const p of all.kids.get(next.pop()!) ?? []) {
       if (seen.has(p.pid)) continue;
       seen.add(p.pid);
       out.push(p);
       next.push(p.pid);
     }
+  return out;
+}
+
+/** Begun so close to one another, two commands can't be told apart (`ps` counts whole seconds). */
+const TOGETHER_MS = 2_000;
+/** Which of these processes are each command's own: one that began under the CLI after a command did is the
+ * latest such command's, and so is all it starts, however much later. */
+export function ownProcs(procs: readonly Proc[], commands: readonly { id: string; at: number }[]): Map<string, Proc[]> {
+  const out = new Map<string, Proc[]>(commands.map((c) => [c.id, []]));
+  const by = [...commands].sort((a, b) => a.at - b.at);
+  const owner = new Map<number, string[]>();
+  for (const p of procs) {
+    let ids = owner.get(p.ppid);
+    if (!ids) {
+      const last = by.findLast((c) => c.at <= p.startMs + 1_500);
+      ids = last ? by.filter((c) => c.at <= last.at && c.at > last.at - TOGETHER_MS).map((c) => c.id) : [];
+    }
+    if (!ids.length) continue;
+    owner.set(p.pid, ids);
+    for (const id of ids) out.get(id)!.push(p);
+  }
   return out;
 }

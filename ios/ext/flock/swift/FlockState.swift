@@ -23,3 +23,12 @@ struct FlockState: Codable, Hashable {
   /// What a press beside them opens.
   var link: String?
 }
+
+// A card put up by an older version of the app has no rows: it is read all the same, or it could never be
+// brought up to date or taken down.
+extension FlockState {
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(at: try c.decode(Date.self, forKey: .at), needs: try c.decode(Int.self, forKey: .needs), working: try c.decode(Int.self, forKey: .working), rows: try c.decodeIfPresent([Row].self, forKey: .rows) ?? [], link: try c.decodeIfPresent(String.self, forKey: .link))
+  }
+}

@@ -52,8 +52,17 @@ export function mergeCards(cards: readonly MacCard[], now: number): CardState | 
   if (!live.length) return undefined;
   const asks = [...live].sort((a, b) => b.at - a.at).flatMap((c) => c.rows.filter((r) => r.ask));
   const works = live.flatMap((c) => c.rows.filter((r) => !r.ask)).sort((a, b) => (a.since ?? now) - (b.since ?? now));
-  const rows = [...asks, ...works].slice(0, CARD_ROWS);
-  const needs = live.reduce((n, x) => n + x.needs, 0);
-  const working = live.reduce((n, x) => n + x.working, 0);
+  // An agent on a machine two Macs reach is in both their cards: one row, counted once.
+  const seen = new Set<string>();
+  const twice: CardRow[] = [];
+  const all = [...asks, ...works].filter((r) => {
+    const own = r.agent?.includes(":") ? r.agent.slice(r.agent.lastIndexOf(":") + 1) : undefined;
+    if (own && seen.has(own)) return twice.push(r), false;
+    if (own) seen.add(own);
+    return true;
+  });
+  const rows = all.slice(0, CARD_ROWS);
+  const needs = live.reduce((n, x) => n + x.needs, 0) - twice.filter((r) => r.ask).length;
+  const working = live.reduce((n, x) => n + x.working, 0) - twice.filter((r) => !r.ask).length;
   return { at: Math.max(...live.map((x) => x.at)), needs, working, rows: rows.map(({ agent, ...r }) => ({ ...r, ...(agent ? { link: openLink(agent) } : {}) })), link: openLink(needs + working === 1 || (needs === 1 && asks.length) ? rows[0]?.agent : undefined) };
 }

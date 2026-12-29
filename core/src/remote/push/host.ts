@@ -207,9 +207,11 @@ export class PushHost {
   }
 
   async #tell(n: Note): Promise<void> {
-    const card = this.card();
+    const whole = this.card();
     const badge = badgeOf(this.#agents.values(), this.#isManaged);
     for (const [id, p] of this.#to()) {
+      // (One without the card up has no use for its names.)
+      const card: Card = p.card ? whole : { at: whole.at, needs: whole.needs, working: whole.working, rows: [] };
       if (this.#o.inFront(id) || (n.kind === "done" && !p.done)) continue;
       const aps = {
         alert: { title: n.title, ...(n.subtitle ? { subtitle: n.subtitle } : {}), body: n.body },

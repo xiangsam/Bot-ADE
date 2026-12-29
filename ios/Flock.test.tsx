@@ -12,6 +12,10 @@ test("several Macs make one card: the counts together, who asks first, else the 
   expect([both.needs, both.working, both.at]).toEqual([1, 3, NOW - 1000]);
   // Three at most, each with its own link.
   expect(both.rows.map((r) => [r.title, r.ask, readOpenLink(r.link!)])).toEqual([["Rebuild the archive", "Wants to run a command", "B/2"], ["Port the parser", undefined, "A/1"], ["Tests", undefined, "B/4"]]);
+  // The same agent on a machine both reach: once.
+  const x = { ...b, rows: [{ title: "Deploy", ask: "Wants to run a command", agent: "B/box:77" }], working: 0 };
+  const y = { ...b, rows: [{ title: "Deploy", ask: "Wants to run a command", agent: "A/buildbox:77" }], working: 0 };
+  expect([mergeCards([x, y], NOW)!.needs, mergeCards([x, y], NOW)!.rows.length]).toEqual([1, 1]);
   // One that waits: a press goes to it. Several at work: home.
   expect(readOpenLink(both.link!)).toBe("B/2");
   expect(readOpenLink(mergeCards([a], NOW)!.link!)).toBe("");

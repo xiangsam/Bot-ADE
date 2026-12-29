@@ -12,7 +12,17 @@ test("yes, always and no as each CLI words them stand side by side; anything els
   const codex = approvalOf(card("Yes, proceed (y)", "Yes, and don't ask again for commands that start with `npm test` (p)", "No, and tell Codex what to do differently (esc)"), "command")!;
   expect([codex.allow.keys, codex.scope, codex.deny.keys]).toEqual([["1"], "Don't ask again for commands that start with `npm test`", ["3"]]);
   expect(approvalOf(card("Yes", "Yes, allow all edits during this session (shift+tab)", "No"), "edit")!.scope).toBe("Allow all edits during this session");
-  expect(approvalOf(card("Allow", "Deny"), "permission")!.always).toBe(undefined);
+  expect(approvalOf({ ...card("Allow", "Deny"), question: "Allow this tool?" }, "permission")!.always).toBe(undefined);
+  // A row the CLI's screen broke in two: said whole.
+  const wrapped = card("Yes, proceed (y)", "Yes, and don't ask again for commands that start with `git push", "No, and tell Codex what to do differently (esc)");
+  wrapped.options[1].detail = "--force origin` (p)";
+  expect(approvalOf(wrapped, "command")!.scope).toBe("Don't ask again for commands that start with `git push --force origin`");
+  // Something said beside a plain yes is for the user to read: the CLI's own rows.
+  const noted = card("Yes", "No");
+  noted.options[0].detail = "and delete the branch";
+  expect(approvalOf(noted, "command")).toBe(undefined);
+  expect(approvalOf({ ...card("Yes", "No"), question: "Should I keep the old database?" }, "permission")).toBe(undefined);
+  expect(approvalOf({ ...card("Yes", "No"), question: "Allow access to the Downloads folder?" }, "permission")!.allow.keys).toEqual(["1"]);
   // An answer it doesn't know, two that say yes, no way to refuse, a question, or a folder to trust.
   expect(approvalOf(card("Yes", "Yes, and switch to auto mode", "No"), "command")).toBe(undefined);
   expect(approvalOf(card("Yes", "Allow", "No"), "command")).toBe(undefined);

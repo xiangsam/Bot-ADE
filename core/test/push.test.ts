@@ -57,6 +57,15 @@ test("what is news, in words that say nothing private", () => {
   assert.equal(markOf(shell), "busy");
   assert.equal(noteFor(shell, "busy", 0, ctx), undefined);
   assert.equal(noteFor(agent({ state: "done" }), markOf(shell), 0, ctx)!.kind, "done");
+  // Ten minutes on its reply is told, once, and it still counts as at work.
+  const long = agent({ state: "done", waitsFor: { kind: "shell", n: 1, told: true } });
+  assert.deepEqual([noteFor(long, "busy", 0, ctx)!.title, noteFor(long, "busy", 0, ctx)!.body], ["Port the parser replied", "Something Codex started still runs."]);
+  assert.equal(noteFor(agent({ state: "done" }), markOf(long), 0, ctx), undefined);
+  assert.equal(cardOf([long], 9).working, 1);
+  // At its usage limit Shepherd continues it: nobody is called.
+  const menu = { question: "What do you want to do?", options: [{ label: "Stop and wait for limit to reset", keys: ["1"] }] };
+  for (const held of [agent({ state: "error", resumeAtMs: 9e12 }), agent({ state: "blocked", resumeAtMs: 9e12, prompt: menu })]) assert.deepEqual([markOf(held), noteFor(held, "busy", 0, ctx)], ["busy", undefined]);
+  assert.ok(noteFor(agent({ state: "blocked", resumeAtMs: 9e12, prompt: { question: "Run this?", options: [] } }), "busy", 0, ctx));
   // A worker's end is its thread's to tell; its question isn't.
   assert.equal(noteFor(agent({ state: "done", managed: true }), "busy", 0, ctx), undefined);
   assert.ok(noteFor(agent({ state: "blocked", managed: true }), "busy", 0, ctx));

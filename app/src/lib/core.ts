@@ -133,7 +133,7 @@ export interface Agent {
   waiting?: boolean;
   /** Its turn is over, but something it started still runs: it isn't finished (see lib/status.ts). `n` of that
    * kind; the title of the one that began first. */
-  waitsFor?: { kind: "agent" | "shell"; title: string; n: number; sinceMs?: number };
+  waitsFor?: { kind: "agent" | "shell"; title: string; n: number; sinceMs?: number; told?: boolean };
   /** The swarm it is in and its name there; `quiet`: its last turn was only the swarm's business. */
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   /** One of Shepherd's threads (role "bot"): the General one (the Inbox), a project's (its key),

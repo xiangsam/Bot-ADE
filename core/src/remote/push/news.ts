@@ -1,6 +1,8 @@
 // What is worth a phone's notification, and in which words: the Mac app's own rule (its
 // features/attention.ts), for someone away from it. The words go through Apple in the clear, so they name
 // the agent, its project and the kind of question, never a command, a file, a question or a reply.
+import { isLimitMenu, type PromptCard } from "../../prompt.ts";
+
 export interface NewsAgent {
   id: string;
   title: string;
@@ -25,9 +27,11 @@ export interface NewsAgent {
   reminding?: boolean;
   waiting?: boolean;
   /** What it started itself still runs: not finished (see app/src/lib/status.ts). */
-  waitsFor?: { kind: string; n: number };
+  waitsFor?: { kind: string; n: number; told?: boolean };
+  /** Shepherd continues it when its usage limit resets. */
+  resumeAtMs?: number;
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
-  prompt?: { question?: string; submit?: unknown } | null;
+  prompt?: { question?: string; submit?: unknown; options?: unknown[] } | null;
   workingSinceMs?: number;
   machine?: string;
   machineState?: string;
@@ -72,7 +76,7 @@ const name = (a: NewsAgent) => {
 const place = (a: NewsAgent) => (isThread(a) || a.scratch ? "" : a.worktree?.repoName || a.project || "");
 
 /** How an agent stands, as far as news goes. */
-export type Mark = "" | `needs:${string}` | "error" | "done" | "busy";
+export type Mark = "" | `needs:${string}` | "error" | "done" | "busy" | /** It replied a while ago, and something it started still runs. */ "waits";
 const hash = (s: string) => {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
@@ -83,10 +87,12 @@ const decides = (a: NewsAgent) => isThread(a) && !!a.asks && (a.state === "done"
 export function markOf(a: NewsAgent): Mark {
   if (silent(a)) return "";
   if (a.swarm?.ask) return `needs:${hash(a.swarm.ask)}`;
+  // Held by its usage limit, and Shepherd continues it: nothing for the user, whatever its CLI shows.
+  if (a.resumeAtMs && (a.state !== "blocked" || (a.prompt?.options && isLimitMenu(a.prompt as PromptCard)))) return "busy";
   if (a.state === "blocked") return `needs:${hash(a.prompt?.question ?? "")}`;
   if (a.state === "error") return "error";
   if (decides(a)) return `needs:${hash(a.asks!)}`;
-  if (a.state === "working" || a.state === "starting" || a.waiting || a.waitsFor) return "busy";
+  if (a.state === "working" || a.state === "starting" || a.waiting || a.waitsFor) return a.waitsFor?.told && a.state === "done" ? "waits" : "busy";
   if (a.state === "done" || a.state === "idle") return "done";
   return "";
 }
@@ -116,6 +122,7 @@ export function noteFor(a: NewsAgent, was: Mark | undefined, busySince: number |
   if (was !== "busy" && !was.startsWith("needs:")) return undefined;
   if (isMember(a) || a.swarm?.quiet || a.answering || a.hush || a.reminding || ctx.managed(a)) return undefined;
   if (isThread(a)) return { ...base, kind: "done", title: `${name(a)} has news`, body: "A new reply is ready." };
+  if (mark === "waits") return { ...base, kind: "done", title: `${name(a)} replied`, body: `Something ${a.providerLabel ?? "it"} started still runs.` };
   return { ...base, kind: "done", title: `${name(a)} is done`, body: `${who} finished${after}.` };
 }
 
@@ -143,7 +150,7 @@ export function cardOf(list: Iterable<NewsAgent>, now: number): Card {
     const m = markOf(a);
     if (m.startsWith("needs:") || m === "error") needs.push(a);
     // (A thread at work is its workers at work.)
-    else if (m === "busy" && !isThread(a)) working.push(a);
+    else if ((m === "busy" || m === "waits") && !isThread(a)) working.push(a);
   }
   working.sort((x, y) => (x.workingSinceMs ?? now) - (y.workingSinceMs ?? now));
   const row = (a: NewsAgent, asks: boolean): CardRow => ({

@@ -23,6 +23,8 @@ const clipLine = (s: string | undefined, n = 140) => {
   return line.length > n ? `${line.slice(0, n - 1)}…` : line;
 };
 
+const repliedAndWaits = (a: Agent) => a.state === "done" && !!a.waitsFor?.told && standingOf(a) === "waiting";
+
 /**
  * The notes to show for one update. An agent is only noted on a change of state (never on first
  * sight, so a restart doesn't replay old news), and not while the user is looking at it.
@@ -40,7 +42,8 @@ export function attentionNotes(
     // Another machine's agent says where it runs: "buildbox · Fix tests needs you".
     const title = `${isRemote(a) ? `${machineName(a.machine)} · ` : ""}${workerIn(a) ? `${workerIn(a)!.title} · ${a.swarm!.name}` : a.title}`;
     // At rest, but not finished: what it started still runs, or Shepherd continues it at its limit's reset.
-    const held = a.state !== "blocked" && isBusy(a);
+    // (Ten minutes on, its reply is told all the same: what runs may go on for hours.)
+    const held = a.state !== "blocked" && isBusy(a) && !repliedAndWaits(a);
     if (standingOf(a) === "needs" && a.state === "blocked") {
       const q = a.prompt?.question.split("\n")[0] || a.statusMsg;
       out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
@@ -48,7 +51,7 @@ export function attentionNotes(
       out.push({ id, title: `${title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
     } else if (a.state === "done" && !held && (was === "working" || was === "blocked") && !isManagedAgent(a) && !a.swarm?.quiet && !a.answering && !a.hush && !a.reminding) {
       // Shepherd's workers (dispatched, or handed over) finish quietly: it reports them in the Inbox.
-      out.push({ id, title: `${title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
+      out.push({ id, title: repliedAndWaits(a) ? `${title} replied, and something it started still runs` : `${title} is done`, body: clipLine(a.lastText) || a.project, urgent: false, kind: "done" });
     }
   }
   return out;
@@ -79,7 +82,7 @@ export const badgeCount = (list: readonly Agent[]) => list.filter((a) => needsUs
 export function remember(prev: Map<string, AgentState>, list: readonly Agent[]) {
   const was = new Map(prev);
   prev.clear();
-  for (const a of list) prev.set(a.id, a.state !== "blocked" && isBusy(a) ? "working" : a.hush && a.state === "done" ? (was.get(a.id) ?? a.state) : a.state);
+  for (const a of list) prev.set(a.id, a.state !== "blocked" && isBusy(a) && !repliedAndWaits(a) ? "working" : a.hush && a.state === "done" ? (was.get(a.id) ?? a.state) : a.state);
 }
 
 /** Starts notifications and the Dock badge for `win`. Call once, while the root renders. */
