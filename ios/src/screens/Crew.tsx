@@ -8,10 +8,10 @@ import type { Agent } from "../lib/types";
 import { agentOf, crewGroups, crewHome, crewOf, isGeneral, machineName, several, waiting } from "../store";
 import { TopFade } from "../ui/Fade";
 import { Icon } from "../ui/Icon";
-import { Header } from "../ui/kit";
-import { CREW_WIDTH } from "../ui/layout";
+import { Header, IconButton } from "../ui/kit";
+import { crewWidth, hidePane } from "../ui/layout";
 import { Empty } from "../ui/parts";
-import { AgentRow, Cue, Heading, MoreRow, Row } from "../ui/Row";
+import { AgentRow, Cue, Heading, MoreRow, Row, RowMenu } from "../ui/Row";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -63,9 +63,13 @@ export function Crew(props: { id: string; onBack?: () => void; backLabel?: strin
 /** The pane beside a chat. */
 export function CrewPane(props: { id: string; selected?: string; onOpen: (id: string) => void }) {
   return (
-    <View accessibilityLabel={crewWord(props.id)} class="border-l border-line pt-[env(safe-area-inset-top)]" style={{ width: CREW_WIDTH }}>
-      <View class="min-h-[52px] justify-center px-5">
-        <Text role="header" class={`${type.headline} text-foreground`}>{crewWord(props.id)}</Text>
+    <View accessibilityLabel={crewWord(props.id)} class="border-l border-line pt-[env(safe-area-inset-top)]" style={{ width: crewWidth() }}>
+      <View class="min-h-[52px] flex-row items-center pl-5 pr-2">
+        <Text role="header" class={`${type.headline} min-w-0 flex-1 text-foreground`} style={{ numberOfLines: 1 }}>{crewWord(props.id)}</Text>
+        {/* (Mirrored: the pane it puts away is at the right.) */}
+        <View class="-scale-x-100">
+          <IconButton icon="sidebar" label={`Hide ${crewWord(props.id)}`} onPress={() => hidePane("crew", true)} />
+        </View>
       </View>
       <TopFade />
       <CrewList id={props.id} selected={props.selected} onOpen={props.onOpen} />
@@ -89,6 +93,7 @@ export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => vo
       <Scroll class="flex-1" contentClass="w-full max-w-[720px] pb-[env(safe-area-inset-bottom)] pt-1">
         <Each of={waiting().threads} key={(t) => t.id}>
           {(t) => (
+            <RowMenu a={() => agentOf(t().id)}>
             <Row
               label={`${t().title}, Needs you`}
               title={t().title}
@@ -97,6 +102,7 @@ export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => vo
               cue={<Cue of={t().stands} activityMs={t().activityMs} />}
               onPress={() => props.onOpen(t().id)}
             />
+            </RowMenu>
           )}
         </Each>
         <Each of={waiting().agents} key={(a) => a.id}>
@@ -115,7 +121,7 @@ export function CrewStrip(props: { id: string; onPress: () => void }) {
   const line = () => crewLine(crewGroups(props.id));
   return (
     <If when={line()}>
-      <View role="button" accessibilityLabel={`${crewWord(props.id)}: ${[line()?.needs, line()?.rest].filter(Boolean).join(" · ")}`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center gap-2 rounded-[10px] px-3 active:bg-pressed">
+      <View role="button" accessibilityLabel={`${crewWord(props.id)}: ${[line()?.needs, line()?.rest].filter(Boolean).join(" · ")}`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center gap-2 rounded-[10px] px-3 hover:bg-hover active:bg-pressed">
         <Icon name="flow" size={16} tint={tint("muted-foreground")} />
         <Text class={`${type.second} min-w-0 flex-1 text-muted-foreground`} style={{ numberOfLines: 1 }}>
           <If when={line()?.needs}>

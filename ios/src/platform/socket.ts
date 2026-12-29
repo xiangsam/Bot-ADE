@@ -1,16 +1,16 @@
 // NSH's native WebSocket (`websocket`) as the protocol's WireSocket: one read loop, writes counted
 // while they wait (the channel's bufferedAmount), and the relay's Authorization header.
-// NSH reports a refused upgrade as EPROTO without the HTTP status, so a 401/404/503 all come back
-// as "relay_refused": the session retries it, and pairing explains both causes.
+// A refused upgrade comes with the relay's HTTP status (NSH 0.11), which says why.
 import { connect } from "websocket";
 import type { WireSocket } from "../remote/channel.ts";
-import type { OpenSocket } from "../remote/link.ts";
+import { upgradeError, type OpenSocket } from "../remote/link.ts";
 import { RemoteError } from "../remote/tunnel.ts";
 
 /** NSH closes only with 1000 or 3000–4999. */
 const closeCode = (c: number | undefined) => (c === 1000 || (c !== undefined && c >= 3000 && c <= 4999) ? c : 1000);
 
 function socketError(e: any): RemoteError {
+  if (typeof e?.status === "number" && e.status >= 400) return upgradeError(e.status);
   const code = String(e?.code ?? "");
   if (code === "EPROTO") return new RemoteError("relay_refused", "The relay turned the connection away.");
   if (code === "ERR_ACCESS_DENIED") return new RemoteError("relay_unreachable", "This build of Shepherd isn't allowed to reach that relay.");

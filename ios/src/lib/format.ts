@@ -94,10 +94,10 @@ const dateOf = (ts: string | number | undefined) => {
   const d = new Date(typeof ts === "string" && /^\d+$/.test(ts) ? Number(ts) : ts);
   return Number.isNaN(d.getTime()) ? undefined : d;
 };
-/** "10:32": a message's time under it. */
+/** "10:32", "10:32 AM": a message's time under it, by the clock the user's lists have too. */
 export function clockTime(ts: string | number | undefined): string | undefined {
   const d = dateOf(ts);
-  return d && `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return d && d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 /** "Wednesday, December 9, 2026 at 10:32:01": a reply menu's heading and the time's tooltip. */
 export function fullTime(ts: string | number | undefined): string | undefined {

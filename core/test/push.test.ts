@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import { Apns, openCertFile, readCert } from "../src/remote/push/apns.ts";
 import { PushHost } from "../src/remote/push/host.ts";
 import { saysMessage } from "../src/agents.ts";
-import { askWords, badgeOf, cardOf, markOf, noteFor, type NewsAgent } from "../src/remote/push/news.ts";
+import { askWords, cardOf, markOf, noteFor, type NewsAgent } from "../src/remote/push/news.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ade-push-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -151,6 +151,284 @@ test("news from before there was a phone doesn't hold the lock screen's card bac
   host.stop();
 });
 
+test("dealt with on the Mac: the notification is taken back at once, and the lock screen with it", async () => {
+  const sent: any[] = [];
+  const home = mkdtempSync(join(dir, "o-"));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  const st = { front: false };
+  const host = new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => st.front, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 20 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+  host.register("d", { token: TOKEN, card: true, done: false });
+  const ask = (id: string, on: boolean) => agent({ id, title: `Agent ${id}`, state: on ? "blocked" : "working", prompt: on ? { question: `Run ${id}?` } : null });
+  host.agents(["a", "b", "c"].map((id) => ask(id, false)), true);
+  host.agents(["a", "b", "c"].map((id) => ask(id, true)), false);
+  await wait(60);
+  assert.equal(sent.length, 3);
+  // One of three: that one's, however many still wait, and past any hourly limit.
+  for (const [n, id] of ["a", "b", "c"].entries()) {
+    host.agents([ask(id, false)], false);
+    await wait(60);
+    const p = sent[3 + n];
+    assert.deepEqual([p.type, p.payload.aps["interruption-level"], p.payload.aps.sound, p.payload.aps.alert.title], ["alert", "passive", undefined, `Agent ${id}`]);
+    assert.deepEqual([p.payload.shepherd.card.needs, p.payload.aps.badge], [2 - n, 2 - n]);
+    // It takes the place of the one that asked, by the id the app removes it with.
+    assert.deepEqual([p.collapseId, p.payload.shepherd.close], [sent[n].collapseId, sent[n].collapseId]);
+  }
+  await wait(60);
+  assert.equal(sent.length, 6, "each once");
+  // Asking on at once isn't an end; one removed is.
+  host.agents([ask("a", true)], false);
+  await wait(40);
+  host.agents([ask("a", false)], false);
+  host.agents([agent({ id: "a", title: "Agent a", state: "blocked", prompt: { question: "Another?" } })], false);
+  await wait(60);
+  assert.deepEqual(sent.slice(6).map((r) => r.payload.shepherd.kind), ["needs", "needs"]);
+  host.removed("a");
+  await wait(60);
+  assert.equal(sent.at(-1).payload.shepherd.kind, "over");
+  // Seen in the app: it took its notifications away itself.
+  const n = sent.length;
+  host.agents([ask("b", true)], false);
+  await wait(40);
+  st.front = true;
+  host.seen("d");
+  host.agents([ask("b", false)], false);
+  await wait(60);
+  assert.equal(sent.length, n + 1);
+  // Left with the card amber and no notification of it: the number alone.
+  host.agents([ask("c", true)], false);
+  await wait(40);
+  host.left("d");
+  st.front = false;
+  host.agents([ask("c", false)], false);
+  await wait(60);
+  assert.deepEqual([sent.length, sent.at(-1).payload.aps.alert, sent.at(-1).payload.aps.badge, sent.at(-1).payload.shepherd.card.needs], [n + 2, undefined, 0, 0]);
+  host.stop();
+});
+
+const plain = (home: string, sent: any[], st: { front: boolean; down?: boolean; tries?: number }) =>
+  new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => st.front, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 15, lostMs: 15, settleMs: 90, retryMs: 60 }, apns: () => ({ send: async (_e, r) => (st.down ? (st.tries = (st.tries ?? 0) + 1, Promise.reject(new Error("no route"))) : (sent.push(r), { status: 200 })), close: () => {} }) });
+const withCert = (name: string) => {
+  const home = mkdtempSync(join(dir, name));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  return home;
+};
+const asks = (id: string) => agent({ id, title: id, state: "blocked", prompt: { question: "?" } });
+
+test("asked while the phone's connection was dying: told once that is known, but not what was seen in the app", async () => {
+  const sent: any[] = [];
+  const st = { front: true };
+  const host = plain(withCert("l-"), sent, st);
+  host.register("d", { token: TOKEN });
+  host.agents(["a", "b"].map((id) => agent({ id, title: id, state: "working" })), true);
+  host.agents([asks("a"), asks("b")], false);
+  await wait(40);
+  assert.equal(sent.length, 0, "the app is in front, as far as is known");
+  // One answered meanwhile isn't told of.
+  host.agents([agent({ id: "b", title: "b", state: "working" })], false);
+  st.front = false;
+  host.left("d", true);
+  await wait(30);
+  assert.deepEqual(sent.map((r) => r.payload.aps.alert.title), ["a needs you"]);
+  // Left by the user, who saw it: nothing.
+  st.front = true;
+  host.agents([asks("b")], false);
+  await wait(30);
+  st.front = false;
+  host.left("d");
+  await wait(30);
+  assert.equal(sent.length, 1);
+  host.stop();
+});
+
+test("seen or archived on the Mac: what was told of it is taken back, and the number without a card too", async () => {
+  const sent: any[] = [];
+  const host = plain(withCert("s-"), sent, { front: false });
+  host.register("d", { token: TOKEN });
+  const done = (id: string, unread: boolean) => agent({ id, title: id, state: "done", unread });
+  host.agents(["a", "b"].map((id) => agent({ id, title: id, state: "working" })), true);
+  host.agents([done("a", true), done("b", true)], false);
+  await wait(40);
+  assert.equal(sent.length, 2);
+  host.agents([done("a", false)], false);
+  await wait(30);
+  host.removed("b");
+  await wait(30);
+  assert.deepEqual(sent.slice(2).map((r) => [r.payload.shepherd.kind, r.payload.aps.alert.title, r.payload.aps.alert.body]), [["over", "a", "Seen."], ["over", "b", "Seen."]]);
+  // Seen asking in the app, and left: answered on the Mac, the number goes, though no card is up.
+  host.agents([asks("c")], false);
+  host.left("d");
+  const n = sent.length;
+  host.agents([agent({ id: "c", title: "c", state: "working" })], false);
+  await wait(40);
+  assert.deepEqual(sent.slice(n).map((r) => [r.payload.aps.badge, r.payload.aps.alert]), [[0, undefined]]);
+  host.stop();
+});
+
+test("a phone paired again is told once, by its latest wishes", async () => {
+  const sent: any[] = [];
+  const host = plain(withCert("t-"), sent, { front: false });
+  host.register("old", { token: TOKEN });
+  host.register("new", { token: TOKEN });
+  assert.equal(host.settings().phones, 1);
+  host.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  host.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 1);
+  host.unregister("new");
+  host.agents([agent({ id: "a", title: "a", state: "working" })], false);
+  host.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 1);
+  host.stop();
+});
+
+test("answered after the core started anew: taken back, but not before it knows", async () => {
+  const sent: any[] = [];
+  const home = withCert("r-");
+  const one = plain(home, sent, { front: false });
+  one.register("d", { token: TOKEN });
+  one.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  one.agents([asks("a")], false);
+  await wait(40);
+  one.stop();
+  const two = plain(home, sent, { front: false });
+  // Another machine's agents come first: of "a" nothing is known yet.
+  two.agents([agent({ id: "z", title: "z", state: "idle" })], true);
+  await wait(40);
+  two.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 1);
+  two.agents([agent({ id: "a", title: "a", state: "working" })], false);
+  await wait(40);
+  assert.deepEqual([sent.length, sent.at(-1).payload.shepherd.kind, sent.at(-1).payload.aps.alert.title], [2, "over", "a"]);
+  two.stop();
+});
+
+test("a core that starts while a question waits: not taken back, and not told a second time", async () => {
+  const sent: any[] = [];
+  const home = withCert("u-");
+  const one = plain(home, sent, { front: false });
+  one.register("d", { token: TOKEN });
+  one.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  one.agents([asks("a")], false);
+  await wait(40);
+  one.stop();
+  assert.equal(sent.length, 1);
+  // Listed at rest first (Codex), or blocked with nothing read yet (Claude Code); then its question.
+  for (const first of [agent({ id: "a", title: "a", state: "idle" }), agent({ id: "a", title: "a", state: "blocked", prompt: null })]) {
+    const next = plain(home, sent, { front: false });
+    next.agents([first], true);
+    await wait(40);
+    next.agents([asks("a")], false);
+    await wait(40);
+    assert.equal(sent.length, 1);
+    next.stop();
+  }
+  // Another question than the one told is news.
+  const last = plain(home, sent, { front: false });
+  last.agents([agent({ id: "a", title: "a", state: "idle" })], true);
+  last.agents([agent({ id: "a", title: "a", state: "blocked", prompt: { question: "Another?" } })], false);
+  await wait(40);
+  assert.deepEqual(sent.map((r) => r.payload.shepherd.kind), ["needs", "needs"]);
+  last.stop();
+  // Answered while no core ran: taken back once that is sure.
+  const after = plain(home, sent, { front: false });
+  after.agents([agent({ id: "a", title: "a", state: "idle" })], true);
+  await wait(50);
+  assert.equal(sent.length, 2);
+  await wait(90);
+  assert.equal(sent.at(-1).payload.shepherd.kind, "over");
+  after.stop();
+});
+
+test("Apple out of reach when it is answered: tried once, and again later until it is taken back", async () => {
+  const sent: any[] = [];
+  const st: { front: boolean; down?: boolean; tries?: number } = { front: false };
+  const host = plain(withCert("n2-"), sent, st);
+  host.register("d", { token: TOKEN });
+  const ids = ["a", "b", "c"];
+  host.agents(ids.map((id) => agent({ id, title: id, state: "working" })), true);
+  host.agents(ids.map(asks), false);
+  await wait(40);
+  assert.equal(sent.length, 3);
+  st.down = true;
+  host.agents(ids.map((id) => agent({ id, title: id, state: "working" })), false);
+  await wait(45);
+  assert.equal(st.tries, 1);
+  st.down = false;
+  await wait(100);
+  assert.deepEqual(sent.slice(3).map((r) => [r.payload.shepherd.kind, r.payload.aps.alert.title]), ids.map((id) => ["over", id]));
+  host.stop();
+});
+
+test("one phone that can't be reached holds up no other, and what waited goes as soon as it can be again", async () => {
+  const sent: any[] = [];
+  let down = true;
+  const T2 = "cd".repeat(32);
+  const host = new PushHost({ dir: withCert("p-"), mac: () => "m", machineName: () => "", inFront: () => false, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 15, retryMs: 5_000 }, apns: () => ({ send: async (_e, r) => (down && r.token === T2 && r.payload.shepherd.kind === "over" ? Promise.reject(new Error("no")) : (sent.push(r), { status: 200 })), close: () => {} }) });
+  host.register("one", { token: TOKEN });
+  host.register("two", { token: T2 });
+  const work = (id: string) => agent({ id, title: id, state: "working" });
+  const over = (token: string) => sent.filter((r) => r.token === token && r.payload.shepherd.kind === "over").map((r) => r.payload.aps.alert.title);
+  host.agents([work("a"), work("b")], true);
+  host.agents([asks("a"), asks("b")], false);
+  await wait(40);
+  host.agents([work("a")], false);
+  await wait(40);
+  host.agents([work("b")], false);
+  await wait(40);
+  assert.deepEqual([over(TOKEN), over(T2)], [["a", "b"], []]);
+  // News that gets there: the rest follows at once, not after the wait.
+  down = false;
+  host.agents([asks("a")], false);
+  await wait(60);
+  assert.deepEqual(over(T2), ["b"]);
+  host.stop();
+});
+
+test("seen in the app before the core started anew: not told again; and a machine that comes and goes takes nothing back", async () => {
+  const sent: any[] = [];
+  const home = withCert("v-");
+  const st = { front: true };
+  const one = plain(home, sent, st);
+  one.register("d", { token: TOKEN });
+  one.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  one.agents([asks("a")], false);
+  await wait(30);
+  st.front = false;
+  one.left("d");
+  one.stop();
+  const two = plain(home, sent, st);
+  const idle = agent({ id: "a", title: "a", state: "idle" });
+  two.agents([idle], true);
+  two.agents([{ ...idle, machineState: "offline" }], false);
+  await wait(130);
+  assert.equal(sent.length, 0);
+  two.agents([idle], false);
+  await wait(30);
+  two.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 0);
+  two.stop();
+});
+
+test("a short drop with the app open: nothing it shows by itself is pushed", async () => {
+  const sent: any[] = [];
+  const st = { front: true };
+  const host = plain(withCert("b-"), sent, st);
+  host.register("d", { token: TOKEN });
+  host.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  host.agents([asks("a")], false);
+  await wait(30);
+  st.front = false;
+  host.left("d", true);
+  st.front = true;
+  host.seen("d");
+  await wait(40);
+  assert.equal(sent.length, 0);
+  host.stop();
+});
+
 test("a clock on the lock screen is corrected when that agent stops, though no alert tells of it", async () => {
   const sent: any[] = [];
   const home = mkdtempSync(join(dir, "c-"));
@@ -175,7 +453,7 @@ test("the card says what fails, what waits, and when the last one stopped", () =
   assert.deepEqual([cardOf([agent({ state: "idle", activityMs: 7 }), agent({ id: "x", activityMs: 5 })], 9).ended], [7]);
 });
 
-test("the card and the badge count as the phone's home page does", () => {
+test("the card, and with it the badge, counts as the phone's home page does", () => {
   const list = [
     agent({ id: "1", state: "working", workingSinceMs: 5 }),
     agent({ id: "2", title: "Tests", state: "working", workingSinceMs: 3 }),
@@ -192,7 +470,6 @@ test("the card and the badge count as the phone's home page does", () => {
     front: { title: "Deploy", place: "app", ask: "Wants to run a command" },
   });
   assert.deepEqual(cardOf(list.slice(0, 2), 9).front, { title: "Tests", place: "app", since: 3 });
-  assert.equal(badgeOf(list, ctx.managed), 2);
 });
 
 const write = (p: string, t: string) => (writeFileSync(`${p}.tmp`, t, { mode: 0o600 }), chmodSync(`${p}.tmp`, 0o600), renameSync(`${p}.tmp`, p));

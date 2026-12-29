@@ -35,7 +35,7 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
   "push.front": { keep: ["on"], host: true },
   "push.card": { keep: ["on"], host: true },
   "agents.list": { keep: [] },
-  "agents.create": { keep: ["provider", "cwd", "prompt", "title", "model", "mode", "effort", "fast", "worktree", "scratch", "machine"] },
+  "agents.create": { keep: ["provider", "cwd", "prompt", "title", "model", "mode", "effort", "fast", "worktree", "scratch", "machine", "mid"] },
   "agents.send": { keep: ["id", "text", "mid"], act: true },
   // A prompt card's answer: its option's keys (and the typed text of an input row).
   "agents.keys": { keep: ["id", "keys", "option", "text", "question", "ask"], act: true },
@@ -68,7 +68,7 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
   "agents.handOver": { keep: ["id", "view"] },
   "agents.release": { keep: ID },
   "inbox.markDecision": { keep: ["key", "read"] },
-  "threads.create": { keep: ["title", "project"] },
+  "threads.create": { keep: ["title", "project", "mid"] },
   "projects.list": { keep: ["machine"] },
   "machines.list": { keep: [] },
   "providers.models": { keep: ["machine", "fresh"] },

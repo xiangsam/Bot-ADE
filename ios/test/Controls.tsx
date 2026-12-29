@@ -15,7 +15,7 @@ export function Controls() {
     <View class="min-h-[16px] flex-row flex-wrap items-center gap-1 bg-background">
       <Text class="text-[1px] opacity-0">{`calls: ${callNames().join(" ")}`}</Text>
       <Text class="text-[1px] opacity-0">{`last: ${JSON.stringify(calls()[calls().length - 1] ?? null)}`}</Text>
-      <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null)}`}</Text>
+      <Text class="text-[1px] opacity-0">{`create: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").pop()?.p ?? null, (k, v) => (k === "mid" ? undefined : v))}`}</Text>
       <Text class="text-[1px] opacity-0">{`send: ${JSON.stringify(calls().filter((c) => c.m === "agents.send").pop()?.p ?? null)}`}</Text>
       <Text class="text-[1px] opacity-0">{`keys: ${JSON.stringify(calls().filter((c) => c.m === "agents.keys").pop()?.p ?? null)}`}</Text>
       <Text class="text-[1px] opacity-0">{`answers: ${JSON.stringify(calls().filter((c) => c.m === "agents.keys").map((c) => c.p.option))}`}</Text>
@@ -60,6 +60,11 @@ export function Controls() {
       <Control label="Play Studio's login is Shepherd's" run={() => fakes.Studio?.set("a1", { dispatched: true })} />
       <Control label="Play a worker waits" run={() => fakes.Laptop?.worker({ waitsFor: { kind: "shell", n: 1 } } as never)} />
       <Control label="Play a worker fails" run={() => fakes.Laptop?.worker({ state: "error" })} />
+      <Control label="Play Studio changes while away" run={() => fakes.Studio?.awayAndBack(false)} />
+      <Control label="Play Studio changes while away, first tries fail" run={() => fakes.Studio?.awayAndBack(true)} />
+      <Control label="Play models fail once" run={() => fakes.Studio?.flaky.add("providers.models")} />
+      <Control label="Play a reset" run={() => fakes.Studio && (fakes.Studio.resets = true)} />
+      <Control label="Play long chats" run={() => fakes.Studio?.long()} />
       <Control label="Play slow pairing" run={() => (slowPairing.on = true)} />
       <Text class="text-[1px] opacity-0">{`mids: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.queue").map((c) => c.p.mid))}`}</Text>
       <Text class="text-[1px] opacity-0">{`sent: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.create" || c.m === "agents.queue").map((c) => [c.mac, c.p.id ?? c.p.machine ?? "", c.p.text ?? c.p.cwd]))}`}</Text>

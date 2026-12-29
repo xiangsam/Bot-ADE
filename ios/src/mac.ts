@@ -51,6 +51,9 @@ export interface MacHello {
   machines?: Machine[];
 }
 
+/** A worktree and a CLI on another machine take a while. */
+const MAKE_MS = 60_000;
+
 /** What the store does with the Mac's events, ids as the app holds them. */
 export interface MacEvents {
   open(): void;
@@ -62,6 +65,8 @@ export interface MacEvents {
   notice(text: string): void;
   managed(d: ManagedSets): void;
   decisions(read: Record<string, number>): void;
+  /** Whether its notifications can come is another matter now. */
+  push(): void;
 }
 /** Agents handed over to Shepherd, and workers it dispatched that the user took over. */
 export type ManagedSets = { ids?: string[]; released?: string[] };
@@ -92,6 +97,7 @@ export class MacApi {
       l.on("chat.reset", (d: { id: string; items: ChatItem[]; more?: number }) => d?.id && on.reset({ ...d, id: this.#id(d.id) })),
       l.on("machines", (d: { machines: Machine[] }) => Array.isArray(d?.machines) && on.machines(this.#machines(d.machines))),
       l.on("notice", (d: { text: string }) => d?.text && on.notice(d.text)),
+      l.on("push.changed", () => on.push()),
       l.on("managed", (d: ManagedSets) => on.managed(this.#managed(d))),
       l.on("inbox.decisions", (d: { read?: Record<string, number> }) => d?.read && on.decisions(this.#keys(d.read))),
     ];
@@ -113,7 +119,8 @@ export class MacApi {
     const r = await this.link.call<ThreadInfo[]>("threads.list");
     return Array.isArray(r) ? r.map((t) => ({ ...t, id: this.#id(t.id) })) : null;
   };
-  createThread = async (title: string) => this.#agent(await this.link.call<Agent>("threads.create", { title: title.trim() || undefined }));
+  /** `mid`: this one press; asked again with it after a drop, the Mac answers with what it made then. */
+  createThread = async (title: string, mid?: string) => this.#agent(await this.link.call<Agent>("threads.create", { title: title.trim() || undefined, mid }, { timeoutMs: MAKE_MS }));
 
   openChat = async (id: string) => {
     const r = await this.link.call<{ items: ChatItem[]; more?: number; agent?: Agent }>("chat.open", { id: ownId(id) });
@@ -158,16 +165,21 @@ export class MacApi {
   stop = (id: string) => this.link.call("agents.stop", { id: ownId(id) });
   resume = (id: string) => this.link.call("agents.resume", { id: ownId(id) });
 
-  create = async (p: CreateParams) => this.#agent(await this.link.call<Agent>("agents.create", { ...p, machine: isLocalSlug(p.machine) ? undefined : ownId(p.machine) }));
+  create = async (p: CreateParams, mid?: string) => this.#agent(await this.link.call<Agent>("agents.create", { ...p, mid, machine: isLocalSlug(p.machine) ? undefined : ownId(p.machine) }, { timeoutMs: MAKE_MS }));
+  /** Off this Mac's list of devices, with its notifications. */
+  leave = () => this.link.call("tunnel.revokeSelf", {}, { timeoutMs: 3_000 });
   projects = (machine: string) => this.link.call<Array<{ path: string; name: string }>>("projects.list", onMachine(machine));
 
-  async providers(machine: string): Promise<ProviderLists> {
+  /** A list that didn't come is left out; one its core doesn't know of is empty. */
+  async providers(machine: string): Promise<Partial<ProviderLists>> {
     const p = onMachine(machine);
-    const [models, modes, efforts] = await Promise.all([
-      this.link.call<ProviderLists["models"]>("providers.models", p).catch(() => ({})),
-      this.link.call<ProviderLists["modes"]>("providers.modes", p).catch(() => ({})),
-      this.link.call<ProviderLists["efforts"]>("providers.efforts", p).catch(() => ({})),
-    ]);
-    return { models: models ?? {}, modes: modes ?? {}, efforts: efforts ?? {} };
+    const list = async <K extends keyof ProviderLists>(k: K): Promise<Partial<ProviderLists>> => {
+      try {
+        return { [k]: (await this.link.call<ProviderLists[K]>(`providers.${k}`, p)) ?? {} };
+      } catch (e) {
+        return ["unknown_method", "phone_refused", "remote_unsupported"].includes((e as { kind?: string })?.kind ?? "") ? { [k]: {} } : {};
+      }
+    };
+    return Object.assign({}, ...(await Promise.all([list("models"), list("modes"), list("efforts")])));
   }
 }

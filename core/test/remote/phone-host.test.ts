@@ -200,6 +200,15 @@ test("pair a phone over the relay, drive agents as the user, be refused the rest
   const made: any = await phone.call("agents.create", { provider: "claude", cwd: scratch, mode: "plan", effort: "high", role: "bot", dispatcher: "x" });
   assert.equal(made.machine, "local");
   assert.deepEqual(calls.findLast((c) => c.m === "agents.create")!.p, { provider: "claude", cwd: scratch, mode: "plan", effort: "high" });
+  // Pressed again after a drop, with the same id: the first one's answer, no second agent.
+  agents.push({ id: "a2", provider: "claude", providerLabel: "Claude Code", title: "new", state: "starting", turn: 0 });
+  const starts = () => calls.filter((c) => c.m === "agents.create").length;
+  const before = starts();
+  const twice: any[] = [];
+  for (let i = 0; i < 2; i++) twice.push(await phone.call("agents.create", { provider: "claude", cwd: scratch, mid: "start-0001" }));
+  assert.deepEqual([starts() - before, twice[0].id, twice[1].id, twice[1].already], [1, "a2", "a2", true]);
+  assert.equal("mid" in calls.findLast((c) => c.m === "agents.create")!.p, false);
+  agents.pop();
   await phone.call("agents.create", { provider: "codex", scratch: true, prompt: "hi" });
 
   // ---- refused, with a clear error ----

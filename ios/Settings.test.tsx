@@ -43,3 +43,15 @@ test("notifications are one choice: none, what needs you, or everything", async 
   await app.press("label:Show on Lock Screen");
   expect(wants().card).toBe(false);
 });
+
+test("the number on the icon is who needs you, and goes when that is dealt with elsewhere", async () => {
+  const app = await open("test/SettingsHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.waitUntil(() => /^[1-9]/.test(readout(app, "badge")));
+  const before = Number(readout(app, "badge"));
+  // Answered on the Mac, with a reply not read yet: that is no one who needs you.
+  await app.press("label:Play answered on the Mac");
+  await app.waitUntil(() => Number(readout(app, "badge")) === before - 1);
+  // Home says the same.
+  await app.waitUntil(() => (before - 1 ? app.shows(`label:${before - 1} ${before === 2 ? "needs" : "need"} you. Show`) : !app.shows("label:/need(s)? you\\. Show/")));
+});

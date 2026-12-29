@@ -49,7 +49,7 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 - **Heights:** 44 is the least a finger gets (a smaller capsule reaches it with `hitSlop`); 50 for form rows, answers and large buttons; 52 for a page's top; 56 for list rows.
 - **Corners:** 10 for fields, wells and rows; 14 for boxes, banners and buttons; 20 for bubbles, sheets, the message field and what the agent asks; full for capsules.
 - **Icons:** 12 beside a note, 16 in a line, 22 on their own.
-- **Wide windows:** text stays within 720 pt, a chat within 820.
+- **Wide windows:** text stays within 720 pt, a chat within 820. The list and a thread's workers stand beside the chat; their edge (`Divider`, a grip a finger wide) makes them wider, narrower or puts them away, the chat keeps 440 pt, and what was chosen is kept (`src/ui/layout.ts`). A pane put away still says who needs you, in the line over the chat.
 
 ## Parts
 
@@ -59,6 +59,7 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 | `Section` with `NavRow`, `SwitchRow`, `InfoRow`, `ActionRow` | `kit` | anything like a form; at most one footer, one sentence |
 | `Button` | `kit` | the page's one large act |
 | `SmallButton`, `TextButton` | `parts` | an act inside a card, a banner, an empty page |
+| `Divider` | `Divider` | the edge of a side pane |
 | `Segmented` | `Segmented` | two or three views or choices, one word each |
 | `Pick`, `PickList` | `Pick` | one of several: a sheet on a phone, a popover on an iPad |
 | `Banner` | `parts` | what the page says about itself: one line, one button |
@@ -89,6 +90,7 @@ At the right of a row there is one cue: an amber dot, a red dot, a turning ring 
 - A press shrinks to 97 % in 120 ms. A choice slides in 240 ms. A page moves as iOS moves it. Nothing bounces.
 - Only work moves by itself, and it stops out of sight and with Reduce Motion.
 - Four taps, by what happened: a choice moved (`tapChoice`), it was sent (`tapSent`), the open chat asks (`tapAsked`), it didn't go (`tapRefused`). A press that only opens something has none.
+- On a hardware keyboard Return sends and Shift-Return makes a new line, as on the Mac; the screen's keyboard makes new lines, and the button sends.
 - Everything that can be pressed shows it: a smaller shape, a `pressed` ground, or paler words.
 
 ## Lock screen and Dynamic Island (`ext/flock/swift/FlockCard.swift`)
@@ -107,7 +109,7 @@ One card for all agents. `scripts/cards.sh <folder>` draws every state without a
 
 ## Notifications
 
-Off, **Needs You** (approvals, choices, errors, reminders), or Everything (also what is finished). They pass through Apple: an agent's name, where, and the kind of answer, never a command, a file, a question or a reply (`docs/phone.md`).
+Off, **Needs You** (approvals, choices, errors, reminders), or Everything (also what is finished). The number on the icon is who needs you, and nothing else. What is dealt with elsewhere is taken back: its notification, the number and the lock screen. They pass through Apple: an agent's name, where, and the kind of answer, never a command, a file, a question or a reply (`docs/phone.md`).
 
 ## Before it is done
 

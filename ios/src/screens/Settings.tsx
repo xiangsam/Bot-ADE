@@ -53,10 +53,10 @@ function NotifySection() {
   );
 }
 
-export function Settings(props: { onBack?: () => void; onPair: () => void; onMac: (key: string) => void }) {
+export function Settings(props: { onBack?: () => void; backLabel?: string; onPair: () => void; onMac: (key: string) => void }) {
   return (
     <View class="flex-1 bg-background">
-      <Header title="Settings" onBack={props.onBack} backLabel="Home" />
+      <Header title="Settings" onBack={props.onBack} backLabel={props.backLabel ?? "Home"} />
       <TopFade />
       <Scroll class="flex-1" contentClass="w-full max-w-[720px] self-center gap-3 pb-[env(safe-area-inset-bottom)]">
         <NotifySection />
@@ -107,7 +107,7 @@ function MacDetails(props: { mac: Mac; onGone: () => void }) {
   const forget = async () => {
     const r = await AlertDialog.show({
       title: `Forget ${name()}?`,
-      description: `To use it again, pair with a new QR code. Remove this ${DEVICE} in the Mac's Settings too.`,
+      description: `To use it again, pair with a new QR code.${props.mac.status().state === "online" ? "" : ` It is offline: remove this ${DEVICE} in its Settings ▸ Phone too, or its notifications go on.`}`,
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "forget", label: "Forget", role: "destructive" },

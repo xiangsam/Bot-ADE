@@ -25,7 +25,8 @@ export interface MacLink {
   /** The Mac's events; "link.open" (no data) after each (re)connect, when everything should be fetched again. */
   on(ev: string, fn: (d: any) => void): () => void;
   onStatus(fn: (s: LinkStatus) => void): () => void;
-  /** Dial now (foreground, network back, pull to refresh) unless online or stopped. */
+  /** Dial now (foreground, another network, pull to refresh) unless stopped; one that looks online is asked
+   * whether it still is, as a phone that slept or changed networks may hold a dead one. */
   kick(): void;
   close(): void;
 }
@@ -34,9 +35,13 @@ export interface SessionTiming {
   baseBackoffMs: number;
   maxBackoffMs: number;
   callMs: number;
+  /** How long a link that looks alive has to answer, when it is asked. */
+  checkMs: number;
   random: () => number;
 }
-const DEFAULT_TIMING: SessionTiming = { baseBackoffMs: 1_000, maxBackoffMs: 30_000, callMs: 20_000, random: Math.random };
+const DEFAULT_TIMING: SessionTiming = { baseBackoffMs: 1_000, maxBackoffMs: 30_000, callMs: 20_000, checkMs: 8_000, random: Math.random };
+
+const REFUSED_MS = 120_000;
 
 const STOP: Partial<Record<string, LinkState>> = { unauthorized: "revoked", identity_changed: "identity_changed", incompatible: "incompatible" };
 
@@ -52,6 +57,8 @@ export class MacSession implements MacLink {
   #dialing = false;
   #closed = false;
   #gen = 0;
+  /** Since when the relay has refused this device, without a break. */
+  #refusedMs = 0;
   #events = new Map<string, Set<(d: any) => void>>();
   #statusFns = new Set<(s: LinkStatus) => void>();
   hello: HelloReply | null = null;
@@ -91,12 +98,32 @@ export class MacSession implements MacLink {
   }
 
   kick(): void {
-    if (this.#closed || this.#dialing || (this.#tunnel && !this.#tunnel.closed)) return;
-    if (this.#status.state !== "offline" && this.#status.state !== "connecting") return;
+    if (this.#closed || this.#dialing) return;
+    if (this.#tunnel && !this.#tunnel.closed) return this.#check(this.#tunnel);
+    // (Another version may be there by now; removed or changed it stays, until paired again.)
+    if (!["offline", "connecting", "incompatible"].includes(this.#status.state)) return;
     if (this.#retry) clearTimeout(this.#retry);
     this.#retry = null;
     this.#attempt = 0;
     void this.#dial();
+  }
+
+  #checking: Tunnel | null = null;
+  #check(t: Tunnel, again = false): void {
+    if (this.#checking === t) return;
+    this.#checking = t;
+    const heard = t.lastRxMs;
+    t.call("tunnel.ping", { t: this.#now() }, { timeoutMs: this.#t.checkMs }).then(
+      () => (this.#checking = null),
+      () => {
+        this.#checking = null;
+        // (A slow one whose answer is behind other rows is alive all the same: asked once more, as those rows
+        // may have lain here since before the phone slept.)
+        if (t.lastRxMs > heard && !again && !t.closed && this.#tunnel === t) return this.#check(t, true);
+        // (As when a newer session takes its place: dialed again at once.)
+        if (this.#tunnel === t && !t.closed) t.close(4000, "no answer");
+      },
+    );
   }
 
   close(): void {
@@ -145,7 +172,11 @@ export class MacSession implements MacLink {
         this.#set({ state: stop, error: String(e?.message ?? e) });
         return;
       }
-      this.#offline(String(e?.message ?? "Couldn't reach your Mac."));
+      // Its 401 for minutes is another matter: the Mac took this device off while it was away.
+      if (e?.kind === "unauthorized") this.#refusedMs ||= this.#now();
+      else this.#refusedMs = 0;
+      const refused = this.#refusedMs && this.#now() - this.#refusedMs > REFUSED_MS;
+      this.#offline(refused ? "The relay refuses this device: it may have been removed on your Mac. If this stays, forget the Mac here and pair again." : String(e?.message ?? "Couldn't reach your Mac."));
     } finally {
       this.#dialing = false;
     }
@@ -159,6 +190,7 @@ export class MacSession implements MacLink {
     this.#tunnel = t;
     this.hello = hello;
     this.#attempt = 0;
+    this.#refusedMs = 0;
     t.onEvent((ev, d) => this.#emit(ev, d));
     t.onClose((code, reason) => {
       if (this.#tunnel !== t) return;

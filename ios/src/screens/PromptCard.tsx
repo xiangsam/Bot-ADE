@@ -264,7 +264,7 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
 /** After an answer: the next one that waits, so that several are cleared in one go. */
 export function NextWaiting(props: { next: { id: string; title: string; ask: string }; more: number; onOpen: (id: string) => void }) {
   return (
-    <View role="button" accessibilityLabel={`Next: ${props.next.title}, ${props.next.ask}`} onPress={() => props.onOpen(props.next.id)} class="mx-4 mb-2 min-h-[56px] flex-row items-center gap-3 rounded-[14px] border border-line bg-card px-4 py-2 active:bg-pressed">
+    <View role="button" accessibilityLabel={`Next: ${props.next.title}, ${props.next.ask}`} onPress={() => props.onOpen(props.next.id)} class="mx-4 mb-2 min-h-[56px] flex-row items-center gap-3 rounded-[14px] border border-line bg-card px-4 py-2 hover:bg-hover active:bg-pressed">
       <Dot tone="needs" />
       <View class="min-w-0 flex-1">
         <Text class={`${type.body} text-foreground`} style={{ numberOfLines: 1 }}>{props.next.title}</Text>
