@@ -9,6 +9,7 @@ import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { elapsed, listTime, shortPath } from "../lib/format";
 import { tr } from "../lib/i18n";
+import { statusOf } from "../lib/status";
 import { projectOf, WORK_GROUPS, type WorkGroup } from "../lib/work";
 import {
   agentById,
@@ -67,7 +68,7 @@ import { markdownClasses } from "../ui/markdown";
 import { WHEEL_LINE } from "../ui/motion";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 import { Segmented } from "../ui/Segmented";
-import { Spinner } from "../ui/Status";
+import { Spinner, StatusMark } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { tip } from "../ui/Tip";
@@ -396,13 +397,11 @@ function WorkerRow(props: { thread: string; agent: Agent; place: boolean }) {
               <If when={a().workingSinceMs}>
                 <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{elapsed(clock() - a().workingSinceMs!)}</Text>
               </If>
-              <If when={!a().resumeAtMs} else={<Icon name="clock" size={11} tint={tint("faint")} />}>
-                <Spinner size={11} role="faint" />
-              </If>
+              <StatusMark status={statusOf(a())} />
             </View>
           </If>
         }>
-          <Dot color={a().state === "error" ? "bg-destructive" : "bg-warning"} />
+          <StatusMark status={statusOf(a())} />
         </If>
       }
       onPress={() => showWorker(props.thread, a().id)}

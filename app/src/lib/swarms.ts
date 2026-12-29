@@ -1,5 +1,6 @@
 // The swarms the core runs (core/src/swarm.ts), as the app shows them: which agents are in one, what
 // each swarm needs, its board (loaded as it grows), and what of the swarm view is open.
+import { asksUser, isBusy, standingOf } from "./status";
 import { batch, computed, signal, untracked } from "nsh";
 import { core, type Agent, type ChatItem, type Swarm, type SwarmPost } from "./core";
 
@@ -154,25 +155,26 @@ export function setSwarmUnfolded(id: string, open: boolean) {
 }
 
 /** Its turn is over, its command (or helper) runs on. */
-export const runsBehind = (a: Agent | undefined): boolean => (a?.state === "idle" || a?.state === "done") && !!a.tasks?.some((t) => t.status === "running");
-/** "2 working · 1 waiting": its workers in words, from their agents' states. */
+export const runsBehind = (a: Agent | undefined): boolean => !!a && standingOf(a) === "waiting";
+/** "2 working · 1 idle": its workers in words, by how each stands (lib/status.ts). `idle`: at rest until a post
+ * names it, or not started yet; `waiting`: on what it runs itself. */
 export function swarmCounts(s: Swarm, agentOf: (id: string) => Agent | undefined) {
-  let working = 0, waiting = 0, needs = 0, later = 0, total = 0, behind = 0;
+  let working = 0, idle = 0, needs = 0, later = 0, total = 0, waiting = 0;
   for (const m of s.members) {
     if (m.removed || m.name === COORDINATOR) continue;
     total++;
     const a = m.agent ? agentOf(m.agent) : undefined;
     if (!m.agent) later++;
-    else if (a?.state === "blocked" || a?.state === "error") needs++;
-    else if (a?.state === "working" || a?.state === "starting") working++;
-    else if (runsBehind(a)) behind++;
-    else waiting++;
+    else if (a && asksUser(a)) needs++;
+    else if (runsBehind(a)) waiting++;
+    else if (a && isBusy(a)) working++;
+    else idle++;
   }
-  return { working, waiting, needs, later, total, behind };
+  return { working, idle, needs, later, total, waiting };
 }
 export function countsText(c: ReturnType<typeof swarmCounts>): string {
-  const n = c.waiting + c.later;
-  return [c.needs ? `${c.needs} need${c.needs === 1 ? "s" : ""} you` : "", c.working ? `${c.working} working` : "", c.behind ? `${c.behind} in the background` : "", n ? `${n} waiting` : ""].filter(Boolean).join(" · ");
+  const n = c.idle + c.later;
+  return [c.needs ? `${c.needs} need${c.needs === 1 ? "s" : ""} you` : "", c.working ? `${c.working} working` : "", c.waiting ? `${c.waiting} waiting` : "", n ? `${n} idle` : ""].filter(Boolean).join(" · ");
 }
 /** Its tasks done, of those still wanted. */
 export const swarmProgress = (s: Swarm) => {

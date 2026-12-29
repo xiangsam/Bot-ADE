@@ -1,5 +1,6 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
+import { standingOf, type Seen, type Standing } from "../lib/status";
 import { Animated, AnimatedValue, Canvas, colorScheme, computed, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
 import { drawShepherd, shepherdPose, type Mood, type ShepherdMotion } from "./shepherd";
 import { reduced } from "./motion";
@@ -872,10 +873,7 @@ const paths = new Map<string, Path2D>();
 const pathOf = (d: string) => paths.get(d) ?? (paths.set(d, new Path2D(d)), paths.get(d)!);
 
 /** The mood an agent's state puts Shepherd in. */
-export function moodOf(a: { state: string; unread?: boolean } | undefined): Mood {
-  if (!a || a.state === "ended") return "sleep";
-  if (a.state === "error") return "sad";
-  if (a.state === "blocked") return "alert";
-  if (a.state === "working" || a.state === "starting") return "work";
-  return a.unread ? "happy" : "sit";
+export function moodOf(a: Seen | undefined): Mood {
+  return a ? MOODS[standingOf(a)] : "sleep";
 }
+const MOODS: Record<Standing, Mood> = { snoozed: "sleep", ended: "sleep", needs: "alert", paused: "sit", error: "sad", starting: "work", working: "work", waiting: "sit", new: "happy", idle: "sit" };

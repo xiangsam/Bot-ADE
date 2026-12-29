@@ -144,7 +144,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play slow" run={() => void (state.slowSwarm = 900)} />
           <Control label="Play lose a start" run={() => void (state.loseStarts = 1)} />
           <Control label="Play lose a post" run={() => void (state.losePosts = 1)} />
-          <Control label="Play behind" run={() => agents((a) => (a.id === "w1" ? { ...a, state: "done", workingSinceMs: undefined, tasks: [{ id: "t1", kind: "shell", title: "npm run bench", status: "running" }] } as any : a))} />
+          <Control label="Play behind" run={() => agents((a) => (a.id === "w1" ? { ...a, state: "done", workingSinceMs: undefined, tasks: [{ id: "t1", kind: "shell", title: "npm run bench", status: "running" }], waitsFor: { kind: "shell", title: "npm run bench", n: 1 } } as any : a))} />
           <Control label="Play all blocked" run={() => agents((a) => (/^(w|m)\d/.test(a.id) ? { ...a, state: "blocked", statusMsg: "Run npm test?" } : a))} />
           <Control label="Play kept open" run={() => setOpenSwarms(["sw0"])} />
           <Control label="Play many" run={() => {

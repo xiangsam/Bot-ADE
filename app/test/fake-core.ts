@@ -924,6 +924,39 @@ export const play = {
     emit("agents", { agents: state.agents, full: true });
     emit("worktrees", {});
   },
+  /** One of #app's workers replied, but a shell of its has run for 25 minutes; its worktree has commits. */
+  waits() {
+    const now = Date.now();
+    const path = "/home/ade/.ade/worktrees/app/wk-wait";
+    state.worktrees = [...state.worktrees, { id: "wk-wait", repo: "/home/ade/app", repoName: "app", branch: "ade/bench", path, status: { exists: true, dirty: 1, ahead: 2, merged: false } }] as any;
+    const wt = (id: string) => ({ worktree: { id, repo: "/home/ade/app", repoName: "app", branch: "ade/bench", path }, cwd: path, project: "app", dispatched: true, by: "bot-app" });
+    const wait = { kind: "shell", title: "Run the whole benchmark", n: 1, sinceMs: now - 25 * 60_000 };
+    state.agents = [
+      ...state.agents.filter((a) => !a.id.startsWith("s-") && a.id !== "w-wait"),
+      agent({ id: "w-wait", title: "Benchmark the parser", ...wt("wk-wait"), state: "done", activityMs: now - 25 * 60_000, lastText: "The benchmark runs; I'll report its numbers.", tasks: [{ id: "sh1", kind: "shell", title: "Run the whole benchmark", status: "running" }], waitsFor: wait } as any),
+    ];
+    emit("agents", { agents: state.agents, full: true });
+    emit("worktrees", {});
+  },
+  /** The user's own agents, one in each standing (lib/status.ts). */
+  standings() {
+    const now = Date.now();
+    const one = (id: string, title: string, x: object) => agent({ id: `s-${id}`, title, state: "idle", activityMs: now - 600_000, lastText: "All fixed.", ...x } as any);
+    state.agents = [
+      ...state.agents.filter((a) => !a.id.startsWith("s-")),
+      one("needs", "Rebuild the archive", { state: "blocked", prompt: { question: "Run this command?", options: [{ label: "Yes", keys: "1" }] } }),
+      one("error", "Sync the calendar", { state: "error" }),
+      one("work", "Port the lexer", { state: "working", workingSinceMs: now - 190_000, step: "Run the lexer's tests" }),
+      one("shell", "Measure the relay", { state: "done", unread: true, waitsFor: { kind: "shell", title: "npm run bench", n: 1, sinceMs: now - 25 * 60_000 } }),
+      one("subs", "Review the release", { state: "done", provider: "codex", providerLabel: "Codex", waitsFor: { kind: "agent", title: "Read the diff", n: 2, sinceMs: now - 60_000 } }),
+      one("limit", "Write the docs", { state: "error", resumeAtMs: now + 3_600_000 }),
+      one("new", "Tidy the imports", { state: "done", unread: true }),
+      one("idle", "Rename the module", {}),
+      one("snoozed", "Old cleanup", { state: "ended", asleep: true }),
+      one("ended", "First try", { state: "ended" }),
+    ];
+    emit("agents", { agents: state.agents, full: true });
+  },
   /** Shepherd's threads with workers' news: a result with a question, routine news, and one in the main chat. */
   reports() {
     const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();

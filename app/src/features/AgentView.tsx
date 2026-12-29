@@ -27,6 +27,7 @@ import { agentMenu, worktreeMenu } from "./actions";
 import { TerminalPane } from "./TerminalPane";
 import { WorkPane } from "./Work";
 import { tr } from "../lib/i18n";
+import { statusOf } from "../lib/status";
 import { TasksButton } from "./Tasks";
 import { Toasts } from "./Shell";
 import { tip } from "../ui/Tip";
@@ -63,6 +64,12 @@ function Toolbar(props: { id: string }) {
     turn();
     if (exists() && !role()) void refreshScripts(props.id);
   });
+  /** Said in the header only when it asks, failed, or waits for what it started. */
+  const status = () => {
+    const x = a();
+    const s = x && !x.role ? statusOf(steady(x)!) : undefined;
+    return s && (s.standing === "needs" || s.standing === "error" || s.standing === "waiting") ? s : undefined;
+  };
   const scripts = () => scriptsOf(props.id);
   const anyRunning = () => scripts().some((x) => x.run?.state === "running");
   const dirty = () => gitStateOf(props.id)?.dirty ?? 0;
@@ -149,8 +156,9 @@ function Toolbar(props: { id: string }) {
           </View>
         </If>
         <PrPill id={props.id} />
-        <If when={a()?.state === "blocked" || a()?.state === "error"}>
-          <Text class={`text-[12px] ${a()?.state === "error" ? "text-destructive" : "text-warning-text"}`}>{a()?.state === "error" ? "Failed" : "Needs you"}</Text>
+        {/* What the chat under it doesn't show by itself: that it asks, failed, or isn't finished yet. */}
+        <If when={status()}>
+          <Text class={`shrink-0 text-[12px] ${status()!.standing === "error" ? "text-destructive" : status()!.standing === "needs" ? "text-warning-text" : "text-muted-foreground"}`} tooltip={tip(a()?.waitsFor?.title ?? "")}>{tr(status()!.words, status()!.vars)}</Text>
         </If>
       </View>
       <View class="flex-1" />
