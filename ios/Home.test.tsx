@@ -31,8 +31,12 @@ test("offline: the banner says so with Try Again, Send is off; back online on re
   await app.waitFor("label:Connected to Studio");
   await app.press("Play offline");
   await app.waitFor("text:Try Again");
-  expect(app.texts().some((t) => t.startsWith("Offline"))).toBe(true);
-  expect(app.shows("text:/^Couldn't reach the relay. Retrying in/")).toBe(true);
+  expect(app.shows("text:Studio is offline")).toBe(true);
+  expect(app.shows("text:Couldn't reach the relay.")).toBe(true);
+  // Nothing says it as if it were live: no counts, no dots on the sides.
+  expect(app.texts().some((t) => t.startsWith("Offline since"))).toBe(true);
+  expect(t0(app)).not.toContain("need you");
+  expect(app.shows("label:Agents, needs you")).toBe(false);
   await app.press("label:/^Agents(, needs you)?$/");
   expect(app.enabled("label:New Agent")).toBe(false);
   // Into a chat while offline: it says so, and the composer can't send.
@@ -50,11 +54,24 @@ test("offline: the banner says so with Try Again, Send is off; back online on re
   await app.waitFor("label:Connected to Studio");
 });
 
+test("gone for a moment, a Mac changes nothing on the page", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play offline");
+  await app.wait(600);
+  expect(app.shows("text:Studio is offline")).toBe(false);
+  expect(t0(app)).toContain("2 need you · ");
+  await app.press("Play online");
+  await app.wait(2500);
+  expect(app.shows("text:Studio is offline")).toBe(false);
+  await app.waitFor("label:Connected to Studio");
+});
+
 test("a coordinator whose swarm asks something needs you: the question in the list and over the field", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.press("label:/^Agents(, needs you)?$/");
   await app.waitFor("label:Port the docs, Needs you");
-  expect(app.texts()).toContain("parser: Keep the old anchors?");
+  expect(app.texts()).toContain("parser: Keep the old anchors? · app");
   await app.press("label:Port the docs, Needs you");
   await app.waitFor("label:The swarm asks: parser: Keep the old anchors?");
 });

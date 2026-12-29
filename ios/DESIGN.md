@@ -38,9 +38,9 @@ Words use the `-text` roles, which keep 4.5:1 on every ground they stand on. A s
 | `body` | 16/22 | messages, rows, fields, answers |
 | `second` | 15/20 | banners, small buttons, empty pages, a thought |
 | `note` | 13/18 | under a title, a group's heading, a time |
-| `mono` | 13/18 | commands, output, fingerprints |
+| `mono` | 13/18 | commands, output, fingerprints (a word of code in a sentence keeps a 4 pt corner) |
 
-Two weights: regular, and semibold for the one word that leads. Nothing is smaller than 13. All of it follows the reader's text size: give heights as `min-h`, let a label wrap or cut itself, and never fix the height of what holds text.
+Two weights: regular, and semibold for the one word that leads. Nothing is smaller than 13. All of it follows the reader's text size: what stands side by side goes underneath above 150 % (`hugeText()`), give heights as `min-h`, let a label wrap or cut itself, and never fix the height of what holds text.
 
 ## Space
 
@@ -62,7 +62,8 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 | `Segmented` | `Segmented` | two or three views or choices, one word each |
 | `Pick`, `PickList` | `Pick` | one of several: a sheet on a phone, a popover on an iPad |
 | `Banner` | `parts` | what the page says about itself: one line, one button |
-| `SearchField`, `Empty`, `Waiting`, `Dot` | `parts` | |
+| `Bubble` | `parts` | what the user wrote; dashed while it isn't sent |
+| `SearchField`, `Empty`, `Waiting`, `Dot` | `parts` | a list's filter, a page with nothing in it, one still coming, a state |
 | `Row`, `AgentRow`, `Heading`, `MoreRow`, `Cue` | `Row` | every list of agents and threads |
 | `PromptCard`, `NextWaiting` | `screens/PromptCard` | what an agent asks, and who is next |
 | `Markdown` | `Reply` | anything an agent wrote |

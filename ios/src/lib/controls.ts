@@ -63,14 +63,14 @@ export function effortOptions(l: Lists, p: ProviderId, model: string | undefined
 
 /** What each permission mode means for the user, by its label or id. */
 const MODE: Record<string, { icon: NonNullable<Option["icon"]>; note?: string }> = {
-  manual: { icon: "shield", note: "Asks before it changes a file or runs a command" },
-  plan: { icon: "pause", note: "Reads and makes a plan. Changes nothing until you approve" },
-  "accept edits": { icon: "pencil", note: "Changes files by itself. Asks before other actions" },
-  auto: { icon: "shield-check", note: "Goes on by itself. Stops at actions that look risky" },
+  manual: { icon: "shield", note: "Asks before edits and commands" },
+  plan: { icon: "pause", note: "Changes nothing until you approve" },
+  "accept edits": { icon: "pencil", note: "Edits freely, asks for the rest" },
+  auto: { icon: "shield-check", note: "Stops at risky actions" },
   "bypass permissions": { icon: "bolt", note: "Never asks" },
-  "read only": { icon: "eye", note: "Reads files. Asks before it changes anything" },
-  "ask for approval": { icon: "shield", note: "Works in its folder. Asks before it goes outside" },
-  "approve for me": { icon: "shield-check", note: "Asks only about actions it finds unsafe" },
+  "read only": { icon: "eye", note: "Asks before any change" },
+  "ask for approval": { icon: "shield", note: "Asks before leaving its folder" },
+  "approve for me": { icon: "shield-check", note: "Asks about unsafe actions only" },
   "full access": { icon: "bolt", note: "Never asks, and can reach the whole computer" },
   "request review": { icon: "shield", note: "Asks you to review its actions" },
   "always proceed": { icon: "bolt", note: "Never asks" },

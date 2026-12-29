@@ -6,9 +6,10 @@ import type { JSX } from "nsh";
 import { Icon } from "./Icon";
 import { IconButton } from "./kit";
 import { pressClass } from "./motion";
+import { QuoteBlock } from "./Quote";
 import { Spinner } from "./Status";
 import { tint } from "./theme";
-import { type } from "./type";
+import { hugeText, type } from "./type";
 
 /** One thing to say about a row or a line: amber asks, red failed, green is new or connected, grey is away. */
 export function Dot(props: { tone: "needs" | "error" | "on" | "off" }) {
@@ -37,25 +38,45 @@ export function TextButton(props: { label: string; says?: string; onPress: () =>
 }
 
 /** Something the page has to say about itself, over what it is about: one line, a second only for what to
- * do, and at most one button. `tone`: warning for what is away or waits, danger for what failed. */
-export function Banner(props: { text: string; note?: string; label?: string; tone?: "plain" | "warning" | "danger"; busy?: boolean; action?: JSX.Element; class?: string }) {
+ * do, and at most one button. `tone`: warning for what is away or waits, danger for what failed. `lines`: more
+ * of them, for words of others that have to be read whole (an error, a question). */
+export function Banner(props: { text: string; note?: string; label?: string; tone?: "plain" | "warning" | "danger"; busy?: boolean; lines?: number; action?: JSX.Element; class?: string }) {
   const ground = () => (props.tone === "danger" ? "bg-danger-tint" : props.tone === "warning" ? "bg-warning-tint" : "bg-well");
   return (
-    <View accessibilityLabel={props.label} accessibilityLiveRegion="polite" class={`min-h-[50px] flex-row items-center gap-2.5 rounded-[14px] py-1.5 pl-4 pr-2 ${ground()} ${props.class ?? ""}`}>
-      <If when={props.busy} else={
-        <If when={props.tone === "warning" || props.tone === "danger"}>
-          <Dot tone={props.tone === "danger" ? "error" : "needs"} />
+    <View accessibilityLabel={props.label} accessibilityLiveRegion="polite" class={`min-h-[50px] gap-2 rounded-[14px] py-1 pl-4 pr-2 ${hugeText() ? "justify-center" : "flex-row items-center"} ${ground()} ${props.class ?? ""}`}>
+      <View class={`min-w-0 flex-row items-center gap-2 ${hugeText() ? "" : "flex-1"}`}>
+        <If when={props.busy} else={
+          <If when={props.tone === "warning" || props.tone === "danger"}>
+            <Dot tone={props.tone === "danger" ? "error" : "needs"} />
+          </If>
+        }>
+          <Spinner size={12} />
         </If>
-      }>
-        <Spinner size={12} />
-      </If>
-      <View class="min-w-0 flex-1 py-1">
-        <Text class={`${type.second} text-foreground`} style={{ numberOfLines: 2 }}>{props.text}</Text>
-        <If when={props.note}>
-          <Text class={`${type.note} text-muted-foreground`} style={{ numberOfLines: 3 }}>{props.note}</Text>
-        </If>
+        <View class="min-w-0 flex-1 py-1">
+          <Text class={`${type.second} text-foreground`} style={{ numberOfLines: props.lines ?? (hugeText() ? 4 : 2) }}>{props.text}</Text>
+          <If when={props.note}>
+            <Text class={`${type.note} text-muted-foreground`} style={{ numberOfLines: 3 }}>{props.note}</Text>
+          </If>
+        </View>
       </View>
-      {props.action}
+      <View class={hugeText() ? "self-end" : ""}>{props.action}</View>
+    </View>
+  );
+}
+
+/** What the user wrote, and the message it answers over it. `queued`: not sent yet, a dashed box. What else
+ * a page has to say about it goes over (`top`) or under the words. */
+export function Bubble(props: { text?: string; quote?: string; queued?: boolean; label?: string; top?: JSX.Element; children?: JSX.Element }) {
+  return (
+    <View accessibilityLabel={props.label} class={`max-w-[85%] gap-1 rounded-[20px] px-4 py-2 ${props.queued ? "border border-dashed border-input" : "bg-bubble"}`}>
+      {props.top}
+      <If when={props.quote}>
+        <QuoteBlock text={props.quote ?? ""} />
+      </If>
+      <If when={props.text}>
+        <Text class={`select-text ${type.body} ${props.queued ? "text-muted-foreground" : "text-bubble-foreground"}`}>{props.text}</Text>
+      </If>
+      {props.children}
     </View>
   );
 }

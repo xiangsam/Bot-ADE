@@ -28,15 +28,18 @@ test("paste a link, check the preview, pair, and land on Home", async () => {
   await app.waitFor("label:Connected to Studio");
 });
 
-test("Scan QR Code says how; the Camera's link opens the preview", async () => {
+test("the page says how to scan; the Camera's link opens the preview, which counts down", async () => {
   const app = await open("test/WelcomeHarness.tsx");
-  await app.waitFor("text:Scan QR Code");
-  await app.press("Scan QR Code");
   await app.waitFor("label:How to scan");
+  expect(app.texts()).toContain("2. Point this iPhone's Camera at the code.");
   await app.openWithUrl(link());
   await app.waitFor("label:Pairing preview");
+  expect(app.texts()).toContain("In 5 min");
   await app.press("Cancel");
   await app.waitFor("text:Paste Link");
+  await app.openWithUrl(link({ exp: Date.now() + 4000 }));
+  await app.waitFor("text:/^In [1-4] s$/");
+  await app.waitFor("text:Expired");
 });
 
 test("a damaged, an expired and a used link each say why", async () => {
@@ -47,7 +50,7 @@ test("a damaged, an expired and a used link each say why", async () => {
   await app.type("label:Pairing link", link({ exp: Date.now() - 1000 }));
   await app.submit("label:Pairing link");
   await app.waitFor("label:Pairing error");
-  expect(app.texts().some((t) => t.startsWith("This pairing link has expired"))).toBe(true);
+  expect(app.texts().some((t) => t.startsWith("This link has expired"))).toBe(true);
   await app.clear("label:Pairing link");
   await app.type("label:Pairing link", link({ pt: "used" }));
   await app.submit("label:Pairing link");

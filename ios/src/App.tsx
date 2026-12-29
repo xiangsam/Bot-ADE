@@ -4,7 +4,7 @@
 import { effect, signal, Text, untracked, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Chat } from "./screens/Chat";
-import { Crew, Waiting } from "./screens/Crew";
+import { anyWaiting, Crew, Waiting } from "./screens/Crew";
 import { Home, type Nav } from "./screens/Home";
 import { NewAgentSheet } from "./screens/NewAgent";
 import { MacPage, Settings } from "./screens/Settings";
@@ -12,9 +12,10 @@ import { Welcome } from "./screens/Welcome";
 import { restoreAppearance } from "./platform/appearance";
 import { heardAll, openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
 import { ShepherdAvatar } from "./ui/Icon";
-import { Button } from "./ui/kit";
 import { LIST_WIDTH, hideList, listBeside, listHidden, restoreLayout, wide } from "./ui/layout";
-import { Spinner } from "./ui/Status";
+import { Dot, Empty, SmallButton, Waiting as Loading } from "./ui/parts";
+import { allAway } from "./ui/Row";
+import { type } from "./ui/type";
 
 type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}` | `mac:${string}` | "waiting";
 
@@ -22,6 +23,13 @@ const chatOf = (r: Route | undefined) => (r?.startsWith("chat:") ? r.slice(5) : 
 /** Two routes to one chat: any Mac's Inbox, or an agent through another Mac. One that has stopped
  * working isn't the same as one that works. */
 const sameChat = (a: string | undefined, b: string | undefined) => !!a && !!b && !!agentOf(a) && draftKey(a) === draftKey(b) && !otherPath(a);
+
+/** The way to the list where it was put away. */
+const ShowList = () => (
+  <If when={listHidden()}>
+    <SmallButton label="Show List" onPress={() => hideList(false)} />
+  </If>
+);
 
 function Main() {
   // One stack at every width, so a page and what is typed in it outlive a turn or a resize: its
@@ -91,13 +99,14 @@ function Main() {
             <NavPage headerVisible={false} class="flex-1 bg-background">
               <If when={route === "home"}>
                 <If when={wide()} else={<Home nav={nav} />}>
-                  <View class="flex-1 items-center justify-center gap-3 px-8">
-                    <ShepherdAvatar size={72} mood="sit" />
-                    <Text class="text-center text-[15px] text-muted-foreground">Choose a thread or an agent.</Text>
-                    <If when={listHidden()}>
-                      <Button label="Show List" kind="secondary" onPress={() => hideList(false)} />
-                    </If>
-                  </View>
+                  {/* Nothing is open: who waits, if anyone does. */}
+                  <If when={!allAway() && anyWaiting()} else={
+                    <View class="flex-1 justify-center">
+                      <Empty text="Choose a thread or an agent." face={<ShepherdAvatar size={72} mood="sit" />} action={<ShowList />} />
+                    </View>
+                  }>
+                    <Waiting onOpen={nav.chat} right={<ShowList />} />
+                  </If>
                 </If>
               </If>
               <If when={route === "settings"}>
@@ -142,11 +151,8 @@ export function App() {
     <View class="flex-1 bg-background">
       <If when={phase() === "loading"}>
         <View class="flex-1 items-center justify-center">
-          <If when={loadError()} else={<Spinner size={20} />}>
-            <View class="max-w-[360px] gap-4 px-8">
-              <Text class="text-center text-[15px] leading-[21px] text-muted-foreground">{`Shepherd couldn't read your paired Macs. ${loadError() ?? ""}`}</Text>
-              <Button label="Try Again" kind="secondary" onPress={() => void loadMacs()} />
-            </View>
+          <If when={loadError()} else={<Loading />}>
+            <Empty text={`Couldn't read your paired Macs. ${loadError() ?? ""}`} action={<SmallButton label="Try Again" onPress={() => void loadMacs()} />} />
           </If>
         </View>
       </If>
@@ -158,11 +164,14 @@ export function App() {
       </If>
       {/* Under the header, over the page (not the list beside it). */}
       <View class="absolute right-0 top-0 items-center gap-1 px-4 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "none", left: listBeside() && phase() === "paired" ? LIST_WIDTH : 0 }}>
-        <View class="h-[48px]" />
+        <View class="h-[52px]" />
         <Each of={toasts()} key={(t) => t.id}>
           {(t) => (
-            <View accessibilityLiveRegion="polite" class={`mt-1.5 max-w-[360px] rounded-[14px] px-4 py-2.5 shadow-md ${t().tone === "error" ? "bg-destructive" : "bg-popover-glass border border-line"}`}>
-              <Text class={`text-[14px] ${t().tone === "error" ? "text-primary-foreground" : "text-foreground"}`}>{t().text}</Text>
+            <View accessibilityLiveRegion="polite" class="min-h-[44px] max-w-[360px] flex-row items-center gap-3 rounded-[14px] border border-border bg-card px-4 py-2 shadow-md">
+              <If when={t().tone === "error"}>
+                <Dot tone="error" />
+              </If>
+              <Text class={`${type.second} shrink text-foreground`}>{t().text}</Text>
             </View>
           )}
         </Each>

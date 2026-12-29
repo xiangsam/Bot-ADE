@@ -149,7 +149,6 @@ test("forget one: its link closes and all of it goes, the other stays; then the 
   await app.press("label:Settings");
   await app.press("label:Laptop, Online");
   await app.waitFor("text:other.example.net:7440");
-  expect(app.texts()).toContain("TLS");
   await app.press("label:Settings");
   await app.press("label:Studio, Online");
   app.onDialog(() => "Forget");

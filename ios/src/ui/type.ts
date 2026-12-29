@@ -1,3 +1,5 @@
+import { fontScale } from "nsh";
+
 // The six text styles, and nothing between them (DESIGN.md ▸ Text). A colour goes beside them. Semibold is
 // the only other weight a style may take.
 export const type = {
@@ -13,3 +15,6 @@ export const type = {
   note: "text-[13px] leading-[18px]",
   mono: "font-mono text-[13px] leading-[18px]",
 } as const;
+
+/** The reader chose one of the accessibility sizes: what stands beside each other goes under each other. */
+export const hugeText = () => fontScale() > 1.5;

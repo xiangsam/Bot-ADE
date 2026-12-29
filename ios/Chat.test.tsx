@@ -197,3 +197,26 @@ test("nothing is changed under a question; a Mac from before says to update it, 
   await again.waitFor("text:Couldn't change the mode: update Shepherd on your Mac first.");
   await again.waitFor("label:Permissions: Manual");
 });
+
+test("offline: said once, with Try Again, which brings the chat back", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openLogin(app);
+  await app.press("Play offline");
+  await app.waitFor("text:Studio is offline. Newer messages may be missing.");
+  expect(app.texts().filter((t) => /offline/i.test(t) && !t.startsWith("Play") && !t.startsWith("calls")).length).toBe(1);
+  expect(app.enabled("label:Send")).toBe(false);
+  await app.press("label:Try Again");
+  await app.waitUntil(() => !app.shows("text:/is offline/"));
+  await app.type("label:Message", "Go on");
+  expect(app.enabled("label:Send")).toBe(true);
+});
+
+test("a chat with nothing in it says so", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Project: app");
+  await app.press("Start");
+  await app.waitFor("text:Tell Claude Code what to do.");
+});

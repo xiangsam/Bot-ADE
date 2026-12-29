@@ -3,21 +3,23 @@
 import { Text, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { tapChoice } from "../platform/haptics";
+import { Dot } from "./parts";
+import { type } from "./type";
 
 export function Segmented<T extends string>(props: { options: readonly { value: T; label: string; asks?: boolean }[]; value: T; onChange: (value: T) => void; label: string }) {
   return (
     <Tabs
       orientation="horizontal"
       accessibilityLabel={props.label}
-      class="h-[36px] flex-row items-center rounded-[10px] bg-selection p-[2px]"
-      indicatorClass="inset-y-[2px] rounded-[8px] border border-border bg-thumb shadow-sm transition-all duration-[240ms] ease-out dark:border-transparent motion-reduce:transition-none"
+      class="min-h-[44px] flex-row items-stretch rounded-[14px] bg-selection p-[4px]"
+      indicatorClass="inset-y-[4px] rounded-[10px] border border-border bg-thumb shadow-sm transition-all duration-[240ms] ease-out dark:border-transparent motion-reduce:transition-none"
     >
       <Each of={props.options} key={(o) => o.value}>
         {(o) => (
-          <Tab selected={props.value === o().value} onPress={() => o().value !== props.value && (tapChoice(), props.onChange(o().value))} accessibilityLabel={`${o().label}${o().asks ? ", needs you" : ""}`} class="h-[32px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[8px]">
-            <Text class={`text-[14px] font-medium ${props.value === o().value ? "text-foreground" : "text-muted-foreground"}`}>{o().label}</Text>
+          <Tab selected={props.value === o().value} onPress={() => o().value !== props.value && (tapChoice(), props.onChange(o().value))} accessibilityLabel={`${o().label}${o().asks ? ", needs you" : ""}`} hitSlop={{ top: 4, bottom: 4 }} class={`min-h-[36px] min-w-0 flex-1 flex-row items-center justify-center gap-2 rounded-[10px] px-1 ${props.value === o().value ? "" : "active:opacity-60"}`}>
+            <Text class={`${type.second} min-w-0 shrink text-center ${props.value === o().value ? "font-semibold text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 2 }}>{o().label}</Text>
             <If when={o().asks}>
-              <View class="h-[7px] w-[7px] rounded-full bg-warning" />
+              <Dot tone="needs" />
             </If>
           </Tab>
         )}

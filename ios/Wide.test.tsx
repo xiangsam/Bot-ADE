@@ -5,7 +5,9 @@ import { expect, open, test } from "nsh/test";
 test("the list stays beside the chat; another row takes its place; its row is marked", async () => {
   const app = await open("test/PairedHarness.tsx", { width: 1180, height: 820 });
   await app.waitFor("label:Connected to Studio");
-  await app.waitFor("text:Choose a thread or an agent.");
+  // Nothing is open yet: beside the list are those that wait.
+  await app.waitFor("text:Needs You");
+  expect(app.shows("label:Port the docs, Needs you")).toBe(true);
   await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Fix the login form, Idle");
   await app.waitFor("text:Claude Code · Studio · Idle");
@@ -26,6 +28,13 @@ test("the list stays beside the chat; another row takes its place; its row is ma
   await app.press("label:Settings");
   await app.waitFor("label:Paired Macs");
   expect(app.shows("label:Agents and threads")).toBe(true);
+});
+
+test("with nobody waiting for an answer that can be given, the empty page says what to do", async () => {
+  const app = await open("test/PairedHarness.tsx", { width: 1180, height: 820 });
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play offline");
+  await app.waitFor("text:Choose a thread or an agent.");
 });
 
 test("narrowed and widened again, the chat stays open with what was typed", async () => {

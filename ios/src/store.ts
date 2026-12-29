@@ -305,7 +305,7 @@ export async function boot() {
     if (!url.startsWith(LINK_PREFIX)) return;
     if (untracked(pairing)) {
       nextLinks = [...nextLinks.filter((l) => l !== url), url];
-      return toast(nextLinks.length > 1 ? "That link comes after the others, once this pairing is done." : "That link comes next, once this pairing is done.");
+      return toast(nextLinks.length > 1 ? "That link comes after the others." : "That link comes next.");
     }
     askToPair(url);
   });

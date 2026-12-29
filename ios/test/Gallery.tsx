@@ -9,7 +9,7 @@ installFakeMac({ paired: true, crowded: true });
 void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("../src/ui/Row"), import("../src/ui/Segmented"), import("../src/ui/type"), import("../src/ui/Icon"), import("../src/ui/Pick"), import("../src/screens/PromptCard"), import("../src/store"), import("../src/ui/theme")]).then(
   ([kit, parts, row, { Segmented }, { type }, { Icon, ShepherdAvatar }, { PickList }, ask, store, { tint }]) => {
     const { Button, Section, NavRow, SwitchRow, InfoRow, ActionRow, Header } = kit;
-    const { Banner, Dot, Empty, SearchField, SmallButton, TextButton, Waiting } = parts;
+    const { Banner, Bubble, Dot, Empty, SearchField, SmallButton, TextButton, Waiting } = parts;
     const none = () => {};
     const word = signal("");
     const on = signal(true);
@@ -125,6 +125,12 @@ void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("..
           </Part>
           <Part name="It asks: a choice">
             <ask.PromptCard agent={() => agents()[0]} card={() => ({ question: "Which region first?", options: [{ label: "Europe", detail: "Closest to most users", keys: ["1"] }, { label: "US", keys: ["2"] }, { label: "Type something", keys: ["3"], input: true }] })} />
+          </Part>
+          <Part name="What you wrote">
+            <View class="items-end gap-2 px-4">
+              <Bubble text="Keep the old anchors." quote="Keep the old anchors, or drop them?" />
+              <Bubble text="Then add a test" queued />
+            </View>
           </Part>
           <Part name="Then the next">
             <ask.NextWaiting next={{ id: "x", title: "Ship relay 1.4", ask: "Which region first?" }} more={2} onOpen={none} />
