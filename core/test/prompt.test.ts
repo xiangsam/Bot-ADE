@@ -143,6 +143,19 @@ test("Pi's ask_user_question plugin: its question without the header chip, numbe
   );
 });
 
+test("Pi's ask_user_question plugin: the page that sends several answers takes arrows and Return, not its numbers", () => {
+  const screen = readFileSync(new URL("./fixtures/pi-ask-review.txt", import.meta.url), "utf8");
+  const card = parsePrompt(screen)!;
+  assert.equal(card.question, "Ready to submit your answers?");
+  assert.deepEqual(card.options.map((o) => [o.label, o.keys]), [["Submit answers", ["enter"]], ["Cancel", ["down", "enter"]]]);
+  // The cursor moved to Cancel in the terminal.
+  const moved = parsePrompt(screen.replace("❯ 1. Submit", "  1. Submit").replace("  2. Cancel", "❯ 2. Cancel"))!;
+  assert.deepEqual(moved.options.map((o) => o.keys), [["up", "enter"], ["enter"]]);
+  // Claude Code's own such page answers to its numbers, as before.
+  const claude = parsePrompt("  Review your answers\n\n  Ready to submit your answers?\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n")!;
+  assert.deepEqual(claude.options.map((o) => o.keys), [["1"], ["2"]]);
+});
+
 test("Codex's \"Enable full access?\" over the chat, its composer still below, is a card", () => {
   const screen = "\n\u2022 OK\n\n  Worked for 1s \u2022 9:00 AM\n\n\n                          Enable full access?\n                          When Codex runs with full access, it can edit any file on your\n                          computer and run commands with network, without your approval.\n                          Exercise caution when enabling full access. This significantly\n                          increases the risk of data loss, leaks, or unexpected behavior.\n\n\n                        \u203a 1. Yes, continue anyway  Apply full access for this session\n                          2. Cancel                Go back without enabling full access\n\n                          enter select \u00b7 esc back\n\n\n\n\n\n\n\n\n\n\u203a Ask Codex to do anything\n\n  gpt-5 medium \u00b7 /w/app \u00b7 Reply with just OK\n\n";
   const card = parsePrompt(screen)!;
