@@ -36,9 +36,9 @@ const fail = (kind: string, message: string) => new RemoteError(kind, message);
 
 /** The relay's answer before the upgrade, in the phone's words. */
 export function upgradeError(status: number): RemoteError {
-  if (status === 401) return Object.assign(fail("unauthorized", "The relay refused this device's token."), { status });
+  if (status === 401) return Object.assign(fail("unauthorized", "The relay refused this device."), { status });
   if (status === 404) return fail("route_offline", "Your Mac isn't connected to the relay.");
-  if (status === 503) return fail("route_starting", "Your Mac is just reconnecting to the relay.");
+  if (status === 503) return fail("route_starting", "Your Mac is reconnecting to the relay.");
   if (status === 429) return fail("relay_busy", "The relay is busy. Try again in a moment.");
   return fail("relay_unreachable", `The relay answered ${status}.`);
 }
@@ -49,7 +49,7 @@ export function relayUrl(relay: { endpoint: string; useTls: boolean }, sid: stri
 
 function handshakeError(e: ChannelError): RemoteError {
   if (e.kind === "unauthorized") return fail("unauthorized", "Your Mac refused this device.");
-  if (e.code === 1008 && /Revoked/.test(e.message)) return fail("unauthorized", "Your Mac revoked this device's access.");
+  if (e.code === 1008 && /Revoked/.test(e.message)) return fail("unauthorized", "Your Mac removed this device.");
   if (e.kind === "protocol") return fail("identity_changed", "Your Mac's identity changed: it isn't the one this device paired with. Pair again.");
   if (e.kind === "timeout") return fail("relay_unreachable", "Your Mac didn't answer in time.");
   return fail("relay_unreachable", e.message || "The connection closed.");
@@ -91,7 +91,7 @@ async function hello(t: Tunnel, name: string, timeoutMs: number): Promise<HelloR
     await new Promise((r) => setTimeout(r, 0));
     t.close(e?.kind === "incompatible" ? 4008 : 1000, e?.kind === "incompatible" ? "incompatible" : "");
     if (closedWith === 4003) throw Object.assign(fail("unauthorized", "Your Mac refused this device."), { closedWith });
-    if (closedWith === 4009) throw fail("unauthorized", "Your Mac revoked this device's access.");
+    if (closedWith === 4009) throw fail("unauthorized", "Your Mac removed this device.");
     throw e;
   }
 }
@@ -135,7 +135,7 @@ export async function pairWithLink(text: string | PairLink, o: PairOptions): Pro
         continue;
       }
       if ((e?.kind === "unauthorized" && e?.status === 401) || e?.kind === "relay_refused") {
-        throw fail("link_pending", "The relay didn't let this link in. Wait a few seconds and try again; if it still fails, the link was already used or your Mac isn't on the relay.");
+        throw fail("link_pending", "The relay didn't let this link in. Try again in a few seconds, or show a new QR code on your Mac.");
       }
       if (e?.kind === "unauthorized") throw used();
       throw e;
@@ -150,7 +150,7 @@ export async function pairWithLink(text: string | PairLink, o: PairOptions): Pro
   }
   if (typeof h.relayToken !== "string" || !h.relayToken || typeof h.device !== "string" || !h.device) {
     t.close(1000, "");
-    throw fail("unauthorized", "Your Mac didn't enroll this device.");
+    throw fail("unauthorized", "Your Mac didn't accept this device.");
   }
   const record: MacRecord = { v: 1, name: l.name, sid: l.sid, dk: l.dk, relay: l.relay, device: { id: h.device, ...device }, relayToken: h.relayToken, addedMs: now() };
   return { record, tunnel: t, hello: h };

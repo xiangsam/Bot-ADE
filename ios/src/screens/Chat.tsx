@@ -1,23 +1,24 @@
 // One agent's (or Shepherd thread's) chat: its messages as the Mac app shows them (Markdown
 // replies, tool rows folded to one line, a tap opens one), streamed live; a prompt card answerable
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
-import { cleanup, colorScheme, computed, effect, keyboardFrame, List, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, colorScheme, computed, effect, keyboardFrame, List, safeArea, signal, Text, untracked, View } from "nsh";
 import { AlertDialog, Input, MenuButton, type MenuButtonItem } from "nsh/base";
-import { clockTime, standing, firstLine, isBoardItem, isDreamItem } from "../lib/format";
+import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
 import { foldChat, type Fold, type Folded } from "../lib/folds";
-import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
-import type { Agent, ChatItem, PromptCard as Card, PromptOption } from "../lib/types";
+import { macOf } from "../lib/ids";
+import type { Agent, ChatItem } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
 import { isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
 import { BottomFade, TopFade } from "../ui/Fade";
+import { tapRefused, tapSent } from "../platform/haptics";
 import { CrewPane, CrewStrip } from "./Crew";
+import { NextWaiting, PromptCard } from "./PromptCard";
 import { DiffView, Output } from "../ui/Diff";
 import { FileChips } from "../ui/Files";
 import { createLatest, Latest } from "../ui/Latest";
 import { Pick, PickNote } from "../ui/Pick";
-import { QuoteBlock } from "../ui/Quote";
 import { splitQuote, withQuote } from "../lib/quotes";
 import {
   agentOf,
@@ -28,6 +29,7 @@ import {
   inboxDraftTo,
   isPaired,
   wroteTo,
+  waitingList,
   markDecision,
   openChatId,
   setInboxDraft,
@@ -60,6 +62,7 @@ import {
   setDraft,
   short,
   toast,
+  type Mac,
   type Unsent,
   isGeneral,
   generals,
@@ -67,9 +70,9 @@ import {
   macNameOf,
   shepherdOf,
   writeTo,
-  yourMac,
   chatLoading,
   chatMore,
+  dialing,
   chats,
   closeChat,
   interrupt,
@@ -78,20 +81,27 @@ import {
   markUnread,
   openChat,
   pinAgent,
-  pressKeys,
+  reconnect,
   renameAgent,
   resumeAgent,
+  resuming,
+  queuedRows,
   sendMessage,
   sending,
   statusOf,
-  stopAgent,
+  stopping,
 } from "../store";
-import { Icon, type IconName } from "../ui/Icon";
-import { Header, IconButton, Pill } from "../ui/kit";
+import { Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
+import { Header, IconButton, Pill, SwitchRow } from "../ui/kit";
 import { crewBeside, hideList, listHidden, wide } from "../ui/layout";
+import { iconPressClass } from "../ui/motion";
+import { Banner, Bubble, Empty, SmallButton, TextButton, Waiting } from "../ui/parts";
 import { copy, Markdown } from "../ui/Reply";
-import { isQuiet, Spinner, stateLabel, StatusDot } from "../ui/Status";
+import { Spinner, StatusMark } from "../ui/Status";
+import { says, stands } from "../lib/stands";
+import { askStop, away, macAway } from "../ui/Row";
 import { tint } from "../ui/theme";
+import { type } from "../ui/type";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
 
@@ -101,30 +111,33 @@ const rowKey = (chat: string, id: string) => `${chat}\n${id}`;
 
 const toggle = (key: string) => expanded.update((m) => ({ ...m, [key]: !m[key] }));
 
+/** A step's line: its words start where a reply's do, its pressed ground a little before them. */
+const stepClass = "min-h-[44px] max-w-full flex-row items-center gap-2 self-start rounded-[10px] px-2 active:bg-pressed";
+
 /** A stretch of steps as one line; a tap opens it in place, and the line stays over its steps. */
 function FoldRow(props: { chat: string; fold: Fold }) {
   const key = () => rowKey(props.chat, `fold:${props.fold.id}`);
   const open = () => !!expanded()[key()];
   return (
-    <View class="px-4 py-[2px]">
+    <View class="px-2">
       <View
         role="button"
         accessibilityLabel={`${props.fold.summary}${props.fold.span ? ` · ${props.fold.span}` : ""}${props.fold.failed ? `, ${props.fold.failed} failed` : ""}`}
         accessibilityState={{ expanded: open(), busy: props.fold.live }}
         onPress={() => toggle(key())}
-        class="min-h-[36px] max-w-full flex-row items-center gap-2 self-start rounded-[8px] px-1.5 active:bg-pressed"
+        class={stepClass}
       >
         <View class="w-[16px] items-center">
-          <If when={props.fold.live} else={<Icon name="tool" size={13} tint={tint("faint")} />}>
+          <If when={props.fold.live} else={<Icon name="tool" size={16} tint={tint("faint")} />}>
             <Spinner size={12} />
           </If>
         </View>
-        <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }}>{wide() ? props.fold.summary : props.fold.short}</Text>
+        <Text class={`${type.second} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }}>{wide() ? props.fold.summary : props.fold.short}</Text>
         <If when={props.fold.span}>
-          <Text class="shrink-0 text-[14px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{props.fold.span}</Text>
+          <Text class={`${type.second} shrink-0 text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{props.fold.span}</Text>
         </If>
         <If when={props.fold.failed}>
-          <Text class="shrink-0 text-[14px] text-destructive-text">{`· ${props.fold.failed} failed`}</Text>
+          <Text class={`${type.second} shrink-0 text-destructive-text`}>{`· ${props.fold.failed} failed`}</Text>
         </If>
         <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tint={tint("faint")} />
       </View>
@@ -139,19 +152,19 @@ function ThinkingRow(props: { chat: string; item: () => Extract<ChatItem, { kind
   const key = () => rowKey(props.chat, props.item().id);
   const open = () => !!expanded()[key()] && !!text();
   return (
-    <View class="px-4 py-[2px]">
-      <View role="button" accessibilityLabel={`Thinking: ${first() || "…"}`} accessibilityState={text() ? { expanded: open() } : undefined} onPress={() => text() && toggle(key())} class="min-h-[32px] max-w-full flex-row items-center gap-2 self-start rounded-[8px] px-1.5 active:bg-pressed">
+    <View class="px-2">
+      <View role="button" accessibilityLabel={`Thinking: ${first() || "…"}`} accessibilityState={text() ? { expanded: open() } : undefined} onPress={() => text() && toggle(key())} class={stepClass}>
         <View class="w-[16px] items-center">
-          <Icon name="sparkle" size={13} tint={tint("faint")} />
+          <Icon name="sparkle" size={16} tint={tint("faint")} />
         </View>
-        <Text class={`min-w-0 shrink text-[14px] text-muted-foreground ${open() ? "" : "italic"}`} style={{ numberOfLines: 1 }}>{open() ? "Thought" : first() || "Thinking…"}</Text>
+        <Text class={`${type.second} min-w-0 shrink text-muted-foreground ${open() ? "" : "italic"}`} style={{ numberOfLines: 1 }}>{open() ? "Thought" : first() || "Thinking…"}</Text>
         <If when={text()}>
           <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tint={tint("faint")} />
         </If>
       </View>
       <If when={open()}>
-        <View class="ml-[13px] border-l border-line pl-4 pt-0.5">
-          <Markdown text={text()} class="text-[15px] leading-[21px]" quiet />
+        <View class="ml-4 border-l border-line pl-4">
+          <Markdown text={text()} class={type.second} quiet />
         </View>
       </If>
     </View>
@@ -173,10 +186,8 @@ function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Fold
       <If when={!bare()}>
         <If when={inside()} else={<Item chat={props.chat} item={props.item} last={props.ends().has(props.item().id)} />}>
           {/* Under the line, on a rule from its glyph. */}
-          <View class="ml-[29px] border-l border-line">
-            <View class="-ml-1.5">
-              <Item chat={props.chat} item={props.item} />
-            </View>
+          <View class="ml-6 border-l border-line">
+            <Item chat={props.chat} item={props.item} />
           </View>
         </If>
       </If>
@@ -190,13 +201,13 @@ function ToolRow(props: { chat: string; item: () => Tool }) {
   const hasMore = () => !!(props.item().detail || props.item().result || props.item().diff);
   const state = computed(() => props.item().status);
   return (
-    <View class="px-4 py-[2px]">
+    <View class="px-2">
       <View
         role="button"
         accessibilityLabel={`${props.item().title}, ${state() === "running" ? "running" : state() === "error" ? "failed" : "done"}`}
         accessibilityState={hasMore() ? { expanded: open() } : undefined}
         onPress={() => hasMore() && toggle(key())}
-        class="min-h-[32px] flex-row items-center gap-2 self-start rounded-[8px] px-1.5 active:bg-pressed"
+        class={stepClass}
       >
         <View class="w-[16px] items-center">
           <If when={state() === "running"}>
@@ -206,10 +217,10 @@ function ToolRow(props: { chat: string; item: () => Tool }) {
             <Icon name="close" size={12} weight={2} tint={tint("destructive")} />
           </If>
           <If when={state() === "done"}>
-            <Icon name="tool" size={13} tint={tint("faint")} />
+            <Icon name="tool" size={16} tint={tint("faint")} />
           </If>
         </View>
-        <Text class="shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        <Text class={`${type.second} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>
           {props.item().title}
         </Text>
         <If when={hasMore()}>
@@ -217,7 +228,7 @@ function ToolRow(props: { chat: string; item: () => Tool }) {
         </If>
       </View>
       <If when={open()}>
-        <View class="mt-1 gap-2 rounded-[10px] border border-line bg-code px-3 py-2.5">
+        <View class="mx-2 mb-2 gap-2 rounded-[10px] border border-line bg-code px-3 py-2">
           <If when={props.item().detail}>
             <Output text={props.item().detail ?? ""} />
           </If>
@@ -235,20 +246,13 @@ function ToolRow(props: { chat: string; item: () => Tool }) {
 
 const boardOf = (it: ChatItem) => (it.kind === "user" ? it.swarm?.posts : undefined);
 
-/** A word that does something, with a finger's room around it. */
-const QuietAction = (props: { label: string; onPress: () => void }) => (
-  <View role="button" accessibilityLabel={props.label} onPress={() => props.onPress()} class="min-h-[44px] justify-center px-2 active:opacity-60">
-    <Text class="text-[13px] font-medium text-primary-text">{props.label}</Text>
-  </View>
-);
-
 /** Under the last reply of a turn: when it came, and Copy. */
 function ReplyFoot(props: { item: Extract<ChatItem, { kind: "assistant" }> }) {
   return (
     <View class="-mb-1 flex-row items-center">
-      <Text class="text-[12px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.item.ts) ?? ""}</Text>
+      <Text class={`${type.note} text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.item.ts) ?? ""}</Text>
       <View role="button" accessibilityLabel="Copy Reply" onPress={() => copy(props.item.text, "Reply")} class={`h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed ${props.item.ts ? "" : "-ml-3.5"}`}>
-        <Icon name="copy" size={15} tint={tint("faint")} />
+        <Icon name="copy" size={16} tint={tint("faint")} />
       </View>
     </View>
   );
@@ -262,23 +266,23 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
     <>
       {/* A worker's news the Mac typed into a Shepherd thread: one quiet line. */}
       <If when={it().kind === "user" && isAdeNote((it() as { text: string }).text)}>
-        <View class="flex-row items-center gap-1.5 px-5 py-1">
+        <View class="flex-row items-center gap-2 px-4 py-1">
           <Icon name="bolt" size={12} tint={tint("faint")} />
-          <Text class="min-w-0 flex-1 text-[13px] text-faint" style={{ numberOfLines: 1 }}>{noteHead((it() as { text: string }).text)}</Text>
+          <Text class={`${type.note} min-w-0 flex-1 text-muted-foreground`} style={{ numberOfLines: 1 }}>{noteHead((it() as { text: string }).text)}</Text>
         </View>
       </If>
       {/* A swarm's posts, or a worker's brief: a card, not the user's bubble. */}
       <If when={isBoardItem(it() as any)}>
         <View class="px-4 py-1.5">
-          <View class="gap-1.5 rounded-[14px] border border-line bg-card px-3.5 py-2.5">
-            <Text class="text-[13px] font-medium text-muted-foreground">{boardOf(it()) ? "From the board" : "Brief from the coordinator"}</Text>
+          <View class="gap-2 rounded-[14px] border border-line bg-card px-4 py-3">
+            <Text class={`${type.note} text-muted-foreground`}>{boardOf(it()) ? "From the board" : "Brief from the coordinator"}</Text>
             <Each of={boardOf(it()) ?? [{ seq: 0, from: "", text: (it() as { text: string }).text }]} key={(p) => p.seq}>
               {(p) => (
-                <View class="gap-0.5">
+                <View class="gap-1">
                   <If when={p().from}>
-                    <Text class="text-[14px] font-semibold text-foreground">{p().from === "you" ? "You" : p().from === "monitor" ? "Shepherd" : p().from}</Text>
+                    <Text class={`${type.second} font-semibold text-foreground`}>{p().from === "you" ? "You" : p().from === "monitor" ? "Shepherd" : p().from}</Text>
                   </If>
-                  <Markdown text={p().text} class="text-[15px] leading-[21px]" />
+                  <Markdown text={p().text} class={type.body} />
                 </View>
               )}
             </Each>
@@ -288,36 +292,29 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
       <If when={it().kind === "user" && !isBoardItem(it() as any) && !isDreamItem(it() as any) && !isAdeNote((it() as { text: string }).text)}>
         <View class="items-end gap-1 px-4 py-1.5">
           <If when={(it() as { swarm?: unknown }).swarm}>
-            <Text class="text-[13px] text-faint">Started a swarm</Text>
+            <Text class={`${type.note} text-faint`}>Started a swarm</Text>
           </If>
           <If when={splitAttached((it() as { text: string }).text).files.length}>
             <FileChips files={splitAttached((it() as { text: string }).text).files} />
           </If>
           {/* (The Mac keeps the pictures: here only that there were some.) */}
           <If when={(it() as { images?: number }).images}>
-            <View class="h-[30px] flex-row items-center gap-1.5 rounded-full bg-bubble px-3">
-              <Icon name="image" size={14} tint={tint("muted-foreground")} />
-              <Text class="text-[13px] text-muted-foreground">{(it() as { images?: number }).images === 1 ? "1 image attached" : `${(it() as { images?: number }).images} images attached`}</Text>
+            <View class="min-h-[28px] flex-row items-center gap-2 rounded-full bg-bubble px-3">
+              <Icon name="image" size={12} tint={tint("muted-foreground")} />
+              <Text class={`${type.note} text-bubble-foreground`}>{(it() as { images?: number }).images === 1 ? "1 image attached" : `${(it() as { images?: number }).images} images attached`}</Text>
             </View>
           </If>
           <If when={splitAttached(said().text).text || said().quote}>
-            <View class="max-w-[85%] gap-1 rounded-[18px] bg-bubble px-3.5 py-2">
-              <If when={said().quote}>
-                <QuoteBlock text={said().quote ?? ""} />
-              </If>
-              <If when={splitAttached(said().text).text}>
-                <Text class="select-text text-[16px] leading-[22px] text-bubble-foreground">{splitAttached(said().text).text}</Text>
-              </If>
-            </View>
+            <Bubble text={splitAttached(said().text).text} quote={said().quote} />
           </If>
         </View>
       </If>
       <If when={it().kind === "user" && isDreamItem(it() as any)}>
-        <Text class="px-6 py-1.5 text-center text-[13px] text-faint">Shepherd dreamed: it tidied its memory.</Text>
+        <Text class={`${type.note} px-8 py-2 text-center text-faint`}>Shepherd tidied its memory.</Text>
       </If>
       <If when={it().kind === "assistant"}>
         <View class="px-4 py-1.5">
-          <Markdown text={(it() as { text: string }).text} class="text-[16px] leading-[23px]" />
+          <Markdown text={(it() as { text: string }).text} class={type.body} />
           <If when={props.last}>
             <ReplyFoot item={it() as Extract<ChatItem, { kind: "assistant" }>} />
           </If>
@@ -330,123 +327,16 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
         <ToolRow chat={props.chat} item={props.item as () => Tool} />
       </If>
       <If when={it().kind === "system"}>
-        <Text class={`px-6 py-1.5 text-center text-[13px] ${(it() as { tone?: string }).tone === "error" ? "text-destructive-text" : "text-muted-foreground"}`}>
+        <Text class={`${type.note} px-8 py-2 text-center ${(it() as { tone?: string }).tone === "error" ? "text-destructive-text" : "text-muted-foreground"}`}>
           {(it() as { text: string }).text}
         </Text>
       </If>
       <If when={it().kind === "command"}>
         <View class="px-4 py-1">
-          <Text class="font-mono text-[13px] text-muted-foreground">{(it() as { text: string }).text}</Text>
+          <Text class={`${type.mono} text-muted-foreground`}>{(it() as { text: string }).text}</Text>
         </View>
       </If>
     </>
-  );
-}
-
-/** The CLI asks: a permission, a question or a plan. Each option is a tap; a row that takes a
- * typed answer opens a field first; checkboxes tick, and the submit row sends them. */
-function PromptCard(props: { agent: () => Agent; card: () => Card }) {
-  const answered = signal<string | null>(null);
-  const typingRow = signal<string | null>(null);
-  const typed = signal("");
-  let lastKey = "";
-  const card = () => props.card();
-  // A different card (the CLI asked again) is answerable again.
-  effect(() => {
-    const key = JSON.stringify(props.card());
-    if (key === lastKey) return;
-    lastKey = key;
-    answered.set(null);
-    typingRow.set(null);
-  });
-  const items = () => chats()[props.agent().id] ?? [];
-  const tool = () => waitingTool(items());
-  const kind = () => (card().submit ? "question" : promptKind(card().question, tool()));
-  /** What is to be approved, to read before the answers. */
-  const plan = () => (kind() !== "plan" ? undefined : tool()?.name === "ExitPlanMode" ? tool()?.detail : proposedPlan(items()));
-  const answer = async (o: { label: string; keys: string[] }, text?: string) => {
-    if (answered() || off()) return;
-    answered.set(o.label);
-    const r = await pressKeys(props.agent().id, o.keys, o.label, text, card().question);
-    if (r === undefined) answered.set(null);
-  };
-  const choose = (o: PromptOption) => {
-    if (off()) return;
-    if (card().submit) return void pressKeys(props.agent().id, o.keys, o.label, undefined, card().question);
-    if (o.input) return typingRow.set(o.label);
-    void answer(o);
-  };
-  /** Its Mac or machine is away: there is no one to take the answer. */
-  const off = () => statusOf(props.agent().id).state !== "online" || props.agent().machineState === "offline";
-  const lines = () => card().question.split("\n\n").filter(Boolean);
-  /** At most this much of what the keyboard leaves: the question stays, the rest scrolls under it. */
-  const room = () => Math.max(160, (windowSize().height - keyboardFrame().height) * 0.6 - 90);
-  return (
-    <View accessibilityLabel="The agent asks" class="mx-3 mb-2 gap-2.5 rounded-[20px] border border-line bg-card px-4 pb-4 pt-3.5">
-      <View class="flex-row items-center gap-1.5">
-        <Icon name={PROMPT_KIND[kind()].icon} size={14} tint={tint(kind() === "question" || kind() === "plan" ? "primary" : "warning")} />
-        <Text class="text-[13px] font-medium text-muted-foreground">{PROMPT_KIND[kind()].label}</Text>
-      </View>
-      <Text class="text-[16px] font-medium leading-[21px] text-foreground" style={{ numberOfLines: 6 }}>{lines()[0] ?? ""}</Text>
-      <Scroll style={{ maxHeight: room() }} contentClass="gap-2.5" keyboardShouldPersistTaps="handled">
-        <Each of={lines().slice(1)} key="index">
-          {(l) => <Text class={`select-text ${l().startsWith("$ ") ? "font-mono text-[13px] text-foreground" : "text-[14px] text-muted-foreground"} leading-[21px]`}>{l()}</Text>}
-        </Each>
-      <If when={plan()}>
-        <Scroll class="max-h-[240px] rounded-[10px] bg-well" contentClass="px-3 py-2">
-          <Markdown text={plan() ?? ""} class="text-[15px] leading-[21px]" />
-        </Scroll>
-      </If>
-      <View class="gap-1.5">
-        <Each of={card().options} key={(o) => o.label}>
-          {(o, i) => (
-            <View>
-              <View
-                role="button"
-                accessibilityLabel={o().label}
-                accessibilityState={{ disabled: !!answered() || off(), selected: answered() === o().label || !!o().checked }}
-                onPress={() => choose(o())}
-                class={`min-h-[48px] flex-row items-center gap-3 rounded-[12px] px-3 ${answered() === o().label ? "bg-primary" : "bg-hover"} active:bg-pressed ${off() || (answered() && answered() !== o().label) ? "opacity-50" : ""}`}
-              >
-                <If when={card().submit} else={<Text class={`w-[22px] text-center text-[15px] font-medium ${answered() === o().label ? "text-primary-foreground" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>{String(i() + 1)}</Text>}>
-                  <View class={`h-[22px] w-[22px] items-center justify-center rounded-full ${o().checked ? "bg-primary" : "border border-input bg-field"}`}>
-                    <If when={o().checked}>
-                      <Icon name="check" size={13} weight={2.4} tint={tint("primary-foreground")} />
-                    </If>
-                  </View>
-                </If>
-                <View class="min-w-0 flex-1 py-2">
-                  <Text class={`text-[16px] leading-[21px] ${answered() === o().label ? "text-primary-foreground" : "text-foreground"}`}>{o().label}</Text>
-                  <If when={o().detail}>
-                    <Text class={`text-[13px] ${answered() === o().label ? "text-primary-foreground" : "text-muted-foreground"}`}>{o().detail}</Text>
-                  </If>
-                </View>
-              </View>
-              <If when={typingRow() === o().label}>
-                <View class="mt-1.5 flex-row items-center gap-2">
-                  <Input
-                    accessibilityLabel="Your answer"
-                    autoFocus
-                    value={typed()}
-                    onChange={(e) => typed.set(e.value)}
-                    onSubmit={() => typed().trim() && void answer(o(), typed().trim())}
-                    returnKeyType="send"
-                    class="min-h-[40px] flex-1 rounded-[10px] bg-field border border-input px-3 text-[15px] text-foreground"
-                  />
-                  <IconButton icon="send" label="Send Answer" disabled={!typed().trim() || off()} onPress={() => void answer(o(), typed().trim())} />
-                </View>
-              </If>
-            </View>
-          )}
-        </Each>
-      </View>
-      </Scroll>
-        <If when={card().submit}>
-          <View role="button" accessibilityLabel={card().submit!.label} accessibilityState={{ disabled: off() }} onPress={() => void answer(card().submit!)} class={`min-h-[48px] items-center justify-center rounded-[12px] bg-primary ${off() ? "opacity-50" : ""}`}>
-            <Text class="text-[15px] font-semibold text-primary-foreground">{card().submit!.label}</Text>
-          </View>
-        </If>
-    </View>
   );
 }
 
@@ -462,7 +352,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
   const working = () => to()?.state === "working" || to()?.state === "starting";
   const online = () => !!to() && statusOf(toId()).state === "online" && to()!.machineState !== "offline";
   const ended = () => props.agent().state === "ended";
-  const type = (v: string) => (props.inbox ? setInboxDraft(toId(), v) : setDraft(props.agent().id, v));
+  const write = (v: string) => (props.inbox ? setInboxDraft(toId(), v) : setDraft(props.agent().id, v));
   const send = async () => {
     const typed = text();
     if (!typed.trim() || !online()) return;
@@ -472,13 +362,15 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
     const whom = toName();
     const words = reply?.quote ? withQuote(reply.quote, typed.trim()) : typed;
     const decision = inbox ? decisionAnswered(id, reply?.decision) : undefined;
-    type("");
+    write("");
     if (reply) inboxTarget.set(null);
     else if (inbox) wroteTo(id);
+    tapSent();
     const why = await sendMessage(id, words);
     // Forgotten meanwhile: the words meant for that Mac go with it.
     if (!untracked(() => isPaired(id))) return;
     if (why === undefined) return void (decision && markDecision(decision, true));
+    tapRefused();
     // Back in the field only where nothing new is, and only for the same one; else in a row of its own.
     const free = untracked(() => (inbox ? !inboxDraft() && !inboxTarget() && (reply || inboxThread(id) === id) : !draftOf(id)));
     if (!free) return keepUnsent({ inbox, id, to: whom, text: words, decision });
@@ -504,65 +396,54 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
   // Above the keyboard while it shows, else above the home indicator.
   const bottom = () => Math.max(keyboardFrame().height, safeArea().bottom) + 8;
   return (
-    <View class={`bg-background px-3 pt-2`} style={{ paddingBottom: bottom() }}>
-      <View class="w-full max-w-[796px] self-center">
+    <View class="w-full max-w-[820px] self-center bg-background px-4 pt-2" style={{ paddingBottom: bottom() }}>
       <Each of={unsentIn(props.agent().id)} key={(u) => u.key}>
         {(u) => (
-          <View accessibilityLabel={`Not sent to ${u().to}`} class="mb-2 flex-row items-center gap-2 rounded-[12px] bg-danger-tint py-1.5 pl-3 pr-1">
-            <View class="h-[8px] w-[8px] rounded-full bg-destructive" />
-            <View class="min-w-0 flex-1">
-              <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 2 }}>{`Not sent to ${u().to}`}</Text>
-              <Text class="text-[13px] text-foreground" style={{ numberOfLines: 2 }}>{splitQuote(u().text).text}</Text>
-            </View>
-            <View role="button" accessibilityLabel={`Send Again to ${u().to}`} onPress={() => void again(u())} class="min-h-[44px] justify-center px-2">
-              <Text class="text-[14px] font-semibold text-primary-text">Send Again</Text>
-            </View>
-            <IconButton icon="close" label="Discard Message" onPress={() => dropUnsent(u().key)} />
-          </View>
+          <Banner
+            class="mb-2"
+            tone="danger"
+            label={`Not sent to ${u().to}`}
+            text={`Not sent to ${u().to}`}
+            lines={3}
+            note={splitQuote(u().text).text}
+            action={
+              <View class="flex-row items-center">
+                <TextButton label="Send Again" says={`Send Again to ${u().to}`} strong onPress={() => void again(u())} />
+                <IconButton icon="close" label="Discard Message" tone="muted-foreground" onPress={() => dropUnsent(u().key)} />
+              </View>
+            }
+          />
         )}
       </Each>
       <If when={ended()}>
-        <View class="mb-2 flex-row items-center justify-between rounded-[12px] bg-well px-3 py-2">
-          <Text class="min-w-0 flex-1 text-[14px] text-muted-foreground">{props.agent().exitReason ?? "This agent has ended."}</Text>
-          <View role="button" accessibilityLabel="Resume" onPress={() => void resumeAgent(props.agent().id)} class="min-h-[36px] justify-center px-2">
-            <Text class="text-[15px] font-semibold text-primary-text">Resume</Text>
-          </View>
-        </View>
+        <Banner class="mb-2" text={props.agent().exitReason ?? "This agent has ended."} lines={4} action={<SmallButton label={resuming(props.agent().id) ? "Resuming…" : "Resume"} disabled={resuming(props.agent().id)} onPress={() => void resumeAgent(props.agent().id)} />} />
       </If>
       {/* (Gone: the row under this one says so.) */}
       <If when={target() && to()}>
-        <View class="mb-2 flex-row items-center gap-2 rounded-[12px] bg-well py-1.5 pl-3 pr-1">
-          <View class="min-w-0 flex-1 gap-0.5 border-l-2 border-primary/60 pl-2.5" accessible accessibilityLabel={target()?.quote ? `Replying to ${target()?.title}: ${target()?.quote}` : `Sends to ${target()?.title}`}>
-            <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {target()?.quote ? "Replying to " : "To "}
-              <Text class="text-[13px] font-semibold text-primary-text">{target()?.title ?? ""}</Text>
-            </Text>
-            <If when={target()?.quote}>
-              <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{target()?.quote ?? ""}</Text>
-            </If>
-          </View>
-          <IconButton icon="close" label={target()?.quote ? "Cancel Reply" : "Send Here Instead"} onPress={writeHere} />
-        </View>
+        <Banner
+          class="mb-2"
+          label={target()?.quote ? `Replying to ${target()?.title}: ${target()?.quote}` : `Sends to ${target()?.title}`}
+          text={`${target()?.quote ? "Replying to" : "To"} ${target()?.title ?? ""}`}
+          note={target()?.quote ? firstLine(target()!.quote!, 80) : undefined}
+          action={<IconButton icon="close" label={target()?.quote ? "Cancel Reply" : "Send Here Instead"} tone="muted-foreground" onPress={writeHere} />}
+        />
       </If>
       <If when={props.inbox && !to()}>
-        <View accessibilityLabel={`${toName()} isn't there any more`} class="mb-2 rounded-[12px] bg-warning-tint px-3 pt-2">
-          <View class="flex-row items-center gap-2">
-            <View class="h-[8px] w-[8px] rounded-full bg-warning" />
-            <Text class="min-w-0 flex-1 text-[13px] text-warning-text">{`${toName()} isn't there any more.`}</Text>
-          </View>
-          {/* On a line of its own: two Macs' names don't fit beside each other on a phone. */}
-          <View role="button" accessibilityLabel={`Write to ${shepherdOf(props.agent().id)} Instead`} onPress={writeHere} class="min-h-[44px] justify-center self-start pl-4 pr-2">
-            <Text class="text-[14px] font-semibold text-primary-text" style={{ numberOfLines: 1 }}>{several() ? `Write to Shepherd on ${short(macNameOf(props.agent().id))}` : "Write to Shepherd"}</Text>
-          </View>
-        </View>
+        <Banner
+          class="mb-2"
+          tone="warning"
+          label={`${toName()} isn't there any more`}
+          text={`${toName()} is gone`}
+          action={<SmallButton label={several() ? `Write to ${short(macNameOf(props.agent().id), 12)}` : "Write to Shepherd"} says={`Write to ${shepherdOf(props.agent().id)} Instead`} onPress={writeHere} />}
+        />
       </If>
       {/* Each Mac has its own Shepherd: which one hears what is written here. */}
       <If when={props.inbox && !target() && generals().length > 1}>
-        <View class="mb-2 flex-row flex-wrap items-center gap-1.5">
-          <Text class="text-[13px] text-muted-foreground">To Shepherd on</Text>
+        <View class="mb-2 flex-row flex-wrap items-center gap-2">
+          <Text class={`${type.note} text-muted-foreground`}>To Shepherd on</Text>
           <Each of={generals()} key={(g) => g.id}>
             {(g) => {
-              const off = () => (statusOf(g().id).state === "online" ? "" : " (offline)");
+              const off = () => (away(g().id) ? " (offline)" : "");
               return <Pill text={`${short(macNameOf(g().id))}${off()}`} label={`Write to ${shepherdOf(g().id)}${off()}`} selected={g().id === toId()} onPress={() => writeTo(g().id)} />;
             }}
           </Each>
@@ -570,55 +451,52 @@ function Composer(props: { agent: () => Agent; inbox?: boolean }) {
       </If>
       {/* Shepherd's: no field, only Take Over (and Hand Over in the actions locks it again). */}
       <If when={isManaged(props.agent().id) && !props.inbox}>
-        <View accessibilityLabel={`${shepherdOf(props.agent().id)} manages this agent`} class="flex-row items-center gap-3 rounded-[14px] bg-well px-3.5 py-2.5">
-          <View class="min-w-0 flex-1">
-            <Text class="text-[15px] font-medium text-foreground">{`${shepherdOf(props.agent().id)} manages this agent`}</Text>
-            <Text class="text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{["It reports in the Inbox", modelText(props.agent(), providerLists(props.agent().machine!)), props.agent().modeLabel].filter(Boolean).join(" · ")}</Text>
-          </View>
-          <View role="button" accessibilityLabel="Take Over" onPress={() => takeBack(props.agent().id)} class="min-h-[36px] justify-center rounded-full bg-primary px-4">
-            <Text class="text-[15px] font-semibold text-primary-foreground">Take Over</Text>
-          </View>
-        </View>
+        <Banner
+          label={`${shepherdOf(props.agent().id)} manages this agent`}
+          text={`${shepherdOf(props.agent().id)} manages this agent`}
+          note={["It reports in the Inbox", modelText(props.agent(), providerLists(props.agent().machine!)), props.agent().modeLabel].filter(Boolean).join(" · ")}
+          action={<SmallButton label="Take Over" kind={props.agent().prompt ? "quiet" : "filled"} onPress={() => takeBack(props.agent().id)} />}
+        />
       </If>
       <If when={!isManaged(props.agent().id) || props.inbox}>
       <If when={afterTurn()[toId()]}>
-        <Text class="px-3 pb-1.5 text-[13px] text-muted-foreground">{afterTurn()[toId()]}</Text>
+        <Text class={`${type.note} px-4 pb-2 text-muted-foreground`}>{afterTurn()[toId()]}</Text>
       </If>
       {/* One box, as on the Mac: the words over what runs them, and Send. */}
       <View class="rounded-[20px] border border-input bg-field">
         <Input
           accessibilityLabel="Message"
-          placeholder={!to() ? "Message" : !online() ? "Offline" : working() ? `Queue a message for ${whomShort()}` : `Message ${whomShort()}`}
+          placeholder={!to() ? "Message" : stopping(toId()) ? "Stopping…" : working() ? `Queue a message for ${whomShort()}` : `Message ${whomShort()}`}
           multiline
-          readonly={!online()}
           value={text()}
-          onChange={(e) => type(e.value)}
-          class="max-h-[160px] min-h-[44px] px-4 pb-1 pt-3 text-[16px] leading-[21px] text-foreground"
+          onChange={(e) => write(e.value)}
+          class={`${type.body} max-h-[160px] min-h-[44px] px-4 pb-1 pt-3 text-foreground`}
         />
         <View class="min-h-[44px] flex-row items-center pl-2 pr-1">
           <View class="min-w-0 flex-1 flex-row items-center">
             <If when={to()}>
-              <Controls agent={() => to()!} off={!online()} />
+              <Controls agent={() => to()!} off={away(toId()) || to()!.machineState === "offline"} />
             </If>
           </View>
           <If when={working() && !text().trim()} else={<RoundAction icon="send" label="Send" disabled={!online() || !text().trim()} onPress={() => void send()} />}>
-            <RoundAction icon="stop" label={props.inbox && several() ? `Stop ${toName()}` : "Stop"} disabled={!online()} onPress={() => void interrupt(toId())} />
+            <RoundAction icon="stop" busy={stopping(toId())} label={stopping(toId()) ? "Stopping…" : props.inbox && several() ? `Stop ${toName()}` : "Stop"} disabled={!online() || stopping(toId())} onPress={() => void interrupt(toId())} />
           </If>
         </View>
       </View>
       </If>
-      </View>
     </View>
   );
 }
 
 /** Send or Stop: a dark disc when there is something to do, else a soft one; a finger's room around it. */
-function RoundAction(props: { icon: "send" | "stop"; label: string; disabled: boolean; onPress: () => void }) {
+function RoundAction(props: { icon: "send" | "stop"; label: string; disabled: boolean; busy?: boolean; onPress: () => void }) {
   return (
-    <View role="button" accessibilityLabel={props.label} accessibilityState={{ disabled: props.disabled }} onPress={() => !props.disabled && props.onPress()} class="h-[44px] w-[44px] items-center justify-center">
+    <View role="button" accessibilityLabel={props.label} accessibilityState={{ disabled: props.disabled }} onPress={() => !props.disabled && props.onPress()} class={`h-[44px] w-[44px] items-center justify-center ${props.disabled ? "" : iconPressClass}`}>
       <View class={`h-[32px] w-[32px] items-center justify-center rounded-full ${props.disabled ? "bg-selection" : props.icon === "stop" ? "bg-foreground dark:bg-selection" : "bg-foreground"}`}>
         {/* (Stop is lit as long as the agent works: in the dark, quietly.) */}
-        <Icon name={props.icon} size={props.icon === "stop" ? 13 : 16} weight={2.2} tint={tint(props.disabled ? "faint" : props.icon === "stop" && colorScheme() === "dark" ? "foreground" : "background")} />
+        <If when={props.busy} else={<Icon name={props.icon} size={props.icon === "stop" ? 12 : 16} weight={2.2} tint={tint(props.disabled ? "faint" : props.icon === "stop" && colorScheme() === "dark" ? "foreground" : "background")} />}>
+          <Spinner size={16} />
+        </If>
       </View>
     </View>
   );
@@ -633,19 +511,19 @@ function Controls(props: { agent: () => Agent; off: boolean }) {
   });
   const lists = () => providerLists(machine());
   /** Why nothing can be changed now. */
-  const stopped = () => (props.off ? "Out of reach now." : a().state === "ended" ? (a().asleep ? "It is snoozed. Send a message to wake it first." : "It has ended. Resume it first.") : a().prompt ? "Answer its question first." : "");
+  const stopped = () => (props.off ? "It is offline." : a().state === "ended" ? (a().asleep ? "Snoozed. Send a message to wake it." : "Ended. Resume it first.") : a().prompt ? "Answer its question first." : "");
   /** Claude Code (its thinking) and Antigravity keep a pick as the user's own default. */
   const kept = (what: "model" | "effort") => a().provider === "agy" || (a().provider === "claude" && what === "effort");
   const foot = (what: "model" | "effort" | "mode") => <PickNote text={stopped() || (what !== "mode" && kept(what) ? "Also used for new sessions." : "")} />;
   const efforts = () => effortOptions(lists(), a().provider, runsModel(a()));
   const pi = () => a().provider === "pi";
   const Label = (p: { icon?: IconName; text: string }) => (
-    <View class="min-w-0 shrink flex-row items-center gap-1.5">
+    <View class="min-w-0 shrink flex-row items-center gap-1">
       <If when={p.icon}>
-        <Icon name={p.icon!} size={15} tint={tint("muted-foreground")} />
+        <Icon name={p.icon!} size={16} tint={tint("muted-foreground")} />
       </If>
       <If when={p.text}>
-        <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1 }}>{p.text}</Text>
+        <Text class={`${type.second} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{p.text}</Text>
       </If>
     </View>
   );
@@ -689,15 +567,9 @@ function Controls(props: { agent: () => Agent; off: boolean }) {
         footer={
           <View>
             <If when={a().provider === "codex" && !stopped()}>
-              <View role="switch" accessibilityLabel="Plan Mode" accessibilityState={{ checked: !!a().plan }} onPress={() => void pickPlan(props.agent().id, !a().plan)} class="mt-1 min-h-[48px] flex-row items-center gap-3 rounded-[10px] px-3 active:bg-pressed">
-                <View class="w-[22px] items-center">
-                  <Icon name="pause" size={19} tint={tint(a().plan ? "primary" : "muted-foreground")} />
-                </View>
-                <View class="min-w-0 flex-1">
-                  <Text class="text-[16px] text-foreground">Plan Mode</Text>
-                  <Text class="text-[13px] leading-[17px] text-muted-foreground">Makes a plan first, beside its access</Text>
-                </View>
-                <Text class={`text-[15px] ${a().plan ? "font-medium text-primary-text" : "text-muted-foreground"}`}>{a().plan ? "On" : "Off"}</Text>
+              {/* (Its words under the list's glyphs.) */}
+              <View class="-mx-1 overflow-hidden rounded-[10px]">
+                <SwitchRow label="Plan Mode" note="Makes a plan first" on={!!a().plan} onChange={(on) => void pickPlan(props.agent().id, on)} />
               </View>
             </If>
             {foot("mode")}
@@ -717,7 +589,7 @@ function ActionsMenu(props: { agent: Agent; onLeave: () => void }) {
     { id: "pin", label: a().pinned ? "Unpin" : "Pin", icon: a().pinned ? "pin.slash" : "pin" },
     { id: "unread", label: "Mark as Unread", icon: "circlebadge" },
     ...(!a().role ? [isManaged(a().id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a().id)}`, icon: "hand.raised" } : { id: "handOver", label: `Hand Over to ${shepherdOf(a().id)}`, icon: "dog" }] : []),
-    { id: "end", label: "", inline: true, items: [a().state === "ended" ? { id: "resume", label: "Resume", icon: "play" } : { id: "stop", label: "Stop Agent", icon: "stop.circle", destructive: true }] },
+    { id: "end", label: "", inline: true, items: [a().state === "ended" ? { id: "resume", label: "Resume", icon: "play" } : { id: "stop", label: "Stop Agent…", icon: "stop.circle", destructive: true }] },
   ];
   return (
     <MenuButton items={items()} title={isGeneral(a().id) && several() ? shepherdOf(a().id) : undefined} accessibilityLabel="Agent Actions" onSelect={(e) => void act(a(), e.id, props.onLeave)} class="h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed">
@@ -744,7 +616,7 @@ async function act(a: Agent, action: string, leave: () => void) {
     case "takeBack":
       return takeBack(a.id);
     case "stop":
-      return void stopAgent(a.id);
+      return void askStop(a);
     case "resume":
       return void resumeAgent(a.id);
   }
@@ -815,6 +687,10 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     if (way && showing()) moving = setTimeout(() => props.onMove?.(way), gone() ? 0 : 1500);
   });
   cleanup(() => clearTimeout(moving));
+  /** An answer went from here: what waits next is offered, once. */
+  const cleared = signal(false);
+  const waitingElse = computed(() => waitingList().filter((w) => w.id !== props.id));
+  const next = () => (props.onSwap ? waitingElse()[0] : undefined);
   /** To another Mac's Shepherd, unless what is typed is meant for this one. */
   const answer = (general: string) => {
     if (draftOf(props.id)) return toast("Send or clear your message first.");
@@ -832,18 +708,38 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     const a = agent();
     if (!a) return undefined;
     const where = a.role === "bot" ? (several() ? `Shepherd on ${short(macNameOf(a.id), 18)}` : "Shepherd") : `${a.providerLabel} · ${short(machineName(a.machine), 16)}`;
-    return `${where} · ${stateLabel(standing(a), a.unread)}`;
+    return `${where} · ${says(stands(a))}`;
   };
-  const cut = () => statusOf(agent()?.id ?? props.id).state !== "online";
+  // (A drop that is over in a moment changes nothing here: Row.tsx ▸ macAway. A machine's too.)
+  const cut = () => away(agent()?.id ?? props.id);
+  const machineGone = signal(untracked(() => agent()?.machineState === "offline"));
+  const machineOff = computed(() => agent()?.machineState === "offline");
+  let brief: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    clearTimeout(brief);
+    if (!machineOff()) machineGone.set(false);
+    else if (!untracked(machineGone)) brief = setTimeout(() => machineGone.set(true), 2000);
+  });
+  cleanup(() => clearTimeout(brief));
   const loaded = () => (inbox() ? generals().some((g) => chats()[g.id]?.length) : items().length > 0);
-  const away = () => macs().filter((m) => m.status().state !== "online" && m.status().state !== "connecting").map(macName);
+  const own = () => macs().find((m) => m.key === macOf(agent()?.id ?? props.id));
+  const missing = () => macs().filter((m) => macAway(m) && m.status().state !== "connecting");
+  /** The Macs that Try Again reaches for: not one that refuses this device, or speaks another version. */
+  const lost = () => (cut() ? [own()] : inbox() ? missing() : []).filter((m) => m?.status().state === "offline") as Mac[];
+  const connecting = () => (cut() && dialing(own()) ? own() : lost().find(dialing));
   const note = () => {
-    const who = several() ? `${yourMac(agent()?.id ?? props.id)} is offline` : "Offline";
-    if (cut()) return loaded() ? `${who}: showing what was last loaded.` : `${who}. This chat loads when it is back.`;
-    if (agent()?.machineState === "offline") return `${machineName(agent()?.machine)} is offline.`;
-    return inbox() && several() && away().length ? `${listed(away())} ${away().length > 1 ? "are" : "is"} offline: newer messages there may be missing.` : "";
+    if (connecting()) return `Connecting to ${macName(connecting())}…`;
+    if (cut()) {
+      const s = own()?.status();
+      if (s && s.state !== "offline" && s.error) return s.error;
+      return `${macNameOf(agent()?.id ?? props.id)} is offline. ${loaded() ? "Newer messages may be missing." : "This chat loads when it is back."}`;
+    }
+    if (machineGone()) return `${machineName(agent()?.machine)} is offline.`;
+    return inbox() && several() && missing().length ? `${listed(missing().map(macName))} ${missing().length > 1 ? "are" : "is"} offline: newer messages there may be missing.` : "";
   };
-  const offline = () => cut() || agent()?.machineState === "offline";
+  const offline = () => cut() || machineGone();
+  /** Read, and there is nothing in it: what to do here. */
+  const blank = () => !!chats()[props.id] && !items().length && !sending()[props.id]?.length && !queuedRows(props.id).length && !agent()?.prompt && !agent()?.activity && !!agent();
   // Beside the chat where there is room; else a line over it opens them.
   // A worker's chat keeps the pane of the thread it works for, with itself marked.
   const host = () => (crewOf(props.id).length ? props.id : crewHome(props.id));
@@ -854,11 +750,11 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <Header
         title={title()}
         subtitle={
-          <View class="flex-row items-center gap-1.5">
-            <If when={agent() && !offline() && !isQuiet(standing(agent()!), agent()!.unread)}>
-              <StatusDot state={standing(agent()!)} unread={agent()!.unread} size={6} />
+          <View class="flex-row items-center gap-1">
+            <If when={agent() && !offline() && stands(agent()!).mark !== "none"}>
+              <StatusMark of={stands(agent()!)} size={12} />
             </If>
-            <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{subtitle() ?? ""}</Text>
+            <Text class={`${type.note} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{subtitle() ?? ""}</Text>
           </View>
         }
         onBack={props.onBack}
@@ -878,8 +774,19 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         <CrewStrip id={props.id} onPress={() => props.onCrew?.()} />
       </If>
       <If when={note()}>
-        <View accessibilityLabel={offline() ? "Offline" : note()} class="bg-warning-tint px-4 py-2">
-          <Text class="text-[13px] text-warning-text">{note()}</Text>
+        <View class="w-full max-w-[820px] self-center px-4 pb-2 pt-1">
+          <Banner
+            tone={connecting() ? "plain" : "warning"}
+            busy={!!connecting()}
+            label={offline() && !connecting() ? "Offline" : note()}
+            text={note()}
+            lines={4}
+            action={
+              <If when={lost().length && !connecting()}>
+                <SmallButton label="Try Again" onPress={() => lost().forEach((m) => reconnect(m))} />
+              </If>
+            }
+          />
         </View>
       </If>
       <If when={!note()}>
@@ -890,8 +797,8 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       </If>
       {/* Its Shepherd is gone and no other Mac has one: the page moves on when one is back. */}
       <If when={gone() && !other()}>
-        <View class="flex-1 items-center justify-center px-8">
-          <Text class="text-center text-[15px] text-muted-foreground">{several() ? "Shepherd isn't running on your Macs." : "Shepherd isn't running on your Mac."}</Text>
+        <View class="flex-1 justify-center">
+          <Empty text={several() ? "Shepherd isn't running on your Macs." : "Shepherd isn't running on your Mac."} />
         </View>
       </If>
       <If when={!inbox() && !(gone() && !other())}>
@@ -910,14 +817,18 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         header={
           <View>
         <If when={(chatMore()[props.id] ?? 0) > 0}>
-          <View role="button" accessibilityLabel="Load Earlier Messages" onPress={() => void loadEarlier(props.id)} class="mx-auto my-2 min-h-[36px] justify-center rounded-full bg-secondary px-4">
-            <Text class="text-[14px] text-primary-text">Earlier Messages</Text>
+          <View class="items-center py-2">
+            <SmallButton label="Earlier Messages" says="Load Earlier Messages" onPress={() => void loadEarlier(props.id)} />
           </View>
         </If>
         <If when={chatLoading() && !items().length}>
-          <View class="items-center py-10">
-            <Spinner size={18} />
-          </View>
+          <Waiting />
+        </If>
+        <If when={blank()}>
+          <Empty
+            face={agent()?.role === "bot" ? <ShepherdAvatar size={48} mood="sit" /> : undefined}
+            text={agent()?.role === "bot" ? "Tell Shepherd what you want done." : isManaged(props.id) || !["idle", "starting"].includes(agent()?.state ?? "") ? "No messages yet." : `Tell ${agent()?.providerLabel} what to do.`}
+          />
         </If>
           </View>
         }
@@ -926,32 +837,21 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         <Each of={sending()[props.id] ?? []} key={(s) => s.key}>
           {(s) => (
             <View class="items-end px-4 py-1.5 opacity-60">
-              <View class="max-w-[85%] gap-1 rounded-[18px] bg-bubble px-3.5 py-2">
-                <If when={splitQuote(s().text).quote}>
-                  <QuoteBlock text={splitQuote(s().text).quote ?? ""} />
-                </If>
-                <Text class="text-[16px] leading-[22px] text-bubble-foreground">{splitQuote(s().text).text}</Text>
-              </View>
+              <Bubble text={splitQuote(s().text).text} quote={splitQuote(s().text).quote} />
             </View>
           )}
         </Each>
-        <If when={(agent()?.queued?.length ?? 0) > 0}>
+        <If when={queuedRows(props.id).length}>
           <View class="gap-1 px-4 py-1.5">
-            <Each of={agent()?.queued ?? []} key={(q) => q.key}>
+            <Each of={queuedRows(props.id)} key={(q) => q.key}>
               {(q) => (
                 <View class="items-end">
-                  <View class="max-w-[85%] gap-1 rounded-[18px] border border-dashed border-line px-3.5 py-2">
-                    <If when={splitQuote(q().text).quote}>
-                      <QuoteBlock text={splitQuote(q().text).quote ?? ""} />
-                    </If>
-                    <If when={splitQuote(q().text).text}>
-                      <Text class="text-[16px] leading-[22px] text-muted-foreground">{splitQuote(q().text).text}</Text>
-                    </If>
-                  </View>
+                  <Bubble queued text={splitQuote(q().text).text} quote={splitQuote(q().text).quote} />
                   <View class="flex-row items-center">
-                    <Text class="pr-1 text-[13px] text-faint">Queued</Text>
-                    <QuietAction label="Edit" onPress={() => void editQueued(props.id, q())} />
-                    <QuietAction label="Send Now" onPress={() => void sendQueuedNow(props.id, q())} />
+                    <Text class={`${type.note} pr-1 text-muted-foreground`}>Queued</Text>
+                    {/* (The Mac has yet to say it has it: nothing to do with it before.) */}
+                    <TextButton label="Edit" disabled={!q().at} onPress={() => q().at && void editQueued(props.id, q().at!)} />
+                    <TextButton label="Send Now" disabled={!q().at} onPress={() => q().at && void sendQueuedNow(props.id, q().at!)} />
                   </View>
                 </View>
               )}
@@ -959,10 +859,10 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
           </View>
         </If>
         {/* (Steps under way have their own line, with its spinner.) */}
-        <If when={agent()?.state === "working" && agent()?.activity && !stepping()}>
+        <If when={agent()?.state === "working" && agent()?.activity && !stepping() && !offline()}>
           <View class="flex-row items-center gap-2 px-4 py-2">
             <Spinner size={12} role="info" />
-            <Text class="text-[14px] text-muted-foreground">{agent()?.activity}</Text>
+            <Text class={`${type.second} min-w-0 shrink text-muted-foreground`}>{agent()?.activity}</Text>
           </View>
         </If>
           </View>
@@ -975,13 +875,18 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <BottomFade />
       <If when={agent()?.prompt}>
         <View class="w-full max-w-[820px] self-center">
-          <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} />
+          <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} onAnswered={() => cleared.set(true)} />
+        </View>
+      </If>
+      <If when={cleared() && !agent()?.prompt && next()}>
+        <View class="w-full max-w-[820px] self-center">
+          <NextWaiting next={next()!} more={waitingElse().length - 1} onOpen={(id) => props.onSwap?.(id)} />
         </View>
       </If>
       {/* What a worker of its swarm asks: an answer sent here reaches it through the coordinator. */}
       <If when={agent()?.swarm?.ask}>
-        <View class="border-t border-line bg-warning-tint px-4 py-2" accessible accessibilityLabel={`The swarm asks: ${agent()?.swarm?.ask ?? ""}`}>
-          <Text class="text-[14px] leading-[20px] text-foreground" style={{ numberOfLines: 5 }}>{agent()?.swarm?.ask ?? ""}</Text>
+        <View class="w-full max-w-[820px] self-center px-4 pb-1">
+          <Banner tone="warning" label={`The swarm asks: ${agent()?.swarm?.ask ?? ""}`} text={agent()?.swarm?.ask ?? ""} lines={5} />
         </View>
       </If>
       <If when={agent()}>

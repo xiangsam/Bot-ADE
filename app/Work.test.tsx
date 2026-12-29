@@ -19,6 +19,11 @@ test("a worker's group is what the user does next about it", () => {
   expect(workGroup(a({ state: "error" }))).toBe("needs");
   expect(workGroup(a({ state: "working" }), tree({ ahead: 2 }))).toBe("working");
   expect(workGroup(a({ waiting: true }))).toBe("working");
+  // Not finished: never up for review, whatever its worktree holds.
+  const shell = { kind: "shell" as const, title: "npm run bench", n: 1 };
+  for (const x of [{ waiting: true }, { waitsFor: shell }, { waitsFor: { ...shell, kind: "agent" as const, n: 3 } }, { resumeAtMs: 5 }, { state: "error" as const, resumeAtMs: 5 }]) expect(workGroup(a(x), tree({ ahead: 2, dirty: 1 }))).toBe("working");
+  expect(workLine(a({ waitsFor: shell }), tree({ ahead: 2 })).text).toBe("Waiting on a shell · npm run bench");
+  expect(workLine(a({ waitsFor: { ...shell, kind: "agent", n: 3 } })).text).toBe("Waiting on 3 sub-agents");
   expect(workGroup(a({ resumeAtMs: 5 }))).toBe("working");
   expect(workGroup(a({}), tree({ ahead: 2 }))).toBe("ready");
   expect(workGroup(a({}), tree({ dirty: 1 }))).toBe("ready");
@@ -56,6 +61,25 @@ test("the main chat's pane: its own work, what needs the user anywhere, and how 
   await app.waitFor("label:/^Fix login on Safari, #12 · Checks passing/");
   await app.waitFor("label:/^Fix typos in the docs, Merged/");
   expect(app.shows("label:/^Compare rail passes/")).toBe(false);
+});
+
+test("a worker whose shell runs on past ten minutes is at work, not up for review, whatever its worktree holds", async () => {
+  const app = await page();
+  await app.press("label:#app, 1 to review · 1 working. Open");
+  await app.waitFor("text:The login fix is merged in app.");
+  await app.press("Play waits");
+  await app.waitFor("text:Benchmark the parser");
+  const group = () => {
+    const l = app.texts();
+    const at = l.lastIndexOf("Benchmark the parser");
+    return l.slice(0, at).findLast((t) => ["Needs you", "Ready for review", "Working", "Idle"].includes(t));
+  };
+  expect(group()).toBe("Working");
+  await app.waitFor("label:Benchmark the parser, Waiting on a shell · Run the whole benchmark");
+  // It ends: now there is something to review.
+  await app.press("Play waited");
+  await app.waitFor("label:Benchmark the parser, 2 commits · 1 file not committed");
+  expect(group()).toBe("Ready for review");
 });
 
 test("a question is answered in the pane by a press only: a number typed at Shepherd never answers it", async () => {

@@ -139,7 +139,7 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `agents.list` | | `Agent[]` (as `app/src/lib/core.ts` declares it) |
 | `agents.create` | `{provider: "claude"\|"codex"\|"pi", cwd?, prompt?, title?, model?, mode?, effort?, fast?, worktree?: {branch?, base?, name?}, scratch?, machine?}` | `Agent`. `machine` is a machine's slug (absent or `"local"`: this Mac); `cwd` is a path there. `scratch: true` needs no `cwd`. Modes and efforts are those `providers.modes` / `providers.efforts` list. |
 | `agents.send` | `{id, text, mid?}` | `null`. `mid`: the message's own id (8–64 of `\w-`): sent again under it, it goes only if it hadn't. |
-| `agents.keys` | `{id, keys: string[], option?: number, text?}` | `null`: answers the agent's `prompt` card, with an option's `keys` (and `text` for an input row). |
+| `agents.keys` | `{id, keys: string[], option?: string, text?, question?, ask?}` | `null`: answers the agent's `prompt` card, with an option's `keys` and label (and `text` for an input row). `question` and `ask` are the card's `question` and `id`: refused when that one was answered or another is up, also one with the same words. |
 | `agents.queue` | `{id, text, mid?}` | |
 | `agents.unqueue` | `{id, key}` | |
 | `agents.sendQueued` | `{id, key}` | |
@@ -168,7 +168,7 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 
 The model has no method of its own: it is a `/model <id>` message (`agents.send`, or `agents.queue` while Codex or Pi works). A Mac from before `agents.setMode`, `agents.setEffort` and `agents.setPlan` refuses them with `phone_refused`.
 
-A push carries, beside Apple's `aps`, `shepherd: {v: 1, mac, agent?, kind?, card}`. `mac` is the last 16 characters of the Mac's fingerprint, `agent` the id its press opens, `kind` one of `needs`, `error`, `done` and `reminder`, and `card` is `{at, needs, working, front?: {title, place?, ask?, since?}}`, as things stood at `at` (ms). An alert also has `content-available`, so that the woken app can bring the lock screen up to date; a silent push has the card alone.
+A push carries, beside Apple's `aps`, `shepherd: {v: 1, mac, agent?, kind?, card}`. `mac` is the last 16 characters of the Mac's fingerprint, `agent` the id its press opens, `kind` one of `needs`, `error`, `done` and `reminder`, and `card` is `{at, needs, working, rows: [{agent, title, place?, ask?, failed?, since?, wait?}], ended?, front?}`, as things stood at `at` (ms): `rows` names three at most, who asks first (`ask`), then who has worked the longest (`since`, ms), and `front` is the first of them for an app from before `rows`. An alert also has `content-available`, so that the woken app can bring the lock screen up to date; a silent push has the card alone.
 
 Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt`, `agents.resume`, `agents.setMode`, `agents.setEffort` and `agents.setPlan`.
 

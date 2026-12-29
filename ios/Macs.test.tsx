@@ -147,14 +147,17 @@ test("a new thread asks which Mac makes it", async () => {
 test("forget one: its link closes and all of it goes, the other stays; then the last", async () => {
   const app = await both();
   await app.press("label:Settings");
-  await app.waitFor("label:Paired Mac: Laptop");
-  expect(app.texts()).toContain("other.example.net:7440 (TLS)");
+  await app.press("label:Laptop, Online");
+  await app.waitFor("text:other.example.net:7440");
+  await app.press("label:Settings");
+  await app.press("label:Studio, Online");
   app.onDialog(() => "Forget");
-  await app.press("Forget Studio");
+  await app.press("Forget This Mac");
   await app.waitUntil(() => readout(app, "vault") === "Laptop");
   expect(readout(app, "closed")).toBe("Studio");
-  // One left: said as with one Mac.
-  await app.waitFor("text:Forget This Mac");
+  // Back at the list, without it.
+  await app.waitFor("label:Laptop, Online");
+  expect(app.shows("label:Studio, Online")).toBe(false);
   await app.press("label:Home");
   await app.waitFor("label:Connected to Laptop");
   expect(app.shows("label:cache, Project thread, Idle")).toBe(true);
@@ -162,6 +165,7 @@ test("forget one: its link closes and all of it goes, the other stays; then the 
   await app.waitFor("label:Port the parser, Working");
   expect(app.shows("label:Fix the login form, Idle")).toBe(false);
   await app.press("label:Settings");
+  await app.press("label:Laptop, Online");
   await app.press("Forget This Mac");
   await app.waitFor("text:Scan QR Code");
   expect(readout(app, "vault")).toBe("none");
@@ -174,9 +178,9 @@ test("pair another from Settings: both are kept, and Home shows both", async () 
   await app.press("Pair Another Mac");
   await app.press("Paste Link");
   await app.waitFor("label:Pairing preview");
-  expect(app.shows("text:/already paired/")).toBe(false);
+  expect(app.shows("text:/^Already paired/")).toBe(false);
   await app.press("Pair");
-  await app.waitFor("label:Paired Mac: Laptop");
+  await app.waitFor("label:Laptop, Online");
   expect(readout(app, "vault")).toBe("Studio+Laptop");
   await app.press("label:Home");
   await app.waitFor("label:Connected to Studio and Laptop");
@@ -188,7 +192,7 @@ test("the Camera's link while paired opens the pairing page; the same Mac again 
   await app.waitFor("label:Connected to Studio");
   await app.openWithUrl(link("Studio", STUDIO));
   await app.waitFor("label:Pairing preview");
-  await app.waitFor("text:/already paired/");
+  await app.waitFor("text:/^Already paired/");
   await app.press("Pair");
   await app.waitFor("label:Connected to Studio");
   expect(readout(app, "vault")).toBe("Studio");
@@ -303,8 +307,10 @@ test("a chat on a shared machine goes on through the other Mac, with its draft",
   await app.waitFor("text:Codex · buildbox · Working");
   await app.type("label:Message", "Half a thou");
   await app.press("Play offline");
-  await app.waitFor("text:/^Studio is offline/");
-  await app.waitUntil(() => !app.shows("text:/^Studio is offline/") && app.enabled("label:Send"));
+  // (Before anyone needs to hear that Studio is away.)
+  await app.waitUntil(() => !app.enabled("label:Send"));
+  await app.waitUntil(() => app.enabled("label:Send"));
+  expect(app.shows("text:/^Studio is offline/")).toBe(false);
   await app.press("label:Send");
   await app.waitUntil(() => json(app, "sent").length === 1);
   expect(json(app, "sent")[0]).toEqual(["Laptop", "bb:b1", "Half a thou"]);
@@ -431,8 +437,9 @@ test("forgetting a Mac takes the words meant for it", async () => {
   await app.type("label:Message", "For Studio");
   await app.press("label:Home");
   await app.press("label:Settings");
+  await app.press("label:Studio, Online");
   app.onDialog(() => "Forget");
-  await app.press("Forget Studio");
+  await app.press("Forget This Mac");
   await app.waitUntil(() => readout(app, "vault") === "Laptop");
   await app.press("label:Home");
   await app.press("label:/^Inbox, Inbox/");
@@ -687,4 +694,13 @@ test("the same words sent twice, the first failed before its row came: what is o
   await app.waitUntil(() => json(app, "sent").length === 3);
   const mids = json(app, "mids");
   expect(mids.indexOf(mids[2])).toBe(2);
+});
+
+test("a worker a reply sent out stands as it does everywhere: waiting on a shell, or failed, never done", async () => {
+  const app = await inbox();
+  await app.waitFor("label:/^Worker .*Archived/");
+  await app.press("Play a worker waits");
+  await app.waitFor("label:Worker Cache warmer, Waiting on a shell. Open");
+  await app.press("Play a worker fails");
+  await app.waitFor("label:Worker Cache warmer, Stopped with an error. Open");
 });

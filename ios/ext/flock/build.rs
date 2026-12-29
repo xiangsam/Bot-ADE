@@ -28,7 +28,7 @@ fn main() {
         .args(["-swift-version", "5", "-target", target, "-sdk", &sdk_path])
         .arg("-o")
         .arg(&lib)
-        .args([root.join("FlockAttributes.swift"), root.join("FlockBridge.swift")])
+        .args([root.join("FlockState.swift"), root.join("FlockAttributes.swift"), root.join("FlockBridge.swift")])
         .status()
         .expect("swiftc");
     assert!(status.success(), "the Swift bridge didn't build");

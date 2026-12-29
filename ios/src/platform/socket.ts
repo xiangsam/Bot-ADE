@@ -15,7 +15,7 @@ function socketError(e: any): RemoteError {
   if (code === "EPROTO") return new RemoteError("relay_refused", "The relay turned the connection away.");
   if (code === "ERR_ACCESS_DENIED") return new RemoteError("relay_unreachable", "This build of Shepherd isn't allowed to reach that relay.");
   if (code === "ETIMEDOUT") return new RemoteError("relay_unreachable", "The relay didn't answer in time.");
-  if (code === "ENOTFOUND") return new RemoteError("relay_unreachable", "Couldn't find the relay's address.");
+  if (code === "ENOTFOUND") return new RemoteError("relay_unreachable", "Couldn't find the relay.");
   if (code === "ECONNREFUSED") return new RemoteError("relay_unreachable", "The relay refused the connection. Is it running?");
   return new RemoteError("relay_unreachable", `Couldn't reach the relay${e?.message ? `: ${e.message}` : "."}`);
 }

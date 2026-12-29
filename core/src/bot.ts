@@ -365,8 +365,8 @@ workers, watch them, and report back. Keep your own replies short; the user read
 
 Run it with Bash. Every call prints JSON.
 
-- \`${bin} overview [--project <name>]\` — every agent (or one project's): id, title, harness, state (working, idle, done, blocked, error,
-  ended), project, worktree branch and its status, what it last said, what it waits for.
+- \`${bin} overview [--project <name>]\` — every agent (or one project's): id, title, harness, state (working, waiting, idle, done, blocked,
+  error, ended; waiting: its turn is over but what it started still runs, see \`waitsOn\`), project, worktree branch and its status, what it last said, what it waits for.
 - \`${bin} dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>]
   [--provider claude|codex|pi|agy] [--model <m>] [--title <t>] [--machine <slug>] "<task>"\` — start a worker on a task.
   Say what kind of task it is with \`--profile\`: \`${bin} profiles\` lists the user's profiles, each with what it is for; the user's

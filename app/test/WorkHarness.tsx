@@ -38,6 +38,9 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play many questions" run={play.manyQuestions} />
           <Control label="Play thread works" run={play.threadWorks} />
           <Control label="Play dream" run={() => (play.dream(), play.work())} />
+          <Control label="Play waits" run={play.waits} />
+          <Control label="Play waited" run={() => play.patch("w-wait", { waitsFor: undefined, tasks: undefined } as any)} />
+          <Control label="Play standings" run={play.standings} />
           <Control label="Play Chinese" run={() => void store.setSetting("language", "zh")} />
           <Control label="Play select worker" run={() => store.select("w-busy")} />
         </View>

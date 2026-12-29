@@ -1,6 +1,7 @@
 // The chat projection of one live CLI: the transcript as messages, tool rows
 // and notes, newest at the bottom.
 import { tr } from "../lib/i18n";
+import { standingOf, statusOf } from "../lib/status";
 import { askNote, asksOf, askStates, type Asked } from "../lib/asks";
 import { linkWorkers, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { mentionSpans } from "../lib/mentions";
@@ -35,7 +36,7 @@ import { Presence } from "../ui/Presence";
 import { MessageRuler } from "./MessageRuler";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { WHEEL_LINE, dur, glides, reduced, settle } from "../ui/motion";
-import { Spinner } from "../ui/Status";
+import { Spinner, StatusMark } from "../ui/Status";
 import { TodoChecklist } from "./Todos";
 import { tint } from "../ui/theme";
 import { markdownClasses, quietMarkdown } from "../ui/markdown";
@@ -1601,11 +1602,10 @@ export function DispatchCard(props: { id: string }) {
   const state = () => {
     const x = a();
     if (!x) return "Archived";
-    if (x.state === "blocked") return "Needs you";
-    if (x.state === "error") return "Failed";
-    if (x.state === "working" || x.state === "starting") return doingNow(x) || "Working";
-    return x.state === "ended" ? "Ended" : "Done";
+    const s = statusOf(x);
+    return (s.standing === "working" && doingNow(x)) || tr(s.words, s.vars);
   };
+  const standing = () => a() && standingOf(a()!);
   return (
     <View
       role="button"
@@ -1623,14 +1623,12 @@ export function DispatchCard(props: { id: string }) {
           {a() ? [a()!.worktree ? `${a()!.worktree!.repoName} · ${a()!.worktree!.branch}` : `${a()!.providerLabel} · ${a()!.project}`, runsWith(a())].filter(Boolean).join(" · ") : props.id.slice(0, 8)}
         </Text>
       </View>
-      <If when={a()?.state === "working" || a()?.state === "starting"}>
-        <Spinner size={11} role="faint" />
-      </If>
-      <If when={a()?.unread && a()?.state !== "working" && a()?.state !== "blocked"}>
-        <View class="h-[6px] w-[6px] rounded-full bg-success" />
+      {/* (Its words are amber or red then: no dot beside them.) */}
+      <If when={a() && standing() !== "needs" && standing() !== "error"}>
+        <StatusMark status={statusOf(a()!)} />
       </If>
       <Text
-        class={`max-w-[45%] shrink-0 text-[12px] ${a()?.state === "blocked" ? "text-warning" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`}
+        class={`max-w-[45%] shrink-0 text-[12px] ${standing() === "needs" ? "text-warning-text" : standing() === "error" ? "text-destructive" : "text-muted-foreground"}`}
         style={{ numberOfLines: 1 }}
       >
         {state()}

@@ -58,7 +58,8 @@
       "warning-text": "#b25000",
       "popover-glass": "rgba(255,255,255,0.86)",
       "scrim": "rgba(0,0,0,0.28)",
-      "primary-text": "var(--primary)",
+      "primary-text": "#0066cc",
+      "success-text": "#1d7a35",
       "destructive-text": "#d70015",
       "thumb": "#ffffff"
     },
@@ -91,7 +92,7 @@
       "sidebar-border": "rgba(255,255,255,0.08)",
       "toolbar": "rgba(30,30,30,0.82)",
       "field": "#2e2e30",
-      "well": "#2e2e30",
+      "well": "#262628",
       "code": "#2e2e30",
       "bubble": "#2c2c2e",
       "bubble-foreground": "#f5f5f7",
@@ -114,6 +115,7 @@
       "popover-glass": "rgba(40,40,42,0.84)",
       "scrim": "rgba(0,0,0,0.5)",
       "primary-text": "#409cff",
+      "success-text": "#32d74b",
       "destructive-text": "#ff6961",
       "thumb": "#505052"
     }

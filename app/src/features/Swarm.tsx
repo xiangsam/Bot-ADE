@@ -5,8 +5,10 @@ import { Canvas, cleanup, computed, createMotion, effect, List, Scroll, signal, 
 import { AlertDialog, Input, TextView } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import type { Agent, ChatItem, Swarm, SwarmPost } from "../lib/core";
+import { fill } from "../lib/i18n";
+import { standingOf, statusOf } from "../lib/status";
 import { clockTime, elapsed, fullTime, listTime } from "../lib/format";
-import { boardFailed, boardFocus, boardOf, boardOnly, boardStale, COORDINATOR, countsText, leadsSwarm, loadBoard, markBoardSeen, nameOf, postsOf, runsBehind, seenOf, setBoardOnly, setSwarmTab, swarmAsks, swarmById, swarmCounts, swarmOf, swarmProgress, swarmTab, type SwarmTab } from "../lib/swarms";
+import { boardFailed, boardFocus, boardOf, boardOnly, boardStale, COORDINATOR, countsText, leadsSwarm, loadBoard, markBoardSeen, nameOf, postsOf, seenOf, setBoardOnly, setSwarmTab, swarmAsks, swarmById, swarmCounts, swarmOf, swarmProgress, swarmTab, type SwarmTab } from "../lib/swarms";
 import { agentById, agentOffline, clock, dismissAsk, endSwarm, focusComposer, hex16, isSwarmShown, machineName, offlineText, openWebUrl, pauseSwarm, postToSwarm, removeMember, resumeSwarm, select, selectedAgentId, swarmAway, swarmBusy, swarmDoing, toggleSwarm, writeToSwarm } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -295,9 +297,9 @@ export function SwarmPanel(props: { swarm: Swarm }) {
       : s().status === "paused"
         ? "Paused"
         : countsText(brief()) || (needs() ? "" : "No workers yet");
-  // Beside one in the background, those that wait give way: the line has no room for all (its tooltip has).
+  // Beside one that waits for what it runs, the idle ones give way: the line has no room for all (its tooltip has).
   const all = () => swarmCounts(s(), agentById);
-  const brief = () => (all().behind ? { ...all(), needs: 0, waiting: 0, later: 0 } : { ...all(), needs: 0 });
+  const brief = () => (all().waiting ? { ...all(), needs: 0, idle: 0, later: 0 } : { ...all(), needs: 0 });
   const needs = () => (s().status === "active" && !away() ? swarmCounts(s(), agentById).needs : 0);
   const progress = () => swarmProgress(s());
   return (
@@ -725,13 +727,11 @@ const stateWords = (a: Agent | undefined, m: Swarm["members"][number]) => {
   if (!m.agent) return "Starts when needed";
   if (!a) return "Archived";
   if (agentOffline(a)) return "Offline";
-  if (a.state === "blocked") return "Needs you";
-  if (a.state === "error") return "Stopped with an error";
-  if (a.state === "starting") return "Starting";
-  if (a.state === "working") return a.workingSinceMs ? `Working ${elapsed(clock() - a.workingSinceMs)}` : "Working";
-  if (a.asleep) return "Snoozed";
-  if (runsBehind(a)) return `In the background: ${a.tasks!.find((t) => t.status === "running")!.title}`;
-  return a.state === "ended" ? "Stopped" : "Waiting";
+  const s = statusOf(a);
+  // (Its turns are the board's: a reply of its is no news of its own.)
+  if (s.standing === "new") return "Idle";
+  if (s.standing === "working" && a.workingSinceMs) return `Working ${elapsed(clock() - a.workingSinceMs)}`;
+  return `${fill(s.words, s.vars)}${s.standing === "waiting" && a.waitsFor?.n === 1 ? `: ${a.waitsFor.title}` : ""}`;
 };
 
 function Members(props: { swarm: Swarm }) {
@@ -796,11 +796,11 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
           <Text class="min-w-0 flex-1 text-[11px] text-faint" style={{ numberOfLines: 1 }}>
             {modelLabel(a()?.model)}
           </Text>
-          <Text class={`shrink-0 text-[11px] ${agentOffline(a()) ? "text-faint" : a()?.state === "blocked" ? "text-warning-text" : a()?.state === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>
+          <Text class={`shrink-0 text-[11px] ${agentOffline(a()) ? "text-faint" : a() && standingOf(a()!) === "needs" ? "text-warning-text" : a() && standingOf(a()!) === "error" ? "text-destructive" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>
             {m().removed ? "" : stateWords(a(), m())}
           </Text>
           <If when={a() && !m().removed && !agentOffline(a())}>
-            <StatusDot state={a()!.state} unread={false} size={7} />
+            <StatusDot status={statusOf({ ...a()!, unread: false })} size={7} />
           </If>
         </View>
         <Each of={tasks()} key={(t) => t.id}>
@@ -957,7 +957,7 @@ function SwarmMap(props: { swarm: Swarm }) {
                   style={{ left: n().x - n().w / 2, top: n().y - NODE_H / 2, width: n().w, height: NODE_H }}
                 >
                   <If when={a() && !agentOffline(a())}>
-                    <StatusDot state={a()!.state} size={6} />
+                    <StatusDot status={statusOf({ ...a()!, unread: false })} size={6} />
                   </If>
                   <If when={(!a() || agentOffline(a())) && n().name !== "you"}>
                     <View class="h-[6px] w-[6px] rounded-full border border-faint" />

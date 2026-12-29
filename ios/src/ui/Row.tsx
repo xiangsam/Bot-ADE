@@ -4,40 +4,56 @@
 import { signal, Text, untracked, View } from "nsh";
 import { AlertDialog, ContextMenu, type MenuButtonItem } from "nsh/base";
 import type { JSX } from "nsh";
-import { elapsed, firstLine, listTime, standing } from "../lib/format";
+import { elapsed, firstLine, listTime } from "../lib/format";
+import { says, stands } from "../lib/stands";
+import { statusOf, type Status } from "../lib/status";
 import { projectName } from "../lib/crew";
+import { macOf } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOff, askingMember, crewOf, flock, machineName, manyMachines, markUnread, pinAgent, stopAgent } from "../store";
+import { agentOff, askingMember, crewOf, flock, machineName, macs, manyMachines, markUnread, pinAgent, stopAgent, type Mac } from "../store";
 import { Icon, ProviderGlyph } from "./Icon";
-import { Spinner, stateLabel } from "./Status";
+import { StatusMark } from "./Status";
 import { tint } from "./theme";
+import { type } from "./type";
 
 const now = signal(Date.now());
 setInterval(() => untracked(flock).working && now.set(Date.now()), 1000);
 
-/** One cue at the right, as the Mac's rows have: asks, failed, at work (and how long), unread, else the time. */
-export function Cue(props: { state: Agent["state"]; unread: boolean; activityMs: number; since?: number; off?: boolean }) {
+/** Macs that have been out of reach for more than a moment, by key. Most reconnects are over before anyone
+ * needs to hear of them: until then the page stays as it is. (Counted in ticks: the time the app was
+ * suspended isn't time without the Mac.) */
+const gone = signal("");
+const BRIEF = 3;
+const missed = new Map<string, number>();
+setInterval(
+  () =>
+    untracked(() => {
+      for (const m of macs()) m.status().state === "online" ? missed.delete(m.key) : missed.set(m.key, (missed.get(m.key) ?? 0) + 1);
+      gone.set(macs().filter((m) => (missed.get(m.key) ?? 0) > BRIEF).map((m) => m.key).join(" "));
+    }),
+  500,
+);
+export const macAway = (m: Mac) => {
+  const s = m.status().state;
+  return s === "connecting" || s === "offline" ? gone().split(" ").includes(m.key) : s !== "online";
+};
+/** Every Mac is away: what shows is old, and nobody can be answered. */
+export const allAway = () => macs().length > 0 && macs().every(macAway);
+/** What an id's Mac last said of it is old. */
+export const away = (id: string) => macs().some((m) => m.key === macOf(id) && macAway(m));
+
+/** One cue at the right, as the Mac's rows have: how it stands (and for how long it has worked), else when it
+ * last moved. */
+export function Cue(props: { of: Status; activityMs: number; since?: number; off?: boolean }) {
   // (Out of reach: whether it still works isn't known.)
-  const kind = () => {
-    if (props.state === "blocked" || props.state === "error") return props.state;
-    if (!props.off && (props.state === "working" || props.state === "starting")) return "working";
-    return props.unread ? "unread" : "time";
-  };
+  const shows = () => props.of.mark !== "none" && !(props.off && props.of.busy);
   return (
-    <View class={`min-w-[20px] flex-row items-center justify-end gap-1.5 ${props.off ? "opacity-60" : ""}`}>
-      <If when={kind() === "working"}>
-        <If when={props.since}>
-          <Text class="text-[13px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{elapsed(now() - props.since!)}</Text>
+    <View class={`min-w-[20px] flex-row items-center justify-end gap-2 ${props.off ? "opacity-60" : ""}`}>
+      <If when={shows()} else={<Text class={`${type.note} text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{listTime(props.activityMs)}</Text>}>
+        <If when={props.of.standing === "working" && props.since}>
+          <Text class={`${type.note} text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{elapsed(now() - props.since!)}</Text>
         </If>
-        <Spinner size={14} role="info" />
-      </If>
-      <If when={kind() === "blocked" || kind() === "error" || kind() === "unread"}>
-        <View class={`h-[10px] w-[10px] rounded-full ${kind() === "blocked" ? "bg-warning" : kind() === "error" ? "bg-destructive" : "bg-info"}`} />
-      </If>
-      <If when={kind() === "time"}>
-        <Text class="text-[13px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-          {listTime(props.activityMs)}
-        </Text>
+        <StatusMark of={props.of} />
       </If>
     </View>
   );
@@ -48,12 +64,18 @@ export function Cue(props: { state: Agent["state"]; unread: boolean; activityMs:
 function Elbow(props: { last: boolean }) {
   return (
     <View class="absolute bottom-0 left-[23px] top-0 w-[18px]" style={{ pointerEvents: "none" }} accessibilityElementsHidden>
-      <View class={`absolute left-0 right-0 top-[-8px] h-[34px] border-b border-l border-border ${props.last ? "rounded-bl-[8px]" : ""}`} />
+      <View class={`absolute left-0 right-0 top-[-8px] bottom-1/2 border-b border-l border-border ${props.last ? "rounded-bl-[10px]" : ""}`} />
       <If when={!props.last}>
-        <View class="absolute bottom-0 left-0 top-[26px] border-l border-border" />
+        <View class="absolute bottom-0 left-0 top-1/2 border-l border-border" />
       </If>
     </View>
   );
+}
+
+/** Stops an agent, once the user says so: from a list or a menu it is easily the wrong one. */
+export async function askStop(a: Agent) {
+  const r = await AlertDialog.show({ title: `Stop ${a.title}?`, description: "Its conversation stays, and you can resume it.", actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "stop", label: "Stop", role: "destructive" }] });
+  if (r.action === "stop") void stopAgent(a.id);
 }
 
 /** What a held (or right-clicked) row offers: the few things done to an agent from outside its chat. */
@@ -69,11 +91,9 @@ function RowMenu(props: { a: () => Agent; children: JSX.Element }) {
     const x = untracked(a);
     if (id === "pin") return void pinAgent(x.id, !x.pinned);
     if (id === "unread") return void markUnread(x.id);
-    // (Asked first: from a list it is easily the wrong one.)
-    const r = await AlertDialog.show({ title: `Stop ${x.title}?`, description: "Its conversation stays, and you can resume it.", actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "stop", label: "Stop", role: "destructive" }] });
-    if (r.action === "stop") void stopAgent(x.id);
+    void askStop(x);
   };
-  return <ContextMenu disabled={agentOff(a())} items={items()} onSelect={(e) => void choose(e.id)} trigger={props.children} />;
+  return <ContextMenu disabled={agentOff(a()) || away(a().id)} items={items()} onSelect={(e) => void choose(e.id)} trigger={props.children} />;
 }
 
 export function Row(props: { label: string; title: string; strong?: boolean; dim?: boolean; marked?: boolean; lead: JSX.Element; mark?: JSX.Element; under?: JSX.Element; cue?: JSX.Element; /** Hangs from the row above. */ nested?: "last" | "more"; onPress: () => void }) {
@@ -83,9 +103,9 @@ export function Row(props: { label: string; title: string; strong?: boolean; dim
         <Elbow last={props.nested === "last"} />
       </If>
       <View class={`${props.nested ? "" : "w-[24px]"} items-center ${props.dim ? "opacity-60" : ""}`}>{props.lead}</View>
-      <View class="min-w-0 flex-1 gap-[1px]">
-        <View class="flex-row items-center gap-1.5">
-          <Text class={`min-w-0 shrink text-[16px] leading-[21px] ${props.strong ? "font-semibold" : ""} ${props.dim ? "text-muted-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+      <View class="min-w-0 flex-1">
+        <View class="flex-row items-center gap-2">
+          <Text class={`min-w-0 shrink ${type.body} ${props.strong ? "font-semibold" : ""} ${props.dim ? "text-muted-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
             {props.title}
           </Text>
           {props.mark}
@@ -99,7 +119,10 @@ export function Row(props: { label: string; title: string; strong?: boolean; dim
 
 const asked = (a: Agent) => a.swarm?.ask ?? (a.prompt?.question ? firstLine(a.prompt.question, 90) : a.statusMsg ? firstLine(a.statusMsg, 90) : "");
 const words = (a: Agent) => {
-  if (standing(a) === "blocked") return asked(a) || "Waiting for your answer";
+  const s = stands(a);
+  if (s.standing === "needs") return asked(a) || "Waiting for your answer";
+  if (s.standing === "waiting") return `${says(s)}${a.waitsFor?.title ? `: ${firstLine(a.waitsFor.title, 60)}` : ""}`;
+  if (s.standing === "paused") return `${says(s)} · continues at ${listTime(a.resumeAtMs!)}`;
   if (a.state === "error") return firstLine(a.exitReason ?? "", 90) || "Stopped with an error";
   if (a.state === "working" || a.state === "starting") return a.step || a.activity || firstLine(a.lastText ?? "", 90);
   return firstLine((a.lastText ?? "").replace(/[*_`#>]+/g, ""), 90);
@@ -109,37 +132,36 @@ const words = (a: Agent) => {
  * project (a worker says its thread). `on`: the machine, for its label, when that needs saying. */
 export function AgentRow(props: { a: () => Agent; onOpen: (id: string) => void; marked?: boolean; on?: string; place?: string; worker?: boolean; nested?: "last" | "more" }) {
   const a = () => props.a();
-  const off = () => agentOff(a());
+  const off = () => agentOff(a()) || away(a().id);
   // A swarm is one row, its coordinator's: a member that asks speaks through it.
-  const member = () => (standing(a()) === "blocked" ? undefined : askingMember(a()));
-  const state = () => (member() ? "blocked" : standing(a()));
+  const member = () => (stands(a()).standing === "needs" ? undefined : askingMember(a()));
   const said = () => (member() ? `${member()!.swarm?.name ?? member()!.title}: ${words(member()!)}` : words(a()));
   const team = () => crewOf(a().id).length;
   const where = () => [props.place ?? projectName(a()), team() ? `swarm of ${team() + 1}` : "", manyMachines() || props.worker ? (props.on ?? (a().id.includes(":") ? machineName(a().machine) : "")) : ""].filter(Boolean).join(" · ");
   // (A worker's news is its thread's to tell: its own row isn't unread.)
   const unread = () => a().unread && !props.worker;
+  const s = () => (member() ? statusOf({ state: "blocked" }) : stands(unread() === a().unread ? a() : { ...a(), unread: false }));
   return (
     <RowMenu a={a}>
     <Row
-      label={`${a().title}${props.on ? ` on ${props.on}` : ""}, ${stateLabel(state(), unread())}`}
+      label={`${a().title}${props.on ? ` on ${props.on}` : ""}, ${says(s())}`}
       title={a().title}
       strong={unread()}
       dim={off()}
       marked={props.marked}
       nested={props.nested}
       onPress={() => props.onOpen(a().id)}
-      lead={<ProviderGlyph provider={a().provider} size={props.nested ? 16 : 20} active={!off() && (unread() || !!props.marked || state() === "blocked" || a().state === "working")} />}
+      lead={<ProviderGlyph provider={a().provider} size={props.nested ? 16 : 22} active={!off() && (unread() || !!props.marked || s().mark !== "none")} />}
       under={
-        <View class={`flex-row items-center gap-1.5 ${off() ? "opacity-60" : ""}`}>
-          <Text class={`min-w-0 shrink text-[13px] leading-[18px] ${state() === "blocked" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
-            {said() || where()}
-          </Text>
+        // (One line of text: where there isn't room for both, the place is what gives way.)
+        <Text class={`${type.note} ${off() ? "opacity-60" : ""} ${s().standing === "needs" ? "text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>
+          {said() || where()}
           <If when={said() && where()}>
-            <Text class="max-w-[45%] shrink-0 text-[13px] leading-[18px] text-faint" style={{ numberOfLines: 1 }}>{`· ${where()}`}</Text>
+            <Text class="text-faint">{` · ${where()}`}</Text>
           </If>
-        </View>
+        </Text>
       }
-      cue={<Cue state={state()} unread={unread()} activityMs={a().activityMs} since={a().workingSinceMs} off={off()} />}
+      cue={<Cue of={s()} activityMs={a().activityMs} since={a().workingSinceMs} off={off()} />}
     />
     </RowMenu>
   );
@@ -153,15 +175,15 @@ export function Heading(props: { title: string; count?: number; folded?: boolean
       accessibilityLabel={props.onToggle ? `${props.title}, ${props.folded ? "folded" : "open"}` : props.title}
       accessibilityState={props.onToggle ? { expanded: !props.folded } : undefined}
       onPress={props.onToggle ? () => props.onToggle?.() : undefined}
-      class={`flex-row items-center gap-1.5 px-5 ${props.onToggle ? "min-h-[44px] pt-2" : "pb-1 pt-4"}`}
+      class={`flex-row items-center gap-2 px-5 ${props.onToggle ? "min-h-[44px] pt-2 active:opacity-60" : "pb-1 pt-4"}`}
     >
-      <Text class="text-[13px] font-medium text-faint">{props.title}</Text>
+      <Text class={`${type.note} font-semibold text-muted-foreground`}>{props.title}</Text>
       <If when={props.onToggle}>
         <Icon name={props.folded ? "chevron-right" : "chevron-down"} size={12} tint={tint("faint")} />
       </If>
       <View class="flex-1" />
       <If when={props.count !== undefined}>
-        <Text class="text-[13px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>{String(props.count)}</Text>
+        <Text class={`${type.note} text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{String(props.count)}</Text>
       </If>
     </View>
   );
@@ -170,6 +192,6 @@ export function Heading(props: { title: string; count?: number; folded?: boolean
 /** The last row of a list that shows only its first few. */
 export const MoreRow = (props: { count: number; onPress: () => void }) => (
   <View role="button" accessibilityLabel={`${props.count} More`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center rounded-[10px] pl-[48px] pr-3 active:bg-pressed">
-    <Text class="text-[14px] text-primary-text">{`${props.count} more`}</Text>
+    <Text class={`${type.second} text-primary-text`}>{`${props.count} more`}</Text>
   </View>
 );

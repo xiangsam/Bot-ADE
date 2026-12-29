@@ -1,7 +1,7 @@
 // Who works for whom, and the order the lists have: plain functions over agents, which store.ts keeps
 // up to date. A worker of Shepherd's stands under the thread its news goes to, as on the Mac
 // (workIndex in app/src/store.ts); a swarm's member stands under its coordinator.
-import { standing } from "./format.ts";
+import { asksYou, stands } from "./stands.ts";
 import type { Agent } from "./types.ts";
 
 /** A project's thread key, as the core makes it from the folder's name (projectKey there). */
@@ -25,7 +25,7 @@ export function threadFor(a: Agent, threads: readonly Thread[]): { home: string;
   return t && { home: t.id, ...(by && by !== t && by.kind === "custom" ? { also: by.id } : {}) };
 }
 
-const busy = (a: Agent) => a.state === "working" || a.state === "starting";
+const busy = (a: Agent) => stands(a).busy;
 /** One at work keeps its place: by when it began, not by its last write. */
 const at = (a: Agent) => (busy(a) ? (a.workingSinceMs ?? a.activityMs) : a.activityMs);
 const latest = (x: Agent, y: Agent) => at(y) - at(x) || (x.id < y.id ? -1 : 1);
@@ -38,7 +38,7 @@ export const CREW_GROUPS: { id: CrewGroup; title: string }[] = [
 ];
 export function groupCrew(list: readonly Agent[]): Record<CrewGroup, Agent[]> {
   const out: Record<CrewGroup, Agent[]> = { needs: [], working: [], done: [] };
-  for (const a of list) out[standing(a) === "blocked" || a.state === "error" ? "needs" : busy(a) ? "working" : "done"].push(a);
+  for (const a of list) out[asksYou(stands(a)) ? "needs" : busy(a) ? "working" : "done"].push(a);
   for (const l of Object.values(out)) l.sort(latest);
   return out;
 }

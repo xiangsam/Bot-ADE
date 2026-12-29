@@ -28,14 +28,14 @@ export function decodeLink(s: string, now = Date.now()): PairLink {
   try {
     l = JSON.parse(fromUtf8(fromB64url(text.slice(LINK_PREFIX.length))));
   } catch {
-    throw new LinkError("link_invalid", "That pairing link is damaged.");
+    throw new LinkError("link_invalid", "That link is damaged.");
   }
   const str = (x: unknown, max = 256) => typeof x === "string" && x.length > 0 && x.length <= max;
   const ok =
     l && typeof l === "object" && l.v === 1 && str(l.name) && /^[A-Za-z0-9_-]{43}$/.test(l.sid ?? "") && /^[A-Za-z0-9_-]{43}$/.test(l.dk ?? "") &&
     l.relay && str(l.relay.endpoint) && typeof l.relay.useTls === "boolean" && str(l.pt, 128) && str(l.ct, 128) && Number.isFinite(l.exp);
-  if (!ok) throw new LinkError("link_invalid", l?.v !== undefined && l?.v !== 1 ? "This pairing link is from another version of Shepherd." : "That pairing link is damaged.");
-  if (l.exp <= now) throw new LinkError("link_expired", "This pairing link has expired. Show a new QR code on your Mac.");
+  if (!ok) throw new LinkError("link_invalid", l?.v !== undefined && l?.v !== 1 ? "That link is from another version of Shepherd." : "That link is damaged.");
+  if (l.exp <= now) throw new LinkError("link_expired", "This link has expired. Show a new QR code on your Mac.");
   return { v: 1, name: cleanName(l.name), sid: l.sid, dk: l.dk, relay: { endpoint: l.relay.endpoint, useTls: l.relay.useTls }, pt: l.pt, ct: l.ct, exp: l.exp };
 }
 

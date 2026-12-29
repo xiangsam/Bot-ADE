@@ -18,6 +18,8 @@ export interface PromptOption {
 }
 
 export interface PromptCard {
+  /** Which asking this is: the same words asked again are another. An answer says it back (`ask`). */
+  id?: string;
   question: string;
   options: PromptOption[];
   hint?: string;
@@ -44,6 +46,12 @@ export interface Agent {
   title: string;
   /** The swarm it is in; `ask`: on its coordinator, what a member asks the user. */
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
+  /** One of Shepherd's threads whose reply asks the user to choose, not answered yet. */
+  asks?: string;
+  /** Claude Code goes on by itself when a helper of its own reports. */
+  waiting?: boolean;
+  /** Its turn is over, but this, which it started, still runs. */
+  waitsFor?: { kind: "agent" | "shell"; title: string; n: number; sinceMs?: number; told?: boolean };
   /** No one has written to it yet: listed only while its chat is open. */
   blank?: boolean;
   /** Shepherd's: handed over to it, or a worker it dispatched not taken over. */

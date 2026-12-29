@@ -44,8 +44,8 @@ export interface PushHostOptions {
 }
 
 const HOUR = 3_600_000;
-/** A silent push for the lock screen alone: Apple lets through two or three an hour. */
-const CARDS_AN_HOUR = 2;
+/** Silent pushes for the lock screen alone: Apple lets through two or three an hour. */
+const CARDS_AN_HOUR = 3;
 const TOKEN_RE = /^[0-9a-f]{64,200}$/;
 
 /** macOS says it for every input device together. */
@@ -69,7 +69,7 @@ export class PushHost {
   #due = new Map<string, NodeJS.Timeout>();
   #managed = { ids: new Set<string>(), released: new Set<string>() };
   #cardTimer?: NodeJS.Timeout;
-  #cardSent = new Map<string, { at: number[]; amber: boolean; live: boolean }>();
+  #cardSent = new Map<string, { at: number[]; amber: boolean; live: boolean; clocks: string[] }>();
   #stopped = false;
 
   constructor(o: PushHostOptions) {
@@ -207,9 +207,11 @@ export class PushHost {
   }
 
   async #tell(n: Note): Promise<void> {
-    const card = this.card();
+    const whole = this.card();
     const badge = badgeOf(this.#agents.values(), this.#isManaged);
     for (const [id, p] of this.#to()) {
+      // (One without the card up has no use for its names.)
+      const card: Card = p.card ? whole : { at: whole.at, needs: whole.needs, working: whole.working, rows: [] };
       if (this.#o.inFront(id) || (n.kind === "done" && !p.done)) continue;
       const aps = {
         alert: { title: n.title, ...(n.subtitle ? { subtitle: n.subtitle } : {}), body: n.body },
@@ -235,10 +237,14 @@ export class PushHost {
   #noteCard(device: string, c: Card, silent = false): void {
     const at = (this.#cardSent.get(device)?.at ?? []).filter((t) => this.#o.now() - t < HOUR);
     if (silent) at.push(this.#o.now());
-    this.#cardSent.set(device, { at, amber: c.needs > 0, live: c.needs + c.working > 0 });
+    this.#cardSent.set(device, { at, amber: c.needs > 0, live: c.needs + c.working > 0, clocks: c.rows.flatMap((r) => (r.since ? [r.agent] : [])) });
   }
-  /** Only what would be wrong on it: amber with nothing asked, or a card with nothing to show. The last
-   * of the hour is kept for the latter. */
+  /** The app has gone from the front there: its card is as things stand now. */
+  left(device: string): void {
+    if (this.#phones[device]?.card) this.#noteCard(device, this.card());
+  }
+  /** Only what would be wrong on it: amber with nothing asked, a clock of one no longer at work, or a card
+   * with nothing to show. The last of the hour is kept for that one. */
   async #cards(): Promise<void> {
     if (this.#due.size) return this.#cardSoon();
     const c = this.card();
@@ -247,8 +253,9 @@ export class PushHost {
       const last = this.#cardSent.get(id);
       const over = !c.needs && !c.working && last?.live !== false;
       const calm = !c.needs && !!last?.amber;
+      const wrong = !!last?.clocks.some((a) => !["working", "starting"].includes(this.#agents.get(a)?.state ?? ""));
       const used = (last?.at ?? []).filter((t) => this.#o.now() - t < HOUR).length;
-      if (!(over ? used < CARDS_AN_HOUR : calm && used < CARDS_AN_HOUR - 1)) continue;
+      if (!(over ? used < CARDS_AN_HOUR : (calm || wrong) && used < CARDS_AN_HOUR - 1)) continue;
       const badge = badgeOf(this.#agents.values(), this.#isManaged);
       if (await this.#send(id, p, { aps: { "content-available": 1, badge }, shepherd: { v: 1, mac: this.#o.mac(), card: c } }, "card", true)) this.#noteCard(id, c, true);
     }

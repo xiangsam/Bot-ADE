@@ -4,6 +4,7 @@ import type { Agent, Worktree } from "./core";
 import type { PullRequest } from "../store";
 import { listTime } from "./format";
 import { tr } from "./i18n";
+import { standingOf, statusOf } from "./status";
 
 /** A workspace's thread key, as the core makes it from the folder's name (see projectKey there). */
 export const keyOf = (name: string) => name.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9._\u4e00-\u9fff-]/g, "");
@@ -21,8 +22,10 @@ export const WORK_GROUPS: { id: WorkGroup; title: string }[] = [
 
 /** What the user does next about it: answer it, look at what it made, or nothing yet. */
 export function workGroup(a: Agent, tree?: Worktree, pr?: PullRequest | null): WorkGroup {
-  if (a.state === "blocked" || a.state === "error") return "needs";
-  if (a.state === "working" || a.state === "starting" || a.waiting || a.queued?.length || a.resumeAtMs) return "working";
+  const own = statusOf(a);
+  if (own.standing === "needs" || own.standing === "error") return "needs";
+  // (One that waits for a shell or a sub-agent too: what its worktree holds isn't finished.)
+  if (own.busy) return "working";
   if (pr) return pr.state === "OPEN" ? "ready" : "idle";
   const st = tree?.status;
   return st?.exists && !st.merged && (st.ahead > 0 || st.dirty > 0) ? "ready" : "idle";
@@ -33,10 +36,12 @@ const count = (n: number, one: string, many: string) => tr(n === 1 ? one : many,
 /** Its second line: the question, what there is to review, the step it is at, or its last words. */
 export function workLine(a: Agent, tree?: Worktree, pr?: PullRequest | null): { text: string; tone?: "good" | "bad" } {
   const g = workGroup(a, tree, pr);
-  if (g === "needs") return a.state === "error" ? { text: tr("Stopped with an error"), tone: "bad" } : { text: (a.prompt?.question ?? a.statusMsg ?? "").split("\n")[0] || tr("Waiting for your answer") };
+  if (g === "needs") return standingOf(a) === "error" ? { text: tr("Stopped with an error"), tone: "bad" } : { text: (a.prompt?.question ?? a.statusMsg ?? "").split("\n")[0] || tr("Waiting for your answer") };
   if (g === "working") {
-    if (a.resumeAtMs && a.state !== "working") return { text: tr("Usage limit · continues at %{time}", { time: listTime(a.resumeAtMs) }) };
-    return { text: a.step || a.activity || tr(a.state === "starting" ? "Starting…" : a.waiting ? "Waiting on its helpers" : "Working…") };
+    const now = statusOf(a);
+    if (now.standing === "paused") return { text: tr("Usage limit · continues at %{time}", { time: listTime(a.resumeAtMs!) }) };
+    if (now.standing === "waiting") return { text: [tr(now.words, now.vars), a.waitsFor?.n === 1 ? a.waitsFor.title : ""].filter(Boolean).join(" · ") };
+    return { text: a.step || a.activity || tr(now.standing === "starting" ? "Starting…" : "Working…") };
   }
   if (g === "ready") {
     if (pr) {
@@ -58,7 +63,7 @@ export function groupWork(list: readonly Agent[], of: (a: Agent) => { tree?: Wor
     const { tree, pr } = of(a);
     out[workGroup(a, tree, pr)].push(a);
   }
-  const at = (a: Agent) => a.workingSinceMs ?? a.activityMs;
+  const at = (a: Agent) => a.workingSinceMs ?? a.waitsFor?.sinceMs ?? a.activityMs;
   for (const l of Object.values(out)) l.sort((x, y) => at(y) - at(x) || (x.id < y.id ? -1 : 1));
   return out;
 }

@@ -2,12 +2,14 @@
 // Camera reads it and opens Shepherd with the link (the `ade` scheme), or the user copies the
 // link and pastes it here. Before Pair, the preview names the Mac and shows its fingerprint to
 // compare with the one the Mac shows.
-import { cleanup, Clipboard, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { DEVICE } from "../platform/device";
 import { dropPending, offerLink, pairError, pairPage, pairing, pairPending, pending, pendingAgain, skipPending } from "../store";
 import { ShepherdAvatar } from "../ui/Icon";
 import { Button, groupFingerprint, Header, InfoRow, Section } from "../ui/kit";
+import { Banner } from "../ui/parts";
+import { type } from "../ui/type";
 
 export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
   pairPage.set(true);
@@ -23,7 +25,6 @@ export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
     // (Left meanwhile, or another link came: what shows now stays.)
     if ((await pairPending()) && here && !pending()) props.onDone?.();
   };
-  const showScan = signal(false);
   const typed = signal("");
   const paste = async () => {
     try {
@@ -34,12 +35,13 @@ export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
       offerLink("");
     }
   };
-  const expires = () => {
-    const ms = (pending()?.preview.expMs ?? 0) - Date.now();
-    if (ms <= 0) return "expired";
-    const min = Math.max(1, Math.round(ms / 60_000));
-    return `in ${min} min`;
-  };
+  const now = signal(Date.now());
+  const tick = setInterval(() => now.set(Date.now()), 1000);
+  cleanup(() => clearInterval(tick));
+  const expires = computed(() => {
+    const secs = Math.ceil(((pending()?.preview.expMs ?? 0) - now()) / 1000);
+    return secs <= 0 ? "Expired" : secs < 60 ? `In ${secs} s` : `In ${Math.round(secs / 60)} min`;
+  });
   return (
     <View class="flex-1 bg-background">
     <If when={props.onDone}>
@@ -49,39 +51,35 @@ export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
       <If when={!props.onDone}>
       <View class="items-center gap-3 px-8 pt-12">
         <ShepherdAvatar size={96} mood={pending() ? "happy" : "sit"} />
-        <Text role="header" class="text-[32px] font-bold text-foreground">
+        <Text role="header" class={`${type.title} text-foreground`}>
           Shepherd
         </Text>
-        <Text class="text-center text-[17px] leading-[23px] text-muted-foreground">{`Your Mac's agents and Shepherd's threads, on your ${DEVICE}.`}</Text>
+        <Text class={`${type.body} text-center text-muted-foreground`}>{`Your Mac's agents, on your ${DEVICE}.`}</Text>
       </View>
       </If>
 
       <If
         when={pending()}
         else={
-          <View class="gap-3 px-6 pt-4">
-            <Button label="Scan QR Code" icon="target" onPress={() => showScan.set(!showScan())} />
-            <If when={showScan()}>
-              <View accessibilityLabel="How to scan" class="gap-1.5 rounded-[14px] bg-well px-4 py-3">
-                <Text class="text-[15px] leading-[21px] text-foreground">1. On {props.onDone ? "the other" : "your"} Mac, open Shepherd's Settings ▸ Phone and choose Pair iPhone…{DEVICE === "iPad" ? " (it pairs iPads too)." : "."}</Text>
-                <Text class="text-[15px] leading-[21px] text-foreground">2. Open the Camera on this {DEVICE} and point it at the code.</Text>
-                <Text class="text-[15px] leading-[21px] text-foreground">3. Tap the Shepherd banner that appears. This screen shows who you're pairing with.</Text>
-              </View>
-            </If>
-            <Button label="Paste Link" kind="secondary" icon="copy" onPress={() => void paste()} />
-            <View class="flex-row items-center gap-2">
-              <Input
-                accessibilityLabel="Pairing link"
-                placeholder="ade://pair#…"
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="go"
-                value={typed()}
-                onChange={(e) => typed.set(e.value)}
-                onSubmit={() => offerLink(typed())}
-                class="min-h-[44px] flex-1 rounded-[10px] bg-field border border-input px-3 text-[15px] text-foreground"
-              />
+          <View class="gap-3 px-4 pt-4">
+            {/* (The Camera is the system's: there is nothing to press here, only what to do.) */}
+            <View accessibilityLabel="How to scan" class="gap-2 rounded-[14px] bg-well px-4 py-3">
+              <Text role="header" class={`${type.body} font-semibold text-foreground`}>Scan QR Code</Text>
+              <Text class={`${type.body} text-foreground`}>{`1. On ${props.onDone ? "the other" : "your"} Mac: Settings ▸ Phone ▸ Pair iPhone…${DEVICE === "iPad" ? " (iPads too)" : ""}`}</Text>
+              <Text class={`${type.body} text-foreground`}>{`2. Point this ${DEVICE}'s Camera at the code.`}</Text>
             </View>
+            <Button label="Paste Link" kind="secondary" icon="copy" onPress={() => void paste()} />
+            <Input
+              accessibilityLabel="Pairing link"
+              placeholder="ade://pair#…"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="go"
+              value={typed()}
+              onChange={(e) => typed.set(e.value)}
+              onSubmit={() => offerLink(typed())}
+              class={`${type.body} min-h-[50px] rounded-[10px] border border-input bg-field px-3 text-foreground`}
+            />
             <If when={typed().trim()}>
               <Button label="Use This Link" kind="secondary" onPress={() => offerLink(typed())} />
             </If>
@@ -90,16 +88,16 @@ export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
       >
         {(p) => (
         <View class="gap-3 pt-2">
-          <Section title="Pair with" label="Pairing preview" footer="Check that this fingerprint matches the one your Mac shows next to the code.">
+          <Section title="Pair with" label="Pairing preview" footer="Must match the fingerprint on your Mac.">
             <InfoRow label="Mac" value={p().preview.name} />
-            <InfoRow label="Fingerprint" value={groupFingerprint(p().preview.fingerprint)} mono />
             <InfoRow label="Relay" value={`${p().preview.relay.endpoint}${p().preview.relay.useTls ? " (TLS)" : ""}`} />
-            <InfoRow label="Link expires" value={expires()} last />
+            <InfoRow label="Link expires" value={expires()} />
+            <InfoRow label="Fingerprint" value={groupFingerprint(p().preview.fingerprint)} mono last />
           </Section>
           <If when={pendingAgain()}>
-            <Text class="px-7 text-[13px] leading-[18px] text-muted-foreground">This Mac is already paired. {"Pairing again replaces the old pairing here. That Mac lists the old one under Paired phones until you remove it."}</Text>
+            <Text class={`${type.note} px-8 text-muted-foreground`}>Already paired. This replaces it. Then remove the old one on your Mac.</Text>
           </If>
-          <View class="gap-2.5 px-6">
+          <View class="gap-2 px-4">
             <Button label="Pair" busy={pairing()} onPress={() => void pair()} />
             <Button label="Cancel" kind="plain" disabled={pairing()} onPress={skipPending} />
           </View>
@@ -108,13 +106,9 @@ export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
       </If>
 
       <If when={pairError()}>
-        <View accessibilityLabel="Pairing error" class="mx-6 rounded-[12px] bg-danger-tint px-4 py-3">
-          <Text class="text-[15px] leading-[21px] text-destructive-text">{pairError()}</Text>
-        </View>
+        <Banner class="mx-4" tone="danger" label="Pairing error" text={pairError() ?? ""} lines={6} />
       </If>
-      <Text class="px-8 pb-6 text-center text-[13px] leading-[18px] text-faint">
-        {`Everything between this ${DEVICE} and your Mac is end-to-end encrypted. Your relay passes it on without being able to read it.`}
-      </Text>
+      <Text class={`${type.note} px-8 pb-6 text-center text-muted-foreground`}>End-to-end encrypted. The relay can't read it.</Text>
     </Scroll>
     </View>
   );

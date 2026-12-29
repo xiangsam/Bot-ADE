@@ -165,15 +165,15 @@ export class MacSession implements MacLink {
       this.#tunnel = null;
       if (this.#closed) return;
       if (code === 4003 || code === 4009 || (code === 1008 && /Revoked/.test(reason))) {
-        this.#set({ state: "revoked", error: "Your Mac revoked this device's access. Forget it here, then pair again." });
+        this.#set({ state: "revoked", error: "Your Mac removed this device. Forget it here, then pair again." });
         return;
       }
       if (code === 4008) {
-        this.#set({ state: "incompatible", error: "Your Mac and this device speak different versions. Update the older one." });
+        this.#set({ state: "incompatible", error: "Your Mac and this device have different versions. Update the older one." });
         return;
       }
       // Replaced by this phone's own newer session (4000 "replaced"): dial again at once.
-      this.#offline("The connection to your Mac dropped.", code === 4000 ? 0 : undefined);
+      this.#offline("The connection dropped.", code === 4000 ? 0 : undefined);
     });
     this.#set({ state: "online" });
     this.#emit("link.open", null);

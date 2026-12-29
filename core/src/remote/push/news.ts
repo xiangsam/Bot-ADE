@@ -1,6 +1,8 @@
 // What is worth a phone's notification, and in which words: the Mac app's own rule (its
 // features/attention.ts), for someone away from it. The words go through Apple in the clear, so they name
 // the agent, its project and the kind of question, never a command, a file, a question or a reply.
+import { isLimitMenu, type PromptCard } from "../../prompt.ts";
+
 export interface NewsAgent {
   id: string;
   title: string;
@@ -24,9 +26,14 @@ export interface NewsAgent {
   hush?: string;
   reminding?: boolean;
   waiting?: boolean;
+  /** What it started itself still runs: not finished (see app/src/lib/status.ts). */
+  waitsFor?: { kind: string; n: number; told?: boolean };
+  /** Shepherd continues it when its usage limit resets. */
+  resumeAtMs?: number;
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
-  prompt?: { question?: string; submit?: unknown } | null;
+  prompt?: { question?: string; submit?: unknown; options?: unknown[] } | null;
   workingSinceMs?: number;
+  activityMs?: number;
   machine?: string;
   machineState?: string;
 }
@@ -54,6 +61,7 @@ export function askWords(p: NewsAgent["prompt"]): string {
   return "Has a question for you.";
 }
 
+const CHOOSE = "Asks you to choose.";
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const isThread = (a: NewsAgent) => a.role === "bot";
 /** Terminals ADE runs, and an agent no one has written to: never news. */
@@ -69,18 +77,23 @@ const name = (a: NewsAgent) => {
 const place = (a: NewsAgent) => (isThread(a) || a.scratch ? "" : a.worktree?.repoName || a.project || "");
 
 /** How an agent stands, as far as news goes. */
-export type Mark = "" | `needs:${string}` | "error" | "done" | "busy";
+export type Mark = "" | `needs:${string}` | "error" | "done" | "busy" | /** It replied a while ago, and something it started still runs. */ "waits";
 const hash = (s: string) => {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
   return h.toString(36);
 };
+/** A thread at rest whose reply asks the user to choose, not answered yet. */
+const decides = (a: NewsAgent) => isThread(a) && !!a.asks && (a.state === "done" || a.state === "idle");
 export function markOf(a: NewsAgent): Mark {
   if (silent(a)) return "";
   if (a.swarm?.ask) return `needs:${hash(a.swarm.ask)}`;
+  // Held by its usage limit, and Shepherd continues it: nothing for the user, whatever its CLI shows.
+  if (a.resumeAtMs && (a.state !== "blocked" || (a.prompt?.options && isLimitMenu(a.prompt as PromptCard)))) return "busy";
   if (a.state === "blocked") return `needs:${hash(a.prompt?.question ?? "")}`;
   if (a.state === "error") return "error";
-  if (a.state === "working" || a.state === "starting" || a.waiting) return "busy";
+  if (decides(a)) return `needs:${hash(a.asks!)}`;
+  if (a.state === "working" || a.state === "starting" || a.waiting || a.waitsFor) return a.waitsFor?.told && a.state === "done" ? "waits" : "busy";
   if (a.state === "done" || a.state === "idle") return "done";
   return "";
 }
@@ -103,13 +116,14 @@ export function noteFor(a: NewsAgent, was: Mark | undefined, busySince: number |
   const base = { agent: a.id, subtitle, mark };
   if (mark.startsWith("needs:")) {
     if (a.swarm?.ask) return { ...base, kind: "needs", title: `${name(a)} waits for your reply`, body: "Someone in its swarm has a question." };
-    return { ...base, kind: "needs", title: `${name(a)} needs you`, body: askWords(a.prompt) };
+    return { ...base, kind: "needs", title: `${name(a)} needs you`, body: decides(a) ? CHOOSE : askWords(a.prompt) };
   }
   if (mark === "error") return { ...base, kind: "error", title: `${name(a)} stopped with an error`, body: `${isThread(a) ? "It" : who} stopped${after}.` };
   // Done: only at the end of a turn, and only what the user would hear of on the Mac.
   if (was !== "busy" && !was.startsWith("needs:")) return undefined;
   if (isMember(a) || a.swarm?.quiet || a.answering || a.hush || a.reminding || ctx.managed(a)) return undefined;
-  if (isThread(a)) return a.asks ? { ...base, kind: "needs", title: `${name(a)} needs you`, body: "Asks you to decide." } : { ...base, kind: "done", title: `${name(a)} has news`, body: "A new reply is ready." };
+  if (isThread(a)) return { ...base, kind: "done", title: `${name(a)} has news`, body: "A new reply is ready." };
+  if (mark === "waits") return { ...base, kind: "done", title: `${name(a)} replied`, body: `Something ${a.providerLabel ?? "it"} started still runs.` };
   return { ...base, kind: "done", title: `${name(a)} is done`, body: `${who} finished${after}.` };
 }
 
@@ -122,27 +136,40 @@ export interface Card {
   at: number;
   needs: number;
   working: number;
-  /** The one to name: who asks, else who has worked the longest. */
-  front?: { title: string; place?: string; ask?: string; since?: number };
+  /** The ones to name, three at most: who asks, then who has worked the longest. */
+  rows: CardRow[];
+  /** With nobody at work or waiting: when the last one stopped. */
+  ended?: number;
+  /** The first of them, for an app from before `rows`. */
+  front?: Omit<CardRow, "agent">;
 }
+/** `ask`: it waits for the user, or `failed`; `since`: at work; `wait`: it replied, and this still runs. */
+export interface CardRow { agent: string; title: string; place?: string; ask?: string; failed?: true; since?: number; wait?: string }
+const waitWords = (w: NewsAgent["waitsFor"]) => (!w ? undefined : `Waiting on ${w.n > 1 ? w.n : "a"} ${w.kind === "shell" ? "shell" : "sub-agent"}${w.n > 1 ? "s" : ""}`);
+const atWork = (a: NewsAgent) => a.state === "working" || a.state === "starting";
+const CARD_ROWS = 3;
 export function cardOf(list: Iterable<NewsAgent>, now: number): Card {
   const needs: NewsAgent[] = [];
   const working: NewsAgent[] = [];
+  let ended = 0;
   for (const a of list) {
+    if (!silent(a)) ended = Math.max(ended, a.activityMs ?? 0);
     if (silent(a) || a.machineState === "offline") continue;
     const m = markOf(a);
     if (m.startsWith("needs:") || m === "error") needs.push(a);
     // (A thread at work is its workers at work.)
-    else if (m === "busy" && !isThread(a)) working.push(a);
+    else if ((m === "busy" || m === "waits") && !isThread(a)) working.push(a);
   }
   working.sort((x, y) => (x.workingSinceMs ?? now) - (y.workingSinceMs ?? now));
-  const f = needs[0] ?? working[0];
-  const front = f && {
-    title: name(f),
-    ...(place(f) ? { place: clip(place(f), 40) } : {}),
-    ...(needs[0] ? { ask: f.state === "error" ? "Stopped with an error" : askWords(f.prompt).replace(/\.$/, "") } : f.workingSinceMs ? { since: f.workingSinceMs } : {}),
-  };
-  return { at: now, needs: needs.length, working: working.length, ...(front ? { front } : {}) };
+  const row = (a: NewsAgent, asks: boolean): CardRow => ({
+    agent: a.id,
+    title: name(a),
+    ...(place(a) ? { place: clip(place(a), 40) } : {}),
+    ...(asks ? { ask: (a.state === "error" ? "Stopped with an error" : decides(a) ? CHOOSE : askWords(a.prompt)).replace(/\.$/, ""), ...(a.state === "error" ? { failed: true as const } : {}) } : atWork(a) ? (a.workingSinceMs ? { since: a.workingSinceMs } : {}) : a.waitsFor ? { wait: waitWords(a.waitsFor) } : {}),
+  });
+  const rows = [...needs.map((a) => row(a, true)), ...working.map((a) => row(a, false))].slice(0, CARD_ROWS);
+  const { agent: _a, ...front } = rows[0] ?? {};
+  return { at: now, needs: needs.length, working: working.length, rows, ...(!rows.length && ended ? { ended } : {}), ...(rows[0] ? { front: front as Card["front"] } : {}) };
 }
 /** The app icon's number: who waits, and what is finished and not looked at. */
 export const badgeOf = (list: Iterable<NewsAgent>, managed: (a: NewsAgent) => boolean): number => {

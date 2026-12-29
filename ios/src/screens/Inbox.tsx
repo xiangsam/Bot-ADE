@@ -8,15 +8,18 @@ import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, several, shepherdOf, statusOf, threads, type ThreadRow } from "../store";
+import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threads, type ThreadRow } from "../store";
 import { Icon } from "../ui/Icon";
+import { IconButton } from "../ui/kit";
+import { Bubble, Dot, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
-import { QuoteBlock } from "../ui/Quote";
 import { quoteOf, splitQuote } from "../lib/quotes";
 import { createLatest, Latest } from "../ui/Latest";
 import { copy, Markdown } from "../ui/Reply";
-import { Spinner } from "../ui/Status";
+import { Spinner, StatusMark } from "../ui/Status";
+import { says, stands } from "../lib/stands";
 import { tint } from "../ui/theme";
+import { type } from "../ui/type";
 
 const label = (t: ThreadRow) => (t.kind === "project" ? `#${agentOf(t.id)?.thread?.project ?? t.title}` : t.title);
 /** Who is at work, or waits: a Mac's Shepherd, or a thread (and its Mac, when there are several). */
@@ -38,7 +41,8 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
   });
   cleanup(() => openDecisions.set({}));
   const workers = computed(() => Object.values(agentsById()).filter((a) => a.role !== "bot").map((a) => ({ id: a.id, title: a.title })));
-  const queued = computed(() => threads().flatMap((t) => (agentOf(t.id)?.queued ?? []).map((q) => ({ t, q }))));
+  const queued = computed(() => threads().flatMap((t) => queuedRows(t.id).map((q) => ({ t, q }))));
+  // (By what its CLI does: a choice it asks for is a bubble of its own here.)
   const busy = computed(() => threads().filter((t) => statusOf(t.id).state === "online").filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
   // A thread opens its chat. A Shepherd at work is only said; one that waits can be answered.
   const opens = (t: ThreadRow) => t.kind !== "general" || (t.state === "blocked" && several());
@@ -63,25 +67,16 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
       maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120 }}
       header={
         <If when={chatLoading() && !bubbles().length}>
-          <View class="items-center py-10">
-            <Spinner size={18} />
-          </View>
+          <Waiting />
         </If>
       }
       footer={
         <View>
           <Each of={queued()} key={(x) => `${x.t.id}:${x.q.key}`}>
             {(x) => (
-              <View class="items-end px-4 py-1.5">
-                <Text class="text-[11px] text-faint">{`Queued for ${who(x().t)}`}</Text>
-                <View class="max-w-[85%] gap-1 rounded-[18px] border border-dashed border-line px-3.5 py-2">
-                  <If when={splitQuote(x().q.text).quote}>
-                    <QuoteBlock text={splitQuote(x().q.text).quote ?? ""} />
-                  </If>
-                  <If when={splitQuote(x().q.text).text}>
-                    <Text class="text-[16px] leading-[22px] text-muted-foreground">{splitQuote(x().q.text).text}</Text>
-                  </If>
-                </View>
+              <View class="items-end gap-1 px-4 py-1">
+                <Text class={`${type.note} text-faint`}>{`Queued for ${who(x().t)}`}</Text>
+                <Bubble queued text={splitQuote(x().q.text).text} quote={splitQuote(x().q.text).quote} />
               </View>
             )}
           </Each>
@@ -92,12 +87,12 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
                 accessible
                 accessibilityLabel={t().kind === "general" && opens(t()) ? `Answer ${who(t())}` : `${who(t())} ${t().state === "blocked" ? "needs you" : "is working"}`}
                 onPress={opens(t()) ? () => (t().kind === "general" ? props.onAnswer(t().id) : props.onOpen(t().id)) : undefined}
-                class="flex-row items-center gap-2 px-4 py-2"
+                class={`flex-row items-center gap-2 px-4 ${opens(t()) ? "min-h-[44px] active:opacity-60" : "py-2"}`}
               >
                 <If when={t().state === "blocked"} else={<Spinner size={12} role="info" />}>
-                  <View class="h-[8px] w-[8px] rounded-full bg-warning" />
+                  <Dot tone="needs" />
                 </If>
-                <Text class="min-w-0 shrink text-[14px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`${who(t())} ${t().state === "blocked" ? "needs you" : agentOf(t().id)?.step ? `· ${agentOf(t().id)!.step}` : "is working…"}`}</Text>
+                <Text class={`${type.second} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{`${who(t())} ${t().state === "blocked" ? "needs you" : agentOf(t().id)?.step ? `· ${agentOf(t().id)!.step}` : "is working…"}`}</Text>
               </View>
             )}
           </Each>
@@ -113,8 +108,8 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
 
 function Tag(props: { thread: string; title: string; onOpen: (id: string) => void }) {
   return (
-    <View role="link" accessibilityLabel={`Open ${props.title}`} onPress={() => props.onOpen(props.thread)} class="min-w-0 shrink">
-      <Text class="text-[13px] font-semibold text-primary-text" style={{ numberOfLines: 1 }}>{props.title}</Text>
+    <View role="link" accessibilityLabel={`Open ${props.title}`} onPress={() => props.onOpen(props.thread)} hitSlop={13} class="min-w-0 shrink active:opacity-60">
+      <Text class={`${type.note} font-semibold text-primary-text`} style={{ numberOfLines: 1 }}>{props.title}</Text>
     </View>
   );
 }
@@ -123,38 +118,54 @@ function Tag(props: { thread: string; title: string; onOpen: (id: string) => voi
 function Place(props: { name?: string }) {
   return (
     <If when={props.name}>
-      <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{props.name}</Text>
+      <Text class={`${type.note} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{props.name}</Text>
     </If>
   );
 }
 
 function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: (id: string) => void }) {
   return (
-    <View class="items-end gap-1 px-4 py-1.5">
+    <View class="items-end gap-1 px-4 py-1">
       <If when={props.b.files?.length}>
         <FileChips files={props.b.files!} />
       </If>
       <If when={props.b.text || !props.b.general || props.b.quote || props.b.attached}>
-      <View class="max-w-[85%] gap-1 rounded-[18px] bg-bubble px-3.5 py-2" accessibilityLabel={`You${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` to ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}: ${props.b.text}`}>
-        <If when={!props.b.general || props.b.place}>
-          <View class="flex-row items-center gap-1.5">
-            <If when={!props.b.general}>
-              <Tag thread={props.b.thread} title={props.b.title} onOpen={props.onOpen} />
+        <Bubble
+          label={`You${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` to ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}: ${props.b.text}`}
+          text={props.b.text}
+          quote={props.b.quote}
+          top={
+            <If when={!props.b.general || props.b.place}>
+              <View class="flex-row items-center gap-2">
+                <If when={!props.b.general}>
+                  <Tag thread={props.b.thread} title={props.b.title} onOpen={props.onOpen} />
+                </If>
+                <Place name={props.b.place} />
+              </View>
             </If>
-            <Place name={props.b.place} />
-          </View>
-        </If>
-        <If when={props.b.quote}>
-          <QuoteBlock text={props.b.quote ?? ""} />
-        </If>
-        <If when={props.b.text}>
-          <Text class="select-text text-[16px] leading-[22px] text-bubble-foreground">{props.b.text}</Text>
-        </If>
-        <If when={props.b.attached}>
-          <Text class="text-[13px] text-muted-foreground">{props.b.attached === 1 ? "1 image attached" : `${props.b.attached} images attached`}</Text>
-        </If>
-      </View>
+          }
+        >
+          <If when={props.b.attached}>
+            <Text class={`${type.note} text-muted-foreground`}>{props.b.attached === 1 ? "1 image attached" : `${props.b.attached} images attached`}</Text>
+          </If>
+        </Bubble>
       </If>
+    </View>
+  );
+}
+
+/** A worker a reply sent out: how it stands, and its name. None: it is archived. */
+function WorkerLine(props: { a?: Agent; onOpen: () => void }) {
+  const st = () => (props.a ? stands(props.a) : undefined);
+  const word = () => (st() ? says(st()!) : "Archived");
+  const ink = () => ({ warning: "text-warning-text", destructive: "text-destructive-text", success: "text-success-text", info: "text-muted-foreground", faint: "text-muted-foreground" })[st()?.role ?? "faint"];
+  return (
+    <View role="button" accessibilityLabel={`Worker ${props.a?.title ?? ""}, ${word()}${props.a ? ". Open" : ""}`} onPress={() => props.a && props.onOpen()} class={`min-h-[44px] flex-row items-center gap-2 ${props.a ? "active:opacity-60" : ""}`}>
+      <If when={st() && st()!.mark !== "none"} else={<Dot tone="off" />}>
+        <StatusMark of={st()!} size={12} />
+      </If>
+      <Text class={`${type.note} shrink-0 ${ink()}`}>{word()}</Text>
+      <Text class={`${type.note} min-w-0 flex-1 text-foreground`} style={{ numberOfLines: 1 }}>{props.a?.title ?? "Worker"}</Text>
     </View>
   );
 }
@@ -166,16 +177,16 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
   const mac = () => macOf(props.b.thread);
   const named = () => props.workers.filter((w) => macOf(w.id) === mac()).map((w) => ({ ...w, id: ownId(w.id) }));
   return (
-    <View class="px-3 py-1.5">
-      <View class="gap-2 rounded-[18px] border border-line bg-card px-3.5 py-3">
+    <View class="px-4 py-1">
+      <View class="gap-2 rounded-[20px] border border-line bg-card px-4 py-3">
         <If when={!props.b.general || props.b.tag || props.b.place}>
-          <View class="flex-row items-center gap-1.5">
+          <View class="flex-row items-center gap-2">
             <If when={!props.b.general}>
               <Tag thread={props.b.thread} title={props.b.title} onOpen={props.onOpen} />
             </If>
             <Place name={props.b.place} />
             <If when={props.b.tag}>
-              <Text class="text-[12px] text-faint">{props.b.tag!}</Text>
+              <Text class={`${type.note} text-faint`}>{props.b.tag!}</Text>
             </If>
           </View>
         </If>
@@ -188,43 +199,33 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
               if (!own) return <Text>{n.text ?? ""}</Text>;
               const w = appId(mac(), own);
               return (
-                <View role="button" accessibilityLabel={`Worker ${worker(w)?.title ?? ""}. Open`} onPress={() => worker(w) && props.onOpen(w)} class="mx-[1px] max-w-[220px] flex-row items-center self-center rounded-full border border-line bg-well px-2 py-[1px]">
-                  <Text class="shrink text-[14px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{worker(w)?.title ?? own.slice(0, 8)}</Text>
+                <View role="button" accessibilityLabel={`Worker ${worker(w)?.title ?? ""}. Open`} onPress={() => worker(w) && props.onOpen(w)} hitSlop={{ top: 11, bottom: 11 }} class="mx-[1px] max-w-[220px] flex-row items-center self-center rounded-full border border-line bg-well px-2 active:bg-pressed">
+                  <Text class={`${type.second} shrink text-foreground`} style={{ numberOfLines: 1 }}>{worker(w)?.title ?? own.slice(0, 8)}</Text>
                 </View>
               );
             }}
-            class="text-[16px] leading-[23px]"
+            class={type.body}
           />
         </If>
         <Each of={props.b.workers} key={(w) => w}>
-          {(w) => (
-            <View role="button" accessibilityLabel={`Worker ${worker(w())?.title ?? ""}, ${worker(w())?.state === "working" ? "Working" : worker(w())?.state === "blocked" ? "Needs you" : worker(w()) ? "Done" : "Archived"}. Open`} onPress={() => worker(w()) && props.onOpen(w())} class="min-h-[30px] flex-row items-center gap-1.5">
-              <View class={`h-[7px] w-[7px] rounded-full ${worker(w())?.state === "working" ? "bg-info" : worker(w())?.state === "blocked" ? "bg-warning" : worker(w()) ? "bg-success" : "bg-faint"}`} />
-              <Text class={`text-[13px] font-medium ${worker(w())?.state === "blocked" ? "text-warning-text" : worker(w()) ? "text-success" : "text-faint"}`}>{worker(w())?.state === "working" ? "Working" : worker(w())?.state === "blocked" ? "Needs you" : worker(w()) ? "Done" : "Archived"}</Text>
-              <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground" style={{ numberOfLines: 1 }}>{worker(w())?.title ?? "Worker"}</Text>
-            </View>
-          )}
+          {(w) => <WorkerLine a={worker(w())} onOpen={() => props.onOpen(w())} />}
         </Each>
         <If when={props.b.text}>
           <View class={`-mb-2 flex-row items-center justify-between ${props.b.decision || props.b.ts ? "border-t border-line" : "-mt-1"}`}>
             <View class="flex-row items-center gap-2">
               <If when={props.b.decision}>
-                <View role="button" accessibilityLabel={read() ? "Read. Mark as Needing Your Call" : "Needs your call. Mark as Read"} onPress={() => markDecision(props.b.key, !read())} class="min-h-[44px] flex-row items-center gap-1.5">
-                  <If when={read()} else={<View class="h-[8px] w-[8px] rounded-full bg-warning" />}>
+                <View role="button" accessibilityLabel={read() ? "Read. Mark as Needing Your Call" : "Needs your call. Mark as Read"} onPress={() => markDecision(props.b.key, !read())} class="min-h-[44px] flex-row items-center gap-2 active:opacity-60">
+                  <If when={read()} else={<Dot tone="needs" />}>
                     <Icon name="check" size={12} tint={tint("faint")} />
                   </If>
-                  <Text class={`text-[13px] ${read() ? "text-faint" : "font-medium text-warning-text"}`}>{read() ? "Read" : "Needs your call"}</Text>
+                  <Text class={`${type.note} ${read() ? "text-muted-foreground" : "font-semibold text-warning-text"}`}>{read() ? "Read" : "Needs your call"}</Text>
                 </View>
               </If>
-              <Text class="text-[12px] text-faint">{clockTime(props.b.ts) ?? ""}</Text>
+              <Text class={`${type.note} text-faint`}>{clockTime(props.b.ts) ?? ""}</Text>
             </View>
             <View class="flex-row items-center">
-            <View role="button" accessibilityLabel="Copy Reply" onPress={() => copy(props.b.text, "Reply")} class="h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed">
-              <Icon name="copy" size={15} tint={tint("faint")} />
-            </View>
-            <View role="button" accessibilityLabel={`Reply${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` in ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} class="min-h-[44px] flex-row items-center gap-1 px-1">
-              <Text class="text-[14px] text-primary-text">Reply</Text>
-            </View>
+              <IconButton icon="copy" label="Copy Reply" tone="muted-foreground" onPress={() => copy(props.b.text, "Reply")} />
+              <TextButton label="Reply" says={`Reply${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` in ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} />
             </View>
           </View>
         </If>

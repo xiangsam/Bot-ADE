@@ -21,6 +21,29 @@ ADE should feel like a native Mac app: quiet chrome, content first, and system m
 
 Colours come only from tokens, never from literal hex in components. Icons are canvas line icons (`ui/Icon.tsx`), 1.5 pt stroke, tinted by token. There are no emoji or text glyphs as icons.
 
+## How an agent stands
+
+One rule says it for every place (`src/lib/status.ts`; the phone keeps the same file): rows, dots, the Work pane,
+the header, swarms, notes, the Dock badge. The first that holds is it.
+
+| Standing | Words | Sign | Colour |
+|---|---|---|---|
+| Snoozed, ended | Snoozed, Ended | none (its time) | `faint` |
+| Asks: a permission, a question, a plan, a thread's choice | Needs you | dot | `warning` |
+| At its usage limit, and Shepherd continues it | Usage limit | clock | `faint` |
+| Failed | Stopped with an error | dot | `destructive` |
+| Starting, working | Starting, Working | turning ring | `info` |
+| Its turn is over, but what it started still runs | Waiting on a shell, Waiting on 2 sub-agents | still ring with a dot in it | `info` |
+| A reply not looked at yet | New reply | dot | `success` |
+| None of these | Idle | none (its time) | `faint` |
+
+- **Waiting isn't finished:** it stands under Working, never under Ready for review, whatever its worktree holds. No note
+  says it is done and the badge doesn't count it until what it waits for has ended.
+- **A server isn't waited for:** the core tells one by its command, or by its port after ten minutes.
+- **Never by colour alone:** what moves is at work, a still ring waits, a full dot asks for a look.
+- A machine out of reach comes first and is said by the place itself: nothing else is current then.
+- What Shepherd does (send or queue, interrupt, snooze) goes by the core's `state`, not by this.
+
 ## Layout
 
 - The window is 1280×820 by default with a hidden title bar 52 pt tall. The traffic lights sit over the sidebar.

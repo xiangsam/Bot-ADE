@@ -107,8 +107,8 @@ impl LiveFlock {
         bridge::showing()
     }
 
-    /// Brings the card up to date with `state` (JSON: `at`, `needs`, `working`, `title?`, `place?`, `ask?`,
-    /// `since?`, `link?`; times in ms). With `start` it is put up when it isn't, which iOS allows only while
+    /// Brings the card up to date with `state` (JSON: `at`, `needs`, `working`, `rows` of `title`, `place?`,
+    /// `ask?`, `since?` and `link?`, and `link?`; times in ms). With `start` it is put up when it isn't, which iOS allows only while
     /// the app is in front. Whether it is up afterwards.
     pub fn show(state: String, start: bool) -> bool {
         bridge::show(&state, start)

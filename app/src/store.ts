@@ -12,6 +12,7 @@ import { splitQuote } from "./lib/quotes";
 import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
+import { asksUser, statusOf } from "./lib/status";
 import { folderOf, linkedFile, markCut } from "./lib/filelinks";
 import { core, type Agent, type AlmaPairing, type AlmaSettings, type ChatItem, type HarnessId, type Machine, type MachineCaps, type MacPairing, type MacsSettings, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
 import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
@@ -429,11 +430,9 @@ export const draftOf = (id: string) => drafts()[id] ?? "";
 export type SectionKey = "needs" | "working" | "review" | "recent" | "ended";
 
 export function sectionOf(a: Agent): SectionKey {
-  if (a.state === "blocked" || a.state === "error") return "needs";
-  if (a.state === "working" || a.state === "starting") return "working";
-  if (a.state === "ended") return "ended";
-  if (a.unread) return "review";
-  return "recent";
+  const s = statusOf(a);
+  if (s.busy) return "working";
+  return s.standing === "needs" || s.standing === "error" ? "needs" : s.standing === "ended" || s.standing === "snoozed" ? "ended" : s.standing === "new" ? "review" : "recent";
 }
 /** Its rows are drawn under this one: the workers of the swarm it coordinates. */
 export const swarmWorkers = (a: Agent): Agent[] => {
@@ -1760,7 +1759,7 @@ export function offlineText(a: Agent): string {
   return at ? `${name} offline since ${hhmm(at)}` : `${name} offline`;
 }
 /** An offline agent's static cue in place of a spinner: "Was working · buildbox offline since 14:02". */
-export const offlineCue = (a: Agent) => (a.state === "working" || a.state === "starting" ? `Was working · ${offlineText(a)}` : offlineText(a));
+export const offlineCue = (a: Agent) => (statusOf(a).busy ? `Was working · ${offlineText(a)}` : offlineText(a));
 /** A remote call that found its machine out of reach (or slow): it says nothing about the thing asked. */
 export const unreachableError = (e: unknown) => {
   const kind = (e as { kind?: string })?.kind;
@@ -2154,7 +2153,7 @@ function bySection(list: Agent[]): Record<TimeKey, Agent[]> {
   const steady = (a: Agent) => {
     if (rowSection(a) !== "working") return stays?.id === a.id ? stays.since : a.activityMs;
     if (leadsSwarm(a) && swarmOf(a)?.status !== "done") return swarmOf(a)?.createdMs ?? a.activityMs;
-    return a.workingSinceMs ?? a.activityMs;
+    return a.workingSinceMs ?? a.waitsFor?.sinceMs ?? a.activityMs;
   };
   out.working.sort((a, b) => steady(b) - steady(a));
   out.pinned.sort((a, b) => steady(b) - steady(a));
@@ -2235,7 +2234,7 @@ export const workOf = (t: Agent | undefined) => (t && workGroups().get(t.id)) ||
 export const workerLine = (a: Agent) => workLine(a, workFacts(a).tree, workFacts(a).pr);
 export const workerGroup = (a: Agent) => workGroup(a, workFacts(a).tree, workFacts(a).pr);
 /** A thread itself waits on the user: its CLI asks or failed, or its last reply asks them to decide. */
-export const threadAsks = (t: Agent) => t.state === "blocked" || t.state === "error" || !!t.asks;
+export const threadAsks = (t: Agent) => asksUser(t);
 /** What of a thread needs the user: itself, its workers that ask or failed, and rules suggested for its project. */
 export const needsIn = (t: Agent) => (threadAsks(t) ? 1 : 0) + workOf(t).needs.length + (ruleAsks().some((r) => r.thread?.id === t.id) ? 1 : 0);
 /** Who waits for the user anywhere, as the Work pane beside the main chat counts them, and any other agent that asks
@@ -2270,7 +2269,7 @@ export const threadRows = computed((): { rows: { thread: Agent; worker?: Agent }
   const worker = (id: string | null) => (id ? allWorkers().find((a) => a.id === id && !a.pinned) : undefined);
   const open = worker(sel) ?? worker(justLeft());
   const home = open && threadOf(open);
-  const loud = (t: Agent) => t.id === sel || t === home || t.unread || t.state === "working" || needsIn(t) > 0;
+  const loud = (t: Agent) => t.id === sel || t === home || t.unread || statusOf(t).busy || needsIn(t) > 0;
   const folded = !threadsOpenSig();
   const kept = folded ? all.filter((t) => t.id === sel || t === home) : allThreadsSig() ? all : all.filter((t, i) => i < THREADS_AT_REST || loud(t));
   const rank = (t: Agent) => (threadKind(t) === "project" ? 0 : 1);
@@ -3132,9 +3131,9 @@ export const goesBack = (a: { provider: string; state: string } | undefined) => 
 
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
 /** Presses a prompt option's keys; `text`, for a row that takes a typed answer, follows with Return.
- * `question`: the card's, so that the core refuses when another is up by now. */
-export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) =>
-  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text, question }), id);
+ * `card`: the one it answers, so that the core refuses when another is up by now. */
+export const pressKeys = (id: string, keys: string[], option?: string, text?: string, card?: { id?: string; question: string } | null) =>
+  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text, question: card?.question, ask: card?.id }), id);
 // ---- whole tool outputs (a chat row carries the first 4,000 characters) -------
 const fullOutputs = signal<Record<string, string>>({});
 export const fullOutputOf = (agent: string, item: string): string | undefined => fullOutputs()[`${agent}\n${item}`];

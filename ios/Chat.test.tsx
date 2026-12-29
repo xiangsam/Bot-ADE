@@ -52,7 +52,7 @@ test("while it works, Stop interrupts and a message is queued", async () => {
   expect(readout(app, "last")).toContain('"id":"buildbox:b1"');
   await app.type("label:Message", "Also the tests");
   await app.press("label:Send");
-  await app.waitFor("text:Queued: it goes when the turn ends.");
+  await app.waitFor("text:Queued");
   expect(readout(app, "calls").split(" ")).toContain("agents.queue");
 });
 
@@ -194,6 +194,158 @@ test("nothing is changed under a question; a Mac from before says to update it, 
   await openLogin(again);
   await again.press("label:Permissions: Manual");
   await again.press("label:Auto");
-  await again.waitFor("text:Couldn't change the mode: update Shepherd on your Mac first.");
+  await again.waitFor("text:Couldn't change the mode: update Shepherd on Studio first.");
   await again.waitFor("label:Permissions: Manual");
+});
+
+test("offline: said once, with Try Again, which brings the chat back", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openLogin(app);
+  await app.press("Play offline");
+  await app.waitFor("text:Studio is offline. Newer messages may be missing.");
+  expect(app.texts().filter((t) => /offline/i.test(t) && !t.startsWith("Play") && !t.startsWith("calls")).length).toBe(1);
+  expect(app.enabled("label:Send")).toBe(false);
+  await app.press("label:Try Again");
+  await app.waitUntil(() => !app.shows("text:/is offline/"));
+  await app.type("label:Message", "Go on");
+  expect(app.enabled("label:Send")).toBe(true);
+});
+
+test("a chat with nothing in it says so", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press("label:New Agent");
+  await app.waitFor("label:Project: app");
+  await app.press("Start");
+  await app.waitFor("text:Tell Claude Code what to do.");
+});
+
+const openRow = async (app: App, row: string) => {
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press(`label:${row}`);
+};
+const count = (app: App, m: string) => readout(app, "calls").split(" ").filter((c) => c === m).length;
+
+test("a message to one at work is shown queued at once, and stays one row when the Mac has it", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openRow(app, "Port the parser, Working");
+  await app.press("Play slow answers");
+  await app.type("label:Message", "Also the tests");
+  await app.press("label:Send");
+  expect(app.count("text:Also the tests")).toBe(1);
+  expect(app.shows("text:Queued")).toBe(true);
+  expect(app.enabled("label:Edit")).toBe(false);
+  // Never gone and never twice, until the Mac's own row has taken its place.
+  for (let i = 0; i < 40 && !app.enabled("label:Edit"); i++) {
+    expect(app.count("text:Also the tests")).toBe(1);
+    await app.wait(30);
+  }
+  expect(app.enabled("label:Edit")).toBe(true);
+  expect(app.count("text:Also the tests")).toBe(1);
+  // One that fails is back in the field, with why.
+  await app.press("Play the next fails");
+  await app.type("label:Message", "And the docs");
+  await app.press("label:Send");
+  expect(app.count("text:And the docs")).toBe(1);
+  await app.waitFor("text:Couldn't send to Port the parser: Studio didn't answer in time");
+  expect(app.count("text:Queued")).toBe(1);
+  expect(app.enabled("label:Send")).toBe(true);
+});
+
+test("Stop says so and goes once; again after a while if it still works", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openRow(app, "Port the parser, Working");
+  await app.press("label:Stop");
+  await app.waitFor("label:Stopping…");
+  expect(app.enabled("label:Stopping…")).toBe(false);
+  await app.wait(1000);
+  expect(count(app, "agents.interrupt")).toBe(1);
+  await app.wait(4500);
+  await app.press("label:Stop");
+  expect(count(app, "agents.interrupt")).toBe(2);
+  await app.waitFor("label:Stopping…");
+  await app.press("Play parser rests");
+  await app.waitFor("label:Send");
+  expect(app.shows("label:Stopping…")).toBe(false);
+});
+
+test("a Stop that fails can be pressed again at once; Resume goes once and says so", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openRow(app, "Port the parser, Working");
+  await app.press("Play the next fails");
+  await app.press("label:Stop");
+  await app.waitFor("text:Couldn't stop: Studio didn't answer in time");
+  expect(app.enabled("label:Stop")).toBe(true);
+  await app.press("label:Home");
+  await app.press("Play login ended");
+  await app.press("label:/^Fix the login form/");
+  await app.press("Play slow answers");
+  await app.press("label:Resume");
+  await app.waitFor("label:Resuming…");
+  expect(app.enabled("label:Resuming…")).toBe(false);
+  await app.waitUntil(() => !app.shows("label:/^Resum/"));
+  expect(count(app, "agents.resume")).toBe(1);
+});
+
+test("a drop over in a moment changes nothing in a chat but Send, and the field keeps taking words", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await openLogin(app);
+  await app.type("label:Message", "Half a");
+  await app.press("Play offline");
+  await app.type("label:Message", " thought");
+  expect(app.enabled("label:Send")).toBe(false);
+  await app.wait(800);
+  expect(app.shows("label:Offline")).toBe(false);
+  await app.press("Play online");
+  await app.waitUntil(() => app.enabled("label:Send"));
+  await app.press("label:Send");
+  await app.waitUntil(() => JSON.parse(readout(app, "send"))?.text === "Half a thought");
+});
+
+test("a Take Over that fails goes back, and says why", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press("label:Fix the login form, Idle");
+  await app.press("Play Studio's login is Shepherd's");
+  await app.press("Play slow answers");
+  await app.press("Play the next fails");
+  await app.press("label:Take Over");
+  expect(app.shows("label:Message")).toBe(true);
+  await app.waitFor("text:Couldn't take over: Studio didn't answer in time");
+  expect(app.shows("label:Take Over")).toBe(true);
+  await app.press("label:Take Over");
+  await app.wait(900);
+  expect(app.shows("label:Message")).toBe(true);
+});
+
+test("a decision that couldn't be marked read needs the user again, and says why", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Inbox, Inbox, Idle");
+  await app.press("label:Inbox, Inbox, Idle");
+  await app.press("Play slow answers");
+  await app.press("Play the next fails");
+  await app.press("label:Needs your call. Mark as Read");
+  expect(app.shows("label:Read. Mark as Needing Your Call")).toBe(true);
+  await app.waitFor("text:Couldn't mark it as read: Studio didn't answer in time");
+  expect(app.shows("label:Needs your call. Mark as Read")).toBe(true);
+});
+
+test("Stop Agent asks first in the chat too", async () => {
+  const app = await open("test/PairedHarness.tsx", { platform: "macos", width: 390, height: 844 });
+  await openRow(app, "Fix the login form, Idle");
+  let asked = "";
+  let say = "Cancel";
+  app.onDialog((d) => ((asked = d.title ?? ""), say));
+  await app.press("label:Agent Actions");
+  await app.chooseMenuItem("Stop Agent…");
+  await app.waitUntil(() => asked === "Stop Fix the login form?");
+  await app.wait(200);
+  expect(count(app, "agents.stop")).toBe(0);
+  say = "Stop";
+  await app.press("label:Agent Actions");
+  await app.chooseMenuItem("Stop Agent…");
+  await app.waitUntil(() => count(app, "agents.stop") === 1);
 });

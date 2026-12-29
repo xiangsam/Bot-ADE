@@ -3,6 +3,7 @@
 // The days before are a press away. The core keeps the rows (its today.ts).
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { tr } from "../lib/i18n";
+import { isBusy } from "../lib/status";
 import { agentById, agents, botAgent, days, daysShown, goToItem, isRemote, machineName, needsAnywhere, openRules, refreshDays, ruleAsks, select, setWorkTab, threadKind, type DayRow } from "../store";
 import type { Agent } from "../lib/core";
 import { Icon, ProviderGlyph } from "../ui/Icon";
@@ -59,7 +60,7 @@ export function TodayView() {
   // As the Work tab beside it has them, and the user's own agents too.
   const needs = computed(() => (live() ? needsAnywhere() : []));
   const rules = computed(() => (live() ? ruleAsks() : []));
-  const working = computed(() => (live() ? agents().filter((a) => a.state === "working" && a.provider !== "shell" && !a.role).length : 0));
+  const working = computed(() => (live() ? agents().filter((a) => isBusy(a) && a.provider !== "shell" && !a.role).length : 0));
   const none = () => !shown().parts.length && !needs().length && !rules().length;
   const more = () => [shown().quiet ? tr(shown().quiet === 1 ? "1 check had nothing to report" : "%{n} checks had nothing to report", { n: shown().quiet }) : "", working() ? tr("%{n} still working", { n: working() }) : ""].filter(Boolean).join(" · ");
   return (

@@ -52,12 +52,31 @@ test("what is news, in words that say nothing private", () => {
   assert.ok(noteFor(agent({ state: "blocked", prompt: { question: "Which region first?" } }), markOf(asks), 0, ctx));
   assert.equal(noteFor(agent({ state: "done" }), "busy", 0, { ...ctx, now: 24 * 60_000 })!.body, "Codex finished after 24 min.");
   assert.equal(noteFor(agent({ state: "error" }), "busy", 0, { ...ctx, now: 12 * 60_000 })!.title, "Port the parser stopped with an error");
+  // Its turn is over but a shell it started runs on: at work, and done only after.
+  const shell = agent({ state: "done", waitsFor: { kind: "shell", n: 1 } });
+  assert.equal(markOf(shell), "busy");
+  assert.equal(noteFor(shell, "busy", 0, ctx), undefined);
+  assert.equal(noteFor(agent({ state: "done" }), markOf(shell), 0, ctx)!.kind, "done");
+  // Ten minutes on its reply is told, once, and it still counts as at work.
+  const long = agent({ state: "done", waitsFor: { kind: "shell", n: 1, told: true } });
+  assert.deepEqual([noteFor(long, "busy", 0, ctx)!.title, noteFor(long, "busy", 0, ctx)!.body], ["Port the parser replied", "Something Codex started still runs."]);
+  assert.equal(noteFor(agent({ state: "done" }), markOf(long), 0, ctx), undefined);
+  assert.equal(cardOf([long], 9).working, 1);
+  // At its usage limit Shepherd continues it: nobody is called.
+  const menu = { question: "What do you want to do?", options: [{ label: "Stop and wait for limit to reset", keys: ["1"] }] };
+  for (const held of [agent({ state: "error", resumeAtMs: 9e12 }), agent({ state: "blocked", resumeAtMs: 9e12, prompt: menu })]) assert.deepEqual([markOf(held), noteFor(held, "busy", 0, ctx)], ["busy", undefined]);
+  assert.ok(noteFor(agent({ state: "blocked", resumeAtMs: 9e12, prompt: { question: "Run this?", options: [] } }), "busy", 0, ctx));
   // A worker's end is its thread's to tell; its question isn't.
   assert.equal(noteFor(agent({ state: "done", managed: true }), "busy", 0, ctx), undefined);
   assert.ok(noteFor(agent({ state: "blocked", managed: true }), "busy", 0, ctx));
   const thread = { role: "bot", title: "app", thread: { kind: "project" } };
   assert.deepEqual(noteFor(agent({ ...thread, state: "done" }), "busy", 0, ctx)!.title, "app has news");
-  assert.deepEqual(noteFor(agent({ ...thread, state: "done", asks: "k" }), "busy", 0, ctx)!.body, "Asks you to decide.");
+  assert.deepEqual(noteFor(agent({ ...thread, state: "done", asks: "k" }), "busy", 0, ctx)!.body, "Asks you to choose.");
+  // What it asks is read a moment after its turn ends: news then, and gone once it is answered.
+  const choice = agent({ ...thread, state: "done", asks: "k" });
+  assert.equal(noteFor(choice, "done", undefined, ctx)!.kind, "needs");
+  assert.equal(markOf(agent({ ...thread, state: "done" })), "done");
+  assert.deepEqual([cardOf([choice], 9).needs, cardOf([choice], 9).rows[0].ask], [1, "Asks you to choose"]);
   assert.equal(noteFor(agent({ ...thread, state: "done", answering: true }), "busy", 0, ctx), undefined);
   // Terminals, and a swarm's members when they finish.
   assert.equal(noteFor(agent({ provider: "shell", state: "error" }), "busy", 0, ctx), undefined);
@@ -132,6 +151,30 @@ test("news from before there was a phone doesn't hold the lock screen's card bac
   host.stop();
 });
 
+test("a clock on the lock screen is corrected when that agent stops, though no alert tells of it", async () => {
+  const sent: any[] = [];
+  const home = mkdtempSync(join(dir, "c-"));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  const host = new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => false, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 20, atMacMs: 20, cardMs: 30 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+  host.register("d", { token: TOKEN, card: true, done: false });
+  const two = (state: string) => [agent({ id: "a", title: "Port", state, workingSinceMs: 5, unread: state === "done" }), agent({ id: "b", title: "Tests", state: "working", workingSinceMs: 6 })];
+  host.agents(two("working"), true);
+  host.left("d");
+  await wait(80);
+  assert.equal(sent.length, 0);
+  host.agents(two("done"), false);
+  await wait(120);
+  assert.deepEqual(sent.map((r) => [r.type, r.payload.shepherd.card.rows.map((x: any) => x.title)]), [["background", ["Tests"]]]);
+  host.stop();
+});
+
+test("the card says what fails, what waits, and when the last one stopped", () => {
+  assert.equal(cardOf([agent({ state: "error" })], 9).rows[0].failed, true);
+  const w = cardOf([agent({ state: "done", workingSinceMs: 4, waitsFor: { kind: "agent", n: 2 } })], 9).rows[0];
+  assert.deepEqual([w.wait, w.since], ["Waiting on 2 sub-agents", undefined]);
+  assert.deepEqual([cardOf([agent({ state: "idle", activityMs: 7 }), agent({ id: "x", activityMs: 5 })], 9).ended], [7]);
+});
+
 test("the card and the badge count as the phone's home page does", () => {
   const list = [
     agent({ id: "1", state: "working", workingSinceMs: 5 }),
@@ -142,7 +185,12 @@ test("the card and the badge count as the phone's home page does", () => {
     agent({ id: "6", state: "done", unread: true, managed: true }),
     agent({ id: "7", state: "working", machineState: "offline" }),
   ];
-  assert.deepEqual(cardOf(list, 9), { at: 9, needs: 1, working: 2, front: { title: "Deploy", place: "app", ask: "Wants to run a command" } });
+  assert.deepEqual(cardOf(list, 9), {
+    at: 9, needs: 1, working: 2,
+    rows: [{ agent: "3", title: "Deploy", place: "app", ask: "Wants to run a command" }, { agent: "2", title: "Tests", place: "app", since: 3 }, { agent: "1", title: "Port the parser", place: "app", since: 5 }],
+    // (What an app from before the rows reads.)
+    front: { title: "Deploy", place: "app", ask: "Wants to run a command" },
+  });
   assert.deepEqual(cardOf(list.slice(0, 2), 9).front, { title: "Tests", place: "app", since: 3 });
   assert.equal(badgeOf(list, ctx.managed), 2);
 });

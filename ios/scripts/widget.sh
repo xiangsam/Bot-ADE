@@ -18,7 +18,7 @@ for SDK in ${2:-iphoneos iphonesimulator}; do
   mkdir -p "$OUT"
   xcrun --sdk "$SDK" swiftc -target "$TARGET" -sdk "$(xcrun --sdk "$SDK" --show-sdk-path)" -swift-version 5 -parse-as-library -O \
     -module-name FlockWidget -application-extension -Xlinker -e -Xlinker _NSExtensionMain \
-    "$HERE/swift/FlockAttributes.swift" "$HERE/swift/FlockWidget.swift" -o "$OUT/Flock"
+    "$HERE/swift/FlockState.swift" "$HERE/swift/FlockCard.swift" "$HERE/swift/FlockAttributes.swift" "$HERE/swift/FlockWidget.swift" -o "$OUT/Flock"
   cp "$HERE"/art/*.png "$OUT/"
   cat > "$OUT/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

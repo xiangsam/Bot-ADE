@@ -508,6 +508,7 @@ export class PhoneHost {
         this.#push.unregister(s.device);
         return null;
       case "push.front":
+        if (s.front && p.on === false) this.#push.left(s.device);
         s.front = p.on !== false;
         return null;
       case "push.card":
@@ -583,6 +584,7 @@ export class PhoneHost {
     if (s.ended) return;
     s.ended = true;
     this.#sessions.delete(s.id);
+    if (s.front) this.#push.left(s.device);
     if (code !== undefined) s.tunnel.close(code, reason);
     this.#o.share.releaseAll(s.holder);
     s.chats.clear();

@@ -915,9 +915,10 @@ export class AlmaApi implements Backend {
     if (to.do === "wait") return {};
     if (to.do === "raw") return raw();
     const question = q.card.question;
+    const ask = q.card.id ? { ask: q.card.id } : {};
     q.typing = undefined;
-    if (to.do === "cancel") return this.#hub.request("agents.keys", { id: a.id, keys: ["esc"], question });
-    return this.#hub.request("agents.keys", { id: a.id, keys: to.keys, option: to.option, question, ...(to.text ? { text: to.text } : {}) });
+    if (to.do === "cancel") return this.#hub.request("agents.keys", { id: a.id, keys: ["esc"], question, ...ask });
+    return this.#hub.request("agents.keys", { id: a.id, keys: to.keys, option: to.option, question, ...ask, ...(to.text ? { text: to.text } : {}) });
   }
 
   /** Words typed with no Return after them, as the app's answer to a question goes. */

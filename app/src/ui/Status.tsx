@@ -1,54 +1,31 @@
-// Agent state indicators: a breathing dot while working, a solid dot for the
-// rest, and an indeterminate spinner.
+// How an agent stands, drawn (lib/status.ts says it): a dot, the sign at a row's end, a capsule, and the
+// spinner.
 import { Canvas, computed, createMotion, effect, Text, View } from "nsh";
-import type { AgentState } from "../lib/core";
+import { tr } from "../lib/i18n";
+import type { Status } from "../lib/status";
+import { Icon } from "./Icon";
 import { reduced } from "./motion";
 import { tint, type ColorRole } from "./theme";
 
-export function stateColor(state: AgentState, unread = false): ColorRole {
-  switch (state) {
-    case "blocked":
-      return "warning";
-    case "error":
-      return "destructive";
-    case "working":
-    case "starting":
-      return "success";
-    case "done":
-      return unread ? "info" : "faint";
-    case "ended":
-      return "faint";
-    default:
-      return unread ? "info" : "faint";
-  }
+/** A still ring with a dot in it: its turn is over, what it started runs on. Not the spinner, which moves,
+ * nor a full dot, which asks for a look. */
+function Ring(props: { size: number }) {
+  const dot = () => Math.max(2, Math.round(props.size / 3));
+  return (
+    <View class="items-center justify-center rounded-full border-info" style={{ width: props.size, height: props.size, borderWidth: 1.25 }}>
+      <View class="rounded-full bg-info" style={{ width: dot(), height: dot() }} />
+    </View>
+  );
 }
 
-export function stateLabel(state: AgentState, unread = false): string {
-  switch (state) {
-    case "blocked":
-      return "Needs you";
-    case "error":
-      return "Error";
-    case "working":
-      return "Working";
-    case "starting":
-      return "Starting";
-    case "done":
-      return unread ? "Done" : "Idle";
-    case "ended":
-      return "Ended";
-    default:
-      return unread ? "New reply" : "Idle";
-  }
-}
-
-/** A status dot; while working it breathes, at rest it is still. */
-export function StatusDot(props: { state: AgentState; unread?: boolean; size?: number }) {
+/** How an agent stands, as a dot (lib/status.ts): it breathes while at work and is still otherwise; hollow, it
+ * has nothing to say. */
+export function StatusDot(props: { status: Status; size?: number }) {
   const m = createMotion();
   const size = () => props.size ?? 8;
-  // A computed: callers pass an agent's state, read on each of its updates; the breathing restarts
+  // A computed: callers pass an agent's status, read on each of its updates; the breathing restarts
   // (a blink) only when it starts or stops.
-  const live = computed(() => props.state === "working" || props.state === "starting");
+  const live = computed(() => props.status.mark === "spin");
   effect(() => {
     if (live() && !reduced()) {
       m.play({ keyframes: { opacity: [1, 0.45, 1] }, duration: 1600, iterations: "infinite", easing: "easeInOut" });
@@ -56,20 +33,48 @@ export function StatusDot(props: { state: AgentState; unread?: boolean; size?: n
       m.reset();
     }
   });
-  const hollow = () => props.state === "ended" || (props.state !== "blocked" && props.state !== "error" && !props.unread && props.state !== "working" && props.state !== "starting");
+  const hollow = () => props.status.mark === "none" || props.status.mark === "pause";
   return (
-    <View
-      accessibilityElementsHidden
-      style={{
-        ...m.style,
-        width: size(),
-        height: size(),
-        borderRadius: size() / 2,
-        backgroundColor: hollow() ? "transparent" : tint(stateColor(props.state, props.unread)),
-        borderWidth: hollow() ? 1.25 : 0,
-        borderColor: tint(stateColor(props.state, props.unread)),
-      }}
-    />
+    <If
+      when={props.status.mark === "ring"}
+      else={
+        <View
+          accessibilityElementsHidden
+          style={{
+            ...m.style,
+            width: size(),
+            height: size(),
+            borderRadius: size() / 2,
+            backgroundColor: hollow() ? "transparent" : tint(props.status.role),
+            borderWidth: hollow() ? 1.25 : 0,
+            borderColor: tint(props.status.role),
+          }}
+        />
+      }
+    >
+      <Ring size={size()} />
+    </If>
+  );
+}
+
+/** The sign at a row's end: what waits for the user, or how the work stands; none for one at rest. */
+export function StatusMark(props: { status: Status; size?: number }) {
+  const mark = () => props.status.mark;
+  return (
+    <>
+      <If when={mark() === "dot"}>
+        <View class="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: tint(props.status.role) }} />
+      </If>
+      <If when={mark() === "spin"}>
+        <Spinner size={props.size ?? 11} role="faint" />
+      </If>
+      <If when={mark() === "ring"}>
+        <Ring size={props.size ?? 10} />
+      </If>
+      <If when={mark() === "pause"}>
+        <Icon name="clock" size={props.size ?? 11} tint={tint("faint")} />
+      </If>
+    </>
   );
 }
 
@@ -103,15 +108,12 @@ export function Spinner(props: { size?: number; role?: ColorRole }) {
   );
 }
 
-/** Whether a state is worth showing at all: quiet idle sessions show nothing. */
-export const isQuiet = (state: AgentState, unread = false) => !unread && (state === "idle" || state === "done");
-
-/** A small capsule with a dot and a word: the agent's state in the header. */
-export function StatePill(props: { state: AgentState; unread?: boolean }) {
+/** A small capsule with the sign and its words: the agent's status in a header. */
+export function StatePill(props: { status: Status }) {
   return (
     <View class="h-[22px] flex-row items-center gap-1.5 rounded-full bg-selection px-2.5">
-      <StatusDot state={props.state} unread={props.unread} size={7} />
-      <Text class="text-[11px] font-medium text-muted-foreground">{stateLabel(props.state, props.unread)}</Text>
+      <StatusDot status={props.status} size={7} />
+      <Text class="text-[11px] font-medium text-muted-foreground">{tr(props.status.words, props.status.vars)}</Text>
     </View>
   );
 }

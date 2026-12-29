@@ -21,6 +21,8 @@ const { FakeMachine, makeHub, record, state, tick, until } = await import("./hub
 const worker = (o: any = {}) => ({ id: "1a2b3c4d-9999", title: "Fix tests", terminal: "t3", provider: "claude", providerLabel: "Claude Code", state: "working", turn: 1, cwd: "/home/ade/app", project: "app", lastText: "All green.", ...o });
 
 function setup() {
+  // An earlier test's settings, saved a moment after it on a slow machine, aren't this one's.
+  rmSync(process.env.ADE_HOME!, { recursive: true, force: true });
   const mgr = new AgentManager();
   const notes: [string, string][] = [];
   // The bot (its General thread, the only one) is live and listening; its messages are recorded
