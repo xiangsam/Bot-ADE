@@ -79,6 +79,11 @@ export class Tunnel {
     return this.#rtt;
   }
 
+  /** When anything last came from the Mac. */
+  get lastRxMs(): number {
+    return this.#lastRx;
+  }
+
   get closed(): boolean {
     return this.#ended !== null;
   }

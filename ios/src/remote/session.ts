@@ -39,7 +39,7 @@ export interface SessionTiming {
   checkMs: number;
   random: () => number;
 }
-const DEFAULT_TIMING: SessionTiming = { baseBackoffMs: 1_000, maxBackoffMs: 30_000, callMs: 20_000, checkMs: 3_000, random: Math.random };
+const DEFAULT_TIMING: SessionTiming = { baseBackoffMs: 1_000, maxBackoffMs: 30_000, callMs: 20_000, checkMs: 8_000, random: Math.random };
 
 const REFUSED_MS = 120_000;
 
@@ -112,10 +112,13 @@ export class MacSession implements MacLink {
   #check(t: Tunnel): void {
     if (this.#checking === t) return;
     this.#checking = t;
+    const heard = t.lastRxMs;
     t.call("tunnel.ping", { t: this.#now() }, { timeoutMs: this.#t.checkMs }).then(
       () => (this.#checking = null),
       () => {
         this.#checking = null;
+        // (A slow one whose answer is behind other rows is alive all the same.)
+        if (t.lastRxMs > heard) return;
         // (As when a newer session takes its place: dialed again at once.)
         if (this.#tunnel === t && !t.closed) t.close(4000, "no answer");
       },

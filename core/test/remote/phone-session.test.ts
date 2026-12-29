@@ -30,6 +30,13 @@ test("a link that looks alive is asked when the app comes back, and dialed again
   s.kick();
   await tick(120);
   assert.deepEqual([s.status().state, dials], ["online", 0], "it answered");
+  // Slow, but rows come meanwhile: alive.
+  mac.onRequest(async (m) => (m === "tunnel.ping" ? (await tick(150), { t: 0 }) : null));
+  s.kick();
+  await tick(30);
+  mac.emit("agents", { agents: [] });
+  await tick(200);
+  assert.deepEqual([s.status().state, dials], ["online", 0], "slow isn't dead");
   mute = true;
   s.kick();
   s.kick();

@@ -272,6 +272,8 @@ export async function startNotify(a: NotifyApp) {
       // A Mac takes a new connection for an app in front: one iOS woke in the background says it isn't.
       const active = lifecycle() === "active";
       for (const m of fresh) void m.front(active).catch(() => {});
+      // (What a Mac sent while the connection was down is on the page now.)
+      if (active) void Notifications.closeAll().catch(() => {});
       void tellMacs();
     });
   });

@@ -242,7 +242,8 @@ export async function forgetMac(m: Mac) {
     sending.update((x) => without(x, m.key));
     queueing.update((x) => without(x, m.key));
     answers.update((x) => without(x, m.key));
-    drafts.update((x) => without(x, m.key));
+    // (One to an agent on another machine goes by that machine's key: by the Mac it was typed through.)
+    drafts.update((x) => Object.fromEntries(Object.entries(without(x, m.key)).filter(([k]) => k === INBOX || draftMac[k] !== m.key)));
     unsent.update((l) => l.filter((u) => macOf(u.id) !== m.key));
     listsCache.update((x) => without(x, m.key));
     decisionsRead.update((x) => without(x, m.key));
@@ -255,6 +256,7 @@ export async function forgetMac(m: Mac) {
     }
     if (!untracked(macs).length) phase.set("welcome");
   });
+  keepNow();
   try {
     await getVault().save(untracked(macs).map((x) => x.record));
   } catch (e) {
@@ -1290,6 +1292,8 @@ export async function sendMessage(id: string, text: string, o: { again?: boolean
   };
   const failed = (e: unknown) => {
     const why = untracked(() => errorText(e, id));
+    // Forgotten meanwhile: the words meant for that Mac go with it.
+    if (!untracked(() => isPaired(id))) return why;
     if (rowless) {
       if (o.again) lost = [...lost, l];
       return why;

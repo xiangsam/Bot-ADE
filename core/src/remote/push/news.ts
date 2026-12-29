@@ -43,6 +43,8 @@ export interface Note {
   kind: "needs" | "error" | "done" | "reminder";
   /** The agent, by the name the title has. */
   who?: string;
+  /** Heard before it was sure how the agent stands (see the host's settling). */
+  early?: boolean;
   title: string;
   subtitle?: string;
   body: string;

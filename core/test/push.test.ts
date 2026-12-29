@@ -205,8 +205,8 @@ test("dealt with on the Mac: the notification is taken back at once, and the loc
   host.stop();
 });
 
-const plain = (home: string, sent: any[], st: { front: boolean }) =>
-  new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => st.front, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 15 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+const plain = (home: string, sent: any[], st: { front: boolean; down?: boolean; tries?: number }) =>
+  new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => st.front, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 15, lostMs: 15, settleMs: 90, retryMs: 60 }, apns: () => ({ send: async (_e, r) => (st.down ? (st.tries = (st.tries ?? 0) + 1, Promise.reject(new Error("no route"))) : (sent.push(r), { status: 200 })), close: () => {} }) });
 const withCert = (name: string) => {
   const home = mkdtempSync(join(dir, name));
   write(join(home, "push.pem"), read("push.crt") + read("push.key"));
@@ -302,6 +302,80 @@ test("answered after the core started anew: taken back, but not before it knows"
   await wait(40);
   assert.deepEqual([sent.length, sent.at(-1).payload.shepherd.kind, sent.at(-1).payload.aps.alert.title], [2, "over", "a"]);
   two.stop();
+});
+
+test("a core that starts while a question waits: not taken back, and not told a second time", async () => {
+  const sent: any[] = [];
+  const home = withCert("u-");
+  const one = plain(home, sent, { front: false });
+  one.register("d", { token: TOKEN });
+  one.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  one.agents([asks("a")], false);
+  await wait(40);
+  one.stop();
+  assert.equal(sent.length, 1);
+  // Listed at rest first (Codex), or blocked with nothing read yet (Claude Code); then its question.
+  for (const first of [agent({ id: "a", title: "a", state: "idle" }), agent({ id: "a", title: "a", state: "blocked", prompt: null })]) {
+    const next = plain(home, sent, { front: false });
+    next.agents([first], true);
+    await wait(40);
+    next.agents([asks("a")], false);
+    await wait(40);
+    assert.equal(sent.length, 1);
+    next.stop();
+  }
+  // Another question than the one told is news.
+  const last = plain(home, sent, { front: false });
+  last.agents([agent({ id: "a", title: "a", state: "idle" })], true);
+  last.agents([agent({ id: "a", title: "a", state: "blocked", prompt: { question: "Another?" } })], false);
+  await wait(40);
+  assert.deepEqual(sent.map((r) => r.payload.shepherd.kind), ["needs", "needs"]);
+  last.stop();
+  // Answered while no core ran: taken back once that is sure.
+  const after = plain(home, sent, { front: false });
+  after.agents([agent({ id: "a", title: "a", state: "idle" })], true);
+  await wait(50);
+  assert.equal(sent.length, 2);
+  await wait(90);
+  assert.equal(sent.at(-1).payload.shepherd.kind, "over");
+  after.stop();
+});
+
+test("Apple out of reach when it is answered: tried once, and again later until it is taken back", async () => {
+  const sent: any[] = [];
+  const st: { front: boolean; down?: boolean; tries?: number } = { front: false };
+  const host = plain(withCert("n2-"), sent, st);
+  host.register("d", { token: TOKEN });
+  const ids = ["a", "b", "c"];
+  host.agents(ids.map((id) => agent({ id, title: id, state: "working" })), true);
+  host.agents(ids.map(asks), false);
+  await wait(40);
+  assert.equal(sent.length, 3);
+  st.down = true;
+  host.agents(ids.map((id) => agent({ id, title: id, state: "working" })), false);
+  await wait(45);
+  assert.equal(st.tries, 1);
+  st.down = false;
+  await wait(100);
+  assert.deepEqual(sent.slice(3).map((r) => [r.payload.shepherd.kind, r.payload.aps.alert.title]), ids.map((id) => ["over", id]));
+  host.stop();
+});
+
+test("a short drop with the app open: nothing it shows by itself is pushed", async () => {
+  const sent: any[] = [];
+  const st = { front: true };
+  const host = plain(withCert("b-"), sent, st);
+  host.register("d", { token: TOKEN });
+  host.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  host.agents([asks("a")], false);
+  await wait(30);
+  st.front = false;
+  host.left("d", true);
+  st.front = true;
+  host.seen("d");
+  await wait(40);
+  assert.equal(sent.length, 0);
+  host.stop();
 });
 
 test("a clock on the lock screen is corrected when that agent stops, though no alert tells of it", async () => {

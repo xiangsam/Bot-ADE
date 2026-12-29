@@ -175,3 +175,29 @@ test("sent from further up, a message is in sight, in a chat and in the Inbox; C
   await app.keyboard.press("mod+enter");
   await app.waitUntil(() => app.shows("text:What is left?") && inSight("What is left?"));
 });
+
+test("forgetting a Mac leaves none of the words meant for it on this device, nor one still on its way", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^Agents(, needs you)?$/");
+  // Typed to an agent on another machine that this Mac reaches.
+  await app.press("label:Port the parser, Working");
+  await app.type("label:Message", "Private to buildbox");
+  await app.press("label:Home");
+  await app.press("label:/^Fix the login form, /");
+  await app.waitFor("text:/never enabled/");
+  await app.press("Play Studio loses sends slowly");
+  await app.type("label:Message", "Private and on its way");
+  await app.press("label:Send");
+  await app.waitUntil(() => (app.storage().unsent ?? "").includes("on its way"));
+  expect(app.storage().unsent).toContain("Private to buildbox");
+  await app.press("label:Home");
+  await app.press("label:Settings");
+  await app.press("label:Studio, Online");
+  app.onDialog(() => "Forget");
+  await app.press("Forget This Mac");
+  await app.waitFor("text:Scan QR Code");
+  // Past the moment the message is given up.
+  await app.wait(3600);
+  expect(app.storage().unsent ?? "").not.toContain("Private");
+});
