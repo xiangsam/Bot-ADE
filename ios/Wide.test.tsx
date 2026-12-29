@@ -104,3 +104,40 @@ test("the workers' pane is put away and comes back by the line over the chat; dr
   await app.press("label:Show List");
   await app.waitUntil(() => Math.round(app.layout("label:Agents and threads")?.width ?? 0) === 340);
 });
+
+test("no page is a dead end, the open chat is the one marked, and Settings is there once", async () => {
+  const app = await open("test/PairedHarness.tsx", { width: 1180, height: 820 });
+  await app.waitFor("label:Connected to Studio");
+  const marked = (l: string) => !!app.accessibility(`label:${l}`)?.selected;
+  // From the empty page there is a way back, with the list put away too.
+  await app.press("label:Settings");
+  await app.press("label:Home");
+  await app.press("label:/^Threads(, needs you)?$/");
+  await app.press("label:Inbox, Inbox, Idle");
+  await app.press("label:Open Release notes >> nth=0");
+  await app.waitUntil(() => marked("Release notes, Thread, New reply") || marked("Release notes, Thread, Idle"));
+  expect(marked("Inbox, Inbox, Idle")).toBe(false);
+  // Its own row makes it the page chosen: nothing to go back to.
+  expect(app.shows("label:Inbox")).toBe(true);
+  await app.press("label:/^Release notes, Thread/");
+  await app.waitUntil(() => !app.shows("label:Inbox"));
+  // The gear again, from a page of Settings: Settings, not a second one.
+  await app.press("label:Settings >> nth=0");
+  await app.press("label:Studio, Online");
+  await app.waitFor("label:Pairing");
+  await app.press("label:Settings >> nth=0");
+  await app.waitFor("label:Paired Macs");
+  await app.press("label:Release notes");
+  await app.waitFor("label:Message");
+});
+
+test("widened on the page of workers: the thread's chat with its pane", async () => {
+  const app = await open("test/CrewHarness.tsx", { width: 507, height: 820 });
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^app, Project thread/");
+  await app.press("label:/^Workers: 1 needs you/");
+  await app.waitFor("label:Port the parser, Working");
+  await app.setViewport(1180, 820);
+  await app.waitFor("label:Hide Workers");
+  await app.waitFor("label:Message");
+});

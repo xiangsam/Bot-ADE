@@ -41,7 +41,11 @@ function Main() {
   const newOpen = signal(false);
   /** From the list: on a wide window the page takes the place of the one beside it. */
   const show = (r: Route) => {
-    if (top() === r || sameChat(chatOf(top()), chatOf(r))) return;
+    if (top() === r || sameChat(chatOf(top()), chatOf(r))) {
+      // (Opened from another page: now it is the one chosen, with no way back to that.)
+      if (wide() && stack.routes().length > 2) stack.setRoutes(["home", top()]);
+      return;
+    }
     if (wide()) stack.setRoutes(["home", r]);
     else stack.push(r);
   };
@@ -51,12 +55,17 @@ function Main() {
     const id = r && r.includes(":") ? r.slice(5) : undefined;
     return !id ? "Home" : r!.startsWith("crew:") ? "Workers" : isGeneral(id) ? "Inbox" : (agentOf(id)?.title ?? "Back");
   };
-  const back = () => (wide() && stack.routes().length <= 2 ? undefined : () => stack.pop());
+  /** A way back, but for the chat beside the list: another row takes its place. Any other page has one. */
+  const back = (r: Route) => (r === "home" || (wide() && stack.routes().length <= 2 && !!chatOf(r)) ? undefined : () => stack.pop());
   const nav: Nav = {
     chat: (id) => show(`chat:${id}`),
     newAgent: () => newOpen.set(true),
     // (On an iPad over the open chat, which is there again after it.)
-    settings: () => top() !== "settings" && stack.push("settings"),
+    settings: () => {
+      const at = stack.routes().indexOf("settings");
+      if (at < 0) stack.push("settings");
+      else stack.setRoutes(stack.routes().slice(0, at + 1));
+    },
     waiting: () => {
       const w = untracked(waiting);
       const all = [...w.threads, ...w.agents];
@@ -64,10 +73,19 @@ function Main() {
       else if (all.length) show("waiting");
     },
     selected: () => {
-      return wide() ? chatOf(stack.routes()[1]) : undefined;
+      // The chat that shows, or lies under the page that does.
+      return wide() ? chatOf(stack.routes().findLast((r) => !!chatOf(r))) : undefined;
     },
     page: top,
   };
+  // Widened so that the workers stand beside their thread's chat: the page of them is that pane.
+  effect(() => {
+    if (!crewFits() || !stack.routes().some((r) => r.startsWith("crew:"))) return;
+    untracked(() => {
+      if (top().startsWith("crew:")) hidePane("crew", false);
+      stack.setRoutes(stack.routes().filter((r) => !r.startsWith("crew:")));
+    });
+  });
   // A pairing link opened from the Camera: its page, over whatever shows.
   effect(() => {
     if (!pairAsked()) return;
@@ -132,7 +150,7 @@ function Main() {
         </If>
         <NavStack state={stack} class="min-w-0 flex-1">
           {(route, index) => (
-            <NavPage headerVisible={false} class="flex-1 bg-background">
+            <NavPage headerVisible={false} popOnBack={!!back(route)} class="flex-1 bg-background">
               <If when={route === "home"}>
                 <If when={wide()} else={<Home nav={nav} />}>
                   {/* Nothing is open: who waits, if anyone does. */}
@@ -146,7 +164,7 @@ function Main() {
                 </If>
               </If>
               <If when={route === "settings"}>
-                <Settings onBack={back()} onPair={() => stack.push("pair")} onMac={(key) => stack.push(`mac:${key}`)} />
+                <Settings onBack={back(route)} backLabel={under(stack.routes()[index() - 1])} onPair={() => stack.push("pair")} onMac={(key) => stack.push(`mac:${key}`)} />
               </If>
               <If when={route.startsWith("mac:")}>
                 <MacPage id={route.slice(4)} onBack={() => stack.pop()} />
@@ -155,10 +173,10 @@ function Main() {
                 <Welcome onBack={() => stack.pop()} onDone={() => stack.remove("pair")} />
               </If>
               <If when={route.startsWith("chat:")}>
-                <Chat id={route.slice(5)} onBack={back()} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} onLeave={() => (stack.routes().length > 1 ? stack.pop() : undefined)} onSwap={(id) => stack.setRoutes(stack.routes().map((r, i) => (i === index() ? (`chat:${id}` as Route) : r)))} onCrew={() => (crewFits() ? hidePane("crew", false) : stack.push(`crew:${route.slice(5)}`))} onMove={(id) => stack.setRoutes(stack.routes().includes(`chat:${id}`) ? stack.routes().filter((r) => r !== route) : stack.routes().map((r) => (r === route ? (`chat:${id}` as Route) : r)))} />
+                <Chat id={route.slice(5)} onBack={back(route)} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} onLeave={() => (stack.routes().length > 1 ? stack.pop() : undefined)} onSwap={(id) => stack.setRoutes(stack.routes().map((r, i) => (i === index() ? (`chat:${id}` as Route) : r)))} onCrew={() => (crewFits() ? hidePane("crew", false) : stack.push(`crew:${route.slice(5)}`))} onMove={(id) => stack.setRoutes(stack.routes().includes(`chat:${id}`) ? stack.routes().filter((r) => r !== route) : stack.routes().map((r) => (r === route ? (`chat:${id}` as Route) : r)))} />
               </If>
               <If when={route === "waiting"}>
-                <Waiting onBack={back()} onOpen={(id) => (wide() ? show(`chat:${id}`) : stack.push(`chat:${id}`))} />
+                <Waiting onBack={back(route)} onOpen={(id) => (wide() ? show(`chat:${id}`) : stack.push(`chat:${id}`))} />
               </If>
               <If when={route.startsWith("crew:")}>
                 <Crew id={route.slice(5)} onBack={() => stack.pop()} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} />
