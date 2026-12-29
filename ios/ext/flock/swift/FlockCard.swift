@@ -5,6 +5,11 @@
 // work. Nothing moves but the system's own clock. News older than half an hour says how old it is.
 import SwiftUI
 
+extension Color {
+  static let needs = Color(red: 1, green: 0.62, blue: 0.04)
+  static let work = Color(red: 0.04, green: 0.52, blue: 1)
+}
+
 /// The app's words are English, and so are the times between them, whatever the phone speaks.
 let english = Locale(identifier: "en_US")
 
@@ -33,7 +38,8 @@ struct Collie: View {
   let state: FlockState
   let old: Bool
   let size: CGFloat
-  private var name: String { old ? "sleep" : state.needs > 0 ? "alert" : state.working > 0 ? "work" : "happy" }
+  /// (iOS leaves a picture out of the island's smallest form when it has too many pixels: a small one there.)
+  private var name: String { (old ? "sleep" : state.needs > 0 ? "alert" : state.working > 0 ? "work" : "happy") + (size < 30 ? "-small" : "") }
   var body: some View {
     (Self.picture(name) ?? Image(systemName: "dog.fill")).resizable().scaledToFit()
       .frame(width: size, height: size)

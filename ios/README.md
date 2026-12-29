@@ -100,3 +100,7 @@ nsh publish ios --testflight-only <the .ipa>
 ```
 
 `store.ios.usesNonExemptEncryption` is `false`: the app uses encryption only to protect its own connection, which is exempt. Confirm this for your own export situation before you upload.
+
+## Design
+
+[DESIGN.md](DESIGN.md) has the rules, `src/ui/` the parts, and `test/Gallery.tsx` shows every part in each state. `scripts/cards.sh <folder>` draws the lock screen's card and the Dynamic Island in every state, on the Mac. `src/lib/status.ts` is the Mac app's own file: change it there and copy it.

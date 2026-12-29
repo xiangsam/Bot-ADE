@@ -11,6 +11,7 @@ import { forgetMac, macName, macs, type Mac } from "../store";
 import { TopFade } from "../ui/Fade";
 import { Segmented } from "../ui/Segmented";
 import { ActionRow, groupFingerprint, Header, InfoRow, NavRow, Section, SwitchRow } from "../ui/kit";
+import { type } from "../ui/type";
 
 const stateWord = (m: Mac) => (m.status().state === "online" ? "Online" : m.status().state === "connecting" ? "Connecting" : "Offline");
 
@@ -18,7 +19,7 @@ const openSystem = () => void AppSettings.open().catch(() => {});
 
 /** What each choice tells, in one line under it. */
 const TELLS: Record<Level, string> = {
-  off: "They go through Apple with names only, never what an agent says.",
+  off: "Apple relays them, but never a command or a reply.",
   needs: "Approvals, choices, errors and reminders.",
   all: "What needs you, and when work finishes.",
 };
@@ -28,7 +29,7 @@ function NotifySection() {
   /** Why none come though they are on, when a Mac can't send them. */
   const missing = () => {
     const m = now() === "off" ? undefined : macs().find((x) => refusals()[x.key]);
-    return m && (refusals()[m.key] === "other_app" ? `${macName(m)}'s push certificate is for another app.` : `${macName(m)} needs a push certificate: Settings ▸ Phone there.`);
+    return m && (refusals()[m.key] === "other_app" ? `${macName(m)}'s push certificate is for another app.` : `${macName(m)} needs a push certificate, in its Settings ▸ Phone.`);
   };
   const choose = async (l: Level) => {
     if (!(await setLevel(l)) && allowed() === "denied") openSystem();
@@ -37,14 +38,14 @@ function NotifySection() {
   return (
     <>
       <If when={allowed() !== "none"}>
-        <Section title="Notifications" label="Notifications" footer={allowed() === "denied" ? `Turned off in the ${DEVICE}'s Settings.` : (missing() ?? TELLS[now()])}>
+        <Section title="Notifications" label="Notifications" footer={allowed() === "denied" ? "Turned off in iOS Settings." : (missing() ?? TELLS[now()])}>
           <View class="p-2.5">
             <Segmented label="Notifications" value={now()} onChange={(l) => void choose(l)} options={[{ value: "off", label: "Off" }, { value: "needs", label: "Needs You" }, { value: "all", label: "Everything" }]} />
           </View>
         </Section>
       </If>
       <If when={cardSupport() !== "none"}>
-        <Section label="Lock screen" footer={off() ? `Live Activities are off in the ${DEVICE}'s Settings.` : undefined}>
+        <Section label="Lock screen" footer={off() ? "Live Activities are off in iOS Settings." : undefined}>
           <SwitchRow label="Show on Lock Screen" on={wants().card && !off()} onChange={(card) => (off() ? openSystem() : setWants({ card }))} />
         </Section>
       </If>
@@ -70,7 +71,7 @@ export function Settings(props: { onBack?: () => void; onPair: () => void; onMac
             <Segmented label="Appearance" value={appearance()} onChange={setAppearance} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
           </View>
         </Section>
-        <Text class="px-8 pb-4 pt-4 text-center text-[13px] text-faint">{`Shepherd ${appInfo().version ?? ""} (${appInfo().build ?? ""})`}</Text>
+        <Text class={`${type.note} px-8 py-4 text-center text-faint`}>{`Shepherd ${appInfo().version ?? ""} (${appInfo().build ?? ""})`}</Text>
       </Scroll>
     </View>
   );
@@ -119,12 +120,11 @@ function MacDetails(props: { mac: Mac; onGone: () => void }) {
   };
   return (
     <>
-      <Section title="Connection" label="Connection">
+      <Section title="Connection" label="Connection" footer="End-to-end encrypted: the relay can't read it.">
         <InfoRow label="Status" value={props.mac.status().state === "offline" ? (props.mac.status().error ?? "Offline") : stateWord(props.mac)} />
-        <InfoRow label="Relay" value={rec().relay.endpoint} />
-        <InfoRow label="Relay encryption" value={rec().relay.useTls ? "TLS" : "No TLS"} last />
+        <InfoRow label="Relay" value={rec().relay.endpoint} last />
       </Section>
-      <Section title="Pairing" label="Pairing" footer="Both should match what the Mac shows in Settings ▸ Phone.">
+      <Section title="Pairing" label="Pairing" footer="Both match what the Mac shows in Settings ▸ Phone.">
         <InfoRow label="Fingerprint" value={fp()} mono />
         <InfoRow label={`This ${DEVICE}`} value={rec().device.id} mono last />
       </Section>

@@ -23,8 +23,3 @@ struct FlockState: Codable, Hashable {
   /// What a press beside them opens.
   var link: String?
 }
-
-extension Color {
-  static let needs = Color(red: 1, green: 0.62, blue: 0.04)
-  static let work = Color(red: 0.04, green: 0.52, blue: 1)
-}

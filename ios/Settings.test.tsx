@@ -14,7 +14,7 @@ test("the paired Mac, then Forget This Mac", async () => {
   await app.press("label:Studio, Online");
   await app.waitFor("label:Pairing");
   expect(app.texts()).toContain("relay.example.net:7440");
-  expect(app.texts()).toContain("No TLS");
+  expect(app.texts()).toContain("End-to-end encrypted: the relay can't read it.");
   expect(app.texts().some((t) => t.startsWith("5164 3eac 9777 b63a"))).toBe(true);
   expect(app.texts()).toContain("d_0a1b2c3d");
   expect(app.texts()).toContain("Online");
