@@ -3131,9 +3131,9 @@ export const goesBack = (a: { provider: string; state: string } | undefined) => 
 
 /** Answer a prompt card. `option` lets the core re-read an arrow menu before moving. */
 /** Presses a prompt option's keys; `text`, for a row that takes a typed answer, follows with Return.
- * `question`: the card's, so that the core refuses when another is up by now. */
-export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) =>
-  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text, question }), id);
+ * `card`: the one it answers, so that the core refuses when another is up by now. */
+export const pressKeys = (id: string, keys: string[], option?: string, text?: string, card?: { id?: string; question: string } | null) =>
+  run("Couldn't answer", () => core.call("agents.keys", { id, keys, option, text, question: card?.question, ask: card?.id }), id);
 // ---- whole tool outputs (a chat row carries the first 4,000 characters) -------
 const fullOutputs = signal<Record<string, string>>({});
 export const fullOutputOf = (agent: string, item: string): string | undefined => fullOutputs()[`${agent}\n${item}`];

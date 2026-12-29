@@ -55,7 +55,7 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
     const now = props.card();
     if (last && JSON.stringify(last) === JSON.stringify(now)) return;
     // (A tick redraws the card: the same question.)
-    if (!last || !sameQuestion(last.question, now.question)) {
+    if (!last || !sameQuestion(last.question, now.question) || (last.id && now.id && last.id !== now.id)) {
       tapAsked();
       whole.set(false);
       turn++;
@@ -77,7 +77,8 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
   const approval = computed(() => approvalOf(card(), kind()));
   const answer = async (o: { label: string; keys: string[] }, text?: string) => {
     if (answered() || off()) return;
-    const question = card().question;
+    const asked = { id: card().id, question: card().question };
+    const { question } = asked;
     const id = props.agent().id;
     const at = turn;
     const failures = failedTicks;
@@ -86,7 +87,7 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
     tapSent();
     // (After the ticks, those pressed twice too. One that didn't go is no answer to send: it has said so.)
     await Promise.all(ticking);
-    const r = await inLine(async () => (failures !== failedTicks || at !== turn ? undefined : await pressKeys(id, o.keys, o.label, text, question)));
+    const r = await inLine(async () => (failures !== failedTicks || at !== turn ? undefined : await pressKeys(id, o.keys, o.label, text, asked)));
     if (at === turn) sending = false;
     if (r !== undefined) {
       if (untracked(() => answerOf(id, question))) setAnswer(id, undefined);
@@ -108,7 +109,7 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
     setTick(label, { on, busy: true });
     while (at === turn && untracked(ticks)[label] && untracked(ticks)[label].on !== there) {
       const now = last!.options.find((x) => x.label === label) ?? o;
-      const r = await inLine(async () => (at !== turn ? undefined : pressKeys(id, now.keys, label, undefined, last!.question)));
+      const r = await inLine(async () => (at !== turn ? undefined : pressKeys(id, now.keys, label, undefined, last)));
       if (at !== turn) return;
       if (r === undefined) {
         // (pressKeys has said why.)
@@ -135,8 +136,8 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
       }
       // (A row without a box: the CLI's own to open.)
       tapChoice();
-      const [id, question] = [props.agent().id, card().question];
-      return void inLine(() => pressKeys(id, o.keys, o.label, undefined, question)).then((r) => r === undefined && tapRefused());
+      const [id, asked] = [props.agent().id, { id: card().id, question: card().question }];
+      return void inLine(() => pressKeys(id, o.keys, o.label, undefined, asked)).then((r) => r === undefined && tapRefused());
     }
     if (o.input) {
       const x = typing();

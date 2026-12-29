@@ -561,6 +561,8 @@ export class Session {
   /** Background rows that are no longer waited for: "gone", its command ended without a word; "server", it
    * listens on a port and goes on (see lookBehind). */
   behindIs = new Map<string, "gone" | "server">();
+  /** The question answered last: its id is used up (see numbered). */
+  spent?: { id: string; question: string; at: number };
   /** What it was last seen to wait for, and when (see waitsFor). */
   waited?: { at: number; for: WaitsFor };
   /** What its view last said of that. */
@@ -760,6 +762,8 @@ export function standsFor(v: Pick<AgentView, "state" | "waiting" | "waitsFor" | 
   const what = w && `${w.n > 1 ? `${w.n} ${w.kind === "shell" ? "shells" : "sub-agents"}` : w.kind === "shell" ? "a shell" : "a sub-agent"}: ${w.title}`;
   return { state: "waiting", ...(what ? { waitsOn: what } : {}), note: v.provider === "claude" || v.provider === "pi" ? WAITING_NOTE : RUNS_NOTE };
 }
+/** An answered question may stay on the CLI's screen this long. */
+const SPENT_LINGERS_MS = 1500;
 /** A background shell counts as work its agent waits for this long. */
 const HELPER_SHELL_MS = 10 * 60_000;
 /** How often the processes under the agents' CLIs are looked at, while one waits for a command. */
@@ -2077,12 +2081,28 @@ export class AgentManager extends EventEmitter {
       if (s.provider === "agy" && agyAwaitsPlan(s.term.status)) card = s.planAside ? null : agyPlan((s.planId ??= randomBytes(4).toString("hex")));
       if (card && (await this.trusted(s, card))) card = null;
       const before = JSON.stringify(s.prompt);
+      card = this.numbered(s, card);
       s.prompt = card;
       if (JSON.stringify(card) !== before) this.markDirty(s.id);
     } catch {
     } finally {
       s.reading = false;
     }
+  }
+
+  /** `card` with the id of its asking: kept while the same question stays up, another once it was answered,
+   * whatever its words ("Do you want to make this edit to a.ts?" comes again for the next edit). */
+  private numbered(s: Session, card: PromptCard | null, now = Date.now()): PromptCard | null {
+    if (!card) return null;
+    const spent = s.spent;
+    const lingers = !!spent && now - spent.at < SPENT_LINGERS_MS && sameQuestion(spent.question, card.question);
+    // (Answered a moment ago and still on the screen: the old one, until the CLI has drawn over it.)
+    if (lingers) {
+      setTimeout(() => void this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus), spent.at + SPENT_LINGERS_MS - now + 50).unref?.();
+      return { ...card, id: spent.id };
+    }
+    const up = s.prompt?.id && s.prompt.id !== spent?.id && sameQuestion(s.prompt.question, card.question) ? s.prompt.id : undefined;
+    return { ...card, id: up ?? randomBytes(4).toString("hex") };
   }
 
   /** Whether `card` asks to trust the folder Shepherd started this Claude Code in: answered yes, and shown
@@ -4228,7 +4248,7 @@ export class AgentManager extends EventEmitter {
       const sel = card?.options.find((o) => o.selected)?.label;
       if (sel) r.choice = sel;
       if (!s.prompt && card && !r.byUser) {
-        s.prompt = card;
+        s.prompt = this.numbered(s, card);
         this.markDirty(s.id);
       }
       return;
@@ -4284,15 +4304,23 @@ export class AgentManager extends EventEmitter {
   /** Answer the prompt on screen (`option`), or press keys. Answers go in one at a time, each only
    * into the question it was given for: a second press must not answer the one that comes next. */
   /** `question`: the one the answer was given to, as its card showed it. Another is up by now (answered
-   * elsewhere, a slow link): refused, so a "Yes" never reaches a command nobody saw. */
-  async keys(id: string, keys: string[], option?: string, text?: string, question?: string) {
+   * elsewhere, a slow link): refused, so a "Yes" never reaches a command nobody saw. `ask`: its id, as the
+   * next one may have the same words. */
+  async keys(id: string, keys: string[], option?: string, text?: string, question?: string, ask?: string) {
     const s = this.need(id);
+    const current = () => {
+      if (!ask || (ask !== s.spent?.id && (!s.prompt?.id || ask === s.prompt.id))) return;
+      void this.refreshPrompt(s, !PROVIDERS[s.provider].reportsStatus);
+      throw staleQuestion();
+    };
+    current();
     if (isAgyPlan(s.prompt) && (!question || sameQuestion(s.prompt.question, question))) return this.answerPlan(s, s.prompt, keys, option, text);
     if (question && !option && s.rewinding && !(s.prompt && sameQuestion(s.prompt.question, question))) throw staleQuestion();
     if ((!option && !question) || s.rewinding) return this.keysNow(id, keys, option, text);
     const before = s.answering;
     const mine = (async () => {
       await before?.catch(() => {});
+      current();
       if (option) return this.keysNow(id, await this.keysFor(s, option, question), option, text);
       await this.stillAsks(s, question!);
       return this.keysNow(id, keys, option, text);
@@ -4393,7 +4421,13 @@ export class AgentManager extends EventEmitter {
     // Ticking a checkbox of a multi-select question keeps the card (it stays up while the CLI
     // redraws the tick); anything else answers it.
     const tick = !!s.prompt?.submit && !!option && option !== s.prompt.submit.label && s.prompt.options.some((o) => o.label === option);
-    const r = await hc.call("terminal.keys", { terminal: s.term.address, keys });
+    // (Used up as it goes: a second answer to it, from another device, is refused.)
+    const had = s.spent;
+    if (!tick && s.prompt?.id) s.spent = { id: s.prompt.id, question: s.prompt.question, at: Date.now() };
+    const r = await hc.call("terminal.keys", { terminal: s.term.address, keys }).catch((e: any) => {
+      s.spent = had;
+      throw e;
+    });
     // A typed answer: the keys opened its row for typing; the text goes in with Return. Forced,
     // since herdr-core won't type into a dialog unasked (here that is the point).
     if (text) {
@@ -8014,7 +8048,7 @@ const stillText = (q: string) => q.replace(/^[^\p{L}\p{N}$]+/gmu, "").replace(/\
 const staleQuestion = () => new HcError("That question is no longer on screen.", "stale_prompt");
 /** A question and its options in a few characters: the same while it only redraws. */
 export function questionKey(p: PromptCard): string {
-  return createHash("sha256").update([stillText(p.question), ...p.options.map((o) => o.label), ...(isAgyPlan(p) ? p.options[0]!.keys : [])].join("\n")).digest("hex").slice(0, 8);
+  return createHash("sha256").update([stillText(p.question), ...(p.id ? [p.id] : []), ...p.options.map((o) => o.label), ...(isAgyPlan(p) ? p.options[0]!.keys : [])].join("\n")).digest("hex").slice(0, 8);
 }
 
 /** A planned resume: not yet, send now, or too long past to send (over 12 hours: ADE was closed). */

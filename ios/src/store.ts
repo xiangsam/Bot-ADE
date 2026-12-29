@@ -1194,7 +1194,8 @@ function settleAct(a: Agent) {
 }
 /** Stops its turn. */
 export const interrupt = (id: string) => acting("stop", id, () => run("Couldn't stop", id, async (api) => (await api.interrupt(id)) ?? null));
-export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => run("Couldn't answer", id, (api) => api.pressKeys(id, keys, option, text, question));
+/** `card`: the one it answers, so that the Mac refuses when it was answered elsewhere or another is up. */
+export const pressKeys = (id: string, keys: string[], option?: string, text?: string, card?: { id?: string; question: string }) => run("Couldn't answer", id, (api) => api.pressKeys(id, keys, option, text, card?.question, card?.id));
 export const stopAgent = (id: string) => run("Couldn't stop", id, (api) => api.stop(id));
 export const resumeAgent = (id: string) => acting("resume", id, () => run("Couldn't resume", id, async (api) => (await api.resume(id)) ?? null));
 /** Once this chat is no longer the open one (its page may still be sliding away). */

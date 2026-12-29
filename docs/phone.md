@@ -139,7 +139,7 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 | `agents.list` | | `Agent[]` (as `app/src/lib/core.ts` declares it) |
 | `agents.create` | `{provider: "claude"\|"codex"\|"pi", cwd?, prompt?, title?, model?, mode?, effort?, fast?, worktree?: {branch?, base?, name?}, scratch?, machine?}` | `Agent`. `machine` is a machine's slug (absent or `"local"`: this Mac); `cwd` is a path there. `scratch: true` needs no `cwd`. Modes and efforts are those `providers.modes` / `providers.efforts` list. |
 | `agents.send` | `{id, text, mid?}` | `null`. `mid`: the message's own id (8–64 of `\w-`): sent again under it, it goes only if it hadn't. |
-| `agents.keys` | `{id, keys: string[], option?: number, text?}` | `null`: answers the agent's `prompt` card, with an option's `keys` (and `text` for an input row). |
+| `agents.keys` | `{id, keys: string[], option?: string, text?, question?, ask?}` | `null`: answers the agent's `prompt` card, with an option's `keys` and label (and `text` for an input row). `question` and `ask` are the card's `question` and `id`: refused when that one was answered or another is up, also one with the same words. |
 | `agents.queue` | `{id, text, mid?}` | |
 | `agents.unqueue` | `{id, key}` | |
 | `agents.sendQueued` | `{id, key}` | |

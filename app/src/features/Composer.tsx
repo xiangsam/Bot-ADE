@@ -157,7 +157,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   let hadCard = !!props.card;
   let lastKey = props.card ? JSON.stringify(props.card) : "";
   // The question and its options, without what else a redraw changes (a hint line, the selected row).
-  const askedBy = (c: Card) => JSON.stringify([c.question, c.options.map((o) => o.label)]);
+  const askedBy = (c: Card) => JSON.stringify([c.id, c.question, c.options.map((o) => o.label)]);
   let lastAsked = props.card ? askedBy(props.card) : "";
   effect(() => {
     const key = props.card ? JSON.stringify(props.card) : "";
@@ -190,7 +190,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
     typingRow.set(null);
     answeredKey = JSON.stringify(props.card);
     answeredAt.set(props.agent.id, Date.now());
-    pressKeys(props.agent.id, o.keys, o.label, text, card()?.question).then((r) => {
+    pressKeys(props.agent.id, o.keys, o.label, text, card()).then((r) => {
       // The keys never reached the CLI: let the user try again.
       if (r === undefined) {
         answered.set(false);
@@ -223,7 +223,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
   const toggle = (o: Card["options"][number]) => {
     if (inert()) return;
     toggled.set({ ...toggled(), [o.label]: !isChecked(o) });
-    void pressKeys(props.agent.id, o.keys, o.label, undefined, card()?.question).then((r) => {
+    void pressKeys(props.agent.id, o.keys, o.label, undefined, card()).then((r) => {
       // The keys never reached the CLI: the tick goes back to what its screen shows.
       if (r === undefined) {
         const t = { ...toggled() };
@@ -453,7 +453,7 @@ export function PromptCard(props: { agent: Agent; card: Card | null | undefined;
               chosen.set(null);
               answeredKey = JSON.stringify(props.card);
               answeredAt.set(props.agent.id, Date.now());
-              void pressKeys(props.agent.id, ["esc"], undefined, undefined, card()?.question).then((r) => {
+              void pressKeys(props.agent.id, ["esc"], undefined, undefined, card()).then((r) => {
                 if (r === undefined) {
                   answered.set(false);
                   answeredKey = "";

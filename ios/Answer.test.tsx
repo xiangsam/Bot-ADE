@@ -32,6 +32,23 @@ test("yes, always and no as each CLI words them stand side by side; anything els
   expect(approvalOf({ ...card("Yes", "No"), submit: { label: "Submit", keys: ["enter"] } }, "command")).toBe(undefined);
 });
 
+test("the same words asked again are a new question: answerable, and answered as itself", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play asks again");
+  await app.press("label:/^Agents(, needs you)?$/");
+  await app.press("label:Deploy the site, Needs you");
+  await app.waitFor("label:The agent asks");
+  await app.press("label:Yes");
+  const keys = () => JSON.parse(app.texts().find((t) => t.startsWith("keys: "))!.slice(6));
+  await app.waitUntil(() => keys()?.ask === "first");
+  // The next one, in the same words, comes in its place at once.
+  await app.press("Play asks again");
+  await app.waitUntil(() => app.enabled("label:Yes"));
+  await app.press("label:Yes");
+  await app.waitUntil(() => keys()?.ask === "second");
+});
+
 test("a long command shows its first lines, and how many there are", () => {
   expect(shortCommand("$ npm test")).toBe(undefined);
   const long = shortCommand(Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n"))!;

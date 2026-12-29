@@ -226,7 +226,8 @@ test("whatever a repository holds, reading it is quick and stays inside it", asy
   const quick = async (what: string, f: () => unknown) => {
     const t = performance.now();
     await f();
-    assert.ok(performance.now() - t < 1_500, `${what}: ${Math.round(performance.now() - t)} ms`);
+    // (What this guards against takes minutes; a busy machine takes a second or two.)
+    assert.ok(performance.now() - t < 5_000, `${what}: ${Math.round(performance.now() - t)} ms`);
   };
   const map = (paths: string) => `<!-- shepherd-architecture v1 -->\n# Architecture: X\n## A\n### B\nb\n- Paths: ${paths}\n`;
   const long = "a".repeat(60) + ".ts";

@@ -22,6 +22,7 @@ export function Controls() {
       <Text class="text-[1px] opacity-0">{`paired: ${pairedWith() ?? "-"}`}</Text>
       <Control label="Play offline" run={() => mac?.goOffline()} />
       <Control label="Play an older Studio" run={() => fakes.Studio && (fakes.Studio.old = true)} />
+      <Control label="Play asks again" run={() => mac?.asksAgain()} />
       <Control label="Play plan" run={() => mac?.plan()} />
       <Control label="Play online" run={() => mac?.goOnline()} />
       <Control label="Play stream a1" run={() => mac?.stream("a1")} />

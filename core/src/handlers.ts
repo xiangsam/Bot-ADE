@@ -87,7 +87,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     // The user's message to Shepherd's General thread takes the other threads' latest with it.
     // (A CLI's own command, like /compact, says nothing to a swarm.)
     "agents.send": (p, c) => (/^\s*\/(?!(?:tmp|usr|etc|var|opt|home|bin|dev|private)\b)[\w:-]+(?:\s|$)/.test(String(p.text ?? "")) ? user(c) : wrote(c, p.id), sends.run(String(p.id), p.mid, () => (c.via === "app" ? mgr.sendFed(String(p.id), String(p.text ?? ""), strings(p.images)) : mgr.send(p.id, p.text, strings(p.images))))),
-    "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined, typeof p.question === "string" ? p.question : undefined)),
+    "agents.keys": (p, c) => (user(c), mgr.keys(p.id, p.keys, p.option, typeof p.text === "string" && p.text.trim() ? p.text : undefined, typeof p.question === "string" ? p.question : undefined, typeof p.ask === "string" ? p.ask : undefined)),
     "agents.cycleMode": (p) => mgr.cycleMode(String(p.id)),
     "agents.setMode": (p) => mgr.setMode(String(p.id), String(p.mode)),
     // Effort (Claude Code's /effort), /goal, and Codex's Plan mode: typed into the CLI as a message is.

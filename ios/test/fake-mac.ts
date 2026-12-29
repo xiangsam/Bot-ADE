@@ -202,6 +202,11 @@ export class FakeMac implements MacLink {
     this.emit("link.open", null);
   }
   /** An Antigravity agent whose plan waits for approval. */
+  /** The same question again, as another asking: an edit of the same file, then the next one. */
+  asksAgain() {
+    const again = this.#agent("a2").prompt?.id === "first";
+    this.#update("a2", { state: "blocked", prompt: { ...PROMPT, id: again ? "second" : "first" } });
+  }
   plan() {
     this.agents.push(agent({ id: "a4", title: "Release script", provider: "agy", providerLabel: "Antigravity" }));
     this.#update("a4", { state: "blocked", statusMsg: "Approve plan", prompt: { question: "Approve this plan?", options: [{ label: "Approve and start", keys: ["plan:approve"] }, { label: "Ask for changes", keys: ["plan:change"], input: true }] } });
@@ -378,6 +383,8 @@ export class FakeMac implements MacLink {
             setTimeout(() => this.#update(id, { prompt: { ...card, options: card.options.map((o) => (o.label === p.option ? { ...o, checked: !o.checked } : o)) } }), 150);
             return null;
           }
+          // (One with an id stays up until the next comes in its place: asksAgain.)
+          if (card?.id) return null;
           setTimeout(() => this.#update(id, { state: "working", prompt: null, statusMsg: undefined }), 20);
           return null;
         }

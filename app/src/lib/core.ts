@@ -24,6 +24,8 @@ export interface PromptOption {
 }
 
 export interface PromptCard {
+  /** Which asking this is: the same words asked again are another. An answer says it back (`ask`). */
+  id?: string;
   question: string;
   options: PromptOption[];
   hint?: string;
