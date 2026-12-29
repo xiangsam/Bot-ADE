@@ -35,6 +35,8 @@ import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, routineNote,
 import { forget, remember, shownChange, undo as undoChange, CHANGES_KEPT } from "./memory.ts";
 import { firstDay, gist, noteRoutine, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
 import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
+import { listening } from "./ports.ts";
+import { processes, under } from "./running.ts";
 import { cleanModels, COORDINATOR, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
 import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
 import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
@@ -260,6 +262,13 @@ export interface AgentTask {
   sub?: string;
 }
 
+export interface WaitsFor {
+  kind: "agent" | "shell";
+  title: string;
+  n: number;
+  sinceMs?: number;
+}
+
 export interface AgentView {
   id: string;
   terminal: string;
@@ -334,8 +343,12 @@ export interface AgentView {
   /** Its sub-agents and background shells: those running, and those that ended since its last
    * message (at most TASKS_SHOWN, the latest). `sub`: the sub-agent's chat ref. */
   tasks?: AgentTask[];
-  /** Claude Code has replied, but goes on by itself once its background helpers report. */
+  /** Claude Code has replied, but goes on by itself once its background helpers report. For Shepherd's news,
+   * which a long shell doesn't hold back for ever; how the agent stands is `waitsFor`'s to say. */
   waiting?: boolean;
+  /** Its turn is over, but something it started runs on, however long: it isn't finished. Of any provider;
+   * never a server, which nobody waits for. `n` of that kind; the title of the one that began first. */
+  waitsFor?: WaitsFor;
   /** How full the model's context is, from the transcript. */
   usage?: Usage;
   /** Claude Code: the model a /model chose since its last reply (which names its model in `usage`). */
@@ -543,6 +556,17 @@ export class Session {
   trusting?: { terminal: string; tries: number; at: number };
   /** Names the plan that waits, on its card. */
   planId?: string;
+  /** Background rows that are no longer waited for: "gone", its command ended without a word; "server", it
+   * listens on a port and goes on (see lookBehind). */
+  behindIs = new Map<string, "gone" | "server">();
+  /** What it was last seen to wait for, and when (see waitsFor). */
+  waited?: { at: number; for: WaitsFor };
+  /** What its view last said of that. */
+  waitedSaid?: string;
+  /** The processes under its CLI, as last looked: when each began. */
+  procs?: { at: number; starts: number[] };
+  /** Its terminal's own process: background commands run under it. */
+  root?: { terminal: string; pid?: number };
   /** When a background helper of Claude Code's was last seen running (see waitsOnHelpers). */
   helperMs?: number;
   /** At rest since then with its last reply not read yet. */
@@ -688,6 +712,7 @@ export class Session {
   clearChat() {
     this.items.clear();
     this.tasks.clear();
+    this.behindIs.clear();
     this.toolCount = 0;
     this.order = [];
     this.pos.clear();
@@ -724,8 +749,30 @@ export const SNOOZE_IDLE_DEFAULT = 240;
 export const SNOOZE_SHEPHERD_DONE = 10;
 /** What the bot reads of a worker that only waits on its own helpers. */
 const WAITING_NOTE = "It waits for its own background helpers and goes on by itself when they report: not finished yet. Leave it be.";
+/** One whose CLI isn't woken by what it started (Codex, agy). */
+const RUNS_NOTE = "What it started in the background still runs: not finished yet. Its CLI doesn't go on by itself when that ends; message it then if there is more to do.";
+/** How an agent stands, as the bot reads it: `state`, and what it waits for once its own turn is over. */
+export function standsFor(v: Pick<AgentView, "state" | "waiting" | "waitsFor" | "provider">): { state: string; waitsOn?: string; note?: string } {
+  const w = v.waitsFor;
+  if (!w && !v.waiting) return { state: v.state };
+  const what = w && `${w.n > 1 ? `${w.n} ${w.kind === "shell" ? "shells" : "sub-agents"}` : w.kind === "shell" ? "a shell" : "a sub-agent"}: ${w.title}`;
+  return { state: "waiting", ...(what ? { waitsOn: what } : {}), note: v.provider === "claude" || v.provider === "pi" ? WAITING_NOTE : RUNS_NOTE };
+}
 /** A background shell counts as work its agent waits for this long. */
 const HELPER_SHELL_MS = 10 * 60_000;
+/** How often the processes under the agents' CLIs are looked at, while one waits for a command. */
+const BEHIND_LOOK_MS = 30_000;
+/** A background command this young is taken at its word: it may not have begun. */
+const BEHIND_YOUNG_MS = 60_000;
+/** One that listens on a port after this long is a server, whatever its command's name (a test's own server
+ * ends with the test). */
+const BEHIND_SERVER_MS = 10 * 60_000;
+/** Where its process can't be looked for, a command is waited for this long at most. */
+const BEHIND_BLIND_MS = 6 * 3600_000;
+/** A sub-agent that writes nothing has stopped, unless a command it may be waiting for runs: this long at most. */
+const SUB_QUIET_MS = 15 * 60_000;
+const SUB_QUIET_MAX_MS = 2 * 3600_000;
+const TESTS = /\b(?:tests?|spec|e2e|playwright|cypress|pytest|bench(?:mark)?|build|ci)\b/i;
 /** After its last helper ends, an agent has this long to take its turn up again. */
 const HELPER_GRACE_MS = 6_000;
 /** A CLI that hasn't reported in this long after its start is typed into anyway. */
@@ -1679,7 +1726,7 @@ export class AgentManager extends EventEmitter {
       // The CLI it ran in ended, and this one resumed the conversation.
       else if (since && since < (s.term.created_ms ?? 0)) stop(row, "The CLI ended before its sub-agent finished");
       // (No transcript of its own to be found: its age.)
-      else if (Math.min(s.subagents!.quietMs(call) ?? age, since ? age : Infinity) > 15 * 60_000) stop(row, "Its sub-agent stopped writing for 15 minutes");
+      else if (((quiet) => quiet > SUB_QUIET_MS && !this.runsSince(s, Date.now() - quiet, quiet))(Math.min(s.subagents!.quietMs(call) ?? age, since ? age : Infinity))) stop(row, "Its sub-agent stopped writing for 15 minutes");
     }
     // A sub-agent's state is in the agent's view too (its tasks).
     if (changed.some((c) => c.kind === "tool" && was.get(c.id) !== c.status && s.tasks.has(c.id))) this.markDirty(s.id);
@@ -2198,6 +2245,7 @@ export class AgentManager extends EventEmitter {
       todos: this.todosOf(s),
       tasks: this.tasksOf(s),
       waiting: this.waitsOnHelpers(s) || undefined,
+      waitsFor: this.waitsFor(s),
       plan: (s.provider === "codex" && s.planNow) || undefined,
       cwd: s.term.cwd,
       realCwd: s.term.cwd && realSoon(s.term.cwd) !== s.term.cwd ? realSoon(s.term.cwd) : undefined,
@@ -2546,6 +2594,16 @@ export class AgentManager extends EventEmitter {
       this.markDirty(s.id);
     }
     for (const s of this.sessions.values()) {
+      const on = this.waitsNow(s, now);
+      if (on) s.waited = { at: now, for: on };
+      else if (s.waited && this.viewState(s) === "working") s.waited = undefined;
+      const said = JSON.stringify(this.waitsFor(s, now));
+      if (said === s.waitedSaid) continue;
+      s.waitedSaid = said;
+      this.markDirty(s.id);
+    }
+    void this.lookBehind(now);
+    for (const s of this.sessions.values()) {
       if (s.provider !== "claude") continue;
       if (this.helperRuns(s, now)) s.helperMs = now;
       s.owesMs = s.projector?.owesReply && this.viewState(s) !== "working" ? (s.owesMs ?? now) : undefined;
@@ -2554,6 +2612,117 @@ export class AgentManager extends EventEmitter {
       s.helperWaiting = on || undefined;
       this.markDirty(s.id);
     }
+  }
+
+  /** What an agent whose turn is over still runs in the background. Its row says it runs; not counted are a
+   * server, one started before the CLI that runs now (it ended with the last), and one found to have ended. */
+  private behind(s: Session, now: number): Extract<ChatItem, { kind: "tool" }>[] {
+    const bg: Set<string> | undefined = s.provider === "claude" ? s.projector?.background : undefined;
+    // (A workflow is no task of the toolbar's, but Claude Code runs it in the background all the same.)
+    const ids = bg ? [...s.tasks, ...[...bg].filter((id) => !s.tasks.has(id))] : s.tasks;
+    const out: Extract<ChatItem, { kind: "tool" }>[] = [];
+    for (const id of ids) {
+      const it = s.items.get(id);
+      if (it?.kind !== "tool" || it.status !== "running" || s.behindIs.has(id)) continue;
+      // (Claude Code's others end with their turn, whatever their row says.)
+      if (bg && !bg.has(id)) continue;
+      const at = Math.max(Date.parse(it.ts ?? "") || 0, s.projector?.mateSince?.(id) ?? 0);
+      if (at && at < (s.term.created_ms ?? 0)) continue;
+      if (it.bg === "shell" && (neverEnds(it.detail ?? it.title) || (!s.procs && at && now - at > BEHIND_BLIND_MS))) continue;
+      out.push(it);
+    }
+    return out;
+  }
+  private waitsNow(s: Session, now: number): WaitsFor | undefined {
+    if (s.term.state !== "live" || s.prompt || !s.tasks.size && !s.projector?.background?.size) return undefined;
+    const state = this.viewState(s);
+    if (state !== "done" && state !== "idle") return undefined;
+    const all = this.behind(s, now);
+    // (Its sub-agents before its shells: they are the work.)
+    const agents = all.filter((it) => it.bg !== "shell");
+    const list = agents.length ? agents : all;
+    if (!list.length) return undefined;
+    const since = Math.min(...list.map((it) => Date.parse(it.ts ?? "") || Infinity));
+    const first = list[0]!;
+    return { kind: agents.length ? "agent" : "shell", title: first.title.replace(/^Agent · /, ""), n: list.length, ...(since < Infinity ? { sinceMs: since } : {}) };
+  }
+  /** What the agent waits for, as every view of it says (see AgentView). Most take their turn up again a
+   * moment after the last one ends: until then it isn't finished either. */
+  waitsFor(s: Session, now = Date.now()): WaitsFor | undefined {
+    const on = this.waitsNow(s, now);
+    if (on || s.prompt || !s.waited || now - s.waited.at >= HELPER_GRACE_MS) return on;
+    const state = this.viewState(s);
+    return state === "done" || state === "idle" ? s.waited.for : undefined;
+  }
+
+  private behindLookMs = 0;
+  private lookingBehind = false;
+  /** Looks whether the commands the agents wait for still run. What ends a row: Claude Code's notice or
+   * TaskStop, Codex's own record or a write_stdin, Pi's message, agy's message, and the CLI's end. Codex says
+   * nothing of one that ends after its turn, and any notice can be lost, so the rows alone would hold an
+   * agent for ever. The row itself stays as it is: that no process was found is reason enough not to
+   * wait, not to tell the user that it stopped. */
+  private async lookBehind(now: number): Promise<void> {
+    if (!this.hc || this.lookingBehind || now - this.behindLookMs < BEHIND_LOOK_MS) return;
+    const list = [...this.sessions.values()].filter((s) => s.term.state === "live" && [...s.tasks].some((id) => (s.items.get(id) as { status?: string } | undefined)?.status === "running"));
+    if (!list.length) return;
+    this.behindLookMs = now;
+    this.lookingBehind = true;
+    try {
+      const procs = await this.runningProcesses();
+      const ports = new Set<number>();
+      let asked = false;
+      for (const s of list) {
+        const terminal = s.term.address;
+        if (s.root?.terminal !== terminal) s.root = { terminal, pid: await this.hc.call("terminal.get", { terminal }).then((t: any) => t?.pid ?? undefined, () => undefined) };
+        const kids = procs && s.root.pid ? under(procs, s.root.pid) : undefined;
+        // (One that was given more to do runs anew.)
+        for (const id of s.behindIs.keys()) if ((s.items.get(id) as { status?: string } | undefined)?.status !== "running") s.behindIs.delete(id);
+        s.procs = kids && { at: now, starts: kids.map((p) => p.startMs) };
+        for (const it of this.behind(s, now)) {
+          // Shepherd's Pi tools run each in a terminal of its own.
+          if (it.term) {
+            const gone = await this.hc.call("terminal.get", { terminal: it.term }).then((t: any) => !!t?.state && t.state !== "live", (e: any) => e?.kind === "not_found");
+            if (gone) s.behindIs.set(it.id, "gone");
+            continue;
+          }
+          const at = Date.parse(it.ts ?? "") || 0;
+          if (it.bg !== "shell") {
+            if (s.provider !== "claude" && at && this.subStopped(s, it.sub?.ref, now)) s.behindIs.set(it.id, "gone");
+            continue;
+          }
+          if (!kids || !at || now - at < BEHIND_YOUNG_MS) continue;
+          // (`ps` counts whole seconds.)
+          const own = kids.filter((p) => p.startMs > at - 5_000);
+          if (!own.length) s.behindIs.set(it.id, "gone");
+          else if (now - at > BEHIND_SERVER_MS && !TESTS.test(it.detail ?? it.title)) {
+            if (!asked) for (const l of ((asked = true), await listening().catch(() => []))) if (l.pid) ports.add(l.pid);
+            if (own.some((p) => ports.has(p.pid))) s.behindIs.set(it.id, "server");
+          }
+        }
+      }
+    } catch (e: any) {
+      this.emit("log", `background commands: ${e?.message ?? e}`);
+    } finally {
+      this.lookingBehind = false;
+    }
+  }
+  private runningProcesses = processes;
+  /** A sub-agent of Codex or agy that says nothing of its end: its own transcript has long been quiet. */
+  private subStopped(s: Session, ref: string | undefined, now: number): boolean {
+    let quiet: number;
+    try {
+      const path = ref && this.subSource(s, ref).path;
+      if (!path) return false;
+      quiet = now - statSync(path).mtimeMs;
+    } catch {
+      return false;
+    }
+    return quiet > SUB_QUIET_MS && !this.runsSince(s, now - quiet, quiet);
+  }
+  /** Whether a command began under its CLI since then: what a quiet sub-agent may be waiting for. */
+  private runsSince(s: Session, since: number, quiet: number): boolean {
+    return quiet < SUB_QUIET_MAX_MS && !!s.procs?.starts.some((t) => t > since - 60_000);
   }
 
   /** Something Claude Code will hear from by itself runs in the background: a sub-agent, a teammate,
@@ -2570,7 +2739,9 @@ export class AgentManager extends EventEmitter {
     return false;
   }
 
-  /** Claude Code has replied, but takes its work up again by itself when a helper of its own reports:
+  /** (For when Shepherd hears of it, and what may be typed: a thread should still get a worker's reply after
+   * ten minutes of a build. How the agent stands, for the user, is `waitsFor`, which has no such limit.)
+   * Claude Code has replied, but takes its work up again by itself when a helper of its own reports:
    * its turn isn't the end of it. For whoever follows it (Shepherd) it is still at work; the user can
    * write to it all the same. A moment longer than the helper: Claude starts again only then. */
   waitsOnHelpers(s: Session, now = Date.now()): boolean {
@@ -7288,8 +7459,7 @@ export class AgentManager extends EventEmitter {
           id: a.id,
           title: a.title,
           harness: a.providerLabel,
-          state: a.state,
-          note: a.waiting ? WAITING_NOTE : undefined,
+          ...standsFor(a),
           unread: a.unread,
           project: a.project,
           folder: a.cwd,
@@ -7339,8 +7509,7 @@ export class AgentManager extends EventEmitter {
       id: v.id,
       title: v.title,
       harness: v.providerLabel,
-      state: v.state,
-      note: v.waiting ? WAITING_NOTE : undefined,
+      ...standsFor(v),
       folder: v.cwd,
       worktree: v.worktree ? { branch: v.worktree.branch, repo: v.worktree.repo } : undefined,
       prompt: s.prompt ? { key: questionKey(s.prompt), question: s.prompt.question, options: s.prompt.options.map((o, i) => `${i + 1}. ${o.label}`) } : undefined,

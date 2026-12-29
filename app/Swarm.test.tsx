@@ -97,7 +97,7 @@ test("← folds a swarm and goes from a worker to its coordinator, → unfolds i
 
 test("the strip says how the swarm stands and what it asks; Dismiss clears it", async () => {
   const app = await start();
-  expect(app.texts()).toContain("1 working · 2 waiting");
+  expect(app.texts()).toContain("1 working · 2 idle");
   expect(app.texts()).toContain("1/2");
   await app.press("label:Play ask");
   await app.waitFor("text:waiting for your reply");
@@ -236,13 +236,13 @@ test("leaving a folded swarm's worker, its row stays a moment: a double-click be
   await app.waitUntil(() => readout(app, "needs").includes("order: a1,x1"));
 });
 
-test("a worker whose command runs on in the background is counted as that, not as waiting", async () => {
+test("a worker whose command runs on in the background is counted as waiting, not as idle", async () => {
   const app = await start();
   await app.press("label:Play behind");
-  await app.waitFor("text:/1 in the background/");
+  await app.waitFor("text:/1 waiting/");
   await show(app);
   await app.press("text:Members");
-  await app.waitFor("text:/^In the background: npm run bench/");
+  await app.waitFor("text:/^Waiting on a shell: npm run bench/");
 });
 
 test("a big swarm takes one row, two more at most when many need the user, and stays as it was opened", async () => {

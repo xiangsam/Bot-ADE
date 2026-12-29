@@ -22,9 +22,10 @@ import { linkFolderFiles } from "../lib/filelinks";
 import { linkWorkers, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { laterCount, inTurn, jumpRequest, setInSight, agentFolders, chatFull, earlierCount, loadEarlier, workerNames, agentById, botAgent, botThreads, chatOf, chatTextClass, inboxTarget, isDecisionRead, markDecision, removeQueued, select, sendQueuedNow, setInboxTarget, setOpenDecisions, threadKind, threadTitle, toast, focusComposer } from "../store";
 import { tr } from "../lib/i18n";
+import { statusOf } from "../lib/status";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
-import { Spinner } from "../ui/Status";
+import { Spinner, StatusDot } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { expanded, toggle, askHead, AskLine, askThread, AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
@@ -608,11 +609,10 @@ function WorkerLine(props: { id: string }) {
   const a = () => agentById(props.id);
   const st = () => {
     const x = a();
-    if (!x) return { word: "Archived", dot: "bg-faint", text: "text-faint" };
-    if (x.state === "blocked") return { word: "Needs you", dot: "bg-warning", text: "text-warning-text" };
-    if (x.state === "error") return { word: "Failed", dot: "bg-destructive", text: "text-destructive" };
-    if (x.state === "working" || x.state === "starting") return { word: "Working", dot: "bg-info", text: "text-primary" };
-    return { word: x.state === "ended" ? "Ended" : "Done", dot: "bg-success", text: "text-success" };
+    if (!x) return { word: "Archived", status: undefined, text: "text-faint" };
+    const s = statusOf(x);
+    const text = { warning: "text-warning-text", destructive: "text-destructive", info: "text-primary", success: "text-success", faint: "text-muted-foreground" }[s.role];
+    return { word: tr(s.words, s.vars), status: s, text };
   };
   return (
     <View
@@ -622,7 +622,9 @@ function WorkerLine(props: { id: string }) {
       onPress={() => a() && select(props.id)}
       class="-mx-1.5 h-[24px] flex-row items-center gap-1.5 rounded-[6px] px-1.5 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <View class={`h-[6px] w-[6px] rounded-full ${st().dot}`} />
+      <If when={st().status} else={<View class="h-[6px] w-[6px] rounded-full bg-faint" />}>
+        <StatusDot status={st().status!} size={7} />
+      </If>
       <Text class={`text-[12px] font-medium ${st().text}`}>{st().word}</Text>
       <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{[a()?.title ?? props.id.slice(0, 8), a()?.state === "working" ? doingNow(a()) : undefined].filter(Boolean).join(" · ")}</Text>
       <If when={runsWith(a())}>

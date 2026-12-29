@@ -128,8 +128,12 @@ export interface Agent {
   by?: string;
   /** The project it was started for, as its thread's key. */
   workProject?: string;
-  /** Its turn is over but its helpers (sub-agents, teammates) still work. */
+  /** Its turn is over but its helpers (sub-agents, teammates) still work. From an older core this is all there
+   * is to go by; `waitsFor` says it for every CLI, and what for. */
   waiting?: boolean;
+  /** Its turn is over, but something it started still runs: it isn't finished (see lib/status.ts). `n` of that
+   * kind; the title of the one that began first. */
+  waitsFor?: { kind: "agent" | "shell"; title: string; n: number; sinceMs?: number };
   /** The swarm it is in and its name there; `quiet`: its last turn was only the swarm's business. */
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   /** One of Shepherd's threads (role "bot"): the General one (the Inbox), a project's (its key),

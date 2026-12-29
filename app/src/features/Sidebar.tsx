@@ -78,7 +78,8 @@ import { newMenuItems } from "./NewMenu";
 import { newThreadMenu, threadMenu } from "./Threads";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
-import { Spinner, stateLabel } from "../ui/Status";
+import { asksUser, isBusy, statusOf } from "../lib/status";
+import { Spinner, StatusMark } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { tip } from "../ui/Tip";
 
@@ -112,7 +113,7 @@ function teamLine(a: Agent, one: boolean): { needs: string; rest: string } | und
   const c = swarmCounts(s, agentById);
   const needs = c.needs && !agentOffline(a) ? tr("%{n}/%{of} need you", { n: c.needs, of: c.total }) : "";
   const all = tr(c.total === 1 ? "%{n} worker" : "%{n} workers", { n: c.total });
-  const doing = one ? [c.working ? tr("%{n} working", { n: c.working }) : "", c.behind ? tr("%{n} in the background", { n: c.behind }) : ""].filter(Boolean) : [];
+  const doing = one ? [c.working ? tr("%{n} working", { n: c.working }) : "", c.waiting ? tr("%{n} waiting", { n: c.waiting }) : ""].filter(Boolean) : [];
   return { needs, rest: [needs ? "" : all, ...(agentOffline(a) ? [] : doing)].filter(Boolean).join(" · ") };
 }
 const projectName = (a: Agent) => (a.scratch ? tr("No project") : (projectNameOf(repoKey(a)) ?? a.worktree?.repoName ?? a.project));
@@ -123,9 +124,10 @@ function under(a: Agent, one: boolean): string {
   if (a.role && a.role !== "bot") return detail(a).split(" · ").slice(1).join(" · ") || detail(a);
   if (agentOffline(a)) return offlineText(a);
   if (leadsSwarm(a) && swarmWorkers(a).length) return "";
-  if (a.state === "blocked") return firstLine(a.prompt?.question ?? a.statusMsg ?? undefined) || tr("Waiting for your answer");
-  if (a.state === "error") return tr("Stopped with an error");
-  if (a.state === "working" || a.state === "starting") return a.step || a.activity || tr("Working…");
+  const s = statusOf(a);
+  if (s.standing === "needs") return firstLine(a.prompt?.question ?? a.statusMsg ?? undefined) || tr("Waiting for your answer");
+  if (s.mark === "spin") return a.step || a.activity || tr("Working…");
+  if (s.busy || s.standing === "error") return tr(s.words, s.vars);
   return firstLine(a.lastText) || a.worktree?.branch || a.providerLabel;
 }
 
@@ -140,16 +142,20 @@ export const deactivateSidebar = () => setListActive(false);
 function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) {
   // As shown: a turn that just ended keeps its spinner a moment (see `shownState`).
   const a = () => steady(props.agent)!;
-  const quiet = () => !a().unread && (a().state === "idle" || a().state === "done" || a().state === "ended");
+  const status = () => statusOf(a());
+  const standing = () => status().standing;
   const live = () => a().state !== "ended";
   // Its machine away: nothing it says is current, so nothing turns or counts, and nothing that
   // needs the machine is offered on hover.
   const away = () => agentOffline(a());
-  const busy = () => a().state === "working" || a().state === "starting";
+  const busy = () => status().mark === "spin";
+  /** Its turn is over, but it isn't finished: a still sign, unless its machine is away. */
+  const still = () => status().busy && !busy() && !away() && !a().role;
+  const quiet = () => status().mark === "none" || (status().busy && !busy() && away());
   // A coordinator that rests while its swarm goes on: its row says how the swarm stands.
-  const swarm = () => (leadsSwarm(a()) && !busy() && a().state !== "blocked" && a().state !== "error" ? swarmOf(a()) : undefined);
-  const asks = () => swarmAsks(swarm()) || (swarm()?.status === "active" && swarmWorkers(a()).some((w) => w.state === "blocked" || w.state === "error"));
-  const teamBusy = () => (swarm() && swarm()!.status !== "done" && !asks() && !away() ? swarmWorkers(a()).filter((w) => w.state === "working" || w.state === "starting") : []);
+  const swarm = () => (leadsSwarm(a()) && !busy() && !asksUser(a()) ? swarmOf(a()) : undefined);
+  const asks = () => swarmAsks(swarm()) || (swarm()?.status === "active" && swarmWorkers(a()).some(asksUser));
+  const teamBusy = () => (swarm() && swarm()!.status !== "done" && !asks() && !away() ? swarmWorkers(a()).filter((w) => statusOf(w).mark === "spin") : []);
   const since = () => Math.min(...teamBusy().map((w) => w.workingSinceMs ?? clock()));
   const own = () => !asks() && !teamBusy().length;
   return (
@@ -189,16 +195,10 @@ function Trailing(props: { agent: Agent; selected: boolean; hovered: boolean }) 
       <If when={a().role === "service" && a().state !== "ended" && a().state !== "error" && a().state !== "blocked"}>
         <View class="h-[6px] w-[6px] rounded-full bg-success" />
       </If>
-      <If when={a().state === "blocked" || !!a().asks}>
-        <View class="h-[7px] w-[7px] rounded-full bg-warning" />
+      <If when={standing() === "needs" || standing() === "error" || (own() && (standing() === "new" || still()))}>
+        <StatusMark status={status()} />
       </If>
-      <If when={a().state === "error"}>
-        <View class="h-[7px] w-[7px] rounded-full bg-destructive" />
-      </If>
-      <If when={own() && !a().asks && a().unread && !busy() && a().state !== "blocked" && a().state !== "error"}>
-        <View class="h-[7px] w-[7px] rounded-full bg-success" />
-      </If>
-      <If when={own() && quiet() && !a().asks && a().role !== "service" && a().role !== "bot"}>
+      <If when={own() && quiet() && a().role !== "service" && a().role !== "bot"}>
         <Text class="text-[11px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
           {listTime(a().activityMs)}
         </Text>
@@ -261,20 +261,21 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
     const w = workerIn(a());
     return w ? `in the swarm “${w.title}”` : "";
   };
+  const status = () => statusOf(a());
   const says = () => [detail(a()), swarmWords()].filter(Boolean).join(" · ");
   /** Two lines, but Shepherd's own row and a worker's under its coordinator. */
   const tall = () => !props.nested && a().role !== "bot";
   const line = () => (tall() ? under(steady(a())!, !!selectedWorkspace()) : "");
   const workers = () => (tall() ? teamLine(a(), !!selectedWorkspace()) : undefined);
   /** The title and the machine's name whole: the row may have cut them. */
-  const whole = () => (a().role === "bot" ? tr("Shepherd's main chat") : [title(), detail(a()), [workers()?.needs, workers()?.rest].filter(Boolean).join(" · "), isRemote(a()) ? machineName(a().machine) : "", quietly(a())].filter(Boolean).join(" · "));
+  const whole = () => (a().role === "bot" ? tr("Shepherd's main chat") : [title(), detail(a()), status().busy && status().mark !== "spin" ? tr(status().words, status().vars) + (a().waitsFor?.n === 1 ? `: ${a().waitsFor!.title}` : "") : "", [workers()?.needs, workers()?.rest].filter(Boolean).join(" · "), isRemote(a()) ? machineName(a().machine) : "", quietly(a())].filter(Boolean).join(" · "));
   return (
     <View
       ref={(r: ViewRef) => (ref = r)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       role="option"
-      accessibilityLabel={`${title()}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${says()}, ${offline() && (a().state === "working" || a().state === "starting") ? "Was working" : stateLabel(a().state, a().unread)}${a().asleep ? `, ${tr("Snoozed")}` : ""}`}
+      accessibilityLabel={`${title()}, ${isRemote(a()) ? `on ${machineName(a().machine)}, ` : ""}${offline() ? `${offlineText(a())}, ` : ""}${says()}, ${offline() && status().busy ? "Was working" : tr(status().words, status().vars)}`}
       accessibilityHint={quietly(a()) || undefined}
       accessibilityState={{ selected: selected(), ...(team() ? { expanded: open() } : {}) }}
       tooltip={tip(offline() ? `${title()} · ${offlineCue(a())}` : whole())}
@@ -299,7 +300,7 @@ function AgentRow(props: { agent: () => Agent; nested?: () => "last" | "more" })
       </If>
       <View class="min-w-0 flex-1 gap-[1px]">
         <Text
-          class={`text-[13px] leading-[17px] ${a().unread || a().role === "bot" ? "font-semibold text-foreground" : a().state === "ended" || sleeps(a()) ? "text-muted-foreground" : "text-foreground"}`}
+          class={`text-[13px] leading-[17px] ${(a().unread && !(status().busy && status().mark !== "spin")) || a().role === "bot" ? "font-semibold text-foreground" : a().state === "ended" || sleeps(a()) ? "text-muted-foreground" : "text-foreground"}`}
           style={{ numberOfLines: 1 }}
         >
           {title()}
@@ -388,8 +389,8 @@ function Sections(props: { of: () => Record<TimeKey, Agent[]> }) {
 function Fold(props: { k: FoldKey; title: string; list: () => Agent[] }) {
   const list = () => props.list();
   const open = () => foldOpen(props.k);
-  const working = () => list().filter((a) => a.state === "working" || a.state === "starting").length;
-  const waiting = () => list().filter((a) => a.state === "blocked").length;
+  const working = () => list().filter(isBusy).length;
+  const waiting = () => list().filter(asksUser).length;
   return (
     <If when={list().length > 0}>
       <View class="gap-[1px]">
@@ -397,7 +398,7 @@ function Fold(props: { k: FoldKey; title: string; list: () => Agent[] }) {
           role="button"
           focusable
           onPress={() => setFoldOpen(props.k, !open())}
-          accessibilityLabel={`${props.title}, ${list().length}${working() ? `, ${working()} working` : ""}${waiting() ? `, ${waiting()} waiting` : ""}. ${open() ? "Hide" : "Show"}`}
+          accessibilityLabel={`${props.title}, ${list().length}${working() ? `, ${working()} working` : ""}${waiting() ? `, ${waiting()} need${waiting() === 1 ? "s" : ""} you` : ""}. ${open() ? "Hide" : "Show"}`}
           accessibilityState={{ expanded: open() }}
           class="mx-2 flex-row items-center gap-1 rounded-[6px] px-2 pb-1 pt-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
         >
@@ -627,7 +628,7 @@ function ThreadsFold() {
   /** Nothing at the row's end: the + stands where the rows under it have their dots. */
   const bare = () => {
     const b = steady(botRowAgent());
-    return !!b && (b.state === "idle" || b.state === "done" || b.state === "ended") && !b.unread && !b.asks;
+    return !!b && statusOf(b).mark === "none";
   };
   return (
     // Folded, how many (or how many need the user) stays; the rest shows under the pointer or the keyboard.
@@ -676,13 +677,17 @@ function ThreadRow(props: { agent: () => Agent }) {
   const selected = () => selectedAgentId() === props.agent().id && !archShown();
   const needs = () => needsIn(a());
   const ready = () => workOf(a()).ready.length;
+  const own = () => statusOf(a());
+  /** Its workers at work, or (none is) those that only wait for what they started. */
+  const crew = () => (workOf(a()).working.some((w) => statusOf(w).mark === "spin") ? "working" : workOf(a()).working.length ? "waiting" : undefined);
   const cue = () =>
-    a().state === "error" ? "error" : needs() ? "needs" : a().state === "working" || a().state === "starting" ? "working" : a().unread ? "unread" : workOf(a()).working.length ? "working" : ready() ? "ready" : "rest";
+    own().standing === "error" ? "error" : needs() ? "needs" : own().mark === "spin" ? "working" : own().busy ? "waiting" : own().standing === "new" ? "unread" : (crew() ?? (ready() ? "ready" : "rest"));
   const says = () => {
     switch (cue()) {
-      case "error": return tr("Failed");
+      case "error": return tr("Stopped with an error");
       case "needs": return tr(needs() === 1 ? "%{n} needs you" : "%{n} need you", { n: needs() });
       case "working": return tr("Working");
+      case "waiting": return own().busy ? tr(own().words, own().vars) : tr("Waiting");
       case "unread": return tr("New reply");
       case "ready": return tr("%{n} to review", { n: ready() });
       default: return tr("Idle");
@@ -720,6 +725,9 @@ function ThreadRow(props: { agent: () => Agent }) {
       </If>
       <If when={cue() === "working"}>
         <Spinner size={11} role="faint" />
+      </If>
+      <If when={cue() === "waiting"}>
+        <StatusMark status={own().busy ? own() : statusOf(workOf(a()).working[0]!)} />
       </If>
       {/* At rest, nothing: when a thread last spoke is in its chat. */}
       <If when={cue() === "ready"}>
