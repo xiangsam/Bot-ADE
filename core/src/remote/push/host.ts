@@ -26,8 +26,8 @@ interface PhoneToken {
    * that it finished, over once that is seen. */
   told?: Record<string, Told>;
   /** Who needed the user when it last heard, by a push or from its open app: what its icon and its lock screen
-   * go by. */
-  asks?: string[];
+   * go by; and what each asked (its mark). */
+  asks?: Record<string, string>;
 }
 
 /** What Settings ▸ Phone shows of it. */
@@ -91,10 +91,10 @@ export class PushHost {
   /** News kept from a phone whose app was in front: told after all if its connection was lost instead of left. */
   #missed = new Map<string, Map<string, Note>>();
   #overTimer?: NodeJS.Timeout;
+  #overAt = 0;
   #overing = false;
-  /** Apple couldn't be reached for one of these: not tried again before this. */
-  #overWaits = 0;
-  #overFails = 0;
+  /** Phones one of these didn't get to: how often in a row, and when it is tried again. */
+  #overWaits = new Map<string, { fails: number; until: number }>();
   /** Agents a phone was told of whose state isn't known for sure yet; the timer runs once they are listed. */
   #unsettled = new Map<string, NodeJS.Timeout | undefined>();
   #lost = new Map<string, NodeJS.Timeout>();
@@ -103,7 +103,7 @@ export class PushHost {
   constructor(o: PushHostOptions) {
     this.#o = o;
     this.#phones = { ...readJson<Record<string, PhoneToken>>(join(o.dir, "push.json"), {}) };
-    for (const p of Object.values(this.#phones)) for (const id of [...Object.keys(p.told ?? {}), ...(p.asks ?? [])]) this.#unsettled.set(id, undefined);
+    for (const p of Object.values(this.#phones)) for (const id of [...Object.keys(p.told ?? {}), ...Object.keys(p.asks ?? {})]) this.#unsettled.set(id, undefined);
     try {
       this.#use(readCert(readFileSync(join(o.dir, "push.pem"), "utf8"), o.now()));
     } catch (e: any) {
@@ -207,6 +207,11 @@ export class PushHost {
       const note = noteFor(a, was, this.#busy.get(a.id), { managed: this.#isManaged, machine: (x) => (x.machine && x.machine !== "local" ? this.#o.machineName(x.machine) : ""), now });
       const early = this.#unsettled.has(a.id);
       if (early && a.machineState !== "offline") this.#settle(a.id, mark);
+      else if (early) {
+        // (Gone again before it was read: from the start once it is back.)
+        clearTimeout(this.#unsettled.get(a.id));
+        this.#unsettled.set(a.id, undefined);
+      }
       if (a.hush && mark === "done") continue;
       this.#marks.set(a.id, mark);
       if (note) this.#plan(early ? { ...note, early } : note);
@@ -215,11 +220,10 @@ export class PushHost {
     this.#cardSoon();
   }
   /** Whether any phone was told of it, or saw it ask. */
-  #known = (id: string) => Object.values(this.#phones).some((p) => p.told?.[id] || p.asks?.includes(id));
+  #known = (id: string) => Object.values(this.#phones).some((p) => p.told?.[id] || p.asks?.[id] !== undefined);
   /** It is as it was when a phone was told: known for sure. Else after a while, whatever it is by then. */
   #settle(id: string, mark: Mark): void {
-    const told = Object.values(this.#phones).flatMap((p) => p.told?.[id] ?? []);
-    if (told.length ? told.some((t) => t.mark === mark) : ASKS.test(mark)) return this.#settled(id);
+    if (Object.values(this.#phones).some((p) => (p.told?.[id]?.mark ?? p.asks?.[id]) === mark)) return this.#settled(id);
     if (this.#unsettled.get(id)) return;
     const t = setTimeout(() => {
       this.#settled(id);
@@ -279,8 +283,8 @@ export class PushHost {
       // (One without the card up has no use for its names.)
       const card: Card = p.card ? whole : { at: whole.at, needs: whole.needs, working: whole.working, rows: [] };
       if ((only && id !== only) || (n.kind === "done" && !p.done)) continue;
-      // (Read again by a core that has just started: it was told of this very one.)
-      if (n.early && p.told?.[n.agent]?.mark === n.mark) continue;
+      // (Read again by a core that has just started: it was told of this very one, or its user saw it.)
+      if (n.early && (p.told?.[n.agent]?.mark ?? p.asks?.[n.agent]) === n.mark) continue;
       if (this.#o.inFront(id)) {
         (this.#missed.get(id) ?? this.#missed.set(id, new Map()).get(id)!).set(n.kind === "reminder" ? n.mark : n.agent, n);
         continue;
@@ -312,9 +316,9 @@ export class PushHost {
   /** Who needs the user now, as the icon's number counts them. */
   #heard(device: string): void {
     const p = this.#phones[device];
-    const now = [...this.#marks].filter(([, m]) => ASKS.test(m)).map(([id]) => id);
-    const asks = [...now, ...(p?.asks ?? []).filter((id) => this.#unsettled.has(id) && !now.includes(id))];
-    if (!p || JSON.stringify(p.asks ?? []) === JSON.stringify(asks)) return;
+    const was = p?.asks ?? {};
+    const asks = Object.fromEntries([...Object.entries(was).filter(([id]) => this.#unsettled.has(id)), ...[...this.#marks].filter(([id, m]) => ASKS.test(m) && !(this.#unsettled.has(id) && id in was))]);
+    if (!p || JSON.stringify(was) === JSON.stringify(asks)) return;
     p.asks = asks;
     this.#save();
   }
@@ -324,11 +328,18 @@ export class PushHost {
   #looked = (id: string) => !this.#unsettled.has(id) && (this.#marks.has(id) ? !this.#agents.get(id)?.unread || !["done", "waits"].includes(this.#marks.get(id)!) : this.#gone.has(id));
   #isOver = (device: string) => {
     const p = this.#phones[device];
-    return Object.entries(p?.told ?? {}).some(([a, t]) => (t.done ? this.#looked(a) : this.#ended(a))) || !!p?.asks?.some(this.#ended);
+    return Object.entries(p?.told ?? {}).some(([a, t]) => (t.done ? this.#looked(a) : this.#ended(a))) || Object.keys(p?.asks ?? {}).some(this.#ended);
   };
   /** A moment later: one that asks on at once is no news of an end. */
   #overSoon(): void {
-    if (this.#overTimer || this.#overing || !this.#to().some(([id]) => this.#isOver(id))) return;
+    if (this.#overing) return;
+    const waits = this.#to().filter(([id]) => this.#isOver(id)).map(([id]) => this.#overWaits.get(id)?.until ?? 0);
+    if (!waits.length) return;
+    // (Sooner than was planned: a phone that can be reached, or can again.)
+    const at = Date.now() + Math.max(this.#o.timing?.overMs ?? 2500, Math.min(...waits) - Date.now());
+    if (this.#overTimer && this.#overAt <= at) return;
+    clearTimeout(this.#overTimer);
+    this.#overAt = at;
     this.#overTimer = setTimeout(() => {
       this.#overTimer = undefined;
       this.#overing = true;
@@ -336,7 +347,7 @@ export class PushHost {
         this.#overing = false;
         this.#overSoon();
       });
-    }, Math.max(this.#o.timing?.overMs ?? 2500, this.#overWaits - Date.now()));
+    }, at - Date.now());
     this.#overTimer.unref?.();
   }
   /** Its notification is replaced by one that makes no sound and lights nothing, and wakes the app: that one
@@ -348,7 +359,7 @@ export class PushHost {
     const badge = whole.needs;
     for (const [id, p] of this.#to()) {
       // (In front it sees for itself; what it was told is forgotten when it says so: seen.)
-      if (this.#o.inFront(id) || !this.#isOver(id)) continue;
+      if (this.#o.inFront(id) || !this.#isOver(id) || (this.#overWaits.get(id)?.until ?? 0) > Date.now()) continue;
       const card: Card = p.card ? whole : { at: whole.at, needs: whole.needs, working: whole.working, rows: [] };
       let sent = false;
       let failed = false;
@@ -367,13 +378,14 @@ export class PushHost {
       }
       if (sent) this.#noteCard(id, card);
       // (Never told by a notification: the number alone changes, which shows nothing and wakes the app too.)
-      else if (!failed && p.asks?.some(this.#ended)) {
+      else if (!failed && Object.keys(p.asks ?? {}).some(this.#ended)) {
         if (await this.#send(id, p, { aps: { badge, "content-available": 1 }, shepherd: { v: 1, mac: this.#o.mac(), card } }, "card")) this.#noteCard(id, card);
         else failed = true;
       }
       // (What wasn't sent is kept, and tried again: in a minute, then less and less often.)
-      if (failed) this.#overWaits = Date.now() + Math.min(HOUR, (this.#o.timing?.retryMs ?? 60_000) * 2 ** this.#overFails++);
-      else this.#overFails = 0;
+      if (!failed) continue;
+      const fails = (this.#overWaits.get(id)?.fails ?? 0) + 1;
+      this.#overWaits.set(id, { fails, until: Date.now() + Math.min(HOUR, (this.#o.timing?.retryMs ?? 60_000) * 2 ** (fails - 1)) });
     }
   }
   /** The app is in front there: it has taken its notifications away. */
@@ -465,6 +477,8 @@ export class PushHost {
     }
     if (r.status === 200) {
       if (this.#error) this.#fail(undefined);
+      // (It gets there again: what waits for it goes now.)
+      if (this.#overWaits.delete(device)) this.#overSoon();
       return true;
     }
     this.#o.log(`push to ${device}: ${r.status} ${r.reason ?? ""}`);

@@ -361,6 +361,57 @@ test("Apple out of reach when it is answered: tried once, and again later until 
   host.stop();
 });
 
+test("one phone that can't be reached holds up no other, and what waited goes as soon as it can be again", async () => {
+  const sent: any[] = [];
+  let down = true;
+  const T2 = "cd".repeat(32);
+  const host = new PushHost({ dir: withCert("p-"), mac: () => "m", machineName: () => "", inFront: () => false, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 15, retryMs: 5_000 }, apns: () => ({ send: async (_e, r) => (down && r.token === T2 && r.payload.shepherd.kind === "over" ? Promise.reject(new Error("no")) : (sent.push(r), { status: 200 })), close: () => {} }) });
+  host.register("one", { token: TOKEN });
+  host.register("two", { token: T2 });
+  const work = (id: string) => agent({ id, title: id, state: "working" });
+  const over = (token: string) => sent.filter((r) => r.token === token && r.payload.shepherd.kind === "over").map((r) => r.payload.aps.alert.title);
+  host.agents([work("a"), work("b")], true);
+  host.agents([asks("a"), asks("b")], false);
+  await wait(40);
+  host.agents([work("a")], false);
+  await wait(40);
+  host.agents([work("b")], false);
+  await wait(40);
+  assert.deepEqual([over(TOKEN), over(T2)], [["a", "b"], []]);
+  // News that gets there: the rest follows at once, not after the wait.
+  down = false;
+  host.agents([asks("a")], false);
+  await wait(60);
+  assert.deepEqual(over(T2), ["b"]);
+  host.stop();
+});
+
+test("seen in the app before the core started anew: not told again; and a machine that comes and goes takes nothing back", async () => {
+  const sent: any[] = [];
+  const home = withCert("v-");
+  const st = { front: true };
+  const one = plain(home, sent, st);
+  one.register("d", { token: TOKEN });
+  one.agents([agent({ id: "a", title: "a", state: "working" })], true);
+  one.agents([asks("a")], false);
+  await wait(30);
+  st.front = false;
+  one.left("d");
+  one.stop();
+  const two = plain(home, sent, st);
+  const idle = agent({ id: "a", title: "a", state: "idle" });
+  two.agents([idle], true);
+  two.agents([{ ...idle, machineState: "offline" }], false);
+  await wait(130);
+  assert.equal(sent.length, 0);
+  two.agents([idle], false);
+  await wait(30);
+  two.agents([asks("a")], false);
+  await wait(40);
+  assert.equal(sent.length, 0);
+  two.stop();
+});
+
 test("a short drop with the app open: nothing it shows by itself is pushed", async () => {
   const sent: any[] = [];
   const st = { front: true };

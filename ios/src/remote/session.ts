@@ -109,7 +109,7 @@ export class MacSession implements MacLink {
   }
 
   #checking: Tunnel | null = null;
-  #check(t: Tunnel): void {
+  #check(t: Tunnel, again = false): void {
     if (this.#checking === t) return;
     this.#checking = t;
     const heard = t.lastRxMs;
@@ -117,8 +117,9 @@ export class MacSession implements MacLink {
       () => (this.#checking = null),
       () => {
         this.#checking = null;
-        // (A slow one whose answer is behind other rows is alive all the same.)
-        if (t.lastRxMs > heard) return;
+        // (A slow one whose answer is behind other rows is alive all the same: asked once more, as those rows
+        // may have lain here since before the phone slept.)
+        if (t.lastRxMs > heard && !again && !t.closed && this.#tunnel === t) return this.#check(t, true);
         // (As when a newer session takes its place: dialed again at once.)
         if (this.#tunnel === t && !t.closed) t.close(4000, "no answer");
       },
