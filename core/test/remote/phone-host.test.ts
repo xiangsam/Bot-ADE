@@ -33,7 +33,7 @@ test("the phone's method table: exactly these, each one the hub knows, none of t
     "agents.seen", "agents.send", "agents.sendQueued", "agents.setEffort", "agents.setMode", "agents.setPlan", "agents.stop", "agents.unqueue", "agents.unread",
     "chat.around", "chat.close", "chat.later", "chat.open", "chat.page", "chat.users",
     "hello", "inbox.decisions", "inbox.markDecision", "machines.list", "projects.list", "providers.efforts", "providers.models", "providers.modes",
-    "threads.create", "threads.list", "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf",
+    "push.card", "push.front", "push.register", "push.unregister", "threads.create", "threads.list", "tunnel.hello", "tunnel.ping", "tunnel.revokeSelf",
   ]);
   for (const [m, spec] of Object.entries(PHONE_METHODS)) assert.ok(Object.hasOwn(METHODS, m), `${m} is a hub method`), assert.ok(Array.isArray(spec.keep));
   for (const m of Object.keys(METHODS)) {

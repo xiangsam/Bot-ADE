@@ -20,6 +20,7 @@ import { b64url, CLOSE, fingerprint, fromB64url, generateKeypair, respond, route
 import { CORE_VERSION, MAX_HANDSHAKES, rowsFor } from "./daemon.ts";
 import { DEFAULT_TTL_MS, MAX_TTL_MS, cleanName, createPairing, deviceByKey, encodeLink, enrollDevice, ensurePairingDir, openPairings, readDevices, redeem, revokeDevice } from "./pairing.ts";
 import { isTerminalAgent, PHONE_EVENTS, PHONE_METHODS, PHONE_PROVIDERS, phoneParams, phoneRefused } from "./phone-api.ts";
+import { PushHost, type PushHostOptions, type PushSettings } from "./push/host.ts";
 import { RelayServerLink, type RelayLinkTiming, type RelayState } from "./relay-server-link.ts";
 import { readJson, remoteDir, writeJson0600 } from "./store.ts";
 import { MIN_PROTO, PROTO, Tunnel, type HelloReply, type TunnelOptions } from "./tunnel.ts";
@@ -148,6 +149,8 @@ export interface PhoneSettings {
   /** The relay a paired machine uses: offered when no relay is set. */
   suggestedRelay?: { endpoint: string; useTls: boolean };
   devices: PhoneDevice[];
+  /** Notifications: whether a push certificate is set, and for which app. */
+  push: PushSettings;
 }
 
 export interface PairResult { link: string; png: string; svg: string; fingerprint: string; expMs: number; name: string }
@@ -174,6 +177,8 @@ export interface PhoneHostOptions {
   timing?: Partial<RelayLinkTiming> & { pollMs?: number; tickMs?: number; handshakeTimeoutMs?: number };
   tunnel?: Partial<TunnelOptions>;
   skipHealth?: boolean;
+  /** The push sender's, in tests. */
+  push?: Pick<PushHostOptions, "idleMs" | "timing" | "apns">;
 }
 
 interface Session {
@@ -186,13 +191,15 @@ interface Session {
   /** Where the chat ended for this phone: a row from there on is new to it. */
   end: Map<string, number>;
   relayToken?: string;
+  /** The app is in front there (it says when it isn't). */
+  front: boolean;
   ended: boolean;
 }
 
 const ENDPOINT_RE = /^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]{2,45}\]):(\d{1,5})$/;
 const TOKEN_MAX = 512;
 /** The Mac app's methods for this pane; never a phone's. */
-export const HOST_APP_METHODS: ReadonlySet<string> = new Set(["phone.get", "phone.set", "phone.pair", "phone.devices", "phone.remove"]);
+export const HOST_APP_METHODS: ReadonlySet<string> = new Set(["phone.get", "phone.set", "phone.pair", "phone.devices", "phone.remove", "phone.push"]);
 
 /** Whole or not at all, 0600: a reader never sees half a token. */
 function write0600(path: string, text: string): void {
@@ -234,6 +241,7 @@ export class PhoneHost {
   #timers: NodeJS.Timeout[] = [];
   #lastTick = 0;
   #stopped = false;
+  #push: PushHost;
 
   constructor(o: PhoneHostOptions) {
     this.#o = o;
@@ -241,6 +249,23 @@ export class PhoneHost {
     this.#dir = join(remoteDir(o.home), "host");
     this.#cfg = this.#read();
     this.#seen = { ...readJson<Record<string, number>>(join(this.#dir, "seen.json"), {}) };
+    this.#push = new PushHost({
+      dir: this.#dir,
+      mac: () => (this.#cfg ? fingerprint(fromB64url(this.#cfg.static.pub)).slice(-16) : ""),
+      machineName: (slug) => o.hub.machines().find((m) => m.slug === slug)?.name ?? "",
+      inFront: (device) => [...this.#sessions.values()].some((s) => s.device === device && s.front && !s.ended),
+      paired: (device) => readDevices(this.#dir).some((d) => d.id === device && !d.revokedMs),
+      write: (path, text) => (this.#mkdir(), write0600(path, text)),
+      changed: () => this.#changed(),
+      log: o.log,
+      now: this.#now,
+      ...o.push,
+    });
+    // What there is now: from here on, only what changes is news.
+    setImmediate(() => {
+      o.hub.request("agents.managed", {}, "app").then((d) => this.#push.setManaged(d), () => {});
+      o.hub.request("agents.list", {}, "app").then((l) => Array.isArray(l) && this.#push.agents(l, true), () => {});
+    });
     if (this.#cfg?.enabled && this.#cfg.relay && this.#token()) this.#startLink();
   }
 
@@ -260,6 +285,15 @@ export class PhoneHost {
         return this.devices();
       case "phone.remove":
         return this.remove(String(p.id ?? ""));
+      // {file, password?}: the push certificate, as a .p12; {remove: true}; {test: true}.
+      case "phone.push":
+        if (p.remove) this.#push.removeCert();
+        else if (p.test) return this.#push.test();
+        else {
+          if (typeof p.file !== "string" || !p.file) throw fail("Choose the push certificate's file.", "bad_request");
+          await this.#push.setCert(p.file, typeof p.password === "string" ? p.password : "");
+        }
+        return this.settings();
     }
     throw fail(`unknown method ${m}`, "unknown_method");
   }
@@ -276,6 +310,7 @@ export class PhoneHost {
       ...(c ? { fingerprint: fingerprint(fromB64url(c.static.pub)) } : {}),
       ...(suggested ? { suggestedRelay: { endpoint: suggested.endpoint, useTls: suggested.useTls } } : {}),
       devices: this.devices(),
+      push: this.#push.settings(),
     };
   }
 
@@ -357,6 +392,7 @@ export class PhoneHost {
   remove(id: string): { removed: true } {
     if (!readDevices(this.#dir).some((d) => d.id === id && !d.revokedMs)) throw fail("There's no such phone.", "not_found");
     revokeDevice(this.#dir, id, this.#now());
+    this.#push.unregister(id);
     this.#refresh();
     this.#changed();
     return { removed: true };
@@ -364,12 +400,17 @@ export class PhoneHost {
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#push.stop();
     await this.#stopLink();
   }
 
   // ---- events: the hub's, to the phones -----------------------------------------------------
 
   event(ev: string, d: any): void {
+    if (ev === "agents" && Array.isArray(d?.agents)) this.#push.agents(d.agents, !!d.full);
+    else if (ev === "agent.removed" && d?.id) this.#push.removed(String(d.id));
+    else if (ev === "managed") this.#push.setManaged(d);
+    else if (ev === "reminder") this.#push.reminder(d);
     const share = this.#o.share;
     const chat = (ev === "chat.items" || ev === "chat.reset") && obj(d) && typeof d.id === "string";
     const kind = PHONE_EVENTS[ev];
@@ -450,11 +491,22 @@ export class PhoneHost {
         return { t: p.t ?? null };
       case "tunnel.revokeSelf":
         revokeDevice(this.#dir, s.device, this.#now());
+        this.#push.unregister(s.device);
         setImmediate(() => {
           this.#refresh();
           this.#changed();
         });
         return { revoked: true };
+      case "push.register":
+        return this.#push.register(s.device, p);
+      case "push.unregister":
+        this.#push.unregister(s.device);
+        return null;
+      case "push.front":
+        s.front = p.on !== false;
+        return null;
+      case "push.card":
+        return this.#push.card(s.device, !!p.on);
       case "hello": {
         const r: any = await this.#o.hub.request("hello", {}, "app").catch(() => ({}));
         return { version: r?.version, core: CORE_VERSION, connected: !!r?.connected, hc: r?.hc, machines: this.#o.hub.machines(), device: s.device };
@@ -510,7 +562,7 @@ export class PhoneHost {
   #addSession(ch: FrameChannel, device: string, relayToken?: string): Session {
     for (const old of [...this.#sessions.values()]) if (old.device === device) this.#endSession(old, CLOSE.WAKE, "replaced");
     const id = this.#nextId++;
-    const s: Session = { id, device, holder: `phone:${id}`, tunnel: new Tunnel(ch, { ...this.#o.tunnel, role: "daemon" }), chats: new Set(), known: new Map(), end: new Map(), relayToken, ended: false };
+    const s: Session = { id, device, holder: `phone:${id}`, tunnel: new Tunnel(ch, { ...this.#o.tunnel, role: "daemon" }), chats: new Set(), known: new Map(), end: new Map(), relayToken, front: true, ended: false };
     this.#sessions.set(id, s);
     s.tunnel.onRequest((m, p) => this.#call(s, m, p));
     s.tunnel.onNotify((m, p) => {

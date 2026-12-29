@@ -453,6 +453,11 @@ export const METHODS: Record<string, MethodSpec> = table({
   "net.close": CONTROL,
   "tunnel.hello": CONTROL,
   "tunnel.ping": CONTROL,
+  // The phone host answers these itself (phone.ts): no machine has them.
+  "push.register": LOCAL,
+  "push.unregister": LOCAL,
+  "push.front": LOCAL,
+  "push.card": LOCAL,
   "tunnel.revokeSelf": CONTROL,
   // Hub → daemon only: this Mac's worktree rules (cleanup, branch prefix).
   "tunnel.upkeep": CONTROL,

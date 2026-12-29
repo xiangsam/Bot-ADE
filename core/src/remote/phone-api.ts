@@ -28,6 +28,12 @@ export const PHONE_METHODS: Record<string, PhoneMethod> = table<PhoneMethod>({
   "tunnel.revokeSelf": { keep: [], host: true },
   // The app's hello: the core's version, herdr-core, and the machines.
   hello: { keep: [], host: true },
+  // Notifications: this phone's push token (and its app's id, to match the certificate), whether its app is
+  // in front, and whether its lock screen shows the flock.
+  "push.register": { keep: ["token", "sandbox", "app", "done", "card"], host: true },
+  "push.unregister": { keep: [], host: true },
+  "push.front": { keep: ["on"], host: true },
+  "push.card": { keep: ["on"], host: true },
   "agents.list": { keep: [] },
   "agents.create": { keep: ["provider", "cwd", "prompt", "title", "model", "mode", "effort", "fast", "worktree", "scratch", "machine"] },
   "agents.send": { keep: ["id", "text", "mid"], act: true },

@@ -5,7 +5,7 @@ import { Clipboard, cleanup, effect, Image, signal, Text, View } from "nsh";
 import { AlertDialog, Dialog, Input } from "nsh/base";
 import type { PhoneDevice, PhonePairing, PhoneSettings } from "../lib/core";
 import { listTime } from "../lib/format";
-import { pairPhone, phonePaired, phoneSettings, refreshPhone, removePhone, setPhone, toast } from "../store";
+import { chooseFiles, setPushCert, testPush, pairPhone, phonePaired, phoneSettings, refreshPhone, removePhone, setPhone, toast } from "../store";
 import { Button } from "../ui/Button";
 import { EmptyRow, Group, PaneHeader, Row, Value } from "../ui/Form";
 import { Toggle } from "../ui/Toggle";
@@ -137,6 +137,9 @@ export function PhonePane() {
           </Each>
         </If>
       </Group>
+      <If when={s()?.push}>
+        <PushGroup />
+      </If>
       <Group title={tr("Relay")} trailing={tr("Shepherd's iPhone app")}>
         <Row
           label={tr("Address")}
@@ -190,6 +193,81 @@ export function PhonePane() {
       <AlmaGroup />
       <PairPhoneSheet open={pairing()} onClose={() => pairing.set(false)} />
     </>
+  );
+}
+
+/** Notifications on the paired phones: Apple takes them only with the app's push certificate. */
+function PushGroup() {
+  const p = () => phoneSettings()!.push!;
+  const file = signal<string | null>(null);
+  const password = signal("");
+  const error = signal("");
+  const busy = signal(false);
+  const choose = async () => {
+    const [path] = await chooseFiles();
+    if (!path) return;
+    error.set("");
+    password.set("");
+    file.set(path);
+  };
+  const use = async () => {
+    if (!file() || busy()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      await setPushCert({ file: file()!, password: password() });
+      file.set(null);
+      password.set("");
+    } catch (e) {
+      error.set((e as Error).message ?? String(e));
+    } finally {
+      busy.set(false);
+    }
+  };
+  const test = async () => {
+    error.set("");
+    try {
+      const r = await testPush();
+      toast(tr(r.sent === 1 ? "Sent to 1 phone" : "Sent to %{n} phones", { n: r.sent }));
+    } catch (e) {
+      error.set((e as Error).message ?? String(e));
+    }
+  };
+  const remove = async () => {
+    const r = await AlertDialog.show({
+      title: tr("Remove the push certificate?"),
+      description: tr("Your phones get no notifications from this Mac until you choose one again."),
+      actions: [
+        { id: "cancel", label: tr("Cancel"), role: "cancel" },
+        { id: "remove", label: tr("Remove"), role: "destructive" },
+      ],
+    });
+    if (r.action === "remove") await setPushCert({ remove: true }).catch((e) => error.set((e as Error).message));
+  };
+  const until = () => (p().expiresMs ? new Date(p().expiresMs!).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
+  return (
+    <Group title={tr("Notifications")} trailing={tr("Shepherd's iPhone app")} help={tr("They go through Apple, so they name the agent, its project and what kind of answer it waits for, never the command or the reply.")}>
+      <Row
+        label={tr("Push certificate")}
+        dot={p().error ? "bg-warning" : p().on ? "bg-success" : "bg-faint"}
+        detail={p().on ? `${p().app} · ${tr("until %{date}", { date: until() })}` : tr("None")}
+        help={p().on ? undefined : tr("The app's Apple push certificate with its private key, as a .p12 file.")}
+        warn={file() ? undefined : error() || p().error}
+        last={!file()}
+      >
+        <If when={p().on && !file()}>
+          <Button label={tr("Send a Test")} size="small" disabled={!p().phones} tooltip={p().phones ? undefined : tr("Turn on notifications in Shepherd on the phone first")} onPress={() => void test()} />
+          <Button label={tr("Remove…")} size="small" variant="destructive" onPress={() => void remove()} />
+        </If>
+        <Button label={p().on ? tr("Replace…") : tr("Choose…")} size="small" onPress={() => void choose()} />
+      </Row>
+      <If when={file()}>
+        <Row label={tr("Its password")} detail={file()!.split("/").pop()} warn={error() || undefined} last>
+          <Input value={password()} masked autoFocus onChange={({ value }) => password.set(value)} onSubmit={() => void use()} accessibilityLabel={tr("Certificate password")} class={FIELD} />
+          <Button label={tr("Use")} size="small" variant="prominent" disabled={busy()} onPress={() => void use()} />
+        </Row>
+      </If>
+    </Group>
   );
 }
 

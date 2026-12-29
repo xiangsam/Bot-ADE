@@ -1845,6 +1845,11 @@ export async function setPhone(p: { endpoint?: string; useTls?: boolean; token?:
   phoneSig.set(r);
   return r;
 }
+/** The push certificate: a .p12 and its password; or taken out. Rejects with the core's words. */
+export async function setPushCert(p: { file: string; password: string } | { remove: true }) {
+  phoneSig.set(await core.call<PhoneSettings>("phone.push", p));
+}
+export const testPush = () => core.call<{ sent: number }>("phone.push", { test: true });
 export const pairPhone = () => core.call<PhonePairing>("phone.pair");
 export async function removePhone(id: string) {
   const r = await run(tr("Couldn't remove the phone"), () => core.call("phone.remove", { id }));

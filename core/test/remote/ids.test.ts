@@ -13,9 +13,9 @@ const handlerNames = [...Object.keys(portableHandlers(stub, { dispatcher: () => 
 /** main.ts's CLI_METHODS. */
 const CLI = ["hello", "bot.overview", "agents.inspect", "agents.answer", "cli.dispatch", "cli.message", "cli.archive", "cli.threads", "cli.threadRead", "cli.threadRoute", "cli.threadSend", "cli.threadAsk", "cli.rules", "cli.suggestRule", "cli.decisions", "cli.decisionsRead", "cli.profiles", "cli.routine", "cli.memory", "cli.today", "cli.search", "worktrees.list", "worktrees.branches", "projects.list", "machines.list", "cli.swarm"];
 
-test("every handler has a row, and every row names a handler, machines.* or tunnel.*", () => {
+test("every handler has a row, and every row names a handler, machines.*, tunnel.* or push.*", () => {
   for (const h of handlerNames) assert.ok(METHODS[h], `${h} has no METHODS row`);
-  for (const m of Object.keys(METHODS)) assert.ok(handlerNames.includes(m) || m.startsWith("machines.") || m.startsWith("tunnel.") || m.startsWith("net.") || m === "web.open" || m === "files.show", `${m} names no handler`);
+  for (const m of Object.keys(METHODS)) assert.ok(handlerNames.includes(m) || m.startsWith("machines.") || m.startsWith("tunnel.") || m.startsWith("push.") || m.startsWith("net.") || m === "web.open" || m === "files.show", `${m} names no handler`);
 });
 
 test("the D column is the daemon's REMOTE_METHODS, and the CLI column is the ade socket's", () => {
