@@ -4,7 +4,6 @@
 // thread's queued messages and who is at work under it. Reply answers in a bubble's thread. With
 // several Macs it is all of theirs, and each bubble says which Mac it came from.
 import { cleanup, computed, effect, List, Text, View } from "nsh";
-import { TextView } from "nsh/base";
 import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import { appId, macOf, ownId } from "../lib/ids";
@@ -14,7 +13,8 @@ import { Icon } from "../ui/Icon";
 import { FileChips } from "../ui/Files";
 import { QuoteBlock } from "../ui/Quote";
 import { quoteOf, splitQuote } from "../lib/quotes";
-import { markdownClasses } from "../ui/markdown";
+import { createLatest, Latest } from "../ui/Latest";
+import { copy, Markdown } from "../ui/Reply";
 import { Spinner } from "../ui/Status";
 import { tint } from "../ui/theme";
 
@@ -46,8 +46,14 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
     inboxDraftTo.set(null);
     inboxTarget.set({ id: b.thread, title: `${b.general ? (b.place ? "Shepherd" : "Inbox") : b.title}${b.place ? ` on ${b.place}` : ""}`, quote: quoteOf(b.text) || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
   };
+  const latest = createLatest();
+  latest.follow(() => bubbles().at(-1)?.key);
   return (
+    <>
     <List
+      ref={latest.ref}
+      onScroll={latest.onScroll}
+      scrollEventThrottle={50}
       class="w-full max-w-[820px] flex-1 self-center"
       contentClass="py-2"
       each={bubbles()}
@@ -100,13 +106,15 @@ export function InboxTimeline(props: { id: string; onOpen: (id: string) => void;
     >
       {(b) => (b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onOpen={props.onOpen} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />)}
     </List>
+    <Latest of={latest} />
+    </>
   );
 }
 
 function Tag(props: { thread: string; title: string; onOpen: (id: string) => void }) {
   return (
     <View role="link" accessibilityLabel={`Open ${props.title}`} onPress={() => props.onOpen(props.thread)} class="min-w-0 shrink">
-      <Text class="text-[13px] font-semibold text-primary" style={{ numberOfLines: 1 }}>{props.title}</Text>
+      <Text class="text-[13px] font-semibold text-primary-text" style={{ numberOfLines: 1 }}>{props.title}</Text>
     </View>
   );
 }
@@ -140,7 +148,7 @@ function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: 
           <QuoteBlock text={props.b.quote ?? ""} />
         </If>
         <If when={props.b.text}>
-          <Text class="text-[16px] leading-[22px] text-bubble-foreground">{props.b.text}</Text>
+          <Text class="select-text text-[16px] leading-[22px] text-bubble-foreground">{props.b.text}</Text>
         </If>
         <If when={props.b.attached}>
           <Text class="text-[13px] text-muted-foreground">{props.b.attached === 1 ? "1 image attached" : `${props.b.attached} images attached`}</Text>
@@ -172,9 +180,8 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
           </View>
         </If>
         <If when={props.b.text}>
-          <TextView
-            markdown={linkWorkers(props.b.text, named())}
-            links="report"
+          <Markdown
+            text={linkWorkers(props.b.text, named())}
             extensions={[WORKER_EXTENSION]}
             renderCustom={(n) => {
               const own = workerOfNode(n);
@@ -186,7 +193,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
                 </View>
               );
             }}
-            classes={markdownClasses("text-[16px] leading-[23px]")}
+            class="text-[16px] leading-[23px]"
           />
         </If>
         <Each of={props.b.workers} key={(w) => w}>
@@ -199,10 +206,10 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
           )}
         </Each>
         <If when={props.b.text}>
-          <View class={`flex-row items-center justify-between ${props.b.decision || props.b.ts ? "border-t border-line pt-2" : ""}`}>
+          <View class={`-mb-2 flex-row items-center justify-between ${props.b.decision || props.b.ts ? "border-t border-line" : "-mt-1"}`}>
             <View class="flex-row items-center gap-2">
               <If when={props.b.decision}>
-                <View role="button" accessibilityLabel={read() ? "Read. Mark as Needing Your Call" : "Needs your call. Mark as Read"} onPress={() => markDecision(props.b.key, !read())} class="min-h-[32px] flex-row items-center gap-1.5">
+                <View role="button" accessibilityLabel={read() ? "Read. Mark as Needing Your Call" : "Needs your call. Mark as Read"} onPress={() => markDecision(props.b.key, !read())} class="min-h-[44px] flex-row items-center gap-1.5">
                   <If when={read()} else={<View class="h-[8px] w-[8px] rounded-full bg-warning" />}>
                     <Icon name="check" size={12} tint={tint("faint")} />
                   </If>
@@ -211,8 +218,13 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
               </If>
               <Text class="text-[12px] text-faint">{clockTime(props.b.ts) ?? ""}</Text>
             </View>
-            <View role="button" accessibilityLabel={`Reply${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` in ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} class="min-h-[32px] flex-row items-center gap-1 px-1">
-              <Text class="text-[14px] text-primary">Reply</Text>
+            <View class="flex-row items-center">
+            <View role="button" accessibilityLabel="Copy Reply" onPress={() => copy(props.b.text, "Reply")} class="h-[44px] w-[44px] items-center justify-center rounded-full active:bg-pressed">
+              <Icon name="copy" size={15} tint={tint("faint")} />
+            </View>
+            <View role="button" accessibilityLabel={`Reply${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` in ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} class="min-h-[44px] flex-row items-center gap-1 px-1">
+              <Text class="text-[14px] text-primary-text">Reply</Text>
+            </View>
             </View>
           </View>
         </If>

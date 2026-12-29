@@ -13,7 +13,7 @@ export function stateColor(state: AgentState, unread = false): ColorRole {
       return "destructive";
     case "working":
     case "starting":
-      return "success";
+      return "info";
     case "done":
       return unread ? "info" : "faint";
     case "ended":

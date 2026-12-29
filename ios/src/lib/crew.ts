@@ -71,4 +71,4 @@ export function sections(list: readonly Agent[], asks: (a: Agent) => boolean, no
   return out;
 }
 
-export const matchesAgent = (a: Agent, q: string, machine: string) => `${a.title} ${projectName(a)} ${a.providerLabel} ${machine} ${a.worktree?.branch ?? ""}`.toLowerCase().includes(q);
+export const matchesAgent = (a: Agent, q: string, machine: string) => `${a.title} ${projectName(a)} ${a.providerLabel} ${machine} ${a.worktree?.branch ?? ""} ${a.lastText ?? ""}`.toLowerCase().includes(q);

@@ -4,18 +4,19 @@
 import { effect, signal, Text, untracked, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Chat } from "./screens/Chat";
-import { Crew } from "./screens/Crew";
+import { Crew, Waiting } from "./screens/Crew";
 import { Home, type Nav } from "./screens/Home";
 import { NewAgentSheet } from "./screens/NewAgent";
 import { Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
-import { agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
+import { restoreAppearance } from "./platform/appearance";
+import { waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts } from "./store";
 import { ShepherdAvatar } from "./ui/Icon";
 import { Button } from "./ui/kit";
-import { LIST_WIDTH, listBeside, listHidden, wide } from "./ui/layout";
+import { LIST_WIDTH, hideList, listBeside, listHidden, restoreLayout, wide } from "./ui/layout";
 import { Spinner } from "./ui/Status";
 
-type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}`;
+type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}` | "waiting";
 
 const chatOf = (r: Route | undefined) => (r?.startsWith("chat:") ? r.slice(5) : undefined);
 /** Two routes to one chat: any Mac's Inbox, or an agent through another Mac. One that has stopped
@@ -36,6 +37,7 @@ function Main() {
   };
   /** What a page goes back to, by name. */
   const under = (r: Route | undefined) => {
+    if (r === "waiting") return "Needs You";
     const id = r && r.includes(":") ? r.slice(5) : undefined;
     return !id ? "Home" : r!.startsWith("crew:") ? "Workers" : isGeneral(id) ? "Inbox" : (agentOf(id)?.title ?? "Back");
   };
@@ -43,7 +45,14 @@ function Main() {
   const nav: Nav = {
     chat: (id) => show(`chat:${id}`),
     newAgent: () => newOpen.set(true),
-    settings: () => show("settings"),
+    // (On an iPad over the open chat, which is there again after it.)
+    settings: () => top() !== "settings" && stack.push("settings"),
+    waiting: () => {
+      const w = untracked(waiting);
+      const all = [...w.threads, ...w.agents];
+      if (all.length === 1) show(`chat:${all[0].id}`);
+      else if (all.length) show("waiting");
+    },
     selected: () => {
       return wide() ? chatOf(stack.routes()[1]) : undefined;
     },
@@ -75,7 +84,7 @@ function Main() {
                     <ShepherdAvatar size={72} mood="sit" />
                     <Text class="text-center text-[15px] text-muted-foreground">Choose a thread or an agent.</Text>
                     <If when={listHidden()}>
-                      <Button label="Show List" kind="secondary" onPress={() => listHidden.set(false)} />
+                      <Button label="Show List" kind="secondary" onPress={() => hideList(false)} />
                     </If>
                   </View>
                 </If>
@@ -87,7 +96,10 @@ function Main() {
                 <Welcome onBack={() => stack.pop()} onDone={() => stack.remove("pair")} />
               </If>
               <If when={route.startsWith("chat:")}>
-                <Chat id={route.slice(5)} onBack={back()} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} onCrew={() => stack.push(`crew:${route.slice(5)}`)} onMove={(id) => stack.setRoutes(stack.routes().includes(`chat:${id}`) ? stack.routes().filter((r) => r !== route) : stack.routes().map((r) => (r === route ? (`chat:${id}` as Route) : r)))} />
+                <Chat id={route.slice(5)} onBack={back()} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} onLeave={() => (stack.routes().length > 1 ? stack.pop() : undefined)} onSwap={(id) => stack.setRoutes(stack.routes().map((r, i) => (i === index() ? (`chat:${id}` as Route) : r)))} onCrew={() => stack.push(`crew:${route.slice(5)}`)} onMove={(id) => stack.setRoutes(stack.routes().includes(`chat:${id}`) ? stack.routes().filter((r) => r !== route) : stack.routes().map((r) => (r === route ? (`chat:${id}` as Route) : r)))} />
+              </If>
+              <If when={route === "waiting"}>
+                <Waiting onBack={back()} onOpen={(id) => (wide() ? show(`chat:${id}`) : stack.push(`chat:${id}`))} />
               </If>
               <If when={route.startsWith("crew:")}>
                 <Crew id={route.slice(5)} onBack={() => stack.pop()} backLabel={under(stack.routes()[index() - 1])} onOpen={(id) => stack.push(`chat:${id}`)} />
@@ -109,6 +121,8 @@ function Main() {
 }
 
 export function App() {
+  void restoreAppearance();
+  void restoreLayout();
   void boot();
   return (
     <View class="flex-1 bg-background">

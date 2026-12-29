@@ -10,17 +10,17 @@ import { AlertDialog, Input, MenuButton, type MenuButtonItem } from "nsh/base";
 import { crewLine, LIST_SECTIONS } from "../lib/crew";
 import { firstLine } from "../lib/format";
 import { DEVICE } from "../platform/device";
-import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, flock, generals, listed, machineName, macName, macNameOf, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, statusOf, threadRows, toast, workerCount, type Mac, type ThreadRow } from "../store";
+import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, flock, generals, heardAll, listed, machineName, macName, macNameOf, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, statusOf, threadRows, toast, workerCount, type Mac, type ThreadRow } from "../store";
 import { TopFade } from "../ui/Fade";
 import { Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
 import type { Mood } from "../ui/shepherd";
 import { IconButton } from "../ui/kit";
-import { AgentRow, Cue, Heading, Row } from "../ui/Row";
+import { AgentRow, Cue, Heading, MoreRow, Row } from "../ui/Row";
 import { Segmented } from "../ui/Segmented";
 import { Spinner, stateLabel } from "../ui/Status";
 import { tint } from "../ui/theme";
 
-export type Nav = { chat(id: string): void; newAgent(): void; settings(): void; /** The chat beside the list. */ selected?(): string | undefined; /** The page that shows. */ page(): string };
+export type Nav = { chat(id: string): void; newAgent(): void; settings(): void; /** All that waits for the user. */ waiting(): void; /** The chat beside the list. */ selected?(): string | undefined; /** The page that shows. */ page(): string };
 
 export type Side = "threads" | "agents";
 /** The side that shows: kept while a chat is open over it. */
@@ -75,7 +75,7 @@ function LinkBanner(props: { mac: Mac }) {
       </View>
       <If when={s().state === "offline"}>
         <View role="button" accessibilityLabel={several() ? `Try Again: ${name()}` : "Try Again"} onPress={() => reconnect(props.mac)} class="min-h-[32px] justify-center rounded-full bg-background px-3">
-          <Text class="text-[13px] font-semibold text-primary">Try Again</Text>
+          <Text class="text-[13px] font-semibold text-primary-text">Try Again</Text>
         </View>
       </If>
     </View>
@@ -173,16 +173,36 @@ const homeName = (id: string) => {
   return !t ? undefined : kind === "general" ? "Inbox" : kind === "project" ? `#${t.thread?.project ?? t.title}` : t.title;
 };
 
+/** Before a Mac has said what it has. (One that can't be reached has its banner.) */
+const Loading = () => (
+  <If when={macs().some((m) => m.status().state === "online" || m.status().state === "connecting")}>
+    <View class="items-center py-10" accessibilityLabel="Loading">
+      <Spinner size={18} />
+    </View>
+  </If>
+);
+
+/** Threads at rest that show before "N more"; one with something to say always does. */
+const THREADS_SHOWN = 6;
+const moreOpen = signal<Record<string, boolean>>({});
+
 function ThreadsSide(props: { nav: Nav }) {
   // Those with something to answer first; else as they last moved.
   const of = (kind: ThreadRow["kind"]) => {
     const asks = (t: ThreadRow) => Number(t.state === "blocked" || t.state === "error" || crewGroups(t.id).needs.length > 0);
     return threadRows().filter((t) => t.kind === kind).sort((x, y) => asks(y) - asks(x));
   };
+  const loud = (t: ThreadRow) => t.unread || t.state !== "idle" && t.state !== "done" && t.state !== "ended" || crewGroups(t.id).needs.length > 0 || markedBy(props.nav, t.id);
+  const shown = (kind: ThreadRow["kind"]) => (moreOpen()[kind] ? of(kind) : of(kind).filter((t, i) => i < THREADS_SHOWN || loud(t)));
   const Threads = (p: { kind: ThreadRow["kind"] }) => (
-    <Each of={of(p.kind)} key={(t) => (t.kind === "general" && generals().length > 1 ? "inbox" : t.id)}>
+    <>
+    <Each of={shown(p.kind)} key={(t) => (t.kind === "general" && generals().length > 1 ? "inbox" : t.id)}>
       {(t) => <ThreadItem t={t} nav={props.nav} />}
     </Each>
+    <If when={of(p.kind).length > shown(p.kind).length}>
+      <MoreRow count={of(p.kind).length - shown(p.kind).length} onPress={() => moreOpen.update((m) => ({ ...m, [p.kind]: true }))} />
+    </If>
+    </>
   );
   return (
     <View accessibilityLabel="Shepherd's threads">
@@ -195,7 +215,10 @@ function ThreadsSide(props: { nav: Nav }) {
         <Heading title="Topics" />
         <Threads kind="custom" />
       </If>
-      <If when={!threadRows().length}>
+      <If when={!threadRows().length && !heardAll()}>
+        <Loading />
+      </If>
+      <If when={!threadRows().length && heardAll()}>
         <Text class="px-8 py-10 text-center text-[15px] text-muted-foreground">{several() ? "Shepherd isn't running on your Macs." : "Shepherd isn't running on your Mac."}</Text>
       </If>
     </View>
@@ -220,7 +243,7 @@ function FilterMenu() {
     <If when={agentFilters().length}>
       <View class="flex-row px-3 pt-1">
         <MenuButton items={items()} accessibilityLabel={`Show: ${chosen()?.label ?? "All Agents"}`} onSelect={(e) => choose(e.id)} class="min-h-[36px] flex-row items-center gap-1 rounded-[8px] px-2 active:bg-pressed">
-          <Text class="text-[15px] font-medium text-primary">{chosen()?.label ?? "All Agents"}</Text>
+          <Text class="text-[15px] font-medium text-primary-text">{chosen()?.label ?? "All Agents"}</Text>
           <Icon name="chevron-down" size={12} tint={tint("primary")} />
         </MenuButton>
       </View>
@@ -250,11 +273,14 @@ function AgentsSide(props: { nav: Nav }) {
           );
         }}
       </Each>
-      <If when={!ownAgents().length && anyOnline()}>
+      <If when={!ownAgents().length && !heardAll()}>
+        <Loading />
+      </If>
+      <If when={!ownAgents().length && anyOnline() && heardAll()}>
         <View class="items-center gap-3 px-8 py-10">
           <Text class="text-center text-[15px] text-muted-foreground">No agents yet.</Text>
           <View role="button" accessibilityLabel="Start an Agent" onPress={() => props.nav.newAgent()} class="min-h-[44px] justify-center rounded-full bg-secondary px-4">
-            <Text class="text-[15px] font-semibold text-primary">Start an Agent</Text>
+            <Text class="text-[15px] font-semibold text-primary-text">Start an Agent</Text>
           </View>
         </View>
       </If>
@@ -302,7 +328,8 @@ function Face(props: { nav: Nav }) {
         <View accessible={up().length > 0} accessibilityLabel={up().length ? `Connected to ${listed(up().map(macName), 30)}` : undefined}>
           <ShepherdAvatar size={44} brief mood={mood()} quiet={!f().reachable} />
         </View>
-        <View class="min-w-0 flex-1">
+        {/* What needs you is a press away: the one, or the list of them. */}
+        <View role={f().needs ? "button" : undefined} accessibilityLabel={f().needs ? `${f().needs} ${f().needs === 1 ? "needs" : "need"} you. Show` : undefined} onPress={f().needs ? () => props.nav.waiting() : undefined} class="min-w-0 flex-1 rounded-[10px] active:opacity-60">
           <Text role="header" class="text-[22px] font-bold leading-[27px] text-foreground">Shepherd</Text>
           <Text class="text-[13px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 1 }}>
             <If when={f().needs}>
@@ -316,6 +343,8 @@ function Face(props: { nav: Nav }) {
           <IconButton icon="compose" label="New Agent" onPress={() => props.nav.newAgent()} disabled={!anyOnline()} />
         </If>
       </View>
+      {/* (A search goes through both sides: nothing to choose between.) */}
+      <If when={!query().trim()}>
       <View class="px-4 pb-1 pt-1">
         <Segmented
           label="Threads or agents"
@@ -327,6 +356,7 @@ function Face(props: { nav: Nav }) {
           ]}
         />
       </View>
+      </If>
     </View>
   );
 }

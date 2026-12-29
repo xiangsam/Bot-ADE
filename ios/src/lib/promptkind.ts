@@ -55,5 +55,7 @@ export function promptKind(question: string, tool?: { name: string }): PromptKin
   if (/^\$ /m.test(question) || /run (this|the following) command|allow .*command|execute/.test(q)) return "command";
   if (/(make this edit|apply (this|these) (edit|change|patch)|edit|create|write|overwrite)\b.*\?/.test(q)) return "edit";
   if (/\b(read|fetch|access)\b.*\?/.test(q)) return "read";
+  // "Which region first?": asked to choose, not to allow.
+  if (/^\s*(which|what|how|where|who|when|why)\b[^\n]*\?/i.test(question)) return "question";
   return "permission";
 }

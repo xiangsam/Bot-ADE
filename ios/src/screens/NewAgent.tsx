@@ -221,7 +221,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
               </View>
               {/* Changes places with what is typed. */}
               <View role="button" accessibilityLabel="Use This Message" onPress={() => { const now = prompt(), kept = t().text, at = i(); prompt.set(kept); unstarted.update((l) => (now.trim() ? l.map((x, n) => (n === at ? { text: now } : x)) : l.filter((_, n) => n !== at))); }} class="min-h-[44px] justify-center px-2">
-                <Text class="text-[14px] font-semibold text-primary">Use</Text>
+                <Text class="text-[14px] font-semibold text-primary-text">Use</Text>
               </View>
               <IconButton icon="close" label="Discard Message" onPress={() => { const at = i(); unstarted.update((l) => l.filter((_, n) => n !== at)); }} />
             </View>
@@ -244,7 +244,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
           }>
             <View role="button" accessibilityLabel="Load Projects Again" onPress={() => tries.set(tries() + 1)} class="min-h-[50px] flex-row items-center gap-2 px-3.5 active:bg-pressed">
               <Text class="min-w-0 flex-1 text-[15px] text-muted-foreground">{`${machineName(machine())}'s projects didn't load.`}</Text>
-              <Text class="text-[15px] text-primary">Try Again</Text>
+              <Text class="text-[15px] text-primary-text">Try Again</Text>
             </View>
           </If>
           {/* (With one place to start, there is nothing to say.) */}
@@ -284,7 +284,7 @@ export function NewAgentSheet(props: { open: boolean; onClose: () => void; onSta
         <View class="w-[88px] items-start">
           <If when={page() === "form"} else={<IconButton icon="chevron-left" label="Back to New Agent" onPress={() => page.set("form")} />}>
             <View role="button" accessibilityLabel="Cancel" onPress={() => props.onClose()} class="h-[44px] justify-center px-3">
-              <Text class="text-[17px] text-primary">Cancel</Text>
+              <Text class="text-[17px] text-primary-text">Cancel</Text>
             </View>
           </If>
         </View>

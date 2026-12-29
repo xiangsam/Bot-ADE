@@ -4,9 +4,11 @@
 import { appInfo, Scroll, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { fingerprint, fromB64url } from "../remote/bytes";
+import { appearance, setAppearance } from "../platform/appearance";
 import { DEVICE } from "../platform/device";
 import { forgetMac, macName, macs, several, type Mac } from "../store";
 import { TopFade } from "../ui/Fade";
+import { Segmented } from "../ui/Segmented";
 import { ActionRow, Button, groupFingerprint, Header, InfoRow, Section } from "../ui/kit";
 
 function PairedMac(props: { mac: Mac }) {
@@ -53,6 +55,11 @@ export function Settings(props: { onBack?: () => void; onPair: () => void }) {
       <Header title="Settings" onBack={props.onBack} backLabel="Home" />
       <TopFade />
       <Scroll class="flex-1" contentClass="w-full max-w-[720px] self-center gap-3 pb-[env(safe-area-inset-bottom)]">
+        <Section title="Appearance" label="Appearance">
+          <View class="p-2.5">
+            <Segmented label="Appearance" value={appearance()} onChange={setAppearance} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+          </View>
+        </Section>
         <Each of={macs()} key={(m) => m.key}>
           {(m) => <PairedMac mac={m()} />}
         </Each>

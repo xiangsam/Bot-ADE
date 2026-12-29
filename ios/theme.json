@@ -5,8 +5,7 @@
       "radius": "10px",
       "radius-card": "10px",
       "radius-control": "6px",
-      "radius-bubble": "18px",
-      "scrim": "rgba(0,0,0,0.28)"
+      "radius-bubble": "18px"
     },
     "light": {
       "background": "#ffffff",
@@ -20,8 +19,8 @@
       "secondary": "#f2f2f7",
       "secondary-foreground": "var(--foreground)",
       "muted": "#f5f5f7",
-      "muted-foreground": "#6e6e73",
-      "faint": "#8e8e93",
+      "muted-foreground": "#636368",
+      "faint": "#737378",
       "accent": "rgba(0,0,0,0.05)",
       "accent-foreground": "var(--foreground)",
       "hover": "rgba(0,0,0,0.04)",
@@ -57,22 +56,26 @@
       "terminal-foreground": "#f5f5f7",
       "shadow": "rgba(0,0,0,0.12)",
       "warning-text": "#b25000",
-      "popover-glass": "rgba(255,255,255,0.86)"
+      "popover-glass": "rgba(255,255,255,0.86)",
+      "scrim": "rgba(0,0,0,0.28)",
+      "primary-text": "var(--primary)",
+      "destructive-text": "#d70015",
+      "thumb": "#ffffff"
     },
     "dark": {
       "background": "#1e1e1e",
       "foreground": "#f5f5f7",
-      "card": "#2a2a2c",
+      "card": "#2e2e30",
       "card-foreground": "var(--foreground)",
-      "popover": "#2c2c2e",
+      "popover": "#232325",
       "popover-foreground": "var(--foreground)",
       "primary": "#0a84ff",
       "primary-foreground": "#ffffff",
       "secondary": "#2c2c2e",
       "secondary-foreground": "var(--foreground)",
       "muted": "#262628",
-      "muted-foreground": "#98989d",
-      "faint": "#8e8e93",
+      "muted-foreground": "#a9a9ae",
+      "faint": "#98989d",
       "accent": "rgba(255,255,255,0.07)",
       "accent-foreground": "var(--foreground)",
       "hover": "rgba(255,255,255,0.06)",
@@ -87,9 +90,9 @@
       "sidebar-foreground": "var(--foreground)",
       "sidebar-border": "rgba(255,255,255,0.08)",
       "toolbar": "rgba(30,30,30,0.82)",
-      "field": "#2a2a2c",
-      "well": "#2a2a2c",
-      "code": "#2a2a2c",
+      "field": "#2e2e30",
+      "well": "#2e2e30",
+      "code": "#2e2e30",
       "bubble": "#2c2c2e",
       "bubble-foreground": "#f5f5f7",
       "success": "#32d74b",
@@ -108,7 +111,11 @@
       "terminal-foreground": "#f5f5f7",
       "shadow": "rgba(0,0,0,0.4)",
       "warning-text": "#ffb340",
-      "popover-glass": "rgba(40,40,42,0.84)"
+      "popover-glass": "rgba(40,40,42,0.84)",
+      "scrim": "rgba(0,0,0,0.5)",
+      "primary-text": "#409cff",
+      "destructive-text": "#ff6961",
+      "thumb": "#505052"
     }
   }
 }

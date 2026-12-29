@@ -138,6 +138,9 @@ export class MacApi {
   setMode = (id: string, mode: string) => this.link.call<{ mode?: string; queued?: boolean; confirming?: boolean } | null>("agents.setMode", { id: ownId(id), mode });
   setEffort = (id: string, effort: string) => this.link.call<{ effort?: string; queued?: boolean } | null>("agents.setEffort", { id: ownId(id), effort });
   setPlan = (id: string, on: boolean) => this.link.call<{ plan?: boolean } | null>("agents.setPlan", { id: ownId(id), on });
+  /** Takes a queued message back; or sends it now. */
+  unqueue = (id: string, key: string) => this.link.call("agents.unqueue", { id: ownId(id), key });
+  sendQueued = (id: string, key: string) => this.link.call("agents.sendQueued", { id: ownId(id), key });
   interrupt = (id: string) => this.link.call("agents.interrupt", { id: ownId(id) });
   /** A prompt card's option (permission prompts and questions alike): its keys, and the label so
    * the core re-reads an arrow menu before moving; `text` for a row that takes a typed answer. */

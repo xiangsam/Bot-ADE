@@ -2,11 +2,12 @@
 // line under it, one cue at the right. No boxes and no lines: the ground under the open one is enough.
 // The same row stands for an agent, a worker and a thread.
 import { signal, Text, untracked, View } from "nsh";
+import { AlertDialog, ContextMenu, type MenuButtonItem } from "nsh/base";
 import type { JSX } from "nsh";
 import { elapsed, firstLine, listTime, standing } from "../lib/format";
 import { projectName } from "../lib/crew";
 import type { Agent } from "../lib/types";
-import { agentOff, askingMember, crewOf, flock, machineName, manyMachines } from "../store";
+import { agentOff, askingMember, crewOf, flock, machineName, manyMachines, markUnread, pinAgent, stopAgent } from "../store";
 import { Icon, ProviderGlyph } from "./Icon";
 import { Spinner, stateLabel } from "./Status";
 import { tint } from "./theme";
@@ -55,6 +56,26 @@ function Elbow(props: { last: boolean }) {
   );
 }
 
+/** What a held (or right-clicked) row offers: the few things done to an agent from outside its chat. */
+function RowMenu(props: { a: () => Agent; children: JSX.Element }) {
+  const a = () => props.a();
+  const live = () => a().state !== "ended";
+  const items = (): MenuButtonItem[] => [
+    { id: "pin", label: a().pinned ? "Unpin" : "Pin", icon: a().pinned ? "pin.slash" : "pin" },
+    ...(a().unread ? [] : [{ id: "unread", label: "Mark as Unread", icon: "circlebadge" }]),
+    ...(live() ? [{ id: "stop", label: "Stop Agent…", icon: "stop.circle", destructive: true }] : []),
+  ];
+  const choose = async (id: string) => {
+    const x = untracked(a);
+    if (id === "pin") return void pinAgent(x.id, !x.pinned);
+    if (id === "unread") return void markUnread(x.id);
+    // (Asked first: from a list it is easily the wrong one.)
+    const r = await AlertDialog.show({ title: `Stop ${x.title}?`, description: "Its conversation stays, and you can resume it.", actions: [{ id: "cancel", label: "Cancel", role: "cancel" }, { id: "stop", label: "Stop", role: "destructive" }] });
+    if (r.action === "stop") void stopAgent(x.id);
+  };
+  return <ContextMenu disabled={agentOff(a())} items={items()} onSelect={(e) => void choose(e.id)} trigger={props.children} />;
+}
+
 export function Row(props: { label: string; title: string; strong?: boolean; dim?: boolean; marked?: boolean; lead: JSX.Element; mark?: JSX.Element; under?: JSX.Element; cue?: JSX.Element; /** Hangs from the row above. */ nested?: "last" | "more"; onPress: () => void }) {
   return (
     <View role="button" accessibilityLabel={props.label} accessibilityState={{ selected: !!props.marked }} onPress={() => props.onPress()} class={`mx-2 min-h-[56px] flex-row items-center gap-3 rounded-[10px] py-2 pr-3 active:bg-pressed ${props.nested ? "pl-[48px]" : "pl-3"} ${props.marked ? "bg-selection" : ""}`}>
@@ -98,6 +119,7 @@ export function AgentRow(props: { a: () => Agent; onOpen: (id: string) => void; 
   // (A worker's news is its thread's to tell: its own row isn't unread.)
   const unread = () => a().unread && !props.worker;
   return (
+    <RowMenu a={a}>
     <Row
       label={`${a().title}${props.on ? ` on ${props.on}` : ""}, ${stateLabel(state(), unread())}`}
       title={a().title}
@@ -119,6 +141,7 @@ export function AgentRow(props: { a: () => Agent; onOpen: (id: string) => void; 
       }
       cue={<Cue state={state()} unread={unread()} activityMs={a().activityMs} since={a().workingSinceMs} off={off()} />}
     />
+    </RowMenu>
   );
 }
 
@@ -143,3 +166,10 @@ export function Heading(props: { title: string; count?: number; folded?: boolean
     </View>
   );
 }
+
+/** The last row of a list that shows only its first few. */
+export const MoreRow = (props: { count: number; onPress: () => void }) => (
+  <View role="button" accessibilityLabel={`${props.count} More`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center rounded-[10px] pl-[48px] pr-3 active:bg-pressed">
+    <Text class="text-[14px] text-primary-text">{`${props.count} more`}</Text>
+  </View>
+);

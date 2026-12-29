@@ -72,6 +72,8 @@ function newMac(record: MacRecord, link: MacLink) {
     machines: signal<Machine[]>([]),
     threads: signal<ThreadInfo[]>([]),
     loading: signal(false),
+    /** Its agents and threads have come at least once: only then is nothing really nothing. */
+    heard: signal(false),
     threadsTimer: null as ReturnType<typeof setTimeout> | null,
     stop: () => {},
   };
@@ -334,6 +336,8 @@ export function reconnect(only?: Mac) {
 export const agentsById = signal<Record<string, Agent>>({});
 /** Every machine of every Mac, each Mac itself among them. */
 export const machines = computed(() => macs().flatMap((m) => m.machines()));
+/** Every Mac that is connected has said what it has. */
+export const heardAll = () => macs().some((m) => m.heard()) && macs().every((m) => m.heard() || m.status().state !== "online");
 export const refreshing = () => macs().some((m) => m.loading());
 
 async function refreshMac(m: Mac) {
@@ -345,7 +349,7 @@ async function refreshMac(m: Mac) {
     const list = await a.agents();
     if (!current(m)) return;
     agentsById.update((x) => ({ ...without(x, m.key), ...Object.fromEntries(list.map((g) => [g.id, g])) }));
-    void refreshThreads(m);
+    void refreshThreads(m).finally(() => m.heard.set(true));
     void a.decisions().then((d) => current(m) && setDecisions(m.key, d), () => {});
     void a.managed().then((d) => current(m) && setManaged(m.key, d), () => {});
     const open = untracked(openChatId);
@@ -569,6 +573,8 @@ export const agentSections = computed(() => {
   const f = agentFilter();
   return sections(f ? crew().own.filter((a) => filterHas(f, a)) : crew().own, asks);
 });
+/** All that waits for the user, wherever it is: Shepherd's first, then the user's own. */
+export const waiting = computed(() => ({ threads: shepherdNeeds().threads, agents: [...shepherdNeeds().workers, ...crew().own.filter((a) => asks(a) && !crew().home.has(a.id)).sort((x, y) => y.activityMs - x.activityMs)] }));
 export const agentsAsk = computed(() => crew().own.some(asks));
 /** The whole flock, for the line under the app's name: who waits for the user, who is at work. */
 export const flock = computed(() => {
@@ -1007,6 +1013,15 @@ export const interrupt = (id: string) => run("Couldn't stop", id, (api) => api.i
 export const pressKeys = (id: string, keys: string[], option?: string, text?: string, question?: string) => run("Couldn't answer", id, (api) => api.pressKeys(id, keys, option, text, question));
 export const stopAgent = (id: string) => run("Couldn't stop", id, (api) => api.stop(id));
 export const resumeAgent = (id: string) => run("Couldn't resume", id, (api) => api.resume(id));
+/** Once this chat is no longer the open one (its page may still be sliding away). */
+export function whenClosed(id: string, then: () => void) {
+  let left = 40;
+  const t = setInterval(() => {
+    if (untracked(openChatId) === id && --left > 0) return;
+    clearInterval(t);
+    then();
+  }, 50);
+}
 export const markUnread = (id: string) => run("Couldn't mark as unread", id, (api) => api.unread(id));
 
 function patch(id: string, p: Partial<Agent>) {
@@ -1036,6 +1051,14 @@ export async function createAgent(p: CreateParams): Promise<Agent | string> {
     return untracked(() => errorText(e, p.machine));
   }
 }
+/** A queued message back into the field, over nothing that is typed there. */
+export async function editQueued(id: string, q: { key: string; text: string }) {
+  if (untracked(() => draftOf(id)).trim()) return toast("Send or clear your message first.");
+  if ((await change("Couldn't take the message back", id, (api) => api.unqueue(id, q.key))) === undefined) return;
+  if (!untracked(() => draftOf(id)).trim()) setDraft(id, q.text);
+}
+export const sendQueuedNow = (id: string, q: { key: string }) => change("Couldn't send it now", id, (api) => api.sendQueued(id, q.key));
+
 // ---- what runs an agent: its model, mode and effort, changed from its message box ---------------
 /** A pick just made: shown at once over what the Mac says, until the Mac says the same or it doesn't come. */
 type Picks = Partial<Pick<Agent, "modelChoice" | "modeLabel" | "effort" | "plan">>;

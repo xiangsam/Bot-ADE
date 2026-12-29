@@ -9,7 +9,7 @@ export function Segmented<T extends string>(props: { options: readonly { value: 
       orientation="horizontal"
       accessibilityLabel={props.label}
       class="h-[36px] flex-row items-center rounded-[10px] bg-selection p-[2px]"
-      indicatorClass="inset-y-[2px] rounded-[8px] border border-border bg-card shadow-sm transition-all duration-[240ms] ease-out dark:border-transparent dark:bg-[#636366] motion-reduce:transition-none"
+      indicatorClass="inset-y-[2px] rounded-[8px] border border-border bg-thumb shadow-sm transition-all duration-[240ms] ease-out dark:border-transparent motion-reduce:transition-none"
     >
       <Each of={props.options} key={(o) => o.value}>
         {(o) => (

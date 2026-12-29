@@ -95,3 +95,36 @@ test("on an iPad the workers stand beside the thread's chat; the list can be put
   await app.setViewport(820, 1180);
   await app.waitFor("label:/^Workers: /");
 });
+
+test("the words by the collie open what waits; one that is answered elsewhere leaves the list", async () => {
+  const app = await busy();
+  await app.press("label:2 need you. Show");
+  await app.waitFor("label:Rebuild the archive, Needs you");
+  expect(app.shows("label:Ship relay 1.4, Needs you")).toBe(true);
+  await app.press("label:Ship relay 1.4, Needs you");
+  await app.waitFor("label:The agent asks");
+  await app.press("label:Needs You");
+  await app.waitFor("label:Rebuild the archive, Needs you");
+});
+
+test("marked as unread from its chat, it is left and stays unread", async () => {
+  const app = await busy({ width: 390, height: 844, platform: "macos" });
+  await app.press("label:Agents, needs you");
+  await app.press("label:Nightly benchmarks, Idle");
+  await app.press("label:Agent Actions");
+  await app.chooseMenuItem("Mark as Unread");
+  await app.waitFor("label:Nightly benchmarks, New reply");
+  expect(app.shows("label:Your agents")).toBe(true);
+});
+
+test("on an iPad a worker opened from the pane keeps the pane, and takes the last one's place", async () => {
+  const app = await busy({ width: 1180, height: 820 });
+  await app.press("label:/^app, Project thread/");
+  await app.press("label:Port the parser, Working");
+  await app.waitFor("text:Codex · buildbox · Working");
+  await app.press("label:Fix the login form, Idle");
+  await app.waitFor("text:Claude Code · Studio · New reply");
+  // One step back is the thread, however many were read.
+  await app.press("label:app");
+  await app.waitFor("text:Shepherd · Working");
+});

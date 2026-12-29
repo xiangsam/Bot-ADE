@@ -4,7 +4,7 @@
 // over its last steps.
 import type { ChatItem } from "./types.ts";
 
-export type Fold = { /** Its first step's id: what the line opens and closes by. */ id: string; summary: string; failed: number; live: boolean };
+export type Fold = { /** Its first step's id: what the line opens and closes by. */ id: string; summary: string; /** The first two parts of it, for a narrow row. */ short: string; /** "1m 12s", when the steps are dated. */ span: string; failed: number; live: boolean };
 /** How many steps show under the line while the agent is still at them: fewer than the Mac's four. */
 export const LIVE_ROWS = 2;
 
@@ -67,8 +67,8 @@ export function foldChat(items: readonly ChatItem[], live: boolean, opened: (id:
     }
     // Still growing, or a step of it still runs (one left in the background, say).
     const going = live && (j === items.length || steps.some((s) => s.kind === "tool" && s.status === "running"));
-    const span = spanText(steps);
-    const fold: Fold = { id: steps[0].id, summary: foldSummary(steps) + (span ? ` · ${span}` : ""), failed: steps.filter((s) => s.kind === "tool" && s.status === "error").length, live: going };
+    const summary = foldSummary(steps);
+    const fold: Fold = { id: steps[0].id, summary, short: summary.split(", ").slice(0, 2).join(", "), span: spanText(steps), failed: steps.filter((s) => s.kind === "tool" && s.status === "error").length, live: going };
     const open = opened(fold.id);
     steps.forEach((s, k) => {
       const shown = open || (going && k >= steps.length - LIVE_ROWS);

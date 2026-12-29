@@ -282,7 +282,6 @@ export class FakeMac implements MacLink {
           return { items: [], more: 0 };
         case "chat.close":
         case "agents.seen":
-        case "agents.unread":
         case "agents.interrupt":
         case "agents.stop":
         case "agents.resume":
@@ -317,6 +316,13 @@ export class FakeMac implements MacLink {
           if (this.old) throw Object.assign(new Error(`A phone can't use ${m}.`), { kind: "phone_refused" });
           setTimeout(() => this.#update(id, m === "agents.setMode" ? { modeLabel: String(p.mode) } : { effort: String(p.effort) }), 30);
           return m === "agents.setMode" ? { mode: p.mode } : { effort: p.effort };
+        case "agents.unqueue":
+        case "agents.sendQueued":
+          setTimeout(() => this.#update(id, { queued: (this.#agent(id).queued ?? []).filter((q) => q.key !== p.key) }), 10);
+          return null;
+        case "agents.unread":
+          setTimeout(() => this.#update(id, { unread: true }), 10);
+          return null;
         case "agents.managed":
           return [...this.managed];
         case "agents.handOver":
@@ -410,7 +416,7 @@ function crowd(): Agent[] {
     worker({ id: "w5", title: "Pricing page", workProject: "website", by: "bot3", project: "website", cwd: "/Users/me/src/website", lastText: "Deployed.", activityMs: now - 2 * h }),
     worker({ id: "w6", title: "Compare three note apps", scratch: true, workProject: undefined, by: "bot1", project: "scratch", lastText: "Bear, Obsidian and Notes, side by side.", activityMs: now - 5 * h }),
     agent({ id: "a1", title: "Ship relay 1.4", project: "relay", provider: "codex", providerLabel: "Codex", state: "blocked", prompt: { question: "Which region first?", options: [{ label: "Europe", keys: ["1"] }, { label: "US", keys: ["2"] }] }, activityMs: now - 90_000 }),
-    agent({ id: "a2", title: "Search the docs", state: "working", step: "Editing src/index.ts", workingSinceMs: now - 6 * 60_000, swarm: { id: "sw1", name: "coordinator" } }),
+    agent({ id: "a2", title: "Search the docs", state: "working", step: "Editing src/index.ts", queued: [{ key: "q7", text: "Then add a test", images: [], ms: now - 30_000 }], workingSinceMs: now - 6 * 60_000, swarm: { id: "sw1", name: "coordinator" } }),
     agent({ id: "a3", title: "Index builder", state: "working", activity: "Writing", workingSinceMs: now - 5 * 60_000, swarm: { id: "sw1", name: "indexer" } }),
     agent({ id: "a4", title: "Settings redesign", model: "opus", modeLabel: "Accept edits", effort: "high", unread: true, lastText: "Grouped the settings by use.", activityMs: now - 40 * 60_000 }),
     agent({ id: "buildbox:a5", title: "Nightly benchmarks", machine: "buildbox", project: "relay", provider: "pi", providerLabel: "Pi", lastText: "All 40 runs passed.", activityMs: now - 4 * h }),
@@ -438,6 +444,13 @@ const CROWD_CHATS: Record<string, ChatItem[]> = {
     { id: "u2", kind: "user", text: "Is the search still working?" },
     { id: "s7", kind: "thinking", text: "The search reads the labels, which I kept." },
     { id: "r2", kind: "assistant", text: "Yes. It reads the labels, and those are the same." },
+  ],
+  // A reply with everything in it: code, a table, links; pictures sent without a word.
+  a6: [
+    { id: "u1", kind: "user", text: "", images: 2 },
+    { id: "u2", kind: "user", text: "Make the hero shorter. What changed in speed?" },
+    { id: "e1", kind: "tool", name: "Edit", title: "Edited src/hero.tsx", detail: "src/hero.tsx", diff: "@@ -1,3 +1,3 @@\n export function Hero() {\n-  return <h1>Everything your agents do, in one place</h1>;\n+  return <h1>Your agents, together</h1>;\n }", status: "done" },
+    { id: "r1", kind: "assistant", ts: minute(12), text: "Shorter now, in [hero.tsx](/Users/me/src/website/src/hero.tsx). The [guide](https://example.com/guide) has the rest.\n\n| Page | Before | Now |\n|---|---:|---:|\n| Home | 840 ms | 120 ms |\n| Pricing | 410 ms | 95 ms |\n\n```ts\nconst hero = await load(\"hero\");\nrender(hero.title);\n```\n\nWant the same for **Pricing**?" },
   ],
   a2: [{ id: "u1", kind: "user", text: "Index the docs for search" }, ...STEPS.slice(0, 5), { ...STEPS[5], status: "running" } as ChatItem],
 };

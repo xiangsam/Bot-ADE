@@ -46,7 +46,7 @@ export function Button(props: { label: string; onPress: () => void; kind?: "prim
   const kind = () => props.kind ?? "primary";
   const box = () =>
     kind() === "primary" ? "bg-primary" : kind() === "destructive" ? "bg-danger-tint" : kind() === "secondary" ? "bg-secondary" : "";
-  const text = () => (kind() === "primary" ? "text-primary-foreground" : kind() === "destructive" ? "text-destructive" : "text-primary");
+  const text = () => (kind() === "primary" ? "text-primary-foreground" : kind() === "destructive" ? "text-destructive-text" : "text-primary-text");
   const off = () => !!props.disabled || !!props.busy;
   return (
     <View
@@ -81,7 +81,7 @@ export function Pill(props: { text: string; tone?: "plain" | "info" | "warning" 
                 ? "bg-selection"
                 : "bg-secondary";
   const fg = () =>
-    props.selected ? "text-primary-foreground" : props.tone === "warning" ? "text-warning-text" : props.tone === "danger" ? "text-destructive" : props.tone === "info" ? "text-primary" : "text-muted-foreground";
+    props.selected ? "text-primary-foreground" : props.tone === "warning" ? "text-warning-text" : props.tone === "danger" ? "text-destructive-text" : props.tone === "info" ? "text-primary-text" : "text-muted-foreground";
   return (
     <View
       role={props.onPress ? "button" : undefined}
@@ -135,7 +135,7 @@ export function InfoRow(props: { label: string; value: string; mono?: boolean; l
 export function ActionRow(props: { label: string; destructive?: boolean; onPress: () => void }) {
   return (
     <View role="button" accessibilityLabel={props.label} onPress={props.onPress} class="min-h-[44px] justify-center px-4 py-2.5 active:bg-pressed">
-      <Text class={`text-[16px] ${props.destructive ? "text-destructive" : "text-primary"}`}>{props.label}</Text>
+      <Text class={`text-[16px] ${props.destructive ? "text-destructive-text" : "text-primary-text"}`}>{props.label}</Text>
     </View>
   );
 }

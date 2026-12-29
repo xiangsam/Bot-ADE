@@ -28,6 +28,8 @@ A chat folds its steps, by the Mac's rule (`src/lib/folds.ts`): two or more tool
 
 The message box holds the words and, under them, what runs the agent: its model, how hard it thinks, and its permissions (`src/lib/controls.ts` has the names, levels and rules, the Mac app's). Each opens a list (`src/ui/Pick.tsx`): a sheet on a phone, a popover on an iPad. A pick shows at once and gives way to the Mac's word; one that has to wait for the turn's end is said over the box. New Agent uses the same lists, as pages of its own sheet. An agent's actions are the system's menu, which headless tests can only open with `platform: "macos"`.
 
+A reply's words can be selected; its web links open, a link to a file copies the path (the files are on the Mac), and Copy stands under the last reply of a turn. Dark mode follows the system, or what **Settings ▸ Appearance** says. Its colours are `theme.json`'s: `primary-text` and `destructive-text` are for blue and red words, which need more contrast than fills do.
+
 iPad: when the window is wide enough (700 pt and a regular size class), Home stays beside the open page (`src/App.tsx`). It is the same navigation stack at every width, so turning the iPad or narrowing the window keeps the chat and what you typed. With room for it, a thread's workers stand beside its chat, as in the Mac's Work pane. The button at the chat's top left puts the list away.
 
 The app reconnects with backoff (1 s, doubling, up to 30 s). It reconnects at once when it comes back to the foreground, when the network returns, after pull to refresh, and when you tap **Try Again**. While it's offline, the banner and chats say so and Send is off.

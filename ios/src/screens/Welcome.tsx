@@ -109,7 +109,7 @@ export function Welcome(props: { onDone?: () => void; onBack?: () => void }) {
 
       <If when={pairError()}>
         <View accessibilityLabel="Pairing error" class="mx-6 rounded-[12px] bg-danger-tint px-4 py-3">
-          <Text class="text-[15px] leading-[21px] text-destructive">{pairError()}</Text>
+          <Text class="text-[15px] leading-[21px] text-destructive-text">{pairError()}</Text>
         </View>
       </If>
       <Text class="px-8 pb-6 text-center text-[13px] leading-[18px] text-faint">
