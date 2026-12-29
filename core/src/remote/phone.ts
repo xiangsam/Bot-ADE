@@ -508,8 +508,10 @@ export class PhoneHost {
         this.#push.unregister(s.device);
         return null;
       case "push.front":
-        if (s.front && p.on === false) this.#push.left(s.device);
+        const was = s.front;
         s.front = p.on !== false;
+        if (s.front) this.#push.seen(s.device);
+        else if (was) this.#push.left(s.device);
         return null;
       case "push.card":
         return this.#push.card(s.device, !!p.on);

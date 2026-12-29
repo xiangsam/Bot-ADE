@@ -55,7 +55,8 @@ The Mac tells your phones when an agent needs you, stops with an error or finish
 
 - They pass through Apple unencrypted, so they name the agent, its project and machine, and the kind of answer it waits for ("Wants to run a command."). A command, a file, a question's text and a reply are never in them. An agent that still goes by the first words you wrote to it is called by its kind ("Codex agent").
 - A worker's end isn't told: its thread tells you. Its question is.
-- The Mac waits a few seconds first, and a minute while you are using it. What you answer or read meanwhile isn't sent. Neither is anything while the phone app is open.
+- The number on the app's icon is how many need you, as its home page counts them.
+- The Mac waits a few seconds first, and a minute while you are using it. What you answer or read meanwhile isn't sent, and what was sent is taken back once you have dealt with it elsewhere. Neither is anything while the phone app is open.
 - The Mac has to be awake, as for everything else on the phone.
 
 The certificate and its key are kept in `~/.ade/remote/host/push.pem` and the phones' push tokens in `push.json` beside it (both 0600). Whoever has the certificate and a token can send that phone notifications in the app's name, but can't read anything.
@@ -168,7 +169,7 @@ Ids are the Mac app's: an agent on the Mac has a bare id (`1a2b3c4d`), and one o
 
 The model has no method of its own: it is a `/model <id>` message (`agents.send`, or `agents.queue` while Codex or Pi works). A Mac from before `agents.setMode`, `agents.setEffort` and `agents.setPlan` refuses them with `phone_refused`.
 
-A push carries, beside Apple's `aps`, `shepherd: {v: 1, mac, agent?, kind?, card}`. `mac` is the last 16 characters of the Mac's fingerprint, `agent` the id its press opens, `kind` one of `needs`, `error`, `done` and `reminder`, and `card` is `{at, needs, working, rows: [{agent, title, place?, ask?, failed?, since?, wait?}], ended?, front?}`, as things stood at `at` (ms): `rows` names three at most, who asks first (`ask`), then who has worked the longest (`since`, ms), and `front` is the first of them for an app from before `rows`. An alert also has `content-available`, so that the woken app can bring the lock screen up to date; a silent push has the card alone.
+A push carries, beside Apple's `aps`, `shepherd: {v: 1, mac, agent?, kind?, card}`. `mac` is the last 16 characters of the Mac's fingerprint, `agent` the id its press opens, `kind` one of `needs`, `error`, `done`, `reminder` and `over` (what an earlier one told is answered or gone: it takes that one's place without a sound, and `close` is the notification's id for the app to remove), and `card` is `{at, needs, working, rows: [{agent, title, place?, ask?, failed?, since?, wait?}], ended?, front?}`, as things stood at `at` (ms): `rows` names three at most, who asks first (`ask`), then who has worked the longest (`since`, ms), and `front` is the first of them for an app from before `rows`. An alert also has `content-available`, so that the woken app can bring the lock screen up to date; a silent push has the card alone.
 
 Refused for a terminal agent (`provider: "shell"`, or a `role` of `setup`, `service` or `script`): `agents.send`, `agents.keys`, `agents.queue`, `agents.sendQueued`, `agents.interrupt`, `agents.resume`, `agents.setMode`, `agents.setEffort` and `agents.setPlan`.
 

@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import { Apns, openCertFile, readCert } from "../src/remote/push/apns.ts";
 import { PushHost } from "../src/remote/push/host.ts";
 import { saysMessage } from "../src/agents.ts";
-import { askWords, badgeOf, cardOf, markOf, noteFor, type NewsAgent } from "../src/remote/push/news.ts";
+import { askWords, cardOf, markOf, noteFor, type NewsAgent } from "../src/remote/push/news.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ade-push-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -151,6 +151,60 @@ test("news from before there was a phone doesn't hold the lock screen's card bac
   host.stop();
 });
 
+test("dealt with on the Mac: the notification is taken back at once, and the lock screen with it", async () => {
+  const sent: any[] = [];
+  const home = mkdtempSync(join(dir, "o-"));
+  write(join(home, "push.pem"), read("push.crt") + read("push.key"));
+  const st = { front: false };
+  const host = new PushHost({ dir: home, mac: () => "m", machineName: () => "", inFront: () => st.front, paired: () => true, write, changed: () => {}, log: () => {}, now: Date.now, idleMs: async () => Infinity, timing: { graceMs: 10, atMacMs: 10, cardMs: 60_000, overMs: 20 }, apns: () => ({ send: async (_e, r) => (sent.push(r), { status: 200 }), close: () => {} }) });
+  host.register("d", { token: TOKEN, card: true, done: false });
+  const ask = (id: string, on: boolean) => agent({ id, title: `Agent ${id}`, state: on ? "blocked" : "working", prompt: on ? { question: `Run ${id}?` } : null });
+  host.agents(["a", "b", "c"].map((id) => ask(id, false)), true);
+  host.agents(["a", "b", "c"].map((id) => ask(id, true)), false);
+  await wait(60);
+  assert.equal(sent.length, 3);
+  // One of three: that one's, however many still wait, and past any hourly limit.
+  for (const [n, id] of ["a", "b", "c"].entries()) {
+    host.agents([ask(id, false)], false);
+    await wait(60);
+    const p = sent[3 + n];
+    assert.deepEqual([p.type, p.payload.aps["interruption-level"], p.payload.aps.sound, p.payload.aps.alert.title], ["alert", "passive", undefined, `Agent ${id}`]);
+    assert.deepEqual([p.payload.shepherd.card.needs, p.payload.aps.badge], [2 - n, 2 - n]);
+    // It takes the place of the one that asked, by the id the app removes it with.
+    assert.deepEqual([p.collapseId, p.payload.shepherd.close], [sent[n].collapseId, sent[n].collapseId]);
+  }
+  await wait(60);
+  assert.equal(sent.length, 6, "each once");
+  // Asking on at once isn't an end; one removed is.
+  host.agents([ask("a", true)], false);
+  await wait(40);
+  host.agents([ask("a", false)], false);
+  host.agents([agent({ id: "a", title: "Agent a", state: "blocked", prompt: { question: "Another?" } })], false);
+  await wait(60);
+  assert.deepEqual(sent.slice(6).map((r) => r.payload.shepherd.kind), ["needs", "needs"]);
+  host.removed("a");
+  await wait(60);
+  assert.equal(sent.at(-1).payload.shepherd.kind, "over");
+  // Seen in the app: it took its notifications away itself.
+  const n = sent.length;
+  host.agents([ask("b", true)], false);
+  await wait(40);
+  st.front = true;
+  host.seen("d");
+  host.agents([ask("b", false)], false);
+  await wait(60);
+  assert.equal(sent.length, n + 1);
+  // Left with the card amber and no notification of it: a silent one.
+  host.agents([ask("c", true)], false);
+  await wait(40);
+  host.left("d");
+  st.front = false;
+  host.agents([ask("c", false)], false);
+  await wait(60);
+  assert.deepEqual([sent.length, sent.at(-1).type, sent.at(-1).payload.shepherd.card.needs], [n + 2, "background", 0]);
+  host.stop();
+});
+
 test("a clock on the lock screen is corrected when that agent stops, though no alert tells of it", async () => {
   const sent: any[] = [];
   const home = mkdtempSync(join(dir, "c-"));
@@ -175,7 +229,7 @@ test("the card says what fails, what waits, and when the last one stopped", () =
   assert.deepEqual([cardOf([agent({ state: "idle", activityMs: 7 }), agent({ id: "x", activityMs: 5 })], 9).ended], [7]);
 });
 
-test("the card and the badge count as the phone's home page does", () => {
+test("the card, and with it the badge, counts as the phone's home page does", () => {
   const list = [
     agent({ id: "1", state: "working", workingSinceMs: 5 }),
     agent({ id: "2", title: "Tests", state: "working", workingSinceMs: 3 }),
@@ -192,7 +246,6 @@ test("the card and the badge count as the phone's home page does", () => {
     front: { title: "Deploy", place: "app", ask: "Wants to run a command" },
   });
   assert.deepEqual(cardOf(list.slice(0, 2), 9).front, { title: "Tests", place: "app", since: 3 });
-  assert.equal(badgeOf(list, ctx.managed), 2);
 });
 
 const write = (p: string, t: string) => (writeFileSync(`${p}.tmp`, t, { mode: 0o600 }), chmodSync(`${p}.tmp`, 0o600), renameSync(`${p}.tmp`, p));

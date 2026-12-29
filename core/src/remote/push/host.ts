@@ -10,7 +10,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeJson0600 } from "../store.ts";
 import { Apns, openCertFile, readCert, type PushAnswer, type PushCert, type PushEnv } from "./apns.ts";
-import { badgeOf, cardOf, markOf, noteFor, stillNews, type Card, type Mark, type NewsAgent, type Note } from "./news.ts";
+import { cardOf, markOf, noteFor, stillNews, type Card, type Mark, type NewsAgent, type Note } from "./news.ts";
 
 interface PhoneToken {
   token: string;
@@ -39,7 +39,7 @@ export interface PushHostOptions {
   now: () => number;
   /** How long the Mac's keyboard and mouse have rested (ms). */
   idleMs?: () => Promise<number>;
-  timing?: { graceMs?: number; atMacMs?: number; cardMs?: number };
+  timing?: { graceMs?: number; atMacMs?: number; cardMs?: number; overMs?: number };
   apns?: (cert: PushCert) => Pick<Apns, "send" | "close">;
 }
 
@@ -69,7 +69,11 @@ export class PushHost {
   #due = new Map<string, NodeJS.Timeout>();
   #managed = { ids: new Set<string>(), released: new Set<string>() };
   #cardTimer?: NodeJS.Timeout;
-  #cardSent = new Map<string, { at: number[]; amber: boolean; live: boolean; clocks: string[] }>();
+  #cardWaited = false;
+  #cardSent = new Map<string, { at: number[]; amber: boolean; live: boolean; clocks: string[]; asks: string[] }>();
+  /** Who each phone was told needs the user, by the name it was told: taken back once that is over. */
+  #told = new Map<string, Map<string, string>>();
+  #overTimer?: NodeJS.Timeout;
   #stopped = false;
 
   constructor(o: PushHostOptions) {
@@ -142,6 +146,7 @@ export class PushHost {
     if (!this.#phones[device]) return;
     delete this.#phones[device];
     this.#cardSent.delete(device);
+    this.#told.delete(device);
     this.#save();
     this.#o.changed();
   }
@@ -171,6 +176,7 @@ export class PushHost {
       this.#marks.set(a.id, mark);
       if (note) this.#plan(note);
     }
+    this.#overSoon();
     this.#cardSoon();
   }
   removed(id: string): void {
@@ -179,6 +185,7 @@ export class PushHost {
     this.#busy.delete(id);
     clearTimeout(this.#due.get(id));
     this.#due.delete(id);
+    this.#overSoon();
   }
   reminder(d: any): void {
     const thread = typeof d?.thread === "string" ? d.thread : "";
@@ -208,7 +215,8 @@ export class PushHost {
 
   async #tell(n: Note): Promise<void> {
     const whole = this.card();
-    const badge = badgeOf(this.#agents.values(), this.#isManaged);
+    // (The number on the icon: who needs the user, as the app's home page counts, and nothing else.)
+    const badge = whole.needs;
     for (const [id, p] of this.#to()) {
       // (One without the card up has no use for its names.)
       const card: Card = p.card ? whole : { at: whole.at, needs: whole.needs, working: whole.working, rows: [] };
@@ -221,8 +229,53 @@ export class PushHost {
         // Wakes the app too, for the lock screen's card.
         "content-available": 1,
       };
-      if (await this.#send(id, p, { aps, shepherd: { v: 1, mac: this.#o.mac(), agent: n.agent, kind: n.kind, card } }, `${n.kind === "reminder" ? n.mark : n.agent}`)) this.#noteCard(id, card);
+      if (await this.#send(id, p, { aps, shepherd: { v: 1, mac: this.#o.mac(), agent: n.agent, kind: n.kind, card } }, `${n.kind === "reminder" ? n.mark : n.agent}`)) {
+        this.#noteCard(id, card);
+        const told = this.#told.get(id) ?? this.#told.set(id, new Map()).get(id)!;
+        if (n.kind === "needs" || n.kind === "error") told.set(n.agent, n.who ?? n.title);
+        else told.delete(n.agent);
+      }
     }
+  }
+
+  // ---- what was told, once it is over: answered on the Mac or on another phone ------------------
+
+  #asks = (id: string) => /^(?:needs:|error$)/.test(this.#marks.get(id) ?? "");
+  #isOver = (device: string) => [...(this.#told.get(device)?.keys() ?? []), ...(this.#cardSent.get(device)?.asks ?? [])].some((a) => !this.#asks(a));
+  /** A moment later: one that asks on at once is no news of an end. */
+  #overSoon(): void {
+    if (this.#overTimer || !this.#to().some(([id]) => this.#isOver(id))) return;
+    this.#overTimer = setTimeout(() => {
+      this.#overTimer = undefined;
+      void this.#over().catch(this.#threw);
+    }, this.#o.timing?.overMs ?? 2500);
+    this.#overTimer.unref?.();
+  }
+  /** Its notification is replaced by one that makes no sound and lights nothing, and wakes the app: that one
+   * brings the lock screen up to date and takes the notification away. Unlike a silent push it comes at once,
+   * however many there were. A card that is amber with no notification sent gets a silent one. */
+  async #over(): Promise<void> {
+    const whole = this.card();
+    // (The number on the icon: who needs the user, as the app's home page counts, and nothing else.)
+    const badge = whole.needs;
+    for (const [id, p] of this.#to()) {
+      // (In front it sees for itself; what it was told is forgotten when it says so: seen.)
+      if (this.#o.inFront(id) || !this.#isOver(id)) continue;
+      const card: Card = p.card ? whole : { at: whole.at, needs: whole.needs, working: whole.working, rows: [] };
+      let sent = false;
+      for (const [agent, who] of [...(this.#told.get(id) ?? [])]) {
+        if (this.#asks(agent)) continue;
+        this.#told.get(id)?.delete(agent);
+        const aps = { alert: { title: who, body: "No longer needs you." }, "interruption-level": "passive", badge, "content-available": 1 };
+        if (await this.#send(id, p, { aps, shepherd: { v: 1, mac: this.#o.mac(), agent, kind: "over", close: this.#collapse(agent), card } }, agent)) sent = true;
+      }
+      if (sent) this.#noteCard(id, card);
+      else if (p.card && this.#cardSent.get(id)?.asks.some((a) => !this.#asks(a)) && this.#used(id) < CARDS_AN_HOUR) await this.#correct(id, p, whole);
+    }
+  }
+  /** The app is in front there: it has taken its notifications away. */
+  seen(device: string): void {
+    this.#told.delete(device);
   }
 
   // ---- the lock screen's card, when no alert is on its way to correct it ---------------------
@@ -237,16 +290,23 @@ export class PushHost {
   #noteCard(device: string, c: Card, silent = false): void {
     const at = (this.#cardSent.get(device)?.at ?? []).filter((t) => this.#o.now() - t < HOUR);
     if (silent) at.push(this.#o.now());
-    this.#cardSent.set(device, { at, amber: c.needs > 0, live: c.needs + c.working > 0, clocks: c.rows.flatMap((r) => (r.since ? [r.agent] : [])) });
+    this.#cardSent.set(device, { at, amber: c.needs > 0, live: c.needs + c.working > 0, clocks: c.rows.flatMap((r) => (r.since ? [r.agent] : [])), asks: c.rows.flatMap((r) => (r.ask ? [r.agent] : [])) });
   }
   /** The app has gone from the front there: its card is as things stand now. */
   left(device: string): void {
     if (this.#phones[device]?.card) this.#noteCard(device, this.card());
+    this.#overSoon();
   }
-  /** Only what would be wrong on it: amber with nothing asked, a clock of one no longer at work, or a card
-   * with nothing to show. The last of the hour is kept for that one. */
+  #used = (device: string) => (this.#cardSent.get(device)?.at ?? []).filter((t) => this.#o.now() - t < HOUR).length;
+  async #correct(id: string, p: PhoneToken, c: Card): Promise<void> {
+    if (await this.#send(id, p, { aps: { "content-available": 1, badge: c.needs }, shepherd: { v: 1, mac: this.#o.mac(), card: c } }, "card", true)) this.#noteCard(id, c, true);
+  }
+  /** Only what would be wrong on it: amber with nothing asked, a clock of one no longer at work (once an hour:
+   * the others matter more), or a card with nothing to show, which the last of the hour is kept for. */
   async #cards(): Promise<void> {
-    if (this.#due.size) return this.#cardSoon();
+    // (An alert on its way may say it all: waited for once. With many at work there is always one.)
+    if (this.#due.size && !this.#cardWaited) return (this.#cardWaited = true), this.#cardSoon();
+    this.#cardWaited = false;
     const c = this.card();
     for (const [id, p] of this.#to()) {
       if (!p.card || this.#o.inFront(id)) continue;
@@ -254,18 +314,17 @@ export class PushHost {
       const over = !c.needs && !c.working && last?.live !== false;
       const calm = !c.needs && !!last?.amber;
       const wrong = !!last?.clocks.some((a) => !["working", "starting"].includes(this.#agents.get(a)?.state ?? ""));
-      const used = (last?.at ?? []).filter((t) => this.#o.now() - t < HOUR).length;
-      if (!(over ? used < CARDS_AN_HOUR : (calm || wrong) && used < CARDS_AN_HOUR - 1)) continue;
-      const badge = badgeOf(this.#agents.values(), this.#isManaged);
-      if (await this.#send(id, p, { aps: { "content-available": 1, badge }, shepherd: { v: 1, mac: this.#o.mac(), card: c } }, "card", true)) this.#noteCard(id, c, true);
+      if (this.#used(id) < (over ? CARDS_AN_HOUR : calm ? CARDS_AN_HOUR - 1 : wrong ? 1 : 0)) await this.#correct(id, p, c);
     }
   }
 
   // ---- sending ---------------------------------------------------------------------------
 
   #to = (): [string, PhoneToken][] => (this.#apns ? Object.entries(this.#phones).filter(([id]) => this.#o.paired(id)) : []);
+  /** One of the same kind about the same agent takes the last one's place; the phone knows it by this. */
+  #collapse = (about: string) => createHash("sha256").update(`${this.#o.mac()}\n${about}`).digest("base64url").slice(0, 32);
   async #send(device: string, p: PhoneToken, payload: unknown, about: string, silent = false): Promise<boolean> {
-    const collapseId = createHash("sha256").update(`${this.#o.mac()}\n${about}`).digest("base64url").slice(0, 32);
+    const collapseId = this.#collapse(about);
     let r: PushAnswer;
     try {
       r = await this.#apns!.send(p.env, { token: p.token, payload, type: silent ? "background" : "alert", collapseId, expires: Math.floor(this.#o.now() / 1000) + (silent ? 600 : 6 * 3600) });
@@ -299,6 +358,7 @@ export class PushHost {
   stop(): void {
     this.#stopped = true;
     clearTimeout(this.#cardTimer);
+    clearTimeout(this.#overTimer);
     for (const t of this.#due.values()) clearTimeout(t);
     this.#due.clear();
     this.#apns?.close();

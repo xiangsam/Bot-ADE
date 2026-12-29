@@ -41,6 +41,8 @@ export interface NewsAgent {
 export interface Note {
   agent: string;
   kind: "needs" | "error" | "done" | "reminder";
+  /** The agent, by the name the title has. */
+  who?: string;
   title: string;
   subtitle?: string;
   body: string;
@@ -113,7 +115,7 @@ export function noteFor(a: NewsAgent, was: Mark | undefined, busySince: number |
   const min = busySince !== undefined ? Math.round((ctx.now - busySince) / 60_000) : 0;
   const after = min >= 1 ? ` after ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`}` : "";
   const who = a.providerLabel ?? "It";
-  const base = { agent: a.id, subtitle, mark };
+  const base = { agent: a.id, subtitle, mark, who: name(a) };
   if (mark.startsWith("needs:")) {
     if (a.swarm?.ask) return { ...base, kind: "needs", title: `${name(a)} waits for your reply`, body: "Someone in its swarm has a question." };
     return { ...base, kind: "needs", title: `${name(a)} needs you`, body: decides(a) ? CHOOSE : askWords(a.prompt) };
@@ -171,13 +173,3 @@ export function cardOf(list: Iterable<NewsAgent>, now: number): Card {
   const { agent: _a, ...front } = rows[0] ?? {};
   return { at: now, needs: needs.length, working: working.length, rows, ...(!rows.length && ended ? { ended } : {}), ...(rows[0] ? { front: front as Card["front"] } : {}) };
 }
-/** The app icon's number: who waits, and what is finished and not looked at. */
-export const badgeOf = (list: Iterable<NewsAgent>, managed: (a: NewsAgent) => boolean): number => {
-  let n = 0;
-  for (const a of list) {
-    if (silent(a) || isMember(a) || a.machineState === "offline") continue;
-    const m = markOf(a);
-    if (m.startsWith("needs:") || m === "error" || (m === "done" && a.unread && !managed(a))) n++;
-  }
-  return n;
-};

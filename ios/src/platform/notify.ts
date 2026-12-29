@@ -94,9 +94,29 @@ export function setWants(p: Partial<Wants>) {
   wantsSig.update((w) => ({ ...w, ...p }));
   save();
   if (p.card === false) endCard();
-  if (p.on === false) void Notifications.setBadge(0).catch(() => {});
+  if (p.on === false) {
+    badge.set(0);
+    void Notifications.setBadge(0).catch(() => {});
+  } else if (p.on && app) {
+    badge.set(undefined);
+    setBadge(Object.values(untracked(app.cards)));
+  }
   void tellMacs();
   untracked(showCard);
+}
+
+// ---- the number on the icon --------------------------------------------------------------------
+
+/** What it was set to here; undefined once a push may have set another. */
+export const badge = signal<number | undefined>(undefined);
+/** Who needs the user, as Home counts them, and nothing else: never a reply that is only unread. In front
+ * by what the connected Macs say; behind, by what each last said. */
+function setBadge(cards: readonly MacCard[]) {
+  if (!untracked(wantsSig).on) return;
+  const n = mergeCards(cards, Date.now())?.needs ?? 0;
+  if (untracked(badge) === n) return;
+  badge.set(n);
+  void Notifications.setBadge(n).catch(() => {});
 }
 
 // ---- the card ---------------------------------------------------------------------------------
@@ -178,9 +198,20 @@ export async function startNotify(a: NotifyApp) {
     });
     // (In front: the page says it already.)
     Push.setForegroundPresentation({ banner: false, sound: false });
-    Push.on("background", ({ payload }) => {
+    Push.on("background", async ({ payload }) => {
       fromPush(payload);
-      return "newData";
+      // (The push set its own Mac's number: with several Macs it is all of theirs.)
+      badge.set(undefined);
+      setBadge(Object.values(held));
+      // Answered elsewhere: the notification that says so has done its work, and goes. (It may be put on the
+      // list only a moment after this.)
+      const id = (payload as { shepherd?: { close?: unknown } } | null)?.shepherd?.close;
+      if (typeof id === "string" && id)
+        for (const ms of [0, 800, 1500]) {
+          await new Promise((r) => setTimeout(r, ms));
+          await Notifications.close(id).catch(() => {});
+        }
+      return "newData" as const;
     });
     if (untracked(wantsSig).on && p === "granted") void Push.register().catch(() => {});
   }
@@ -193,6 +224,7 @@ export async function startNotify(a: NotifyApp) {
       if (!Object.keys(now).length && !gone.length) return;
       held = Object.fromEntries([...Object.entries(held), ...Object.entries(now)].filter(([k]) => known.has(k)));
       keep();
+      setBadge(Object.values(now));
       // (The last Mac forgotten: nothing is known of anyone.)
       if (!Object.keys(held).length) return endCard();
       showCard();
@@ -222,6 +254,10 @@ export async function startNotify(a: NotifyApp) {
       if (!first || !active) for (const m of a.macs()) if (untracked(m.online)) void m.front(active).catch(() => {});
       if (!active) return;
       cardSupport.set(LiveFlock.available() as "none" | "off" | "on");
+      // Whatever a push left on the icon, it says what Home says.
+      const now = a.cards();
+      badge.set(undefined);
+      if (Object.keys(now).length) setBadge(Object.values(now));
       // Seen now: nothing left to tell.
       void Notifications.closeAll().catch(() => {});
       void Notifications.permission().then((p) => untracked(allowed) !== "none" && allowed.set(p === "granted" ? "granted" : p === "denied" ? "denied" : "ask"), () => {});

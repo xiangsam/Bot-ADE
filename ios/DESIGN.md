@@ -107,7 +107,7 @@ One card for all agents. `scripts/cards.sh <folder>` draws every state without a
 
 ## Notifications
 
-Off, **Needs You** (approvals, choices, errors, reminders), or Everything (also what is finished). They pass through Apple: an agent's name, where, and the kind of answer, never a command, a file, a question or a reply (`docs/phone.md`).
+Off, **Needs You** (approvals, choices, errors, reminders), or Everything (also what is finished). The number on the icon is who needs you, and nothing else. What is dealt with elsewhere is taken back: its notification, the number and the lock screen. They pass through Apple: an agent's name, where, and the kind of answer, never a command, a file, a question or a reply (`docs/phone.md`).
 
 ## Before it is done
 
