@@ -311,7 +311,7 @@ for (const [what, press] of [["handed to Shepherd", "Do hand over"], ["archived"
     await say(app, "修一下");
     await app.waitFor("text:Translating to English…");
     await app.press(press);
-    await app.wait(900);
+    await app.wait(2000);
     expect(readout(app, "sends")).toEqual([]);
     expect(app.texts()).toContain("draft: 修一下");
   });
@@ -329,7 +329,7 @@ test("a new agent: Escape takes the message back; picking Terminal meanwhile sta
   await app.keyboard.press("enter");
   await app.waitFor("text:Translating to English…");
   await app.press("Do terminal");
-  await app.wait(900);
+  await app.wait(2000);
   expect(readout(app, "create")).toEqual([]);
 });
 

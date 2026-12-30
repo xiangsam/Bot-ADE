@@ -42,7 +42,8 @@ core.call = (async (m: string, p: any = {}) => {
   if (m === "translate.models") return ["acme/large", "acme/small", "zeta/translate"];
   if (m === "translate.text") {
     asks.update((l) => [...l, `${p.sent ? "send" : "read"} ${p.to}: ${p.text}`]);
-    await new Promise((r) => setTimeout(r, 400));
+    // A message being sent, long enough that a slow machine still sees it on its way.
+    await new Promise((r) => setTimeout(r, p.sent ? 1500 : 400));
     if (p.text.includes("[down]") && !up) throw Object.assign(new Error("OpenRouter refused the API key."), { kind: "key" });
     if (p.text.includes("[hang]")) await new Promise(() => {});
     // As a model does: two ways to say it are the same in English, and English stays as it is.

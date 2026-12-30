@@ -16,7 +16,7 @@ import { HC_MISSING, HC_TOO_OLD, HcClient, HcError, Kind, type HcTerminal } from
 import { answerNote, ASK_HOLD_MS, ASK_MAX_MS, bringsAnswer, isAnswer, isQuestion, newsFrom, noAnswerNote, questionId, questionNote, replyTo, sameWorker, type Ask } from "./asks.ts";
 import { isLimitMenu, parsePrompt, type PromptCard } from "./prompt.ts";
 import { PROVIDERS, MODES, EFFORTS, modeOnScreen, effortOnScreen, effortReplyOnScreen, effortEchoes, activityOnScreen, codexPlanOnScreen, codexGoalOnScreen, isProvider, isHarness, harnessNames, launchArgs, resumeArgs, validModel, validEffort, codexNotifyDir, sessionHookFile, piCommandsFile, type Goal, type HarnessId, type LaunchOptions, type Projector, type ProviderId } from "./providers.ts";
-import { agyEfforts, bareModel, claudeWindow, codexEfforts, knownModels, listModels, wholePiModel } from "./models.ts";
+import { agyEfforts, bareModel, claudeChanged, claudeWindow, codexEfforts, knownModels, listModels, wholePiModel } from "./models.ts";
 import { adeHome, StateStore, type Checkpoint, type KeptTerm, type QueuedMessage } from "./state.ts";
 import { JsonlTail } from "./tail.ts";
 import { piSessionPath, type PiProjector } from "./pi.ts";
@@ -1669,8 +1669,15 @@ export class AgentManager extends EventEmitter {
     }
   }
 
+  /** Claude Code's settings changed (a model's window, where it compacts): each of its meters says so now. */
+  private followSettings() {
+    if (!claudeChanged()) return;
+    for (const s of this.sessions.values()) if (s.provider === "claude") this.markDirty(s.id);
+  }
+
   private housekeeping() {
     if (!this.connected) return;
+    this.followSettings();
     this.keepAgents();
     this.dropStaleBlanks();
     this.followSetups();
