@@ -86,6 +86,8 @@ Promise.all([
           <Control label="Play clear" run={() => (emit("chat.reset", { id: "a1", items: [] }), play.patch("a1", { state: "idle" }))} />
           <Control label="Play turns" run={() => emit("turns", { id: "buildbox:b1" })} />
           <Control label="Play remote working" run={play.remoteWorking} />
+          <Control label="Play write held" run={play.writeHeld} />
+          <Control label="Play all rest" run={play.allRest} />
           <Control label="Play git timeout" run={() => (state.fail["git.state"] = "timeout")} />
           <Control label="Play files timeout" run={() => (state.fail["files.read"] = "timeout")} />
           <Control label="Play old daemon" run={() => (state.fail["clis.installed"] = "unknown_method")} />

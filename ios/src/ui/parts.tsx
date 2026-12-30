@@ -3,6 +3,7 @@
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { JSX } from "nsh";
+import { clockTime } from "../lib/format";
 import { Icon } from "./Icon";
 import { IconButton } from "./kit";
 import { pressClass } from "./motion";
@@ -111,3 +112,15 @@ export const Waiting = (props: { label?: string }) => (
     <Spinner size={18} />
   </View>
 );
+
+/** Shepherd's nightly dream, all of its turn: one small centred line. It is no message to you, so there is
+ * nothing to answer. */
+export function DreamNote(props: { line: string; live: boolean; ts?: string; /** Its Mac, when there are several. */ place?: string }) {
+  const text = () => [props.live ? "Dreaming…" : "Dreamt", props.live ? "" : props.line || clockTime(props.ts), props.place].filter(Boolean).join(" · ");
+  return (
+    <View class="flex-row items-center justify-center gap-1.5 px-8 py-2" accessible accessibilityLabel={text()}>
+      <Icon name="moon" size={12} tint={tint("faint")} />
+      <Text class={`${type.note} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{text()}</Text>
+    </View>
+  );
+}

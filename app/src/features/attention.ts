@@ -47,7 +47,7 @@ export function attentionNotes(
     if (standingOf(a) === "needs" && a.state === "blocked") {
       const q = a.prompt?.question.split("\n")[0] || a.statusMsg;
       out.push({ id, title: `${title} needs you`, body: clipLine(q) || `${a.providerLabel} is waiting for your answer.`, urgent: true, kind: "needs" });
-    } else if (a.state === "error" && !held) {
+    } else if (a.state === "error" && !held && !a.dreams) {
       out.push({ id, title: `${title} stopped with an error`, body: clipLine(a.statusMsg) || a.project, urgent: true, kind: "error" });
     } else if (a.state === "done" && !held && (was === "working" || was === "blocked") && !isManagedAgent(a) && !a.swarm?.quiet && !a.answering && !a.hush && !a.reminding) {
       // Shepherd's workers (dispatched, or handed over) finish quietly: it reports them in the Inbox.

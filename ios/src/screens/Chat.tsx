@@ -4,6 +4,8 @@
 import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, List, safeArea, signal, Text, untracked, View, type InputRef } from "nsh";
 import { Input, MenuButton } from "nsh/base";
 import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
+import { dreamtOf, foldDreams } from "../lib/dreams";
+import { DreamNote } from "../ui/parts";
 import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
 import { foldChat, type Fold, type Folded } from "../lib/folds";
 import { macOf } from "../lib/ids";
@@ -307,7 +309,7 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
         </View>
       </If>
       <If when={it().kind === "user" && isDreamItem(it() as any)}>
-        <Text class={`${type.note} px-8 py-2 text-center text-faint`}>Shepherd tidied its memory.</Text>
+        <DreamNote line={dreamtOf(it())?.line ?? ""} live={!!dreamtOf(it())?.live} ts={it().ts} />
       </If>
       <If when={it().kind === "assistant"}>
         <View class="px-4 py-1.5">
@@ -626,8 +628,9 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   });
   // In the Inbox, the Shepherd that is written to (while it is there).
   const agent = () => (isGeneral(props.id) ? agentOf(inboxThread(props.id)) : undefined) ?? agentOf(props.id);
-  const items = () => chats()[props.id] ?? [];
   const inTurn = computed(() => ["working", "starting", "blocked"].includes(agent()?.state ?? ""));
+  // (A dream's turn is one row.)
+  const items = computed(() => foldDreams(chats()[props.id] ?? [], inTurn()));
   const folded = computed(() => foldChat(items(), inTurn(), (id) => !!expanded()[rowKey(props.id, `fold:${id}`)]));
   /** The last reply of each turn that is over. */
   const ends = computed(() => {

@@ -108,6 +108,18 @@ const NOTICE_WORDS: Record<string, string> = {
 /** Ends a background task (KillShell, KillBash: its older names). */
 const STOP_TOOLS = new Set(["TaskStop", "KillShell", "KillBash"]);
 
+/** What a message says, and its images (kept as files): plain text, or a list of parts. */
+function saidIn(c: unknown): { text: string; images: number; paths: string[] } {
+  if (typeof c === "string") return { text: c, images: 0, paths: [] };
+  const parts: any[] = Array.isArray(c) ? c : [];
+  const pictures = parts.filter((b) => b?.type === "image");
+  return {
+    text: parts.flatMap((b) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n"),
+    images: pictures.length,
+    paths: pictures.flatMap((b) => inlineImage(b.source?.media_type, b.source?.data) ?? []),
+  };
+}
+
 export class ClaudeProjector {
   full = new Map<string, string>();
   /** It projects a sub-agent's own transcript (every line `isSidechain`), not a session's. */
@@ -269,9 +281,6 @@ export class ClaudeProjector {
         if (typeof c === "string") {
           this.userText(o.uuid, c, ts, upserts, 0);
         } else if (Array.isArray(c)) {
-          let images = 0;
-          const paths: string[] = [];
-          const texts: string[] = [];
           for (const b of c) {
             if (b?.type === "tool_result") {
               this.scheduled.result(b.tool_use_id, !!b.is_error, resultText(b.content));
@@ -334,14 +343,10 @@ export class ClaudeProjector {
                 if (to && !b.is_error && r?.success !== false && !/^\s*\{\s*"success":\s*false/.test(text)) this.mateWoken(to, ts, upserts);
                 if (STOP_TOOLS.has(t.name) && !b.is_error) this.taskStopped(r?.task_id ?? r?.shell_id ?? text.match(/"(?:task|shell)_id":\s*"([^"]+)"/)?.[1], upserts);
               }
-            } else if (b?.type === "text") texts.push(b.text);
-            else if (b?.type === "image") {
-              images++;
-              const path = inlineImage(b.source?.media_type, b.source?.data);
-              if (path) paths.push(path);
             }
           }
-          if (texts.length || images) this.userText(o.uuid, texts.join("\n"), ts, upserts, images, paths);
+          const { text, images, paths } = saidIn(c);
+          if (text || images) this.userText(o.uuid, text, ts, upserts, images, paths);
         }
         break;
       }
@@ -364,15 +369,17 @@ export class ClaudeProjector {
           this.scheduled.carried(at, ts);
           break;
         }
-        // A message typed while Claude was working: it waits in Claude's queue.
-        if (!this.ours(o) || at?.type !== "queued_command" || typeof at.prompt !== "string") break;
+        // A message typed while Claude was working: it waited in Claude's queue. With images it is in
+        // parts, as any message of the user's.
+        if (!this.ours(o) || at?.type !== "queued_command") break;
+        const { text, images, paths } = saidIn(at.prompt);
         // A background task ended while Claude was busy: it settles its row, it isn't a message.
-        if (at.commandMode === "task-notification" || isTaskNotification(at.prompt)) {
-          this.notified(at.prompt, upserts);
+        if (at.commandMode === "task-notification" || isTaskNotification(text)) {
+          this.notified(text, upserts);
           break;
         }
         if (at.commandMode && at.commandMode !== "prompt") break;
-        this.userText(at.source_uuid ?? o.uuid, at.prompt, ts, upserts, 0);
+        this.userText(at.source_uuid ?? o.uuid, text, ts, upserts, images, paths);
         break;
       }
       case "assistant": {

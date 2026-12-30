@@ -122,10 +122,7 @@ const RULES = /\s*<project-instructions\b[^>]*>[\s\S]*?<\/project-instructions>/
 export const hasFeed = (text: string) => text.includes("<shepherd-feed>") || text.includes("<project-instructions");
 export const stripFeed = (text: string): string => (hasFeed(text) ? text.replace(RULES, "").replace(FEED, "").replace(/^\s+/, "") : text);
 
-/** Shepherd's nightly dream: the message ADE sent its Inbox (the core marks it; a raw one still
- * starts with its block). Shown as a quiet note, never as the user's bubble. */
-export const isDreamItem = (it: { kind: string; text?: string; dream?: string }): boolean =>
-  it.kind === "user" && (!!it.dream || /^\s*<shepherd-dream\b/.test(it.text ?? ""));
+export { isDreamItem } from "./dreams";
 
 /** What a swarm's board (or its coordinator) wrote into a member's chat: not the user's words. */
 export const isBoardItem = (it: { kind: string; swarm?: { kind: string } }): boolean => it.kind === "user" && !!it.swarm && it.swarm.kind !== "start";

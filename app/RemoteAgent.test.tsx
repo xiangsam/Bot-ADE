@@ -528,6 +528,34 @@ test("a message that never reaches the CLI stays, marked Not sent, and Edit puts
   expect(app.texts().filter((t) => t === "Is it max now? [lost]").length).toBe(0);
 });
 
+test("a message its CLI holds until a long step ends is never called Not sent; one gone when the turn is over is", async () => {
+  for (const arrives of [true, false]) {
+    const app = await open("test/RemoteAgentHarness.tsx", { ...OPTS, clock: {} });
+    await opened(app, "Fix the login form");
+    await app.type("Message", "Look at this too [held]");
+    await app.press("label:Send");
+    // Four minutes of one step: it shows as on its way all along (it said Not sent after one, and a Retry sent it twice).
+    await app.clock!.runFor(4 * 60_000);
+    expect(app.texts().filter((t) => t === "Look at this too [held]").length).toBe(1);
+    expect(app.shows("text:Not sent")).toBe(false);
+    if (arrives) await app.press("Play write held");
+    await app.press("Play all rest");
+    await app.clock!.runFor(20_000);
+    expect(app.shows("text:Not sent")).toBe(!arrives);
+    expect(app.texts().filter((t) => t === "Look at this too [held]").length).toBe(1);
+  }
+});
+
+test("the running line counts from the start of the turn, as the terminal does, not from when the chat was opened", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play remote working");
+  await opened(app, "Port the parser");
+  await app.waitFor("text:Unraveling…");
+  await app.waitFor("text:/^1:(1[4-9]|2\\d)$/");
+  expect(app.texts().some((t) => /^\\d+s$/.test(t))).toBe(false);
+});
+
 test("a message that wasn't sent stays when a later one arrives", async () => {
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await opened(app, "Fix the login form");

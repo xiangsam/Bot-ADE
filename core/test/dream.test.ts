@@ -46,22 +46,21 @@ test("due as a daily routine: once a night, a missed one the same day only, not 
   assert.equal(D.dreamDue({ ...on, pending: { id: "b", date: "2026-12-18", at: 0, turn: 0 } }, at("2026-12-18T03:00:30")), false);
 });
 
-test("away: 30 min without the user and the General thread resting; else retry every 15 min, give up at 3 h", () => {
+test("away: 30 min without the user; else retry every 15 min, give up at 3 h", () => {
   const t = at("2026-12-18T03:00:30");
-  assert.deepEqual(D.dreamStep(on, t, { lastUserActivity: 0, botIdle: true }), { do: "run" });
-  assert.deepEqual(D.dreamStep(on, t, { lastUserActivity: t - 31 * 60_000, botIdle: true }), { do: "run" });
+  assert.deepEqual(D.dreamStep(on, t, { lastUserActivity: 0 }), { do: "run" });
+  assert.deepEqual(D.dreamStep(on, t, { lastUserActivity: t - 31 * 60_000 }), { do: "run" });
   // The user wrote 10 min ago: look again in 15.
-  assert.deepEqual(D.dreamStep(on, t, { lastUserActivity: t - 10 * 60_000, botIdle: true }), { do: "wait", retryAt: t + D.RETRY_MS });
+  assert.deepEqual(D.dreamStep(on, t, { lastUserActivity: t - 10 * 60_000 }), { do: "wait", retryAt: t + D.RETRY_MS });
   // Shepherd is at work: the same.
-  assert.deepEqual(D.dreamStep(on, t, { lastUserActivity: 0, botIdle: false }), { do: "wait", retryAt: t + D.RETRY_MS });
   // Before the retry time: nothing.
-  assert.deepEqual(D.dreamStep(on, t + 60_000, { lastUserActivity: 0, botIdle: true, retryAt: t + D.RETRY_MS }), { do: "none" });
-  assert.deepEqual(D.dreamStep(on, t + D.RETRY_MS, { lastUserActivity: 0, botIdle: true, retryAt: t + D.RETRY_MS }), { do: "run" });
+  assert.deepEqual(D.dreamStep(on, t + 60_000, { lastUserActivity: 0, retryAt: t + D.RETRY_MS }), { do: "none" });
+  assert.deepEqual(D.dreamStep(on, t + D.RETRY_MS, { lastUserActivity: 0, retryAt: t + D.RETRY_MS }), { do: "run" });
   // 06:00 and the user is still busy: no dream tonight.
   const late = at("2026-12-18T06:00:00");
-  assert.deepEqual(D.dreamStep(on, late, { lastUserActivity: late - 60_000, botIdle: true }), { do: "skip", skipped: "busy" });
+  assert.deepEqual(D.dreamStep(on, late, { lastUserActivity: late - 60_000 }), { do: "skip", skipped: "busy" });
   // Not due: nothing to do.
-  assert.deepEqual(D.dreamStep(on, at("2026-12-18T02:00:00"), { lastUserActivity: 0, botIdle: true }), { do: "none" });
+  assert.deepEqual(D.dreamStep(on, at("2026-12-18T02:00:00"), { lastUserActivity: 0 }), { do: "none" });
 });
 
 test("the digest: threads newest first with their latest lines, then the workers; at most 3,000 characters", () => {
@@ -92,7 +91,10 @@ test("the digest: threads newest first with their latest lines, then the workers
 test("the message: the digest between markers, then the rules; its row is a quiet note, not the user's words", () => {
   const msg = D.dreamMessage("2026-12-18", "Threads:\n- #app");
   assert.ok(msg.startsWith('<shepherd-dream date="2026-12-18">\nThreads:'));
-  for (const s of ["MEMORY.md", "PROJECTS.md", "ade thread read", "Don't dispatch", "Dreamt:"]) assert.ok(msg.includes(s), s);
+  for (const s of ["MEMORY.md", "Leave PROJECTS.md alone", "Don't dispatch", "one line only", "Dreamt:"]) assert.ok(msg.includes(s), s);
+  // A project's: its own section, and nothing else.
+  const own = D.dreamMessage("2026-12-18", null, "app");
+  for (const s of ["project “app”", "(## app)", "aren't yours", "Dreamt:"]) assert.ok(own.includes(s), s);
   assert.equal(D.isDreamText(msg), true);
   assert.equal(D.dreamDate(msg), "2026-12-18");
   assert.equal(D.isDreamText("Dream about <shepherd-dream>"), false);
@@ -104,8 +106,10 @@ test("the message: the digest between markers, then the rules; its row is a quie
   for (const s of ["## Dreaming", "<shepherd-dream>", "Dreamt:", "absolute dates", "Never edit CLAUDE.md", "secrets"]) assert.ok(md.includes(s), s);
 });
 
-test("the summary: Shepherd's Dreamt: lines", () => {
-  assert.equal(D.dreamSummary("Tidied.\n\nDreamt: merged 3 duplicate facts.\nDropped the old parser plan."), "merged 3 duplicate facts.\nDropped the old parser plan.");
+test("the summary: one line, the first Dreamt:", () => {
+  assert.equal(D.dreamSummary("Tidied.\n\nDreamt: merged 3 duplicate facts.\nDropped the old parser plan."), "merged 3 duplicate facts.");
+  assert.equal(D.dreamSummary("Dreamt: 更新 PROJECTS.md\nDreamt: 补充 hot_graphv3"), "更新 PROJECTS.md");
+  assert.equal(D.dreamSummary(`Dreamt: ${"x".repeat(400)}`)!.length, 160);
   assert.equal(D.dreamSummary("**Dreamt:** folded app's login work into one line."), "folded app's login work into one line.");
   assert.equal(D.dreamSummary("No summary here."), undefined);
   assert.equal(D.dreamSummary(undefined), undefined);
@@ -126,11 +130,12 @@ test("the safety net: copies kept 14 nights; a file emptied or cut by more than 
   // A fair rewrite stays.
   writeFileSync(join(dir, "PROJECTS.md"), "# Projects\n\n- app: done\n");
   writeFileSync(join(dir, "MEMORY.md"), `# Memory\n\n${"- a fact\n".repeat(20)}`);
-  assert.deepEqual(D.restoreShrunk(dir, "2026-12-18"), []);
+  const copy = join(dir, ".dreams", "2026-12-18");
+  assert.deepEqual(D.restoreShrunk(dir, copy), []);
   // Cut to almost nothing, or emptied: put back.
   writeFileSync(join(dir, "MEMORY.md"), "# Memory\n");
   writeFileSync(join(dir, "PROJECTS.md"), "  \n");
-  assert.deepEqual(D.restoreShrunk(dir, "2026-12-18"), ["MEMORY.md", "PROJECTS.md"]);
+  assert.deepEqual(D.restoreShrunk(dir, copy), ["MEMORY.md", "PROJECTS.md"]);
   assert.match(readFileSync(join(dir, "PROJECTS.md"), "utf8"), /login fix in flight/);
   assert.equal(readFileSync(join(dir, "MEMORY.md"), "utf8").split("- a fact").length - 1, 50);
 });
@@ -167,12 +172,11 @@ test("dream.run: a quiet night skips; with news, the memory is copied, the messa
   const quiet = await mgr.runDream(now);
   assert.deepEqual(quiet, { at: now, ok: true, skipped: "quiet" });
   assert.equal(typed.length, 0);
-  // A project thread talked: the night has news.
-  const app = await mgr.createThread({ project: "app" });
-  const s = mgr.sessions.get(app.id);
+  // The main chat talked: the night has news.
+  const s = mgr.sessions.get(general.id);
   s.term.status_ms = now;
-  s.upsert({ id: "u1", kind: "user", text: "Merge the login fix", ts: new Date(now - 1000).toISOString() });
-  s.upsert({ id: "r1", kind: "assistant", text: "Merged it.", ts: new Date(now - 500).toISOString() });
+  s.upsert({ id: "u1", kind: "user", text: "Keep replies short", ts: new Date(now - 1000).toISOString() });
+  s.upsert({ id: "r1", kind: "assistant", text: "Will do.", ts: new Date(now - 500).toISOString() });
   writeFileSync(join(bot, "MEMORY.md"), `# Memory\n\n${"- The user likes short replies.\n".repeat(20)}`);
   mgr.state.state.dream.last = undefined;
   const last = await mgr.runDream(now + 1000);
@@ -180,9 +184,8 @@ test("dream.run: a quiet night skips; with news, the memory is copied, the messa
   const sent = typed.find((t) => t.text.startsWith("<shepherd-dream"));
   assert.ok(sent, JSON.stringify(typed));
   assert.equal(sent!.terminal, mgr.sessions.get(general.id).term.address);
-  assert.match(sent!.text, /#app \(thread=app/);
-  assert.match(sent!.text, /user: Merge the login fix/);
-  assert.match(sent!.text, /you: Merged it\./);
+  assert.match(sent!.text, /user: Keep replies short/);
+  assert.match(sent!.text, /you: Will do\./);
   const date = D.localDate(now + 1000);
   assert.ok(existsSync(join(bot, ".dreams", date, "MEMORY.md")));
   assert.equal(mgr.dream().running, true);
@@ -223,7 +226,7 @@ test("dream.run: a quiet night skips; with news, the memory is copied, the messa
   g.upsert({ id: "d1", kind: "user", text: sent!.text, ts: new Date(now + 1000).toISOString() });
   const read = mgr.readThread("inbox");
   assert.ok(read.messages.every((m: any) => !m.text.includes("shepherd-dream")));
-  assert.ok((await mgr.search("Merge the login")).every((h: any) => h.id !== general.id));
+  assert.ok((await mgr.search("This is your nightly dream")).every((h: any) => h.id !== general.id));
 });
 
 test("dream.set and dream.get; the tick waits for the user to be away", async () => {
@@ -247,4 +250,328 @@ test("dream.set and dream.get; the tick waits for the user to be away", async ()
   await mgr.tickDream(late);
   assert.equal(mgr.dream().last.skipped, "busy");
   assert.equal(typed.length, 0);
+});
+
+test("a night: the main chat, then each project's thread with news tidies its own section; none of it is news", async () => {
+  const { mgr, typed } = await world();
+  const bot = process.env.ADE_BOT_DIR!;
+  const general = await mgr.ensureBot();
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  mgr.state.state.dream = { enabled: true, time: "03:00", since: now - 60_000 };
+  const thread = async (project: string, news: boolean) => {
+    const id = (await mgr.createThread({ project })).id;
+    const s = mgr.sessions.get(id);
+    s.term.status_ms = now;
+    if (news) {
+      s.upsert({ id: `${project}-u`, kind: "user", text: "Which export?", ts: iso(now - 1000) });
+      s.upsert({ id: `${project}-r`, kind: "assistant", text: "Option A: CSV\nOption B: JSON\n\nWhich one do you want?", ts: iso(now - 500) });
+    }
+    return s;
+  };
+  const app = await thread("app", true);
+  const web = await thread("web", true);
+  await thread("quiet", false);
+  await thread("off", true);
+  mgr.setDream({ project: "off", enabled: false });
+  assert.deepEqual(mgr.dream().projects.map((p: any) => [p.project, p.on]).sort(), [["app", true], ["off", false], ["quiet", true], ["web", true]]);
+  const line = "- a decision that stays\n";
+  const notes = `# Projects\n\n## app\n\n${line.repeat(60)}\n## web\n\n${line.repeat(60)}`;
+  writeFileSync(join(bot, "PROJECTS.md"), notes);
+  writeFileSync(join(bot, "MEMORY.md"), "# Memory\n");
+  const asks = mgr.view(app).asks;
+  assert.ok(asks, "the question before the dream is open");
+
+  await mgr.startNight(now);
+  // The main chat had nothing new: straight on to the projects, one at a time.
+  assert.equal(mgr.dream().last.skipped, "quiet");
+  const dreams = () => typed.filter((t) => t.text.startsWith("<shepherd-dream"));
+  assert.equal(dreams().length, 1);
+  assert.equal(dreams()[0]!.terminal, app.term.address);
+  assert.match(dreams()[0]!.text, /project “app”[\s\S]*this project's section only/);
+  await mgr.tickDream(now + 1000);
+  assert.equal(dreams().length, 1, "web waits: they share the file");
+  // Its turn: what it does and says is the dream's.
+  const turn = (s: any, k: string, said: string, at: number) => {
+    s.term.status = { state: "working" };
+    s.upsert({ id: `${k}-d`, kind: "user", text: dreams().at(-1)!.text, ts: iso(at) });
+    s.upsert({ id: `${k}-t`, kind: "tool", name: "Edit", title: "Edit PROJECTS.md", status: "done", ts: iso(at + 1000) });
+    s.upsert({ id: `${k}-s`, kind: "assistant", text: said, ts: iso(at + 2000) });
+  };
+  turn(app, "app", "Dreamt: folded the exports.", now + 2000);
+  await mgr.tickDream(now + 5000);
+  app.term.status = { state: "done" };
+  app.term.turn = (app.term.turn ?? 0) + 1;
+  await mgr.tickDream(now + 6000);
+  const own = () => Object.fromEntries(mgr.dream().projects.map((p: any) => [p.project, p.last]));
+  assert.deepEqual([own().app.ok, own().app.summary], [true, "folded the exports."]);
+  // No news: not unread, the last reply is still the one to the user, and its question still waits.
+  const v = mgr.view(app);
+  assert.deepEqual([v.hush, v.asks], ["quiet", asks]);
+  assert.match(v.lastText, /Option A/);
+  assert.deepEqual(app.list().slice(-2).map((x: any) => !!x.dream), [true, true]);
+  assert.ok(mgr.readThread("app").messages.every((m: any) => !/Dreamt|shepherd-dream/.test(m.text)));
+  assert.ok((await mgr.search("folded the exports")).length === 0);
+
+  // web next; busy when its time comes: looked at again, and it loses its section: put back.
+  web.term.status = { state: "working" };
+  await mgr.tickDream(now + 7000);
+  assert.equal(dreams().length, 1);
+  web.term.status = { state: "idle" };
+  await mgr.tickDream(now + 8000);
+  assert.equal(dreams().at(-1)!.terminal, web.term.address);
+  turn(web, "web", "Dreamt: tidied.", now + 9000);
+  await mgr.tickDream(now + 12_000);
+  writeFileSync(join(bot, "PROJECTS.md"), notes.slice(0, notes.indexOf("## web")));
+  web.term.status = { state: "idle" };
+  web.term.turn = (web.term.turn ?? 0) + 1;
+  await mgr.tickDream(now + 13_000);
+  assert.equal(own().web.ok, false);
+  assert.match(own().web.error, /PROJECTS\.md shrank too much; restored/);
+  assert.equal(readFileSync(join(bot, "PROJECTS.md"), "utf8"), notes);
+  // The night is over: neither the quiet project nor the one turned off was asked.
+  await mgr.tickDream(now + 14_000);
+  assert.equal(dreams().length, 2);
+  assert.equal(mgr.state.state.dream.night, undefined);
+  assert.equal(general.id, mgr.bot().id);
+  // One alone, asked for by the user, also with nothing new.
+  await mgr.dreamNow("quiet");
+  assert.match(dreams().at(-1)!.text, /project “quiet”/);
+  await assert.rejects(mgr.dreamNow("nowhere"), /dreaming already|no thread/);
+});
+
+test("a reply not read yet stays marked when a dream comes after it", async () => {
+  const { mgr } = await world();
+  mgr.state.state.dream = undefined;
+  const s = mgr.sessions.get((await mgr.createThread({ project: "keep" })).id);
+  s.upsert({ id: "u", kind: "user", text: "Ship it", ts: new Date().toISOString() });
+  s.upsert({ id: "r", kind: "assistant", text: "Shipped.", ts: new Date().toISOString() });
+  s.term.turn = 3;
+  s.term.status = { state: "done" };
+  assert.equal(mgr.view(s).unread, true);
+  await mgr.dreamNow("keep");
+  s.term.turn = 4;
+  s.upsert({ id: "d", kind: "user", text: D.dreamMessage("2026-12-18", null, "keep"), ts: new Date().toISOString() });
+  s.upsert({ id: "x", kind: "assistant", text: "Dreamt: nothing.", ts: new Date().toISOString() });
+  assert.equal(mgr.view(s).unread, true);
+  // Read, then another dream: nothing new.
+  mgr.markSeen(s.id);
+  assert.equal(mgr.view(s).unread, false);
+  s.term.turn = 5;
+  s.upsert({ id: "d2", kind: "user", text: D.dreamMessage("2026-12-19", null, "keep"), ts: new Date().toISOString() });
+  assert.equal(mgr.view(s).unread, false);
+});
+
+test("a dream ends with its line: a command or a background task's turn after it is a reply like any other", async () => {
+  const { mgr } = await world();
+  mgr.state.state.dream = undefined;
+  const s = mgr.sessions.get((await mgr.createThread({ project: "later" })).id);
+  const ts = (n: number) => new Date(Date.now() + n * 1000).toISOString();
+  const dream = (id: string, n: number) => {
+    s.upsert({ id, kind: "user", text: D.dreamMessage("2026-12-18", null, "later"), ts: ts(n) });
+    s.upsert({ id: `${id}t`, kind: "thinking", text: "Hm", ts: ts(n + 1) });
+    s.upsert({ id: `${id}r`, kind: "assistant", text: "Dreamt: tidied.", ts: ts(n + 2) });
+  };
+  s.term.status = { state: "done" };
+  dream("a", 0); // (its line at 2 s)
+  s.term.turn = 1;
+  assert.deepEqual([mgr.view(s).hush, mgr.view(s).dreams, mgr.view(s).unread], ["quiet", true, false]);
+  // Woken by a task of its own: no message comes before its words.
+  s.upsert({ id: "woke", kind: "assistant", text: "The build passed.", ts: ts(45) });
+  s.term.turn = 2;
+  assert.deepEqual([mgr.view(s).hush, mgr.view(s).dreams, mgr.view(s).unread, mgr.view(s).lastText], [undefined, undefined, true, "The build passed."]);
+  assert.ok(mgr.readThread("later").messages.some((m: any) => m.text === "The build passed."));
+  // A dream without its line, then a command.
+  mgr.markSeen(s.id);
+  s.upsert({ id: "b", kind: "user", text: D.dreamMessage("2026-12-19", null, "later"), ts: ts(60) });
+  s.upsert({ id: "cmd", kind: "command", text: "/review the plan", ts: ts(70) });
+  s.upsert({ id: "cr", kind: "assistant", text: "Two gaps.", ts: ts(80) });
+  s.term.turn = 3;
+  assert.deepEqual([s.items.get("cmd").dream, s.items.get("cr").dream, mgr.view(s).unread], [undefined, undefined, true]);
+});
+
+test("the phone hears nothing of a dream: not its question again, nor its failure", async () => {
+  const { markOf, noteFor } = await import("../src/remote/push/news.ts");
+  const ctx = { managed: () => false, machine: () => "", now: Date.now() };
+  const t = { id: "t", title: "app", provider: "claude", role: "bot", thread: { kind: "project" } };
+  const open = markOf({ ...t, state: "done", asks: "t:1" });
+  for (const state of ["working", "done", "error", "idle"]) {
+    const a = { ...t, state, asks: "t:1", hush: "quiet", dreams: true };
+    assert.equal(markOf(a), open, state);
+    assert.equal(noteFor(a, open, undefined, ctx), undefined);
+    const quiet = { ...a, asks: undefined };
+    assert.equal(noteFor(quiet, "done", undefined, ctx), undefined);
+  }
+  // It asks for something itself: that is for the user.
+  assert.equal(noteFor({ ...t, state: "blocked", dreams: true, prompt: { question: "Run this command?" } }, "done", undefined, ctx)?.kind, "needs");
+});
+
+test("the night: turned off it ends; one at work past its time isn't overtaken; a copy from the version before still counts", async () => {
+  const { mgr, typed } = await world();
+  const bot = process.env.ADE_BOT_DIR!;
+  const now = Date.now();
+  mgr.state.state.dream = undefined;
+  const ids: Record<string, any> = {};
+  for (const project of ["da", "db"]) {
+    const s = (ids[project] = mgr.sessions.get((await mgr.createThread({ project })).id));
+    s.term.status_ms = now;
+    s.upsert({ id: `${project}u`, kind: "user", text: "Go", ts: new Date(now - 1000).toISOString() });
+  }
+  const dreams = () => typed.filter((t) => t.text.startsWith("<shepherd-dream"));
+  await mgr.startNight(now);
+  while (mgr.dream().running && !dreams().some((t) => t.terminal === ids.da.term.address)) {
+    const s = mgr.sessions.get(mgr.state.state.dream.pending.id);
+    s.term.turn = (s.term.turn ?? 0) + 1;
+    await mgr.tickDream(now + 1000);
+    await mgr.tickDream(now + 1000);
+  }
+  const sent = dreams().length;
+  ids.da.term.status = { state: "working" };
+  await mgr.tickDream(now + 40 * 60_000);
+  await mgr.tickDream(now + 41 * 60_000);
+  assert.equal(dreams().length, sent, "db waits while da still writes");
+  ids.da.term.status = { state: "idle" };
+  mgr.setDream({ enabled: false });
+  await mgr.tickDream(now + 42 * 60_000);
+  await mgr.tickDream(now + 43 * 60_000);
+  assert.equal(dreams().length, sent, "turned off: db isn't asked");
+  assert.equal(mgr.state.state.dream.night, undefined);
+  // Pending from before the update: its copy is the night's.
+  mgr.setDream({ enabled: true });
+  const { rmSync } = await import("node:fs");
+  rmSync(join(bot, ".dreams", "before"), { recursive: true, force: true });
+  mkdirSync(join(bot, ".dreams", "2026-12-18"), { recursive: true });
+  writeFileSync(join(bot, ".dreams", "2026-12-18", "MEMORY.md"), "# Memory\n\n- likes tea\n");
+  writeFileSync(join(bot, "MEMORY.md"), "");
+  mgr.state.state.dream.pending = { id: ids.da.id, date: "2026-12-18", at: now, turn: -1 };
+  await mgr.tickDream(now + 60_000);
+  assert.match(readFileSync(join(bot, "MEMORY.md"), "utf8"), /likes tea/);
+});
+
+test("only a lost section comes back: what others wrote meanwhile stays, and a short one may be folded", async () => {
+  const { restoreSections } = await import("../src/notes.ts");
+  const dir = join(home, "sections");
+  const from = join(dir, "from");
+  mkdirSync(from, { recursive: true });
+  const long = "- a long decision\n".repeat(80);
+  writeFileSync(join(from, "PROJECTS.md"), `# Projects\n\n## fa\n\n${"- finished work, told at length. ".repeat(12)}\n\n## fb\n\n- b\n\n## fc\n\n${long}`);
+  // fa folded its short section, fb was written to, fc is whole: nothing comes back.
+  const tidy = `# Projects\n\n## fa\n\n- Login fix shipped\n\n## fb\n\n- b\n- Postgres\n\n## fc\n\n${long}`;
+  writeFileSync(join(dir, "PROJECTS.md"), tidy);
+  assert.deepEqual(restoreSections(dir, from, ["fa", "fb", "fc"], "fa"), []);
+  assert.equal(readFileSync(join(dir, "PROJECTS.md"), "utf8"), tidy);
+  // fc lost nearly all, fa is gone: those two alone.
+  writeFileSync(join(dir, "PROJECTS.md"), "# Projects\n\n## fb\n\n- b\n- Postgres\n\n## fc\n\n- x\n");
+  assert.deepEqual(restoreSections(dir, from, ["fa", "fb", "fc"], "fc"), ["fa", "fc"]);
+  const text = readFileSync(join(dir, "PROJECTS.md"), "utf8");
+  assert.match(text, /- Postgres/);
+  assert.match(text, /## fa\n\n- finished work/);
+  assert.ok(text.includes(long.trim()));
+  // Another's shortened section is that thread's own doing.
+  writeFileSync(join(dir, "PROJECTS.md"), text.replace(long.trim(), "- x"));
+  assert.deepEqual(restoreSections(dir, from, ["fa", "fb", "fc"], "fb"), []);
+});
+
+test("a turn's clock goes on after a permission prompt, and never starts from an older turn's message", async () => {
+  const { mgr } = await world();
+  const s = mgr.sessions.get((await mgr.createThread({ project: "clock" })).id);
+  const min = 60_000;
+  const now = Date.now();
+  s.upsert({ id: "u", kind: "user", text: "Go", ts: new Date(now - 10 * min).toISOString() });
+  s.restedAt = now - 11 * min;
+  const since = (state: string) => ((s.term.status = { state }), mgr.view(s).workingSinceMs);
+  assert.equal(since("working"), now - 10 * min);
+  assert.equal(since("blocked"), undefined);
+  assert.equal(since("working"), now - 10 * min);
+  // At rest, then at work before the new message is read: from now, not from ten minutes ago.
+  since("done");
+  assert.ok(since("working")! >= now);
+});
+
+test("dreaming from the moment it is sent: nothing told twice while its message isn't read yet", async () => {
+  const { markOf } = await import("../src/remote/push/news.ts");
+  const { mgr } = await world();
+  mgr.state.state.dream = undefined;
+  const s = mgr.sessions.get((await mgr.createThread({ project: "gap" })).id);
+  const ts = (ms: number) => new Date(Date.now() + ms).toISOString();
+  s.upsert({ id: "u", kind: "user", text: "Which export?", ts: ts(-60_000) });
+  s.upsert({ id: "r", kind: "assistant", text: "Option A: CSV\nOption B: JSON\n\nWhich one do you want?", ts: ts(-50_000) });
+  s.term.turn = 1;
+  s.term.status = { state: "done" };
+  const open = markOf(mgr.view(s));
+  assert.match(open, /^needs:/);
+  await mgr.dreamNow("gap");
+  s.term.status = { state: "working" };
+  assert.equal(mgr.view(s).dreams, true);
+  assert.equal(markOf(mgr.view(s)), open);
+  // The user writes meanwhile: that turn is theirs.
+  s.upsert({ id: "u2", kind: "user", text: "CSV", ts: ts(5_000) });
+  assert.equal(mgr.view(s).dreams, undefined);
+  assert.equal(markOf(mgr.view(s)), "busy");
+});
+
+test("a dream's rows: its line said twice around an edit; a failure or a stop ends it too", async () => {
+  const { mgr } = await world();
+  mgr.state.state.dream = undefined;
+  const s = mgr.sessions.get((await mgr.createThread({ project: "tail" })).id);
+  const t0 = Date.now();
+  let n = 0;
+  const put = (kind: string, text: string, sec: number, more = {}) => {
+    const id = `x${++n}`;
+    s.upsert({ id, kind, text, ts: new Date(t0 + sec * 1000).toISOString(), ...more });
+    return () => !!s.items.get(id).dream;
+  };
+  const dream = (sec: number) => put("user", D.dreamMessage("2026-12-18", null, "tail"), sec);
+  dream(0);
+  const rows = [put("assistant", "Dreamt: tidied.", 5), put("tool", "", 12, { name: "Edit", title: "Edit", status: "done" }), put("assistant", "Dreamt: tidied again.", 20)];
+  const later = put("assistant", "The build passed.", 90);
+  assert.deepEqual([...rows.map((f) => f()), later()], [true, true, true, false]);
+  for (const [k, tone] of ["error", "warn"].entries()) {
+    dream(1000 * (k + 1));
+    put("system", tone === "warn" ? "Interrupted" : "API error", 1000 * (k + 1) + 5, { tone });
+    assert.equal(put("assistant", "The build passed.", 1000 * (k + 1) + 65)(), false, tone);
+  }
+});
+
+test("a section written back: one of it, in the file's own line endings", async () => {
+  const { withSection, projectNotes } = await import("../src/notes.ts");
+  const two = "# Projects\n\n## app\n\n- a\n\n## web\n\n- w\n\n## app\n\n- b\n";
+  const next = withSection(two, "app", projectNotes(two, "app"));
+  assert.equal(next, "# Projects\n\n## app\n\n- a\n\n- b\n\n## web\n\n- w\n");
+  const crlf = withSection("# Projects\r\n\r\n## app\r\n\r\n- a\r\n\r\n## web\r\n\r\n- w\r\n", "app", "- x\n- y");
+  assert.equal(crlf, "# Projects\r\n\r\n## app\r\n\r\n- x\r\n- y\r\n\r\n## web\r\n\r\n- w\r\n");
+  assert.equal(withSection("# Projects\r\n", "app", "- x\n- y"), "# Projects\r\n\r\n## app\r\n\r\n- x\r\n- y\r\n".replace("# Projects\r\n", "# Projects\n").replace(/\r?\n/g, "\r\n"));
+});
+
+test("a dream that starts an ended Shepherd: the reply not read stays unread, its old question isn't told again", async () => {
+  const { markOf, noteFor } = await import("../src/remote/push/news.ts");
+  const { mgr } = await world();
+  mgr.state.state.dream = undefined;
+  const id = (await mgr.ensureBot()).id;
+  const s = mgr.sessions.get(id);
+  const ts = (ms: number) => new Date(Date.now() + ms).toISOString();
+  s.sessionId = "sess-ended";
+  s.upsert({ id: "eu", kind: "user", text: "Which one?", ts: ts(-60_000) });
+  s.upsert({ id: "er", kind: "assistant", text: "Option A: CSV\nOption B: JSON\n\nWhich one do you want?", ts: ts(-50_000) });
+  s.term.turn = 3;
+  s.term.state = "exited";
+  const ended = mgr.view(s);
+  assert.deepEqual([ended.state, ended.unread], ["ended", true]);
+  // (As a resume leaves it: a new CLI, its turns from 0, all seen.)
+  mgr.resume = async () => {
+    s.term.state = "live";
+    s.term.status = { state: "idle" };
+    s.term.turn = 0;
+    mgr.state.state.seenTurn[id] = 0;
+    return mgr.view(s);
+  };
+  await mgr.dreamNow();
+  const v = mgr.view(s);
+  assert.deepEqual([v.unread, v.dreams], [true, true]);
+  const ctx = { managed: () => false, machine: () => "", now: Date.now() };
+  assert.match(markOf(v), /^needs:/);
+  assert.equal(noteFor(v, markOf(ended), undefined, ctx), undefined);
+  assert.equal(noteFor({ ...v, dreams: undefined, state: "idle" }, "", undefined, ctx), undefined);
+  // A question it asks now is told: it was at work before.
+  assert.equal(noteFor({ ...v, dreams: undefined, state: "done", asks: "new" }, "busy", undefined, ctx)?.kind, "needs");
 });

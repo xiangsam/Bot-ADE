@@ -450,27 +450,53 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 
 ## Shepherd's dream
 
-- Once a night the main chat rewrites the shared memory (MEMORY.md, PROJECTS.md; never CLAUDE.md):
-  durable facts kept, finished work folded into a line, stale or wrong things dropped, duplicates
-  merged. No idle heartbeat: this one pass only.
+- Once a night each thread tidies the notes it knows. The main chat: MEMORY.md, what Shepherd knows about
+  the user, never a project's notes (it has only heard of that work). A project's thread: its own section of
+  PROJECTS.md, on by default, off in that thread's Notes tab. Durable facts kept, finished work folded into a
+  line, stale or wrong things dropped, duplicates merged. No idle heartbeat: this one pass only.
+- **One after another:** they share PROJECTS.md, so the main chat goes first, then each project whose thread or
+  workers had news since its last dream. A thread at work is looked at again on each tick; what is still waiting 3 h
+  on is skipped for the night. A thread the user stopped is not started for it; a snoozed one is woken.
 - **When:** built in, not a routine (`dream.get` / `dream.set` / `dream.run`, Mac-only), on at
   03:00 by default. Due as a daily routine is (missed while ADE was closed: once on opening the same
   day, never a day late). It goes only while the user is away: nothing sent from the app for 30
-  min and the main chat resting with nothing queued; else it looks again every 15 min and gives up 3 h
-  after its time ("Skipped: you were busy"). A night with no thread messages and no worker
+  min; else it looks again every 15 min and gives up 3 h
+  after its time ("Skipped: you were busy"). A thread with no messages and no worker
   started, finished or failed is skipped without a turn ("Skipped: nothing new").
-- **The message:** a `<shepherd-dream date="…">` block (a digest of each thread and worker since
-  the last dream, ≤ 3,000 characters), then the rules, which CLAUDE.md's "Dreaming" section
-  repeats. The reply ends with "Dreamt: …", kept as the last result.
-- **Safety net:** both files are copied to `~/.ade/bot/.dreams/<date>/` first (14 nights kept). A
-  file the dream emptied or cut by more than 80 % is put back, and the result says so (red).
-- **View:** in the chat the dream's message is a small centred note, a faint moon and "Shepherd
-  dreamt · 3:02" in muted 11 pt, never a bubble; Find, search and `ade thread read` leave it out.
+- **The message:** a `<shepherd-dream date="…">` block (what happened since the last dream, ≤ 3,000
+  characters), then the rules, which CLAUDE.md's "Dreaming" section repeats. The whole reply is one line,
+  "Dreamt: …", kept as the last result.
+- **Safety net:** both files are copied to `~/.ade/bot/.dreams/<date>/` as the night begins (14 nights kept), and to
+  `.dreams/before/` before each dream. A file, or a project's section, that the dream emptied or cut by more than
+  80 % is put back, and the result says so (red).
+- **View:** it is no message to the user. In the chat the whole turn (its message, steps and reply) is one small
+  centred line, a faint moon and "Dreamt · what changed", cut short where it is longer (`lib/dreams.ts`, on the phone too): never a
+  bubble, unread, a badge or a notification. A reply not read before it stays unread, and a question still waits.
+  Find, search and `ade thread read` leave it out. A failure of the CLI in it still shows.
   Routines opens with a "Dream" card above the user's routines: moon glyph, "Nightly at 3:00 AM
   while you're away", the last result in faint 11 pt, Dream Now on hover, a switch. A press (or
   Change Time… in its menu) opens a small Dream Time sheet with the time field routines use.
-  The Work pane shows "Last night: …" as one quiet muted line with the moon when the last dream (within
-  18 h) has a summary.
+  The Work pane shows "Last night: …" as one quiet muted line with the moon when that thread's last dream (within
+  18 h) has a summary; the main chat's names the projects tidied when it had nothing of its own.
+
+## Shepherd says hello
+
+- Its face at the top of its chats (`features/Greeting.tsx`) greets the user in the main chat: "Good morning", and how many agents
+  need them, in a small bubble beside it for 7 s. Once in each part of the day, when they come to it, never while they are in it.
+- **Holidays** (`lib/greet.ts`, the phone's copy too): New Year, Lunar New Year (its eve to the third day), Lantern Festival, Dragon Boat,
+  Mid-Autumn, Halloween, Christmas. The day's own words first, and an outfit all day, drawn with the head's own shapes and light
+  (`Wear` in `ui/shepherd.ts`), at 40 pt and more. New Year, Lunar New Year and Christmas let paper or snow fall past the page once, 5 s.
+  The lunar dates are a table worked out from the new moons to 2036: the system's Chinese calendar is a day off in 2027 and 2030.
+- **It moves for a moment, then rests.** It blinks now and then while it sits; a press is a pat: glad eyes and three or four hearts. It sleeps while
+  it dreams. At work or needing the user it looks so, whatever the day: what it has to say comes first. Reduce Motion: no blink, no fall, no hearts.
+- Worked out on this Mac: no model is asked. Settings ▸ Appearance turns greetings and outfits off.
+
+## A message on its way
+
+- It shows at once and gives way to its row in the transcript. A CLI at work holds a message in its own queue until the step ends, which may
+  take minutes, and only then writes it down: until then it is on its way. "Not sent" only when the send failed, or the agent has
+  rested and the row still isn't there.
+- The time beside the CLI's own words ("Nesting… 4:40") counts from the start of the turn, as its terminal's does.
 
 ## Recall and long pastes (v0.16.13)
 

@@ -561,18 +561,21 @@ when it was said and where; \`notSearched\` names machines that couldn't be aske
 
 ## Dreaming
 
-Once a night, while the user is away, ADE sends the main chat a message that starts with a
-\`<shepherd-dream>\` block: what happened since the last dream (from ADE, not the user). The user may
-also ask you to dream. Either way:
+Once a night, while the user is away, ADE sends a thread a message that starts with a
+\`<shepherd-dream>\` block: what happened since its last dream (from ADE, not the user). The user may
+also ask you to dream. Each thread tidies only the notes it knows:
 
-- Read MEMORY.md and PROJECTS.md; \`${bin} thread read <thread>\` if you need more.
-- Rewrite both, concise: keep durable facts about the user and their work; fold finished work
-  into a short line; drop what is stale or wrong; merge duplicates. A decision or rule of the user's
-  stays, with when it applies, until they change it. Write dates as absolute dates
-  (2026-12-18, never "yesterday"). Never write secrets, tokens or passwords.
+- The main chat: MEMORY.md, what you know about the user. Never PROJECTS.md: it has only heard of that work.
+- A project's thread: its own section of PROJECTS.md. Never another section, nor MEMORY.md. Edit the
+  section in place; don't write the file anew, as other threads write to it too.
+- Keep it concise: durable facts stay; fold finished work into a short line; drop what is stale or
+  wrong; merge duplicates. A decision or rule of the user's stays, with when it applies, until they
+  change it. Write dates as absolute dates (2026-12-18, never "yesterday"). Never write secrets,
+  tokens or passwords.
 - Never edit CLAUDE.md (ADE writes it). Don't dispatch, message, route or answer anyone, and don't
   start work.
-- End your reply with 1–3 lines starting with "Dreamt:" that say what you changed.
+- It is no message to the user: ADE shows one line of it. So reply with that line only, under 80
+  characters, in their language: "Dreamt: " and what changed.
 
 ## Other machines
 

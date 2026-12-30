@@ -241,15 +241,15 @@ test("a project's section by the name of its folder; code blocks, links and perm
 });
 
 test("a note kept while the dream runs is in the copy it may put back; no suggestion pushes out another", async () => {
-  const { restoreShrunk, backupMemory } = await import("../src/dream.ts");
+  const { restoreShrunk, beforeDir, keepBefore } = await import("../src/dream.ts");
   const { mgr } = await world();
   write(`# Projects\n\n## app\n\n${"- a decision\n".repeat(30)}`, "# Memory\n");
-  backupMemory(bot, "2026-12-25");
+  keepBefore(bot);
   mgr.dreamState().pending = { id: "x", at: Date.now(), turn: 0, date: "2026-12-25" };
   mgr.suggestRule("app", "Films: the original first.");
   mgr.answerRule("app", mgr.projectRules().app.suggested[0].id, false, true);
   writeFileSync(join(bot, "PROJECTS.md"), "# Projects\n");
-  assert.deepEqual(restoreShrunk(bot, "2026-12-25"), ["PROJECTS.md"]);
+  assert.deepEqual(restoreShrunk(bot, beforeDir(bot)), ["PROJECTS.md"]);
   assert.match(mgr.projectNotes("app").text, /Films: the original first\./);
   mgr.dreamState().pending = undefined;
   for (let i = 0; i < 10; i++) mgr.suggestRule("web", `Rule ${i}.`);

@@ -16,8 +16,9 @@ export type ChatItem =
       /** The core wrote it for a swarm (swarm.ts): its start, a worker's brief, or posts from the board. */
       swarm?: { kind: "start" | "brief" | "posts"; posts?: { seq: number; from: string; text: string }[] };
     }
-  | { id: string; kind: "assistant"; text: string; ts?: string }
-  | { id: string; kind: "thinking"; text: string; ts?: string }
+  /** `dream` here and on the rows below: done or said in a dream's turn, so no reply to anyone. */
+  | { id: string; kind: "assistant"; text: string; ts?: string; dream?: string }
+  | { id: string; kind: "thinking"; text: string; ts?: string; dream?: string }
   | {
       id: string;
       kind: "tool";
@@ -47,10 +48,11 @@ export type ChatItem =
       ts?: string;
       /** How long it ran, in milliseconds, once it ended (when the transcript dates both ends). */
       ms?: number;
+      dream?: string;
     }
   /** tone "recap": Claude Code's recap of the session (its away summary), shown as a card. */
-  | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }
-  | { id: string; kind: "command"; text: string; output?: string; ts?: string };
+  | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string; dream?: string }
+  | { id: string; kind: "command"; text: string; output?: string; ts?: string; dream?: string };
 
 /** A row that folds with its neighbours into one line once they are over ("Ran 4 commands, thought
  * 2 times"): a tool call or thinking, not a dispatched worker's or a workflow's card (as the app's

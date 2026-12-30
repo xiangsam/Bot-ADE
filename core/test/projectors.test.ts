@@ -102,6 +102,23 @@ test("claude: a message queued while working shows as a user message", () => {
   assert.equal(p.push(j({ type: "attachment", uuid: "x2", attachment: { type: "hook_success" } })).upserts.length, 0);
 });
 
+test("claude: one queued with images is in parts, and shows like any other", () => {
+  // (Dropped, its bubble was called "Not sent" though Claude had it.)
+  const p = new ClaudeProjector();
+  const png = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
+  const at = (uuid: string, prompt: unknown) => p.push(j({ type: "attachment", uuid, attachment: { type: "queued_command", prompt, source_uuid: `s-${uuid}`, commandMode: "prompt", imagePasteIds: [6], origin: { kind: "human" } } })).upserts as any[];
+  const [one] = at("a", [{ type: "text", text: "[Image #6] Besides, this is wrong" }, png]);
+  assert.deepEqual([one.kind, one.text, one.id, one.images, one.imagePaths?.length], ["user", "Besides, this is wrong", "s-a", 1, 1]);
+  const [two] = at("b", [{ type: "text", text: "[Image #7] [Image #8] Here too" }, png, png]);
+  assert.deepEqual([two.text, two.images], ["Here too", 2]);
+  // Pictures alone, and nothing at all.
+  assert.deepEqual(at("c", [{ type: "text", text: "[Image #9]" }, png]).map((x) => [x.text, x.images]), [["", 1]]);
+  assert.equal(at("d", []).length, 0);
+  assert.equal(at("e", undefined).length, 0);
+  // A task's note in parts is still no message.
+  assert.equal(p.push(j({ type: "attachment", uuid: "f", attachment: { type: "queued_command", prompt: [{ type: "text", text: "<task-notification><task-id>x</task-id></task-notification>" }], commandMode: "task-notification" } })).upserts.filter((x) => x.kind === "user").length, 0);
+});
+
 test("codex: an exec call and its CommandExecution are one row", () => {
   const p = new CodexProjector();
   const script = 'const r = await tools.exec_command({ cmd: "ls -la" }); text(r.output);';

@@ -1,8 +1,8 @@
 // Line icons in one family (SF Symbols' proportions), drawn on a 20 × 20 grid
 // with the tint as stroke. Every icon in the app comes from here.
 import { standingOf, type Seen, type Standing } from "../lib/status";
-import { Animated, AnimatedValue, Canvas, colorScheme, computed, effect, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
-import { drawShepherd, shepherdPose, type Mood, type ShepherdMotion } from "./shepherd";
+import { Animated, AnimatedValue, Canvas, colorScheme, cleanup, computed, effect, lifecycle, Path2D, signal, type CanvasRenderingContext2D } from "nsh";
+import { bitsOf, drawShepherd, shepherdPose, type Mood, type ShepherdMotion, type Sprinkle, type Wear } from "./shepherd";
 import { reduced } from "./motion";
 import { tint } from "./theme";
 
@@ -811,7 +811,7 @@ export function ProviderGlyph(props: { provider: string; size?: number; active?:
 /** Shepherd, the personal bot: the plush collie head of the app icon (the same shapes,
  * ui/shepherd.ts), acting out its state. Working, an ear twitches; done, it bobs; needing you,
  * its perked ears bob (still with Reduce Motion). `quiet` fades it, for a bot that isn't running. */
-export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean }) {
+export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: boolean; /** What it has on today. */ wear?: Wear; /** Blinks now and then while it sits: only a large one, where it is looked at. */ blinks?: boolean }) {
   const size = () => props.size ?? 16;
   // A computed: callers pass moodOf(agent), which changes with every update of the agent; only a
   // new mood restarts its moves and draws it again.
@@ -826,13 +826,25 @@ export function ShepherdAvatar(props: { size?: number; mood?: Mood; quiet?: bool
     motion.set(played.motion);
     return () => played.stop();
   });
+  // One value for all its blinks: it moves for a sixth of a second, and nothing is drawn between two.
+  const lids = new AnimatedValue(1);
+  effect(() => {
+    if (!props.blinks || mood() !== "sit" || reduced() || lifecycle() !== "active") return;
+    let t: ReturnType<typeof setTimeout>;
+    const wait = () => (t = setTimeout(() => (void lids.keyframes([1, 0.08, 1], { duration: 170, easing: "easeInOut" }), wait()), 4000 + Math.random() * 5000));
+    wait();
+    return () => {
+      clearTimeout(t);
+      lids.set(1);
+    };
+  });
   return (
     <Canvas
       style={{ pointerEvents: "none", width: size(), height: size(), opacity: props.quiet ? 0.45 : 1 }}
       accessibilityElementsHidden
       draw={(c, { width }) => {
         c.scale(width / 512, width / 512);
-        drawShepherd(c as any, pathOf, mood(), 0, width / 512, motion());
+        drawShepherd(c as any, pathOf, mood(), 0, width / 512, props.blinks && mood() === "sit" ? { blink: lids } : motion(), props.wear);
       }}
     />
   );
@@ -866,6 +878,50 @@ function moveShepherd(m: Mood): { motion: ShepherdMotion; stop: () => void } {
     motion[ch.key] = v;
   }
   return { motion, stop: () => runs.forEach((r) => r.stop()) };
+}
+
+/** Paper, snow or hearts past Shepherd, once: drawn by the canvas alone from one running value, and gone when
+ * it ends. Nothing with Reduce Motion. */
+export function Falls(props: { kind: Sprinkle; width: number; height: number; onDone: () => void }) {
+  const kind = props.kind;
+  const [width, height] = [props.width, props.height];
+  const up = kind === "hearts";
+  const p = new AnimatedValue(0);
+  const bits = bitsOf(kind).map((b) => {
+    const over = (outputRange: number[], inputRange = [b.from, b.until]) => p.interpolate({ inputRange, outputRange });
+    return {
+      ...b,
+      px: over([b.x * width, b.to * width]),
+      py: over(up ? [height - 8, 8] : [-8, height + 8]),
+      alpha: over([0, 1, 1, 0], [b.from, b.from + 0.06, b.until - 0.14, b.until]),
+      turn: b.turns ? over([0, b.turns * 2 * Math.PI]) : 0,
+    };
+  });
+  const run = Animated.keyframes(p, { keyframes: [0, 1], duration: up ? 1500 : 5200, easing: "linear", iterations: 1 });
+  let on = true;
+  void run.start().then(() => on && props.onDone());
+  cleanup(() => {
+    on = false;
+    run.stop();
+  });
+  return (
+    <Canvas
+      style={{ pointerEvents: "none", width, height }}
+      accessibilityElementsHidden
+      draw={(c) => {
+        for (const b of bits) {
+          c.save();
+          c.translate(b.px, b.py);
+          if (b.turn) c.rotate(b.turn as any);
+          c.scale(b.size, b.size);
+          c.globalAlpha = b.alpha as any;
+          c.fillStyle = b.color;
+          c.fill(pathOf(b.d));
+          c.restore();
+        }
+      }}
+    />
+  );
 }
 
 /** Parsed once: the dog redraws each frame while it wags. */

@@ -11,7 +11,7 @@ import type { Agent } from "../lib/types";
 import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threads, type ThreadRow } from "../store";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/kit";
-import { Bubble, Dot, TextButton, Waiting } from "../ui/parts";
+import { Bubble, Dot, DreamNote, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
 import { quoteOf, splitQuote } from "../lib/quotes";
 import { Latest, type createLatest } from "../ui/Latest";
@@ -31,7 +31,7 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
   cleanup(() => followFeeds([]));
   const bubbles = computed(() =>
     inboxBubbles(
-      threads().map((t) => ({ id: t.id, title: t.kind === "general" ? "Inbox" : label(t), general: t.kind === "general", place: several() ? macNameOf(t.id) : undefined, idOf: (own: string) => appId(macOf(t.id), own), items: chats()[t.id] ?? [] })),
+      threads().map((t) => ({ id: t.id, title: t.kind === "general" ? "Inbox" : label(t), general: t.kind === "general", place: several() ? macNameOf(t.id) : undefined, idOf: (own: string) => appId(macOf(t.id), own), working: t.state === "working" || t.state === "starting" || t.state === "blocked", items: chats()[t.id] ?? [] })),
     ),
   );
   effect(() => {
@@ -100,7 +100,7 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
         </View>
       }
     >
-      {(b) => (b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onOpen={props.onOpen} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />)}
+      {(b) => (b().kind === "dream" ? <DreamNote line={b().text} live={(b() as Extract<InboxBubble, { kind: "dream" }>).live} ts={b().ts} place={b().place} /> : b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onOpen={props.onOpen} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />)}
     </List>
     <Latest of={latest} />
     </>

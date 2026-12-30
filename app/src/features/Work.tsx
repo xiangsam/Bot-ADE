@@ -171,8 +171,8 @@ function WorkTabView(props: { id: string }) {
   cleanup(() => followChats([]));
   followPullRequests(() => workersOf(thread()));
   const none = () => WORK_GROUPS.every((g) => !list(g.id).length) && !asking().length && !rules().length && !busy().length;
-  if (untracked(main)) void refreshDream();
-  const night = () => (main() ? lastNight(dream(), Date.now()) : undefined);
+  void refreshDream();
+  const night = () => (main() ? lastNight(dream(), Date.now()) : rulesProject(thread()) ? lastNight(dream(), Date.now(), rulesProject(thread())) : undefined);
   const bot = () => botAgent();
   const canTidy = () => !!bot() && !["ended", "error", "working", "blocked"].includes(bot()!.state) && !isSending(bot()!.id);
   const tidy = () =>
@@ -256,7 +256,7 @@ function WorkTabView(props: { id: string }) {
             </Each>
           </View>
         </If>
-        <If when={main() && (night() || !none())}>
+        <If when={night() || (main() && !none())}>
           <View class="gap-1 pt-1">
             <If when={night()}>
               <View class="flex-row items-start gap-2 px-4 pb-1" accessible accessibilityLabel={tr("Last night: %{text}", { text: night()! })}>

@@ -32,6 +32,7 @@ import {
   saveRoutine,
   setDream,
   type Dream,
+  type DreamLast,
   type Routine,
   type Schedule,
 } from "../store";
@@ -43,10 +44,12 @@ import { Toggle } from "../ui/Toggle";
 
 const DAY = 86_400_000;
 /** What last night's dream changed, as one line: a summary from the last 18 hours, else nothing. */
-export function lastNight(d: Dream | null, now: number): string | undefined {
-  const l = d?.last;
-  if (!l || !l.summary || l.skipped || now - l.at > 18 * 3_600_000) return undefined;
-  return l.summary.replace(/\s*\n\s*/g, " ");
+export function lastNight(d: Dream | null, now: number, project?: string): string | undefined {
+  const said = (l: DreamLast | undefined) => (!l || !l.summary || l.skipped || now - l.at > 18 * 3_600_000 ? undefined : l.summary.replace(/\s*\n\s*/g, " "));
+  if (project) return said(d?.projects?.find((p) => p.project === project)?.last);
+  // The main chat had nothing of its own: whose notes were tidied.
+  const others = (d?.projects ?? []).filter((p) => said(p.last)).map((p) => `#${p.project}`);
+  return said(d?.last) ?? (others.length ? tr("tidied the notes of %{names}", { names: others.join(", ") }) : undefined);
 }
 
 /** A time as the Mac shows it (9:00 AM, or 09:00 on a 24-hour Mac), as the sidebar's. */
@@ -327,7 +330,7 @@ function RoutineRow(props: { r: Routine; first: boolean }) {
 export const dreamWhen = (d: Dream) => tr("Nightly at %{time} while you're away", { time: timeText(d.time) });
 
 /** How the last dream went: its summary, a skip, or the error. */
-export function dreamResult(d: Dream, now = Date.now()): string | undefined {
+export function dreamResult(d: Pick<Dream, "last" | "running">, now = Date.now()): string | undefined {
   const l = d.last;
   if (d.running) return tr("Dreaming…");
   if (!l) return undefined;
@@ -413,7 +416,7 @@ export function DreamSheet() {
         <Text role="header" class="text-[15px] font-semibold text-foreground">
           {tr("Dream Time")}
         </Text>
-        <Text class="text-[12px] text-muted-foreground">{tr("Shepherd tidies its memory once a night, when you've been away for half an hour.")}</Text>
+        <Text class="text-[12px] text-muted-foreground">{tr("Each thread tidies its own notes once a night, when you've been away for half an hour.")}</Text>
         <View class="min-h-[40px] flex-row items-center gap-2 rounded-[10px] border border-line bg-card px-3.5">
           <Text class="flex-1 text-[13px] text-foreground">{tr("Nightly at")}</Text>
           <Input
@@ -679,8 +682,31 @@ export function BotDocsView() {
   );
 }
 
+/** Its thread tidies these notes once a night, on unless the user turns it off here. */
+function NightlyRow(props: { project: string }) {
+  void refreshDream();
+  const own = () => dream()?.projects?.find((p) => p.project === props.project);
+  const on = () => !!dream()?.enabled && !!own()?.on;
+  const line = () => (!dream()?.enabled ? tr("The nightly dream is off (main chat ▸ Routines)") : dreamResult(own()!) ?? dreamWhen(dream()!));
+  return (
+    <If when={own()}>
+      <View class="group min-h-[44px] flex-row items-center gap-3 rounded-[10px] border border-line bg-card px-3.5 py-2">
+        <Icon name="moon" size={14} tint={tint(on() ? "muted-foreground" : "faint")} />
+        <View class="min-w-0 flex-1 gap-0.5" accessible accessibilityLabel={`${tr("Tidied every night")}. ${line()}`}>
+          <Text class={`text-[13px] ${on() ? "text-foreground" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>{tr("Tidied every night")}</Text>
+          <Text class={`text-[11px] ${on() && own()!.last && !own()!.last!.ok && !own()!.running ? "text-destructive" : "text-faint"}`} style={{ numberOfLines: 1 }} tooltip={tip(line())}>{line()}</Text>
+        </View>
+        <View class="hidden group-hover:flex group-focus-within:flex">
+          <IconButton icon="play" label={tr("Tidy Now")} size="small" tone="muted" disabled={!!dream()?.running} onPress={() => void dreamNow(props.project)} />
+        </View>
+        <Toggle checked={on()} disabled={!dream()?.enabled} onChange={(e) => void setDream({ project: props.project, enabled: e.checked })} accessibilityLabel={tr("Tidied every night")} />
+      </View>
+    </If>
+  );
+}
+
 /** One project's notes, beside its thread: its section of PROJECTS.md. Read again when shown, when a turn
- * of its thread or of the main chat (the dream) ends, and on Reload. */
+ * of its thread ends (the dream too), and on Reload. */
 export function ProjectNotesView(props: { project: string }) {
   const project = props.project;
   const text = () => projectNotesOf(project);
@@ -712,6 +738,7 @@ export function ProjectNotesView(props: { project: string }) {
         </Text>
         <IconButton icon="refresh" label={tr("Reload")} size="small" tone="muted" disabled={loading()} onPress={() => void load()} />
       </View>
+      <NightlyRow project={project} />
       <If when={failed() && text()}>
         <Text class="px-1 text-[12px] leading-[17px] text-destructive">{tr("Couldn't read the notes again. This is how they were last read.")}</Text>
       </If>

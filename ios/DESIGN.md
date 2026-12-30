@@ -89,6 +89,7 @@ At the right of a row there is one cue: an amber dot, a red dot, a turning ring 
 
 - A press shrinks to 97 % in 120 ms. A choice slides in 240 ms. A page moves as iOS moves it. Nothing bounces.
 - Only work moves by itself, and it stops out of sight and with Reduce Motion.
+- Shepherd's face on Home is the one thing that plays: once in each part of the day it is glad to see you, a tap pats it (hearts, `tapChoice`), and on a holiday it wears something, with paper or snow past the page once on some. Its words stand beside it, "Good morning · all quiet", only when nothing needs you. Settings turns this off (the same rules as the Mac's: `../app/DESIGN.md` ▸ Shepherd says hello).
 - Four taps, by what happened: a choice moved (`tapChoice`), it was sent (`tapSent`), the open chat asks (`tapAsked`), it didn't go (`tapRefused`). A press that only opens something has none.
 - On a hardware keyboard Return sends and Shift-Return makes a new line, as on the Mac; the screen's keyboard makes new lines, and the button sends.
 - Everything that can be pressed shows it: a smaller shape, a `pressed` ground, or paler words.
