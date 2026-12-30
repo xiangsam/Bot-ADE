@@ -327,7 +327,8 @@ test("in a small window the pane takes the chat's place, and only until it is cl
   await app.press("label:/^Shepherd, /");
   await app.waitFor("label:Show Work, 2 need you");
   expect(app.shows("label:Message")).toBe(true);
-  expect(sent(app).some(([m]) => m === "prefs.set")).toBe(false);
+  // (Its own choice isn't kept; Shepherd's hello may be, on a slow machine.)
+  expect(sent(app).some(([m, p]) => m === "prefs.set" && "workPane" in (p as object))).toBe(false);
 });
 
 test("in Chinese", async () => {
