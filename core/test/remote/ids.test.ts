@@ -11,7 +11,7 @@ import { checkUrl, EVENTS, METHODS, ns, split, remoteSwarm, remoteAgent } from "
 const stub: any = { list: () => [], on() {}, off() {} };
 const handlerNames = [...Object.keys(portableHandlers(stub, { dispatcher: () => undefined })), ...Object.keys(macHandlers(stub, { version: "0", logDir: "/" }))];
 /** main.ts's CLI_METHODS. */
-const CLI = ["hello", "bot.overview", "agents.inspect", "agents.answer", "cli.dispatch", "cli.message", "cli.archive", "cli.threads", "cli.threadRead", "cli.threadRoute", "cli.threadSend", "cli.threadAsk", "cli.rules", "cli.suggestRule", "cli.decisions", "cli.decisionsRead", "cli.profiles", "cli.routine", "cli.memory", "cli.today", "cli.search", "worktrees.list", "worktrees.branches", "projects.list", "machines.list", "cli.swarm"];
+const CLI = ["hello", "bot.overview", "agents.inspect", "agents.answer", "cli.dispatch", "cli.message", "cli.archive", "cli.threads", "cli.threadRead", "cli.threadRoute", "cli.threadSend", "cli.threadAsk", "cli.rules", "cli.suggestRule", "cli.decisions", "cli.decisionsRead", "cli.profiles", "cli.routine", "cli.memory", "cli.look", "cli.today", "cli.search", "worktrees.list", "worktrees.branches", "projects.list", "machines.list", "cli.swarm"];
 
 test("every handler has a row, and every row names a handler, machines.*, tunnel.* or push.*", () => {
   for (const h of handlerNames) assert.ok(METHODS[h], `${h} has no METHODS row`);

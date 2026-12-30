@@ -1,9 +1,10 @@
 // Parts several screens need, drawn once (DESIGN.md ▸ Parts): a dot, small buttons, a banner, a search
 // field, and what a page shows when it has nothing or is waiting.
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { JSX } from "nsh";
 import { clockTime } from "../lib/format";
+import { passedStart } from "../lib/passed";
 import { Icon } from "./Icon";
 import { IconButton } from "./kit";
 import { pressClass } from "./motion";
@@ -121,6 +122,65 @@ export function DreamNote(props: { line: string; live: boolean; ts?: string; /**
     <View class="flex-row items-center justify-center gap-1.5 px-8 py-2" accessible accessibilityLabel={text()}>
       <Icon name="moon" size={12} tint={tint("faint")} />
       <Text class={`${type.note} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{text()}</Text>
+    </View>
+  );
+}
+
+/** What one thread handed to another: a card with the sender's name, as you didn't write it. Its first lines,
+ * the rest a tap away. `to`: whom, where that isn't the page. */
+export function PassedCard(props: { from: string; to?: string; place?: string; text: string; ts?: string; onOpen?: () => void }) {
+  const open = signal(false);
+  const start = () => passedStart(props.text, 260, 5);
+  const head = () => [`From ${props.from}${props.to ? ` to ${props.to}` : ""}`, props.place].filter(Boolean).join(" · ");
+  return (
+    <View class="px-4 py-1.5">
+      <View class="max-w-[92%] self-start rounded-[20px] bg-well px-4 pb-3 pt-1">
+        <View role={props.onOpen ? "link" : undefined} accessibilityLabel={`${head()}${props.onOpen ? ". Open" : ""}`} onPress={() => props.onOpen?.()} class={`min-h-[36px] flex-row items-center gap-2 ${props.onOpen ? "active:opacity-60" : ""}`}>
+          <Icon name="passed" size={13} tint={tint("muted-foreground")} />
+          <Text class={`${type.note} min-w-0 shrink font-semibold text-muted-foreground`} style={{ numberOfLines: 1 }}>{head()}</Text>
+          <Text class={`${type.note} shrink-0 text-faint`}>{clockTime(props.ts) ?? ""}</Text>
+        </View>
+        <Text class={`${type.body} text-foreground`}>{open() ? props.text : (start() ?? props.text)}</Text>
+        <If when={start()}>
+          <View class="-mb-2 flex-row">
+            <TextButton label={open() ? "Show Less" : "Show All"} onPress={() => open.set(!open())} />
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}
+/** The same in the chat that sent it: to whom, and how it begins. */
+export function PassedLine(props: { to: string; text: string; onOpen?: () => void }) {
+  return (
+    <View role={props.onOpen ? "button" : undefined} accessibilityLabel={`Passed to ${props.to}: ${props.text}${props.onOpen ? ". Open" : ""}`} onPress={() => props.onOpen?.()} class={`min-h-[44px] flex-row items-center gap-2 px-4 ${props.onOpen ? "active:opacity-60" : ""}`}>
+      <Icon name="passed" size={12} tint={tint("faint")} />
+      <Text class={`${type.note} max-w-[50%] shrink-0 font-semibold text-foreground`} style={{ numberOfLines: 1 }}>{`Passed to ${props.to}`}</Text>
+      <Text class={`${type.note} min-w-0 flex-1 text-muted-foreground`} style={{ numberOfLines: 1 }}>{props.text}</Text>
+    </View>
+  );
+}
+
+/** The line over what a worker found, in its own words: whose they are. */
+export function FoundHead(props: { question: string; ts?: string; onOpen?: () => void }) {
+  return (
+    <View role={props.onOpen ? "link" : undefined} accessibilityLabel={`From the code: ${props.question}${props.onOpen ? ". Open the worker" : ""}`} onPress={() => props.onOpen?.()} class={`min-h-[32px] flex-row items-center gap-2 self-start ${props.onOpen ? "active:opacity-60" : ""}`}>
+      <Icon name="search" size={13} tint={tint("faint")} />
+      <Text class={`${type.note} text-muted-foreground`}>{["From the code", clockTime(props.ts)].filter(Boolean).join(" · ")}</Text>
+    </View>
+  );
+}
+/** The step that sent a worker to look: what into, and what it is at while it looks. */
+export function LookLine(props: { head: string; question: string; at?: string; busy: boolean; asks?: boolean; onOpen?: () => void }) {
+  return (
+    <View role={props.onOpen ? "button" : undefined} accessibilityLabel={`${props.head}${props.question ? `: ${props.question}` : ""}${props.asks ? ", needs you" : ""}${props.onOpen ? ". Open the worker" : ""}`} onPress={() => props.onOpen?.()} class={`min-h-[44px] flex-row items-center gap-2 px-4 ${props.onOpen ? "active:opacity-60" : ""}`}>
+      <If when={props.busy} else={<Icon name="search" size={12} tint={tint("faint")} />}>
+        <Spinner size={12} role="faint" />
+      </If>
+      <View class="min-w-0 flex-1">
+        <Text class={`${type.note} text-foreground`} style={{ numberOfLines: 1 }}>{props.question || props.head}</Text>
+        <Text class={`${type.note} ${props.asks ? "font-semibold text-warning-text" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>{props.asks ? "Needs you" : [props.question ? props.head : "", props.at].filter(Boolean).join(" · ")}</Text>
+      </View>
     </View>
   );
 }

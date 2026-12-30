@@ -73,6 +73,8 @@ const hub = new Hub({
   log: (s) => log(s),
   ownKey: () => macs?.key(),
 });
+// What a thread has looked into goes where its project is, as any dispatch does.
+mgr.hubCall = (m, p) => hub.request(m, p, "cli");
 // The app and the phones each hold chats open; the manager closes one when the last lets go.
 const share = new ChatShare((m, p, via) => hub.request(m, p, via));
 phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m, id) => (macs?.acted(m, id), CHANGES_GIT.has(m) && mgr.staleStatus()) });
@@ -179,6 +181,7 @@ const CLI_METHODS = new Set([
   "cli.decisionsRead",
   "cli.routine",
   "cli.memory",
+  "cli.look",
   "cli.today",
   "cli.search",
   "worktrees.list",

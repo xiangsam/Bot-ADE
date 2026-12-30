@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { codexHasNoDaemon } from "./installed.ts";
 import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { codexForkPrefix, codexIdFromPath, codexIsUserRollout, codexNewSegment, codexOpenRollout, codexRolloutPath, codexSegmentPrefix, discoverCodexRollout } from "./codex.ts";
 import { agyTrust, codexTrustArgs, piTrustEnv, trustYes } from "./trust.ts";
@@ -34,6 +34,7 @@ import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, routineNote, routineOf, scheduleOf, scheduleText as routineWhen, stamp, type Routine } from "./routines.ts";
 import { forget, remember, shownChange, undo as undoChange, CHANGES_KEPT } from "./memory.ts";
 import { firstDay, gist, noteRoutine, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
+import { agreedIn, answerIn, askedIn, cleanQuestion, foundNote, LOOK_KEPT_MS, lookIn, lookMore, lookOpens, lookTask, lookTitle, noAnswer, rulesWith, SAID, SURVEY_TRIES, surveyNote, surveyTask, WARM_MS, withSaid, type Look, type Survey } from "./looks.ts";
 import { AWAY_MS, backupMemory, beforeDir, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, GIVE_UP_MS, isDreamText, keepBefore, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting, type ProjectDream } from "./dream.ts";
 import { listening } from "./ports.ts";
 import { processes, family, ownProcs, under } from "./running.ts";
@@ -101,6 +102,8 @@ export const L = {
   thread: "ade-thread",
   /** A project thread's key; on a worker, the key of the project thread its news goes to. */
   project: "ade-project",
+  /** A worker that only looks ("look", or "survey"): see looks.ts. */
+  look: "ade-look",
   /** A fork's source session: its chat shows until the fork's own transcript is written. */
   forkOf: "ade-fork-of",
   /** A project script's run: the folder it belongs to (real path), and a server's port. */
@@ -143,6 +146,10 @@ export function mergeWorkflow(prev: WorkflowRun, next: WorkflowRun): WorkflowRun
 
 /** Rows this close after a dream's end are still its own. */
 const DREAM_TAIL_MS = 30_000;
+/** What the user told earlier agents is gathered for this long at most. */
+const SAID_MS = 45_000;
+const SAID_KEPT_MS = 86_400_000;
+const EXPLORE = /^\s*\/explore(?:\s+([\s\S]*))?$/;
 /** Part of a nightly dream: its message, or what Shepherd did and said in that turn (Session.upsert marks it). */
 const isDreamt = (it: { kind: string; text?: string } | undefined) => !!it && (!!(it as { dream?: string }).dream || (it.kind === "user" && isDreamText(it.text)));
 
@@ -207,6 +214,7 @@ const launchOf = (labels: Record<string, string> | undefined): LaunchOptions => 
   // The bot runs `ade` without asking each time, and each thread is told which one it is. Any other
   // Claude Code runs only `ade swarm` so: the core refuses it to an agent that isn't in a swarm.
   allow: labels?.[L.role] === "bot" ? botAllow() : labels?.[L.provider] === "claude" && existsSync(cliPath()) ? [`Bash(${cliPath()} swarm:*)`, `Bash(${cliPath()} swarm *)`] : undefined,
+  ...(labels?.[L.look] ? { looks: true, ...(labels[L.look] === "survey" ? { dirs: [join(adeHome(), "surveys")] } : {}) } : {}),
   systemPrompt: labels?.[L.role] === "bot" ? threadPrompt(threadKindOf(labels), labels[L.project], labels[L.title]) : undefined,
 });
 
@@ -377,6 +385,8 @@ export interface AgentView {
   /** Its latest turn is a routine's, and no news for the user: "quiet" once it said there is nothing to
    * report, "wait" until what it said has been read to its end. */
   hush?: "quiet" | "wait";
+  /** It was sent to look into something for a thread (looks.ts); `done`: the thread has what it found. */
+  look?: { question: string; done?: true; survey?: true };
   /** Its latest turn is a dream: whatever it does or comes to, the user is told what was so before it. */
   dreams?: true;
   /** What came of its latest day at work (see today.ts); null: nothing yet. */
@@ -671,6 +681,8 @@ export class Session {
   /** Something was sent to it (its transcript may not show it yet): never blank again. */
   written = false;
 
+  /** The latest message is what a worker found for this thread. */
+  private found?: string;
   /** The rows now coming in are of a dream's turn: its night. */
   private inDream?: string;
   private dreamAt = NaN;
@@ -701,7 +713,11 @@ export class Session {
     if (it.kind === "tool" && (it.sub || it.bg || it.name === "Agent" || it.name === "Task" || it.name === "spawn_agent")) this.tasks.add(it.id);
     if (JSON.stringify(prev) === JSON.stringify(it)) return false;
     this.items.set(it.id, it);
-    if (it.kind === "assistant" && !it.dream) this.lastText = it.text;
+    // (What a worker found is the thread's word when it has nothing to add.)
+    if (it.kind === "user") {
+      if (!prev) this.found = lookIn(it.text)?.answer;
+      if (this.found && !prev) this.lastText = this.found;
+    } else if (it.kind === "assistant" && !it.dream && !(this.found && isQuietReply(it.text))) this.lastText = it.text;
     return true;
   }
 
@@ -1657,6 +1673,7 @@ export class AgentManager extends EventEmitter {
     // Before the workers: one that only waits on its helpers hasn't finished.
     this.followBackgroundWaits();
     this.followWorkers();
+    void this.followLooks(Date.now()).catch((e) => this.emit("log", `looks: ${e.message}`));
     this.followAsks();
     this.followHush();
     this.followReminders();
@@ -2320,6 +2337,7 @@ export class AgentManager extends EventEmitter {
       workProject: (this.ours(s.term.labels) && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
       asks: s.term.labels?.[L.role] === "bot" && (!working || dreams) && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined,
       answering: answering || undefined,
+      look: this.lookView(s.id),
       hush,
       reminding,
       dreams,
@@ -2427,6 +2445,8 @@ export class AgentManager extends EventEmitter {
     threadProject?: string;
     /** No project: a new folder in ~/.ade/scratch (`cwd` is ignored). */
     scratch?: boolean;
+    /** It only looks (looks.ts). */
+    read?: "look" | "survey";
   }): Promise<AgentView> {
     const hc = this.needHc();
     // What the user asked, for the names of folders and branches.
@@ -2470,6 +2490,7 @@ export class AgentManager extends EventEmitter {
     if (wt) labels[L.worktree] = wt.id;
     if (p.role) labels[L.role] = p.role;
     if (p.dispatcher) labels[L.dispatcher] = p.dispatcher;
+    if (p.read) labels[L.look] = p.read;
     if (p.role === "bot" && p.thread) labels[L.thread] = p.thread.kind;
     if (p.role === "bot" && p.thread?.kind === "project" && p.thread.project) labels[L.project] = p.thread.project;
     if (p.role !== "bot" && p.threadProject) labels[L.project] = p.threadProject;
@@ -2867,7 +2888,8 @@ export class AgentManager extends EventEmitter {
             r.last = { at: Date.now(), ok: false, error: e.message, unsure: id };
             this.state.save();
             this.emit("routines", {});
-          } else if (!note || goes) this.requeue(id, m);
+          } else if (EXPLORE.test(m.text) && this.threadProject(s.term.labels)) this.emit("notice", { text: e.message, agent: id });
+          else if (!note || goes) this.requeue(id, m);
           this.emit("log", `queue ${id}: ${e.message}`);
         })
         .finally(() => {
@@ -3070,10 +3092,30 @@ export class AgentManager extends EventEmitter {
     this.state.save();
   }
 
-  async send(id: string, text: string, images: string[] = []) {
+  /** The project a thread is, by its key. */
+  private threadProject(labels: Record<string, string> | undefined): string | undefined {
+    return labels?.[L.role] === "bot" && threadKindOf(labels) === "project" ? labels[L.project] : undefined;
+  }
+  private roots = new Map<string, string>();
+  private realRoots = new Map<string, string>();
+  /** Where a project's code is on this Mac, as far as is known, the latest used first (four at most). */
+  private knownFolders(key: string): string[] {
+    const st = this.state.state;
+    // (A folder in a repository is that project's: looked up once.)
+    const root = (p: string) => this.roots.get(p) ?? (this.roots.set(p, this.repoAt(p)), this.roots.get(p)!);
+    const all = [...(st.projects ?? []).map((p) => p.path), ...(st.worktrees ?? []).map((w) => w.repo)].filter((p) => !this.isScratch(p));
+    return [...new Set(all.map(root).filter((p) => projectKey(p) === key))].slice(0, 4);
+  }
+
+  async send(id: string, text: string, images: string[] = []): Promise<any> {
     const s = this.need(id);
+    // Shepherd's own command: nothing is typed.
+    const explore = this.exploring(id, text);
+    if (explore) return this.explore(id, explore[1] ?? "");
     this.keepUnread(s, text);
     s.written = true;
+    // The first the user (or another thread) asks of a project's thread: it gets to know the project beside it.
+    if (text.trim() && !/^\s*(?:\/|!|\[ADE\]|<shepherd-dream)/.test(text)) void this.survey(s).catch((e) => this.emit("log", `survey: ${e.message}`));
     if (/^\/goal\s/.test(text)) s.goalCleared = undefined;
     // Another message is waking it: this one goes after it.
     if (s.waking) {
@@ -6254,7 +6296,7 @@ export class AgentManager extends EventEmitter {
     checkBotText(text);
     const s = await this.ensureProjectThread(key, project);
     if (caller === s.id) throw new Error(`This is #${key}'s thread already.`);
-    return { ...(await this.deliverToThread(s, text, caller)), project: key };
+    return { ...(await this.deliverToThread(s, text, caller)), project: key, ...this.handed(text) };
   }
 
   /** Hand a note to any thread: by its id, "inbox", a project key or its title (see matchThread).
@@ -6271,7 +6313,7 @@ export class AgentManager extends EventEmitter {
     if (!s) throw new HcError(`No thread “${query}”. \`ade threads\` lists them; a project's thread is made with \`ade thread route --project <name>\`.`, "not_found");
     if (caller === s.id) throw new Error("That is this thread.");
     const t = this.threadRefs().find((x) => x.id === s!.id);
-    return { ...(await this.deliverToThread(s, text, caller)), kind: t?.kind, project: t?.project };
+    return { ...(await this.deliverToThread(s, text, caller)), kind: t?.kind, project: t?.project, ...this.handed(text) };
   }
 
   /** The note typed into the thread (resumed first if it ended), or queued while it works; it
@@ -6291,6 +6333,8 @@ export class AgentManager extends EventEmitter {
     const t = this.threadRefs().find((x) => x.id === s.id);
     return { thread: s.id, title: t?.kind === "general" ? "Shepherd" : this.view(s).title, queued };
   }
+  /** What a thread was handed, for the line its sender's chat shows. */
+  private readonly handed = (text: string) => ({ passed: snippet(text, 600) });
 
   /** A thread as notes name it, with the id the app opens it by. */
   private threadName(id: string): string {
@@ -6429,6 +6473,8 @@ export class AgentManager extends EventEmitter {
       if (isDreamt(it)) return after ? {} : { hush: "quiet", dreams: true, item: item ?? it.id };
       // Sent a dream whose message isn't read yet (its CLI is at work a moment before): dreaming already.
       if (sent && !(Date.parse(it.ts ?? "") > sent.at)) return { hush: "quiet", dreams: true, item };
+      // It has someone look: the news is what they find, not that they are at it.
+      if (!asRead && Object.values(this.state.state.looks ?? {}).some((l) => l.thread === s.id && !l.done && !l.survey && l.at >= Date.parse(it.ts ?? "") - 1_000)) return { hush: "wait" };
       const r = routineOf(it.text);
       if (!r) return {};
       if (r.once) return { reminding: true };
@@ -6592,10 +6638,18 @@ export class AgentManager extends EventEmitter {
     // A folder of work with no project is the main chat's (or the thread's that started it).
     if (this.isScratch(repo)) return undefined;
     const at = this.repoAt(repo);
-    const key = projectKey(at);
+    const key = this.keyAt(at);
     if (!key) return undefined;
+    // Known first: getting to know it starts with the thread.
+    if (!this.knownFolders(key).length && existsSync(at)) this.touchProject(at);
     await this.ensureProjectThread(key, basename(at)).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
     return key;
+  }
+
+  /** The project a project's folder is: the thread's it was said to be with /explore, else by its name. */
+  private keyAt(repo: string, machine?: string): string | undefined {
+    const said = Object.entries(this.state.state.places ?? {}).find(([, p]) => p.repo === repo && p.machine === machine)?.[0];
+    return said && this.threadRefs().some((t) => t.kind === "project" && t.project === said) ? said : (projectKey(repo) ?? undefined);
   }
 
   /** The project folder a folder is in: a worktree's repo, or the repository around it here; else
@@ -6698,20 +6752,23 @@ export class AgentManager extends EventEmitter {
    * (`trees`: that machine's worktrees, when it isn't this one). */
   withProjectRules(p: Record<string, unknown>, trees?: readonly { path: string; repo: string }[]): Record<string, unknown> {
     if (p.scratch === true) return p;
-    const key = projectKey(this.repoAt(String(p.repo ?? ""), p.machine && p.machine !== "local" ? (trees ?? []) : undefined));
-    const text = key ? this.projectRules()[key]?.text : undefined;
+    // (One that looks is its thread's, whatever its folder is called.)
+    const machine = typeof p.machine === "string" && p.machine !== "local" ? p.machine : undefined;
+    const key = p.read && typeof p.project === "string" ? p.project : this.keyAt(this.repoAt(String(p.repo ?? ""), machine ? (trees ?? []) : undefined), machine);
+    // (What was agreed goes with it each time: a worker sees nothing of the notes, and would assume.)
+    const text = key ? rulesWith(this.projectRules()[key]?.text, agreedIn(this.notesOf(key))) : undefined;
     return key && text ? { ...p, task: withRules(String(p.task ?? ""), key, text) } : p;
   }
 
   /** A worker dispatched on another machine: which thread dispatched it and its project, so its
    * news is routed as a local worker's is. */
-  recordRemoteWorker(id: string, caller: string | undefined, repo: string, task?: string) {
+  recordRemoteWorker(id: string, caller: string | undefined, repo: string, task?: string, project?: string) {
     const by = this.agentOfTerminal(caller);
-    const key = projectKey(repo) ?? undefined;
+    const key = project ?? this.keyAt(repo, id.includes(":") ? id.slice(0, id.indexOf(":")) : undefined);
     const map = (this.state.state.remoteWorkers ??= {});
     delete map[id];
     this.noteAskWorker(by, id);
-    map[id] = { by, project: key, ...(task ? { task: snippet(stripInboxFeed(task), 240) } : {}) };
+    map[id] = { by, project: key, ...(repo.startsWith("/") || repo.startsWith("~/") ? { repo } : {}), ...(task ? { task: snippet(stripInboxFeed(task), 240) } : {}) };
     // The latest 200 are kept, as the hub keeps its list of the bot's workers.
     const ids = Object.keys(map);
     for (const old of ids.slice(0, Math.max(0, ids.length - 200))) delete map[old];
@@ -6719,11 +6776,389 @@ export class AgentManager extends EventEmitter {
     if (key) void this.ensureProjectThread(key, repo).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
   }
 
+  // ---- what a thread has looked into (looks.ts) ----------------------------------------------
+
+  /** A call as the threads' own `ade` makes it, to whichever machine it is for (set once the hub is there). */
+  hubCall?: (m: string, p: Record<string, unknown>) => Promise<any>;
+  private openLook(id: string): Look | undefined {
+    const l = this.state.state.looks?.[id];
+    return l && !l.done ? l : undefined;
+  }
+  private lookView(id: string): AgentView["look"] {
+    const l = this.state.state.looks?.[id];
+    return l ? { question: snippet(l.question, 400), ...(l.done ? { done: true as const } : {}), ...(l.survey ? { survey: true as const } : {}) } : undefined;
+  }
+  /** What a look brings goes to the thread that asked. */
+  private lookTarget(id: string, threads: (ThreadRef & { s: Session })[]) {
+    const l = this.openLook(id);
+    const t = l && threads.find((x) => x.id === l.thread);
+    return t && { s: t.s, listening: t.listening };
+  }
+  private notesOf(key: string): string {
+    try {
+      return readProjectNotes(botDir(), key, this.projectKeys());
+    } catch {
+      return "";
+    }
+  }
+  /** Where a project's code is: on this Mac, else where its latest worker ran. */
+  private placeOf(key: string): { repo: string; machine?: string } | undefined {
+    const said = this.state.state.places?.[key];
+    // (A folder here that is gone since is looked for again.)
+    if (said && (said.machine || existsSync(said.repo))) return said;
+    const here = this.knownFolders(key)[0];
+    if (here) return { repo: here };
+    const far = Object.entries(this.state.state.remoteWorkers ?? {}).findLast(([id, w]) => w.project === key && w.repo && id.includes(":"));
+    return far && { repo: far[1].repo!, machine: far[0].slice(0, far[0].indexOf(":")) };
+  }
+  /** The same, asked of the machines that are there: a project no worker of this Shepherd's has been in yet. */
+  private async farPlace(key: string): Promise<{ repo: string; machine: string } | undefined> {
+    const machines = ((await this.hubCall?.("machines.list", {})) as { slug: string; state: string }[] | undefined) ?? [];
+    const found = await Promise.all(
+      machines
+        .filter((m) => m.slug !== "local" && m.state === "online")
+        .map(async (m) => {
+          const list = ((await this.hubCall!("projects.list", { machine: m.slug }).catch(() => [])) as { path?: string }[]) ?? [];
+          return (Array.isArray(list) ? list : []).flatMap((p) => (p?.path && projectKey(p.path) === key ? [{ repo: p.path, machine: m.slug }] : []));
+        }),
+    );
+    const all = found.flat();
+    // (Which one is meant, only the user knows.)
+    if (all.length > 1) throw new HcError(`There are several folders called ${key}: ${all.slice(0, 5).map((p) => `${p.machine}:${p.repo}`).join(", ")}. Say which: /explore <machine>:<folder>.`, "bad_request");
+    return all[0];
+  }
+  /** Is this Shepherd's own `/explore`, to a project's thread? */
+  exploring(id: string, text: string) {
+    const m = EXPLORE.exec(text);
+    return m && this.threadProject(this.sessions.get(id)?.term.labels) ? m : null;
+  }
+  /** `/explore`, typed to a project's thread at any time: it gets to know the project anew. `at`: "<folder>" or
+   * "<machine>:<folder>", where it isn't known. */
+  async explore(id: string, at = "") {
+    const s = this.need(id);
+    if (!this.threadProject(s.term.labels)) throw new HcError("/explore is for a project's thread: it gets to know that project.", "bad_request");
+    const m = /^(?:([a-z0-9][a-z0-9-]*):)?([~/].*)$/.exec(at.trim());
+    if (at.trim() && !m) throw new HcError("Say the folder's whole path: /explore /path/to/project, or /explore <machine>:/path on another machine.", "bad_request");
+    const machine = m?.[1] && m[1] !== "local" ? m[1] : undefined;
+    if (m && !machine && !existsSync(m[2]!.replace(/^~(?=\/|$)/, homedir()))) throw new HcError(`There is no folder ${m[2]} on this Mac.`, "bad_request");
+    // (Said once, it is where this thread's project is from now on, whatever the folder is called.)
+    const key = this.threadProject(s.term.labels)!;
+    const placed = this.state.state.places?.[key];
+    if (m) (this.state.state.places ??= {})[key] = { repo: this.repoAt(m[2]!, machine ? [] : undefined), ...(machine ? { machine } : {}) };
+    const r = await this.survey(s, { again: true, ...(m ? { at: { repo: this.repoAt(m[2]!, machine ? [] : undefined), ...(machine ? { machine } : {}) } } : {}) }).then((r) => {
+      if (!r) throw new HcError("It is starting already, or Shepherd is. Try again in a moment.", "refused");
+      return r;
+    }).catch((e) => {
+      if (m) placed ? (this.state.state.places![key] = placed) : delete this.state.state.places![key];
+      throw e;
+    });
+    this.state.save();
+    return { started: true, explores: r.survey };
+  }
+  private async startLook(s: Session, key: string, at: { repo: string; machine?: string }, question: string, task: string, survey = false): Promise<{ id: string; title: string }> {
+    if (!this.hubCall) throw new Error("Shepherd is still starting. Try again in a moment.");
+    const title = survey ? `Getting to know ${key}` : lookTitle(question);
+    const r = await this.hubCall("cli.dispatch", { repo: at.repo, ...(at.machine ? { machine: at.machine } : {}), task, title, profile: survey ? "standard" : "quick", read: survey ? "survey" : "look", project: key, caller: s.term.address });
+    if (at.machine && r.read !== true) {
+      await this.hubCall("cli.archive", { id: r.id }).catch(() => {});
+      throw new HcError(`Shepherd on ${at.machine} is too old to have a worker only look there: update it, or start one with \`ade dispatch --machine ${at.machine}\` whose task says to change nothing.`, "remote_unsupported");
+    }
+    (this.state.state.looks ??= {})[r.id] = { thread: s.id, project: key, question, at: Date.now(), repo: at.repo, ...(at.machine ? { machine: at.machine } : {}), ...(survey ? { survey: true as const } : {}) };
+    this.state.save();
+    this.markDirty(r.id);
+    this.markDirty(s.id);
+    return { id: r.id, title: r.title ?? title };
+  }
+
+  /** `ade look`: a worker finds it out. With `after`, the one that looked before, while it still has what it read;
+   * later a new one, with what was found then. */
+  async look(p: { question?: unknown; after?: unknown; repo?: unknown; machine?: unknown; survey?: unknown; caller?: string }) {
+    const me = p.caller ? this.threadRefs().find((t) => t.id === p.caller) : undefined;
+    if (!me) throw new HcError("Only Shepherd's threads have something looked into; you can look yourself.", "refused");
+    const machine = typeof p.machine === "string" && p.machine !== "local" ? p.machine : undefined;
+    const repo = typeof p.repo === "string" && p.repo.trim() ? p.repo.trim() : undefined;
+    const key = this.threadProject(me.s.term.labels) ?? (repo ? (projectKey(this.repoAt(repo, machine ? [] : undefined)) ?? undefined) : undefined);
+    if (!key) throw new HcError("Which project? Say --repo <path>, or ask its thread: `ade thread ask <project> \"<question>\"`.", "bad_request");
+    const at = repo ? { repo: this.repoAt(repo, machine ? [] : undefined), machine } : (this.placeOf(key) ?? (await this.farPlace(key)));
+    if (p.survey) return this.survey(me.s, { again: true, at });
+    if (!at) throw new HcError(`Where is ${key}'s code? Say --repo <path> (and --machine <slug>); \`ade projects\` lists what is known.`, "bad_request");
+    const question = cleanQuestion(p.question);
+    checkBotText(question);
+    const looks = (this.state.state.looks ??= {});
+    const was = p.after === undefined ? undefined : Object.keys(looks).find((id) => id === p.after || id.startsWith(String(p.after)) || (id.includes(":") && id.slice(id.indexOf(":") + 1).startsWith(String(p.after))));
+    if (p.after !== undefined && !was) throw new HcError(`No worker “${p.after}” looked into anything here: ask without --after.`, "not_found");
+    const before = was ? looks[was]! : undefined;
+    const said = "The user sees its answer here by itself, as it is: say in a few words at most what is being looked into, and end your turn.";
+    if (was && before?.done && Date.now() - before.done < WARM_MS && !this.isReleased(was) && this.hubCall) {
+      // (Recorded first: it may be done before the call is.)
+      looks[was] = { ...before, thread: me.id, question, at: Date.now(), done: undefined, survey: undefined, rested: undefined, worked: undefined };
+      // (Not looked for before it is sent.)
+      this.telling.add(was);
+      try {
+        await this.hubCall("cli.message", { id: was, text: lookMore(question) });
+        this.noteAskWorker(me.id, was);
+        this.state.save();
+        this.markDirty(was);
+        this.markDirty(me.id);
+        return { look: was, question, note: said };
+      } catch (e) {
+        looks[was] = before;
+        this.emit("log", `look ${was}: ${(e as Error).message}; a new one`);
+      } finally {
+        this.telling.delete(was);
+      }
+    }
+    const r = await this.startLook(me.s, key, at, question, lookTask(question, before?.answer && before.done ? { question: before.question, answer: before.answer, at: before.done } : undefined));
+    return { look: r.id, question, note: said };
+  }
+
+  private surveying = new Set<string>();
+  /** A project's thread gets to know its project, once (`again`: the thread asked for it anew): what was agreed
+   * before it was there. */
+  async survey(s: Session, o: { again?: boolean; at?: { repo: string; machine?: string } } = {}) {
+    const key = this.threadProject(s.term.labels);
+    const all = (this.state.state.surveys ??= {});
+    const was = key ? all[key] : undefined;
+    if (!key || this.surveying.has(key) || !this.hubCall) return undefined;
+    if (!o.again && was && (was.done || was.worker || was.tries >= SURVEY_TRIES || Date.now() - was.at < 10 * 60_000)) return undefined;
+    if (o.again && was?.worker && !was.done && this.openLook(was.worker)) throw new HcError("A worker is getting to know it already; what it finds comes by itself.", "refused");
+    this.surveying.add(key);
+    let several: Error | undefined;
+    const at = o.at ?? this.placeOf(key) ?? (await this.farPlace(key).catch((e) => ((several = e), undefined)));
+    if (!at) {
+      this.surveying.delete(key);
+      if (o.again && several) throw several;
+      if (o.again) throw new HcError(`Where is ${key}'s code? Say it: /explore <folder>, or /explore <machine>:<folder> on another machine.`, "bad_request");
+      return undefined;
+    }
+    const mine: Survey = { at: Date.now(), tries: (o.again ? 0 : was?.tries ?? 0) + 1, before: was?.done ?? was?.before };
+    all[key] = mine;
+    try {
+      const r = await this.startLook(s, key, at, `Getting to know ${key}`, surveyTask(key), true);
+      mine.worker = r.id;
+      this.state.save();
+      const done = r.id;
+      return { survey: done, note: "What it finds comes to you by itself, with what to do then. End your turn." };
+    } catch (e) {
+      // (Asked for anew and not begun: what there was still holds.)
+      if (o.again && was) all[key] = was;
+      throw e;
+    } finally {
+      this.surveying.delete(key);
+    }
+  }
+  /** What was gathered goes after a day: a machine isn't told when its survey is over. Also as the core starts. */
+  private dropSaid() {
+    const dir = join(adeHome(), "surveys");
+    try {
+      for (const f of readdirSync(dir)) if (Date.now() - (statSync(join(dir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > SAID_KEPT_MS) rmSync(join(dir, f), { force: true });
+    } catch {}
+  }
+  private saidFile = (key: string) => join(adeHome(), "surveys", `${key.replace(/[^\p{L}\p{N}._-]+/gu, "-")}.md`);
+  /** A survey's task with what the user told agents in that folder's project, on the machine it is on: this one. */
+  async withSaid(task: string, cwd: string): Promise<string> {
+    if (!task.includes(SAID)) return task;
+    // (Whoever asked for the worker waits two minutes at most: without them rather than not at all.)
+    const end = Date.now() + SAID_MS;
+    const file = await Promise.race([
+      this.saidBefore(this.repoAt(cwd), () => Date.now() > end).catch((e) => (this.emit("log", `survey ${cwd}: ${e.message}`), undefined)),
+      new Promise<undefined>((r) => setTimeout(() => r(undefined), SAID_MS + 5_000).unref?.()),
+    ]);
+    return withSaid(task, file);
+  }
+  /** What the user told agents in the project at `root`, newest first, in a file for the worker that gets to know it. */
+  private async saidBefore(root: string, late: () => boolean = () => false): Promise<string | undefined> {
+    const key = projectKey(root) ?? basename(root);
+    // (By their real places: a project may be reached through a link, and the CLIs keep the real one.)
+    const at = (p: string) => this.realRoots.get(p) ?? (this.realRoots.set(p, real(this.repoAt(real(p)))), this.realRoots.get(p)!);
+    const home = at(root);
+    const its = (cwd: string) => at(cwd) === home;
+    const from = new Map<string, { provider: ProviderId; cwd: string }>();
+    // (Not workers of Shepherd's: what they were told are its words.)
+    for (const x of this.sessions.values()) {
+      const own = this.threadProject(x.term.labels) === key;
+      if (x.sessionId && (own || (x.provider !== "shell" && !x.term.labels?.[L.role] && !x.term.labels?.[L.dispatcher] && its(x.term.cwd)))) from.set(x.sessionId, { provider: x.provider, cwd: x.term.cwd });
+    }
+    const workers = new Set(this.state.state.workerSessions ?? []);
+    for (const x of [...this.sessions.values()].flatMap((x) => (x.term.labels?.[L.dispatcher] && x.sessionId ? [x.sessionId] : []))) workers.add(x);
+    for (const a of this.state.state.archived) {
+      if (a.dispatcher && a.sessionId) workers.add(a.sessionId);
+      else if (a.sessionId && !a.role && (a.provider as string) !== "shell" && a.provider in PROVIDERS && its(a.worktree?.repo ?? a.cwd)) from.set(a.sessionId, { provider: a.provider as ProviderId, cwd: a.cwd });
+    }
+    for (const x of listSessions({ perProvider: 150, days: 365 })) if (!workers.has(x.sessionId) && its(x.cwd)) from.set(x.sessionId, { provider: x.provider, cwd: x.cwd });
+    const said: { at: number; text: string }[] = [];
+    for (const [id, x] of [...from].slice(0, 80)) {
+      for await (const m of saidStream(x.provider, x.cwd, id)) {
+        if (m.kind !== "user") continue;
+        const text = ownWords(m.text).trim();
+        if (!text || /^(?:\[ADE\]|\[From |<|\/)/.test(text) || isDreamText(text)) continue;
+        said.push({ at: Date.parse(m.ts ?? "") || 0, text: snippet(text, 1_500) });
+        if (late()) break;
+      }
+      if (late()) break;
+      await new Promise((r) => setImmediate(r));
+    }
+    if (!said.length) return undefined;
+    let out = "";
+    const heard = new Set<string>();
+    for (const m of said.sort((a, b) => b.at - a.at)) {
+      if (heard.has(m.text)) continue;
+      heard.add(m.text);
+      out += `## ${m.at ? stamp(m.at) : "undated"}\n${m.text}\n\n`;
+      if (out.length > 200_000) break;
+    }
+    const file = this.saidFile(key);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    setTimeout(() => this.dropSaid(), SAID_KEPT_MS + 60_000).unref?.();
+    writeFileSync(file, `# What the user told agents in ${key}, newest first\n\n${out}`, { mode: 0o600 });
+    return file;
+  }
+
+  /** The notes as they are, before a thread writes its section anew: the latest ten of these copies are kept. */
+  private keepNotes(key: string): string | undefined {
+    try {
+      const from = join(botDir(), "PROJECTS.md");
+      if (!existsSync(from)) return undefined;
+      const dir = join(dreamsDir(botDir()), "explored");
+      mkdirSync(dir, { recursive: true });
+      const to = join(dir, `${new Date().toISOString().slice(0, 19).replace(/:/g, "-")} ${key.replace(/[^\p{L}\p{N}._-]+/gu, "-")}.md`);
+      copyFileSync(from, to);
+      for (const old of readdirSync(dir).sort().slice(0, -10)) rmSync(join(dir, old), { force: true });
+      return to;
+    } catch (e) {
+      this.emit("log", `notes copy: ${(e as Error).message}`);
+      return undefined;
+    }
+  }
+  private lookDone(id: string, look: Look) {
+    look.done = Date.now();
+    // (Heard of: how it stands now is no news of its own.)
+    const w = id.includes(":") ? this.farSeen.get(id) : this.sessions.get(id) && this.view(this.sessions.get(id)!);
+    if (w) (this.state.state.botSeen ??= {})[id] = { state: w.waiting ? "working" : w.state, turn: w.turn ?? 0 };
+    const v = look.survey ? this.state.state.surveys?.[look.project] : undefined;
+    // (What the user told agents was gathered for this alone.)
+    if (v?.worker === id && look.answer) rmSync(this.saidFile(look.project), { force: true });
+    // (One asked for anew that brought nothing: what was found before still holds.)
+    if (v?.worker === id) look.answer ? (v.done = look.done) : ((v.worker = undefined), (v.done = v.before));
+    this.state.save();
+    this.markDirty(id);
+    this.markDirty(look.thread);
+  }
+  /** Other machines' agents as last heard of. */
+  private farSeen = new Map<string, AgentView & { machineState?: string; where: string }>();
+  /** The looks being told, and when a far one was last asked. */
+  private telling = new Set<string>();
+  private askedFar = new Map<string, number>();
+  private farGone = new Map<string, { ms: number; at: number }>();
+  /** Each tick: every look that is open comes to its end, whatever was missed of it (a restart, a thread that was busy,
+   * a worker put to sleep): its answer once it is there, or why there is none. An old one is put away. */
+  private async followLooks(now: number) {
+    // (Before the agents are known, none is there.)
+    if (!this.hc || !this.connected || !this.sessions.size) return;
+    for (const [id, l] of Object.entries(this.state.state.looks ?? {})) {
+      if (this.telling.has(id)) continue;
+      if (l.done) await this.putAway(id, l, now);
+      else {
+        // Its thread is gone for good: nobody waits.
+        if (!this.sessions.has(l.thread) && !this.state.state.kept?.[l.thread]) this.lookDone(id, l);
+        const t = this.sessions.get(l.thread);
+        if (!t) continue;
+        // (One that sleeps, or has ended, is woken by what it is told.)
+        if (!this.listening(t) && !(t.term.state !== "live" && this.wakes(t))) {
+          // (That its worker's turn ended is seen all the same: it may be gone by the time the thread hears.)
+          // (Not one that rests at its prompt, its message still to be typed. On another machine: see followRemote.)
+          const w = this.sessions.get(id);
+          const st = w && this.viewState(w);
+          if (st === "working") l.rested = undefined;
+          else if (w && !l.rested && (st === "idle" || st === "done") && !this.waitsOnHelpers(w) && askedIn(w.list().slice(-400).map((r: any) => (r.kind === "user" ? { ...r, text: ownWords(r.text ?? "") } : r)), lookOpens(l), l.at - 3_000)) l.rested = true;
+          continue;
+        }
+        if ((this.noteRetry.get(id)?.at ?? 0) > now) continue;
+        this.telling.add(id);
+        void this.settleLook(id, l, now)
+          .then(async (note) => {
+            // (Asked something else meanwhile: that is another look.)
+            if (!note || this.state.state.looks?.[id] !== l) return;
+            // (One that was typed though its answer got lost isn't typed again.)
+            const has = t.list().slice(-60).some((it) => it.kind === "user" && it.text.startsWith(note.slice(0, 300)) && !(it.ts && Date.parse(it.ts) < l.at));
+            if (!has) await this.send(l.thread, note);
+            this.noteRetry.delete(id);
+            this.lookDone(id, l);
+          })
+          .catch((e) => {
+            const wait = Math.min(60_000, (this.noteRetry.get(id)?.wait ?? 2_500) * 2);
+            this.noteRetry.set(id, { at: Date.now() + wait, wait });
+            this.emit("log", `look ${id}: ${(e as Error).message} (again in ${Math.round(wait / 1000)}s)`);
+          })
+          .finally(() => this.telling.delete(id));
+      }
+    }
+  }
+  /** What its thread is told of a look now, or undefined while it goes on. */
+  private async settleLook(id: string, l: Look, now: number): Promise<string | undefined> {
+    const far = id.includes(":");
+    const none = (why: string) => noAnswer(id, l.survey ? `Getting to know ${l.project}` : lookTitle(l.question), far ? id.slice(0, id.indexOf(":")) : l.project, l.question, why);
+    if (this.isReleased(id)) return none("you went on with it yourself; what it found is in its own chat.");
+    const s = this.sessions.get(id);
+    const v = far ? this.farSeen.get(id) : s && this.view(s);
+    if (!v || (v as { machineState?: string }).machineState) {
+      // (Counted while this Mac is there to hear it: asleep or closed, it couldn't.)
+      if (far) {
+        const g = this.farGone.get(id) ?? { ms: 0, at: now };
+        this.farGone.set(id, { ms: g.ms + Math.min(10_000, Math.max(0, now - g.at)), at: now });
+        return g.ms > 3 * 3_600_000 ? none("its machine hasn't answered for hours.") : undefined;
+      }
+      return this.state.state.archived.some((a) => a.id === id) || (!this.state.state.kept?.[id] && now - l.at > 30_000) ? none("it was archived.") : undefined;
+    }
+    this.farGone.delete(id);
+    const busy = v.state === "working" || v.state === "starting" || v.state === "blocked" || !!v.waiting;
+    if (v.state === "working") l.rested = undefined;
+    if (busy || (s && (s.pendingPrompt || s.waking || s.tail?.behind))) return undefined;
+    // (At rest a moment, so that its last words are there.)
+    const rests = now - Math.max(v.activityMs ?? 0, l.at);
+    if (rests < 1_500) return undefined;
+    let rows: { kind: string; text?: string; ts?: string }[];
+    if (s) {
+      this.unshelve(s);
+      rows = s.list() as { kind: string; text?: string; ts?: string }[];
+    } else {
+      if (now - (this.askedFar.get(id) ?? 0) < 5_000) return undefined;
+      this.askedFar.set(id, now);
+      rows = (await this.hubCall?.("agents.inspect", { id, items: 60, full: true }))?.items ?? [];
+    }
+    // (One that broke off left a remark, not an answer.)
+    const over = v.state === "idle" || v.state === "done" || l.rested || !!v.asleep || (v.state === "ended" && s?.provider === "claude" && !!s.projector && !s.projector.owesReply);
+    const answer = !over ? undefined : answerIn(rows.map((r) => (r.kind === "user" ? { ...r, text: ownWords(r.text ?? "") } : r)), lookOpens(l), far ? 0 : l.at - 3_000);
+    if (!answer) {
+      // It may still take its message, or say it a moment later.
+      if (rests < (v.state === "error" || v.state === "ended" ? 10_000 : 60_000)) return undefined;
+      return none(v.state === "error" ? "it stopped with an error." : v.state === "ended" ? "its CLI ended." : "it ended without a word.");
+    }
+    l.answer = snippet(answer, 24_000);
+    const where = far ? `${(v as { where?: string }).where ?? id.slice(0, id.indexOf(":"))} · ${v.project}` : v.project ?? l.project;
+    return l.survey ? surveyNote(cliPath(), id, v.title, where, l.project, answer, (l.kept ??= this.keepNotes(l.project))) : foundNote(cliPath(), id, v.title, where, l.question, answer);
+  }
+  /** A day after it, and after anything asked of it since, a worker that only looked is archived. Not one the user keeps or
+   * went on with. */
+  private async putAway(id: string, l: Look, now: number) {
+    if (now - l.done! < LOOK_KEPT_MS) return;
+    const far = id.includes(":");
+    const s = this.sessions.get(id);
+    const v = far ? this.farSeen.get(id) : s && this.view(s);
+    // (A machine that is away is asked once it is back.)
+    if (now - Math.max(l.done!, v?.activityMs ?? 0) < LOOK_KEPT_MS || (far && (!v || v.machineState) && now - l.done! < 30 * LOOK_KEPT_MS)) return;
+    if (v && (v.state === "working" || v.state === "blocked" || v.state === "starting")) return;
+    delete this.state.state.looks![id];
+    this.farSeen.delete(id);
+    this.state.save();
+    if (v && !v.pinned && !this.isReleased(id) && !this.state.state.pinned?.includes(id)) await this.hubCall?.("cli.archive", { id }).catch(() => {});
+  }
+
   /** What is known here of a worker on another machine: who started it, for which project. */
-  remoteWorker(id: string): { by?: string; workProject?: string } | undefined {
+  remoteWorker(id: string): { by?: string; workProject?: string; look?: AgentView["look"] } | undefined {
     const w = this.state.state.remoteWorkers?.[id];
     const handed = this.state.state.managed?.[id];
-    return w ? { by: w.by, workProject: w.project } : handed?.project ? { workProject: handed.project } : undefined;
+    return w ? { by: w.by, workProject: w.project, look: this.lookView(id) } : handed?.project ? { workProject: handed.project } : undefined;
   }
 
   /** The user's message to the General thread, with what the other threads said lately before it
@@ -6859,6 +7294,7 @@ export class AgentManager extends EventEmitter {
       t(setInterval(resumes, o.resumeMs ?? 30_000));
       t(setTimeout(resumes, Math.min(5_000, o.resumeMs ?? 5_000)));
     }
+    this.dropSaid();
     t(setTimeout(() => void this.tickCleanup(), o.cleanupFirstMs ?? 60_000));
     t(setInterval(() => void this.tickCleanup(), o.cleanupMs ?? 10 * 60_000));
     t(setInterval(() => void this.tickSnooze().catch((e) => this.emit("log", `snooze: ${e.message}`)), o.snoozeMs ?? 60_000));
@@ -7712,8 +8148,8 @@ export class AgentManager extends EventEmitter {
       if (it.kind === "user" || it.kind === "assistant") return { kind: it.kind, text: short(it.text, full || (it.kind === "assistant" && i > prompted) ? Infinity : 2000) };
       return { kind: it.kind, text: short((it as any).text ?? "", full ? Infinity : 300) };
     };
-    // The latest rows, and before them whatever else it said this turn (findings, then many steps).
-    const items = all.flatMap((it, i) => (i >= from || (it.kind === "assistant" && i > prompted) ? [row(it, i)] : []));
+    // The latest rows, and before them whatever else it said this turn (and, in full, its prompt) (findings, then many steps).
+    const items = all.flatMap((it, i) => (i >= from || (full && i === prompted) || (it.kind === "assistant" && i > prompted) ? [row(it, i)] : []));
     return {
       id: v.id,
       title: v.title,
@@ -7769,12 +8205,14 @@ export class AgentManager extends EventEmitter {
       // One handed over to Shepherd is followed as its own worker, for its project's thread.
       const handed = this.state.state.managed?.[s.id];
       if (!by && !handed) continue;
+      // (Kept, so that what Shepherd told it is never taken for the user's words: see saidBefore.)
+      if (by && s.sessionId && !this.state.state.workerSessions?.includes(s.sessionId)) this.state.state.workerSessions = [...(this.state.state.workerSessions ?? []), s.sessionId].slice(-3_000);
       // Snoozed (its CLI stopped while idle): not news; the bot heard its result already.
       if (this.state.state.asleep?.includes(s.id) && this.viewState(s) === "ended") continue;
       // Its transcript is still being read (a core just started): whether it waits isn't known yet.
       if (s.tail?.behind) continue;
       threads ??= this.threadRefs();
-      const to = this.noteTarget({ worker: s.id, dispatcher: by, project: s.term.labels?.[L.project] ?? this.placeKey(s, handed?.project) }, threads);
+      const to = this.lookTarget(s.id, threads) ?? this.noteTarget({ worker: s.id, dispatcher: by, project: s.term.labels?.[L.project] ?? this.placeKey(s, handed?.project) }, threads);
       this.followOne(s.id, this.waitsOnHelpers(s) ? "working" : this.viewState(s), s.term.turn ?? 0, to, (event) => {
         const v = this.view(s);
         return {
@@ -7793,11 +8231,15 @@ export class AgentManager extends EventEmitter {
    * the same rules and note as a local worker's, with the machine in "where". `heard` runs once
    * what the bot heard of it moves on (its machine is told it may rest). */
   followRemote(view: AgentView & { machine: string; machineState?: string }, machineName: string, heard?: () => void) {
+    this.farSeen.set(view.id, { ...view, where: machineName });
+    const look = this.openLook(view.id);
+    if (look && view.state === "working") (look.worked = true), (look.rested = undefined);
+    else if (look?.worked && !view.waiting && (view.state === "idle" || view.state === "done")) look.rested = true;
     if (view.machineState) return; // the hub's last copy, not news
     if (view.asleep) return; // snoozed there: not news either
     const w = this.state.state.remoteWorkers?.[view.id] ?? this.state.state.managed?.[view.id];
     const from = w as { by?: string; task?: string } | undefined;
-    const to = this.noteTarget({ worker: view.id, dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
+    const to = this.lookTarget(view.id, this.threadRefs()) ?? this.noteTarget({ worker: view.id, dispatcher: (w as { by?: string } | undefined)?.by, project: w?.project }, this.threadRefs());
     this.followOne(view.id, view.waiting ? "working" : view.state, view.turn ?? 0, to, (event) => ({
       title: view.title,
       where: `${machineName} · ${view.worktree ? `${view.worktree.repoName} · ${view.worktree.branch}` : view.project}`,
@@ -7845,9 +8287,10 @@ export class AgentManager extends EventEmitter {
     if (!listening || this.noting.has(id) || (this.noteRetry.get(id)?.at ?? 0) > Date.now()) return;
     const event = workerEvent(was, state, turn);
     if (event === undefined || event === "record") return record();
-    const note = wakeNote({ event, id, ...describe(event) });
+    // What a look brings is told by itself, whenever its answer is there (settleLook).
+    if (event !== "blocked" && this.openLook(id)) return record();
     this.noting.add(id);
-    this.send(to!.s.id, note)
+    this.send(to!.s.id, wakeNote({ event, id, ...describe(event) }))
       .then(
         () => {
           record();

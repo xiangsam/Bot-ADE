@@ -12,7 +12,7 @@ import { splitQuote } from "./lib/quotes";
 import { splitAttached } from "./lib/attached";
 import { sentBody } from "./lib/sent";
 import { tr } from "./lib/i18n";
-import { asksUser, statusOf } from "./lib/status";
+import { asksUser, statusOf, standingOf } from "./lib/status";
 import { folderOf, linkedFile, markCut } from "./lib/filelinks";
 import { core, type Agent, type AlmaPairing, type AlmaSettings, type ChatItem, type HarnessId, type Machine, type MachineCaps, type MacPairing, type MacsSettings, type PairPreview, type PhonePairing, type PhoneSettings, type ProviderId, type QueuedMessage, type SubHeader, type Swarm, type Worktree } from "./lib/core";
 import { keyOf, groupWork, projectOf, workGroup, workLine } from "./lib/work";
@@ -2231,7 +2231,9 @@ export const threadOf = (a: Agent): Agent | undefined => workIndex().home.get(a.
 /** A thread's workers. */
 export const workersOf = (t: Agent | undefined): Agent[] => (t && workIndex().workers.get(t.id)) || [];
 const workFacts = (a: Agent) => ({ tree: worktreeById(a.worktree?.id), pr: a.worktree ? pullRequestOf(a.id) : undefined });
-const workGroups = computed(() => new Map([...workIndex().workers].map(([id, list]) => [id, groupWork(list, workFacts)] as const)));
+/** One that looked something up for a thread and has told it: its answer in the chat leads to it. (Not one that asks.) */
+const putAway = (a: Agent) => !!a.look?.done && !a.pinned && !["needs", "error"].includes(standingOf(a)) && a.state !== "working";
+const workGroups = computed(() => new Map([...workIndex().workers].map(([id, list]) => [id, groupWork(list.filter((a) => !putAway(a)), workFacts)] as const)));
 const NO_WORK = groupWork([], workFacts);
 /** A thread's workers by what comes next about them. */
 export const workOf = (t: Agent | undefined) => (t && workGroups().get(t.id)) || NO_WORK;

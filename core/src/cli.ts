@@ -15,6 +15,9 @@ const USAGE = `usage:
   ade overview [--project <name>]
   ade dispatch --no-project [--profile <id>] [--title <t>] [--machine <slug>] "<task>"
   ade dispatch --repo <path> [--worktree] [--branch <name>] [--profile <id>] [--provider claude|codex|pi|agy] [--model <m>] [--title <t>] [--machine <slug>] "<task>"
+  ade look "<question>" [--repo <path>] [--machine <slug>]
+  ade look --after <id> "<question>"
+  ade look --survey
   ade inspect <id> [--items 20] [--full]
   ade message <id> "<text>"
   ade answer <id> <option number> --question <key>
@@ -59,7 +62,7 @@ A text of - is read from stdin.`;
 export function parseArgs(argv: string[]): { flags: Record<string, string | true>; rest: string[] } {
   const flags: Record<string, string | true> = {};
   const rest: string[] = [];
-  const bool = new Set(["worktree", "no-project", "full", "all", "later", "on", "off", "yesterday"]);
+  const bool = new Set(["worktree", "no-project", "full", "all", "later", "on", "off", "yesterday", "survey"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--") && a.length > 2) {
@@ -118,6 +121,12 @@ export function toRequest(argv: string[], env: Record<string, string | undefined
           ...(machine ? { machine } : {}),
         },
       };
+    }
+    case "look": {
+      const at = (k: string) => (typeof flags[k] === "string" ? { [k]: flags[k] } : {});
+      if (flags.after === true) need(undefined, "the worker that looked before");
+      if (flags.survey) return { m: "cli.look", p: { survey: true, ...at("repo"), ...at("machine"), caller: env.HC_TERMINAL_ID } };
+      return { m: "cli.look", p: { question: need(rest.join(" ").trim(), "what to find out"), ...at("after"), ...at("repo"), ...at("machine"), caller: env.HC_TERMINAL_ID } };
     }
     case "inspect":
       return { m: "agents.inspect", p: { id: need(rest[0], "the id"), items: Number(flags.items) || 20, ...(flags.full ? { full: true } : {}) } };

@@ -2,6 +2,8 @@
 // or more tool and thinking rows is over (text, a message or the turn's end came after it), it is one
 // line, "Ran 4 commands, edited 2 files · 1m 12s". The stretch the agent is in now is the same line
 // over its last steps.
+import { looksOf } from "./looks.ts";
+import { passedBy } from "./passed.ts";
 import type { ChatItem } from "./types.ts";
 
 export type Fold = { /** Its first step's id: what the line opens and closes by. */ id: string; summary: string; /** The first two parts of it, for a narrow row. */ short: string; /** "1m 12s", when the steps are dated. */ span: string; failed: number; live: boolean };
@@ -9,7 +11,7 @@ export type Fold = { /** Its first step's id: what the line opens and closes by.
 export const LIVE_ROWS = 2;
 
 // (A workflow stays in sight, as on the Mac.)
-const isStep = (it: ChatItem) => (it.kind === "tool" && !it.workflow) || it.kind === "thinking";
+const isStep = (it: ChatItem) => (it.kind === "tool" && !it.workflow && !passedBy(it).length && !looksOf(it).length) || it.kind === "thinking";
 
 /** What a stretch did, in a few words. */
 export function foldSummary(steps: readonly ChatItem[]): string {

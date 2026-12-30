@@ -122,6 +122,8 @@ export interface Agent {
   unasked?: string[];
   /** Its latest turn is for another thread's question: no news for the user. */
   answering?: boolean;
+  /** It looks into something for one of Shepherd's threads; `done`: the thread has what it found. */
+  look?: { question: string; done?: true; survey?: true };
   /** Its latest turn is a routine's: "quiet" when it had nothing to report, "wait" until it says anything. */
   hush?: "quiet" | "wait";
   /** Its latest turn is a nightly dream. */

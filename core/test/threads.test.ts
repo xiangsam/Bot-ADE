@@ -250,7 +250,7 @@ test("a worker's news goes to its project's thread, else the thread that dispatc
   assert.equal(typed.length, before, JSON.stringify(typed.slice(before)));
   // A remote worker is routed the same way, by what the hub recorded.
   mgr.recordRemoteWorker("buildbox:abc", mgr.sessions.get(custom.id).term.address, "~/parser");
-  assert.deepEqual(mgr.state.state.remoteWorkers["buildbox:abc"], { by: custom.id, project: "parser" });
+  assert.deepEqual(mgr.state.state.remoteWorkers["buildbox:abc"], { by: custom.id, project: "parser", repo: "~/parser" });
 });
 
 test("thread route hands a note to the project's thread; thread read gives its messages", async () => {

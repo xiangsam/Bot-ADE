@@ -8,10 +8,10 @@ import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threads, type ThreadRow } from "../store";
+import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, threads, type ThreadRow } from "../store";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/kit";
-import { Bubble, Dot, DreamNote, TextButton, Waiting } from "../ui/parts";
+import { Bubble, Dot, DreamNote, PassedCard, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
 import { quoteOf, splitQuote } from "../lib/quotes";
 import { Latest, type createLatest } from "../ui/Latest";
@@ -100,7 +100,7 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
         </View>
       }
     >
-      {(b) => (b().kind === "dream" ? <DreamNote line={b().text} live={(b() as Extract<InboxBubble, { kind: "dream" }>).live} ts={b().ts} place={b().place} /> : b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onOpen={props.onOpen} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />)}
+      {(b) => (b().kind === "passed" ? <PassedBubble b={b() as Extract<InboxBubble, { kind: "passed" }>} onOpen={props.onOpen} /> : b().kind === "dream" ? <DreamNote line={b().text} live={(b() as Extract<InboxBubble, { kind: "dream" }>).live} ts={b().ts} place={b().place} /> : b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onOpen={props.onOpen} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />)}
     </List>
     <Latest of={latest} />
     </>
@@ -122,6 +122,12 @@ function Place(props: { name?: string }) {
       <Text class={`${type.note} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{props.name}</Text>
     </If>
   );
+}
+
+/** One thread's words to another: whose, and to whom unless that is this Inbox's own Shepherd. */
+function PassedBubble(props: { b: Extract<InboxBubble, { kind: "passed" }>; onOpen: (id: string) => void }) {
+  const from = () => threadNamed(props.b.thread, props.b.name);
+  return <PassedCard from={from()?.label ?? (props.b.name || "Shepherd")} to={props.b.general ? undefined : props.b.title} place={props.b.place} text={props.b.text} ts={props.b.ts} onOpen={from() && from()!.kind !== "general" ? () => props.onOpen(from()!.id) : props.b.general ? undefined : () => props.onOpen(props.b.thread)} />;
 }
 
 function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: (id: string) => void }) {

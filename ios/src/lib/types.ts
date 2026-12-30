@@ -48,6 +48,8 @@ export interface Agent {
   swarm?: { id: string; name: string; quiet?: boolean; ask?: string };
   /** One of Shepherd's threads whose reply asks the user to choose, not answered yet. */
   asks?: string;
+  /** It looks into something for one of Shepherd's threads; `done`: the thread has what it found. */
+  look?: { question: string; done?: true; survey?: true };
   /** Claude Code goes on by itself when a helper of its own reports. */
   waiting?: boolean;
   /** Its turn is over, but this, which it started, still runs. */

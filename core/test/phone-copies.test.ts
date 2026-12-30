@@ -8,6 +8,8 @@ for (const [what, file] of [
   ["a dream as one line", "lib/dreams.ts"],
   ["Shepherd's drawing", "ui/shepherd.ts"],
   ["what Shepherd says and wears", "lib/greet.ts"],
+  ["what threads hand each other", "lib/passed.ts"],
+  ["what a thread had looked into", "lib/looks.ts"],
 ] as const)
   test(`${what} is one rule, on the Mac and on the phone`, () => {
     const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");

@@ -101,6 +101,9 @@ export interface LaunchOptions {
   allow?: string[];
   /** Claude Code: text appended to its system prompt (which of Shepherd's threads it is). */
   systemPrompt?: string;
+  /** A worker that only looks (looks.ts): it can't edit, and asks nothing. `dirs`: what it may read besides. */
+  looks?: boolean;
+  dirs?: string[];
   /** Reasoning effort, a level id ("high"): Claude Code's and Antigravity's --effort, Codex's model_reasoning_effort. */
   effort?: string;
   /** Codex: the fast service tier, for a model whose catalog offers it. */
@@ -341,11 +344,14 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
     else out.push(provider === "codex" ? "-m" : "--model", o.model!);
   }
   const mode = MODES[provider]?.options.find((m) => m.id === o.mode);
-  if (mode) out.push(...mode.args);
+  // (One that only looks has its own.)
+  if (mode && !(o.looks && (provider === "claude" || provider === "codex"))) out.push(...mode.args);
   // It had full access before: that stays a mode it can go back to (Claude Code has it only in a session started so).
-  if (provider === "claude" && o.mayBypass && mode && mode.id !== "bypassPermissions") out.push("--allow-dangerously-skip-permissions");
+  if (provider === "claude" && o.mayBypass && !o.looks && mode && mode.id !== "bypassPermissions") out.push("--allow-dangerously-skip-permissions");
+  if (o.looks) out.push(...looksArgs(provider, o));
   if (provider === "claude" && o.systemPrompt) out.push("--append-system-prompt", o.systemPrompt);
-  if (provider === "claude" && o.allow?.length) out.push("--allowedTools", ...o.allow);
+  const allow = [...(o.allow ?? []), ...(o.looks ? LOOK_COMMANDS.map((c) => `Bash(${c}:*)`) : [])];
+  if (provider === "claude" && allow.length) out.push("--allowedTools", ...allow);
   if (validEffort(o.effort)) {
     if (provider === "agy" || (provider === "claude" && EFFORTS.claude.some((e) => e.id === o.effort))) out.push("--effort", o.effort);
     // Codex takes any level unchecked: which ones a model has is checked when the agent is made.
@@ -353,6 +359,18 @@ export function launchArgs(provider: ProviderId, o: LaunchOptions | undefined): 
   }
   if (provider === "codex" && o.fast) out.push("-c", 'service_tier="fast"');
   return out;
+}
+
+/** What a worker that only looks runs besides what Claude Code lets through by itself, which is all that only reads
+ * (git log, blame, grep, find without -delete); what writes is refused. */
+const LOOK_COMMANDS = ["gh pr view", "gh pr list", "gh issue view", "gh issue list"];
+/** It never asks: where the user's own settings would, what isn't allowed is refused instead (a question for a
+ * mere look would hold it up). Pi has no permissions, and Antigravity's settings stay the user's. */
+function looksArgs(provider: ProviderId, o: LaunchOptions): string[] {
+  if (provider === "codex") return ["--sandbox", "read-only", "--ask-for-approval", "never"];
+  if (provider !== "claude") return [];
+  const own = ownModes().claude;
+  return [...(own === "bypassPermissions" || own === "auto" ? [] : ["--permission-mode", "dontAsk"]), "--disallowedTools", "Edit", "Write", "NotebookEdit", ...(o.dirs?.length ? ["--add-dir", ...o.dirs] : [])];
 }
 
 /** launchArgs for a CLI that goes on with a session (resume, fork, restore). Pi's session holds its

@@ -1,4 +1,5 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
+import type { Look, Survey } from "./looks.ts";
 import type { Ask } from "./asks.ts";
 import type { NotesMove } from "./notes.ts";
 import type { ProjectRules } from "./bot.ts";
@@ -79,7 +80,14 @@ export interface AdeState {
   rested?: Record<string, number>;
   /** Workers the bot dispatched on other machines: the thread that dispatched each and its
    * project thread's key, for routing their news. */
-  remoteWorkers?: Record<string, { by?: string; project?: string; task?: string }>;
+  remoteWorkers?: Record<string, { by?: string; project?: string; task?: string; repo?: string }>;
+  /** What threads had looked into, by worker; and each project's survey, by its thread's key (looks.ts). */
+  looks?: Record<string, Look>;
+  surveys?: Record<string, Survey>;
+  /** Where a project's code is, as the user said it with /explore, by its thread's key. */
+  places?: Record<string, { repo: string; machine?: string }>;
+  /** The sessions of workers Shepherd started (the latest 3,000). */
+  workerSessions?: string[];
   /** Questions between Shepherd's threads whose answer hasn't got back yet (see asks.ts). */
   asks?: Ask[];
   /** Those the user stopped waiting for (the latest 100). `told`: the thread that asked has heard. */

@@ -147,7 +147,7 @@ export function dreamDigest(threads: DigestThread[], workers: DigestWorker[], ma
 /** The message a thread gets: the digest between markers, then what to do. */
 export function dreamMessage(date: string, digest: string | null, project?: string): string {
   const task = project
-    ? `This is the nightly dream of the project “${project}” (from ADE, not the user, who is away). Above is what its workers did since the last one; the rest is in this conversation. Read PROJECTS.md and tidy this project's section only (## ${project}), as the "Dreaming" section of CLAUDE.md says. Edit it in place: the other sections and MEMORY.md aren't yours.`
+    ? `This is the nightly dream of the project “${project}” (from ADE, not the user, who is away). Above is what its workers did since the last one; the rest is in this conversation. Read PROJECTS.md and tidy this project's section only (## ${project}), as the "Dreaming" section of CLAUDE.md says: take out progress, finished work and what says how the code works, and keep what was agreed, each line with where it holds. Edit it in place: the other sections and MEMORY.md aren't yours.`
     : `This is your nightly dream (from ADE, not the user, who is away). Above is what happened since the last one. Read MEMORY.md and tidy what you know about the user, as the "Dreaming" section of CLAUDE.md says. Leave PROJECTS.md alone: each project's thread keeps its own section.`;
   return `<shepherd-dream date="${date}">
 ${digest ?? "Nothing new since the last dream."}
