@@ -169,6 +169,21 @@ export function withSection(text: string, key: string, body: string, others: rea
   for (const x of [...all].reverse()) lines.splice(x[0], x[1] - x[0], ...(x === at ? [lines[at[0]]!, "", ...own, ""] : []));
   return lines.join(nl).trimEnd() + nl;
 }
+/** The notes without a project's section. */
+export function dropProjectNotes(dir: string, key: string, others: readonly string[] = []) {
+  const text = readProjects(dir);
+  const lines = text.split(/\r?\n/);
+  const all = sectionsOf(lines, key, others);
+  if (!all.length) return;
+  for (const [a, b] of [...all].reverse()) lines.splice(a, b - a);
+  writeProjects(dir, lines.join(text.includes("\r\n") ? "\r\n" : "\n").trimEnd() + "\n");
+}
+/** A project's section, written anew. */
+export function putProjectNotes(dir: string, key: string, body: string, others: readonly string[] = []) {
+  const text = readProjects(dir);
+  const next = withSection(text, key, body, others);
+  if (next !== text) writeProjects(dir, next);
+}
 /** A long section cut to less than this share of it was lost, not tidied. */
 const SHRUNK = 0.2;
 const LONG = 1_000;

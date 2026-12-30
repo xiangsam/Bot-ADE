@@ -11,7 +11,7 @@ import { tr } from "../lib/i18n";
 import { quoteOf, withQuote } from "../lib/quotes";
 import { answersIn, answerText, parseReport, pickedIn, reportOf, type Answer, type News, type Option, type Report } from "../lib/report";
 import { linkWorkers, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
-import { agentById, agentFolders, agentOffline, agents, chatOf, decisionMarks, decisionSetTo, focusComposer, goToItem, inboxTarget, inSight, letGo, markDecision, onTakenBack, openWebUrl, pendingSendsOf, pullRequestOf, queuedOf, removeQueued, replyQuoteOf, retryUnsent, sendMessage, setInboxTarget, setReplyQuote, showChanges, showWorker, threadKind, workerNames } from "../store";
+import { agentById, agentCalled, agentFolders, agentOffline, agents, chatOf, decisionMarks, decisionSetTo, focusComposer, goToItem, inboxTarget, inSight, letGo, markDecision, onTakenBack, openWebUrl, pendingSendsOf, pullRequestOf, queuedOf, removeQueued, replyQuoteOf, retryUnsent, sendMessage, setInboxTarget, setReplyQuote, showChanges, showWorker, threadKind, workerNames } from "../store";
 import { shownText as readText } from "../translate";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -21,7 +21,7 @@ import { tint } from "../ui/theme";
 import { flash, WorkerChip } from "./ChatView";
 
 /** The worker a note names: its id starts with what the note has of it. */
-export const newsWorker = (news: News | undefined) => (news ? agents().find((a) => !a.role && a.id.startsWith(news.short))?.id : undefined);
+export const newsWorker = (news: News | undefined) => (news ? agentCalled(news.short)?.id : undefined);
 
 // ---- questions: open, answered, on their way ----------------------------------------------------------
 

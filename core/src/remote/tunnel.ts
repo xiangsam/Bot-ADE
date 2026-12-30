@@ -64,6 +64,8 @@ export interface HelloReply {
   swarms?: boolean;
   /** Its loopback ports can be reached (net.*): the browser pane shows its pages. */
   web?: boolean;
+  /** Projects' leaders run there (leaders.ts). */
+  leaders?: boolean;
   /** `swarm.start` takes the models its workers may run on. */
   swarmModels?: boolean;
   /** The most workers a swarm has there now; `tunnel.upkeep` sets it. */
@@ -692,7 +694,8 @@ export class Tunnel {
     this.#pending.clear();
     for (const w of pending) {
       if (w.timer) clearTimeout(w.timer);
-      w.reject(new RemoteError("machine_offline", "The machine is offline."));
+      // (Cut off midway: it may have got there.)
+      w.reject(Object.assign(new RemoteError("machine_offline", "The machine is offline."), { cut: true }));
     }
     const fns = this.#closeFns;
     this.#closeFns = [];

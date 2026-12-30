@@ -239,6 +239,20 @@ export class FakeMac implements MacLink {
     if (fails) this.flaky = new Set(["agents.list", "threads.list", "machines.list", "agents.managed", "inbox.decisions", "chat.open", "providers.models", "providers.modes", "providers.efforts"]);
     setTimeout(() => this.goOnline(), 100);
   }
+  /** The leader of a project on buildbox, with a worker of its own: the same two on every Mac that reaches it. */
+  leader() {
+    const at = this.name === "Laptop" ? "bb" : "buildbox";
+    const id = `${at}:lead1111-1`;
+    this.agents.push(
+      agent({ id, title: "tools", role: "bot", machine: at, thread: { kind: "project", project: "tools" }, project: "bot", state: "idle" }),
+      agent({ id: `${at}:9f8e7d6c-2`, title: "Sharpen the tools", machine: at, dispatched: true, managed: true, by: id, workProject: "tools", project: "tools", state: "working" }),
+    );
+    this.chats[id] = [
+      { id: "u1", kind: "user", text: "Sharpen the tools" },
+      { id: "t1", kind: "tool", name: "Bash", title: "Start a worker", detail: 'ade look "Where are the tools?"', status: "done", result: JSON.stringify({ look: "9f8e7d6c-2", question: "Where are the tools?" }) } as ChatItem,
+    ];
+    this.emit("agents", { agents: this.agents, full: true });
+  }
   /** Chats longer than any page. */
   long() {
     for (const id of ["a1", "bot1"]) {

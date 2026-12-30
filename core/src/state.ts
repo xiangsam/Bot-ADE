@@ -1,4 +1,5 @@
 // Small persistent ADE state (~/.ade/state.json): seen turns, recent projects, archive.
+import type { FarAsk, Waiting } from "./mail.ts";
 import type { Look, Survey } from "./looks.ts";
 import type { Ask } from "./asks.ts";
 import type { NotesMove } from "./notes.ts";
@@ -84,6 +85,18 @@ export interface AdeState {
   /** What threads had looked into, by worker; and each project's survey, by its thread's key (looks.ts). */
   looks?: Record<string, Look>;
   surveys?: Record<string, Survey>;
+  /** What the leaders here have to say to the user's Macs (mail.ts), what came lately, and the Mac each was last written to from. */
+  mail?: Waiting[];
+  mailSeen?: string[];
+  /** Projects' threads that went to live on their machine (`to`), or why one can't yet. */
+  moves?: Record<string, { to?: string; at: number; why?: string; /** The old thread, until it is archived. */ closing?: string; /** Its workers, while it isn't known whether the leader there has them: nobody here is told of them. */ gave?: string[]; on?: string }>;
+  /** On a machine: what a Mac wants to send here with a project's thread, until that Mac says to go ahead. */
+  arriving?: Record<string, Record<string, unknown>>;
+  /** On a machine: what was said last in a leader's conversation on each Mac it came from, until the user writes to it. */
+  past?: Record<string, Record<string, string>>;
+  lastMac?: Record<string, string>;
+  /** Questions a thread on another computer is to answer. */
+  farAsks?: FarAsk[];
   /** Where a project's code is, as the user said it with /explore, by its thread's key. */
   places?: Record<string, { repo: string; machine?: string }>;
   /** The sessions of workers Shepherd started (the latest 3,000). */

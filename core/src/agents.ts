@@ -31,7 +31,7 @@ import { cleanupReason, cleanupText, MERGED_IDLE_MS, type CleanupFacts, type Cle
 import { checkpointRef, commitFiles, createPullRequest, discardFile, drop, dropAll, keep, look, pullRequest, push, repoState, restoreSnapshot, snapshot, snapshotDiff, topOf, type PullRequest } from "./git.ts";
 import { findSession, listSessions, said, saidStream, type CliSession } from "./sessions.ts";
 import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
-import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, routineNote, routineOf, scheduleOf, scheduleText as routineWhen, stamp, type Routine } from "./routines.ts";
+import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, prevRun, routineNote, routineOf, scheduleOf, scheduleText as routineWhen, stamp, type Routine } from "./routines.ts";
 import { forget, remember, shownChange, undo as undoChange, CHANGES_KEPT } from "./memory.ts";
 import { firstDay, gist, noteRoutine, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
 import { agreedIn, answerIn, askedIn, cleanQuestion, foundNote, LOOK_KEPT_MS, lookIn, lookMore, lookOpens, lookTask, lookTitle, noAnswer, rulesWith, SAID, SURVEY_TRIES, surveyNote, surveyTask, WARM_MS, withSaid, type Look, type Survey } from "./looks.ts";
@@ -39,7 +39,11 @@ import { AWAY_MS, backupMemory, beforeDir, dreamDate, dreamDigest, dreamMessage,
 import { listening } from "./ports.ts";
 import { processes, family, ownProcs, under } from "./running.ts";
 import { cleanModels, COORDINATOR, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
-import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, restoreSections, tryNotesDir } from "./notes.ts";
+import { type Luggage, mergeNotes, MOVE_AGAIN_MS, MOVE_REST_MS, pastBlock } from "./moves.ts";
+import { addProjectNote, dropProjectNotes, putProjectNotes, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, restoreSections, tryNotesDir } from "./notes.ts";
+import { type Far, type FarAsk, type FarThread, isFar, type Mail, MAIL_MAX, mailFor, MEANT_MS, stale } from "./mail.ts";
+/** A thread on another computer, as notes and commands name it. */
+type FarName = { id: string; name: string; kind?: ThreadKind; project?: string };
 import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -2342,7 +2346,7 @@ export class AgentManager extends EventEmitter {
       reminding,
       dreams,
       result: s.provider === "shell" ? undefined : this.resultOf(s.id),
-      asking: this.state.state.asks?.some((a) => a.from === s.id) ? this.state.state.asks.filter((a) => a.from === s.id).map((a) => ({ id: a.id, ...(a.workers ? { workers: a.workers } : {}) })) : undefined,
+      asking: this.asking(s.id),
       unasked: this.state.state.stoppedAsks?.some((a) => a.from === s.id) ? this.state.state.stoppedAsks.filter((a) => a.from === s.id).map((a) => a.id) : undefined,
       thread: s.term.labels?.[L.role] === "bot" ? { kind: threadKindOf(s.term.labels), ...(s.term.labels?.[L.project] ? { project: s.term.labels[L.project] } : {}) } : undefined,
       title,
@@ -3112,6 +3116,18 @@ export class AgentManager extends EventEmitter {
     // Shepherd's own command: nothing is typed.
     const explore = this.exploring(id, text);
     if (explore) return this.explore(id, explore[1] ?? "");
+    // (A leader that came from a Mac: its conversation there, with the first the user writes to it here.)
+    const key = this.leads && text.trim() && !/^\s*(?:\/|!|\[|<)/.test(text) ? this.threadProject(s.term.labels) : undefined;
+    const past = key ? this.state.state.past?.[key] : undefined;
+    if (key && past) {
+      delete this.state.state.past![key];
+      this.state.save();
+      return this.send(id, `${pastBlock(Object.values(past).join("\n\n"))}\n\n${text}`, images).catch((e) => {
+        (this.state.state.past ??= {})[key] ??= past;
+        this.state.save();
+        throw e;
+      });
+    }
     this.keepUnread(s, text);
     s.written = true;
     // The first the user (or another thread) asks of a project's thread: it gets to know the project beside it.
@@ -5978,7 +5994,7 @@ export class AgentManager extends EventEmitter {
   /** The bot's General thread, started (or resumed) when it isn't running. */
   async ensureBot(): Promise<AgentView> {
     const s = this.bot();
-    const dir = prepareBotFolder();
+    const dir = prepareBotFolder({ machine: this.leads });
     if (s) return s.term.state === "live" ? this.view(s) : this.resume(s.id);
     // An archived bot comes back with its conversation rather than a second one starting.
     const archived = this.state.state.archived.find((a) => a.role === "bot" && (a.thread ?? "general") === "general" && existsSync(a.cwd));
@@ -6034,10 +6050,12 @@ export class AgentManager extends EventEmitter {
   async ensureProjectThread(key: string, name?: string): Promise<Session> {
     const found = this.threadRefs().find((t) => (t.kind === "project" && t.project === key) || (t.kind === "custom" && projectKey(t.title) === key));
     if (found) return found.s;
+    // (Its thread lives on its project's machine: no second one here.)
+    if (await this.wentTo(key)) throw new HcError(`#${key} is led from ${this.far!.machines!().find((m) => this.state.state.moves![key]!.to!.startsWith(`${m.slug}:`))?.name ?? "another machine"}.`, "moved");
     const making = this.makingThread.get(key);
     if (making) return making;
     const run = (async () => {
-      const dir = prepareBotFolder();
+      const dir = prepareBotFolder({ machine: this.leads });
       const title = (name ?? "").trim().replace(/^#+\s*/, "").split(/[\\/]/).filter(Boolean).pop()?.trim() || key;
       const v = await this.create({ provider: "claude", cwd: dir, title, role: "bot", thread: { kind: "project", project: key } });
       return this.need(v.id);
@@ -6061,6 +6079,7 @@ export class AgentManager extends EventEmitter {
   async createThread(p: { title?: string; project?: string; mode?: string; model?: string; effort?: string }): Promise<AgentView> {
     const project = String(p.project ?? "").trim();
     const title = String(p.title ?? "").trim().slice(0, 80);
+    if (this.leads && !project) throw new HcError("Only a project's leader runs on this machine; other threads are on the Mac.", "refused");
     if (project) {
       const key = projectKey(project);
       if (!key) throw new Error(`“${project}” isn't a project's name (work on it stays in the main chat).`);
@@ -6068,7 +6087,7 @@ export class AgentManager extends EventEmitter {
     }
     const key = title ? projectKey(title) : null;
     if (key && this.knownProject(key)) return this.view(await this.ensureProjectThread(key, title));
-    return this.create({ provider: "claude", cwd: prepareBotFolder(), title: title || "New Thread", role: "bot", thread: { kind: "custom" }, ...(p.mode ? { mode: p.mode } : {}), ...(p.model ? { model: p.model } : {}), ...(p.effort ? { effort: p.effort } : {}) });
+    return this.create({ provider: "claude", cwd: prepareBotFolder({ machine: this.leads }), title: title || "New Thread", role: "bot", thread: { kind: "custom" }, ...(p.mode ? { mode: p.mode } : {}), ...(p.model ? { model: p.model } : {}), ...(p.effort ? { effort: p.effort } : {}) });
   }
 
   // ---- handing an agent over to Shepherd ---------------------------------------------------
@@ -6097,6 +6116,8 @@ export class AgentManager extends EventEmitter {
   }
   /** Shepherd runs in this core (a Mac's): a worker another Mac's Shepherd started here is that one's. */
   hasShepherd = false;
+  /** The leaders of the projects on this machine run in this core (a machine's daemon), and no other thread. */
+  leads = false;
   /** Who dispatched it, when that is the Shepherd this core works for. */
   private ours(labels: Record<string, string> | undefined): string | undefined {
     const by = labels?.[L.dispatcher];
@@ -6121,7 +6142,8 @@ export class AgentManager extends EventEmitter {
     // The project it works in, as a dispatch there finds it (a subfolder is its repo's); a scratch folder is none's.
     const repo = v.worktree?.repo ?? this.repoAt(v.cwd ?? "", v.machine && v.machine !== "local" ? [] : undefined);
     const key = v.scratch ? undefined : (projectKey(repo) ?? projectKey(v.project) ?? undefined);
-    const thread = key ? await this.ensureProjectThread(key, basename(repo) || v.project) : this.bot();
+    // (One led from another machine: an agent here is the main chat's to follow.)
+    const thread = key ? await this.ensureProjectThread(key, basename(repo) || v.project).catch((e) => (e?.kind === "moved" || e?.kind === "machine_offline" ? this.bot() : Promise.reject(e))) : this.bot();
     if (!thread) throw new Error("Shepherd isn't running. Start it first.");
     (this.state.state.managed ??= {})[id] = { since: Date.now(), project: key, title: v.title };
     this.state.state.released = (this.state.state.released ?? []).filter((x) => x !== id);
@@ -6276,6 +6298,7 @@ export class AgentManager extends EventEmitter {
   /** Another thread's latest messages, for the bot: what the user and it said. */
   readThread(query: string, n = 10, full = false) {
     const t = matchThread(query, this.threadRefs());
+    if (!t && this.leads) throw new HcError(`No thread “${query}” on this machine. One on the user's Mac can't be read from here: \`ade thread ask\` it.`, "not_found");
     if (!t) throw new HcError(`No thread “${query}”. \`ade threads\` lists them.`, "not_found");
     this.unshelve(t.s);
     const v = this.view(t.s);
@@ -6294,6 +6317,8 @@ export class AgentManager extends EventEmitter {
     const text = String(note ?? "").trim();
     if (!text) throw new Error("Say what to hand over.");
     checkBotText(text);
+    const far = this.threadRefs().some((t) => t.kind === "project" && t.project === key) ? undefined : ((await this.wentTo(key)) ?? this.farThread(key, true));
+    if (far) return { ...(await this.sendFar(far, "note", text, caller)), project: key, ...this.handed(text) };
     const s = await this.ensureProjectThread(key, project);
     if (caller === s.id) throw new Error(`This is #${key}'s thread already.`);
     return { ...(await this.deliverToThread(s, text, caller)), project: key, ...this.handed(text) };
@@ -6308,12 +6333,436 @@ export class AgentManager extends EventEmitter {
     let s = matchThread(query, this.threadRefs())?.s;
     if (!s) {
       const key = projectKey(query);
-      if (key && this.knownProject(key)) s = await this.ensureProjectThread(key, query);
+      if (key && !this.state.state.moves?.[key]?.to && !this.farThread(query, true) && this.knownProject(key)) s = await this.ensureProjectThread(key, query);
     }
+    const far = s ? undefined : ((await this.wentTo(projectKey(query) ?? "")) ?? this.farThread(query));
+    if (far) return { ...(await this.sendFar(far, "note", text, caller)), kind: far.kind, project: far.project, ...this.handed(text) };
     if (!s) throw new HcError(`No thread “${query}”. \`ade threads\` lists them; a project's thread is made with \`ade thread route --project <name>\`.`, "not_found");
     if (caller === s.id) throw new Error("That is this thread.");
     const t = this.threadRefs().find((x) => x.id === s!.id);
     return { ...(await this.deliverToThread(s, text, caller)), kind: t?.kind, project: t?.project, ...this.handed(text) };
+  }
+
+  // ---- threads on other computers (mail.ts) ------------------------------------------------------
+
+  /** The way there: a Mac's hub, or on a machine what waits for a Mac. */
+  far?: Far;
+  /** The thread of that name on another computer. On a machine every name that isn't one of its own is the Mac's to
+   * find (`known`: only one that is known to be there). */
+  private farThread(query: string, known = false): FarName | undefined {
+    if (!this.far) return undefined;
+    if (this.leads) return known ? undefined : { id: query.trim(), name: query.trim() };
+    const q = query.trim();
+    const key = projectKey(q);
+    const all = this.far.threads();
+    const named = (t: FarThread): FarName => ({ id: t.id, name: `#${t.project} (${t.id.slice(t.id.indexOf(":") + 1).slice(0, 8)})`, kind: "project", project: t.project });
+    const one = all.find((x) => x.id === q || (/^[0-9a-f-]{8,}$/.test(q) && x.id.slice(x.id.indexOf(":") + 1).startsWith(q)) || (/^[\w-]+:[0-9a-f-]{4,}$/.test(q) && x.id.startsWith(q)));
+    if (one) return named(one);
+    if (!key) return undefined;
+    // This Mac's own thread went there: that one, whoever else calls itself so.
+    const went = this.state.state.moves?.[key]?.to;
+    if (went) return all.filter((x) => x.id === went).map(named)[0];
+    // A project of this Mac's is this Mac's.
+    if (this.knownFolders(key).length) return undefined;
+    const its = all.filter((x) => x.project === key);
+    if (its.length > 1) throw new HcError(`Several machines have a thread for ${key}: ${its.map((x) => `${x.id} (${x.on})`).join(", ")}. Say which by its id.`, "bad_request");
+    return its.map(named)[0];
+  }
+  /** The leader this Mac's thread of a project became, made again there if it is gone; nothing when it never went, or
+   * its machine isn't this Mac's any more. Never a second one here: out of reach, that is said. */
+  private async wentTo(key: string): Promise<FarName | undefined> {
+    const to = this.state.state.moves?.[key]?.to;
+    if (!to || this.leads || !this.far?.machines || !this.far.call) return undefined;
+    const m = this.far.machines().find((x) => to.startsWith(`${x.slug}:`));
+    if (!m) {
+      delete this.state.state.moves![key];
+      this.state.save();
+      return undefined;
+    }
+    if (!m.online) throw new HcError(`#${key} is led from ${m.name}, which can't be reached now. Try again when it is back.`, "machine_offline");
+    const there = this.farThread(key, true);
+    if (there) return there;
+    const a = await this.far.call(m.slug, "create", { project: key });
+    if (typeof a?.id !== "string") throw new HcError(`${m.name} didn't say which thread leads ${key}.`, "error");
+    for (const r of this.state.state.routines ?? []) if (r.thread === to) r.thread = `${m.slug}:${a.id}`;
+    this.state.state.moves![key] = { ...this.state.state.moves![key]!, to: `${m.slug}:${a.id}` };
+    this.state.save();
+    return { id: `${m.slug}:${a.id}`, name: `#${key} (${a.id.slice(0, 8)})`, kind: "project", project: key };
+  }
+  private async sendFar(to: { id: string; name: string }, kind: "note" | "ask", text: string, caller: string | undefined, ask?: string) {
+    const me = this.threadRefs().find((t) => t.id === caller);
+    const name = !me ? "the user" : kind === "ask" ? this.threadName(me.id) : me.kind === "general" ? "the main chat" : me.title;
+    const r = await this.far!.send(to.id, { id: randomUUID(), kind, to: to.id, from: me?.id ?? "user", name, text, ...(ask ? { ask } : {}) });
+    return { thread: to.id, title: to.name.replace(/ \([0-9a-f]{8}\)$/, ""), queued: !!r?.queued || !!r?.later, ...(r?.later ? { note: "It goes there as soon as one of the user's Macs is connected." } : {}) };
+  }
+  /** What waits here goes to the Mac the user last wrote to that thread from. */
+  postMail(m: Mail) {
+    const st = this.state.state;
+    // (An answer is for the Mac that asked: "hub:<device>:<its thread>".)
+    const back = /^hub:([^:]+):([\s\S]+)$/.exec(m.to);
+    if (st.mail) st.mail = st.mail.filter((x) => !stale(x, Date.now()));
+    if ((st.mail?.length ?? 0) >= MAIL_MAX) throw new HcError("Too many messages wait here already for one of the user's Macs to connect.", "refused");
+    const device = back?.[1] ?? st.lastMac?.[m.from];
+    st.mail = [...(st.mail ?? []), { ...m, to: back?.[2] ?? m.to, at: Date.now(), posted: Date.now(), ...(device ? { device } : {}) }];
+    this.state.save();
+    this.emit("mail", {});
+  }
+  /** A Mac takes what waits for it; it is gone from here once that Mac says it has it. */
+  mailWaiting(device: string, now = Date.now()): Mail[] {
+    const mine = mailFor(this.state.state.mail ?? [], device, now);
+    for (const m of mine) (m.device = device), (m.at = Math.max(m.at, now - MEANT_MS / 2));
+    return mine.map(({ at: _at, posted: _p, device: _d, ...m }) => m);
+  }
+  mailTaken(ids: readonly string[]) {
+    const rest = (this.state.state.mail ?? []).filter((m) => !ids.includes(m.id));
+    this.state.state.mail = rest.length ? rest : undefined;
+    this.state.save();
+  }
+  /** The user wrote to this thread from that Mac. */
+  wroteFrom(id: string, device: string | undefined) {
+    if (!device || !this.isThread(id) || this.state.state.lastMac?.[id] === device) return;
+    (this.state.state.lastMac ??= {})[id] = device;
+    this.state.save();
+  }
+
+  /** What a thread on another computer sent to one here. `from`: that computer, as addresses here name it; `on`: its
+   * name, to say. Once each, however often it comes. */
+  async receiveMail(m: Mail, from: string, on?: string): Promise<void> {
+    const st = this.state.state;
+    if (st.mailSeen?.includes(m.id) || this.mailing.has(m.id)) return;
+    this.mailing.add(m.id);
+    try {
+      await this.takeMail(m, from, on);
+    } finally {
+      this.mailing.delete(m.id);
+    }
+  }
+  private mailing = new Set<string>();
+  private async takeMail(m: Mail, from: string, on?: string): Promise<void> {
+    const st = this.state.state;
+    const seen = () => {
+      st.mailSeen = [...(st.mailSeen ?? []), m.id].slice(-500);
+      this.state.save();
+    };
+    const relay = async (to: string) => {
+      await this.far!.send(to, { ...m, to, from: `${from}:${m.from}`, name: this.farName(m.name, on) });
+      seen();
+    };
+    // Whoever writes from a machine goes by what this Mac knows of it, not by what it calls itself.
+    if (!this.leads) {
+      const t = this.far?.threads().find((x) => x.id === `${from}:${m.from}`);
+      m = { ...m, name: t ? (m.kind === "ask" ? `#${t.project} (${t.id.slice(t.id.indexOf(":") + 1).slice(0, 8)})` : t.project) : m.from === "user" ? "Shepherd" : "a thread" };
+    }
+    // (From a leader on one machine to one on another: the Mac between them passes it on.)
+    if (m.kind === "answer" && !this.leads && this.far && isFar(m.to)) return relay(m.to);
+    if (m.kind === "answer") {
+      const ask = st.farAsks?.find((a) => a.id === m.ask);
+      const s = ask && this.sessions.get(ask.from);
+      // (Not waited for any more, or whoever asked is archived.)
+      // (Whose it is and to what question, this computer says: it asked.)
+      if (ask && s) await this.typeIntoThread(s, m.none ? noAnswerNote(ask.id, ask.name, ask.question, snippet(m.text, 600)) : answerNote(ask.id, ask.name, ask.question, m.text));
+      if (ask) this.dropFarAsk(ask);
+      return seen();
+    }
+    checkBotText(m.text);
+    let to = this.sessions.get(m.to) ?? matchThread(m.to, this.threadRefs())?.s;
+    const key = projectKey(m.to);
+    if (!to && !this.leads && key && !this.state.state.moves?.[key]?.to && this.knownProject(key)) to = await this.ensureProjectThread(key, m.to);
+    if (!to && !this.leads && /^(?:main|inbox)$/i.test(m.to.trim())) to = this.need((await this.ensureBot()).id);
+    // (Its machine is off: it waits where it is. Several have one of that name: whoever wrote it says which.)
+    let many: string | undefined;
+    const beyond = !to && !this.leads ? await this.wentTo(key ?? "").then((w) => w ?? this.farThread(m.to, true)).catch((e) => (e?.kind === "bad_request" ? void (many = e.message) : Promise.reject(e))) : undefined;
+    if (beyond && !beyond.id.startsWith(`${from}:`)) return relay(beyond.id);
+    const back = `${from}:${m.from}`;
+    if (!to || !this.isThread(to.id)) {
+      // (A routine's: its Mac finds it another place.)
+      if (this.leads && m.from === "user") throw new HcError("That thread is gone.", "not_found");
+      const why = many ?? `there is no thread “${snippet(m.to, 60)}” ${this.leads ? "on that machine" : "on the user's Mac"}.`;
+      // (Whoever wrote it hears so.)
+      if (m.from !== "user") await this.far?.send(back, m.kind === "ask" ? { id: randomUUID(), kind: "answer", to: back, from: "ade", name: "ADE", ask: m.ask, none: true, text: why } : { id: randomUUID(), kind: "note", to: back, from: "user", name: "ADE", text: `[ADE] Your message was not delivered: ${why}` });
+      return seen();
+    }
+    if (m.kind === "ask") {
+      const asks = (st.asks ??= []);
+      if (!asks.some((a) => a.id === m.ask)) asks.push({ id: m.ask!, from: back, asker: this.farName(m.name, on), to: to.id, name: this.threadName(to.id), question: m.text, at: Date.now() });
+      seen();
+      const ask = asks.find((a) => a.id === m.ask)!;
+      this.askChanged(ask);
+      try {
+        await this.typeIntoThread(to, questionNote(ask.id, ask.asker!, m.text));
+      } catch (e) {
+        // (followAsks says that it didn't get there.)
+        this.emit("log", `question ${ask.id}: ${(e as Error).message}`);
+      }
+      return;
+    }
+    // (The user's own words, and the main chat's, come from a Mac alone: what a machine sends always says which one.)
+    await this.typeIntoThread(to, this.leads && m.from === "user" ? m.text : this.leads && m.name === "the main chat" ? `[From the main chat] ${m.text}` : `[From “${this.farName(m.name, on)}”] ${m.text}`);
+    seen();
+  }
+  /** "app on Build Box"; with its id where a note has one: "#app on Build Box (1a2b3c4d)". */
+  private farName(name: string, on: string | undefined): string {
+    if (!on) return name;
+    const id = / \([0-9a-f]{8}\)$/.exec(name)?.[0] ?? "";
+    return `${name.slice(0, name.length - id.length)} on ${on.replace(/[\]“”()\n]/g, " ").trim()}${id}`;
+  }
+  private dropFarAsk(ask: FarAsk) {
+    const rest = (this.state.state.farAsks ?? []).filter((a) => a.id !== ask.id);
+    this.state.state.farAsks = rest.length ? rest : undefined;
+    this.state.save();
+    this.markDirty(ask.from);
+  }
+  /** As readThread, wherever the thread is. */
+  async readAny(query: string, n = 10, full = false) {
+    const far = matchThread(query, this.threadRefs()) ? undefined : this.farThread(query, true);
+    return far && this.far?.read ? { ...(await this.far.read(far.id, n, full)), id: far.id } : this.readThread(query, n, full);
+  }
+  /** The leaders on the user's machines, as `threads` lists them. */
+  farThreads() {
+    return (this.far?.threads() ?? []).map((t) => ({ id: t.id, title: t.title, kind: "project" as const, project: t.project, machine: t.on, state: t.online ? t.state : "out of reach", unread: t.unread, activity: new Date(t.activityMs).toISOString(), lastReply: t.lastText ? snippet(t.lastText, 300) : undefined }));
+  }
+  /** The questions this thread waits on, here and elsewhere. */
+  private asking(id: string): { id: string; workers?: string[] }[] | undefined {
+    const all = [...(this.state.state.asks ?? []).filter((a) => a.from === id).map((a) => ({ id: a.id, ...(a.workers ? { workers: a.workers } : {}) })), ...(this.state.state.farAsks ?? []).filter((a) => a.from === id).map((a) => ({ id: a.id }))];
+    return all.length ? all : undefined;
+  }
+
+  // ---- a project's thread goes to live on its project's machine (moves.ts) -------------------------
+
+  private moving = false;
+  private moveAsked = new Map<string, number>();
+  private movePlace = new Map<string, { at: number; place?: { repo: string; machine?: string } }>();
+  /** On the Mac: one thread at a time, once it rests and its machine can have it. */
+  async tickMoves(now = Date.now()) {
+    if (this.leads || !this.hc || !this.connected || this.moving || !this.far?.machines || !this.far.call) return;
+    // One whose move was over but for its archiving (the core ended there).
+    for (const [key, x] of Object.entries(this.state.state.moves ?? {})) {
+      const s = x.closing ? this.sessions.get(x.closing) : undefined;
+      if (!x.closing || (s && !this.botIdle(s))) continue;
+      if (s) await this.archive(s.id).catch((e) => this.emit("log", `#${key}: ${e.message}`));
+      if (!this.sessions.has(x.closing)) delete x.closing, this.state.save();
+    }
+    const machines = this.far.machines();
+    if (!machines.length) return;
+    // One cut off as it went: whether the leader there has its workers, that machine says.
+    for (const [key, x] of Object.entries(this.state.state.moves ?? {})) {
+      if (!x.gave || !machines.find((m) => m.slug === x.on)?.online) continue;
+      const r = (await this.far.call(x.on!, "settled", { project: key }).catch(() => undefined)) as { taken?: boolean } | undefined;
+      if (typeof r?.taken !== "boolean") continue;
+      const back = r.taken ? [] : x.gave;
+      if (r.taken) this.gaveWorkers(x.gave);
+      delete x.gave;
+      delete x.on;
+      this.state.save();
+      // (Still this Mac's: what came of them meanwhile is told now.)
+      for (const v of back.map((id) => this.farSeen.get(id))) if (v) this.followRemote(v as Parameters<typeof this.followRemote>[0], v.where);
+    }
+    this.moving = true;
+    const why = new Map<string, string[]>();
+    try {
+      for (const t of this.threadRefs()) {
+        const key = t.kind === "project" ? t.project : undefined;
+        // (One the user brought back from the archive after it went stays.)
+        if (!key || this.state.state.moves?.[key]?.to || !this.moveRests(t.s, key, now)) continue;
+        const place = await this.movesTo(key, now);
+        if (!place) continue;
+        if ("why" in place) {
+          this.noteStays(key, place.why, why, now);
+          continue;
+        }
+        const m = machines.find((x) => x.slug === place.machine);
+        if (!m?.online || now - (this.moveAsked.get(key) ?? 0) < MOVE_AGAIN_MS) continue;
+        this.moveAsked.set(key, now);
+        const cant = m.leaders ? ((await this.far.call(m.slug, "ready", {})) as { why?: string | null })?.why : `Shepherd on ${m.name} has to be updated first`;
+        if (cant) {
+          this.noteStays(key, m.leaders ? `${cant} on ${m.name}` : cant, why, now);
+          continue;
+        }
+        try {
+          await this.moveThread(t.s, key, m, place.repo, now);
+        } catch (e: any) {
+          // (Lost on the way: at once again, when it can be. Refused there: said, and tried later.)
+          if (e?.kind === "refused") this.noteStays(key, String(e.message).replace(/\.$/, ""), why, now);
+          else this.moveAsked.delete(key);
+          throw e;
+        }
+        break;
+      }
+    } finally {
+      this.moving = false;
+      for (const [text, keys] of why) this.emit("notice", { text: `${keys.map((k) => `#${k}`).join(", ")} ${keys.length > 1 ? "stay" : "stays"} on this Mac for now: ${text}.` });
+    }
+  }
+  /** Why it stays, said once. */
+  private noteStays(key: string, text: string, say: Map<string, string[]>, now: number) {
+    if (this.state.state.moves?.[key]?.why === text) return;
+    (this.state.state.moves ??= {})[key] = { ...this.state.state.moves?.[key], at: now, why: text };
+    this.state.save();
+    say.set(text, [...(say.get(text) ?? []), key]);
+  }
+  /** Nothing goes on in it, or for it, and nothing did for a while. */
+  private moveRests(s: Session, key: string, now: number): boolean {
+    const st = this.state.state;
+    // What the user hasn't read, or answered, is there for them first.
+    const v = this.view(s);
+    if (v.unread || v.asks) return false;
+    if (!this.botIdle(s) || s.waking || s.resuming || s.tail?.behind || this.surveying.has(key) || this.waitsOnHelpers(s)) return false;
+    if (now - Math.max(v.activityMs, s.lastSendMs ?? 0) < MOVE_REST_MS) return false;
+    if (st.dream?.pending || st.dream?.night || st.notes?.pending || this.dreaming) return false;
+    if (st.asks?.some((a) => a.from === s.id || a.to === s.id) || st.farAsks?.some((a) => a.from === s.id)) return false;
+    if (Object.values(st.looks ?? {}).some((l) => l.thread === s.id && !l.done)) return false;
+    const busy = (state: string | undefined) => state === "working" || state === "blocked" || state === "starting";
+    if (this.moveWorkers(s, key).some((id) => busy(this.farSeen.get(id)?.state))) return false;
+    return ![...this.sessions.values()].some((w) => w !== s && w.term.labels?.[L.dispatcher] === s.id && busy(this.viewState(w)));
+  }
+  /** Its workers on other machines. */
+  private moveWorkers(s: Session, key: string): string[] {
+    const st = this.state.state;
+    const its = (w: { by?: string; project?: string }) => w.project === key || (!w.project && w.by === s.id);
+    return [...new Set([...Object.entries(st.remoteWorkers ?? {}), ...Object.entries(st.managed ?? {})].filter(([id, w]) => id.includes(":") && its(w) && !this.isReleased(id)).map(([id]) => id))];
+  }
+  /** The machine its project is on; nothing when that is this Mac, or not known. */
+  private async movesTo(key: string, now: number): Promise<{ repo: string; machine: string } | { why: string } | undefined> {
+    const said = this.state.state.places?.[key];
+    if (!said) {
+      if (this.knownFolders(key).length) return undefined;
+      const on = new Set(Object.entries(this.state.state.remoteWorkers ?? {}).flatMap(([id, w]) => (w.project === key && w.repo && id.includes(":") ? [id.slice(0, id.indexOf(":"))] : [])));
+      if (on.size > 1) return { why: "it has been worked on on several machines. Say where it is: /explore <machine>:<folder>" };
+    }
+    let at = this.placeOf(key);
+    if (!at) {
+      const was = this.movePlace.get(key);
+      if (was && now - was.at < 3_600_000) at = was.place;
+      else this.movePlace.set(key, { at: now, place: (at = await this.farPlace(key).catch(() => undefined)) });
+    }
+    return at?.machine ? { repo: at.repo, machine: at.machine } : undefined;
+  }
+  private async moveThread(s: Session, key: string, m: { slug: string; name: string }, repo: string, now: number) {
+    const st = this.state.state;
+    this.unshelve(s);
+    const title = this.view(s).title;
+    const notes = this.notesOf(key);
+    const rules = this.projectRules()[key] ?? { text: "" };
+    const turn = s.term.turn ?? 0;
+    const items = s.items.size;
+    const workers = this.moveWorkers(s, key).filter((id) => id.startsWith(`${m.slug}:`));
+    const said = s
+      .list()
+      .filter((it): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim() && !isDreamt(it) && !isQuietReply(it.text))
+      .slice(-12)
+      .map((it) => `${it.kind === "user" ? (/^\s*\[(?:ADE|From )/.test(ownWords(it.text)) ? "Note" : "User") : "You"}: ${snippet(ownWords(it.text), 900)}`);
+    const bag: Luggage = { project: key, title, repo, notes, rules, surveyed: st.surveys?.[key]?.done, past: said.join("\n\n") || undefined, workers: workers.map((id) => id.slice(m.slug.length + 1)) };
+    // Written to meanwhile, or its notes changed: it stays, and what is new goes with the next try.
+    const same = () => this.sessions.get(s.id) === s && this.botIdle(s) && !s.waking && (s.term.turn ?? 0) === turn && s.items.size === items && !((s.lastSendMs ?? 0) > now) && this.notesOf(key) === notes && (this.projectRules()[key]?.text ?? "") === rules.text;
+    // What it brings first: nothing is to be seen of it there yet. Then, with nothing changed here, it goes.
+    await this.far!.call!(m.slug, "adopt", bag as unknown as Record<string, unknown>);
+    if (!same()) return;
+    // Its workers are that one's from here on, whatever comes now: their news is told once.
+    (st.moves ??= {})[key] = { ...st.moves?.[key], at: now, gave: workers, on: m.slug };
+    this.state.save();
+    const r = await this.far!.call!(m.slug, "settle", { project: key });
+    if (typeof r?.id !== "string") throw new Error(`${m.name} didn't say which thread leads ${key} there.`);
+    this.gaveWorkers(workers);
+    delete st.moves[key]!.gave;
+    delete st.moves[key]!.on;
+    this.state.save();
+    // (In that very moment, the user wrote to it: the rest goes with the next try.)
+    if (!same()) return;
+    const to = `${m.slug}:${r.id}`;
+    // What it was here stays here too, for good.
+    const kept = join(dreamsDir(botDir()), "moved");
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, `${new Date(now).toISOString().slice(0, 19).replace(/:/g, "-")} ${key.replace(/[^\p{L}\p{N}._-]+/gu, "-")}.md`), `# ${key}, before its thread moved to ${m.name}\n\n## Notes\n\n${notes}\n\n## Instructions\n\n${rules.text}\n`, { mode: 0o600 });
+    dropProjectNotes(botDir(), key, this.projectKeys());
+    if (this.projectRules()[key]) this.saveRules(key, { text: "" });
+    for (const x of st.routines ?? []) if (x.thread === s.id) x.thread = to;
+    (st.places ??= {})[key] = { repo, machine: m.slug };
+    (st.moves ??= {})[key] = { to, at: now, closing: s.id };
+    // (All of it at once, and on disk, before the old one goes.)
+    this.state.flush();
+    this.emit("managed", this.managedState());
+    this.emit("routines", {});
+    this.emit("thread.moved", { from: s.id, to, project: key, on: m.name });
+    this.emit("log", `#${key} lives on ${m.slug} now: ${to}`);
+    await this.archive(s.id);
+    delete st.moves[key]!.closing;
+    this.state.save();
+  }
+  /** These are a leader's on their machine now. */
+  private gaveWorkers(ids: readonly string[]) {
+    const st = this.state.state;
+    for (const id of ids) delete st.remoteWorkers?.[id], delete st.managed?.[id], delete st.botSeen?.[id];
+    this.far!.forget?.([...ids]);
+  }
+  /** On the machine: whether what that Mac sent was taken in; if not, it isn't any more. */
+  leaderTaken(project: unknown, device: string) {
+    const at = `${device}:${this.rulesKey(project)}`;
+    // (Being taken in this very moment: asked again.)
+    if (this.settling.has(at)) return {};
+    const taken = !this.state.state.arriving?.[at];
+    if (!taken) delete this.state.state.arriving![at], this.state.save();
+    return { taken };
+  }
+  /** On the machine: what a project's thread on a Mac brings, checked and kept until that Mac says to go ahead. */
+  leaderArrives(p: Record<string, unknown>, device: string) {
+    if (!this.leads) throw new HcError("No project's leader runs on this machine.", "refused");
+    const key = this.rulesKey(p.project);
+    const theirs = p.rules && typeof p.rules === "object" ? String((p.rules as { text?: unknown }).text ?? "") : "";
+    if (mergeNotes(this.projectRules()[key]?.text ?? "", theirs).length > RULES_MAX) throw new HcError(`its instructions and those already on that machine are too long to put together. Shorten one`, "refused");
+    (this.state.state.arriving ??= {})[`${device}:${key}`] = p;
+    this.state.save();
+    return { ok: true };
+  }
+  /** On the machine: a project's leader comes from a Mac. From a second Mac, or a second time, to the one there is:
+   * what it brings is put together with what is here. */
+  async adoptLeader(q: Record<string, unknown>, device: string) {
+    const at = `${device}:${this.rulesKey(q.project)}`;
+    this.settling.add(at);
+    try {
+      return await this.settleLeader(q, device);
+    } finally {
+      this.settling.delete(at);
+    }
+  }
+  private settling = new Set<string>();
+  private async settleLeader(q: Record<string, unknown>, device: string) {
+    if (!this.leads) throw new HcError("No project's leader runs on this machine.", "refused");
+    const key = this.rulesKey(q.project);
+    const p = this.state.state.arriving?.[`${device}:${key}`];
+    if (!p) throw new HcError(`Nothing of ${key} came from that Mac.`, "not_found");
+    const str = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : "");
+    const st = this.state.state;
+    const notes = str(p.notes, 500_000).trim();
+    const now = readProjectNotes(botDir(), key, this.projectKeys());
+    const both = mergeNotes(now, notes);
+    const own = this.projectRules()[key] ?? { text: "" };
+    const theirs = (p.rules && typeof p.rules === "object" ? p.rules : {}) as Partial<ProjectRules>;
+    const text = mergeNotes(own.text, str(theirs.text, RULES_MAX));
+    if (text.length > RULES_MAX) throw new HcError(`The instructions of #${key} on the two Macs are too long to put together: shorten one.`, "refused");
+    const repo = str(p.repo, 4_000);
+    if (repo.startsWith("/") && existsSync(repo)) {
+      const at = this.repoAt(repo);
+      (st.places ??= {})[key] = { repo: at };
+      this.touchProject(at);
+    }
+    prepareBotFolder({ machine: true });
+    if (notes && both !== now) {
+      if (now) this.keepNotes(key);
+      putProjectNotes(botDir(), key, both, this.projectKeys());
+    }
+    const asks = (Array.isArray(theirs.suggested) ? theirs.suggested : []).filter((x) => typeof x?.text === "string" && x.text.trim() && !own.suggested?.some((y) => y.text === x.text)).map((x) => ({ id: randomUUID(), text: x.text.slice(0, 2_000), ms: Number(x.ms) || Date.now() }));
+    if (text !== own.text || asks.length) this.saveRules(key, { text, suggested: [...(own.suggested ?? []), ...asks] });
+    if (Number(p.surveyed) > 0) (st.surveys ??= {})[key] ??= { at: Number(p.surveyed), tries: 1, done: Number(p.surveyed) };
+    if (typeof p.past === "string" && p.past.trim()) ((st.past ??= {})[key] ??= {})[device] = p.past.slice(0, 12_000);
+    const s = await this.ensureProjectThread(key, str(p.title, 80) || key);
+    for (const w of Array.isArray(p.workers) ? p.workers : []) {
+      const x = this.sessions.get(String(w));
+      if (x && !x.term.labels?.[L.role] && x.term.labels?.[L.dispatcher] === `hub:${device}`) (st.managed ??= {})[x.id] = { since: Date.now(), project: key, title: this.view(x).title }, this.markDirty(x.id);
+    }
+    // (Kept until here: cut off before, the next try finds it.)
+    delete this.state.state.arriving![`${device}:${key}`];
+    this.state.save();
+    return { id: s.id };
   }
 
   /** The note typed into the thread (resumed first if it ended), or queued while it works; it
@@ -6357,7 +6806,23 @@ export class AgentManager extends EventEmitter {
     if (last && /^\s*\[ADE\]/.test(last.text) && this.state.state.asks?.some((a) => a.to === me.id && !a.note)) throw new HcError("You still have another thread's question to answer: say what you know. A question isn't passed on.", "refused");
     let to = matchThread(query, this.threadRefs())?.s;
     const key = projectKey(query);
-    if (!to && key && this.knownProject(key)) to = await this.ensureProjectThread(key, query);
+    if (!to && key && !this.state.state.moves?.[key]?.to && !this.farThread(query, true) && this.knownProject(key)) to = await this.ensureProjectThread(key, query);
+    const far = to ? undefined : ((await this.wentTo(key ?? "")) ?? this.farThread(query));
+    if (far) {
+      const id = randomUUID().slice(0, 8);
+      if (this.state.state.farAsks?.some((a) => a.from === me.id && a.to === far.id)) throw new HcError(`${far.name} still has a question of yours: its answer comes here by itself.`, "refused");
+      // (Kept first: it may get there though word of that is lost, and then its answer comes.)
+      const kept: FarAsk = { id, from: me.id, to: far.id, name: far.name, question: text, at: Date.now() };
+      this.state.state.farAsks = [...(this.state.state.farAsks ?? []), kept];
+      this.state.save();
+      this.markDirty(me.id);
+      const r = await this.sendFar(far, "ask", text, me.id, id).catch((e): Awaited<ReturnType<typeof this.sendFar>> => {
+        if (e?.kind === "timeout" || e?.cut) return { thread: far.id, title: far.name.replace(/ \([0-9a-f]{8}\)$/, ""), queued: true, note: "Its machine didn't say that it got there. If it did, the answer comes here by itself; don't ask again now." };
+        this.dropFarAsk(kept);
+        throw e;
+      });
+      return { asked: id, question: snippet(text, 500), ...r, note: r.note ?? (r.queued ? "It is busy and answers after that. The answer comes here by itself." : "The answer comes here by itself.") };
+    }
     if (!to) throw new HcError(`No thread “${query}”. \`ade threads\` lists them.`, "not_found");
     if (to.id === me.id) throw new Error("That is this thread.");
     const asks = (this.state.state.asks ??= []);
@@ -6391,6 +6856,12 @@ export class AgentManager extends EventEmitter {
    * of it with the user's next message (see withInboxFeed). */
   stopAsk(id: string) {
     const ask = this.state.state.asks?.find((a) => a.id === id);
+    const far = this.state.state.farAsks?.find((a) => a.id === id);
+    if (far) {
+      this.state.state.stoppedAsks = [...(this.state.state.stoppedAsks ?? []), { id, from: far.from, name: far.name.replace(/ \([0-9a-f]{8}\)$/, ""), question: snippet(far.question, 240) }].slice(-100);
+      this.dropFarAsk(far);
+      return { stopped: true };
+    }
     if (!ask) return { stopped: false };
     const q = this.state.state.queue ?? {};
     for (const [at, is] of [[ask.to, (x: string) => questionId(x) === id], [ask.from, (x: string) => bringsAnswer(x, id)]] as const)
@@ -6511,11 +6982,19 @@ export class AgentManager extends EventEmitter {
 
   /** Look for the replies to the questions between threads, and take each back once. */
   private followAsks(now = Date.now()) {
+    // No word from the other computer in more than a day: said here, so it isn't waited for in vain.
+    for (const a of [...(this.state.state.farAsks ?? [])]) {
+      if (now - a.at < ASK_MAX_MS + 3_600_000) continue;
+      this.dropFarAsk(a);
+      const s = this.sessions.get(a.from);
+      if (s) void this.typeIntoThread(s, noAnswerNote(a.id, a.name, a.question, "nothing came back in a day.")).catch((e) => this.emit("log", `question ${a.id}: ${e.message}`));
+    }
     for (const ask of [...(this.state.state.asks ?? [])]) {
       if (this.returning.has(ask.id) || (this.returnAt.get(ask.id) ?? 0) > now) continue;
       const from = this.sessions.get(ask.from);
-      // Whoever asked is archived: nobody to tell.
-      if (!from) {
+      // Whoever asked is archived: nobody to tell. (One on another computer is there or not: that one knows.)
+      const far = isFar(ask.from) && !!this.far;
+      if (!from && !far) {
         this.dropAsk(ask);
         continue;
       }
@@ -6534,16 +7013,36 @@ export class AgentManager extends EventEmitter {
           ask.again = now;
           // It says what it found out so far itself.
           ask.workers = ask.mixed = undefined;
-          this.typeAsk(ask, this.sessions.get(ask.to)!, questionNote(ask.id, this.threadName(ask.from), ask.question), () => {}, () => (ask.again = undefined));
+          this.typeAsk(ask, this.sessions.get(ask.to)!, questionNote(ask.id, ask.asker ?? this.threadName(ask.from), ask.question), () => {}, () => (ask.again = undefined));
           continue;
         }
         const s = this.sessions.get(ask.to);
         const name = s ? this.threadName(ask.to) : (ask.name ?? this.threadName(ask.to));
+        ask.body = "why" in r ? r.why : r.text;
+        ask.none = "why" in r ? true : undefined;
         ask.note = "why" in r ? noAnswerNote(ask.id, name, ask.question, r.why) : answerNote(ask.id, name, ask.question, r.text);
         ask.item = "item" in r ? r.item : undefined;
         // Its turn was for the one that asked: read, unless the user wrote there since.
         if (s && this.answersAsk(s)) this.state.state.seenTurn[s.id] = s.term.turn ?? 0;
         this.askChanged(ask);
+      }
+      if (!from) {
+        this.returning.add(ask.id);
+        this.far!.send(ask.from, { id: `${ask.id}-answer`, kind: "answer", to: ask.from, from: ask.to, name: ask.name ?? "a thread", ask: ask.id, text: ask.body || "It said nothing.", ...(ask.none ? { none: true as const } : {}) })
+          .then(
+            () => {
+              if (ask.item && this.sessions.has(ask.to)) this.markDecision(`${ask.to}:${ask.item}`, true);
+              this.dropAsk(ask);
+            },
+            (e) => {
+              // (Its machine isn't this Mac's any more, or it waited for long enough: nobody to tell.)
+              if (e?.kind === "not_found" || e?.kind === "unknown_machine" || now - ask.at > 3 * ASK_MAX_MS) this.dropAsk(ask);
+              else this.returnAt.set(ask.id, Date.now() + 15_000);
+              this.emit("log", `question ${ask.id}: ${(e as Error)?.message ?? e}`);
+            },
+          )
+          .finally(() => this.returning.delete(ask.id));
+        continue;
       }
       // In the asker's chat, or on its way there: also when the core ended right after it was typed.
       if (from.tail?.unread) continue;
@@ -6773,7 +7272,9 @@ export class AgentManager extends EventEmitter {
     const ids = Object.keys(map);
     for (const old of ids.slice(0, Math.max(0, ids.length - 200))) delete map[old];
     this.state.save();
-    if (key) void this.ensureProjectThread(key, repo).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
+    // (Where its leader lives on that machine, none is made here: the thread that sent the worker hears of it.)
+    const there = id.includes(":") && this.far?.machines?.().find((m) => id.startsWith(`${m.slug}:`))?.leaders;
+    if (key && !there) void this.ensureProjectThread(key, repo).catch((e) => this.emit("log", `project thread ${key}: ${e.message}`));
   }
 
   // ---- what a thread has looked into (looks.ts) ----------------------------------------------
@@ -6844,6 +7345,8 @@ export class AgentManager extends EventEmitter {
     // (Said once, it is where this thread's project is from now on, whatever the folder is called.)
     const key = this.threadProject(s.term.labels)!;
     const placed = this.state.state.places?.[key];
+    // (Said anew where it is: it may go there again.)
+    if (m && this.state.state.moves?.[key]) this.state.state.moves[key]!.gave ? (this.state.state.moves[key]!.to = undefined) : delete this.state.state.moves[key];
     if (m) (this.state.state.places ??= {})[key] = { repo: this.repoAt(m[2]!, machine ? [] : undefined), ...(machine ? { machine } : {}) };
     const r = await this.survey(s, { again: true, ...(m ? { at: { repo: this.repoAt(m[2]!, machine ? [] : undefined), ...(machine ? { machine } : {}) } } : {}) }).then((r) => {
       if (!r) throw new HcError("It is starting already, or Shepherd is. Try again in a moment.", "refused");
@@ -7221,7 +7724,7 @@ export class AgentManager extends EventEmitter {
     this.guiding = true;
     const done: string[] = [];
     try {
-      if (!this.guideWritten) prepareBotFolder();
+      if (!this.guideWritten) prepareBotFolder({ machine: this.leads });
       this.guideWritten = true;
       const since = guideMs();
       for (const s of this.botSessions()) {
@@ -7282,6 +7785,17 @@ export class AgentManager extends EventEmitter {
     this.startUpkeep({ resumes: false });
   }
 
+  /** The leaders here: their notes tidied at night, and new instructions taken up. */
+  startLeading() {
+    if (this.routineTimer) return;
+    const tick = () => {
+      void this.tickGuides().catch((e) => this.emit("log", `instructions: ${e.message}`));
+      void this.tickDream().catch((e) => this.emit("log", `dream: ${e.message}`));
+    };
+    this.routineTimer = setInterval(tick, 30_000);
+    this.routineTimer.unref?.();
+    setTimeout(tick, 8_000).unref?.();
+  }
   private upkeepTimers: ReturnType<typeof setTimeout>[] = [];
   /** What every core keeps doing, a remote machine's daemon too: "Continue at" resumes every 30 s,
    * worktree cleanup (off unless turned on) a minute after start, then every ten, and auto-snooze
@@ -7306,8 +7820,21 @@ export class AgentManager extends EventEmitter {
   }
 
   /** The Mac's worktree rules, as its hub sends them to a remote machine: kept in this core's prefs. */
-  setUpkeepRules(p: { cleanup?: unknown; branchPrefix?: unknown; snoozeIdleMinutes?: unknown; archKeep?: unknown; swarmWorkers?: unknown }) {
+  setUpkeepRules(p: { workerProfiles?: unknown; dream?: unknown; cleanup?: unknown; branchPrefix?: unknown; snoozeIdleMinutes?: unknown; archKeep?: unknown; swarmWorkers?: unknown }) {
     const prefs = this.state.state.prefs as Record<string, unknown>;
+    // For the leaders of the projects here: what runs each kind of task, and when they tidy their notes.
+    if (this.leads && Array.isArray(p.workerProfiles) && JSON.stringify(prefs.workerProfiles) !== JSON.stringify(p.workerProfiles)) {
+      prefs.workerProfiles = p.workerProfiles.slice(0, 50);
+      this.state.save();
+    }
+    const dream = p.dream && typeof p.dream === "object" ? (p.dream as { enabled?: unknown; next?: unknown }) : undefined;
+    if (this.leads && dream) {
+      // (The moment, not the hour: this machine's clock may be in another time zone.)
+      const at = typeof dream.next === "number" && Number.isFinite(dream.next) ? new Date(dream.next) : undefined;
+      const time = at && `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+      const d = this.dreamState();
+      if (d.enabled !== (dream.enabled !== false) || (time && d.time !== time)) this.setDream({ enabled: dream.enabled !== false, ...(time ? { time } : {}) });
+    }
     // Kept as its own. A Mac that never set one says nothing, and leaves what another Mac set.
     const most = p.swarmWorkers == null ? undefined : workerLimit({ swarmWorkers: { local: p.swarmWorkers } });
     if (most !== undefined && workerLimit(prefs) !== most) {
@@ -7358,6 +7885,7 @@ export class AgentManager extends EventEmitter {
       await this.tickResumes(now);
       await this.tickNotes(now).catch((e) => this.emit("log", `notes: ${e.message}`));
       await this.tickDream(now).catch((e) => this.emit("log", `dream: ${e.message}`));
+      await this.tickMoves(now).catch((e) => this.emit("log", `moves: ${e.message}`));
     } finally {
       this.ticking = false;
     }
@@ -7466,12 +7994,23 @@ export class AgentManager extends EventEmitter {
     // The user hears of a reminder at its time, whatever Shepherd is at (and once, when sending it is tried again).
     if (due && r.schedule.kind === "once" && !r.told) {
       r.told = true;
-      this.emit("reminder", { id: r.id, title: r.title, thread: r.thread && this.sessions.has(r.thread) ? r.thread : this.bot()?.id });
+      this.emit("reminder", { id: r.id, title: r.title, thread: r.thread && (this.sessions.has(r.thread) || isFar(r.thread)) ? r.thread : this.bot()?.id });
     }
     let last: Routine["last"];
     let queued = false;
     let to: string | undefined;
     try {
+      let there = r.thread && isFar(r.thread) ? this.far?.machines?.().find((m) => r.thread!.startsWith(`${m.slug}:`)) : undefined;
+      if (there) {
+        // Its thread lives on its project's machine: there, or tried again, never the main chat's. (The same run keeps
+        // its id, so that one whose word got lost isn't done twice.)
+        const run = !due ? randomUUID() : `${r.id}-${r.schedule.kind === "once" ? r.schedule.at : r.schedule.kind === "every" ? now : prevRun(r.schedule, now)}`;
+        const sent = this.far!.send(r.thread!, { id: run, kind: "note", to: r.thread!, from: "user", name: "the user", text: routineNote(r, now) });
+        // (Archived there: the main chat's, as one whose thread here is gone.)
+        await sent.catch((e) => (e?.kind === "not_found" ? (there = undefined) : Promise.reject(e)));
+        if (there) last = { at: now, ok: true };
+      }
+      if (!there) {
       // Where it was asked for, while that thread is there; else the main chat.
       const own = r.thread ? this.botSessions().find((s) => s.id === r.thread) : undefined;
       const s = own ?? this.need((await this.ensureBot()).id);
@@ -7482,6 +8021,7 @@ export class AgentManager extends EventEmitter {
       if (queued && s.term.state !== "live") await this.resume(s.id);
       queued ||= (await this.typeIntoThread(s, routineNote(r, now))).queued;
       last = { at: now, ok: true };
+      }
     } catch (e) {
       last = { at: now, ok: false, error: (e as Error).message, ...(to && (e as HcError).kind === "timeout" ? { unsure: to } : {}) };
     } finally {
@@ -7520,7 +8060,7 @@ export class AgentManager extends EventEmitter {
         on: r.enabled,
         ...(r.queued ? { waiting: "it has come, and waits for its thread to be free" } : r.enabled ? { next: stamp(nextRun(r.schedule, now, r.last?.at, r.createdAt)) } : {}),
         ...(r.last ? { last: `${stamp(r.last.at)}${r.last.ok ? "" : `, failed: ${r.last.error ?? "unknown"}`}` } : {}),
-        thread: !to || to.kind === "general" ? "main" : to.project ?? to.title,
+        thread: r.thread && isFar(r.thread) ? (this.far?.threads().find((t) => t.id === r.thread)?.project ?? "main") : !to || to.kind === "general" ? "main" : to.project ?? to.title,
         prompt: r.prompt,
       };
     };
@@ -7555,7 +8095,7 @@ export class AgentManager extends EventEmitter {
     if (typeof p.caller === "string" && !this.agentOfTerminal(p.caller)) await this.foundAgents(5_000);
     const caller = this.agentOfTerminal(typeof p.caller === "string" ? p.caller : undefined);
     if (caller && !this.threadRefs().some((t) => t.id === caller)) throw new HcError("Only Shepherd keeps notes about the user.", "refused");
-    prepareBotFolder();
+    prepareBotFolder({ machine: this.leads });
     const c = p.verb === "forget" ? forget(botDir(), p.text) : remember(botDir(), p.text, p.replace);
     // Said again since the user undid it: that is what holds, not the undoing.
     for (const x of this.state.state.memory ?? []) if (x.undone && !x.told && shownChange(x).text !== undefined && shownChange(x).text === shownChange(c ?? { id: "", at: 0, text: `- ${p.text}` }).text) x.told = true;
@@ -7960,7 +8500,7 @@ export class AgentManager extends EventEmitter {
   /** The main chat dreams, then each project's thread that had news (they share PROJECTS.md: one at a time). */
   private async startNight(now: number, forced = false) {
     const d = this.dreamState();
-    const left = [""];
+    const left = this.leads ? [] : [""];
     for (const { project } of this.dreamThreads()) {
       const own = this.dreamOf(d, project);
       own.since ??= d.since ?? now - 86_400_000;
@@ -8212,7 +8752,8 @@ export class AgentManager extends EventEmitter {
       // Its transcript is still being read (a core just started): whether it waits isn't known yet.
       if (s.tail?.behind) continue;
       threads ??= this.threadRefs();
-      const to = this.lookTarget(s.id, threads) ?? this.noteTarget({ worker: s.id, dispatcher: by, project: s.term.labels?.[L.project] ?? this.placeKey(s, handed?.project) }, threads);
+      // (One that a paired Mac's Shepherd started is that one's news, not a leader's here.)
+      const to = by?.startsWith("hub:") && !handed ? undefined : this.lookTarget(s.id, threads) ?? this.noteTarget({ worker: s.id, dispatcher: by, project: s.term.labels?.[L.project] ?? this.placeKey(s, handed?.project) }, threads);
       this.followOne(s.id, this.waitsOnHelpers(s) ? "working" : this.viewState(s), s.term.turn ?? 0, to, (event) => {
         const v = this.view(s);
         return {
@@ -8236,6 +8777,8 @@ export class AgentManager extends EventEmitter {
     if (look && view.state === "working") (look.worked = true), (look.rested = undefined);
     else if (look?.worked && !view.waiting && (view.state === "idle" || view.state === "done")) look.rested = true;
     if (view.machineState) return; // the hub's last copy, not news
+    // (On its way to a leader there: whether that one has it is asked first.)
+    if (Object.values(this.state.state.moves ?? {}).some((x) => x.gave?.includes(view.id))) return;
     if (view.asleep) return; // snoozed there: not news either
     const w = this.state.state.remoteWorkers?.[view.id] ?? this.state.state.managed?.[view.id];
     const from = w as { by?: string; task?: string } | undefined;

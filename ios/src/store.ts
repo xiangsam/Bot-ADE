@@ -557,7 +557,8 @@ export const machineName = (machine: string | undefined) => (!machine ? "Mac" : 
 /** Shepherd's threads on every Mac: the Inboxes first, then the latest active. From `threads.list`
  * when a Mac answers it, else from its bot's agents (role "bot"). */
 export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; stands: Status; unread: boolean; activityMs: number; lastReply?: string; project?: string };
-export const threads = computed((): ThreadRow[] => {
+/** As each Mac has them: a leader on a machine several Macs reach is here once for each. */
+const everyThread = computed((): ThreadRow[] => {
   const byId = agentsById();
   const rows = macs().flatMap((m): ThreadRow[] => {
     const known = m.threads();
@@ -570,19 +571,37 @@ export const threads = computed((): ThreadRow[] => {
           .filter((a) => a.role === "bot" && macOf(a.id) === m.key)
           .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, stands: stands(a), unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
   });
+  return rows;
+});
+export const threads = computed((): ThreadRow[] => {
+  const byId = agentsById();
+  // One leader on a machine that several Macs reach is one thread: through a Mac that reaches it now.
+  const once = new Map<string, ThreadRow>();
+  const good = (t: ThreadRow) => (byId[t.id] && reachable(byId[t.id]!) ? 2 : 0) + (t.id === openChatId() ? 1 : 0);
+  for (const t of everyThread()) {
+    const key = agentKey(t.id);
+    const x = once.get(key);
+    if (!x || good(t) > good(x)) once.set(key, t);
+  }
   const rank = (k: ThreadRow["kind"]) => (k === "general" ? 0 : 1);
-  return rows.sort((x, y) => rank(x.kind) - rank(y.kind) || (x.kind === "general" ? 0 : y.activityMs - x.activityMs));
+  return [...once.values()].sort((x, y) => rank(x.kind) - rank(y.kind) || (x.kind === "general" ? 0 : y.activityMs - x.activityMs));
 });
 const called = (t: ThreadRow) => ({ id: t.id, kind: t.kind, label: t.kind === "general" ? shepherdOf(t.id) : t.kind === "project" ? `#${t.project ?? t.title}` : t.title });
 /** On the Mac `near` is on: the thread of that name ("": the main chat), and the one with that id of its Mac's. */
 export const threadNamed = (near: string, name: string) => {
-  const its = threads().filter((t) => macOf(t.id) === macOf(near));
+  const its = everyThread().filter((t) => macOf(t.id) === macOf(near));
   const t = name ? (its.find((x) => x.kind === "project" && (x.title === name || x.project === name.toLowerCase())) ?? its.find((x) => x.title === name)) : its.find((x) => x.kind === "general");
   return t && called(t);
 };
 export const threadWith = (near: string, own: string) => {
-  const t = threads().find((x) => x.id === appId(macOf(near), own));
+  // (A leader on another machine names one there without that machine in front.)
+  const t = everyThread().find((x) => x.id === appId(macOf(near), own)) ?? everyThread().find((x) => macOf(x.id) === macOf(near) && idOnMachine(x.id) === own);
   return t && called(t);
+};
+/** Where a thread is, when that needs saying: a project's leader is on its project's machine, whichever Mac reaches it. */
+export const threadPlace = (id: string) => {
+  const a = agentOf(id);
+  return a && !isLocalSlug(a.machine) ? machineName(a.machine) : several() ? macNameOf(id) : undefined;
 };
 /** Each Mac's General thread. The app shows them as one Inbox. */
 export const generals = computed(() => threads().filter((t) => t.kind === "general"));
@@ -661,11 +680,14 @@ const crew = computed(() => {
   const swarmKey = (a: Agent) => `${machineKey(a.machine!)}/${a.swarm!.id}`;
   const leads = new Map(all.filter((a) => a.swarm && !isMember(a)).map((a) => [swarmKey(a), a.id]));
   const byMac = new Map<string, ThreadRow[]>();
-  for (const t of threads()) byMac.set(macOf(t.id), [...(byMac.get(macOf(t.id)) ?? []), t]);
+  const shown = new Map(threads().map((t) => [agentKey(t.id), t.id]));
+  const one = (id: string) => shown.get(agentKey(id)) ?? id;
+  for (const t of everyThread()) byMac.set(macOf(t.id), [...(byMac.get(macOf(t.id)) ?? []), t]);
   for (const a of all) {
     const lead = isMember(a) ? leads.get(swarmKey(a)) : undefined;
     // (Without a Shepherd on its Mac there is no thread to stand under: it is listed.)
-    const at = lead ? undefined : isManaged(a.id) ? threadFor(a, byMac.get(macOf(a.id)) ?? []) : undefined;
+    const its = lead ? undefined : isManaged(a.id) ? threadFor(a, byMac.get(macOf(a.id)) ?? []) : undefined;
+    const at = its && { home: one(its.home), also: its.also && one(its.also) };
     if (lead) put(lead, a);
     else if (at) {
       workers.push(a);
@@ -686,7 +708,7 @@ export const crewGroups = (id: string | undefined) => groupCrew(crewOf(id).filte
 /** Whoever gets to know the project of this thread now. */
 export const surveying = (thread: string) => Object.values(agentsById()).filter((a) => a.look?.survey && !a.look.done && macOf(a.id) === macOf(thread) && (a.by === thread || a.by === ownId(thread)));
 /** On the Mac `near` is on: a worker by its own id, or its first characters. */
-export const workerWith = (near: string, own: string) => agentsById()[appId(macOf(near), own)] ?? Object.values(agentsById()).find((a) => macOf(a.id) === macOf(near) && ownId(a.id).startsWith(own));
+export const workerWith = (near: string, own: string) => agentsById()[appId(macOf(near), own)] ?? Object.values(agentsById()).find((a) => macOf(a.id) === macOf(near) && (ownId(a.id).startsWith(own) || idOnMachine(a.id).startsWith(own)));
 /** The thread (or coordinator) a worker stands under. */
 export const crewHome = (id: string | undefined) => (id ? crew().home.get(id) : undefined);
 export const workerCount = () => crew().workers.length;

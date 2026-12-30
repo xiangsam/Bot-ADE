@@ -895,6 +895,7 @@ const ZH: Record<string, string> = {
   "Dream": "做梦",
   "the main chat": "主对话",
   "Question from %{name}": "来自 %{name} 的提问",
+  "#%{project} is led from %{on} now": "#%{project} 现在由 %{on} 上的线程负责",
   "From %{name}": "来自 %{name}",
   "Passed to %{name}": "已转交 %{name}",
   "No answer from %{name}": "没有答复：%{name}",

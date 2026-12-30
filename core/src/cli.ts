@@ -264,7 +264,7 @@ function call(m: string, p: Record<string, unknown>): Promise<unknown> {
       sock.destroy();
       reject(new Error("ADE didn't answer in time."));
     });
-    sock.once("connect", () => sock.write(JSON.stringify({ id: 1, m, p }).replace(/[\u2028\u2029]/g, (c) => (c === "\u2028" ? "\\u2028" : "\\u2029")) + "\n"));
+    sock.once("connect", () => sock.write(JSON.stringify({ id: 1, m, p, from: process.env.HC_TERMINAL_ID }).replace(/[\u2028\u2029]/g, (c) => (c === "\u2028" ? "\\u2028" : "\\u2029")) + "\n"));
     let answered = false;
     // One line, ended by "\n" only: readline also ends one at U+2028 and U+2029, which a reply may hold.
     const chunks: string[] = [];

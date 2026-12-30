@@ -410,6 +410,11 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 - **Routing:** `ade dispatch` into a project makes that project's thread if there is none and
   labels the worker with it. A worker's news goes to its project's thread, else to the thread
   that dispatched it, else to the main chat; of those, the first that is listening (else it waits).
+- **A leader on its project's machine** (v0.18.140): one thread for every Mac and phone. Its row's tooltip and its profile name
+  the machine; the phone says "on <machine>" for it. Its project is `buildbox:app` in the store (`rulesProject`) and shown as
+  `app` (`projectShown`), so a project of the same name on this Mac keeps its own thread, notes and instructions. When a thread
+  moves, the open chat and an unsent draft go along, with one toast. A chat there names its workers without the machine
+  (`agentCalled`).
 - **Across threads:** `ade threads`, `ade thread read <thread>` and `ade thread route --project
   <name> "<note>"`. A message the user sends to the main chat takes a `<shepherd-feed>` block before it
   (up to 4 threads active in the last 6 hours, under ~1,100 characters); the chat, Find, copy and

@@ -12,11 +12,16 @@ export interface Ask {
   from: string;
   to: string;
   question: string;
+  /** Who asked, when that is a thread on another computer (`from` is its address). */
+  asker?: string;
   /** The asked thread's name, for when it is gone by the time there is something to say. */
   name?: string;
   at: number;
   /** What goes back, once it is known: kept until it got there. */
   note?: string;
+  /** The same without its frame, for an asker on another computer, which puts its own around it. `none`: why there is none. */
+  body?: string;
+  none?: true;
   /** When it was typed in or queued: over once the asker's chat has it. */
   sent?: number;
   /** The other thread's chat had the question. */

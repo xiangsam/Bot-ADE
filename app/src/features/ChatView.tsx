@@ -29,7 +29,7 @@ import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
 import { NewsLine, ReportBody } from "./Report";
 import { newsRows, shapeOf, type NewsRow } from "../lib/report";
-import { botAgent, botThreads, openQuestion, stopAsk, selectedAgentId, agentFolders, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, fileUrl, showCopiedImage } from "../store";
+import { agentCalled, botAgent, botThreads, openQuestion, stopAsk, selectedAgentId, agentFolders, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, fileUrl, showCopiedImage } from "../store";
 import { codeActions, followLink, linkMenu, type LinkPress } from "./links";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
@@ -258,7 +258,7 @@ export function noteParts(text: string): { head: string; rest: string } {
 
 /** The thread a question or an answer came from, if it is still there (the main chat goes by its name). */
 export const askThread = (n: { name: string; thread?: string }) =>
-  n.thread ? agents().find((a) => a.id.startsWith(n.thread!))?.id : n.name === "the main chat" ? botAgent()?.id : undefined;
+  n.thread ? agentCalled(n.thread)?.id : n.name === "the main chat" ? botAgent()?.id : undefined;
 const askName = (name: string) => (name === "the main chat" ? tr("the main chat") : name);
 /** Words around a thread's name: Chinese takes no spaces between its own characters. */
 const named = (text: string, name: string) => tr(text, { name }).replace(/([\u4e00-\u9fff]) (?=[\u4e00-\u9fff])/g, "$1");
@@ -271,12 +271,10 @@ const threadLabel = (a: Agent) => (threadKind(a) === "project" ? `#${a.thread?.p
 /** A step that says something to the user by itself: never folded away with the others. */
 const staysInSight = (it: ChatItem) => !!dispatchOf(it) || !!routinesMade(it).length || !!keptIn(it).length || !!asksOf(it).length || !!passedBy(it).length || !!looksOf(it).length;
 
-/** A worker by its id, or by its first characters (a note's). */
-const workerWith = (id: string) => agentById(id) ?? agents().find((a) => a.id.startsWith(id));
 /** What a worker found, in the thread that had it looked into: its own words, whole, as the thread's reply would be; over
  * them whose they are. The question is right above, so it is only in the tooltip. */
 export function FoundAnswer(props: { id: string; found: Found; thread?: string; ts?: string }) {
-  const worker = computed(() => workerWith(props.found.id)?.id);
+  const worker = computed(() => agentCalled(props.found.id)?.id);
   const onLink = (e: LinkPress) => followLink(props.thread ?? botAgent()?.id ?? "", e, props.found.id);
   return (
     <View class="group min-w-0 gap-1.5" onContextMenu={copyMenu([["Copy Answer", props.found.answer, "Answer"]])}>
@@ -303,7 +301,7 @@ const surveying = (thread: string) => (threadKind(agentById(thread)) === "projec
 const NONE_AT_IT: Agent[] = [];
 /** The step that sent a worker to look: one line, with what it is at and for how long while it looks. Opens it. */
 export function LookLine(props: { look: LookPut }) {
-  const a = () => workerWith(props.look.worker);
+  const a = () => agentCalled(props.look.worker);
   const looking = () => !!a() && !a()!.look?.done && standingOf(a()!) !== "ended";
   const needs = () => looking() && standingOf(a()!) === "needs";
   const now = signal(Date.now());
@@ -373,7 +371,7 @@ export function PassedCard(props: { id: string; passed: Passed; ts?: string }) {
 }
 /** The same in the chat that sent it: one line, to whom and how it begins. Opens that thread. */
 export function PassedLine(props: { on: PassedOn }) {
-  const to = () => agentById(props.on.thread);
+  const to = () => agentCalled(props.on.thread);
   const head = () => named("Passed to %{name}", to() ? threadLabel(to()!) : props.on.project ? `#${props.on.project}` : props.on.title);
   return (
     <View
@@ -1736,7 +1734,7 @@ export const runsWith = (a: Agent | undefined): string =>
 
 /** A worker the bot dispatched, live: what it is, where it works, how it is doing; press to open it. */
 export function DispatchCard(props: { id: string }) {
-  const a = () => agentById(props.id);
+  const a = () => agentCalled(props.id);
   const state = () => {
     const x = a();
     if (!x) return "Archived";
@@ -1749,7 +1747,7 @@ export function DispatchCard(props: { id: string }) {
       role="button"
       focusable={!!a()}
       accessibilityLabel={`Worker ${a()?.title ?? ""}, ${state()}. Open`}
-      onPress={() => a() && select(props.id)}
+      onPress={() => a() && select(a()?.id ?? props.id)}
       class={`-ml-1.5 my-0.5 flex-row items-center gap-2.5 rounded-[8px] px-1.5 py-1.5 transition-colors duration-150 ${a() ? "hover:bg-hover active:bg-pressed" : "opacity-60"} focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <ProviderGlyph provider={a()?.provider ?? "shell"} size={14} active={!!a()} />
@@ -2570,7 +2568,7 @@ export function BotProfile(props: { agentId: string; empty?: boolean }) {
       {/* Which of its threads: the main chat is Shepherd itself; the others say what they keep to. */}
       <Text class="text-[13px] text-muted-foreground">
         {threadKind(agent()) === "project"
-          ? `#${agent()?.thread?.project ?? agent()?.title} · ${tr("on %{name}", { name: agent()?.providerLabel ?? tr("its CLI") })}`
+          ? `#${agent()?.thread?.project ?? agent()?.title} · ${tr("on %{name}", { name: agent()?.providerLabel ?? tr("its CLI") })}${isRemote(agent()) ? ` · ${machineName(agent()!.machine)}` : ""}`
           : threadKind(agent()) === "custom"
             ? `${agent()?.title ?? tr("Thread")} · ${tr("on %{name}", { name: agent()?.providerLabel ?? tr("its CLI") })}`
             : tr("Your personal bot, on %{name}", { name: agent()?.providerLabel ?? tr("its CLI") })}

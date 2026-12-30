@@ -11,7 +11,7 @@ import { crewLine, LIST_SECTIONS } from "../lib/crew";
 import { firstLine, listTime } from "../lib/format";
 import { macOf } from "../lib/ids";
 import { DEVICE } from "../platform/device";
-import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, dialing, flock, generals, heardAll, listed, machineName, macName, macNameOf, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, statusOf, threadRows, toast, workerCount, type Mac, type ThreadRow } from "../store";
+import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, dialing, flock, generals, heardAll, listed, machineName, macName, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, threadRows, toast, workerCount, type Mac, type ThreadRow, threadPlace } from "../store";
 import { TopFade } from "../ui/Fade";
 import { Falls, Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
 import type { Mood, Sprinkle } from "../ui/shepherd";
@@ -112,7 +112,7 @@ const threadIcon = (t: ThreadRow): IconName => (t.kind === "general" ? "tray" : 
 const threadKind = (t: ThreadRow) => (t.kind === "general" ? "Inbox" : t.kind === "project" ? "Project thread" : "Thread");
 
 /** Which Mac a thread is on, when that needs saying: the Inbox is all of theirs. */
-const threadMac = (t: ThreadRow) => (several() && !(t.kind === "general" && generals().length > 1) ? macNameOf(t.id) : undefined);
+const threadMac = (t: ThreadRow) => (t.kind === "general" && generals().length > 1 ? undefined : threadPlace(t.id));
 
 async function askNewThread(nav: Nav) {
   // Several Macs answer: which one makes it is the choice.

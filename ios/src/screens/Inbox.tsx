@@ -8,7 +8,7 @@ import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, macNameOf, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, threads, type ThreadRow } from "../store";
+import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, threads, type ThreadRow, threadPlace, workerWith } from "../store";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/kit";
 import { Bubble, Dot, DreamNote, PassedCard, TextButton, Waiting } from "../ui/parts";
@@ -23,7 +23,7 @@ import { type } from "../ui/type";
 
 const label = (t: ThreadRow) => (t.kind === "project" ? `#${agentOf(t.id)?.thread?.project ?? t.title}` : t.title);
 /** Who is at work, or waits: a Mac's Shepherd, or a thread (and its Mac, when there are several). */
-const who = (t: ThreadRow) => (t.kind === "general" ? shepherdOf(t.id) : several() ? `${label(t)} on ${macNameOf(t.id)}` : label(t));
+const who = (t: ThreadRow) => (t.kind === "general" ? shepherdOf(t.id) : threadPlace(t.id) ? `${label(t)} on ${threadPlace(t.id)}` : label(t));
 
 export function InboxTimeline(props: { id: string; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
   // The other threads, followed while the Inbox shows.
@@ -31,7 +31,7 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
   cleanup(() => followFeeds([]));
   const bubbles = computed(() =>
     inboxBubbles(
-      threads().map((t) => ({ id: t.id, title: t.kind === "general" ? "Inbox" : label(t), general: t.kind === "general", place: several() ? macNameOf(t.id) : undefined, idOf: (own: string) => appId(macOf(t.id), own), working: t.state === "working" || t.state === "starting" || t.state === "blocked", items: chats()[t.id] ?? [] })),
+      threads().map((t) => ({ id: t.id, title: t.kind === "general" ? "Inbox" : label(t), general: t.kind === "general", place: threadPlace(t.id), idOf: (own: string) => workerWith(t.id, own)?.id ?? appId(macOf(t.id), own), working: t.state === "working" || t.state === "starting" || t.state === "blocked", items: chats()[t.id] ?? [] })),
     ),
   );
   effect(() => {

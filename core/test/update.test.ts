@@ -14,10 +14,10 @@ import { appBundle, latestVersion, newer, sumFor, Updater } from "../src/update.
 const root = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "ade-update-"));
 const mac = process.platform === "darwin";
 
-function serve(files: Record<string, Buffer | string>, latest: string): Promise<{ url: string; server: Server }> {
+function serve(files: Record<string, Buffer | string>, latest: string | (() => string)): Promise<{ url: string; server: Server }> {
   const server = createServer((req, res) => {
     if (req.url === "/releases/latest") {
-      res.writeHead(302, { location: `https://example.invalid/owner/repo/releases/tag/v${latest}` });
+      res.writeHead(302, { location: `https://example.invalid/owner/repo/releases/tag/v${typeof latest === "string" ? latest : latest()}` });
       return res.end();
     }
     const body = files[req.url ?? ""];
@@ -76,6 +76,43 @@ test("update: the newest version is releases/latest's redirect; a check says whe
   } finally {
     server.close();
   }
+});
+
+test("update: with one known or downloaded, a newer one is still found, and what is downloaded is the newest", async () => {
+  let latest = "0.19.0";
+  const { url, server } = await serve({}, () => latest);
+  const u = new Updater("0.18.52", { releases: url, bundle: "/Applications/Shepherd.app", cacheDir: join(root, "c6") });
+  const seen: string[] = [];
+  try {
+    await u.check();
+    u.onChange = (s) => seen.push(`${s.status} ${s.latest}${s.looking ? " looking" : ""}`);
+    latest = "0.19.1";
+    await u.check();
+    assert.deepEqual(seen, ["available 0.19.0 looking", "available 0.19.1"], "the one known stays on offer meanwhile");
+    // Another came out before Update was pressed: that is the one asked for. (No checksum here: it goes no further.)
+    latest = "0.19.2";
+    assert.match((await u.download()).error!, /Shepherd 0\.19\.2's release has no checksum/);
+    // One is downloaded: it stays ready while none is newer, and gives way to one that is.
+    Object.assign(u as any, { staged: join(root, "c6", "stage-0.19.2", "Shepherd.app"), stagedVersion: "0.19.2" });
+    u.state = { ...u.state, status: "ready", latest: "0.19.2", error: undefined };
+    assert.deepEqual([(await u.check()).status, u.state.latest], ["ready", "0.19.2"]);
+    latest = "0.20.0";
+    // (Two at once look once.)
+    const [x, y] = await Promise.all([u.check(), u.check()]);
+    assert.deepEqual([x.status, y.latest], ["available", "0.20.0"]);
+    // That one can't be had (its files aren't there yet): the one downloaded can still go in.
+    mkdirSync((u as any).staged, { recursive: true });
+    const back = await u.download();
+    assert.deepEqual([back.status, back.latest], ["ready", "0.19.2"]);
+    assert.match(back.error!, /0\.20\.0's release has no checksum/);
+    await u.check();
+  } finally {
+    server.close();
+  }
+  // Out of reach: what is known stays on offer, with the reason beside it.
+  const off = await u.check();
+  assert.equal(off.status, "available");
+  assert.ok(off.error && !off.looking);
 });
 
 test("update: a release with no checksum for its DMG, or a DMG that doesn't match, is not installed", async () => {

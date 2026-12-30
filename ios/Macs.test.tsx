@@ -704,3 +704,16 @@ test("a worker a reply sent out stands as it does everywhere: waiting on a shell
   await app.press("Play a worker fails");
   await app.waitFor("label:Worker Cache warmer, Stopped with an error. Open");
 });
+
+test("a project's leader on a machine both Macs reach is one thread, said to be there, with its worker under it", async () => {
+  const app = await both();
+  await app.press("Play leader");
+  await app.waitFor("label:/^tools, Project thread on buildbox/");
+  expect(app.count("label:/^tools, Project thread/")).toBe(1);
+  expect(app.shows("label:/^tools, Project thread on buildbox.*1 worker/")).toBe(true);
+  await app.press("label:/^tools, Project thread/");
+  await app.waitFor("text:/Shepherd on buildbox/");
+  // Its chat names the worker as it is called there: the line opens it.
+  await app.press("label:/^Look(ing|ed) into it/");
+  await app.waitFor("text:/Sharpen the tools/");
+});

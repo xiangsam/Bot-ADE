@@ -704,7 +704,7 @@ function ThreadRow(props: { agent: () => Agent }) {
       focusable
       accessibilityLabel={`${a().title}, ${project() ? tr("Project thread") : tr("Thread")}, ${says()}${a().unread && cue() !== "unread" ? `, ${tr("New reply")}` : ""}`}
       accessibilityState={{ selected: selected() }}
-      tooltip={tip(`${project() ? `#${a().thread?.project ?? a().title}` : a().title} · ${threadAsks(a()) && a().state !== "error" ? tr("Waiting for your answer") : says()}`)}
+      tooltip={tip(`${project() ? `#${a().thread?.project ?? a().title}` : a().title}${isRemote(a()) ? ` · ${machineName(a().machine)}` : ""} · ${threadAsks(a()) && a().state !== "error" ? tr("Waiting for your answer") : says()}`)}
       onPress={() => {
         if (selected() && isListActive()) return focusComposer();
         setListActive(true);

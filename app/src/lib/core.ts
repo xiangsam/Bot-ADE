@@ -233,6 +233,8 @@ export interface Machine {
   relay?: { endpoint: string; useTls: boolean };
   /** Its core runs swarms (this Mac's always does; an older one there doesn't say so). */
   swarms?: boolean;
+  /** The leaders of its projects run there (a core before v0.18.140 has none). */
+  leaders?: true;
   /** Its core lets the browser pane reach its ports. */
   web?: boolean;
   /** Its core lets a swarm's workers run on the models allowed in Settings ▸ Swarms. */

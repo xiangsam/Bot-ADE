@@ -494,6 +494,7 @@ function Updates() {
     const s = u();
     if (!s) return "";
     if (!s.installable) return tr("This copy runs from source; it doesn't update itself.");
+    if (s.looking) return tr("Checking…");
     switch (s.status) {
       case "checking":
         return tr("Checking…");
@@ -511,16 +512,17 @@ function Updates() {
   };
   return (
     <Group title={tr("Updates")}>
-      <Row label={version() ? `Shepherd ${version()}` : "Shepherd"} detail={line()} warn={u()?.status === "error" ? u()!.error : undefined}>
+      <Row label={version() ? `Shepherd ${version()}` : "Shepherd"} detail={line()} warn={u()?.error}>
         <If when={u()?.installable}>
+          {/* A newer one may be out since the last was found: looking again is there beside it. */}
+          <If when={u()?.status !== "downloading"}>
+            <Button label={tr("Check for Updates")} size="small" disabled={u()?.status === "checking" || !!u()?.looking} onPress={() => void checkForUpdates()} />
+          </If>
           <If when={u()?.status === "ready"}>
             <Button label={tr("Restart to Update")} size="small" onPress={() => void installUpdate()} />
           </If>
           <If when={u()?.status === "available"}>
             <Button label={tr("Update")} size="small" onPress={() => void downloadUpdate()} />
-          </If>
-          <If when={u()?.status !== "ready" && u()?.status !== "available" && u()?.status !== "downloading"}>
-            <Button label={tr("Check for Updates")} size="small" disabled={u()?.status === "checking"} onPress={() => void checkForUpdates()} />
           </If>
         </If>
       </Row>

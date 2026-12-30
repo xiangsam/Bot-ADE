@@ -90,6 +90,7 @@ import {
   sending,
   statusOf,
   threadNamed,
+  threadPlace,
   threadWith,
   workerWith,
   surveying,
@@ -730,7 +731,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   const subtitle = () => {
     const a = agent();
     if (!a) return undefined;
-    const where = a.role === "bot" ? (several() ? `Shepherd on ${short(macNameOf(a.id), 18)}` : "Shepherd") : `${a.providerLabel} · ${short(machineName(a.machine), 16)}`;
+    const where = a.role === "bot" ? (threadPlace(a.id) ? `Shepherd on ${short(threadPlace(a.id)!, 18)}` : "Shepherd") : `${a.providerLabel} · ${short(machineName(a.machine), 16)}`;
     return `${where} · ${says(stands(a))}`;
   };
   // (A drop that is over in a moment changes nothing here: Row.tsx ▸ macAway. A machine's too.)

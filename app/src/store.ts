@@ -862,7 +862,7 @@ export function openLinkedFile(id: string, url: string, worker?: string): boolea
   const f = linkedFile(url);
   if (!f) return false;
   const a = agentsById()[id];
-  const its = worker?.includes(":") ? worker.slice(0, worker.indexOf(":")) : "local";
+  const its = worker?.includes(":") ? worker.slice(0, worker.indexOf(":")) : (a?.role === "bot" && a.machine) || "local";
   const far = (x: Agent) => ((x.machine ?? "local") === its ? 0 : isRemote(x) ? 2 : 1);
   const near = (list: Agent[]) => [...list].sort((x, y) => far(x) - far(y));
   let ids = [id];
@@ -1421,7 +1421,10 @@ const projectNotesSig = signal<Record<string, string>>({});
 async function openProjectTab(project: string, tab: WorkTab) {
   const t = untracked(botThreads).find((x) => rulesProject(x) === project);
   if (t) select(t.id);
-  else if (!(await createThread("", project))) return;
+  else {
+    const shown = projectShown(project);
+    if (!(await createThread("", shown, shown === project ? undefined : project.slice(0, -shown.length - 1)))) return;
+  }
   setWorkTab(tab);
   setWorkShown(true);
 }
@@ -1446,7 +1449,7 @@ export async function answerRule(project: string, id: string, answer: "add" | "n
     if (r && answer === "note") {
       // The pane covers the chat, and its toasts, in a small window: the note itself is shown.
       if (untracked(() => isWorkOver() && isWorkShown() && workTabSig() === "rules" && rulesProject(agentById(selectedAgentId() ?? "")) === project)) setWorkTab("memory");
-      else toast(tr("Kept in the notes of #%{project}", { project }), "info", { label: tr("Show"), run: () => void openProjectTab(project, "memory") });
+      else toast(tr("Kept in the notes of #%{project}", { project: projectShown(project) }), "info", { label: tr("Show"), run: () => void openProjectTab(project, "memory") });
     }
     // It failed and the card is back: pressed again, that is meant.
     if (!r) ruleAnsweredAt = 0;
@@ -1506,9 +1509,14 @@ export async function flushRules(project: string): Promise<boolean> {
   return ok;
 }
 
-/** The project a thread is for: a project's thread, or a topic named as a project (the core uses it as that). */
+/** A project as `rulesProject` names it, to show: without the machine in front. */
+export function projectShown(project: string): string {
+  const at = project.indexOf(":");
+  return at > 0 && machineBySlug(project.slice(0, at)) ? project.slice(at + 1) : project;
+}
+/** The project a thread is for (`buildbox:app` where its leader is on another machine): a project's thread, or a topic named as a project (the core uses it as that). */
 export function rulesProject(t: Agent | undefined): string | undefined {
-  if (threadKind(t) === "project") return t?.thread?.project;
+  if (threadKind(t) === "project") return t?.thread?.project && (isRemote(t) ? `${t.machine}:${t.thread.project}` : t.thread.project);
   const key = threadKind(t) === "custom" ? keyOf(t!.title) : "";
   return key && rulesSig()[key] ? key : undefined;
 }
@@ -2200,6 +2208,10 @@ export const botThreads = computed(() => {
     .sort((x, y) => y.activityMs - x.activityMs);
   return general ? [general, ...rest] : rest;
 });
+/** The agent a chat names by its id or its first characters. A leader on another machine writes them as they are there,
+ * without that machine in front. */
+export const agentCalled = (id: string): Agent | undefined =>
+  id ? (agentById(id) ?? agents().find((a) => a.id.startsWith(id)) ?? (id.includes(":") ? undefined : agents().find((a) => isRemote(a) && a.id.slice(a.id.indexOf(":") + 1).startsWith(id)))) : undefined;
 /** Shepherd's workers (dispatched, or handed over), but a swarm's own: its coordinator answers for it. */
 export const allWorkers = computed(() => agents().filter((a) => !a.role && a.provider !== "shell" && isManagedAgent(a) && !workerIn(a)));
 /** Whose each worker is, for all threads at once: every row of the sidebar asks. A worker answers to
@@ -2208,7 +2220,8 @@ export const allWorkers = computed(() => agents().filter((a) => !a.role && a.pro
 const workIndex = computed(() => {
   const all = botThreads();
   const byId = new Map(all.map((t) => [t.id, t]));
-  const byProject = new Map(all.filter((t) => threadKind(t) === "project").map((t) => [t.thread?.project ?? "", t]));
+  // (One of the same name on another machine is another project.)
+  const byProject = new Map(all.filter((t) => threadKind(t) === "project").map((t) => [rulesProject(t) ?? "", t]));
   const home = new Map<string, Agent>();
   const workers = new Map<string, Agent[]>();
   const put = (t: Agent, a: Agent) => {
@@ -2219,7 +2232,7 @@ const workIndex = computed(() => {
   for (const a of allWorkers()) {
     const project = projectOf(a);
     const by = a.by ? byId.get(a.by) : undefined;
-    const t = (project ? byProject.get(project) : undefined) ?? by ?? all[0];
+    const t = (project ? ((isRemote(a) ? byProject.get(`${a.machine}:${project}`) : undefined) ?? byProject.get(project)) : undefined) ?? by ?? all[0];
     if (!t) continue;
     home.set(a.id, t);
     put(t, a);
@@ -2301,8 +2314,8 @@ export const threadTitle = (a: Agent) => (threadKind(a) === "general" ? "Shepher
 
 /** A new thread, opened. A workspace's folder (`project`) makes (or opens) that project's thread;
  * so does a name that is one of the user's projects; anything else, a thread on that topic. */
-export async function createThread(title: string, project?: string) {
-  const a = await run("Couldn't make the thread", () => core.call<Agent>("threads.create", project ? { project } : { title: title.trim() || undefined }));
+export async function createThread(title: string, project?: string, machine?: string) {
+  const a = await run("Couldn't make the thread", () => core.call<Agent>("threads.create", project ? { project, ...(machine ? { machine } : {}) } : { title: title.trim() || undefined }));
   if (!a) return;
   putAgent(a);
   select(a.id);
@@ -3503,6 +3516,8 @@ export interface UpdateState {
   progress?: number;
   error?: string;
   checkedMs?: number;
+  /** Looking for a newer one still, while one is known or downloaded. */
+  looking?: true;
   /** False when the core doesn't run inside an installed Shepherd.app (a checkout). */
   installable: boolean;
 }
@@ -3520,7 +3535,7 @@ export async function checkForUpdates() {
 export async function downloadUpdate() {
   const s = await run("Couldn't download the update", () => core.call<UpdateState>("update.download"));
   if (s) updateSig.set(s);
-  if (s?.status === "error") toast(s.error ?? "Couldn't download the update", "error");
+  if (s?.error) toast(s.error, "error");
 }
 
 /** Put the downloaded release in place: Shepherd quits, and opens again as the new version. */
@@ -4054,6 +4069,15 @@ export function startStore() {
   // What the core did by itself (a worktree cleaned up).
   // A remote machine's notice comes named ("buildbox: …").
   core.on("notice", (d: { text: string; machine?: string; tone?: string }) => (d.tone === "error" ? toast(d.text, "error") : toast(d.text)));
+  // A project's thread went to live on its project's machine: what was open or typed here goes on there.
+  core.on("thread.moved", (d: { from: string; to: string; project: string; on: string }) => {
+    const text = untracked(() => draftOf(d.from));
+    if (text.trim()) setDraft(d.to, joined(untracked(() => draftOf(d.to)), text));
+    const files = untracked(() => attachmentsOf(d.from));
+    if (files.length) setAttachments(d.to, (l) => [...l, ...files]);
+    if (untracked(selectedId) === d.from) select(d.to);
+    toast(tr("#%{project} is led from %{on} now", { project: d.project, on: d.on }));
+  });
   core.on("update", (d: UpdateState) => updateSig.set(d));
   core.on("phone", (d: PhoneSettings) => phoneSig.set(d));
   core.on("macs", (d: MacsSettings) => macsSig.set(d));

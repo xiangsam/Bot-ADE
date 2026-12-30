@@ -80,8 +80,20 @@ export function remoteAgent(a: any, slug: string): any {
   if (obj(o.worktree)) out.worktree = { ...o.worktree, id: nsIf(slug, o.worktree.id) };
   // A queued message's images are files on that machine: placeholders here, never a local path.
   if (Array.isArray(o.queued)) out.queued = o.queued.map((q: any) => (obj(q) ? { ...q, images: arr(q.images).map(() => "") } : q));
-  // The bot lives on the Mac; a machine can't make one of its agents look like it.
-  if (out.role === "bot") delete out.role;
+  // Of Shepherd's threads only a project's leader lives on a machine (leaders.ts): nothing there can look like another.
+  const lead = obj(o.thread);
+  if (out.role === "bot" && lead?.kind === "project" && str(lead.project) && lead.project) out.thread = { kind: "project", project: lead.project };
+  else {
+    if (out.role === "bot") delete out.role;
+    delete out.thread;
+  }
+  // Its worker names it; one that a Mac's Shepherd started names that Mac.
+  if (str(o.by) && !o.by.startsWith("hub:")) {
+    out.by = ns(slug, o.by);
+    // (Taken over by the user, on whichever Mac.)
+    if (!o.managed) delete out.dispatched;
+  }
+  if (Array.isArray(o.asking)) out.asking = o.asking.filter(obj).map((x: any) => ({ ...x, ...(Array.isArray(x.workers) ? { workers: x.workers.filter(str).map((w: string) => ns(slug, w)) } : {}) }));
   const sw = obj(o.swarm);
   if (sw && str(sw.id) && str(sw.name)) out.swarm = { id: ns(slug, sw.id), name: sw.name, ...(sw.quiet === true ? { quiet: true } : {}), ...(str(sw.ask) ? { ask: sw.ask } : {}) };
   else delete out.swarm;

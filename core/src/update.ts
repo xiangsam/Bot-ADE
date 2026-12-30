@@ -21,6 +21,8 @@ export interface UpdateState {
   progress?: number;
   error?: string;
   checkedMs?: number;
+  /** Looking for a newer one still, while one is known (`available`) or downloaded (`ready`). */
+  looking?: true;
   /** False when this core doesn't run inside an installed Shepherd.app (a checkout): it can't update. */
   installable: boolean;
 }
@@ -68,7 +70,10 @@ export class Updater {
   state: UpdateState;
   onChange?: (s: UpdateState) => void;
   private dir: string;
+  /** The downloaded app, and its version. */
   private staged?: string;
+  private stagedVersion?: string;
+  private looking?: Promise<UpdateState>;
   private busy?: Promise<unknown>;
   private timer?: NodeJS.Timeout;
 
@@ -90,7 +95,7 @@ export class Updater {
   /** Look a while after start, then every 6 hours, while Settings allow it. */
   start(firstMs = 15_000, everyMs = 6 * 3600_000) {
     const tick = () => {
-      if (this.o.autoCheck?.() !== false && this.state.installable && this.state.status !== "downloading" && this.state.status !== "ready") void this.check().catch(() => {});
+      if (this.o.autoCheck?.() !== false && this.state.installable && this.state.status !== "downloading") void this.check().catch(() => {});
     };
     setTimeout(tick, firstMs).unref();
     this.timer = setInterval(tick, everyMs);
@@ -101,15 +106,23 @@ export class Updater {
     clearInterval(this.timer);
   }
 
+  /** Which release is newest. One known or downloaded already stays on offer meanwhile, and after when none is newer. */
   async check(): Promise<UpdateState> {
     if (this.busy) await this.busy.catch(() => {});
-    if (this.state.status === "ready") return this.state;
-    this.set({ status: "checking", error: undefined });
+    return this.look();
+  }
+  private look(): Promise<UpdateState> {
+    return (this.looking ??= this.lookNow().finally(() => (this.looking = undefined)));
+  }
+  private async lookNow(): Promise<UpdateState> {
+    const known = this.state.status === "available" || this.state.status === "ready";
+    this.set(known ? { looking: true, error: undefined } : { status: "checking", error: undefined });
     try {
       const latest = await latestVersion(this.o.releases ?? RELEASES);
-      this.set({ status: newer(latest, this.state.current) ? "available" : "current", latest, checkedMs: Date.now() });
+      const have = this.stagedVersion && !newer(latest, this.stagedVersion) ? this.stagedVersion : undefined;
+      this.set({ status: have ? "ready" : newer(latest, this.state.current) ? "available" : "current", latest: have ?? latest, looking: undefined, progress: undefined, checkedMs: Date.now() });
     } catch (e) {
-      this.set({ status: "error", error: (e as Error).message, checkedMs: Date.now() });
+      this.set({ ...(known ? {} : { status: "error" as const }), looking: undefined, error: (e as Error).message, checkedMs: Date.now() });
     }
     return this.state;
   }
@@ -124,7 +137,8 @@ export class Updater {
 
   private async fetchAndStage(): Promise<UpdateState> {
     if (!this.state.installable) throw new Error("This Shepherd doesn't run from an installed app, so it can't update itself.");
-    if (this.state.status !== "available" || !this.state.latest) await this.check();
+    // (The newest there is now, not the one found hours ago.)
+    await this.look();
     const v = this.state.latest;
     if (this.state.status !== "available" || !v) return this.state;
     const releases = this.o.releases ?? RELEASES;
@@ -175,12 +189,18 @@ export class Updater {
       const got_ = JSON.parse(readFileSync(join(app, "Contents", "Resources", "core", "version.json"), "utf8"))?.version;
       if (got_ !== v) throw new Error(`The app in the download is ${got_ ?? "of no version"}, not ${v}.`);
       rmSync(dmg, { force: true });
+      // (One downloaded before it goes.)
+      if (this.staged && this.staged !== app) rmSync(dirname(this.staged), { recursive: true, force: true });
       this.staged = app;
+      this.stagedVersion = v;
       this.set({ status: "ready", progress: 1 });
     } catch (e) {
       rmSync(dmg, { force: true });
       rmSync(stage, { recursive: true, force: true });
-      this.set({ status: "error", error: (e as Error).message, progress: undefined });
+      // (One downloaded before can still go in.)
+      const old = this.stagedVersion !== v && this.staged && existsSync(this.staged) ? this.stagedVersion : undefined;
+      if (!old) this.staged = this.stagedVersion = undefined;
+      this.set({ status: old ? "ready" : "error", ...(old ? { latest: old } : {}), error: (e as Error).message, progress: undefined });
     }
     return this.state;
   }
