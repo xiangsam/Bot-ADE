@@ -1142,6 +1142,66 @@ export const play = {
     state.agents = state.agents.map((x) => (x.id === "buildbox:b1" ? { ...x, state: "working" as const, workingSinceMs: Date.now() - 74_000, activity: "Unraveling…" } : x));
     emit("agents", { agents: state.agents, full: true });
   },
+  /** #app's project is being explored, begun by /explore. */
+  explore() {
+    play.look();
+    state.agents = state.agents.map((a) => (a.id === "1a2b3c4d-1111" ? ({ ...a, title: "Getting to know app", look: { question: "", survey: true } } as any) : a));
+    CHATS["bot-app"] = [{ id: "ex-u", kind: "user", text: "Hello", ts: new Date().toISOString() }] as any;
+    emit("agents", { agents: state.agents, full: true });
+    emit("chat.reset", { id: "bot-app", items: CHATS["bot-app"], more: 0 });
+  },
+  /** #app had something looked into: a worker is at it; then (`done`) its answer came. */
+  look(done = false) {
+    const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    const q = "How does syncing work?";
+    CHATS["bot-app"] = [
+      { id: "lk-u", kind: "user", text: q, ts: at(3) },
+      { id: "lk-t", kind: "tool", name: "Bash", title: "Look into it", detail: `/home/ade/.ade/bin/ade look "${q}"`, status: "done", result: JSON.stringify({ look: "1a2b3c4d-1111", question: q, note: "x" }, null, 2), ts: at(3) },
+      ...(done
+        ? [
+            { id: "lk-f", kind: "user", text: "[ADE] Worker “How does syncing work?” (1a2b3c4d, app) finished its turn. It looked into “How does syncing work?” and the user has its answer:\n\nThe app **polls** every five seconds and applies what changed since the last time ([sync.ts:41](/w/app/src/sync.ts:41)).\n\n- A change made here goes at once; if that fails, it waits in a queue on disk ([queue.ts:12](/w/app/src/queue.ts:12)).\n- Two changes to one item: the later one wins.\n\nI couldn't find what happens when the clock of one Mac is wrong.\n\n(The user reads this answer as it is. So don't repeat or sum it up. x)", ts: at(1) },
+            { id: "lk-q", kind: "assistant", text: "(nothing to report)", ts: at(1) },
+          ]
+        : []),
+    ] as any;
+    const bot = { role: "bot" as const, cwd: "/home/ade/.ade/bot", project: "bot" };
+    state.agents = [
+      ...state.agents.filter((a) => a.role !== "bot" && a.id !== "1a2b3c4d-1111"),
+      agent({ id: "bot", title: "Shepherd", ...bot, thread: { kind: "general" } }),
+      agent({ id: "bot-app", title: "app", ...bot, thread: { kind: "project", project: "app" } }),
+      agent({ id: "1a2b3c4d-1111", title: q, dispatched: true, by: "bot-app", workProject: "app", managed: true, project: "app", ...(done ? { state: "idle" as const, look: { question: q, done: true as const } } : { state: "working" as const, step: "Read sync.ts", workingSinceMs: Date.now() - 14_000, look: { question: q } }) } as any),
+    ];
+    emit("agents", { agents: state.agents, full: true });
+    emit("chat.reset", { id: "bot-app", items: CHATS["bot-app"], more: 0 });
+  },
+  /** The main chat passed work to #app, whose thread has it, and got word from “Release notes”. */
+  passed() {
+    const bot = { role: "bot" as const, cwd: "/home/ade/.ade/bot", project: "bot" };
+    const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    const long = "2026-12-30: the login page is down on test. The app itself is healthy; the check behind it asks another service, which times out.\n\nThe user chose option A: a lasting fix in a worktree of its own, tests run, and stop before merging:\n1. `auth.ts`: say which address failed, and with what.\n2. `server.ts`: answer from the cache when the other service is down.\n3. Run the tests, and report before anything is pushed.\n\nThe container is being rebuilt from #web meanwhile: leave that alone.";
+    const step = (id: string, thread: string, extra: object, text: string, min: number) => ({ id, kind: "tool", name: "Bash", title: "Pass it on", detail: `/home/ade/.ade/bin/ade thread send ${thread} "…"`, status: "done", result: JSON.stringify({ thread, title: "app", queued: false, kind: "project", ...extra, passed: text }, null, 2), ts: at(min) });
+    CHATS.bot = [
+      { id: "pb-u", kind: "user", text: "The login page on test is broken again, can you get it fixed for good?", ts: at(9) },
+      step("pb-t", "bot-app", { project: "app" }, long, 8) as any,
+      { id: "pb-r", kind: "assistant", text: "Passed to #app: a lasting fix, stopping before the merge.", ts: at(8) },
+      { id: "pb-n", kind: "user", text: "[From “Release notes”] The notes for 2.4 are ready to read.", ts: at(3) },
+      { id: "pb-r2", kind: "assistant", text: "The 2.4 notes are ready for you to read.", ts: at(2) },
+    ] as any;
+    CHATS["bot-app"] = [
+      { id: "pa-u", kind: "user", text: `[From the main chat] ${long}`, ts: at(8) },
+      { id: "pa-r", kind: "assistant", text: "On it. The check is in `auth.ts`, and it swallows the error: a worker is on the fix.", ts: at(7) },
+      { id: "pa-w", kind: "user", text: "[From “web”] [来自 #web] The gateway's address changed today.", ts: at(4) },
+      { id: "pa-r2", kind: "assistant", text: "Told the worker about the new address.", ts: at(3) },
+    ] as any;
+    state.agents = [
+      ...state.agents.filter((a) => a.role !== "bot"),
+      agent({ id: "bot", title: "Shepherd", ...bot, thread: { kind: "general" } }),
+      agent({ id: "bot-app", title: "app", ...bot, thread: { kind: "project", project: "app" } }),
+      agent({ id: "bot-web", title: "web", ...bot, thread: { kind: "project", project: "web" } }),
+      agent({ id: "bot-notes", title: "Release notes", ...bot, thread: { kind: "custom" } }),
+    ];
+    emit("agents", { agents: state.agents, full: true });
+  },
   /** The message the CLI held is in its transcript now. */
   writeHeld() {
     if (state.held) emit("chat.items", state.held);

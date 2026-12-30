@@ -17,6 +17,8 @@ import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
 import { clockTime, elapsed, fullTime, isDreamItem, workedFor } from "../lib/format";
 import { dreamtOf, foldDreams } from "../lib/dreams";
+import { foldFound, foundIn, looksOf, type Found, type LookPut } from "../lib/looks";
+import { passedBy, passedHead, passedNote, passedStart, type Passed, type PassedOn } from "../lib/passed";
 import { SaidBeside, ShepherdFace } from "./Greeting";
 import { isQuietReply, queuedText, quietRows, routineHead, routineNote, routinesMade, type QuietRow } from "../lib/routines";
 import { QuietChecks, RoutineCard } from "./BotHub";
@@ -27,7 +29,7 @@ import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
 import { NewsLine, ReportBody } from "./Report";
 import { newsRows, shapeOf, type NewsRow } from "../lib/report";
-import { botAgent, openQuestion, stopAsk, selectedAgentId, agentFolders, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, fileUrl, showCopiedImage } from "../store";
+import { botAgent, botThreads, openQuestion, stopAsk, selectedAgentId, agentFolders, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, fileUrl, showCopiedImage } from "../store";
 import { codeActions, followLink, linkMenu, type LinkPress } from "./links";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
 import { showBlock } from "./Arch";
@@ -266,6 +268,129 @@ export const askHead = (n: { kind: "question" | "answer" | "none"; name: string 
 /** A thread as its chat is called. */
 const threadLabel = (a: Agent) => (threadKind(a) === "project" ? `#${a.thread?.project ?? a.title}` : threadKind(a) === "general" ? tr("the main chat") : a.title);
 
+/** A step that says something to the user by itself: never folded away with the others. */
+const staysInSight = (it: ChatItem) => !!dispatchOf(it) || !!routinesMade(it).length || !!keptIn(it).length || !!asksOf(it).length || !!passedBy(it).length || !!looksOf(it).length;
+
+/** A worker by its id, or by its first characters (a note's). */
+const workerWith = (id: string) => agentById(id) ?? agents().find((a) => a.id.startsWith(id));
+/** What a worker found, in the thread that had it looked into: its own words, whole, as the thread's reply would be; over
+ * them whose they are. The question is right above, so it is only in the tooltip. */
+export function FoundAnswer(props: { id: string; found: Found; thread?: string; ts?: string }) {
+  const worker = computed(() => workerWith(props.found.id)?.id);
+  const onLink = (e: LinkPress) => followLink(props.thread ?? botAgent()?.id ?? "", e, props.found.id);
+  return (
+    <View class="group min-w-0 gap-1.5" onContextMenu={copyMenu([["Copy Answer", props.found.answer, "Answer"]])}>
+      <View
+        role={worker() ? "button" : undefined}
+        focusable={!!worker()}
+        accessibilityLabel={`${tr("From the code")}: ${props.found.question}${worker() ? `. ${tr("Open the worker")}` : ""}`}
+        tooltip={tip([props.found.question, fullTime(props.ts)].filter(Boolean).join("\n"))}
+        onPress={() => worker() && select(worker()!)}
+        class={`-ml-1.5 flex-row items-center gap-1.5 self-start rounded-[6px] px-1.5 py-0.5 ${worker() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
+      >
+        <Icon name="search" size={12} tint={tint("faint")} />
+        <Text class="text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{[tr("From the code"), clockTime(props.ts)].filter(Boolean).join(" · ")}</Text>
+      </View>
+      <TextView markdown={props.found.answer} selectable links="report" onLinkPress={onLink} {...linkMenu()} codeBlockActions={codeActions()} classes={markdownClasses(chatTextClass())} />
+      <View class={`-ml-1.5 flex-row items-center ${HOVER_ONLY}`}>
+        <IconButton icon="copy" label={tr("Copy Answer")} size="small" tone="muted" onPress={() => copy(props.found.answer, "Answer")} />
+      </View>
+    </View>
+  );
+}
+/** Whoever gets to know this thread's project now: begun by itself or by /explore, so no step of the thread's says so. */
+const surveying = (thread: string) => (threadKind(agentById(thread)) === "project" ? agents().filter((a) => a.look?.survey && !a.look.done && a.by === thread) : NONE_AT_IT);
+const NONE_AT_IT: Agent[] = [];
+/** The step that sent a worker to look: one line, with what it is at and for how long while it looks. Opens it. */
+export function LookLine(props: { look: LookPut }) {
+  const a = () => workerWith(props.look.worker);
+  const looking = () => !!a() && !a()!.look?.done && standingOf(a()!) !== "ended";
+  const needs = () => looking() && standingOf(a()!) === "needs";
+  const now = signal(Date.now());
+  effect(() => {
+    if (!looking()) return;
+    const t = setInterval(() => now.set(Date.now()), 1000);
+    return () => clearInterval(t);
+  });
+  const head = () => tr(props.look.survey ? (looking() ? "Getting to know the project" : "Got to know the project") : looking() ? "Looking into it" : "Looked into it");
+  const at = () => (needs() ? tr("Needs you") : looking() ? [doingNow(a()), a()!.workingSinceMs ? elapsed(now() - a()!.workingSinceMs!) : ""].filter(Boolean).join(" · ") : "");
+  return (
+    <View
+      role={a() ? "button" : undefined}
+      focusable={!!a()}
+      accessibilityLabel={`${head()}${props.look.question ? `: ${props.look.question}` : ""}${a() ? `. ${tr("Open the worker")}` : ""}`}
+      onPress={() => a() && select(a()!.id)}
+      tooltip={tip(props.look.question)}
+      class={`-mx-1.5 min-h-[24px] flex-row items-center gap-2 rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 ${a() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <If when={looking() && !needs()} else={<Icon name="search" size={12} tint={tint("faint")} />}>
+        <Spinner size={12} role="faint" />
+      </If>
+      <Text class="shrink-0 text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{head()}</Text>
+      <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{props.look.question}</Text>
+      <Text class={`max-w-[40%] shrink-0 text-[12px] ${needs() ? "text-warning-text" : "text-faint"}`} style={{ numberOfLines: 1, fontVariant: ["tabular-nums"] }}>{at()}</Text>
+    </View>
+  );
+}
+
+/** The thread a message was passed on by, by the name it had ("": the main chat). */
+const passedFrom = (name: string) =>
+  name ? (botThreads().find((t) => threadKind(t) === "project" && (t.title === name || t.thread?.project === name.toLowerCase())) ?? botThreads().find((t) => t.title === name)) : botAgent();
+/** What another thread passed on: a card with that thread's name on it, on the side the threads speak from, as the user
+ * didn't write it. Its first lines, the rest a press away. `ts` under the pointer. */
+export function PassedCard(props: { id: string; passed: Passed; ts?: string }) {
+  const from = computed(() => passedFrom(props.passed.name)?.id);
+  const label = () => { const a = from() ? agentById(from()!) : undefined; return a ? threadLabel(a) : props.passed.name || tr("the main chat"); };
+  const head = () => named("From %{name}", label());
+  const start = computed(() => passedStart(props.passed.text));
+  const open = () => !!expanded()[`passed:${props.id}`];
+  return (
+    <View class="max-w-[86%] self-start overflow-hidden rounded-[14px] border border-border bg-muted" onContextMenu={copyMenu([["Copy Message", props.passed.text, "Message"]])}>
+      <View
+        role={from() ? "button" : undefined}
+        focusable={!!from()}
+        accessibilityLabel={`${head()}${from() ? `. ${tr("Open the thread")}` : ""}`}
+        tooltip={tip([from() ? tr("Open the thread") : "", fullTime(props.ts)].filter(Boolean).join(" · "))}
+        onPress={() => from() && select(from()!)}
+        class={`flex-row items-center gap-2 px-3.5 pb-1.5 pt-2 ${from() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
+      >
+        <Icon name="passed" size={13} tint={tint("muted-foreground")} />
+        <Text class="min-w-0 flex-1 text-[12px] font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>{head()}</Text>
+        <Text class="shrink-0 text-[11px] text-faint">{clockTime(props.ts) ?? ""}</Text>
+      </View>
+      <View class="px-3.5 pb-2.5">
+        <Text class={`select-text ${chatTextClass()} text-foreground`}>
+          <InlineCode text={open() ? props.passed.text : (start() ?? props.passed.text)} />
+        </Text>
+        <If when={start()}>
+          <View class="-ml-1 flex-row pt-1">
+            <TextAction label={tr(open() ? "Show Less" : "Show All")} onPress={() => toggle(`passed:${props.id}`)} />
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}
+/** The same in the chat that sent it: one line, to whom and how it begins. Opens that thread. */
+export function PassedLine(props: { on: PassedOn }) {
+  const to = () => agentById(props.on.thread);
+  const head = () => named("Passed to %{name}", to() ? threadLabel(to()!) : props.on.project ? `#${props.on.project}` : props.on.title);
+  return (
+    <View
+      role={to() ? "button" : undefined}
+      focusable={!!to()}
+      accessibilityLabel={`${head()}: ${passedHead(props.on.text)}${to() ? `. ${tr("Open the thread")}` : ""}`}
+      onPress={() => to() && select(to()!.id)}
+      tooltip={tip(props.on.text)}
+      class={`-mx-1.5 min-h-[24px] flex-row items-center gap-2 rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 ${to() ? "hover:bg-hover active:bg-pressed" : ""} focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <Icon name="passed" size={12} tint={tint("faint")} />
+      <Text class="max-w-[45%] shrink-0 text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>{head()}</Text>
+      <Text class="min-w-0 flex-1 text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{passedHead(props.on.text)}</Text>
+    </View>
+  );
+}
+
 /** A question put to another thread: whom, what, and how it stands. Opens that thread at it. */
 export function AskLine(props: { ask: Asked }) {
   const a = () => agentById(props.ask.thread);
@@ -378,6 +503,8 @@ export function UserRow(props: { agent?: string; to?: string; item: () => Extrac
       items.push({ type: "separator" }, { label: a.provider === "claude" ? "Go Back to Before This Message…" : "Go Back to Before This Message", disabled: (a.state !== "idle" && a.state !== "done") || !!rewindingTo(a.id) || agentOffline(a), onSelect: () => void rewindTo(a.id, props.item().id) });
     Menu.popup(items, e.pagePosition);
   };
+  /** Another thread's words, in one of Shepherd's own chats. */
+  const passed = computed(() => (props.agent && agentById(props.agent)?.role === "bot" ? passedNote(props.item().text) : undefined));
   const shots = () => props.item().imagePaths ?? [];
   // The files sent with it: chips above the bubble, as the composer showed them, not their paths.
   // What it answers (a reply from the Inbox) is a quote block, not "> …".
@@ -393,7 +520,9 @@ export function UserRow(props: { agent?: string; to?: string; item: () => Extrac
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
     <If when={!isDreamItem(props.item())} else={<View class={`${COLUMN()} py-2`}><DreamNote line={dreamtOf(props.item())?.line ?? ""} live={!!dreamtOf(props.item())?.live} ts={props.item().ts} /></View>}>
+    <If when={!foundIn(props.item())} else={<View class={`${COLUMN()} py-2`}><FoundAnswer id={props.item().id} found={foundIn(props.item())!} thread={props.agent} ts={props.item().ts} /></View>}>
     <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
+    <If when={!passed()} else={<View class={`${COLUMN()} py-2`}><PassedCard id={props.item().id} passed={passed()!} ts={props.item().ts} /></View>}>
     <If when={!isBoardItem(props.item())} else={<View class={`${COLUMN()} py-2`}><BoardNote agent={props.agent} item={props.item} /></View>}>
     <View class={`${COLUMN()} group items-end gap-1 py-2`}>
       <If when={props.item().swarm?.kind === "start"}>
@@ -431,6 +560,8 @@ export function UserRow(props: { agent?: string; to?: string; item: () => Extrac
         <UserActions agent={props.agent!} item={props.item} copied={own() ? said() : undefined} />
       </If>
     </View>
+    </If>
+    </If>
     </If>
     </If>
     </If>
@@ -1181,6 +1312,8 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
     <If when={!routinesMade(props.item()).length} else={<View class={`${COLUMN()} py-0.5`}><Each of={routinesMade(props.item())} key={(r) => r.id}>{(r) => <RoutineCard made={r()} here={props.agent} />}</Each></View>}>
     <If when={!keptIn(props.item()).length} else={<View class={`${COLUMN()} py-0.5`}><Each of={keptIn(props.item())} key={(k) => k.id}>{(k) => <KeptLine kept={k()} />}</Each></View>}>
     <If when={!asksOf(props.item()).length} else={<AskRows agent={props.agent} item={props.item()} />}>
+    <If when={!looksOf(props.item()).length} else={<View class={`${COLUMN()} py-0.5`}><Each of={looksOf(props.item())} key={(l) => l.worker}>{(l) => <LookLine look={l()} />}</Each></View>}>
+    <If when={!passedBy(props.item()).length} else={<View class={`${COLUMN()} py-0.5`}><Each of={passedBy(props.item())} key="index">{(p) => <PassedLine on={p()} />}</Each></View>}>
     <View class={`${COLUMN()} py-[2px]`}>
       <View class="max-w-full flex-row items-center gap-1 self-start">
       <View
@@ -1274,6 +1407,8 @@ export function ToolRow(props: { agent: string; item: () => Extract<ChatItem, { 
         </View>
       </If>
     </View>
+    </If>
+    </If>
     </If>
     </If>
     </If>
@@ -1729,7 +1864,7 @@ const foldsSeen = new WeakMap<ChatItem, { head?: Fold; rest?: Fold; tail?: Fold 
 export function foldsOf(items: readonly ChatItem[], live: boolean, opened: Record<string, boolean>, forced: Set<number> = new Set()): Map<number, Fold> {
   const out = new Map<number, Fold>();
   // A dispatched worker's card, or a workflow's, stays in sight: it ends a stretch instead of folding into it.
-  const isStep = (it: ChatItem) => (it.kind === "tool" && !dispatchOf(it) && !routinesMade(it).length && !keptIn(it).length && !asksOf(it).length && !it.workflow) || it.kind === "thinking";
+  const isStep = (it: ChatItem) => (it.kind === "tool" && !staysInSight(it) && !it.workflow) || it.kind === "thinking";
   for (let i = 0; i < items.length; ) {
     if (!isStep(items[i])) {
       i++;
@@ -1919,7 +2054,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // As shown: a turn that just ended still counts as working a moment (see `shownState`).
   const agentState = computed(() => shownState(agent()));
   // (A dream's turn is one row.)
-  const items = computed(() => foldDreams(chatOf(props.agentId), agentState() === "working" || agentState() === "starting"));
+  const items = computed(() => foldFound(foldDreams(chatOf(props.agentId), agentState() === "working" || agentState() === "starting")));
   // Mark the rows present when the view opens as entered: only new ones animate.
   for (const it of items()) entered.add(it.id);
   let list: ListRef | undefined;
@@ -2100,8 +2235,8 @@ export function ChatView(props: { agentId: string; inset?: number }) {
   // Where each reply ends: the actions under it (copy, retry, more), as Alma has them.
   const replies = computed(() => replyEnds(items(), turnOpen(), agent()?.cwd));
   // Shepherd's: a worker's note and the reply it brought are one.
-  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!keptIn(it).length || !!asksOf(it).length) : NO_NEWS));
-  const checks = computed(() => (agent()?.role === "bot" ? quietRows(items(), turnOpen(), (it) => !!dispatchOf(it) || !!routinesMade(it).length || !!keptIn(it).length || !!asksOf(it).length) : NO_CHECKS));
+  const news = computed(() => (agent()?.role === "bot" ? newsRows(items(), turnOpen(), staysInSight) : NO_NEWS));
+  const checks = computed(() => (agent()?.role === "bot" ? quietRows(items(), turnOpen(), staysInSight) : NO_CHECKS));
   const current = signal(-1);
   const show = (k: number) => {
     const m = matches();
@@ -2311,6 +2446,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
               )}
             </Each>
             <LiveActivity agentId={props.agentId} />
+            <Each of={surveying(props.agentId)} key={(a) => a.id}>{(a) => <View class={`${COLUMN()} py-0.5`}><LookLine look={{ worker: a().id, question: "", survey: true }} /></View>}</Each>
             <Each of={queuedOf(props.agentId)} key={(m) => m.key}>
               {(m) => <QueuedRow agentId={props.agentId} item={m()} to={agent()?.providerLabel ?? "the agent"} />}
             </Each>
@@ -2479,7 +2615,7 @@ export function replyEnds(items: readonly ChatItem[], working: boolean, cwd = ""
     if (last < 0) return;
     const before = start > 0 ? items[start - 1] : undefined;
     // An [ADE] note is Shepherd speaking, not a prompt to send again.
-    const prompt = before?.kind === "user" && !isAdeNote(before.text) && !isDreamItem(before) && !before.swarm ? before : undefined;
+    const prompt = before?.kind === "user" && !isAdeNote(before.text) && !isDreamItem(before) && !passedNote(before.text) && !before.swarm ? before : undefined;
     const hit = replyCache.get(items[last]);
     if (hit && hit.reply.prompt === prompt && hit.reply.latest === latest && hit.span.length === last + 1 - start && hit.span.every((x, k) => x === items[start + k])) {
       out.set(last, hit.reply);

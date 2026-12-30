@@ -424,6 +424,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "cli.decisionsRead": { route: "L", cli: true },
   "cli.routine": { route: "L", cli: true },
   "cli.memory": { route: "L", cli: true },
+  "cli.look": { route: "L", cli: true },
   "cli.today": { route: "L", cli: true },
   "memory.changes": LOCAL,
   "memory.undo": LOCAL,
@@ -432,7 +433,7 @@ export const METHODS: Record<string, MethodSpec> = table({
   "bot.overview": F({ cli: true, reply: idEntries }),
   "cli.dispatch": M({
     cli: true,
-    keep: ["repo", "scratch", "task", "worktree", "branch", "base", "provider", "model", "title", "profileEffort"],
+    keep: ["repo", "scratch", "task", "worktree", "branch", "base", "provider", "model", "title", "profileEffort", "read"],
     reply: (r, slug) => (obj(r) && str(r.id) ? { ...r, id: ns(slug, r.id), machine: slug } : r),
   }),
   "cli.message": I({ cli: true, prefix: true }),

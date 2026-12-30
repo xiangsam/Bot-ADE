@@ -128,7 +128,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     "swarm.remove": (p) => mgr.swarms.remove(mgr.swarms.need(String(p.id)), String(p.name)),
     "agents.search": (p) => mgr.search(String(p.q ?? "")),
     "cli.search": (p) => mgr.searchSaid(p ?? {}),
-    "agents.queue": (p, c) => (wrote(c, p.id), sends.run(String(p.id), p.mid, () => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" }))),
+    "agents.queue": (p, c) => (/^\s*\/explore\b/.test(String(p.text ?? "")) && mgr.exploring?.(String(p.id), String(p.text)) ? mgr.send(String(p.id), String(p.text)).then(() => ({ already: true })) : (wrote(c, p.id), sends.run(String(p.id), p.mid, () => mgr.queueMessage(String(p.id), String(p.text ?? ""), strings(p.images), { feed: c.via === "app" })))),
     "agents.unqueue": (p) => mgr.unqueue(String(p.id), String(p.key)),
     "agents.sendQueued": (p, c) => (user(c), mgr.sendQueuedNow(String(p.id), String(p.key))),
     "agents.pin": (p) => mgr.pin(String(p.id), !!p.pinned),
@@ -231,7 +231,8 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
     // What "/" offers in an agent's composer: the CLI's built-ins, skills and custom commands.
     "agents.commands": (p) => {
       const a = mgr.list().find((x) => x.id === p.id);
-      return a ? slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider), a.provider === "pi" ? piCommandsFile(a.id) : undefined) : [];
+      const own = a?.thread?.kind === "project" ? [{ name: "explore", description: "Get to know this project anew: its code, its documents, and what was agreed", kind: "builtin" as const }] : [];
+      return a ? [...own, ...slashCommands(a.provider, a.cwd, undefined, mgr.usedCommands(a.provider), a.provider === "pi" ? piCommandsFile(a.id) : undefined).filter((c) => !own.length || c.name !== "explore")] : [];
     },
     // The personal bot, and what its `ade` command calls (see bot.ts and cli.ts).
     "bot.overview": () => mgr.overview(),
@@ -254,7 +255,7 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       if (!scratch && !cwd.startsWith("/")) throw new Error(`--repo must be an absolute path (got “${p.repo}”).`);
       // Its project's thread is made if needed, and the worker's news goes there. Only for the
       // bot on this Mac: a machine that runs a dispatch for the Mac's bot has no threads.
-      const project = c.via === "cli" && !scratch ? await mgr.dispatchThread(cwd) : undefined;
+      const project = c.via === "cli" && !scratch ? (p.read && typeof p.project === "string" ? p.project : await mgr.dispatchThread(cwd)) : undefined;
       // The effort is the user's: looked up from their profile here, whatever the request says.
       // On another machine, the Mac's hub sends the user's as profileEffort (its profiles are the Mac's).
       const level =
@@ -266,9 +267,11 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
             : undefined);
       // Pi's level is its thinking level (its mode), one of the levels Pi offers.
       const piLevel = provider === "pi" && level && MODES.pi?.options.some((m) => m.id === level) ? level : undefined;
+      // (A survey reads what the user told agents on this machine too.)
+      if (p.read === "survey" && typeof mgr.withSaid === "function") p = { ...p, task: await mgr.withSaid(String(p.task ?? ""), cwd) };
       const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project, provider === "pi" ? undefined : level, piLevel));
       if (c.via === "cli") mgr.noteAskWorker?.(o.dispatcher(p, c), a.id);
-      return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state, profile: p.profile, harness: provider, model: a.model };
+      return { id: a.id, title: a.title, folder: a.cwd, worktree: a.worktree ? { branch: a.worktree.branch } : undefined, state: a.state, profile: p.profile, harness: provider, model: a.model, ...(p.read ? { read: true } : {}) };
     },
     "cli.message": (p) => {
       const id = mgr.resolve(p.id);

@@ -8,6 +8,7 @@ import { tint } from "./theme";
 
 export type IconName =
   | "plus"
+  | "passed"
   | "paperclip"
   | "compose"
   | "sidebar"
@@ -213,6 +214,16 @@ const glyphs: Record<IconName, Draw> = {
   "chevron-left": (c) => line(c, [12, 5, 7, 10, 12, 15]),
   "chevron-down": (c) => line(c, [5, 8, 10, 13, 15, 8]),
   "chevron-up": (c) => line(c, [5, 12, 10, 7, 15, 12]),
+  // Handed on: down, then across to another (what one thread passes to the next).
+  passed: (c) => {
+    c.beginPath();
+    c.moveTo(4, 4);
+    c.lineTo(4, 8.4);
+    c.arcTo(4, 12, 7.6, 12, 3.6);
+    c.lineTo(16, 12);
+    c.stroke();
+    line(c, [12.2, 8.2, 16, 12, 12.2, 15.8]);
+  },
   "arrow-down": (c) => {
     line(c, [10, 4, 10, 16]);
     line(c, [5, 11, 10, 16, 15, 11]);

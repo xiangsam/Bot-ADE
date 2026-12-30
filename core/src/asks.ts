@@ -3,6 +3,8 @@
 // restart nor other messages in between lose it or mix it up.
 import type { ChatItem } from "./providers.ts";
 import { snippet } from "./bot.ts";
+import { lookIn } from "./looks.ts";
+import { isQuietReply } from "./routines.ts";
 
 export interface Ask {
   id: string;
@@ -94,7 +96,9 @@ function endOf(at: number, items: readonly Row[], resting: boolean): { state: "w
     if (turn.some((it) => it.kind === "system" && it.text === "Interrupted")) return { state: "stopped" };
     const steps = turn.findLastIndex((it) => it.kind === "tool");
     const words = turn.filter((it) => it.kind === "assistant" && !!it.text?.trim()).at(-1);
-    const said = words && { text: words.text!, item: words.id };
+    // (It had it looked into, and had nothing to add: the answer is what was found.)
+    const found = words && isQuietReply(words.text) ? lookIn(items[at]!.text) : undefined;
+    const said = words && { text: found?.answer ?? words.text!, item: words.id };
     if (said && turn.indexOf(words!) > steps) return { state: "said", said, theirs };
     if (last) return { state: "silent", ...(said ? { said } : {}) };
     begun ||= turn.length > 0;

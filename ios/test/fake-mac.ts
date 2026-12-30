@@ -276,6 +276,30 @@ export class FakeMac implements MacLink {
   }
 
   /** A reply streamed in two chunks, then the turn ends. */
+  /** #app had something looked into: a worker is at it, then its answer came. */
+  look(done = false) {
+    const q = "How does syncing work?";
+    const ts = new Date().toISOString();
+    const items = (done
+      ? [{ id: "lk3", kind: "user", text: `[ADE] Worker “${q}” (w9look00, app) finished its turn. It looked into “${q}” and the user has its answer:\n\nIt polls every five seconds.\n\n(The user reads this answer as it is. x)`, ts }, { id: "lk4", kind: "assistant", text: "(nothing to report)", ts }]
+      : [{ id: "lk1", kind: "user", text: q, ts }, { id: "lk2", kind: "tool", name: "Bash", title: "Look", detail: `ade look "${q}"`, status: "done", result: JSON.stringify({ look: "w9look00-1", question: q }), ts }]) as ChatItem[];
+    this.agents = [...this.agents.filter((a) => a.id !== "w9look00-1"), agent({ id: "w9look00-1", title: q, dispatched: true, managed: true, by: "bot2", workProject: "app", project: "app", activityMs: Date.now(), ...(done ? { state: "idle", look: { question: q, done: true } } : { state: "working", step: "Read sync.ts", look: { question: q } }) } as any)];
+    this.emit("agents", { agents: this.agents, full: true });
+    this.chats.bot2 = [...(this.chats.bot2 ?? []), ...items];
+    this.emit("chat.items", { id: "bot2", items });
+  }
+  /** #app has work from the main chat, and passed some of it on to the release notes. */
+  passed() {
+    const long = "The login page on test is down again.\n\nThe user chose option A: a lasting fix, stopping before the merge.\n1. Say which address failed.\n2. Answer from the cache meanwhile.\n3. Run the tests.\n4. Report before anything is pushed.";
+    const items = [
+      { id: "pa1", kind: "user", text: `[From the main chat] [From the main chat] ${long}`, ts: new Date().toISOString() },
+      { id: "pa2", kind: "tool", name: "Bash", title: "Pass it on", detail: "/Users/me/.ade/bin/ade thread send bot3 'x'", status: "done", result: JSON.stringify({ thread: "bot3", title: "Release notes", queued: false, passed: "Leave the login fix out of **today's** notes." }), ts: new Date().toISOString() },
+      { id: "pa3", kind: "tool", name: "Read", title: "Read auth.ts", detail: "auth.ts", status: "done", ts: new Date().toISOString() },
+      { id: "pa4", kind: "assistant", text: "A worker is on it.", ts: new Date().toISOString() },
+    ] as ChatItem[];
+    this.chats.bot2 = [...(this.chats.bot2 ?? []), ...items];
+    this.emit("chat.items", { id: "bot2", items });
+  }
   stream(id: string) {
     const rid = `r${Date.now()}`;
     this.#update(id, { state: "working", activity: "Thinking" });

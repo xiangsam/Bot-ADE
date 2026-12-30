@@ -573,6 +573,17 @@ export const threads = computed((): ThreadRow[] => {
   const rank = (k: ThreadRow["kind"]) => (k === "general" ? 0 : 1);
   return rows.sort((x, y) => rank(x.kind) - rank(y.kind) || (x.kind === "general" ? 0 : y.activityMs - x.activityMs));
 });
+const called = (t: ThreadRow) => ({ id: t.id, kind: t.kind, label: t.kind === "general" ? shepherdOf(t.id) : t.kind === "project" ? `#${t.project ?? t.title}` : t.title });
+/** On the Mac `near` is on: the thread of that name ("": the main chat), and the one with that id of its Mac's. */
+export const threadNamed = (near: string, name: string) => {
+  const its = threads().filter((t) => macOf(t.id) === macOf(near));
+  const t = name ? (its.find((x) => x.kind === "project" && (x.title === name || x.project === name.toLowerCase())) ?? its.find((x) => x.title === name)) : its.find((x) => x.kind === "general");
+  return t && called(t);
+};
+export const threadWith = (near: string, own: string) => {
+  const t = threads().find((x) => x.id === appId(macOf(near), own));
+  return t && called(t);
+};
 /** Each Mac's General thread. The app shows them as one Inbox. */
 export const generals = computed(() => threads().filter((t) => t.kind === "general"));
 export const isGeneral = (id: string | null | undefined) => {
@@ -670,7 +681,12 @@ const crew = computed(() => {
 });
 /** The agents under this one: a thread's workers (the Inbox: every Mac's main chat's), or a swarm's members. */
 export const crewOf = (id: string | undefined): Agent[] => (!id ? [] : isGeneral(id) ? generals().flatMap((g) => crew().under.get(g.id) ?? []) : (crew().under.get(id) ?? []));
-export const crewGroups = (id: string | undefined) => groupCrew(crewOf(id));
+/** (One that looked something up and has told its thread is behind that answer.) */
+export const crewGroups = (id: string | undefined) => groupCrew(crewOf(id).filter((a) => !a.look?.done || a.pinned || asksItself(a) || a.state === "working"));
+/** Whoever gets to know the project of this thread now. */
+export const surveying = (thread: string) => Object.values(agentsById()).filter((a) => a.look?.survey && !a.look.done && macOf(a.id) === macOf(thread) && (a.by === thread || a.by === ownId(thread)));
+/** On the Mac `near` is on: a worker by its own id, or its first characters. */
+export const workerWith = (near: string, own: string) => agentsById()[appId(macOf(near), own)] ?? Object.values(agentsById()).find((a) => macOf(a.id) === macOf(near) && ownId(a.id).startsWith(own));
 /** The thread (or coordinator) a worker stands under. */
 export const crewHome = (id: string | undefined) => (id ? crew().home.get(id) : undefined);
 export const workerCount = () => crew().workers.length;

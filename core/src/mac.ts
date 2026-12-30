@@ -110,6 +110,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     "cli.routine": (p) => mgr.routineCommand(p ?? {}),
     // What Shepherd was told to remember, and taking it back; what came of each day.
     "cli.memory": (p) => mgr.memoryCommand(p ?? {}),
+    "cli.look": (p) => mgr.look({ ...p, caller: mgr.agentOfTerminal(p?.caller) }),
     "memory.changes": () => mgr.memoryChanges(),
     "memory.undo": (p) => mgr.undoMemory(String(p?.id ?? "")),
     "today.get": () => mgr.days(),

@@ -87,6 +87,10 @@ Promise.all([
           <Control label="Play turns" run={() => emit("turns", { id: "buildbox:b1" })} />
           <Control label="Play remote working" run={play.remoteWorking} />
           <Control label="Play write held" run={play.writeHeld} />
+          <Control label="Play look" run={() => (play.look(), setTimeout(() => store.select("bot-app"), 50))} />
+          <Control label="Play explore" run={() => (play.explore(), setTimeout(() => store.select("bot-app"), 50))} />
+          <Control label="Play look done" run={() => play.look(true)} />
+          <Control label="Play passed" run={() => (play.passed(), setTimeout(() => store.select("bot"), 50))} />
           <Control label="Play all rest" run={play.allRest} />
           <Control label="Play git timeout" run={() => (state.fail["git.state"] = "timeout")} />
           <Control label="Play files timeout" run={() => (state.fail["files.read"] = "timeout")} />

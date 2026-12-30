@@ -5,7 +5,9 @@ import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, List, sa
 import { Input, MenuButton } from "nsh/base";
 import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { dreamtOf, foldDreams } from "../lib/dreams";
-import { DreamNote } from "../ui/parts";
+import { foldFound, foundIn, looksOf } from "../lib/looks";
+import { passedBy, passedHead, passedNote } from "../lib/passed";
+import { DreamNote, FoundHead, LookLine, PassedCard, PassedLine } from "../ui/parts";
 import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText, modeNow, modeText, modeWord, runningModes, runsModel } from "../lib/controls";
 import { foldChat, type Fold, type Folded } from "../lib/folds";
 import { macOf } from "../lib/ids";
@@ -87,6 +89,10 @@ import {
   sendMessage,
   sending,
   statusOf,
+  threadNamed,
+  threadWith,
+  workerWith,
+  surveying,
   stopping,
 } from "../store";
 import { Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
@@ -171,7 +177,7 @@ function ThinkingRow(props: { chat: string; item: () => Extract<ChatItem, { kind
 }
 
 /** A row of the chat: itself, or in a folded stretch the line over its steps and those that show. */
-function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Folded; ends: () => ReadonlySet<string> }) {
+function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Folded; ends: () => ReadonlySet<string>; onOpen?: (id: string) => void }) {
   // Computeds: the folds are worked out again on each streamed chunk, and a row whose own didn't change isn't drawn again.
   const at = computed(() => props.folded().of.get(props.item().id));
   const head = computed(() => !!at()?.head);
@@ -183,7 +189,7 @@ function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Fold
         <FoldRow chat={props.chat} fold={at()!.fold} />
       </If>
       <If when={!bare()}>
-        <If when={inside()} else={<Item chat={props.chat} item={props.item} last={props.ends().has(props.item().id)} />}>
+        <If when={inside()} else={<Item chat={props.chat} item={props.item} last={props.ends().has(props.item().id)} onOpen={props.onOpen} />}>
           {/* Under the line, on a rule from its glyph. */}
           <View class="ml-6 border-l border-line">
             <Item chat={props.chat} item={props.item} />
@@ -257,14 +263,16 @@ function ReplyFoot(props: { item: Extract<ChatItem, { kind: "assistant" }> }) {
   );
 }
 
-function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last reply. */ last?: boolean }) {
+function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last reply. */ last?: boolean; onOpen?: (id: string) => void }) {
   const it = () => props.item();
+  /** Another thread's words, in one of Shepherd's chats. */
+  const passed = () => (it().kind === "user" && agentOf(props.chat)?.role === "bot" ? passedNote((it() as { text: string }).text) : undefined);
   // The user's message, the one it answers apart.
   const said = () => splitQuote((it() as { text?: string }).text ?? "", !!(it() as { images?: number }).images);
   return (
     <>
       {/* A worker's news the Mac typed into a Shepherd thread: one quiet line. */}
-      <If when={it().kind === "user" && isAdeNote((it() as { text: string }).text)}>
+      <If when={it().kind === "user" && !foundIn(it() as any) && isAdeNote((it() as { text: string }).text)}>
         <View class="flex-row items-center gap-2 px-4 py-1">
           <Icon name="bolt" size={12} tint={tint("faint")} />
           <Text class={`${type.note} min-w-0 flex-1 text-muted-foreground`} style={{ numberOfLines: 1 }}>{noteHead((it() as { text: string }).text)}</Text>
@@ -288,7 +296,7 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
           </View>
         </View>
       </If>
-      <If when={it().kind === "user" && !isBoardItem(it() as any) && !isDreamItem(it() as any) && !isAdeNote((it() as { text: string }).text)}>
+      <If when={it().kind === "user" && !isBoardItem(it() as any) && !isDreamItem(it() as any) && !passed() && !isAdeNote((it() as { text: string }).text)}>
         <View class="items-end gap-1 px-4 py-1.5">
           <If when={(it() as { swarm?: unknown }).swarm}>
             <Text class={`${type.note} text-faint`}>Started a swarm</Text>
@@ -322,7 +330,31 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
       <If when={it().kind === "thinking"}>
         <ThinkingRow chat={props.chat} item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} />
       </If>
-      <If when={it().kind === "tool"}>
+      <Each of={looksOf(it() as any)} key={(l) => l.worker}>
+        {(l) => {
+          const w = () => workerWith(props.chat, l().worker);
+          const busy = () => !!w() && !w()!.look?.done && !["ended", "snoozed", "needs"].includes(stands(w()!).standing);
+          const asks = () => !!w() && !w()!.look?.done && stands(w()!).standing === "needs";
+          return <LookLine head={l().survey ? (busy() ? "Getting to know the project" : "Got to know the project") : busy() ? "Looking into it" : "Looked into it"} question={l().question} at={busy() ? w()!.step : undefined} busy={busy()} asks={asks()} onOpen={w() && props.onOpen ? () => props.onOpen!(w()!.id) : undefined} />;
+        }}
+      </Each>
+      <If when={foundIn(it() as any)}>
+        <View class="gap-1 px-4 py-1.5">
+          <FoundHead question={foundIn(it() as any)!.question} ts={it().ts} onOpen={workerWith(props.chat, foundIn(it() as any)!.id) && props.onOpen ? () => props.onOpen!(workerWith(props.chat, foundIn(it() as any)!.id)!.id) : undefined} />
+          <Markdown text={foundIn(it() as any)!.answer} class={type.body} />
+          <ReplyFoot item={{ id: it().id, kind: "assistant", text: foundIn(it() as any)!.answer }} />
+        </View>
+      </If>
+      <Each of={passedBy(it() as any)} key="index">
+        {(p) => {
+          const to = () => threadWith(props.chat, p().thread);
+          return <PassedLine to={to()?.label ?? (p().project ? `#${p().project}` : p().title)} text={passedHead(p().text)} onOpen={to() && props.onOpen ? () => props.onOpen!(to()!.id) : undefined} />;
+        }}
+      </Each>
+      <If when={passed()}>
+        <PassedCard from={threadNamed(props.chat, passed()!.name)?.label ?? (passed()!.name || "Shepherd")} text={passed()!.text} ts={it().ts} onOpen={threadNamed(props.chat, passed()!.name) && props.onOpen ? () => props.onOpen!(threadNamed(props.chat, passed()!.name)!.id) : undefined} />
+      </If>
+      <If when={it().kind === "tool" && !passedBy(it() as any).length && !looksOf(it() as any).length}>
         <ToolRow chat={props.chat} item={props.item as () => Tool} />
       </If>
       <If when={it().kind === "system"}>
@@ -630,7 +662,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   const agent = () => (isGeneral(props.id) ? agentOf(inboxThread(props.id)) : undefined) ?? agentOf(props.id);
   const inTurn = computed(() => ["working", "starting", "blocked"].includes(agent()?.state ?? ""));
   // (A dream's turn is one row.)
-  const items = computed(() => foldDreams(chats()[props.id] ?? [], inTurn()));
+  const items = computed(() => foldFound(foldDreams(chats()[props.id] ?? [], inTurn())));
   const folded = computed(() => foldChat(items(), inTurn(), (id) => !!expanded()[rowKey(props.id, `fold:${id}`)]));
   /** The last reply of each turn that is over. */
   const ends = computed(() => {
@@ -853,6 +885,10 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
             </Each>
           </View>
         </If>
+        {/* Its project being explored: begun by itself or by /explore, so no step of its own says so. */}
+        <Each of={surveying(props.id)} key={(a) => a.id}>
+          {(a) => <LookLine head="Getting to know the project" question="" at={a().step} busy={stands(a()).standing !== "needs"} asks={stands(a()).standing === "needs"} onOpen={props.onOpen ? () => props.onOpen!(a().id) : undefined} />}
+        </Each>
         {/* (Steps under way have their own line, with its spinner.) */}
         <If when={agent()?.state === "working" && agent()?.activity && !stepping() && !offline()}>
           <View class="flex-row items-center gap-2 px-4 py-2">
@@ -863,7 +899,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
           </View>
         }
       >
-        {(it) => <ChatRow chat={props.id} item={it} folded={folded} ends={ends} />}
+        {(it) => <ChatRow chat={props.id} item={it} folded={folded} ends={ends} onOpen={props.onOpen} />}
       </List>
       <Latest of={latest} />
       </If>

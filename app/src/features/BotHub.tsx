@@ -734,7 +734,7 @@ export function ProjectNotesView(props: { project: string }) {
     <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1" contentClass="gap-3 px-3 pb-6 pt-1">
       <View class="flex-row items-start gap-2 px-1">
         <Text class="min-w-0 flex-1 text-[12px] leading-[17px] text-muted-foreground">
-          {tr("What Shepherd knows about this project. It tells a worker only what its task needs. To change something, tell Shepherd.")}
+          {tr("What this project is for and what you agreed. Agreed lines go to every worker. To change something, tell Shepherd.")}
         </Text>
         <IconButton icon="refresh" label={tr("Reload")} size="small" tone="muted" disabled={loading()} onPress={() => void load()} />
       </View>

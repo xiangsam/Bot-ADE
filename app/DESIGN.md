@@ -479,6 +479,32 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   The Work pane shows "Last night: …" as one quiet muted line with the moon when that thread's last dream (within
   18 h) has a summary; the main chat's names the projects tidied when it had nothing of its own.
 
+## A project's thread leads its project
+
+- The user's decisions (2026-12-30): only the code is right about what is there now; **a worker always looks**, for a tiny question too, as exploring
+  fills the thread's conversation; nobody checks a worker's result again; the thread is the project's leader and has to know what was agreed
+  before it came. After pstack's `how`, `why`, `recall`, `session-pickup`, `attack-the-premise`, `correct` and `worker.md`, and Claude's Projects.
+- **`ade look "<question>"`** (`core/src/looks.ts`): the core picks the place (this Mac, else where the project's last worker ran), starts a worker that only
+  looks (it can't edit, and never asks) and wraps the question: as many steps as it needs, the code opened now, what it rests on, links to one to three places.
+  `--after <id>` goes back to that worker for 55 minutes, while its CLI's cache lasts; then a new one starts with the earlier answer. A tiny question takes about 25 s.
+- **The user reads the worker's own answer.** While it looks: one line, a spinner, "Looking into it", the question, its step and its time. Then, in that line's place, the answer whole, as a
+  reply, under "From the code · 14:32", which opens the worker. The thread adds a sentence only for what the worker couldn't know; "(nothing to report)" is left out.
+  "I'll have it looked into" is no news: one question, one notification. No answer (its CLI ended, archived, taken over, its machine silent) is said.
+- One that has told its answer leaves the Work pane and is put away after a day.
+- **The survey:** once for each project's thread, when the user first writes to it, and at any time with **`/explore`** in that thread (`/explore <machine>:<folder>` where it isn't known; a line in the chat while it runs). The notes are
+  copied to `~/.ade/bot/.dreams/explored/` before they are written anew. A worker reads both records, what the user told earlier agents there
+  (gathered in `~/.ade/surveys/` by the machine the worker runs on, so it is what was said there) and the project's documents, history and code, and brings what was agreed, each with where it holds and where not. The user's
+  own words count over any document. The thread writes ### Purpose, ### Agreed and ### Next, tells the user the main agreements to correct, and asks only what is open.
+- **Agreed goes with every task and look** (`withProjectRules`, 4,000 characters), beside the user's instructions: a worker sees no notes, and would assume. It says so when its work rests
+  on something none of the lines says. Notes hold no progress and nothing about how the code works.
+
+## What threads hand each other
+
+- `ade thread send` puts a message in another thread, in the user's place though they didn't write it. There it is a card on the threads' side, grey, with
+  a bent arrow and "From #app" (never the user's bubble); a long one shows its first lines and Show All. In the chat that sent it, one line: "Passed to #app" and how
+  it begins, never folded with the steps. A press on either opens the other thread. The phone has both (`lib/passed.ts`), its Inbox the card alone.
+- The bracketed mark is never shown, nor the sender's name again when Shepherd wrote it once more. Copy gives the words alone.
+
 ## Shepherd says hello
 
 - Its face at the top of its chats (`features/Greeting.tsx`) greets the user in the main chat: "Good morning", and how many agents

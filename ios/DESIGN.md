@@ -64,6 +64,8 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 | `Pick`, `PickList` | `Pick` | one of several: a sheet on a phone, a popover on an iPad |
 | `Banner` | `parts` | what the page says about itself: one line, one button |
 | `Bubble` | `parts` | what the user wrote; dashed while it isn't sent |
+| `LookLine`, `FoundHead` | `parts` | what a thread has a worker look into, and whose words the answer is |
+| `PassedCard`, `PassedLine` | `parts` | what one thread handed another: there, and where it was sent from |
 | `SearchField`, `Empty`, `Waiting`, `Dot` | `parts` | a list's filter, a page with nothing in it, one still coming, a state |
 | `Row`, `AgentRow`, `Heading`, `MoreRow`, `Cue` | `Row` | every list of agents and threads |
 | `PromptCard`, `NextWaiting` | `screens/PromptCard` | what an agent asks, and who is next |

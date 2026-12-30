@@ -5,6 +5,8 @@ import { splitAttached } from "./attached";
 import { splitQuote } from "./quotes";
 import { stripFeed } from "./format";
 import { dreamtOf, foldDreams } from "./dreams";
+import { foldFound, foundIn } from "./looks";
+import { passedNote } from "./passed";
 import type { ChatItem } from "./types";
 
 const STRONG_DECISION_RE =
@@ -112,6 +114,8 @@ export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; quote?: string; ts?: string; files?: string[]; attached?: number }
   /** A Shepherd's dream: one line for the whole of it. (A project's is in its own thread.) */
   | { kind: "dream"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; live: boolean; ts?: string }
+  /** What another thread handed to this one ("": the main chat did). */
+  | { kind: "passed"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; name: string; ts?: string }
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 const fromPrefix = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
@@ -130,7 +134,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       all.push({ b, at: last, src: si, n: n++ });
     };
     const base = { thread: src.id, title: src.title, general: src.general, ...(src.place ? { place: src.place } : {}) };
-    for (const it of foldDreams(src.items, !!src.working)) {
+    for (const it of foldFound(foldDreams(src.items, !!src.working))) {
       if (it.kind === "user") {
         const dreamt = dreamtOf(it);
         if (dreamt) {
@@ -138,8 +142,21 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           if (src.general) push({ kind: "dream", key: `${src.id}:${it.id}`, ...base, text: dreamt.line, live: dreamt.live, ts: it.ts });
           continue;
         }
+        // (A reply like the thread's own: "From the code" says whose words they are.)
+        const found = foundIn(it);
+        if (found) {
+          tag = undefined;
+          push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: found.answer, workers: [], tag: "From the code", ts: it.ts });
+          continue;
+        }
         if (isAdeNote(it.text)) {
           tag = betweenHead(it.text) ?? (/^\s*\[ADE\] Your notes move/.test(it.text) ? "Notes moved" : /^\s*\[ADE\] Your notes are back/.test(it.text) ? "Notes put back" : /routine/i.test(it.text) ? "Routine" : "Worker update");
+          continue;
+        }
+        const passed = passedNote(stripFeed(it.text));
+        if (passed) {
+          tag = undefined;
+          push({ kind: "passed", key: `${src.id}:${it.id}`, ...base, text: passed.text, name: passed.name, ts: it.ts });
           continue;
         }
         const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images);

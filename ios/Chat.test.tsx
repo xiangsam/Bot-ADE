@@ -349,3 +349,34 @@ test("Stop Agent asks first in the chat too", async () => {
   await app.chooseMenuItem("Stop Agent…");
   await app.waitUntil(() => count(app, "agents.stop") === 1);
 });
+
+test("what one thread hands another is a card with its name, not the user's bubble; where it was sent, a line", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play passed");
+  await app.press("label:/^app/");
+  await app.waitFor("text:/^From .*Shepherd/");
+  await app.waitFor("text:Passed to Release notes");
+  expect(app.texts()).toContain("Leave the login fix out of today's notes.");
+  // Its first lines, the rest a tap away; never the mark or the command.
+  expect(app.texts().some((t) => t.includes("Report before anything is pushed"))).toBe(false);
+  await app.press("text:Show All");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Report before anything is pushed")));
+  expect(app.texts().some((t) => /\[From|thread send/.test(t))).toBe(false);
+  await app.press("label:/^Passed to Release notes: /");
+  await app.waitFor("text:/Option A: ship the notes today/");
+});
+
+test("what a thread had looked into: a line while a worker looks, then the worker's own answer", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:/^app/");
+  await app.press("Play look");
+  await app.waitFor("text:/^Looking into it/");
+  await app.waitFor("text:/Read sync\\.ts/");
+  await app.press("Play look done");
+  await app.waitFor("text:/^From the code/");
+  await app.waitUntil(() => !app.texts().some((t) => /^Look(ing|ed) into it/.test(t)));
+  expect(app.texts().some((t) => t.includes("It polls every five seconds."))).toBe(true);
+  expect(app.texts().some((t) => /\\[ADE\\]|finished its turn|othing to report/.test(t))).toBe(false);
+});

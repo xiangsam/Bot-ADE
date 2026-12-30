@@ -607,7 +607,7 @@ export class Hub {
       this.#recordWorker(link, out.id);
       // Which of Shepherd's threads dispatched it, and its project's thread: where its news goes.
       const repo = String(p.repo ?? "");
-      this.#o.mgr.recordRemoteWorker?.(out.id, str(p.caller) ? p.caller : undefined, this.#o.mgr.repoAt?.(repo, this.#trees(link)) ?? repo, String(p.task ?? ""));
+      this.#o.mgr.recordRemoteWorker?.(out.id, str(p.caller) ? p.caller : undefined, this.#o.mgr.repoAt?.(repo, this.#trees(link)) ?? repo, String(p.task ?? ""), p.read && str(p.project) ? p.project : undefined);
       // Its first events came before this was known.
       this.#emitAgents();
     }

@@ -25,6 +25,9 @@ export function Controls() {
       <Control label="Play asks again" run={() => mac?.asksAgain()} />
       <Control label="Play plan" run={() => mac?.plan()} />
       <Control label="Play online" run={() => mac?.goOnline()} />
+      <Control label="Play look" run={() => mac?.look()} />
+      <Control label="Play look done" run={() => mac?.look(true)} />
+      <Control label="Play passed" run={() => mac?.passed()} />
       <Control label="Play stream a1" run={() => mac?.stream("a1")} />
       <Control label="Play Laptop gone after its folders" run={() => fakes.Laptop && (fakes.Laptop.leaves = true)} />
       <Control label="Play Laptop works" run={() => fakes.Laptop?.set("bot1", { state: "working" })} />

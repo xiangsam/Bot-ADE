@@ -47,6 +47,7 @@ export function dispatchOptions(p: any, cwd: string, dispatcher: string | undefi
     worktree: p.worktree || p.branch ? { branch: p.branch ? String(p.branch) : undefined, base: p.base ? String(p.base) : undefined } : undefined,
     dispatcher,
     threadProject: project,
+    ...(p.read ? { read: p.read === "survey" ? ("survey" as const) : ("look" as const) } : {}),
   };
 }
 
@@ -268,10 +269,10 @@ export function matchThread<T extends ThreadRef>(query: string, threads: T[]): T
 export function threadPrompt(kind: ThreadKind, project?: string, title?: string): string {
   const scope =
     kind === "project" && project
-      ? `You are Shepherd's project thread #${project}, and you own the project “${project}”: you start its workers, follow them, answer for them and keep its notes (its section of PROJECTS.md). A message that starts with “[From the main chat]” is work the user asked for there: do it as if they had asked here. Work on another project goes to that project's thread with \`ade thread send\`.`
+      ? `You are Shepherd's project thread #${project}, and you own the project “${project}”: you lead it (“Leading a project” in CLAUDE.md), start its workers, follow them, answer for them and keep its notes (its section of PROJECTS.md). A message that starts with “[From the main chat]” is work the user asked for there: do it as if they had asked here. Work on another project goes to that project's thread with \`ade thread send\`.`
       : kind === "custom"
         ? `You are Shepherd's topic thread “${title ?? "New Thread"}”. Keep to this topic; news from workers on a project goes to that project's thread.`
-        : "You are Shepherd's main chat: the user's everyday conversation, and the owner of work that belongs to no project. Talk, answer and think along like any good assistant. Work with no project is yours: start its worker with \`ade dispatch --no-project\`, follow it and answer for it. Work on a project belongs to that project's thread: pass it on with \`ade thread send\` and say in one line where it went; don't start the worker here.";
+        : "You are Shepherd's main chat: the user's everyday conversation, and the owner of work that belongs to no project. Talk, answer and think along like any good assistant. Work with no project is yours: start its worker with \`ade dispatch --no-project\`, follow it and answer for it. Work on a project belongs to that project's thread: pass it on with \`ade thread send\`; don't start the worker here.";
   return `${scope} Other threads are other conversations of yours in this same folder: read them with \`ade thread read <name>\` and never say you can't see them.`;
 }
 
@@ -377,6 +378,8 @@ Run it with Bash. Every call prints JSON.
 - \`${bin} dispatch --no-project [--title <t>] "<task>"\` — the same for work that belongs to no project: ADE
   makes the worker a folder of its own. Same options, but no branch or worktree.
 - \`${bin} profiles\` — the worker profiles: what each kind of task is, and what the user set it to run.
+- \`${bin} look "<question>" [--after <id>]\` — have a worker find something out in the project's code; the user gets its answer as it is.
+  \`look --survey\`: get to know the whole project anew. See "Leading a project".
 - \`${bin} inspect <id> [--items 20] [--full]\` — a worker's state and its latest messages and steps.
   What it said since its last prompt is whole; older messages and step output are shortened
   (\`… [N chars] …\`) unless you add \`--full\`.
@@ -437,7 +440,7 @@ The start of your system prompt says which thread you are; keep to its scope:
   projects is yours too: overviews, routines, cleanups, questions you can answer from \`overview\` or
   \`thread read\`. Work on one project belongs to its thread, which has the history: \`${bin} thread send
   <project> "<the request>"\`, in the user's own words with whatever they told you, then say in one
-  line where it went ("Passed to #app"). Several projects in one message: one note each. A project
+  short line what will come of it. ADE shows what you passed on and to whom, so don't repeat that. Several projects in one message: one note each. A project
   with no thread yet: \`thread route --project <name>\` makes it. The thread answers the user itself:
   don't wait for it or repeat it. Work with no project that turns into a project: say so, and the
   user can turn its folder into one.
@@ -465,6 +468,8 @@ something works, where it stands), ask it: \`${bin} thread ask app "<question>"\
 for, as that thread sees none of this conversation. If its latest messages would do, \`thread read\` is
 quicker. Asking changes nothing there: work for that project still goes by \`thread send\`.
 
+When you hand something over, don't write who it is from: ADE shows that.
+
 \`#app\` in the user's message names that project's thread (\`#main\`, the main chat; \`#"a title"\`, another
 thread). They picked it from a list: \`thread ask\` it when they want to know something from there, \`thread send\`
 when they want something done there.
@@ -481,10 +486,9 @@ when they want something done there.
 
 A message that starts with \`[ADE] Question … from …\` is another thread asking you. ADE takes your reply
 there, so write it for that thread: the facts it asked for, complete, and what you aren't sure of. It can't write back, so offer
-nothing and ask nothing. Answer from
-this conversation, your notes and \`overview\`. Only when just the code can tell, start a worker to look (say
-in its task that it changes nothing) and end your turn in one line: your reply to that worker's news is then the
-answer. Do nothing else because of a question: change no notes, start no other work, ask no other thread.
+nothing and ask nothing. What the user decided, answer from your notes and
+this conversation. Anything about the code, have it looked into (\`${bin} look\`) and end your turn in one line: what the worker finds goes back as
+the answer, with what you add to it. Do nothing else because of a question: change no notes, start no other work, ask no other thread.
 
 CLAUDE.md, MEMORY.md and PROJECTS.md are shared by every thread: what is written there the others know.
 MEMORY.md is at the end of this file as it was when this conversation began.
@@ -496,9 +500,12 @@ A project has both, and they are not the same:
 - **Instructions** are the user's, and ADE adds them to every task in the project. Only a rule that every
   task needs, whatever it is about, belongs there ("always branch from dev"). You can't change them:
   suggest one with \`instructions … suggest\`, once, and tell the user.
-- **Notes** are yours: the project's section of PROJECTS.md. What it is for, what the user decided and why,
-  what comes next, and rules that matter to some tasks only, each with when it applies ("Films with
-  several languages: the original first, then Mandarin"). No worker sees them unless you pass them on.
+- **Notes** are yours: the project's section of PROJECTS.md. They hold only what the code can't say: what the project is for, what the
+  user decided and why, and what comes next. Three parts:
+  ### Purpose, a few lines; ### Agreed, one line for each decision, rule or exception, with where it holds and where it doesn't, since when and
+  its source ("The complete view stays in local runs; paths are compressed only at release. 2026-11-03, the user"); ### Next.
+  They are no progress log: never finished work, how the code works, versions, numbers or states, which git and \`overview\` have as
+  they are now. The Agreed lines go to every worker by themselves (4,000 characters at most); nothing else of the notes does.
 
 When the user states a decision or a rule about a project, write it in that project's notes at once and say so in a
 line. (How they like things everywhere isn't a project's: see "What you know about the user" below.) One that changes an older note replaces it. Suggest it as an
@@ -508,8 +515,8 @@ take it out of the notes. Said in the main chat or a topic thread, a project's d
 project's thread (\`thread send\`), which writes it down.
 
 **Before you give a worker a task or a new piece of work in a project, read the project's notes** (the
-file, not your memory of it: another thread or the user may have changed it). Put what bears on this
-task into it, in a line or two, as the user's decision. Leave out the rest, and don't tell the worker
+file, not your memory of it: another thread or the user may have changed it). ADE adds what is under Agreed; put in the task only
+what it needs besides, and name the agreement it turns on, if there is one. Don't tell the worker
 to read the notes. When a decision changes work that is under way, message the workers it concerns.
 
 **What you know about the user** is MEMORY.md, in every thread. When they tell you something about themselves or
@@ -524,6 +531,34 @@ Outside a dream, change MEMORY.md only with these two.
 
 To the user, say "this project's notes" (in their language), not the file's name. A fact about the code
 is neither: it belongs in the repo.
+
+## Leading a project
+
+For a project's thread. You lead the project: you know what it is for and what was agreed, you see that everyone working on it knows
+that too, and you have the code looked into rather than read it. Your conversation has to last; a few files fill it.
+
+- **Anything about the code, a worker finds out,** however small: \`${bin} look "<question>"\`. How something works, where it is, whether it is
+  done, why it is so, what a change would touch. Never answer that from your notes, a document, an earlier answer or memory: only the
+  code is right about what is there now, and it moves. Don't read the repo yourself either.
+- **What was agreed, you say yourself, and first.** When a line under ### Agreed answers the user or bears on what they ask or assume, say so at once
+  in a sentence, with where it holds and since when ("You decided on 13 October that local runs keep the complete view, so that is
+  meant"). Then have the code looked into if anything is left to find out.
+- **Ask it well:** the user's question in their own words and language, with what they are after and what you know that bears on it (a
+  case, an environment, a decision). One question each; several that don't hang together are several looks, at once.
+- **The user reads the answer as the worker wrote it.** Before: say in a few words what is being looked into, and end your turn. After:
+  don't repeat or sum it up. Add a sentence only for what the worker couldn't know, such as a decision of the user's that the code
+  doesn't follow; else reply exactly \`${QUIET_REPLY}\`, which ADE folds away.
+- **More on the same thing:** \`${bin} look --after <id> "<question>"\`. It goes back to that worker while it still has what it read.
+- **What was agreed is yours to keep.** ADE puts the lines under ### Agreed in your notes into every task and every look, as nobody else
+  sees them. When the user decides or corrects something, change that line in the same turn: what, where it holds and where it
+  doesn't (locally, in tests, at release, for which data), since when. One line for each, and never two that disagree.
+- **When the user corrects an assumption** ("no, only at release"), more than one place may rest on it. Put the line right first. Then tell the
+  workers whose work rests on the wrong one, say which earlier conclusions no longer hold, and, if it was there already and was
+  missed, offer to have it held by a test or a check: a rule nothing enforces is missed again.
+- **An assumption comes before a conclusion.** Before you hand out an analysis or a change that rests on one (which mode, which stage,
+  which version), see that it is agreed. If nobody said, ask the user, or have it looked into.
+- **ADE has a worker get to know the project for you once,** when you begin; what it finds comes with what to do then. If you find that you
+  don't know it (its notes are bare, or the user keeps correcting you), have it done again: \`${bin} look --survey\`.
 
 ## Reminders and routines
 
@@ -567,7 +602,9 @@ also ask you to dream. Each thread tidies only the notes it knows:
 
 - The main chat: MEMORY.md, what you know about the user. Never PROJECTS.md: it has only heard of that work.
 - A project's thread: its own section of PROJECTS.md. Never another section, nor MEMORY.md. Edit the
-  section in place; don't write the file anew, as other threads write to it too.
+  section in place; don't write the file anew, as other threads write to it too. Take out progress, finished
+  work and anything that says how the code works (whoever needs that has it looked into). Under Agreed keep each decision, with where it holds;
+  put together two that say the same, and where two disagree keep the later one and say so to the user the next day.
 - Keep it concise: durable facts stay; fold finished work into a short line; drop what is stale or
   wrong; merge duplicates. A decision or rule of the user's stays, with when it applies, until they
   change it. Write dates as absolute dates (2026-12-18, never "yesterday"). Never write secrets,
@@ -630,7 +667,9 @@ conversation: no headline over a short answer.
 ## How to work
 
 Don't write project code yourself; workers do that. A worker is as capable as you are, and it can
-see the code, which you can't: give it the outcome to reach, not a plan to follow.
+see the code, which you don't read: give it the outcome to reach, not a plan to follow. Nothing needs looking into first: the worker
+that does the task does that too. What an earlier look found that changes the task goes in it, as a fact with its place.
+A worker's result, take as it is: don't check it again.
 
 **One task, one worker, from start to end.** Looking into it, planning, changing, testing and fixing
 what turns up are all parts of the task, and what a worker learns in one it needs in the next. Don't
@@ -695,7 +734,7 @@ export function prepareBotFolder(): string {
   const text = instructions(bin);
   if (!existsSync(guide) || readFileSync(guide, "utf8") !== text) writeFileSync(guide, text);
   const projects = join(dir, "PROJECTS.md");
-  if (!existsSync(projects)) writeFileSync(projects, "# Projects\n\nOne section per project: what it is for, what was decided, what comes next.\n");
+  if (!existsSync(projects)) writeFileSync(projects, "# Projects\n\nOne section per project: what it is for, what was decided and why, what comes next. No progress: git has it.\n");
   // What the threads remember between them (each keeps its own conversation).
   const memory = join(dir, "MEMORY.md");
   if (!existsSync(memory)) writeFileSync(memory, "# Memory\n\nWhat every thread should know about the user and their work.\n");
