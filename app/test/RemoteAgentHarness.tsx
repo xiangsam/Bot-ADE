@@ -89,6 +89,7 @@ Promise.all([
           <Control label="Play write held" run={play.writeHeld} />
           <Control label="Play look" run={() => (play.look(), setTimeout(() => store.select("bot-app"), 50))} />
           <Control label="Play explore" run={() => (play.explore(), setTimeout(() => store.select("bot-app"), 50))} />
+          <Control label="Play leader" run={() => (play.leader(), setTimeout(() => store.select("buildbox:lead-app"), 50))} />
           <Control label="Play look done" run={() => play.look(true)} />
           <Control label="Play passed" run={() => (play.passed(), setTimeout(() => store.select("bot"), 50))} />
           <Control label="Play all rest" run={play.allRest} />

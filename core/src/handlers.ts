@@ -268,6 +268,8 @@ export function portableHandlers(mgr: AgentManager, o: { dispatcher(p: any, c: C
       // Pi's level is its thinking level (its mode), one of the levels Pi offers.
       const piLevel = provider === "pi" && level && MODES.pi?.options.some((m) => m.id === level) ? level : undefined;
       // (A survey reads what the user told agents on this machine too.)
+      // (Started by a Mac's Shepherd in a project whose leader is here: what was agreed is in the notes here.)
+      if (c.via === "remote" && mgr.leads && !scratch && !String(p.task ?? "").includes("<project-instructions")) p = { ...p, task: mgr.withProjectRules({ repo: cwd, task: p.task }).task };
       if (p.read === "survey" && typeof mgr.withSaid === "function") p = { ...p, task: await mgr.withSaid(String(p.task ?? ""), cwd) };
       const a = await mgr.create(dispatchOptions(p, cwd, o.dispatcher(p, c), project, provider === "pi" ? undefined : level, piLevel));
       if (c.via === "cli") mgr.noteAskWorker?.(o.dispatcher(p, c), a.id);

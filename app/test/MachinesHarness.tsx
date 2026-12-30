@@ -20,6 +20,9 @@ Promise.all([import("../src/store"), import("../src/features/Settings")]).then((
     <Window id="main" defaultSize={{ width: 700, height: 640 }}>
       <View class="flex-1">
         <View class="flex-row flex-wrap items-center gap-1">
+          <Control label="Play update found" run={() => (store.openSettings("general"), emit("update", { status: "available", current: "0.18.139", latest: "0.18.140", installable: true }))} />
+          <Control label="Play update ready" run={() => emit("update", { status: "ready", current: "0.18.139", latest: "0.18.140", progress: 1, installable: true })} />
+          <Control label="Play update downloading" run={() => emit("update", { status: "downloading", current: "0.18.139", latest: "0.18.140", progress: 0.4, installable: true })} />
           <Control label="Play revoked" run={play.revoked} />
           <Control label="Play outdated" run={play.outdated} />
           <Control label="Play long name" run={play.longName} />

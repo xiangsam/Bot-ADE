@@ -21,6 +21,7 @@ import {
   readProjectFile,
   projectNotesOf,
   readProjectNotes,
+  projectShown,
   rulesProject,
   dream,
   dreamNow,
@@ -48,7 +49,7 @@ export function lastNight(d: Dream | null, now: number, project?: string): strin
   const said = (l: DreamLast | undefined) => (!l || !l.summary || l.skipped || now - l.at > 18 * 3_600_000 ? undefined : l.summary.replace(/\s*\n\s*/g, " "));
   if (project) return said(d?.projects?.find((p) => p.project === project)?.last);
   // The main chat had nothing of its own: whose notes were tidied.
-  const others = (d?.projects ?? []).filter((p) => said(p.last)).map((p) => `#${p.project}`);
+  const others = (d?.projects ?? []).filter((p) => said(p.last)).map((p) => `#${projectShown(p.project)}`);
   return said(d?.last) ?? (others.length ? tr("tidied the notes of %{names}", { names: others.join(", ") }) : undefined);
 }
 

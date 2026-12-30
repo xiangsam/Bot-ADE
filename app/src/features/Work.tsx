@@ -39,6 +39,7 @@ import {
   RULES_MAX,
   rulesFailed,
   rulesOf,
+  projectShown,
   rulesProject,
   rulesRead,
   rulesTyped,
@@ -218,9 +219,9 @@ function WorkTabView(props: { id: string }) {
                       const line = () => tr(r().n === 1 ? "%{n} suggested rule" : "%{n} suggested rules", { n: r().n });
                       return (
                         <TwoLines
-                          label={`#${r().project}, ${line()}. ${tr("Open")}`}
+                          label={`#${projectShown(r().project)}, ${line()}. ${tr("Open")}`}
                           glyph={<Icon name="doc" size={13} tint={tint("foreground")} />}
-                          title={r().thread?.title ?? r().project}
+                          title={r().thread?.title ?? projectShown(r().project)}
                           line={line()}
                           end={<Dot color="bg-warning" />}
                           onPress={() => void openRules(r().project)}

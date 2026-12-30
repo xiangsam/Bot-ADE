@@ -4,7 +4,7 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { tr } from "../lib/i18n";
 import { isBusy } from "../lib/status";
-import { agentById, agents, botAgent, days, daysShown, goToItem, isRemote, machineName, needsAnywhere, openRules, refreshDays, ruleAsks, select, setWorkTab, threadKind, type DayRow } from "../store";
+import { agentById, agents, botAgent, days, daysShown, goToItem, isRemote, machineName, needsAnywhere, openRules, projectShown, refreshDays, ruleAsks, select, setWorkTab, threadKind, type DayRow } from "../store";
 import type { Agent } from "../lib/core";
 import { Icon, ProviderGlyph } from "../ui/Icon";
 import { WHEEL_LINE } from "../ui/motion";
@@ -103,7 +103,7 @@ export function TodayView() {
               {(x) => (
                 <Row
                   glyph={<Icon name="doc" size={13} tint={tint("foreground")} />}
-                  title={x().thread?.title ?? x().project}
+                  title={x().thread?.title ?? projectShown(x().project)}
                   text={tr(x().n === 1 ? "%{n} suggested rule" : "%{n} suggested rules", { n: x().n })}
                   end={<View class="mt-[5px] h-[7px] w-[7px] rounded-full bg-warning" />}
                   onPress={() => void openRules(x().project)}

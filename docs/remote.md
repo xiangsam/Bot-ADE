@@ -57,6 +57,11 @@ A link works once. Anyone who has the link before it is used can pair with it, s
 - **Architecture:** the architecture page reads the project's map and code on the machine, as it does here. See [architecture.md](architecture.md).
 - **Swarms** run on a remote machine too (core v0.18.110 or later there): type `/swarm <task>` in a remote agent's chat, or choose **New Swarm…** in one of that machine's workspaces. The coordinator, its workers and the board all live on that machine, so the swarm goes on while your Mac sleeps, and you see and steer it from Shepherd as you do one here. A swarm stays on one machine: its members can't be spread over several. In **Settings ▸ Swarms**, you can allow other models for the workers of each machine. For this the daemon answers the `ade` command there, through a socket only its user can open, and takes only `ade swarm …` from a swarm's own agents.
 - **If the machine goes offline,** its agents stay in the sidebar, dimmed, with "offline since …", and Send is disabled. Shepherd reconnects by itself, with backoff, and at once after your Mac wakes from sleep. Open chats and terminals pick up where they were, and a terminal redraws its screen.
+- **Projects' leaders** live on the machine too (core v0.18.140 or later there, with Claude Code logged in). The thread that leads a project whose code is on a machine runs there, with its notes, instructions, agreements and workers, so it goes on while your Macs sleep. Every Mac and phone that reaches the machine shows that one leader.
+  - **Moving:** a leader that is on your Mac moves by itself after 10 quiet minutes, once you have read and answered it. Its notes and instructions are added to any that are there, a copy stays in `~/.ade/bot/.dreams/moved`, and its old chat is in Archived Sessions. Shepherd says why when one can't move yet.
+  - **It stays on your Mac** when the project's code is there too, or when the project has been worked on on several machines. `/explore <machine>:<folder>` in its chat says where the project is.
+  - **What stays on the Mac:** the main chat, topic threads, reminders, and what Shepherd knows about you.
+  - **Something for your Mac:** a leader asks your main chat, which starts the work and sends back the result. With no Mac connected, the message waits. A leader can't start anything on your Mac by itself.
 - **The bot** sees every machine: `ade machines` lists them, and `ade dispatch --machine buildbox --repo ~/src/app "…"` starts a worker there. Remote ids start with the machine, as in `buildbox:1a2b3c4d`. The bot has the same limits everywhere: it can't pick a mode, effort or fast tier, start a terminal, or type into one.
 
 ## Your other Macs
@@ -71,7 +76,7 @@ It goes one way. To reach each from the other, do the same the other way round.
 
 - **It has to be awake, with Shepherd open.** Otherwise its agents show as offline, and come back by themselves.
 - **What a paired Mac can do:** what you can. It runs agents and terminals there and reads any file your account can, so pair only your own Macs.
-- **What stays on each Mac:** Shepherd itself (its chats, threads, memory and routines), the machines it is paired with (pair those with each Mac), and its settings.
+- **What stays on each Mac:** Shepherd itself (its chats, threads, memory and routines; leaders of projects on Linux machines are shared, see above), the machines it is paired with (pair those with each Mac), and its settings.
 - **Workers:** one that your Air's Shepherd starts on the Studio reports to the Air's Shepherd. On the Studio it is an agent like any other.
 - **To stop it:** click **Remove…** by a Mac under **Your other Macs**, or turn the switch off for all of them.
 

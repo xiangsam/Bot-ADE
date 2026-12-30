@@ -5,29 +5,32 @@ import { Menu } from "nsh/desktop";
 import type { Agent } from "../lib/core";
 import { tr } from "../lib/i18n";
 import { keyOf } from "../lib/work";
-import { archiveThread, botThreads, createThread, isLocalSlug, machineName, select, setWorkShown, setWorkTab, threadKind, workspaces } from "../store";
+import { archiveThread, botThreads, createThread, isLocalSlug, machineBySlug, machineName, rulesProject, select, setWorkShown, setWorkTab, threadKind, workspaces } from "../store";
 import { rename } from "./actions";
 
 /** New Thread: one per workspace in the sidebar (✓ where it has one: choosing it opens it), or a
  * thread on a topic. */
 export function newThreadMenu(e?: any) {
-  // One row per thread key: a repo of the same name on two machines has one thread.
+  // One row per thread: a repo of the same name on two machines has one, but where each machine has its leaders.
   const seen = new Set<string>();
+  const keyAt = (w: { name: string; machine?: string }) => (!isLocalSlug(w.machine) && machineBySlug(w.machine)?.leaders ? `${w.machine}:${keyOf(w.name)}` : keyOf(w.name));
   const ws = workspaces()
-    .filter((w) => !w.key.startsWith("scratch:") && !w.key.endsWith(":scratch:") && keyOf(w.name) && !seen.has(keyOf(w.name)) && !!seen.add(keyOf(w.name)))
+    .filter((w) => !w.key.startsWith("scratch:") && !w.key.endsWith(":scratch:") && keyOf(w.name) && !seen.has(keyAt(w)) && !!seen.add(keyAt(w)))
     .slice(0, 12);
-  const threadOf = (name: string) => botThreads().find((t) => threadKind(t) === "project" && t.thread?.project === keyOf(name));
+  const threadOf = (name: string, machine?: string) => botThreads().find((t) => rulesProject(t) === (machine ? `${machine}:${keyOf(name)}` : keyOf(name)));
   Menu.popup(
     [
       ...ws.map((w) => {
-        const t = threadOf(w.name);
         const path = isLocalSlug(w.machine) ? w.key : w.key.slice(w.machine!.length + 1);
+        // Its leader lives where the project is, once that machine can have one.
+        const there = isLocalSlug(w.machine) || !machineBySlug(w.machine)?.leaders ? undefined : w.machine;
+        const t = threadOf(w.name, there) ?? threadOf(w.name);
         return {
           // The machine named only when the repo is on that one alone.
-          label: isLocalSlug(w.machine) || workspaces().some((x) => isLocalSlug(x.machine) && keyOf(x.name) === keyOf(w.name)) ? w.name : `${w.name} · ${machineName(w.machine!)}`,
+          label: isLocalSlug(w.machine) || !there && workspaces().some((x) => isLocalSlug(x.machine) && keyOf(x.name) === keyOf(w.name)) ? w.name : `${w.name} · ${machineName(w.machine!)}`,
           symbol: "number",
           checked: !!t,
-          onSelect: () => (t ? select(t.id) : void createThread(w.name, path)),
+          onSelect: () => (t ? select(t.id) : void createThread(w.name, path, there)),
         };
       }),
       ...(ws.length ? [{ type: "separator" as const }] : []),

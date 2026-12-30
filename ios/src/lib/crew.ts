@@ -21,7 +21,8 @@ type Thread = { id: string; kind: "general" | "project" | "custom"; project?: st
 export function threadFor(a: Agent, threads: readonly Thread[]): { home: string; also?: string } | undefined {
   const project = projectOf(a);
   const by = a.by ? threads.find((t) => t.id === a.by) : undefined;
-  const t = (project ? threads.find((x) => x.kind === "project" && x.project === project) : undefined) ?? by ?? threads.find((x) => x.kind === "general");
+  // (One of the same name on another machine is another project: its own leader first.)
+  const t = (project && by?.kind === "project" && by.project === project ? by : undefined) ?? (project ? threads.find((x) => x.kind === "project" && x.project === project) : undefined) ?? by ?? threads.find((x) => x.kind === "general");
   return t && { home: t.id, ...(by && by !== t && by.kind === "custom" ? { also: by.id } : {}) };
 }
 

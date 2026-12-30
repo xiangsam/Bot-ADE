@@ -21,7 +21,7 @@ import type { AgentManager } from "../agents.ts";
 import type { CallCtx, Handler } from "../handlers.ts";
 import { b64url, fingerprint, fromB64url, generateKeypair } from "./channel.ts";
 import { CORE_VERSION } from "./daemon.ts";
-import { EVENTS, loopback, METHODS, ns, remoteItem, split, SLUG_RE, type MethodSpec, type Rewrite } from "./ids.ts";
+import { EVENTS, loopback, METHODS, ns, remoteAgent, remoteItem, split, SLUG_RE, type MethodSpec, type Rewrite } from "./ids.ts";
 import { cleanName, decodeLink } from "./pairing.ts";
 import { connectMachine, type ConnectOptions, type MachineTarget } from "./relay-client-link.ts";
 import { backoffMs } from "./relay-server-link.ts";
@@ -29,6 +29,8 @@ import { readJson, readJsonToWrite, remoteDir, writeJson0600 } from "./store.ts"
 import { FileDoor, throughDoor } from "../door.ts";
 import { answers, isService } from "../ports.ts";
 import { FILE_PAGE_MAX, SHOW_MAX } from "../projectfiles.ts";
+import { projectKey, workerProfiles } from "../bot.ts";
+import { cleanMail, type Far } from "../mail.ts";
 import { harnessNames, isHarness } from "../providers.ts";
 import { Forwards } from "./forward.ts";
 import { checkHello, MIN_PROTO, PROTO, RemoteError, type HelloReply, type Tunnel, type TunnelOptions } from "./tunnel.ts";
@@ -53,6 +55,8 @@ export interface Machine {
   hcProblem?: string;
   /** Its core runs swarms (false: it is new enough, but can't now). */
   swarms?: boolean;
+  /** The leaders of its projects run there. */
+  leaders?: true;
   /** Its core lets the browser pane reach its ports (a core before v0.18.111 can't). */
   web?: boolean;
   /** Its core lets a swarm's workers run on models the user allows (one before v0.18.113 can't). */
@@ -143,7 +147,7 @@ const DEFAULT_TIMING: HubTiming = {
   random: Math.random,
 };
 
-type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile" | "withProjectRules" | "noteRemoteDay" | "repoAt" | "remoteWorker" | "botHeard">>;
+type HubMgr = Pick<AgentManager, "list" | "followRemote"> & Partial<Pick<AgentManager, "recordRemoteWorker" | "isManaged" | "isReleased" | "applyWorkerProfile" | "withProjectRules" | "noteRemoteDay" | "repoAt" | "remoteWorker" | "botHeard" | "receiveMail" | "threads">>;
 
 export interface HubOptions {
   mgr: HubMgr;
@@ -241,6 +245,11 @@ class Link {
   agents: any[] | null = null;
   /** Its swarms, the same way. */
   swarms: any[] = [];
+  /** Its projects' leaders: the instructions of their projects, and which decisions are read. */
+  rules: Record<string, any> = {};
+  decisions: Record<string, number> = {};
+  /** Its leaders' messages are being taken; "again": more came meanwhile. */
+  mailing?: "on" | "again";
   cache = new Map<string, any[]>();
   /** What the app holds open: chats (namespaced id) and sub-agent chats (namespaced key). */
   chats = new Set<string>();
@@ -352,6 +361,10 @@ export class Hub {
     // The bot's limits are the method set: checked again here, before any routing.
     if (!spec || spec.route === "control" || (via === "cli" && !spec.cli)) throw err(`unknown method ${m}`, "unknown_method");
     if (spec.route === "H") return this.#hubMethod(m, p);
+    if (via === "app") {
+      const led = this.#led(m, p);
+      if (led) return led;
+    }
     if (spec.route === "F") return this.#fanout(m, p, via, spec);
     if (spec.prefix && str(p.id) && !split(p.id)) this.#resolvePrefix(p);
     // The bot's dispatch, on any machine: the user's worker profile says what runs it.
@@ -363,6 +376,195 @@ export class Hub {
     if (!link) return this.#local(m, p, via);
     if (spec.route === "L" || spec.route === "X") throw err("That works only for agents on this Mac.", "remote_unsupported");
     return this.#forward(link, m, p, spec, via);
+  }
+
+  // ---- projects' leaders on the machines (leaders.ts) ---------------------------------------------
+  // What is named by a project or a decision has its machine in front, as an id does: `buildbox:app`.
+
+  /** A call of the app's that is about a leader on a machine; undefined: it is this Mac's. */
+  #led(m: string, p: any): Promise<unknown> | undefined {
+    const at = (x: unknown) => {
+      const s = str(x) ? split(x) : null;
+      const link = s ? this.#links.get(s.slug) : undefined;
+      return link && s ? { link, id: s.id } : undefined;
+    };
+    const ask = async (link: Link, name: string, q: any) => {
+      if (link.state !== "online" || !link.tunnel) throw this.#offline(link);
+      if (!link.info?.leaders) throw err(`Shepherd on ${link.rec.name} is too old for a project's leader: update it there.`, "remote_unsupported");
+      return this.#call(link, link.tunnel, `leader.${name}`, q);
+    };
+    const ruled = async (x: { link: Link; id: string }, name: string) => {
+      x.link.rules = obj(await ask(x.link, name, { ...p, project: x.id })) ?? {};
+      return this.#allRules(((await this.#local("projects.rules", {}, "app")) as any) ?? {});
+    };
+    // (Named by what it is about, never by a machine beside it: that is refused as ever.)
+    if (m !== "threads.create" && str(p.machine) && p.machine !== "local") return undefined;
+    switch (m) {
+      case "projects.setRules":
+      case "projects.answerRule": {
+        const x = at(p.project);
+        return x && ruled(x, m === "projects.setRules" ? "setRules" : "answerRule");
+      }
+      case "projects.notes": {
+        const x = at(p.project);
+        return x && ask(x.link, "notes", { project: x.id }).then((r: any) => ({ text: str(r?.text) ? r.text : "", project: p.project }));
+      }
+      case "dream.run": {
+        const x = at(p.project);
+        return x && ask(x.link, "dream", { project: x.id });
+      }
+      case "dream.get":
+        return this.#local(m, p, "app").then((r) => this.#allDreams(r as any));
+      case "dream.set": {
+        const x = at(p.project);
+        if (!x) return this.#local(m, p, "app").then((r) => this.#allDreams(r as any));
+        return ask(x.link, "setDream", { project: x.id, enabled: p.enabled }).then(() => this.#local("dream.get", {}, "app")).then((r) => this.#allDreams(r as any));
+      }
+      // (The phones list the threads by this.)
+      case "threads.list":
+        return this.#local(m, p, "app").then((r) => [...(Array.isArray(r) ? r : []), ...[...this.#links.values()].flatMap((l) => this.#slice(l).filter((a) => a?.role === "bot").map((a) => ({ id: a.id, title: a.title, kind: "project", project: a.thread.project, state: a.state, unread: !!a.unread, activity: new Date(Number(a.activityMs) || 0).toISOString(), ...(str(a.lastText) ? { lastReply: a.lastText.slice(0, 300) } : {}) })))]);
+      case "projects.rules":
+        return this.#local(m, p, "app").then((r) => this.#allRules(r as any));
+      case "inbox.decisions":
+        return this.#local(m, p, "app").then((r) => this.#allDecisions(r as any));
+      case "inbox.markDecision": {
+        const x = at(p.key);
+        if (!x) return this.#local(m, p, "app").then((r) => this.#allDecisions(r as any));
+        return ask(x.link, "markDecision", { key: x.id, read: p.read }).then(async (r) => {
+          x.link.decisions = obj(r) ?? {};
+          return this.#allDecisions(((await this.#local("inbox.decisions", {}, "app")) as any) ?? {});
+        });
+      }
+      case "threads.create": {
+        if (!str(p.machine) || p.machine === "local") return undefined;
+        const link = this.#links.get(p.machine);
+        if (!link) throw err(`There's no machine “${p.machine}”.`, "unknown_machine");
+        const { project, mode, model, effort } = p;
+        return ask(link, "create", { project, mode, model, effort }).then((r) => {
+          const a = remoteAgent(r, link.rec.slug);
+          if (a && link.agents) link.agents = [...link.agents.filter((x) => x?.id !== a.id), a];
+          return a;
+        });
+      }
+      case "threads.archive": {
+        const x = at(p.id);
+        return x && ask(x.link, "archive", { id: x.id });
+      }
+      case "threads.stopAsk": {
+        const link = [...this.#links.values()].find((l) => l.agents?.some((a) => a?.asking?.some((q: any) => q?.id === p.id)));
+        return link && ask(link, "stopAsk", { id: p.id });
+      }
+      case "agents.release":
+      case "agents.handOver": {
+        // (One that a leader there answers for; any other is this Mac's Shepherd's to follow.)
+        const x = at(p.id);
+        const a = x?.link.agents?.find((y) => y?.id === p.id);
+        if (!x || !a || !x.link.info?.leaders) return undefined;
+        const mine = x.link.rec.botWorkers?.includes(p.id) || this.#o.mgr.isManaged?.(p.id);
+        // (With no thread of its project on this Mac either, its leader is made there.)
+        const key = a.scratch ? undefined : projectKey(a.worktree?.repo ?? a.project ?? "");
+        const here = !key || !this.#o.mgr.threads || this.#o.mgr.threads().some((t) => t.project === key);
+        const theirs = m === "agents.release" ? !mine && !!(a.managed || a.dispatched) : this.#leaderOf(x.link, a) || !here;
+        return theirs ? ask(x.link, m === "agents.release" ? "release" : "handOver", { id: x.id }) : undefined;
+      }
+    }
+    return undefined;
+  }
+  /** The way from this Mac's threads to the leaders on the machines. */
+  farWay(): Far {
+    // (A project goes by its key: a machine's own words name nothing here.)
+    const leads = () => [...this.#links.values()].flatMap((l) => (l.info?.leaders ? (l.agents ?? []).filter((a) => a?.role === "bot" && projectKey(a.thread?.project) === a.thread?.project).map((a) => ({ l, a })) : []));
+    return {
+      threads: () => leads().map(({ l, a }) => ({ id: a.id, title: String(a.title ?? "").slice(0, 80), project: a.thread.project, on: l.rec.name, online: l.state === "online", state: String(a.state), unread: !!a.unread, activityMs: Number(a.activityMs) || 0, ...(str(a.lastText) ? { lastText: a.lastText } : {}) })),
+      send: async (to, m) => {
+        const s = split(to);
+        const link = s ? this.#links.get(s.slug) : undefined;
+        if (!s || !link) throw err("That thread's machine isn't paired with this Mac any more.", "not_found");
+        if (link.state !== "online" || !link.tunnel) throw this.#offline(link);
+        return (await this.#call(link, link.tunnel, "leader.mail", { mail: { ...m, to: s.id } })) as { queued?: boolean };
+      },
+      machines: () => [...this.#links.values()].filter((l) => !l.rec.mac).map((l) => ({ slug: l.rec.slug, name: l.rec.name, online: l.state === "online", leaders: !!l.info?.leaders })),
+      call: async (machine, name, q) => {
+        const link = this.#links.get(machine);
+        if (!link || link.state !== "online" || !link.tunnel) throw link ? this.#offline(link) : err(`There's no machine “${machine}”.`, "unknown_machine");
+        return this.#call(link, link.tunnel, `leader.${name}`, q, 60_000);
+      },
+      forget: (ids) => {
+        for (const l of this.#links.values()) if (l.rec.botWorkers?.some((x) => ids.includes(x))) l.rec.botWorkers = l.rec.botWorkers.filter((x) => !ids.includes(x));
+        this.#save();
+        this.#emitAgents();
+      },
+      read: async (to, items, full) => {
+        const s = split(to);
+        const link = s ? this.#links.get(s.slug) : undefined;
+        if (!s || !link) throw err("That thread's machine isn't paired with this Mac any more.", "not_found");
+        if (link.state !== "online" || !link.tunnel) throw this.#offline(link);
+        return this.#call(link, link.tunnel, "leader.read", { id: s.id, items, full });
+      },
+    };
+  }
+  /** What the leaders there have to say to threads on this Mac: taken one after another, each gone from there once it
+   * got where it goes. */
+  async #takeMail(link: Link): Promise<void> {
+    const receive = this.#o.mgr.receiveMail?.bind(this.#o.mgr);
+    if (!receive || !link.info?.leaders) return;
+    if (link.mailing) return void (link.mailing = "again");
+    link.mailing = "on";
+    let left = false;
+    try {
+      const t = link.tunnel;
+      if (!t || link.state !== "online") return;
+      const list = await this.#call(link, t, "leader.mails", {});
+      for (const x of Array.isArray(list) ? list : []) {
+        const m = cleanMail(x);
+        try {
+          if (m) await receive(m, link.rec.slug, link.rec.name);
+          await this.#call(link, t, "leader.mailed", { ids: [String(x?.id ?? "")] });
+        } catch (e: any) {
+          left = true;
+          this.#o.log(`${link.rec.slug} message ${x?.id}: ${e?.message ?? e}`);
+        }
+      }
+    } catch (e: any) {
+      this.#o.log(`${link.rec.slug} messages: ${e?.message ?? e}`);
+    } finally {
+      const again = link.mailing === "again";
+      link.mailing = undefined;
+      if (again) void this.#takeMail(link);
+      else if (left && !this.#stopped) setTimeout(() => void this.#takeMail(link), 30_000).unref?.();
+    }
+  }
+  /** Whether the project this agent works in has its leader on that machine. */
+  #leaderOf(link: Link, a: any): boolean {
+    const key = projectKey(a?.worktree?.repo ?? a?.project ?? "");
+    return !!key && !!link.agents?.some((t) => t?.role === "bot" && t.thread?.project === key);
+  }
+  #allRules(local: Record<string, any>): Record<string, any> {
+    const out = { ...local };
+    for (const l of this.#links.values()) for (const [k, r] of Object.entries(l.rules)) if (obj(r)) out[ns(l.rec.slug, k)] = r;
+    return out;
+  }
+  #allDecisions(local: Record<string, number>): Record<string, number> {
+    const out = { ...local };
+    for (const l of this.#links.values()) for (const [k, n] of Object.entries(l.decisions)) if (typeof n === "number") out[ns(l.rec.slug, k)] = n;
+    return out;
+  }
+  /** The nightly tidy of every project's notes, wherever its leader is. */
+  async #allDreams(local: any): Promise<any> {
+    if (!obj(local)) return local;
+    const far = await Promise.all(
+      [...this.#links.values()].map(async (l) => {
+        if (!l.info?.leaders || l.state !== "online" || !l.tunnel) return [];
+        const r = await l.tunnel.call<any>("leader.dreams", {}, { timeoutMs: 5_000 }).catch(() => []);
+        return (Array.isArray(r) ? r : []).filter((x) => str(x?.project)).map((x) => ({ ...x, project: ns(l.rec.slug, x.project) }));
+      }),
+    );
+    return { ...local, projects: [...(Array.isArray(local.projects) ? local.projects : []), ...far.flat()] };
+  }
+  /** What the app holds of these is whole each time: this Mac's and every machine's. */
+  async #emitLed(what: "rules" | "decisions"): Promise<void> {
+    if (what === "rules") this.#o.emit("projectRules", { rules: this.#allRules(((await this.#local("projects.rules", {}, "app").catch(() => ({}))) as any) ?? {}) });
+    else this.#o.emit("inbox.decisions", { read: this.#allDecisions(((await this.#local("inbox.decisions", {}, "app").catch(() => ({}))) as any) ?? {}) });
   }
 
   /** A machine's worktrees as last heard. */
@@ -400,6 +602,8 @@ export class Hub {
       return this.#o.emit("agents", { ...d, agents: tagLocal(d.agents) });
     }
     if (ev === "swarms" && obj(d) && Array.isArray(d.swarms)) return this.#emitSwarms(d.swarms);
+    if (ev === "projectRules" && obj(d?.rules)) return this.#o.emit(ev, { ...d, rules: this.#allRules(d.rules) });
+    if (ev === "inbox.decisions" && obj(d?.read)) return this.#o.emit(ev, { ...d, read: this.#allDecisions(d.read) });
     this.#o.emit(ev, d);
   }
 
@@ -472,7 +676,8 @@ export class Hub {
     const r: any = await h(p, ctx);
     if (m === "hello" && obj(r)) return { ...r, machines: this.machines(), pendingRevokes: this.pendingRevokes() };
     // The upkeep rules every machine keeps too.
-    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p || "snoozeIdleMinutes" in p || "archKeep" in p || "swarmWorkers" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
+    if (m === "prefs.set" && ("cleanup" in p || "branchPrefix" in p || "snoozeIdleMinutes" in p || "archKeep" in p || "swarmWorkers" in p || "workerProfiles" in p)) for (const l of this.#links.values()) void this.#sendUpkeep(l);
+    if (m === "dream.set") for (const l of this.#links.values()) void this.#sendUpkeep(l);
     if (m === "agents.list") return tagLocal(r);
     if (m === "worktrees.list") return Array.isArray(r) ? r.map((w) => (obj(w) ? { ...w, machine: "local" } : w)) : r;
     if (LOCAL_AGENT.has(m) && obj(r) && str(r.id)) return { ...r, machine: "local" };
@@ -806,6 +1011,14 @@ export class Hub {
       link.hcConnected = !!d?.connected;
       link.hcProblem = !d?.connected && (d?.kind === "hc_missing" || d?.kind === "hc_too_old") ? String(d.error ?? "") : undefined;
       return this.#machinesChanged();
+    }
+    if (ev === "leader.mail") return void this.#takeMail(link);
+    if (ev === "leader.dreams") return void (link.info?.leaders && this.#o.emit("routines", {}));
+    if (ev === "leader.rules" || ev === "leader.decisions") {
+      if (!link.info?.leaders) return;
+      if (ev === "leader.rules") link.rules = obj(d?.rules) ?? {};
+      else link.decisions = obj(d?.read) ?? {};
+      return void this.#emitLed(ev === "leader.rules" ? "rules" : "decisions");
     }
     const fn = Object.hasOwn(EVENTS, ev) ? EVENTS[ev] : undefined;
     if (fn === undefined) {
@@ -1143,6 +1356,13 @@ export class Hub {
     await this.#rebuild(link).catch((e) => this.#o.log(`${link.rec.slug} rebuild: ${e?.message ?? e}`));
   }
 
+  /** What the leaders there go by: the user's worker profiles as they are for that machine, and when the night's tidying is. */
+  async #forLeaders(link: Link, prefs: any): Promise<Record<string, unknown>> {
+    const profiles = workerProfiles(obj(prefs) ?? {}).map(({ machines, ...w }) => ({ ...w, ...(machines?.[link.rec.slug] ?? {}) }));
+    const dream: any = await this.#o.local["dream.get"]?.({}, { via: "app" });
+    return { workerProfiles: profiles, ...(obj(dream) ? { dream: { enabled: dream.enabled !== false, next: dream.next } } : {}) };
+  }
+
   /** This Mac's upkeep rules (cleanup, branch prefix, auto-snooze) to the machine: its own prefs are never set
    * from the app, and its daemon cleans up by them. An older daemon doesn't know the method. */
   async #sendUpkeep(link: Link): Promise<void> {
@@ -1152,7 +1372,7 @@ export class Hub {
     try {
       const prefs: any = await get({}, { via: "app" });
       const snooze = typeof prefs?.snoozeIdleMinutes === "number" ? prefs.snoozeIdleMinutes : undefined;
-      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined, snoozeIdleMinutes: snooze, ...(prefs?.archKeep === false ? { archKeep: false } : {}), ...(typeof prefs?.swarmWorkers?.[link.rec.slug] === "number" ? { swarmWorkers: prefs.swarmWorkers[link.rec.slug] } : {}) }, { timeoutMs: this.#t.callMs });
+      await t.call("tunnel.upkeep", { cleanup: obj(prefs?.cleanup) ?? undefined, branchPrefix: str(prefs?.branchPrefix) ? prefs.branchPrefix : undefined, snoozeIdleMinutes: snooze, ...(prefs?.archKeep === false ? { archKeep: false } : {}), ...(typeof prefs?.swarmWorkers?.[link.rec.slug] === "number" ? { swarmWorkers: prefs.swarmWorkers[link.rec.slug] } : {}), ...(link.info?.leaders ? await this.#forLeaders(link, prefs) : {}) }, { timeoutMs: this.#t.callMs });
     } catch (e: any) {
       if (e?.kind !== "unknown_method") this.#o.log(`${link.rec.slug} upkeep: ${e?.message ?? e}`);
     }
@@ -1175,6 +1395,16 @@ export class Hub {
           },
           (e: any) => this.#o.log(`${slug} swarms.list: ${e?.message ?? e}`),
         );
+    if (link.info?.leaders)
+      for (const what of ["rules", "decisions"] as const)
+        void t.call(`leader.${what}`).then(
+          (r) => {
+            if (link.tunnel !== t) return;
+            link[what] = obj(r) ?? {};
+            void this.#emitLed(what);
+          },
+          (e: any) => this.#o.log(`${slug} leader.${what}: ${e?.message ?? e}`),
+        );
     // Held as soon as they come, for the same reason: what an event says behind them stays.
     const agents = t.call("agents.list").then((r) => {
       if (link.tunnel === t) link.agents = METHODS["agents.list"].reply!(r, slug, link.rec.name) as any[];
@@ -1189,6 +1419,7 @@ export class Hub {
     if (link.tunnel !== t) return;
     this.#emitAgents();
     this.#followWorkers(link, link.agents ?? []);
+    void this.#takeMail(link);
     // Cut off or too slow: kept, to be reopened on the next connect; only a real refusal drops it.
     // Once one is cut off, nothing more is asked of this tunnel.
     let cut = false;
@@ -1865,6 +2096,7 @@ export class Hub {
       relay: l.rec.relay,
       mac: l.rec.mac,
       swarms: typeof l.info?.swarms === "boolean" ? l.info.swarms : undefined,
+      leaders: l.info?.leaders === true || undefined,
       web: l.info?.web === true || undefined,
       swarmModels: l.info?.swarmModels === true || undefined,
       swarmLimit: typeof l.info?.swarmLimit === "number" ? l.info.swarmLimit : undefined,

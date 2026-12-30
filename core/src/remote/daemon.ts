@@ -14,6 +14,7 @@ import type { WebSocket } from "ws";
 import type { AgentManager } from "../agents.ts";
 import { CHANGES_GIT, expandHome, portableHandlers, within, type CallCtx, type Handler } from "../handlers.ts";
 import { cliSocketLive, openCliSocket } from "../cli-socket.ts";
+import { LEADER_EVENTS, leaderAnswer, leaderCalls, leaderHandlers } from "../leaders.ts";
 import { mailDir, SwarmMail, workerLimit } from "../swarm.ts";
 import { b64url, CLOSE, fromB64url, respond, routeId, wsSocket, type ClientAuth, type FrameChannel, type Keypair } from "./channel.ts";
 import { deviceByKey, enrollDevice, ensurePairingDir, openPairings, readDevices, redeem, revokeDevice } from "./pairing.ts";
@@ -141,6 +142,8 @@ export class Daemon {
   #listeners: [string, (d: any) => void][] = [];
   /** It runs swarms: their members' `ade` command is installed and answered (startDaemon). */
   swarms = false;
+  /** The leaders of the projects here, as the apps ask of them (startDaemon). */
+  leaders?: Record<string, Handler>;
   /** Revokes this device for good (tunnel.revokeSelf): saved before it returns; set by startDaemon. */
   revokeSelf: (device: string) => void = () => {};
   /** A session started or ended (status.json). */
@@ -169,6 +172,13 @@ export class Daemon {
       const fn = (d: any) => (ev === "swarms" && !this.swarms ? undefined : this.#event(ev, d));
       this.#listeners.push([ev, fn]);
       this.#mgr.on(ev, fn);
+    }
+    for (const [ev, name] of Object.entries(LEADER_EVENTS)) {
+      const fn = (d: any) => {
+        if (this.leaders) for (const s of this.sessions.values()) s.tunnel.emit(name, d);
+      };
+      this.#listeners.push([ev, fn]);
+      this.#mgr.on(ev as "agents", fn);
     }
   }
 
@@ -252,6 +262,11 @@ export class Daemon {
   // ---- requests -----------------------------------------------------------
 
   async #call(s: Session, m: string, p: any): Promise<unknown> {
+    if (m.startsWith("leader.") && this.leaders && Object.hasOwn(this.leaders, m.slice(7))) {
+      if (s.ended) throw fail("This session has ended.", "machine_offline");
+      this.#log(`remote ${s.device} ${m}`);
+      return this.leaders[m.slice(7)]!(p && typeof p === "object" && !Array.isArray(p) ? { ...p } : {}, { via: "remote", device: s.device });
+    }
     if (!REMOTE_METHODS.has(m)) throw fail(`unknown method ${m}`, "unknown_method");
     if (s.ended) throw fail("This session has ended.", "machine_offline");
     // (A page makes hundreds: not each in the log.)
@@ -277,11 +292,12 @@ export class Daemon {
       case "tunnel.upkeep":
         // The Mac's upkeep rules (cleanup, branch prefix, auto-snooze): this machine's prefs are never set otherwise.
         if (!this.#mgr.setUpkeepRules) throw fail("unknown method tunnel.upkeep", "unknown_method");
-        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes, archKeep: p.archKeep, swarmWorkers: p.swarmWorkers });
+        this.#mgr.setUpkeepRules({ cleanup: p.cleanup, branchPrefix: p.branchPrefix, snoozeIdleMinutes: p.snoozeIdleMinutes, archKeep: p.archKeep, swarmWorkers: p.swarmWorkers, workerProfiles: p.workerProfiles, dream: p.dream });
         return { ok: true };
     }
     this.#refuse(m, p, s.device);
     this.#guard(m, p);
+    if (this.leaders && (m === "agents.send" || m === "agents.queue")) (this.#mgr as Partial<AgentManager>).wroteFrom?.(String(p.id), s.device);
     switch (m) {
       case "chat.open": {
         const r: any = await h(m)(p, ctx);
@@ -445,6 +461,7 @@ export class Daemon {
       ...(this.#mgr.hcProblem ? { hcProblem: this.#mgr.hcProblem.error } : {}),
       caps: { reveal: false, openIn: false, pickers: false, clipboard: false },
       swarms: this.swarms,
+      ...(this.leaders ? { leaders: true } : {}),
       web: true,
       swarmModels: true,
       swarmLimit: workerLimit((this.#mgr as Partial<AgentManager>).state?.state.prefs),
@@ -571,13 +588,17 @@ export class Daemon {
   }
 }
 
-/** One `ade` request on a machine: `ade swarm …` from a member's terminal; the rest is the Mac's. */
-export async function swarmLine(mgr: Mgr, line: string, reply: (msg: unknown) => void): Promise<void> {
+/** One `ade` request on a machine: `ade swarm …` from a member's terminal, and what a project's leader asks (leaders.ts). */
+export async function swarmLine(mgr: Mgr, line: string, reply: (msg: unknown) => void, leader?: (m: string, p: Record<string, unknown>) => Promise<unknown>): Promise<void> {
   if (!line.trim()) return;
   let id: unknown;
   try {
     const msg = JSON.parse(line);
     id = msg?.id;
+    if (msg?.m !== "cli.swarm" && leader) {
+      const p = msg?.p && typeof msg.p === "object" && !Array.isArray(msg.p) ? msg.p : {};
+      return void reply({ id, r: (await leader(String(msg?.m), { ...p, caller: typeof msg.from === "string" ? msg.from : p.caller })) ?? null });
+    }
     if (msg?.m !== "cli.swarm") throw fail("On this machine `ade` only runs `ade swarm …`. Shepherd runs on the user's Mac.", "unknown_method");
     const p = msg.p && typeof msg.p === "object" && !Array.isArray(msg.p) ? msg.p : {};
     const r = await mgr.swarmCommand!(p);
@@ -619,6 +640,7 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
     // What a swarm's members talk through, before any agent runs: `ade` here takes `ade swarm …`
     // from their terminals and nothing else (Shepherd, and what it may do, is on the Mac).
     let closeSwarms = () => {};
+    let leader: ((m: string, p: Record<string, unknown>) => Promise<unknown>) | undefined;
     let running: Daemon | undefined;
     const team = mgr;
     let swarms = false;
@@ -626,7 +648,7 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
       try {
         if (await cliSocketLive()) o.log("swarms: another Shepherd core answers `ade` on this account; no swarms here");
         else {
-          const cli = await openCliSocket((line, reply) => void swarmLine(team, line, reply), o.log);
+          const cli = await openCliSocket((line, reply) => void swarmLine(team, line, reply, leader), o.log);
           const mail = new SwarmMail({ dir: mailDir(), open: () => !!team.swarmMailOpen?.(), answer: (p) => team.swarmMail!(p), log: o.log });
           mail.start();
           // Shepherd started on this account later takes the socket: the swarms, their file and the
@@ -651,6 +673,16 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
             }
           };
           swarms = true;
+          // The leaders of the projects here: only with `ade` theirs to call.
+          if (!o.mgr) {
+            const own = mgr as AgentManager;
+            const call = leaderCalls(own, CORE_VERSION_TEXT);
+            own.leads = true;
+            own.hubCall = call;
+            // (The Macs dial, not this machine: what a leader says to their threads waits for one.)
+            own.far = { threads: () => [], send: async (to, m) => (own.postMail({ ...m, to }), running?.sessions.size ? {} : { later: true as const }) };
+            leader = (m, p) => leaderAnswer(own, call, m, p);
+          }
         }
       } catch (e) {
         o.log(`swarms: ${(e as Error).message}`);
@@ -663,6 +695,10 @@ export async function startDaemon(o: DaemonOptions): Promise<{ stop(): Promise<v
     mgr.startUpkeep?.({ resumeMs: t.resumeMs, cleanupFirstMs: t.cleanupFirstMs, cleanupMs: t.cleanupMs, snoozeMs: t.snoozeMs });
     const daemon = new Daemon({ mgr, log: o.log, now, tunnel: o.tunnel });
     daemon.swarms = swarms && !team.swarms?.off;
+    if (leader) {
+      daemon.leaders = leaderHandlers(mgr as AgentManager);
+      (mgr as AgentManager).startLeading();
+    }
     running = daemon;
     const local = keypairOf(cfg);
     const route = routeOf(cfg);

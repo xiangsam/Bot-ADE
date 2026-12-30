@@ -75,6 +75,8 @@ const hub = new Hub({
 });
 // What a thread has looked into goes where its project is, as any dispatch does.
 mgr.hubCall = (m, p) => hub.request(m, p, "cli");
+// And its threads reach the leaders on the user's machines.
+mgr.far = hub.farWay();
 // The app and the phones each hold chats open; the manager closes one when the last lets go.
 const share = new ChatShare((m, p, via) => hub.request(m, p, via));
 phones = new PhoneHost({ home: adeHome(), hub, share, emit: (ev, d) => out({ ev, d }), log: (s) => log(s), projects: () => mgr.projects(), onCall: (m, id) => (macs?.acted(m, id), CHANGES_GIT.has(m) && mgr.staleStatus()) });
@@ -116,7 +118,7 @@ alma = new AlmaHost({
   relays: () => phones?.relays() ?? [],
 });
 
-for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "reminder", "memory", "today", "notice", "update", "inbox.decisions", "managed", "projectRules", "swarms"]) {
+for (const ev of ["agents", "worktrees", "turns", "agent.removed", "chat.items", "chat.reset", "composer.fill", "term.data", "term.closed", "connection", "routines", "reminder", "memory", "today", "notice", "update", "inbox.decisions", "managed", "projectRules", "swarms", "thread.moved"]) {
   // (Another Mac's terminals aren't the app's.)
   mgr.on(ev, (d) => (ev === "term.data" || ev === "term.closed") && macs?.owns(d?.stream) ? undefined : hub.localEvent(ev, d));
 }

@@ -628,6 +628,9 @@ async function handle(m: string, p: any): Promise<unknown> {
       emit("memory", {});
       return null;
     // Shepherd's nightly dream.
+    // Newer than the one the harness found first.
+    case "update.check":
+      return { status: "available", current: "0.18.139", latest: "0.18.141", installable: true };
     case "dream.get":
       return { ...state.dream };
     case "dream.set":
@@ -1173,6 +1176,31 @@ export const play = {
     ];
     emit("agents", { agents: state.agents, full: true });
     emit("chat.reset", { id: "bot-app", items: CHATS["bot-app"], more: 0 });
+  },
+  /** #app is a project on this Mac and another one on buildbox, whose leader lives there: it had something looked into. */
+  leader() {
+    play.look();
+    const id = "buildbox:lead-app";
+    const w = "buildbox:9f8e7d6c-2222";
+    const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    // (Its chat names its worker as it is called there, without buildbox in front.)
+    CHATS[id] = [
+      { id: "ld-u", kind: "user", text: "Where is the port set?", ts: at(3) },
+      { id: "ld-t", kind: "tool", name: "Bash", title: "Look into it", detail: '/home/ade/.ade/bin/ade look "Where is the port set?"', status: "done", result: JSON.stringify({ look: "9f8e7d6c-2222", question: "Where is the port set?" }), ts: at(3) },
+      { id: "ld-f", kind: "user", text: "[ADE] Worker “Where is the port set?” (9f8e7d6c, app) finished its turn. It looked into “Where is the port set?” and the user has its answer:\n\nIn `config.ts`.\n\n(The user reads this answer as it is. So don't repeat or sum it up. x)", ts: at(1) },
+      { id: "ld-q", kind: "assistant", text: "(nothing to report)", ts: at(1) },
+    ] as any;
+    state.agents = [
+      ...state.agents,
+      agent({ id, title: "app", role: "bot", machine: "buildbox", terminal: "buildbox/t9", cwd: "/home/ade/.ade/bot", project: "bot", thread: { kind: "project", project: "app" } }),
+      agent({ id: w, title: "Where is the port set?", machine: "buildbox", terminal: "buildbox/t10", dispatched: true, managed: true, by: id, workProject: "app", project: "app", state: "idle", look: { question: "Where is the port set?", done: true } } as any),
+      agent({ id: "buildbox:aaaa1111-3333", title: "Change the port", machine: "buildbox", terminal: "buildbox/t11", dispatched: true, managed: true, by: id, workProject: "app", project: "app", state: "working" } as any),
+    ];
+    state.projectNotes["buildbox:app"] = "### Agreed\n\n- The port stays 80 on buildbox.";
+    state.rules = { ...state.rules, "buildbox:app": { text: "Branch from release." } };
+    emit("agents", { agents: state.agents, full: true });
+    emit("projectRules", { rules: state.rules });
+    emit("chat.reset", { id, items: CHATS[id], more: 0 });
   },
   /** The main chat passed work to #app, whose thread has it, and got word from “Release notes”. */
   passed() {
