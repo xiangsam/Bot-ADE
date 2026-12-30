@@ -1,13 +1,13 @@
 // The context meter's window: what the CLI's own settings give the model the agent runs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.ADE_HOME = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "ade-window-"));
 const { AgentManager, Session } = await import("../src/agents.ts");
-const { claudeModels, piModels, setKnownModels } = await import("../src/models.ts");
+const { claudeModels, knownModels, listModels, piModels, setKnownModels } = await import("../src/models.ts");
 
 const mgr: any = new AgentManager();
 const agent = (provider: string, model: string | undefined, usage: object, choice?: object) => {
@@ -63,6 +63,76 @@ test("Claude Code compacts at its autoCompactWindow: the model's own (modelSetti
   // Not under the window (900k of 512k): no separate point, the window is where it compacts.
   assert.equal(agent("claude", "agy/tiny", {}).compactAt, undefined);
   setKnownModels(undefined);
+});
+
+test("Claude Code's settings changed while Shepherd runs: its agents' meters follow at once, the others' don't move", async () => {
+  const was = { dir: process.env.CLAUDE_CONFIG_DIR, shell: process.env.SHELL };
+  const dir = mkdtempSync(join(process.env.ADE_TEST_TMP ?? tmpdir(), "ade-claude-"));
+  // Written beside it and moved over it, as Claude Code and others do.
+  const write = (text: string) => (writeFileSync(join(dir, "new"), text), renameSync(join(dir, "new"), join(dir, "settings.json")));
+  const settings = (at?: number) => JSON.stringify({ env: { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576" }, ...(at ? { modelSettings: { "acme/opus": { autoCompactWindow: at } } } : {}) });
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  process.env.SHELL = "/usr/bin/false"; // No other CLI is asked.
+  const m: any = new AgentManager();
+  const add = (id: string, provider: string) => {
+    const s: any = new Session(id, provider as any, { id, address: id, cwd: "/tmp/p", state: "live", labels: {}, created_ms: 0 } as any);
+    s.projector = { usage: { context: 53_800, model: "acme/opus" } };
+    m.sessions.set(id, s);
+    return s;
+  };
+  const c = add("c", "claude");
+  add("x", "codex");
+  const marked: string[] = [];
+  m.markDirty = (id: string) => marked.push(id);
+  const usage = () => [m.view(c).usage.window, m.view(c).usage.compactAt];
+  try {
+    write(settings());
+    await listModels(true);
+    assert.deepEqual(usage(), [1_048_576, undefined]);
+    // Views made before the lists were read are sent again, once.
+    m.followSettings();
+    m.followSettings();
+    assert.deepEqual(marked.splice(0), ["c"]);
+    write(settings(400_000));
+    m.followSettings();
+    assert.deepEqual([usage(), marked], [[1_048_576, 400_000], ["c"]]);
+    // The next answer to the app has it too, without waiting out the five minutes.
+    assert.equal((await listModels()).claude?.compactBy?.["acme/opus"], 400_000);
+    // Caught half written: as it was, then as it is.
+    write('{"env":');
+    m.followSettings();
+    assert.deepEqual([usage(), marked.length], [[1_048_576, 400_000], 1]);
+    write(settings(300_000));
+    m.followSettings();
+    assert.deepEqual([usage(), marked.length], [[1_048_576, 300_000], 2]);
+    // Read by a listing before the pass came round: still news to the meters.
+    write(settings(200_000));
+    await listModels(true);
+    m.followSettings();
+    assert.deepEqual([usage(), marked.length], [[1_048_576, 200_000], 3]);
+    // Two listings, the older one done last: the newer one's stays, and changes are still followed.
+    const slow = join(dir, "slow");
+    writeFileSync(slow, "#!/bin/sh\nsleep 0.4\n", { mode: 0o755 });
+    process.env.SHELL = slow;
+    const older = listModels(true);
+    process.env.SHELL = "/usr/bin/false";
+    await listModels(true);
+    const newer = knownModels();
+    await older;
+    assert.equal(knownModels(), newer);
+    write(settings(250_000));
+    m.followSettings();
+    assert.deepEqual([usage(), marked.length], [[1_048_576, 250_000], 4]);
+    assert.equal((await listModels()).claude?.compactBy?.["acme/opus"], 250_000);
+    // Lists a test sets are left alone.
+    const own = { claude: claudeModels({}, {}) };
+    setKnownModels(own);
+    m.followSettings();
+    assert.equal(knownModels()?.claude, own.claude);
+  } finally {
+    setKnownModels(undefined);
+    for (const [k, v] of [["CLAUDE_CONFIG_DIR", was.dir], ["SHELL", was.shell]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
 });
 
 test("Claude Code's picker models are grouped by their source, as Codex's are", () => {

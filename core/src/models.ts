@@ -6,9 +6,10 @@
 //   the listed ones only; its default from config.toml's top-level `model` (read, never written).
 // - Pi: `pi --list-models` (provider and model columns); its default from settings.json.
 // - Antigravity: `agy models` (each model once, with its efforts); its default from settings.json.
-// Each is read in the user's login shell, as agents start, at most once every five minutes.
+// Each is read in the user's login shell, as agents start, at most once every five minutes; Claude
+// Code's settings again as soon as they change (claudeChanged).
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { EFFORTS, validEffort } from "./providers.ts";
@@ -242,6 +243,39 @@ export async function unheld<T>(others: Promise<unknown>, slow: Promise<T>, ms: 
 
 let cached: { at: number; list: Promise<ModelsByCli> } | null = null;
 let last: ModelsByCli | undefined;
+let claudeRead: { path: string; stamp: string; list: ModelList } | undefined;
+/** The list claudeChanged last told of. */
+let told: ModelList | undefined;
+
+/** Claude Code's list by its settings as they are now, read again only once the file has changed. */
+function claudeList(): ModelList {
+  const path = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json");
+  let stamp = "";
+  try {
+    const st = statSync(path);
+    stamp = `${st.ino}:${st.mtimeMs}:${st.size}`;
+  } catch {
+    // None there (or not to be read): Claude Code's own defaults.
+  }
+  const was = claudeRead?.path === path ? claudeRead : undefined;
+  if (was?.stamp === stamp) return was.list;
+  const settings = readJson(path);
+  // Caught half written: as it was, and read again next time.
+  if (stamp && !settings && was) return was.list;
+  claudeRead = { path, stamp, list: claudeModels(settings) };
+  return claudeRead.list;
+}
+
+/** Takes up Claude Code's settings as they are now (a model's window, where it compacts): the CLI
+ * follows them while it runs. True when they are news since it last said so, whoever read them. */
+export function claudeChanged(): boolean {
+  // (Not read yet, or a test's own lists.)
+  if (!last || !claudeRead) return false;
+  last.claude = claudeList();
+  if (last.claude === told) return false;
+  told = last.claude;
+  return true;
+}
 
 /** The lists last read, without reading again (undefined before the first read finishes). */
 export const knownModels = () => last;
@@ -254,7 +288,10 @@ export function wholePiModel(id: string): string {
   return fit.length === 1 ? fit[0]!.id : id;
 }
 /** Tests: the lists as if just read. */
-export const setKnownModels = (m: ModelsByCli | undefined) => void (last = m);
+export const setKnownModels = (m: ModelsByCli | undefined) => {
+  last = m;
+  claudeRead = undefined;
+};
 
 /** The efforts Codex offers for `model` (its default model when none is given): the catalog's
  * levels for it, else the general list (with every level the catalog names, once it is read). */
@@ -269,11 +306,9 @@ export function codexEfforts(list: ModelList | undefined, model?: string): strin
 export function listModels(fresh = false): Promise<ModelsByCli> {
   if (!fresh && cached && Date.now() - cached.at < 5 * 60_000) return cached.list;
   const home = homedir();
-  const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude");
   const codexDir = process.env.CODEX_HOME || join(home, ".codex");
   const piDir = join(home, ".pi", "agent");
   // The commands are fixed here, never taken from input.
-  const claude = claudeModels(readJson(join(claudeDir, "settings.json")));
   const codex = inShell("command -v codex >/dev/null && codex debug models").then((out) => codexModels(out.trim(), readText(join(codexDir, "config.toml"))));
   const pi = inShell("command -v pi >/dev/null && pi --list-models").then((out) => piModels(out, readJson(join(piDir, "settings.json"))));
   // Asked over the network by agy: slow or offline, the others don't wait for it, and it is in the next answer.
@@ -282,7 +317,12 @@ export function listModels(fresh = false): Promise<ModelsByCli> {
     // (Offline it says nothing: what it said before stays.)
     return !now.models.length && last?.agy?.models.length ? last.agy : now;
   });
-  const list = Promise.all([codex, pi, unheld(Promise.all([codex, pi]), agy, 3000, () => last?.agy)]).then(([codex, pi, agy]) => (last = { claude, codex, pi, agy }));
+  const list: Promise<ModelsByCli> = Promise.all([codex, pi, unheld(Promise.all([codex, pi]), agy, 3000, () => last?.agy)]).then(([codex, pi, agy]) => {
+    const got = { claude: claudeList(), codex, pi, agy };
+    // One that was slower than a newer one doesn't take its place.
+    if (cached?.list === list) last = got;
+    return got;
+  });
   void Promise.all([list, agy]).then(([l, a]) => {
     if (l.agy === a || cached?.list !== list) return;
     last = { ...l, agy: a };
