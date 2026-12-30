@@ -13,6 +13,9 @@
 
 export type Mood = "sit" | "work" | "alert" | "happy" | "sad" | "sleep";
 
+/** What it wears on a holiday (lib/greet.ts says when). */
+export type Wear = "party" | "spring" | "leaf" | "moon" | "witch" | "santa";
+
 /** A gradient, in the coordinates of the group it's drawn in. Stops are [offset, colour]. */
 export type Paint =
   | { kind: "linear"; x1: number; y1: number; x2: number; y2: number; stops: [number, string][] }
@@ -47,6 +50,8 @@ export interface Group {
    * value the canvas reads as it draws), on top of `rotate` and `y`. */
   spin?: unknown;
   lift?: unknown;
+  /** Drawn on a canvas only: its height about `oy` (1 as drawn), an animated value. */
+  squash?: unknown;
   ox?: number;
   oy?: number;
   scale?: number;
@@ -131,6 +136,138 @@ export interface ShepherdMotion {
   earFlop?: unknown;
   tilt?: unknown;
   drop?: unknown;
+  /** The eyes' height: 1 open, near 0 shut (a blink). */
+  blink?: unknown;
+}
+
+// ---- what it wears --------------------------------------------------------------------------
+// In the head's own materials: soft light from the upper left, a drop shadow on the fur, no outlines.
+
+const HAT_SHADOW: Shadow = { dx: 2, dy: 7, blur: 6, color: "rgba(31,28,26,0.32)" };
+/** A hat's soft band along the brow, and the ball at its end. */
+const WOOL = (cx: number, cy: number, r: number) => radial(cx - r * 0.3, cy - r * 0.35, r * 1.35, [0, "#FFFFFF"], [0.6, "#F1ECE2"], [1, "#CFC7B8"]);
+const ball = (x: number, y: number, r: number): Part => ({ d: ellipse(x, y, r, r), fill: WOOL(x, y, r), shadow: BEAD_SHADOW });
+const band = (y: number): Part => ({ d: `M182 ${y + 6} C206 ${y - 12} 306 ${y - 12} 330 ${y + 6} C340 ${y + 16} 334 ${y + 34} 320 ${y + 32} C296 ${y + 16} 216 ${y + 16} 192 ${y + 32} C178 ${y + 34} 172 ${y + 16} 182 ${y + 6} Z`, fill: WOOL(236, y + 4, 74), shadow: HAT_SHADOW });
+
+function wearing(w: Wear): { behind?: Group[]; on?: Group[] } {
+  switch (w) {
+    case "party":
+      return {
+        on: [
+          {
+            parts: [
+              { d: "M256 22 L314 142 C296 154 216 154 198 142 Z", fill: linear(210, 60, 306, 120, [0, "#7C9BD6"], [0.55, "#5B78BD"], [1, "#3F5896"]), shadow: HAT_SHADOW },
+              { d: "M239 57 L273 57 L283 78 L229 78 Z", fill: "#F3C969", opacity: 0.95 },
+              { d: "M218 100 L294 100 L304 121 L208 121 Z", fill: "#EE8E74", opacity: 0.95 },
+            ],
+          },
+          { parts: [ball(256, 24, 15)] },
+        ],
+      };
+    case "santa":
+      return {
+        on: [
+          {
+            parts: [{ d: "M190 132 C200 70 252 34 304 44 C344 52 368 84 372 122 C356 104 338 98 322 104 C326 114 326 124 324 134 C290 116 224 116 190 132 Z", fill: radial(246, 66, 130, [0, "#E0675A"], [0.55, "#C4453B"], [1, "#8E2B26"]), shadow: HAT_SHADOW }],
+          },
+          { parts: [band(120), ball(372, 128, 17)] },
+        ],
+      };
+    case "spring":
+      return {
+        on: [
+          {
+            parts: [
+              { d: "M190 138 C190 78 218 52 256 52 C294 52 322 78 322 138 C298 124 214 124 190 138 Z", fill: radial(236, 80, 100, [0, "#E2604F"], [0.6, "#C23A30"], [1, "#8C2320"]), shadow: HAT_SHADOW },
+              { d: "M256 54 L256 126", stroke: "#8C2320", width: 3, opacity: 0.4 },
+              { d: "M184 134 C208 116 304 116 328 134 C334 142 332 154 324 156 C298 138 214 138 188 156 C180 154 178 142 184 134 Z", fill: linear(0, 118, 0, 156, [0, "#F6D98A"], [0.5, "#E3B64E"], [1, "#B98A2C"]), shadow: HAT_SHADOW },
+              // A round charm on the brow.
+              { d: ellipse(256, 98, 17, 17), fill: radial(251, 92, 22, [0, "#FBE7A8"], [0.6, "#E3B64E"], [1, "#B98A2C"]), shadow: BEAD_SHADOW },
+              { d: "M250 92 L262 92 L262 104 L250 104 Z", fill: "#B4332A" },
+            ],
+          },
+          { parts: [{ d: ellipse(256, 46, 13, 13), fill: radial(252, 41, 17, [0, "#FBE7A8"], [0.6, "#E3B64E"], [1, "#B98A2C"]), shadow: BEAD_SHADOW }] },
+        ],
+      };
+    case "witch":
+      return {
+        on: [
+          {
+            parts: [
+              { d: "M206 138 C218 96 236 54 278 16 C282 36 270 44 276 62 C284 90 298 118 306 138 Z", fill: radial(244, 76, 90, [0, "#6B5C86"], [0.6, "#4B3F63"], [1, "#2F2742"]), shadow: HAT_SHADOW },
+              { d: "M211 124 C236 112 276 112 301 124 L306 140 C276 128 236 128 206 140 Z", fill: "#E08A3C" },
+              { d: "M150 150 C176 122 336 122 362 150 C368 160 352 164 340 160 C300 144 212 144 172 160 C160 164 144 160 150 150 Z", fill: linear(0, 128, 0, 164, [0, "#5E5078"], [1, "#2F2742"]), shadow: HAT_SHADOW },
+            ],
+          },
+        ],
+      };
+    case "leaf": {
+      const green = (x: number, y: number) => radial(x, y, 60, [0, "#9CC078"], [0.6, "#6E9A4E"], [1, "#466B33"]);
+      return {
+        on: [
+          {
+            parts: [
+              { d: "M236 142 C244 98 278 70 322 62 C318 106 288 138 236 142 Z", fill: green(270, 90), shadow: HAT_SHADOW },
+              { d: "M240 139 C262 114 286 92 316 68", stroke: "#466B33", width: 3, opacity: 0.5 },
+              { d: "M240 144 C222 110 226 72 254 40 C274 76 270 116 240 144 Z", fill: green(240, 80), shadow: HAT_SHADOW },
+              { d: "M241 140 C246 108 250 80 254 48", stroke: "#466B33", width: 3, opacity: 0.5 },
+              { d: ellipse(240, 142, 9, 9), fill: radial(237, 139, 12, [0, "#E8746A"], [1, "#A83A33"]), shadow: BEAD_SHADOW },
+            ],
+          },
+        ],
+      };
+    }
+    case "moon":
+      return {
+        behind: [
+          {
+            parts: [
+              { d: ellipse(256, 226, 226, 226), fill: radial(256, 226, 226, [0, "rgba(246,222,150,0.55)"], [0.8, "rgba(246,222,150,0.35)"], [1, "rgba(246,222,150,0)"]) },
+              { d: ellipse(256, 226, 192, 192), fill: radial(200, 160, 290, [0, "#FFF6D8"], [0.55, "#F7E0A0"], [1, "#E2BC68"]) },
+              { d: ellipse(118, 262, 20, 16), fill: "#D9B566", opacity: 0.35 },
+              { d: ellipse(410, 300, 15, 12), fill: "#D9B566", opacity: 0.35 },
+              { d: ellipse(256, 62, 17, 11), fill: "#D9B566", opacity: 0.3 },
+            ],
+          },
+        ],
+      };
+  }
+}
+
+// ---- what falls past it, once --------------------------------------------------------------
+
+export type Sprinkle = "confetti" | "gold" | "snow" | "hearts";
+/** One bit of it: where it starts and drifts to (shares of the width), when it goes and comes to rest
+ * (shares of the time), its size in points, its turns, colour and shape. */
+export interface Bit { x: number; to: number; from: number; until: number; size: number; turns: number; color: string; d: string }
+const HEART = "M0 4 C-6 -1 -5 -6 -2 -6 C-1 -6 0 -5 0 -4 C0 -5 1 -6 2 -6 C5 -6 6 -1 0 4 Z";
+const KINDS: Record<Sprinkle, { n: number; colors: string[]; shapes: string[]; size: [number, number]; turns: number }> = {
+  confetti: { n: 26, colors: ["#5B78BD", "#EE8E74", "#F3C969", "#8DB58A", "#CE8C4E"], shapes: ["M-3 -1.6 L3 -1.6 L3 1.6 L-3 1.6 Z", ellipse(0, 0, 2, 2)], size: [0.9, 1.5], turns: 2 },
+  gold: { n: 24, colors: ["#E3B64E", "#F3D27C", "#C4453B"], shapes: ["M-2.6 -1.8 L2.6 -1.8 L2.6 1.8 L-2.6 1.8 Z", ellipse(0, 0, 2.2, 2.2)], size: [0.9, 1.4], turns: 1.5 },
+  snow: { n: 26, colors: ["#A9BDD6", "#C6D4E6"], shapes: [ellipse(0, 0, 2.2, 2.2)], size: [0.6, 1.4], turns: 0 },
+  hearts: { n: 4, colors: ["#E58A86", "#D96F70"], shapes: [HEART], size: [1.1, 1.7], turns: 0 },
+};
+/** The bits of one fall: the same each time (no two alike), so a picture of it can be compared. */
+export function bitsOf(kind: Sprinkle): Bit[] {
+  const k = KINDS[kind];
+  // (A small generator of its own: Math.random would never fall the same way twice.)
+  let seed = 7;
+  const next = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  for (let i = 0; i < 5; i++) next();
+  return Array.from({ length: k.n }, (_, i) => {
+    const x = (i + 0.2 + next() * 0.6) / k.n;
+    const from = next() * 0.45;
+    return {
+      x,
+      to: x + (next() - 0.5) * 0.16,
+      from,
+      until: from + 0.4 + next() * 0.15,
+      size: k.size[0] + next() * (k.size[1] - k.size[0]),
+      turns: (next() - 0.5) * 2 * k.turns,
+      color: k.colors[Math.floor(next() * k.colors.length)]!,
+      d: k.shapes[Math.floor(next() * k.shapes.length)]!,
+    };
+  });
 }
 
 /** The parts of a mood that move with `phase` (degrees, and the drop in grid units). */
@@ -147,8 +284,9 @@ export function shepherdPose(mood: Mood, phase = 0) {
 /** The head in a mood. `phase` (radians, advancing over time) twitches an ear at work, bobs it
  * when happy and perks its ears when it needs you; or `motion` moves them on a canvas by itself.
  * Shapes are on the 512 grid ([GRID]). */
-export function shepherd(mood: Mood, phase = 0, motion?: ShepherdMotion): Group[] {
+export function shepherd(mood: Mood, phase = 0, motion?: ShepherdMotion, wear?: Wear): Group[] {
   const pose = shepherdPose(mood, phase);
+  const worn = wear && wearing(wear);
   // The upright ear: down when sad, relaxed asleep, perked (and bobbing) when it needs you. The
   // flopped ear lifts when it needs you, sinks when it's sad. What `motion` moves, it moves whole.
   const earUp = motion?.earUp ? 0 : pose.earUp;
@@ -192,7 +330,7 @@ export function shepherd(mood: Mood, phase = 0, motion?: ShepherdMotion): Group[
         oy: 150,
       },
       ...brows(mood),
-      ...eyes(mood),
+      { parts: [], children: eyes(mood), squash: motion?.blink, ox: 256, oy: 254 },
       {
         parts: [
           { d: MUZZLE_PAD, fill: MUZZLE },
@@ -208,9 +346,10 @@ export function shepherd(mood: Mood, phase = 0, motion?: ShepherdMotion): Group[
         parts: [{ d: NOSE, fill: glossy(249.4, 281.8, 27), shadow: BEAD_SHADOW }],
         children: [{ parts: [{ d: ellipse(249, 281, 7, 3), fill: "#FFFFFF", opacity: 0.62 }], rotate: -10, ox: 249, oy: 281 }],
       },
+      ...(worn?.on ?? []),
     ],
   };
-  const out = [face];
+  const out = [...(worn?.behind ?? []), face];
   if (mood === "sleep")
     out.push({
       parts: [
@@ -222,7 +361,7 @@ export function shepherd(mood: Mood, phase = 0, motion?: ShepherdMotion): Group[
 }
 
 /** The head as SVG elements, for a 512 × 512 viewBox (its gradients and filters defined inline). */
-export function shepherdSvg(mood: Mood = "sit", phase = 0, idPrefix = "s"): string {
+export function shepherdSvg(mood: Mood = "sit", phase = 0, idPrefix = "s", wear?: Wear): string {
   let n = 0;
   const defs: string[] = [];
   const id = () => `${idPrefix}${n++}`;
@@ -268,7 +407,7 @@ export function shepherdSvg(mood: Mood = "sit", phase = 0, idPrefix = "s"): stri
     const attrs = `${t ? ` transform="${t}"` : ""}${g.shadow ? ` filter="${shadowFilter(g.shadow)}"` : ""}`;
     return attrs ? `<g${attrs}>${body}</g>` : body;
   };
-  const body = shepherd(mood, phase).map(group).join("\n");
+  const body = shepherd(mood, phase, undefined, wear).map(group).join("\n");
   return `<defs>${defs.join("")}</defs>\n${body}`;
 }
 
@@ -299,7 +438,7 @@ export interface Ctx {
 /** Draws the head on the 512 grid; `makePath` turns an SVG path into the canvas's Path2D, and
  * `pointsPerUnit` (the drawn size ÷ 512) sizes the shadows, which a canvas gives in points. A
  * group's shadow goes under each of its parts, which reads the same at the app's sizes. */
-export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = "sit", phase = 0, pointsPerUnit = 1, motion?: ShepherdMotion) {
+export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = "sit", phase = 0, pointsPerUnit = 1, motion?: ShepherdMotion, wear?: Wear) {
   c.lineCap = "round";
   c.lineJoin = "round";
   const paint = (f: string | Paint) => {
@@ -324,6 +463,11 @@ export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = 
       if (g.spin) c.rotate(g.spin as number);
       c.translate(-(g.ox ?? 0), -(g.oy ?? 0));
     }
+    if (g.squash) {
+      c.translate(g.ox ?? 0, g.oy ?? 0);
+      c.scale(1, g.squash as number);
+      c.translate(-(g.ox ?? 0), -(g.oy ?? 0));
+    }
     if (g.scale && g.scale !== 1) c.scale(g.scale, g.scale);
     if (g.clip) c.clip(makePath(g.clip));
     // The head's own drop shadow would stack under every part of it: only nearer shadows apply.
@@ -344,7 +488,7 @@ export function drawShepherd(c: Ctx, makePath: (d: string) => any, mood: Mood = 
     for (const ch of g.children ?? []) group(ch, own);
     c.restore();
   };
-  for (const g of shepherd(mood, phase, motion)) group(g);
+  for (const g of shepherd(mood, phase, motion, wear)) group(g);
   shade(undefined);
   c.globalAlpha = 1;
 }

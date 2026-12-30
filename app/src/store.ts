@@ -1618,7 +1618,10 @@ export interface Dream {
   last?: { at: number; ok: boolean; error?: string; summary?: string; skipped?: "busy" | "quiet" };
   next?: number;
   running?: boolean;
+  /** Each project's thread tidies its own notes the same night, unless it is off. (Not from an older core.) */
+  projects?: { project: string; on: boolean; last?: DreamLast; running?: boolean }[];
 }
+export type DreamLast = NonNullable<Dream["last"]>;
 const dreamSig = signal<Dream | null>(null);
 /** null until first loaded. */
 export const dream = () => dreamSig();
@@ -1627,18 +1630,19 @@ export async function refreshDream() {
     dreamSig.set(await core.call<Dream>("dream.get"));
   } catch {}
 }
-export async function setDream(p: { enabled?: boolean; time?: string }): Promise<boolean> {
+/** With `project`, only that one's. */
+export async function setDream(p: { enabled?: boolean; time?: string; project?: string }): Promise<boolean> {
   const before = dreamSig();
-  if (before) dreamSig.set({ ...before, ...p });
+  if (before) dreamSig.set(p.project ? { ...before, projects: before.projects?.map((x) => (x.project === p.project ? { ...x, on: !!p.enabled } : x)) } : { ...before, ...p });
   const r = await run("Couldn't change the dream", () => core.call<Dream>("dream.set", p));
   if (r) dreamSig.set(r);
   else if (before) dreamSig.set(before);
   return !!r;
 }
-export async function dreamNow() {
-  const last = await run("Shepherd couldn't dream", () => core.call<Dream["last"]>("dream.run"));
+export async function dreamNow(project?: string) {
+  const last = await run("Shepherd couldn't dream", () => core.call<Dream["last"]>("dream.run", project ? { project } : undefined));
   if (last && !last.ok) toast(`Shepherd couldn't dream: ${last.error ?? "unknown error"}`, "error");
-  else if (last) toast("Shepherd is dreaming", "info", { label: "Show", run: showMain });
+  else if (last && !project) toast("Shepherd is dreaming", "info", { label: "Show", run: showMain });
   void refreshDream();
 }
 
@@ -2695,9 +2699,23 @@ function addPending(id: string, text: string, paths: string[], first?: FirstSend
   const items = untracked(chats)[id] ?? [];
   const after = laterCount(id) > 0 ? undefined : items.length ? items[items.length - 1].id : "";
   pendingSends.update((m) => ({ ...m, [id]: [...(m[id] ?? []), { key, text, images: paths.length, paths, after, ms: Date.now(), ...first }] }));
-  // Never gone unseen: if the transcript doesn't show it in a minute, it stays, marked as not sent.
-  setTimeout(() => failPending(id, key, "It didn't show up in the conversation."), 60_000);
+  watchShown(id, key);
   return key;
+}
+/** Never gone unseen: if the transcript doesn't show it in a minute, it stays, marked as not sent. But a CLI
+ * at work holds a message in its own queue until the step under way ends, however long that takes, and only
+ * then writes it down: it is lost only once the agent has rested and it still isn't there. (Called lost
+ * sooner, a Retry sent it twice.) */
+function watchShown(id: string, key: string, rested = false, ms = 60_000) {
+  setTimeout(() => {
+    if (!untracked(pendingSends)[id]?.some((p) => p.key === key && !p.failed)) return;
+    // (The core's own state, not one held here for the send.)
+    const a = coreAgents[id];
+    if (a && (a.state === "working" || a.state === "starting" || a.state === "blocked" || a.firstWaiting || a.machineState)) return watchShown(id, key, false, 5_000);
+    // Just at rest: its last rows may still be read.
+    if (!rested) return watchShown(id, key, true, 5_000);
+    failPending(id, key, "It didn't show up in the conversation.");
+  }, ms);
 }
 /** A message that didn't get through: kept where it was, with Retry, Edit and Remove. */
 function failPending(id: string, key: string, why: string) {
@@ -3621,10 +3639,14 @@ export interface Settings {
   archKeep?: boolean;
   /** The project whose architecture was last looked at (its workspace key): the page opens on it. */
   archProject?: string;
+  /** false: Shepherd says no hello and wears nothing on holidays (Settings ▸ Appearance). */
+  greetings?: boolean;
+  /** Its last hello (lib/greet.ts), so that it is said once. */
+  greeted?: string;
   /** Translation in the chats (translate.ts); its key is the core's, never here. */
   translate?: TranslateSettings;
 }
-const SETTING_KEYS = ["archProject", "defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels", "swarmWorkers"] as const;
+const SETTING_KEYS = ["archProject", "defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels", "swarmWorkers", "greetings", "greeted"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;
@@ -3638,6 +3660,9 @@ export function branchPrefix(): string {
 }
 const settingsSig = signal<Settings>({});
 export const settings = () => settingsSig();
+/** They have come from the core: until then, one that is unset may only not be known yet. */
+const settingsReadSig = signal(false);
+export const settingsRead = () => settingsReadSig();
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settingsSig.update((s) => ({ ...s, [key]: value }));
   core.call("prefs.set", { [key]: value ?? null }).catch(() => {});
@@ -3861,6 +3886,7 @@ async function refreshAll() {
       if (typeof p?.workspace === "string") workspaceSel.set(p.workspace);
       if (p?.lastWhere === "local" || p?.lastWhere === "worktree") lastWhereSig.set(p.lastWhere);
       settingsSig.set(Object.fromEntries(SETTING_KEYS.filter((k) => p?.[k] != null).map((k) => [k, p[k]])) as Settings);
+      settingsReadSig.set(true);
     }, () => {});
     refreshWorktrees();
     const sel = selectedId();

@@ -5,6 +5,7 @@ import { AlertDialog } from "nsh/base";
 import { AppSettings } from "nsh/mobile";
 import { fingerprint, fromB64url } from "../remote/bytes";
 import { appearance, setAppearance } from "../platform/appearance";
+import { greets, setGreets } from "../platform/greetings";
 import { DEVICE } from "../platform/device";
 import { allowed, cardSupport, level, refusals, setLevel, setWants, wants, type Level } from "../platform/notify";
 import { forgetMac, macName, macs, type Mac } from "../store";
@@ -70,6 +71,9 @@ export function Settings(props: { onBack?: () => void; backLabel?: string; onPai
           <View class="p-2.5">
             <Segmented label="Appearance" value={appearance()} onChange={setAppearance} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
           </View>
+        </Section>
+        <Section label="Shepherd">
+          <SwitchRow label="Greetings and Holiday Outfits" on={greets()} onChange={setGreets} last />
         </Section>
         <Text class={`${type.note} px-8 py-4 text-center text-faint`}>{`Shepherd ${appInfo().version ?? ""} (${appInfo().build ?? ""})`}</Text>
       </Scroll>

@@ -10,6 +10,7 @@ import { NewAgentSheet } from "./screens/NewAgent";
 import { MacPage, Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 import { restoreAppearance } from "./platform/appearance";
+import { restoreGreetings } from "./platform/greetings";
 import { openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts, macs, macName, toast, reconnect } from "./store";
 import { macOf } from "./lib/ids";
 import { ShepherdAvatar } from "./ui/Icon";
@@ -202,6 +203,7 @@ function Main() {
 
 export function App() {
   void restoreAppearance();
+  void restoreGreetings();
   void restoreLayout();
   void boot();
   return (

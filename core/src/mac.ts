@@ -120,7 +120,7 @@ export function macHandlers(mgr: AgentManager, o: { version: string; logDir: str
     // Shepherd's nightly dream: its switch and time, and Dream Now.
     "dream.get": () => mgr.dream(),
     "dream.set": (p) => mgr.setDream(p ?? {}),
-    "dream.run": () => mgr.runDream(Date.now(), { force: true }),
+    "dream.run": (p) => mgr.dreamNow(p?.project),
     // `ade swarm …`, from a member's terminal.
     "cli.swarm": (p) => mgr.swarmCommand(p),
     "fs.chooseFolder": (p) => chooseFolder(p?.prompt),

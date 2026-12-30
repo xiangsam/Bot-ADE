@@ -887,7 +887,7 @@ function Appearance() {
           ]}
         />
       </Row>
-      <Row label={tr("Chat text")} last>
+      <Row label={tr("Chat text")}>
         <Segmented<ChatTextSize>
           label={tr("Chat text size")}
           value={size()}
@@ -898,6 +898,9 @@ function Appearance() {
             { value: "large", label: tr("Large") },
           ]}
         />
+      </Row>
+      <Row label={tr("Shepherd's greetings and holiday outfits")} last>
+        <Toggle checked={settings().greetings !== false} onChange={(e) => setSetting("greetings", e.checked ? undefined : false)} accessibilityLabel={tr("Shepherd's greetings and holiday outfits")} />
       </Row>
     </Group>
     <Group title={tr("Terminal")}>

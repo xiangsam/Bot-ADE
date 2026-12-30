@@ -1613,11 +1613,11 @@ function RunningStrip(props: { agent: Agent }) {
   });
   const step = () => scan().step;
   const since = () => {
-    // A message still on its way starts this turn's clock (the transcript's row comes after).
+    // When the core saw it start working, as its terminal counts: a message sent meanwhile starts no new
+    // clock. Not at work yet, one still on its way does (the transcript's row comes after).
     const sent = inFlightSendsOf(props.agent.id)[0]?.ms;
-    // Past the rows scanned (a long turn of its own): when the core saw it start working.
     const began = scan().began;
-    const t = sent ?? (began ? Date.parse(began) : props.agent.workingSinceMs ?? (scan().step?.ts ? Date.parse(scan().step!.ts!) : NaN));
+    const t = props.agent.workingSinceMs ?? sent ?? (began ? Date.parse(began) : scan().step?.ts ? Date.parse(scan().step!.ts!) : NaN);
     return Number.isNaN(t) ? undefined : now() - t;
   };
   const doing = () =>

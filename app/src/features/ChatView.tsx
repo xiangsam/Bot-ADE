@@ -15,7 +15,9 @@ import { linkFiles, linkFolderFiles } from "../lib/filelinks";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button as BaseButton, Input, TextView } from "nsh/base";
 import type { Agent, ChatItem, QueuedMessage, WorkflowAgent, WorkflowRun } from "../lib/core";
-import { clockTime, fullTime, isDreamItem, workedFor } from "../lib/format";
+import { clockTime, elapsed, fullTime, isDreamItem, workedFor } from "../lib/format";
+import { dreamtOf, foldDreams } from "../lib/dreams";
+import { SaidBeside, ShepherdFace } from "./Greeting";
 import { isQuietReply, queuedText, quietRows, routineHead, routineNote, routinesMade, type QuietRow } from "../lib/routines";
 import { QuietChecks, RoutineCard } from "./BotHub";
 import { keptIn } from "../lib/kept";
@@ -390,7 +392,7 @@ export function UserRow(props: { agent?: string; to?: string; item: () => Extrac
   // Images without a file to show (a CLI that keeps none) are still counted in the bubble.
   const unseen = () => Math.max(0, (props.item().images ?? 0) - shots().length);
   return (
-    <If when={!isDreamItem(props.item())} else={<DreamNote ts={props.item().ts} />}>
+    <If when={!isDreamItem(props.item())} else={<View class={`${COLUMN()} py-2`}><DreamNote line={dreamtOf(props.item())?.line ?? ""} live={!!dreamtOf(props.item())?.live} ts={props.item().ts} /></View>}>
     <If when={!isAdeNote(props.item().text)} else={<NoteRow text={props.item().text} />}>
     <If when={!isBoardItem(props.item())} else={<View class={`${COLUMN()} py-2`}><BoardNote agent={props.agent} item={props.item} /></View>}>
     <View class={`${COLUMN()} group items-end gap-1 py-2`}>
@@ -435,14 +437,14 @@ export function UserRow(props: { agent?: string; to?: string; item: () => Extrac
   );
 }
 
-/** Shepherd's nightly dream: ADE sent it, so a small centred note, not the user's bubble. Its
- * reply (ending "Dreamt: …") shows as any other. */
-function DreamNote(props: { ts?: string }) {
-  const text = () => (clockTime(props.ts) ? `Shepherd dreamt · ${clockTime(props.ts)}` : "Shepherd dreamt");
+/** Shepherd's nightly dream, all of its turn: one small centred line, cut short where it is longer. It is
+ * no message to the user, so nothing to answer or copy; the whole line and its time are in the tooltip. */
+export function DreamNote(props: { line: string; live: boolean; ts?: string }) {
+  const text = () => (props.live ? tr("Dreaming…") : [tr("Dreamt"), props.line || clockTime(props.ts)].filter(Boolean).join(" · "));
   return (
-    <View class={`${COLUMN()} flex-row items-center justify-center gap-1.5 py-2`} accessibilityLabel={text()} tooltip={tip(fullTime(props.ts))}>
+    <View class="max-w-[560px] flex-row items-center justify-center gap-1.5 self-center" accessible accessibilityLabel={text()} tooltip={tip([props.line, fullTime(props.ts)].filter(Boolean).join("\n"))}>
       <Icon name="moon" size={11} tint={tint("faint")} />
-      <Text class="text-[11px] font-medium text-muted-foreground">{text()}</Text>
+      <Text class="min-w-0 shrink text-[12px] text-muted-foreground" style={{ numberOfLines: 1 }}>{text()}</Text>
     </View>
   );
 }
@@ -979,7 +981,8 @@ function LiveActivity(props: { agentId: string }) {
     const t = setInterval(() => now.set(Date.now()), 1000);
     return () => clearInterval(t);
   });
-  const secs = () => Math.max(0, Math.floor((now() - shownAt()) / 1000));
+  // Since its turn began, as its terminal says it: not since this window came to show it.
+  const ran = () => Math.max(0, now() - (a()?.workingSinceMs ?? shownAt()));
   return (
     <If when={text()}>
       <View class={`${COLUMN()} py-[2px] transition-opacity duration-150 ${stepRunning() ? "opacity-0" : "opacity-100"}`} accessibilityElementsHidden={stepRunning()} accessibilityLiveRegion="polite" accessibilityLabel={text()!}>
@@ -988,9 +991,9 @@ function LiveActivity(props: { agentId: string }) {
             <Icon name="sparkle" size={13} tint={tint("muted-foreground")} />
           </Breathe>
           <FadeText text={text()!} />
-          <If when={secs() >= 2}>
+          <If when={ran() >= 2000}>
             <Text class="text-[12px] text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-              {`${secs()}s`}
+              {elapsed(ran())}
             </Text>
           </If>
         </View>
@@ -1912,10 +1915,11 @@ const HOLD_END_MAX_MS = 15_000;
 const NO_NEWS: Map<number, NewsRow> = new Map();
 export function ChatView(props: { agentId: string; inset?: number }) {
   const agent = () => agentById(props.agentId);
-  const items = () => chatOf(props.agentId);
   // Just the state: the agent changes on every update, its state seldom.
   // As shown: a turn that just ended still counts as working a moment (see `shownState`).
   const agentState = computed(() => shownState(agent()));
+  // (A dream's turn is one row.)
+  const items = computed(() => foldDreams(chatOf(props.agentId), agentState() === "working" || agentState() === "starting"));
   // Mark the rows present when the view opens as entered: only new ones animate.
   for (const it of items()) entered.add(it.id);
   let list: ListRef | undefined;
@@ -2409,13 +2413,9 @@ export function BotBar(props: { agentId: string }) {
     return st === "working" || st === "starting" ? "working" : st === "blocked" ? "needs you" : "idle";
   };
   return (
-    <View
-      role="image"
-      accessibilityLabel={`Shepherd, ${doing()}`}
-      class="mt-2 h-[76px] w-[76px] items-center justify-center overflow-hidden rounded-full border border-border bg-popover-glass shadow-md"
-      macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
-    >
-      <ShepherdAvatar size={72} mood={moodOf(steady(agent()))} />
+    <View class="mt-2">
+      <ShepherdFace agentId={props.agentId} size={72} badge={`Shepherd, ${doing()}`} />
+      <SaidBeside agentId={props.agentId} size={76} />
     </View>
   );
 }
@@ -2426,7 +2426,10 @@ export function BotProfile(props: { agentId: string; empty?: boolean }) {
   const agent = () => agentById(props.agentId);
   return (
     <View class={`items-center gap-1 ${props.empty ? "flex-1 justify-center pt-16" : "pb-6 pt-6"}`}>
-      <ShepherdAvatar size={88} mood={moodOf(steady(agent()))} />
+      <View>
+        <ShepherdFace agentId={props.agentId} size={88} />
+        <SaidBeside agentId={props.agentId} size={88} />
+      </View>
       <Text class="mt-2 text-[17px] font-semibold text-foreground">Shepherd</Text>
       {/* Which of its threads: the main chat is Shepherd itself; the others say what they keep to. */}
       <Text class="text-[13px] text-muted-foreground">

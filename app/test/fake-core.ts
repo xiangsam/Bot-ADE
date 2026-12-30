@@ -164,6 +164,7 @@ export const state = {
   routines: [] as any[],
   days: [] as any[],
   memory: [] as any[],
+  held: undefined as unknown,
   dream: { enabled: true, time: "03:00" } as { enabled: boolean; time: string; last?: any; running?: boolean },
 };
 /** Every call the app made, newest last (harnesses show the names, tests read them). */
@@ -368,7 +369,10 @@ async function handle(m: string, p: any): Promise<unknown> {
         // A snoozed agent wakes: its CLI resumed, the message given it once ready.
         state.agents = state.agents.map((x) => (x.id === p.id ? { ...x, state: "working" as const, turn: x.turn + 1, asleep: undefined } : x));
         emit("agents", { agents: state.agents, full: true });
-        emit("chat.items", { id: p.id, items: [{ id: state.rowId ?? `sent-${calls().length}`, kind: "user", text: p.text, ts: new Date().toISOString() }] });
+        const row = { id: p.id, items: [{ id: state.rowId ?? `sent-${calls().length}`, kind: "user", text: p.text, ts: new Date().toISOString() }] };
+        // The CLI has it, in its own queue: written down only once its step ends ("Play write held").
+        if (String(p.text).includes("[held]")) state.held = row;
+        else emit("chat.items", row);
       }
       return { sent: true };
     }
@@ -1136,6 +1140,16 @@ export const play = {
   /** "Port the parser" at work on buildbox. */
   remoteWorking() {
     state.agents = state.agents.map((x) => (x.id === "buildbox:b1" ? { ...x, state: "working" as const, workingSinceMs: Date.now() - 74_000, activity: "Unraveling…" } : x));
+    emit("agents", { agents: state.agents, full: true });
+  },
+  /** The message the CLI held is in its transcript now. */
+  writeHeld() {
+    if (state.held) emit("chat.items", state.held);
+    state.held = undefined;
+  },
+  /** Every agent's turn is over. */
+  allRest() {
+    state.agents = state.agents.map((x) => ({ ...x, state: "idle" as const, workingSinceMs: undefined, activity: undefined }));
     emit("agents", { agents: state.agents, full: true });
   },
   /** buildbox under its long hostname. */

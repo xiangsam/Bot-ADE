@@ -274,6 +274,8 @@ function sentBy(it: Extract<ChatItem, { kind: "user" }>, text: string): { from: 
 /** One of our rows is one of the app's, but for a command with output, a patch over several files and posts
  * from a swarm's board, which are more, and a setting's command, which is none. */
 export function itemsOf(it: ChatItem): Record<string, unknown>[] {
+  // What a dream did and said is behind its one line.
+  if (it.dream && it.kind !== "user" && !(it.kind === "system" && it.tone === "error")) return [];
   const time = iso(it.ts);
   const at = time ? { time } : {};
   switch (it.kind) {

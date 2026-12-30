@@ -24,6 +24,7 @@ export interface NewsAgent {
   asks?: string;
   answering?: boolean;
   hush?: string;
+  dreams?: boolean;
   reminding?: boolean;
   waiting?: boolean;
   /** What it started itself still runs: not finished (see app/src/lib/status.ts). */
@@ -92,6 +93,9 @@ const decides = (a: NewsAgent) => isThread(a) && !!a.asks && (a.state === "done"
 export function markOf(a: NewsAgent): Mark {
   if (silent(a)) return "";
   if (a.swarm?.ask) return `needs:${hash(a.swarm.ask)}`;
+  // Dreaming, or done with it: as it stood before, so that a question told of once isn't told again each night,
+  // and a dream that failed is no news (the notes' own tab says it). Asking something itself, it needs the user.
+  if (a.dreams && a.state !== "blocked" && a.state !== "ended") return a.asks ? `needs:${hash(a.asks)}` : "done";
   // Held by its usage limit, and Shepherd continues it: nothing for the user, whatever its CLI shows.
   if (a.resumeAtMs && (a.state !== "blocked" || (a.prompt?.options && isLimitMenu(a.prompt as PromptCard)))) return "busy";
   if (a.state === "blocked") return `needs:${hash(a.prompt?.question ?? "")}`;
@@ -113,6 +117,8 @@ export interface NewsContext {
 export function noteFor(a: NewsAgent, was: Mark | undefined, busySince: number | undefined, ctx: NewsContext): Note | undefined {
   const mark = markOf(a);
   if (was === undefined || mark === was || !mark || mark === "busy") return undefined;
+  // Its CLI had ended and runs again (woken for a dream, say): the question its last reply asked is an old one.
+  if (was === "" && isThread(a) && a.asks && a.state !== "blocked" && !a.swarm?.ask) return undefined;
   const subtitle = [place(a), ctx.machine(a)].filter(Boolean).join(" · ") || undefined;
   const min = busySince !== undefined ? Math.round((ctx.now - busySince) / 60_000) : 0;
   const after = min >= 1 ? ` after ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`}` : "";

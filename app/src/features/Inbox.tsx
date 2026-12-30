@@ -6,7 +6,9 @@ import { cleanup, computed, effect, List, signal, Text, untracked, View, type Li
 import { glides, reduced, WHEEL_LINE } from "../ui/motion";
 import { TextView } from "nsh/base";
 import type { Agent, ChatItem } from "../lib/core";
-import { clockTime, isDreamItem, stripFeed } from "../lib/format";
+import { clockTime, stripFeed } from "../lib/format";
+import { dreamtOf, foldDreams } from "../lib/dreams";
+import { followGreetings, HolidayFalls } from "./Greeting";
 import { isQuietReply, queuedText, routineHead, routineNote, routinesMade, type Made } from "../lib/routines";
 import { codeActions, followLink, linkMenu, type LinkPress } from "./links";
 import { QuietChecks, RoutineCard } from "./BotHub";
@@ -28,7 +30,7 @@ import { markdownClasses } from "../ui/markdown";
 import { Spinner, StatusDot } from "../ui/Status";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
-import { expanded, toggle, askHead, AskLine, askThread, AttachedFiles, BotBar, BotProfile, COLUMN, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
+import { expanded, toggle, askHead, AskLine, askThread, AttachedFiles, BotBar, BotProfile, COLUMN, DreamNote, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
 import { Presence } from "../ui/Presence";
 import { autoTranslate, languageLabel, originalOf, shownText as readText } from "../translate";
 
@@ -38,6 +40,8 @@ export type InboxBubble =
   | { kind: "user"; key: string; thread: string; title: string; general: boolean; text: string; quote?: string; ts?: string; files?: string[]; images?: string[]; attached?: number }
   /** Routines that had nothing to report, one after another: one line for all of them. */
   | { kind: "quiet"; key: string; thread: string; title: string; general: boolean; text: ""; names: string[]; times: number; /** What was said on the way all the same. */ said: { text: string; ts?: string }[]; /** It ended without a word. */ mute?: true; ts?: string }
+  /** A dream: one line for the whole of it. */
+  | { kind: "dream"; key: string; thread: string; title: string; general: boolean; text: string; live: boolean; ts?: string }
   | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; /** Routines made or changed in this turn. */ routines?: Made[]; /** What was written down of the user in it. */ kept?: Kept[]; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
@@ -80,7 +84,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       waiting = !!news && !last_;
       news = last_ = undefined;
     };
-    for (const it of src.items) {
+    for (const it of foldDreams(src.items, !!src.working)) {
       if (it.kind === "user") {
         // Its turn ended with nothing said: what it asked isn't the next reply's.
         if (asks.length || routines.length || kept.length) push({ kind: "reply", key: `${src.id}:${it.id}:asks`, ...base, text: "", workers: [], ...(routines.length ? { routines } : {}), ...(kept.length ? { kept } : {}), ...(asks.length ? { asks } : {}) });
@@ -96,9 +100,10 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           tag = routineHead(due);
           continue;
         }
-        // The nightly dream: its digest is a result, tagged as the dream's.
-        if (isDreamItem(it)) {
-          tag = "Dream";
+        const dreamt = dreamtOf(it);
+        if (dreamt) {
+          tag = undefined;
+          push({ kind: "dream", key: `${src.id}:${it.id}`, ...base, text: dreamt.line, live: dreamt.live, ts: it.ts });
           continue;
         }
         // A worker's news or a routine the core typed in: a tag on the reply it brings.
@@ -194,6 +199,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   const queued = computed(() => threads().flatMap((t) => (t.queued ?? []).map((q) => ({ thread: t, q }))));
   // Threads at work or waiting on the user: a line each under the timeline.
   const busy = computed(() => threads().filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
+  followGreetings();
   let list: ListRef | undefined;
   let near = true;
   // Shepherd's face stays at the top once its profile has scrolled away.
@@ -378,11 +384,12 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     >
       {(b) => (
         <View class={`${COLUMN()} pb-4`}>
-          {b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onQuote={toQuoted} /> : b().kind === "quiet" ? <QuietLine b={b() as Extract<InboxBubble, { kind: "quiet" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />}
+          {b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onQuote={toQuoted} /> : b().kind === "dream" ? <DreamNote line={b().text} live={(b() as Extract<InboxBubble, { kind: "dream" }>).live} ts={b().ts} /> : b().kind === "quiet" ? <QuietLine b={b() as Extract<InboxBubble, { kind: "quiet" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} onReply={reply} />}
         </View>
       )}
     </List>
     <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
+      <HolidayFalls />
       <Presence when={pastProfile() && !cardShows() && bubbles().length > 0} rise={-6}>
         <BotBar agentId={props.agentId} />
       </Presence>

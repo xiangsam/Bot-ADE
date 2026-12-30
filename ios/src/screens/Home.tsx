@@ -5,7 +5,7 @@
 // at the list's top finds any of them. Pull to refresh fetches everything again, or reconnects at
 // once while offline. A Mac that is connected says nothing; one that isn't has a banner. With several
 // Macs, a row says which it is on. On a wide window it is the list beside the open page (App.tsx).
-import { computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { AlertDialog, MenuButton, type MenuButtonItem } from "nsh/base";
 import { crewLine, LIST_SECTIONS } from "../lib/crew";
 import { firstLine, listTime } from "../lib/format";
@@ -13,8 +13,12 @@ import { macOf } from "../lib/ids";
 import { DEVICE } from "../platform/device";
 import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, dialing, flock, generals, heardAll, listed, machineName, macName, macNameOf, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, statusOf, threadRows, toast, workerCount, type Mac, type ThreadRow } from "../store";
 import { TopFade } from "../ui/Fade";
-import { Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
-import type { Mood } from "../ui/shepherd";
+import { Falls, Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
+import type { Mood, Sprinkle } from "../ui/shepherd";
+import { listHidden, wide } from "../ui/layout";
+import { reduced } from "../ui/motion";
+import { tapChoice } from "../platform/haptics";
+import { takeHello, wearNow, wordsNow } from "../platform/greetings";
 import { IconButton } from "../ui/kit";
 import { Banner, Dot, Empty, SearchField, SmallButton, Waiting } from "../ui/parts";
 import { AgentRow, allAway, away, Cue, Heading, macAway, MoreRow, Row, RowMenu } from "../ui/Row";
@@ -334,9 +338,34 @@ function Results(props: { nav: Nav }) {
 
 /** The app's own face: the collie, as the flock has it (ears up when someone needs you, at work, at
  * rest), and in words how many need you and how many work. */
-function Face(props: { nav: Nav }) {
+function Face(props: { nav: Nav; /** A holiday's hello: this falls past the page, once. */ onFalls: (kind: Sprinkle) => void }) {
   const f = () => flock();
   const mood = (): Mood => (allAway() ? "sleep" : f().needs ? "alert" : f().working ? "work" : threadRows().some((t) => t.unread) ? "happy" : "sit");
+  // Glad of a hello and of a pat, for a moment; what it has to say comes first.
+  const glad = signal(false);
+  const hearts = signal(0);
+  let calm: ReturnType<typeof setTimeout> | undefined;
+  const cheer = () => {
+    glad.set(true);
+    clearTimeout(calm);
+    calm = setTimeout(() => glad.set(false), 2200);
+  };
+  cleanup(() => clearTimeout(calm));
+  // (Under an open chat nobody sees it: said once Home is there again.)
+  const seen = computed(() => (wide() ? !listHidden() : props.nav.page() === "home"));
+  effect(() => {
+    const hello = seen() ? takeHello() : undefined;
+    if (!hello) return;
+    untracked(cheer);
+    if (hello.falls && !reduced()) props.onFalls(hello.falls);
+  });
+  const pat = () => {
+    if (allAway()) return;
+    cheer();
+    tapChoice();
+    if (!reduced()) hearts.set(untracked(hearts) + 1);
+  };
+  const face = (): Mood => (glad() && (mood() === "sit" || mood() === "happy") ? "happy" : mood());
   const up = () => macs().filter((m) => m.status().state === "online");
   const needs = () => (allAway() ? 0 : f().needs);
   const line = () => {
@@ -344,13 +373,18 @@ function Face(props: { nav: Nav }) {
       const last = Math.max(...macs().map((m) => (m.status().state === "offline" && m.heard() ? m.status().since : 0)));
       return last ? `Offline since ${listTime(last)}` : macs().some((m) => m.status().state === "connecting") ? "Connecting…" : "Offline";
     }
-    return f().working ? `${f().working} working` : f().needs ? "" : heardAll() ? "All quiet" : "Connecting…";
+    return f().working ? `${f().working} working` : f().needs ? "" : heardAll() ? (wordsNow() ? `${wordsNow()} · all quiet` : "All quiet") : "Connecting…";
   };
   return (
     <View class="bg-background pt-[env(safe-area-inset-top)]">
       <View class="min-h-[52px] flex-row items-center gap-3 pl-4 pr-2 pt-1">
-        <View accessible={up().length > 0} accessibilityLabel={up().length ? `Connected to ${listed(up().map(macName), 30)}` : undefined}>
-          <ShepherdAvatar size={44} brief mood={mood()} quiet={allAway()} />
+        <View onPress={pat} accessible={up().length > 0} accessibilityLabel={up().length ? `Connected to ${listed(up().map(macName), 30)}` : undefined}>
+          <ShepherdAvatar size={44} brief mood={face()} wear={wearNow()} quiet={allAway()} />
+          <If when={hearts()}>
+            <View class="absolute" style={{ pointerEvents: "none", left: 0, top: -12 }}>
+              <Each of={[hearts()]} key={(n) => n}>{() => <Falls kind="hearts" width={44} height={36} onDone={() => hearts.set(0)} />}</Each>
+            </View>
+          </If>
         </View>
         {/* What needs you is a press away: the one, or the list of them. */}
         <View role={needs() ? "button" : undefined} accessibilityLabel={needs() ? `${needs()} ${needs() === 1 ? "needs" : "need"} you. Show` : undefined} onPress={needs() ? () => props.nav.waiting() : undefined} class={`min-w-0 flex-1 ${needs() ? "active:opacity-60" : ""}`}>
@@ -388,9 +422,10 @@ function Face(props: { nav: Nav }) {
 
 export function Home(props: { nav: Nav }) {
   followOpen(props.nav);
+  const falling = signal<Sprinkle | undefined>(undefined);
   return (
     <View class="flex-1 bg-background">
-      <Face nav={props.nav} />
+      <Face nav={props.nav} onFalls={(k) => falling.set(k)} />
       <TopFade />
       <Scroll class="flex-1" contentClass="pb-[env(safe-area-inset-bottom)] pt-4" keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" refreshing={refreshing()} onRefresh={() => reconnect()}>
         <LinkBanners />
@@ -403,6 +438,11 @@ export function Home(props: { nav: Nav }) {
           <Results nav={props.nav} />
         </If>
       </Scroll>
+      <If when={falling()}>
+        <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "none" }}>
+          <Falls kind={falling()!} width={400} height={420} onDone={() => falling.set(undefined)} />
+        </View>
+      </If>
     </View>
   );
 }

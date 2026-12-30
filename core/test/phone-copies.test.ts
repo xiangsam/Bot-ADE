@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-test("how an agent stands is one rule, on the Mac and on the phone", () => {
-  const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
-  assert.equal(read("ios/src/lib/status.ts"), read("app/src/lib/status.ts"), "copy app/src/lib/status.ts to ios/src/lib/status.ts");
-});
+for (const [what, file] of [
+  ["how an agent stands", "lib/status.ts"],
+  ["a dream as one line", "lib/dreams.ts"],
+  ["Shepherd's drawing", "ui/shepherd.ts"],
+  ["what Shepherd says and wears", "lib/greet.ts"],
+] as const)
+  test(`${what} is one rule, on the Mac and on the phone`, () => {
+    const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
+    assert.equal(read(`ios/src/${file}`), read(`app/src/${file}`), `copy app/src/${file} to ios/src/${file}`);
+  });

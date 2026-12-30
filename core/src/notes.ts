@@ -155,7 +155,42 @@ export const readProjectNotes = (dir: string, key: string, others: readonly stri
 export function addProjectNote(dir: string, key: string, note: string, others: readonly string[] = []) {
   const text = readProjects(dir);
   const next = withProjectNote(text, key, note, others);
-  if (next === text) return;
+  if (next !== text) writeProjects(dir, next);
+}
+/** The notes with a project's section saying `body` (made at the end if it has none). */
+export function withSection(text: string, key: string, body: string, others: readonly string[] = []): string {
+  const lines = text.split(/\r?\n/);
+  const all = sectionsOf(lines, key, others);
+  const at = all.find((x) => x[2]) ?? all[0];
+  const nl = text.includes("\r\n") ? "\r\n" : "\n";
+  const own = body.trim().split(/\r?\n/);
+  if (!at) return [text.trimEnd() || "# Projects", "", `## ${key}`, "", ...own, ""].join(nl);
+  // (`body` is all the notes say of it: a second section of the same project goes.)
+  for (const x of [...all].reverse()) lines.splice(x[0], x[1] - x[0], ...(x === at ? [lines[at[0]]!, "", ...own, ""] : []));
+  return lines.join(nl).trimEnd() + nl;
+}
+/** A long section cut to less than this share of it was lost, not tidied. */
+const SHRUNK = 0.2;
+const LONG = 1_000;
+/** After a dream: a project's section that is gone or empty is put back as `from` has it, and so is that of the
+ * project that dreamt (`own`) when it was long and little of it is left. Only those: what other threads wrote
+ * meanwhile stays. Returns their keys. */
+export function restoreSections(dir: string, from: string, keys: readonly string[], own?: string): string[] {
+  const before = readProjects(from);
+  const now = readProjects(dir);
+  let next = now;
+  const back: string[] = [];
+  for (const k of keys) {
+    const was = projectNotes(before, k, keys);
+    const is = projectNotes(next, k, keys);
+    if (!was || (is && !(k === own && was.length >= LONG && is.length < was.length * SHRUNK))) continue;
+    next = withSection(next, k, was, keys);
+    back.push(k);
+  }
+  if (next !== now) writeProjects(dir, next);
+  return back;
+}
+function writeProjects(dir: string, next: string) {
   const link = join(dir, "PROJECTS.md");
   if (!existsSync(link)) return writeFileSync(link, next);
   const path = realpathSync(link);

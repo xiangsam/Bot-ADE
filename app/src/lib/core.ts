@@ -124,6 +124,8 @@ export interface Agent {
   answering?: boolean;
   /** Its latest turn is a routine's: "quiet" when it had nothing to report, "wait" until it says anything. */
   hush?: "quiet" | "wait";
+  /** Its latest turn is a nightly dream. */
+  dreams?: true;
   /** Its latest turn is a reminder's, which the user has been told of already. */
   reminding?: boolean;
   /** Which of the bot's threads did (this Mac's workers). */

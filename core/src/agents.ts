@@ -34,11 +34,11 @@ import { readScripts, serverUrl, type ProjectScript } from "./scripts.ts";
 import { cleanSchedule, isDue, isQuietReply, nextRun, ONCE_KEPT_MS, routineNote, routineOf, scheduleOf, scheduleText as routineWhen, stamp, type Routine } from "./routines.ts";
 import { forget, remember, shownChange, undo as undoChange, CHANGES_KEPT } from "./memory.ts";
 import { firstDay, gist, noteRoutine, noteTurn, pruneDays, turnsSince, type Days, type DayRow } from "./today.ts";
-import { backupMemory, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, isDreamText, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting } from "./dream.ts";
+import { AWAY_MS, backupMemory, beforeDir, dreamDate, dreamDigest, dreamMessage, dreamSetting, dreamStep, dreamSummary, GIVE_UP_MS, isDreamText, keepBefore, localDate, restoreShrunk, dreamsDir, DREAM_TIMEOUT_MS, type DigestThread, type DigestWorker, type DreamSetting, type ProjectDream } from "./dream.ts";
 import { listening } from "./ports.ts";
 import { processes, family, ownProcs, under } from "./running.ts";
 import { cleanModels, COORDINATOR, openingMessage, swarmTitle, swarmItem, swarmText, Swarms, type Look, neverEnds, workerLimit } from "./swarm.ts";
-import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, tryNotesDir } from "./notes.ts";
+import { addProjectNote, hasNotes, keepOldNotes, MOVE_QUIET_MS, MOVE_RETRY_MS, MOVE_TRIES, moveFailedMessage, moveMessage, moveProblem, NOTES_LAYOUT, readNotes, readProjectNotes, restoreOldNotes, restoreSections, tryNotesDir } from "./notes.ts";
 import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -140,6 +140,11 @@ export function mergeWorkflow(prev: WorkflowRun, next: WorkflowRun): WorkflowRun
   if (!next.phases.length) out.phases = prev.phases;
   return out;
 }
+
+/** Rows this close after a dream's end are still its own. */
+const DREAM_TAIL_MS = 30_000;
+/** Part of a nightly dream: its message, or what Shepherd did and said in that turn (Session.upsert marks it). */
+const isDreamt = (it: { kind: string; text?: string } | undefined) => !!it && (!!(it as { dream?: string }).dream || (it.kind === "user" && isDreamText(it.text)));
 
 /** A user's message to the General thread without the feed of other threads ADE put before it.
  * The nightly dream's message is a quiet row instead: the user didn't type it. */
@@ -372,6 +377,8 @@ export interface AgentView {
   /** Its latest turn is a routine's, and no news for the user: "quiet" once it said there is nothing to
    * report, "wait" until what it said has been read to its end. */
   hush?: "quiet" | "wait";
+  /** Its latest turn is a dream: whatever it does or comes to, the user is told what was so before it. */
+  dreams?: true;
   /** What came of its latest day at work (see today.ts); null: nothing yet. */
   result?: { at: number; text: string; turns: number; failed?: true; work?: true } | null;
   /** Its latest turn is a reminder's: the app has told the user itself (the `reminder` event). */
@@ -513,6 +520,8 @@ export class Session {
   restoreClear?: Promise<void>;
   /** When ADE first saw the current turn working. */
   workingSince?: number;
+  /** When it was last seen at rest. */
+  restedAt?: number;
   /** Since when it has rested (for sending the next queued message). */
   restSince?: number;
   /** A queued message is being sent. */
@@ -662,8 +671,28 @@ export class Session {
   /** Something was sent to it (its transcript may not show it yet): never blank again. */
   written = false;
 
+  /** The rows now coming in are of a dream's turn: its night. */
+  private inDream?: string;
+  private dreamAt = NaN;
+  /** It has come to its end (its line, a failure, a stop): the time of its latest row. */
+  private dreamOver?: number;
   upsert(it: ChatItem): boolean {
     const prev = this.items.get(it.id);
+    // What a dream does and says is marked: it is no reply to anyone (its message is, by itself).
+    if (it.kind !== "user") {
+      // (A turn may begin without a message: a command of the user's, or a background task that ended. So once
+      // the dream has said its line, failed or was stopped, only what follows at once is still its own: Claude
+      // may say the line, edit once more and say it again.)
+      const at = Date.parse(it.ts ?? "");
+      if (!prev && this.inDream && (it.kind === "command" || at - this.dreamAt > GIVE_UP_MS || (this.dreamOver !== undefined && !(at - this.dreamOver <= DREAM_TAIL_MS)))) this.inDream = undefined;
+      const dream = prev ? prev.dream : this.inDream;
+      if (dream) it = { ...it, dream } as ChatItem;
+      if (dream && this.inDream && (this.dreamOver !== undefined || (it.kind === "assistant" ? !!dreamSummary(it.text) : it.kind === "system" && (it.tone === "error" || it.tone === "warn")))) this.dreamOver = Number.isFinite(at) ? at : this.dreamOver ?? NaN;
+    } else if (!prev) {
+      this.inDream = it.dream || (isDreamText(it.text) ? dreamDate(it.text) || "dream" : undefined);
+      this.dreamAt = Date.parse(it.ts ?? "");
+      this.dreamOver = undefined;
+    }
     if (!prev) {
       this.pos.set(it.id, this.order.length);
       this.order.push(it.id);
@@ -672,7 +701,7 @@ export class Session {
     if (it.kind === "tool" && (it.sub || it.bg || it.name === "Agent" || it.name === "Task" || it.name === "spawn_agent")) this.tasks.add(it.id);
     if (JSON.stringify(prev) === JSON.stringify(it)) return false;
     this.items.set(it.id, it);
-    if (it.kind === "assistant") this.lastText = it.text;
+    if (it.kind === "assistant" && !it.dream) this.lastText = it.text;
     return true;
   }
 
@@ -723,6 +752,7 @@ export class Session {
     this.firstUserId = undefined;
     this.title = undefined;
     this.lastText = undefined;
+    this.inDream = undefined;
   }
 
   list(from = 0, to = this.order.length): ChatItem[] {
@@ -2237,16 +2267,20 @@ export class AgentManager extends EventEmitter {
     const swarm = this.swarms.tag(s.id, turn);
     const firstUser = (s.firstUser() ?? s.shelved?.firstUser) as any;
     const working = state === "working" || state === "starting";
-    if (!working) s.workingSince = undefined;
-    else if (!s.workingSince) {
-      // The turn's message, when the transcript has it and it is recent; else now.
+    if (!working) {
+      s.workingSince = undefined;
+      // (Asking something, its turn isn't over.)
+      if (state !== "blocked") s.restedAt = Date.now();
+    } else if (!s.workingSince) {
+      // The turn's message, when the transcript has it and it is recent; else now. (One from before it last
+      // rested began another turn: this one's isn't read yet.)
       const last: any = s.lastUser(200);
       const t = last?.ts ? Date.parse(last.ts) : NaN;
-      s.workingSince = !Number.isNaN(t) && Date.now() - t < 6 * 3600_000 ? t : Date.now();
+      s.workingSince = !Number.isNaN(t) && Date.now() - t < 6 * 3600_000 && t >= (s.restedAt ?? 0) - 2_000 ? t : Date.now();
     }
     const scratch = !wt && this.isScratch(s.term.cwd);
     const answering = s.term.labels?.[L.role] === "bot" && this.answersAsk(s);
-    const { hush, reminding } = this.hushed(s);
+    const { hush, reminding, dreams } = this.hushed(s);
     const fresh = (state === "done" || state === "ended" || state === "idle") && turn > seen && !swarm?.quiet && !answering && !hush;
     const marked = !!this.state.state.markedUnread?.includes(s.id);
     // The bot is Shepherd (one started before it had that name is still labelled "Bot").
@@ -2284,10 +2318,11 @@ export class AgentManager extends EventEmitter {
       dispatched: !!this.ours(s.term.labels) || undefined,
       by: s.term.labels?.[L.dispatcher],
       workProject: (this.ours(s.term.labels) && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
-      asks: s.term.labels?.[L.role] === "bot" && !working && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined,
+      asks: s.term.labels?.[L.role] === "bot" && (!working || dreams) && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined,
       answering: answering || undefined,
       hush,
       reminding,
+      dreams,
       result: s.provider === "shell" ? undefined : this.resultOf(s.id),
       asking: this.state.state.asks?.some((a) => a.from === s.id) ? this.state.state.asks.filter((a) => a.from === s.id).map((a) => ({ id: a.id, ...(a.workers ? { workers: a.workers } : {}) })) : undefined,
       unasked: this.state.state.stoppedAsks?.some((a) => a.from === s.id) ? this.state.state.stoppedAsks.filter((a) => a.from === s.id).map((a) => a.id) : undefined,
@@ -4697,10 +4732,13 @@ export class AgentManager extends EventEmitter {
     const look = async (chat: Pick<Hit, "id" | "title" | "project" | "chat" | "archived">, items: AsyncIterable<any> | Iterable<any>, worker: boolean, skip?: string) => {
       const found: Hit[] = [];
       let more = 0;
+      // (A transcript read here has no marks: what follows a dream's message is the dream's.)
+      let dreams = false;
       for await (const it of items) {
         if (p.gone?.()) return;
-        if ((it.kind !== "user" && it.kind !== "assistant") || !it.text || it.id === skip) continue;
-        if (it.kind === "user" && (it.dream || isDreamText(it.text))) continue;
+        if ((it.kind !== "user" && it.kind !== "assistant") || !it.text) continue;
+        if (it.kind === "user") dreams = isDreamt(it);
+        if (dreams || isDreamt(it) || it.id === skip) continue;
         const text: string = it.kind === "user" ? ownWords(it.text) : it.text;
         // ADE's own notes are nobody's words (a worker's news is in the worker's chat).
         if (it.kind === "user" && /^\s*\[ADE\]/.test(text)) continue;
@@ -4756,8 +4794,11 @@ export class AgentManager extends EventEmitter {
       if (s.shelved && s.sessionId && !items.length) {
         const found: typeof items = [];
         let n = 0;
+        let dreams = false;
         for await (const m of saidStream(s.provider, s.term.cwd, s.sessionId)) {
           if (++n % 2000 === 0 && gen !== this.searchGen.get(by)) return [];
+          if (m.kind === "user") dreams = isDreamt(m);
+          if (dreams) continue;
           const t = exact ? m.text : m.text.toLowerCase();
           if (!t.includes(needle)) continue;
           found.push(m);
@@ -4769,8 +4810,8 @@ export class AgentManager extends EventEmitter {
       for (let i = items.length - 1; i >= 0 && hits < 3; i--) {
         const it = items[i];
         if ((it.kind !== "user" && it.kind !== "assistant") || !it.text) continue;
-        // A transcript read here still has the General thread's feed before the user's words.
-        if (it.kind === "user" && ((it as { dream?: string }).dream || isDreamText(it.text))) continue;
+        // A transcript read here still has the General thread's feed before the user's words, and no marks.
+        if (isDreamt(it) || (s.shelved && it.kind === "assistant" && isDreamt(items.slice(0, i).findLast((x) => x.kind === "user")))) continue;
         const text = it.kind === "user" ? ownWords(it.text) : it.text;
         const at = exact ? text.indexOf(needle) : text.toLowerCase().indexOf(needle);
         if (at < 0) continue;
@@ -6107,7 +6148,8 @@ export class AgentManager extends EventEmitter {
     const quoted: string[] = [];
     for (let i = s.order.length - 1, seen = 0; i >= 0 && seen < 400; i--) {
       const it = s.items.get(s.order[i]!);
-      if (!it) continue;
+      // (A dream neither asks nor answers: a question before it still waits.)
+      if (!it || isDreamt(it)) continue;
       if (it.kind === "user") {
         seen++;
         last = false;
@@ -6197,9 +6239,9 @@ export class AgentManager extends EventEmitter {
     const v = this.view(t.s);
     const messages = t.s
       .list()
-      .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
+      .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim() && !isDreamt(it))
       .slice(-Math.max(1, Math.min(50, n)))
-      .map((it) => ({ role: it.kind, text: it.kind === "user" && (it.dream || isDreamText(it.text)) ? "(ADE's nightly dream: a digest of the day, then the rewrite of MEMORY.md and PROJECTS.md)" : snippet(it.kind === "user" ? ownWords(it.text) : it.text, full ? Infinity : 2000), ts: it.ts }));
+      .map((it) => ({ role: it.kind, text: snippet(it.kind === "user" ? ownWords(it.text) : it.text, full ? Infinity : 2000), ts: it.ts }));
     return { id: t.id, title: t.kind === "general" ? "Shepherd" : v.title, kind: t.kind, project: t.project, state: v.state, messages };
   }
 
@@ -6347,13 +6389,14 @@ export class AgentManager extends EventEmitter {
     if (s.term.labels?.[L.role] !== "bot" || (s.term.turn ?? 0) <= (this.state.state.seenTurn[s.id] ?? 0) || this.answersAsk(s)) return;
     // What said there is nothing to report is no reply to read. (The same one again: its transcript is behind,
     // and the turn since was another.)
-    const { hush, item } = this.hushed(s);
+    // (As its last turn left it: a dream being sent now isn't that.)
+    const { hush, item } = this.hushed(s, Date.now(), true);
     if (hush === "quiet" && item !== s.quietItem) {
       s.quietItem = item;
       this.state.state.seenTurn[s.id] = s.term.turn ?? 0;
       return;
     }
-    if (isQuestion(text) || routineOf(text) || this.awaited(s.id, newsFrom(text))) this.markUnread(s.id);
+    if (isQuestion(text) || routineOf(text) || isDreamText(text) || this.awaited(s.id, newsFrom(text))) this.markUnread(s.id);
   }
   private awaited(thread: string, worker: string | undefined): boolean {
     return !!worker && !!this.state.state.asks?.some((a) => a.to === thread && a.workers?.some((x) => sameWorker(x, worker)));
@@ -6368,16 +6411,24 @@ export class AgentManager extends EventEmitter {
     return this.awaited(s.id, newsFrom(last.text));
   }
 
-  /** Whether a thread's latest turn is a routine's with nothing to tell the user, or a reminder's, which
-   * always has (see AgentView.hush). */
-  private hushed(s: Session, now = Date.now()): { hush?: "quiet" | "wait"; reminding?: true; item?: string } {
+  /** Whether a thread's latest turn is a routine's with nothing to tell the user, a dream (which never has),
+   * or a reminder's, which always has (see AgentView.hush). */
+  private hushed(s: Session, now = Date.now(), asRead = false): { hush?: "quiet" | "wait"; reminding?: true; dreams?: true; item?: string } {
     if (s.term.labels?.[L.role] !== "bot") return {};
     let said: string | undefined;
     let item: string | undefined;
+    let after = false;
+    const pending = this.state.state.dream?.pending;
+    const sent = !asRead && pending?.id === s.id ? pending : undefined;
     for (let i = s.order.length - 1, n = 0; i >= 0 && n < 400; i--, n++) {
       const it = s.items.get(s.order[i]!);
       if (it?.kind === "assistant" && it.text?.trim() && said === undefined) (said = it.text), (item = it.id);
+      // (A turn since the dream, begun without a message, is one like any other.)
+      if (it && it.kind !== "user" && it.kind !== "system" && !it.dream) after = true;
       if (it?.kind !== "user") continue;
+      if (isDreamt(it)) return after ? {} : { hush: "quiet", dreams: true, item: item ?? it.id };
+      // Sent a dream whose message isn't read yet (its CLI is at work a moment before): dreaming already.
+      if (sent && !(Date.parse(it.ts ?? "") > sent.at)) return { hush: "quiet", dreams: true, item };
       const r = routineOf(it.text);
       if (!r) return {};
       if (r.once) return { reminding: true };
@@ -6386,7 +6437,7 @@ export class AgentManager extends EventEmitter {
       const still = now - Math.max(s.term.status_ms ?? 0, s.lastTranscriptMs);
       return this.viewState(s) === "working" || still < (said === undefined ? 10_000 : 3_000) ? { hush: "wait" } : {};
     }
-    return {};
+    return sent ? { hush: "quiet", dreams: true } : {};
   }
   private hushWas = new Map<string, string>();
   /** The bot's threads as time settles them: a routine's turn becomes news, or is over and read. */
@@ -6624,7 +6675,7 @@ export class AgentManager extends EventEmitter {
       addProjectNote(botDir(), key, s.text, others);
       // The copy a dream or the move under way may put back has it too.
       const dream = this.dreamState().pending;
-      for (const copy of [dream && join(dreamsDir(botDir()), dream.date), this.state.state.notes?.pending && tryNotesDir(botDir())]) if (copy && existsSync(copy)) addProjectNote(copy, key, s.text, others);
+      for (const copy of [dream && beforeDir(botDir()), this.state.state.notes?.pending && tryNotesDir(botDir())]) if (copy && existsSync(copy)) addProjectNote(copy, key, s.text, others);
     }
     return this.saveRules(key, { text, suggested: now.suggested!.filter((x) => x.id !== id) });
   }
@@ -7260,30 +7311,47 @@ export class AgentManager extends EventEmitter {
     return d;
   }
 
-  /** The setting, the next time it would dream, and whether one is under way. */
+  /** The setting, the next time it would dream, whether one is under way, and each project's own. */
   dream() {
     const d = this.dreamState();
     const now = Date.now();
-    return { enabled: d.enabled, time: d.time, last: d.last, next: d.enabled ? nextRun({ kind: "daily", time: d.time }, now) : undefined, running: !!d.pending };
+    const projects = this.dreamThreads().map(({ project }) => {
+      const p = d.projects?.[project];
+      return { project, on: !p?.off, last: p?.last, running: d.pending?.project === project };
+    });
+    return { enabled: d.enabled, time: d.time, last: d.last, next: d.enabled ? nextRun({ kind: "daily", time: d.time }, now) : undefined, running: !!d.pending, projects };
   }
 
-  setDream(p: { enabled?: unknown; time?: unknown }) {
+  /** With `project`, only whether that one's thread dreams. */
+  setDream(p: { enabled?: unknown; time?: unknown; project?: unknown }) {
     const d = this.dreamState();
-    if (p.time !== undefined) {
-      const s = cleanSchedule({ kind: "daily", time: p.time });
-      if (!s || s.kind === "every") throw new Error("Choose a time like 03:00.");
-      d.time = s.time;
+    if (p.project !== undefined) {
+      const own = this.dreamOf(d, this.rulesKey(p.project)) as ProjectDream;
+      if (p.enabled !== undefined) own.off = p.enabled ? undefined : true;
+    } else {
+      if (p.time !== undefined) {
+        const s = cleanSchedule({ kind: "daily", time: p.time });
+        if (!s || s.kind === "every") throw new Error("Choose a time like 03:00.");
+        d.time = s.time;
+      }
+      if (p.enabled !== undefined) d.enabled = !!p.enabled;
+      this.dreamRetryAt = undefined;
     }
-    if (p.enabled !== undefined) d.enabled = !!p.enabled;
-    this.dreamRetryAt = undefined;
     this.state.save();
     this.emit("routines", {});
     return this.dream();
   }
+  /** Where a dream's result is kept: the project's, or the main chat's. */
+  private dreamOf(d: DreamSetting, project: string | undefined): DreamSetting | ProjectDream {
+    return project ? ((d.projects ??= {})[project] ??= {}) : d;
+  }
+  /** The projects' threads. */
+  private dreamThreads(): { project: string; s: Session }[] {
+    return this.threadRefs().flatMap((t) => (t.kind === "project" && t.project ? [{ project: t.project, s: t.s }] : []));
+  }
 
-  /** The General thread can take the dream now: not at work or on a question, nothing queued. */
-  private botIdle(): boolean {
-    const s = this.bot();
+  /** A thread (the main chat) can take a dream now: not at work or on a question, nothing queued. */
+  private botIdle(s = this.bot()): boolean {
     if (!s) return true;
     if (this.state.state.queue?.[s.id]?.length) return false;
     if (s.term.state !== "live") return true;
@@ -7291,19 +7359,20 @@ export class AgentManager extends EventEmitter {
     return (st === "idle" || st === "done") && !s.prompt && !s.pendingPrompt;
   }
 
-  /** What happened since `since`: the threads with messages after it (not the dream's), and the
-   * workers the threads dispatched that started, finished or failed after it. */
-  private dreamFacts(since: number): { threads: DigestThread[]; workers: DigestWorker[] } {
+  /** What a thread's dream has to go by since `since`: null when nothing happened there. The main chat: its own
+   * messages and the topics', and the workers of no project. A project's: its workers (its messages are in its
+   * own conversation). */
+  private dreamDigestOf(project: string | undefined, since: number): string | null {
+    const refs = this.threadRefs();
+    const own = refs.filter((t) => (project ? t.kind === "project" && t.project === project : t.kind !== "project"));
     const threads: DigestThread[] = [];
-    for (const t of this.threadRefs()) {
+    for (const t of own) {
       const v = this.view(t.s);
       if (v.activityMs <= since) continue;
       this.unshelve(t.s);
-      const msgs = t.s
+      const after = t.s
         .list()
-        .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim())
-        .filter((it) => !(it.kind === "user" && (it.dream || isDreamText(it.text))));
-      const after = msgs.filter((it) => !it.ts || Date.parse(it.ts) > since);
+        .filter((it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text?.trim() && !isDreamt(it) && (!it.ts || Date.parse(it.ts) > since));
       // Only the dream's own turn since then: nothing happened here.
       if (!after.length) continue;
       threads.push({
@@ -7316,13 +7385,20 @@ export class AgentManager extends EventEmitter {
     const workers: DigestWorker[] = [];
     for (const s of this.sessions.values()) {
       if (!this.ours(s.term.labels)) continue;
+      const at = s.term.labels?.[L.project] ?? this.placeKey(s, undefined);
+      if (project ? !own.some((t) => t.s === this.noteTarget({ worker: s.id, dispatcher: this.ours(s.term.labels), project: at }, refs)?.s) : !!at) continue;
       const v = this.view(s);
       const started = v.createdMs > since;
       const settled = v.activityMs > since && ["idle", "done", "error", "ended"].includes(v.state);
       if (!started && !settled) continue;
       workers.push({ title: v.title, project: s.term.labels?.[L.project] ?? v.project, state: v.state, started, reply: s.lastText });
     }
-    return { threads, workers };
+    if (!project) {
+      // (A line another thread noted about the user is news here too.)
+      const noted = !threads.length && !workers.length && hasNotes({ ...readNotes(botDir()), "PROJECTS.md": "" }) && (statSync(join(botDir(), "MEMORY.md"), { throwIfNoEntry: false })?.mtimeMs ?? 0) > since;
+      return noted ? "MEMORY.md has new lines." : dreamDigest(threads, workers);
+    }
+    return dreamDigest([], workers) ?? (threads.length ? "Its workers did nothing new; this conversation went on." : null);
   }
 
   /** The notes' move under way, seen at work (as a dream's). */
@@ -7337,7 +7413,7 @@ export class AgentManager extends EventEmitter {
     // Nothing written (or no Shepherd yet): what it writes from now on is as its guide says.
     if (!hasNotes(readNotes(dir))) return this.notesMoved();
     const s = this.bot();
-    if (!s || (m.retryAt ?? 0) > now || this.dreaming || this.dreamState().pending) return;
+    if (!s || (m.retryAt ?? 0) > now || this.dreaming || this.dreamState().pending || this.dreamState().night) return;
     // Stopped by the user: when they start it. Asleep: the message wakes it.
     if (s.term.state !== "live" && !this.state.state.asleep?.includes(s.id)) return;
     // Its guide first (applyGuide restarts it): it says what goes where.
@@ -7411,14 +7487,16 @@ export class AgentManager extends EventEmitter {
     this.emit("log", `notes not moved: ${error}`);
   }
 
-  /** Each tick: end a dream under way, else dream when it's due and the user is away. */
+  /** Each tick: end a dream under way, else the next of tonight's, else begin the night when it's due and the
+   * user is away. */
   async tickDream(now = Date.now()) {
     if (this.dreaming || this.state.state.notes?.pending) return;
     // Just told that its move was undone: that turn isn't the dream's.
     if (this.state.state.notes?.tell || now - this.notesToldMs < 60_000) return;
     const d = this.dreamState();
     if (d.pending) return this.checkDream(now);
-    const step = dreamStep(d, now, { lastUserActivity: this.lastUserActivity, botIdle: this.botIdle(), retryAt: this.dreamRetryAt });
+    if (d.night) return this.nextDream(now);
+    const step = dreamStep(d, now, { lastUserActivity: this.lastUserActivity, retryAt: this.dreamRetryAt });
     if (step.do === "none") return;
     if (step.do === "wait") {
       this.dreamRetryAt = step.retryAt;
@@ -7431,62 +7509,137 @@ export class AgentManager extends EventEmitter {
       this.emit("routines", {});
       return;
     }
-    await this.runDream(now);
+    await this.startNight(now);
   }
 
-  /** Dream now: the nightly pass, or the app's Dream Now (`force`: even with nothing new). */
-  async runDream(now = Date.now(), o: { force?: boolean } = {}) {
+  /** The app's Dream Now: the whole night, or one project's thread alone. */
+  async dreamNow(project?: unknown, now = Date.now()) {
+    if (project !== undefined) return this.runDream(now, { force: true, project: this.rulesKey(project) });
+    if (this.dreamState().pending) throw new Error("Shepherd is dreaming already.");
+    if (!this.botIdle()) throw new Error("Shepherd is busy; it dreams once it rests.");
+    await this.startNight(now, true);
+    return this.dreamState().last;
+  }
+
+  /** The main chat dreams, then each project's thread that had news (they share PROJECTS.md: one at a time). */
+  private async startNight(now: number, forced = false) {
+    const d = this.dreamState();
+    const left = [""];
+    for (const { project } of this.dreamThreads()) {
+      const own = this.dreamOf(d, project);
+      own.since ??= d.since ?? now - 86_400_000;
+      if (!(own as ProjectDream).off && this.dreamDigestOf(project, own.since)) left.push(project);
+    }
+    d.night = { at: now, left, ...(forced ? { forced: true as const } : {}) };
+    backupMemory(botDir(), localDate(now));
+    this.state.save();
+    await this.nextDream(now);
+  }
+
+  /** The first of tonight's threads that rests. One at work is looked at again on the next tick, until it is
+   * given up for the night. */
+  private async nextDream(now: number) {
+    const d = this.dreamState();
+    const night = d.night!;
+    const drop = (k: string) => (night.left = night.left.filter((x) => x !== k));
+    // Turned off meanwhile.
+    if (!d.enabled && !night.forced) night.left = [];
+    else if (now - night.at >= GIVE_UP_MS) for (const k of night.left) (this.dreamOf(d, k).last = { at: now, ok: true, skipped: "busy" }), drop(k);
+    // Back at the Mac meanwhile: the rest waits until they are away again.
+    else if (!night.forced && now - this.lastUserActivity < AWAY_MS) return;
+    for (const k of night.left) {
+      const s = k ? this.dreamThreads().find((t) => t.project === k)?.s : this.bot();
+      // Its thread is gone, turned off since, or stopped by the user.
+      if (k && (!s || d.projects?.[k]?.off || (s.term.state !== "live" && !this.state.state.asleep?.includes(s.id)))) {
+        drop(k);
+        continue;
+      }
+      if (s?.waking || !this.botIdle(s)) continue;
+      drop(k);
+      // Dreamt meanwhile, by itself (its Tidy Now).
+      if ((this.dreamOf(d, k).last?.at ?? 0) > night.at) continue;
+      try {
+        await this.runDream(now, { force: !k && night.forced, project: k || undefined });
+      } catch (e) {
+        this.dreamOf(d, k).last = { at: now, ok: false, error: (e as Error).message };
+      }
+      if (d.pending) break;
+    }
+    if (!night.left.length && d.night === night) d.night = undefined;
+    this.state.save();
+    this.emit("routines", {});
+  }
+
+  /** One dream: the main chat's, or a project's thread's (`force`: even with nothing new). */
+  async runDream(now = Date.now(), o: { force?: boolean; project?: string } = {}) {
     const d = this.dreamState();
     if (d.pending || this.dreaming || this.state.state.notes?.pending) throw new Error("Shepherd is dreaming already.");
-    if (!this.botIdle()) throw new Error("Shepherd is busy; it dreams once it rests.");
+    const thread = o.project ? this.dreamThreads().find((t) => t.project === o.project)?.s : undefined;
+    if (o.project && !thread) throw new Error(`The project “${o.project}” has no thread yet.`);
+    if (!this.botIdle(thread ?? this.bot())) throw new Error("Shepherd is busy; it dreams once it rests.");
     this.dreaming = true;
+    const own = this.dreamOf(d, o.project);
     try {
-      const since = d.since ?? now - 86_400_000;
-      const facts = this.dreamFacts(since);
-      const digest = dreamDigest(facts.threads, facts.workers);
+      const digest = this.dreamDigestOf(o.project, own.since ?? now - 86_400_000);
       if (!digest && !o.force) {
-        d.last = { at: now, ok: true, skipped: "quiet" };
+        own.last = { at: now, ok: true, skipped: "quiet" };
         this.state.save();
         this.emit("routines", {});
-        return d.last;
+        return own.last;
       }
       const date = localDate(now);
-      const bot = await this.ensureBot();
-      backupMemory(botDir(), date);
-      const s = this.need(bot.id);
-      const text = dreamMessage(date, digest);
-      d.pending = { id: bot.id, date, at: now, turn: s.term.turn ?? 0 };
-      d.last = { at: now, ok: true };
+      // (Started anew for it, its CLI counts turns from 0: a reply not read yet is marked so first.)
+      const was = thread ? undefined : this.bot();
+      const unread = !!was && was.term.state !== "live" && this.view(was).unread;
+      const s = thread ?? this.need((await this.ensureBot()).id);
+      if (unread) this.markUnread(s.id);
+      if (!existsSync(join(dreamsDir(botDir()), date))) backupMemory(botDir(), date);
+      keepBefore(botDir());
+      const text = dreamMessage(date, digest, o.project);
+      d.pending = { id: s.id, date, at: now, turn: s.term.turn ?? 0, ...(o.project ? { project: o.project } : {}) };
+      own.last = { at: now, ok: true };
       this.dreamSawWork = false;
       this.state.save();
       try {
-        if (bot.state === "starting") this.queueMessage(bot.id, text);
-        else await this.send(bot.id, text);
+        if (this.viewState(s) === "starting") this.queueMessage(s.id, text);
+        else await this.send(s.id, text);
       } catch (e) {
         d.pending = undefined;
-        d.last = { at: now, ok: false, error: (e as Error).message };
+        own.last = { at: now, ok: false, error: (e as Error).message };
       }
       this.state.save();
       this.emit("routines", {});
-      return d.last;
+      return own.last;
     } finally {
       this.dreaming = false;
     }
   }
 
-  /** A dream under way: once its turn ended (or it ran 30 min), put back a file it emptied or cut
-   * by more than 80%, and keep its "Dreamt:" lines. */
+  /** A dream under way: once its turn ended (or it ran 30 min), put back what it emptied or cut
+   * by more than 80%, and keep its "Dreamt:" line. */
   private checkDream(now: number) {
     const d = this.dreamState();
     const p = d.pending!;
     const s = this.sessions.get(p.id);
-    const queued = !!this.state.state.queue?.[p.id]?.some((m) => isDreamText(m.text));
+    // Not typed in yet: it is queued, or the thread is being woken for it.
+    const waits = !!s?.pendingPrompt || !!s?.waking || !!this.state.state.queue?.[p.id]?.some((m) => isDreamText(m.text));
+    if (waits && now - p.at < DREAM_TIMEOUT_MS) return;
     const st = s ? this.viewState(s) : "ended";
-    if (st === "working" || st === "starting") this.dreamSawWork = true;
+    if (st === "working") this.dreamSawWork = true;
+    // (A CLI started anew counts its turns from 0.)
+    if ((s?.term.turn ?? 0) < p.turn) p.turn = s?.term.turn ?? 0;
     const resting = !s || s.term.state !== "live" || ((st === "idle" || st === "done") && !s.prompt);
-    const ended = !queued && resting && (this.dreamSawWork || (s?.term.turn ?? 0) !== p.turn);
-    if (!ended && now - p.at < DREAM_TIMEOUT_MS) return;
-    const back = restoreShrunk(botDir(), p.date);
+    const ended = resting && (this.dreamSawWork || (s?.term.turn ?? 0) !== p.turn);
+    // (Still at it after its time: the next one would write over the same file.)
+    if (!ended && now - p.at < (st === "working" ? GIVE_UP_MS : DREAM_TIMEOUT_MS)) return;
+    // (One begun by the version before has its copy in the night's folder.)
+    const from = [beforeDir(botDir()), join(dreamsDir(botDir()), p.date)].find((x) => existsSync(x));
+    const back = from ? restoreShrunk(botDir(), from) : [];
+    if (from && !back.includes("PROJECTS.md")) {
+      const lost = restoreSections(botDir(), from, this.projectKeys(), p.project);
+      if (p.project && lost.includes(p.project)) back.push("PROJECTS.md");
+      else if (lost.length) this.emit("log", `dream: put back the notes of ${lost.join(", ")}`);
+    }
     // (In any reply since it began: a worker's note may have been answered after it. One from another
     // night is no sign that this one did anything.)
     const summary = s
@@ -7494,9 +7647,10 @@ export class AgentManager extends EventEmitter {
       .flatMap((it) => (it.kind === "assistant" && !(it.ts && Date.parse(it.ts) < p.at) ? [dreamSummary(it.text)] : []))
       .findLast(Boolean);
     const done = !back.length && !!summary;
-    d.last = { at: p.at, ok: done, summary, ...(back.length ? { error: `${back.join(" and ")} shrank too much; restored` } : done ? {} : { error: "It ended before the notes were done" }) };
+    const own = this.dreamOf(d, p.project);
+    own.last = { at: p.at, ok: done, summary, ...(back.length ? { error: `${back.join(" and ")} shrank too much; restored` } : done ? {} : { error: "It ended before the notes were done" }) };
     // Only a dream that was done moves on: the next one goes through this day again.
-    if (done) d.since = now;
+    if (done) own.since = now;
     d.pending = undefined;
     this.dreamSawWork = false;
     this.state.save();
