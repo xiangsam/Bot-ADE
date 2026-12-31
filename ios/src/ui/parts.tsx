@@ -128,10 +128,10 @@ export function DreamNote(props: { line: string; live: boolean; ts?: string; /**
 
 /** What one thread handed to another: a card with the sender's name, as you didn't write it. Its first lines,
  * the rest a tap away. `to`: whom, where that isn't the page. */
-export function PassedCard(props: { from: string; to?: string; place?: string; text: string; ts?: string; onOpen?: () => void }) {
+export function PassedCard(props: { from: string; place?: string; text: string; ts?: string; onOpen?: () => void }) {
   const open = signal(false);
   const start = () => passedStart(props.text, 260, 5);
-  const head = () => [`From ${props.from}${props.to ? ` to ${props.to}` : ""}`, props.place].filter(Boolean).join(" · ");
+  const head = () => [`From ${props.from}`, props.place].filter(Boolean).join(" · ");
   return (
     <View class="px-4 py-1.5">
       <View class="max-w-[92%] self-start rounded-[20px] bg-well px-4 pb-3 pt-1">

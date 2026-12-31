@@ -18,7 +18,7 @@ test("the list shows the open chat's row, wherever it was opened from; the side 
   await app.press("Play stream a1");
   await app.wait(900);
   expect(on("Shepherd's threads")).toBe(true);
-  // A thread's own row keeps its side, and an agent from the Inbox's words by the collie turns it again.
+  // A thread's own row keeps its side, and an agent from the words by the collie turns it again.
   await app.press("label:/^Release notes, Thread/");
   await app.wait(100);
   expect(on("Shepherd's threads")).toBe(true);
@@ -56,8 +56,8 @@ test("New Agent on an iPad stays over the keyboard, with Start", async () => {
 
 test("Reply and Edit put the cursor in the field", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.press("label:Inbox, Inbox, Idle");
-  await app.press("label:Reply in Release notes");
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.press("label:Reply");
   await app.keyboard.press("a");
   expect(app.value("label:Message")).toBe("a");
   const chat = await open("test/CrewHarness.tsx");

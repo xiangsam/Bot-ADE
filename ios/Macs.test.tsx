@@ -19,9 +19,9 @@ const both = async () => {
 
 test("both Macs' threads and agents, each saying its Mac; a machine both reach is there once", async () => {
   const app = await both();
-  // One Inbox, unread because Laptop's is; the other threads say their Mac.
-  expect(app.count("label:/^Inbox, Inbox/")).toBe(1);
-  expect(app.shows("label:Inbox, Inbox, New reply")).toBe(true);
+  // One main chat, unread because Laptop's is; the other threads say their Mac.
+  expect(app.count("label:/^Shepherd, Main chat/")).toBe(1);
+  expect(app.shows("label:Shepherd, Main chat, New reply")).toBe(true);
   expect(app.shows("label:Release notes, Thread on Studio, New reply")).toBe(true);
   await app.press("label:/^Agents(, needs you)?$/");
   await app.waitFor("label:Tune the cache on Laptop, Idle");
@@ -69,12 +69,15 @@ test("one Mac out of reach: it says which, the other goes on, and the shared mac
   await app.waitFor("label:Connected to Studio and Laptop");
 });
 
-test("one Inbox: each bubble names its Mac; a reply, a decision and a new message each go to the right one", async () => {
+test("one main chat: each bubble names its Mac; a reply, a decision and a new message each go to the right one", async () => {
   const app = await both();
-  await app.press("label:Inbox, Inbox, New reply");
+  await app.press("label:Shepherd, Main chat, New reply");
   await app.waitFor("text:/The cache is tuned. Which option/");
   await app.waitFor("text:All quiet across your projects.");
-  await app.waitFor("text:Shepherd on Studio · Idle");
+  await app.waitFor("text:Studio · Idle");
+  // Only the two Shepherds: no thread of theirs.
+  expect(app.shows("text:/Option A: ship the notes today/")).toBe(false);
+  expect(json(app, "opened").every(([, id]: string[]) => id === "bot1")).toBe(true);
   // Laptop's half was read with it, under Laptop's own id.
   await app.waitUntil(() => json(app, "seen").some(([m, id]: string[]) => m === "Laptop" && id === "bot1"));
   await app.press("label:Reply to Shepherd on Laptop");
@@ -84,27 +87,34 @@ test("one Inbox: each bubble names its Mac; a reply, a decision and a new messag
   await app.waitUntil(() => json(app, "sent").length === 1);
   expect(json(app, "sent")[0].slice(0, 2)).toEqual(["Laptop", "bot1"]);
   expect(json(app, "marked")).toEqual([["Laptop", "bot1:r1"]]);
-  // Written in the Inbox itself: to the Mac it opened on, else the one chosen.
+  // Written in the field itself: to the Mac it opened on, else the one chosen.
   await app.type("label:Message", "Anything new?");
   await app.press("label:Send");
   await app.waitUntil(() => json(app, "sent").length === 2);
   expect(json(app, "sent")[1]).toEqual(["Studio", "bot1", "Anything new?"]);
   await app.press("label:Write to Shepherd on Laptop");
-  await app.waitFor("text:/^Shepherd on Laptop · /");
-  await app.waitUntil(() => app.shows("text:Shepherd on Laptop · Idle") || app.shows("text:Shepherd on Laptop · New reply"));
+  await app.waitFor("text:/^Laptop · /");
+  await app.waitUntil(() => app.shows("text:Laptop · Idle") || app.shows("text:Laptop · New reply"));
   await app.type("label:Message", "And you?");
   await app.press("label:Send");
   await app.waitUntil(() => json(app, "sent").length === 3);
   expect(json(app, "sent")[2]).toEqual(["Laptop", "bot1", "And you?"]);
 });
 
-test("back from a thread opened in the Inbox, the Inbox still hears its Mac", async () => {
+test("a Mac that doesn't answer holds up only its own earlier messages", async () => {
+  const app = await inbox();
+  await app.press("Play an old main chat on both, Laptop silent");
+  await app.waitFor("text:The second question");
+  await app.waitFor("text:The first question");
+});
+
+test("back from a thread opened in the main chat, it still hears its Mac", async () => {
   const app = await both();
-  await app.press("label:Inbox, Inbox, New reply");
-  await app.waitFor("label:Open Release notes");
-  await app.press("label:Open Release notes >> nth=0");
-  await app.waitFor("text:Shepherd on Studio · New reply");
-  await app.press("label:Inbox");
+  await app.press("label:Shepherd, Main chat, New reply");
+  await app.press("Play a mixed main chat");
+  await app.press("label:/^From #app · Studio. Open/ >> nth=0");
+  await app.waitFor("text:Shepherd on Studio · Working");
+  await app.press("label:Shepherd");
   await app.waitFor("label:Write to Shepherd on Laptop");
   await app.type("label:Message", "Still there?");
   await app.press("label:Send");
@@ -244,7 +254,7 @@ test("what is kept: the one Mac of an older version moves into the list; a damag
 // ---- what the reviews found ----------------------------------------------------------------
 const inbox = async () => {
   const app = await both();
-  await app.press("label:Inbox, Inbox, New reply");
+  await app.press("label:Shepherd, Main chat, New reply");
   await app.waitFor("label:Write to Shepherd on Laptop");
   await app.waitFor("label:Reply to Shepherd on Laptop");
   return app;
@@ -256,15 +266,15 @@ test("a Shepherd's status line doesn't change who is written to; one that waits 
   await app.press("Play Laptop works");
   await app.waitFor("label:Shepherd on Laptop is working");
   await app.press("label:Shepherd on Laptop is working").catch(() => {});
-  expect(app.shows("text:/^Shepherd on Studio · /")).toBe(true);
+  expect(app.shows("text:/^Studio · /")).toBe(true);
   await app.press("Play Laptop asks");
   await app.waitFor("label:Answer Shepherd on Laptop");
   // Not while something is typed for another.
   await app.press("label:Answer Shepherd on Laptop");
-  expect(app.shows("text:/^Shepherd on Studio · /")).toBe(true);
+  expect(app.shows("text:/^Studio · /")).toBe(true);
   await app.clear("label:Message");
   await app.press("label:Answer Shepherd on Laptop");
-  await app.waitFor("text:/^Shepherd on Laptop · /");
+  await app.waitFor("text:/^Laptop · /");
 });
 
 test("Stop stops the one the field names", async () => {
@@ -324,21 +334,20 @@ test("removed through the Mac in reach, a shared machine's agent isn't shown fro
   await app.waitUntil(() => !app.shows("label:/^Port the parser/"));
 });
 
-test("the Inbox says which Mac is missing, and hears its Mac after a thread on top of it was removed", async () => {
+test("the main chat says which Mac is missing, and hears its Mac after a thread on top of it was removed", async () => {
   const app = await inbox();
-  await app.press("label:Open Release notes >> nth=0");
-  await app.waitFor("text:Shepherd on Studio · New reply");
+  await app.press("Play a mixed main chat");
+  await app.press("label:/^From #app · Studio. Open/ >> nth=0");
+  await app.waitFor("text:Shepherd on Studio · Working");
   const opens = () => readout(app, "calls").split(" ").filter((c) => c === "chat.open").length;
-  await app.press("Play removes Release notes");
+  await app.press("Play removes app");
   const before = opens();
-  await app.press("label:/^(Inbox|Home)$/");
+  await app.press("label:/^(Shepherd|Home)$/");
   await app.waitUntil(() => opens() > before);
   await app.press("label:Write to Shepherd on Laptop");
   await app.press("Play offline");
   await app.waitFor("text:Studio is offline: newer messages there may be missing.");
   expect(app.shows("label:Write to Shepherd on Studio (offline)")).toBe(true);
-  // Its thread isn't said to work: that isn't known.
-  expect(app.shows("label:#app on Studio is working")).toBe(false);
 });
 
 test("left while it pairs: what was opened since stays, with its draft", async () => {
@@ -385,21 +394,21 @@ test("pairings that can't be read are never taken for none", async () => {
 // ---- what the rechecks found ---------------------------------------------------------------
 const reopen = async (app: App) => {
   await app.press("label:Home");
-  await app.press("label:/^Inbox, Inbox/");
+  await app.press("label:/^Shepherd, Main chat/");
   await app.waitFor("label:Message");
 };
 
-test("a reply half typed comes back as that reply, not to Shepherd", async () => {
+test("a reply half typed comes back as that reply, to the same Mac's Shepherd", async () => {
   const app = await inbox();
-  await app.press("label:Reply in Release notes on Studio");
+  await app.press("label:Reply to Shepherd on Laptop");
   await app.type("label:Message", "Option A please");
   await reopen(app);
-  await app.waitFor("label:/^Replying to Release notes on Studio/");
+  await app.waitFor("label:/^Replying to Shepherd on Laptop/");
   await app.press("label:Send");
   await app.waitUntil(() => json(app, "sent").length === 1);
-  expect(json(app, "sent")[0].slice(0, 2)).toEqual(["Studio", "bot3"]);
+  expect(json(app, "sent")[0].slice(0, 2)).toEqual(["Laptop", "bot1"]);
   // One with no words is not kept.
-  await app.press("label:Reply to Shepherd on Laptop");
+  await app.press("label:Reply to Shepherd on Laptop >> nth=0");
   await reopen(app);
   expect(app.shows("label:/^Replying/")).toBe(false);
 });
@@ -409,7 +418,7 @@ test("words typed for one Mac's Shepherd wait for it when it drops", async () =>
   await app.type("label:Message", "For Studio");
   await app.press("Play offline");
   await reopen(app);
-  await app.waitFor("text:/^Shepherd on Studio · /");
+  await app.waitFor("text:/^Studio · /");
   expect(app.enabled("label:Send")).toBe(false);
   // The user's own choice moves them.
   await app.press("label:Write to Shepherd on Laptop");
@@ -442,16 +451,16 @@ test("forgetting a Mac takes the words meant for it", async () => {
   await app.press("Forget This Mac");
   await app.waitUntil(() => readout(app, "vault") === "Laptop");
   await app.press("label:Home");
-  await app.press("label:/^Inbox, Inbox/");
+  await app.press("label:/^Shepherd, Main chat/");
   await app.waitFor("label:Message");
   expect(app.enabled("label:Send")).toBe(false);
   expect(app.texts()).not.toContain("For Studio");
 });
 
-test("the Inbox's own Shepherd removed while it is open: the page goes on with the other Mac's", async () => {
+test("the open Shepherd removed while it is open: the page goes on with the other Mac's", async () => {
   const app = await inbox();
   await app.press("Play removes Studio's Shepherd");
-  await app.waitFor("text:/^Shepherd on Laptop · /");
+  await app.waitFor("text:/^Laptop · /");
   expect(app.shows("label:Reply to Shepherd on Laptop")).toBe(true);
 });
 
@@ -518,20 +527,21 @@ test("a failed pairing says so though another link waits", async () => {
   await app.waitUntil(() => app.texts().includes("Mini"));
 });
 
-test("a failed reply to a thread never overwrites what was typed since", async () => {
+test("a failed reply never overwrites what was typed since", async () => {
   const app = await inbox();
+  await app.press("Play Shepherd asks");
   await app.press("Play Studio loses sends");
-  await app.press("label:Reply in Release notes on Studio");
+  await app.press("label:Reply to Shepherd on Studio >> nth=1");
   await app.type("label:Message", "Option A please");
   await app.press("label:Send");
   await app.type("label:Message", "Meanwhile, new words");
-  await app.waitFor("label:Not sent to Release notes on Studio");
+  await app.waitFor("label:Not sent to Shepherd on Studio");
   expect(app.shows("label:/^Replying/")).toBe(false);
+  // Not answered: its decision still needs the user.
+  expect(json(app, "marked")).toEqual([]);
   await app.press("label:Send");
   await app.waitUntil(() => json(app, "sent").length === 2);
   expect(json(app, "sent")[1]).toEqual(["Studio", "bot1", "Meanwhile, new words"]);
-  // Not answered: its decision still needs the user.
-  expect(json(app, "marked")).toEqual([]);
 });
 
 test("a message that failed isn't taken for one that starts alike, nor for the same one sent again", async () => {
@@ -602,10 +612,10 @@ test("a first message whose start failed is kept beside what was typed since", a
   await app.waitFor("label:Not started: The second");
 });
 
-test("one Mac, its Shepherd removed while the Inbox is open: the page says so", async () => {
+test("one Mac, its Shepherd removed while the main chat is open: the page says so", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("label:Connected to Studio");
-  await app.press("label:/^Inbox, Inbox/");
+  await app.press("label:/^Shepherd, Main chat/");
   await app.waitFor("label:Message");
   await app.press("Play removes Studio's Shepherd");
   await app.waitFor("text:Shepherd isn't running on your Mac.");
@@ -646,10 +656,10 @@ test("a link that expired while it waited is said, and the one after it is offer
   expect(app.shows("label:Pairing preview")).toBe(true);
 });
 
-test("a Shepherd removed and back under its id: the open Inbox hears it again", async () => {
+test("a Shepherd removed and back under its id: the open main chat hears it again", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("label:Connected to Studio");
-  await app.press("label:/^Inbox, Inbox/");
+  await app.press("label:/^Shepherd, Main chat/");
   await app.waitFor("text:/^All quiet across/");
   await app.press("Play removes Studio's Shepherd");
   await app.waitFor("text:Shepherd isn't running on your Mac.");

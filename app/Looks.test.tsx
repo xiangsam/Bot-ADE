@@ -1,7 +1,9 @@
 // What a project's thread had looked into: the line while a worker looks, and its answer (lib/looks.ts), on the
 // fake core.
 import { expect, open, test } from "nsh/test";
+import { inboxBubbles } from "./src/features/Inbox";
 import { foldFound, foundIn, looksOf } from "./src/lib/looks";
+import { newsRows } from "./src/lib/report";
 
 const OPTS = { platform: "macos", width: 1180, height: 820 } as const;
 const note = (answer: string) => `[ADE] Worker “Where?” (buildbox:1a2b3c4d, buildbox · app) finished its turn. It looked into “Where?” and the user has its answer:\n\n${answer}\n\n(The user reads this answer as it is. So don't)`;
@@ -26,6 +28,18 @@ test("nothing to add is left out after an answer, and only there", () => {
   expect(foldFound([step("s1"), u, quiet, step("s2")]).map((x) => x.id)).toEqual(["u", "s2"]);
   const plain = [{ id: "v", kind: "user", text: "Check" }, quiet];
   expect(foldFound(plain) === plain).toBe(true);
+});
+
+test("a sentence or a headline after an answer never puts the answer away as a worker's routine news", () => {
+  for (const text of ["You decided otherwise in November.", "**It goes against what was agreed**\n- Agreed: only at release\n\nShall I have it changed?"]) {
+    const items = [{ id: "u", kind: "user", text: note("There.") }, { id: "t", kind: "thinking", text: "Hm" }, { id: "m", kind: "assistant", text }] as any[];
+    expect(newsRows(items, false, () => false).size).toBe(0);
+    const b = inboxBubbles([{ id: "g", title: "Shepherd", general: true, items }]);
+    expect(b.map((x: any) => [x.kind, x.text, x.news])).toEqual([["found", "There.", undefined], ["reply", text, undefined]]);
+  }
+  // After an answer with nothing to add, the next worker's news is a line of its own.
+  const next = [{ id: "u", kind: "user", text: note("There.") }, { id: "n", kind: "user", text: "[ADE] Worker “Fix” (1a2b3c4d, app) finished its turn. Its last reply: Done." }, { id: "r", kind: "assistant", text: "Fixed." }] as any[];
+  expect([...newsRows(next, false, () => false)].map(([i, r]) => [i, r.at])).toEqual([[1, "note"], [2, "reply"]]);
 });
 
 test("the step: a look, a survey, and one that was refused", () => {
@@ -53,6 +67,17 @@ test("a line while it looks, then the worker's own answer whole; the worker leav
   await app.waitUntil(() => !app.shows("label:Working"));
   await app.press("label:/^From the code: How does syncing work/");
   await app.waitUntil(() => app.shows("label:/^How does syncing work\\?\\. Agent actions/"));
+});
+
+test("the thread adds a sentence to the answer: both show", async () => {
+  const app = await open("test/RemoteAgentHarness.tsx", OPTS);
+  await app.waitFor("text:Port the parser");
+  await app.press("Play look");
+  await app.waitFor("text:Looking into it");
+  await app.press("Play look done, with a word more");
+  await app.waitFor("text:/^One more thing: the interval/");
+  expect(app.shows("text:/^From the code · /")).toBe(true);
+  expect(app.texts().some((t) => t.includes("I couldn't find what happens when the clock"))).toBe(true);
 });
 
 test("a project being explored shows in its thread, though no step of the thread's began it", async () => {

@@ -1,5 +1,5 @@
 // A chat on the fake Mac (test/fake-mac.ts): the messages with tool rows folded, a reply streamed
-// live, sending, stopping, answering a permission prompt by tap, and Shepherd's Inbox.
+// live, sending, stopping, answering a permission prompt by tap, and Shepherd's main chat.
 import { expect, open, test, type App } from "nsh/test";
 
 const readout = (app: App, name: string) => (app.texts().find((t) => t.startsWith(`${name}: `)) ?? "").slice(name.length + 2);
@@ -86,45 +86,89 @@ test("a permission prompt is answered with a tap", async () => {
   await app.waitUntil(() => !app.shows("label:The agent asks"));
 });
 
-test("Shepherd's Inbox: its feed block stays out of the user's bubble", async () => {
+test("Shepherd's main chat: its feed block stays out of the user's bubble", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("label:Inbox, Inbox, Idle");
-  await app.press("label:Inbox, Inbox, Idle");
+  await app.waitFor("label:Shepherd, Main chat, Idle");
+  await app.press("label:Shepherd, Main chat, Idle");
   await app.waitFor("text:What's new?");
   expect(app.texts().some((t) => t.includes("shepherd-feed"))).toBe(false);
-  expect(app.texts()).toContain("Shepherd · Idle");
+  expect(app.texts()).toContain("Shepherd");
+  expect(app.texts()).toContain("Idle");
 });
 
-test("the Inbox: every thread's results as bubbles; a decision marked until read; Reply answers in its thread", async () => {
+test("Shepherd's main chat is its own conversation: no other thread is opened or shown", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("label:Inbox, Inbox, Idle");
-  await app.press("label:Inbox, Inbox, Idle");
+  await app.waitFor("label:Shepherd, Main chat, Idle");
+  await app.press("label:Shepherd, Main chat, Idle");
   await app.waitFor("text:All quiet across your projects.");
-  // Release notes' reply, under its name, waiting on the user.
-  await app.waitFor("text:/Option A: ship the notes today/");
-  expect(app.shows("label:Open Release notes")).toBe(true);
+  await app.wait(300);
+  expect(app.shows("text:/Option A: ship the notes today/")).toBe(false);
+  // Nor is #app said to work here: its own row says it.
+  expect(app.shows("text:/#app/")).toBe(false);
+  expect(JSON.parse(readout(app, "opened"))).toEqual([["Studio", "bot1"]]);
+});
+
+test("a decision in the main chat is marked until read; Reply quotes it and answers it", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.press("Play Shepherd asks");
   await app.waitFor("label:Needs your call. Mark as Read");
-  await app.press("label:Reply in Release notes");
-  await app.waitFor("label:/^(Replying|Sends) to Release notes/");
+  await app.press("label:Reply >> nth=1");
+  await app.waitFor("label:/^Replying to Shepherd: Option A/");
   await app.type("label:Message", "A, today");
   await app.press("label:Send");
   await app.waitUntil(() => readout(app, "send").includes("A, today"));
-  expect(JSON.parse(readout(app, "send"))).toMatchObject({ id: "bot3", text: "> Option A: ship the notes today. Option B: wait for the parser fix.\n\nA, today" });
-  // Answered: read.
+  expect(JSON.parse(readout(app, "send"))).toMatchObject({ id: "bot1", text: "> Option A: tidy up today. Option B: leave it for Monday.\n\nA, today" });
+  // Answered: read. The bubble shows what it answers as a quote block.
   await app.waitFor("label:Read. Mark as Needing Your Call");
-  // Its bubble shows what it answers as a quote block, in the Inbox and in the thread's own chat.
-  await app.waitFor("label:/^In reply to: Option A/");
-  await app.press("label:Open Release notes >> nth=0");
-  await app.waitFor("text:Release notes >> nth=0");
   await app.waitFor("label:/^In reply to: Option A/");
   expect(app.texts().some((t) => t.startsWith("> "))).toBe(false);
 });
 
-test("the Inbox: scrolled, each row keeps whose words it has", async () => {
-  const app = await open("test/PairedHarness.tsx", { width: 390, height: 844 });
-  await app.press("label:Inbox, Inbox, Idle");
+test("a thread that waits for the user's choice says so on its reply, in its own chat, and can be marked read there", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play Release notes asks");
+  await app.press("label:Release notes, Thread, Needs you");
+  await app.waitFor("text:/Option A: ship the notes today/");
+  await app.press("label:Needs your call. Mark as Read");
+  await app.waitFor("label:Read. Mark as Needing Your Call");
+  await app.waitUntil(() => JSON.parse(readout(app, "marked")).length === 1);
+  expect(JSON.parse(readout(app, "marked"))).toEqual([["Studio", "bot3:n1"]]);
+  await app.press("label:Home");
+  await app.waitUntil(() => !app.shows("label:Release notes, Thread, Needs you"));
+});
+
+test("the main chat fetches what was said before when its latest page is mostly steps", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.press("label:Shepherd, Main chat, Idle");
   await app.waitFor("text:All quiet across your projects.");
-  await app.press("label:Play a mixed Inbox");
+  await app.press("Play an old main chat");
+  await app.waitFor("text:The latest answer");
+  await app.waitFor("text:The second question");
+  await app.waitFor("text:The first question");
+  await app.waitUntil(() => !app.shows("label:Load Earlier Messages"));
+  const at = app.texts();
+  expect(at.indexOf("The first question") < at.indexOf("The second question") && at.indexOf("The second question") < at.indexOf("The latest answer")).toBe(true);
+});
+
+test("what was said before still comes when the link dropped meanwhile", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.waitFor("text:All quiet across your projects.");
+  await app.press("Play an old main chat, and the link drops");
+  await app.waitFor("text:The latest answer");
+  await app.wait(300);
+  expect(app.shows("text:The first question")).toBe(false);
+  await app.press("Play online");
+  await app.waitFor("text:The first question");
+});
+
+test("the main chat: scrolled, each row keeps whose words it has", async () => {
+  const app = await open("test/PairedHarness.tsx", { width: 390, height: 844 });
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.waitFor("text:All quiet across your projects.");
+  await app.press("label:Play a mixed main chat");
   await app.waitFor("text:Line 59 of a mixed talk.");
   const lines = () => app.texts().flatMap((t) => /^Line (\d+) of a mixed/.exec(t)?.[1] ?? []).map(Number);
   const seen = new Set<number>();
@@ -161,9 +205,9 @@ test("hand an agent over to Shepherd from its actions: the field locks until Tak
   await app.waitFor("label:Message");
 });
 
-test("the Inbox keeps a reply that was only a picture: its quote, and that a picture came", async () => {
+test("the main chat keeps a reply that was only a picture: its quote, and that a picture came", async () => {
   const { inboxBubbles } = await import("./src/lib/inbox");
-  const b = inboxBubbles([{ id: "p", title: "#app", general: false, items: [{ id: "u3", kind: "user", text: "> The fix is in.", images: 1 }] }]);
+  const b = inboxBubbles([{ id: "p", items: [{ id: "u3", kind: "user", text: "> The fix is in.", images: 1 }] }]);
   expect(b.map((x: any) => [x.text, x.quote, x.attached])).toEqual([["", "The fix is in.", 1]]);
 });
 
@@ -346,8 +390,9 @@ test("a Take Over that fails goes back, and says why", async () => {
 
 test("a decision that couldn't be marked read needs the user again, and says why", async () => {
   const app = await open("test/PairedHarness.tsx");
-  await app.waitFor("label:Inbox, Inbox, Idle");
-  await app.press("label:Inbox, Inbox, Idle");
+  await app.waitFor("label:Shepherd, Main chat, Idle");
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.press("Play Shepherd asks");
   await app.press("Play slow answers");
   await app.press("Play the next fails");
   await app.press("label:Needs your call. Mark as Read");

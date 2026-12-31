@@ -1,6 +1,6 @@
-// Shepherd's Inbox on the phone, as the Mac app's (app/src/features/Inbox.tsx, lib/decisions.ts and
-// lib/workerlinks.ts keep the same rules): every thread's results as bubbles, the replies that need
-// the user's call, and the workers a reply names as links.
+// Shepherd's main chat on the phone (the "Inbox" of the code), as the Mac app's (app/src/features/Inbox.tsx,
+// lib/decisions.ts and lib/workerlinks.ts keep the same rules): its own conversation as bubbles, the replies
+// that need the user's call, and the workers a reply names as links.
 import { splitAttached } from "./attached";
 import { splitQuote } from "./quotes";
 import { stripFeed } from "./format";
@@ -108,19 +108,19 @@ export function dispatchOf(it: ChatItem): string | undefined {
   return /"id":\s*"([0-9a-f-]{8,})"/.exec((it as { result?: string }).result ?? "")?.[1];
 }
 
-/** `place`: the Mac it is on, when there are several; `idOf`: the app's id for one its Mac wrote. */
-export type InboxSource = { id: string; title: string; general: boolean; place?: string; idOf?: (own: string) => string; /** In a turn now. */ working?: boolean; items: readonly ChatItem[] };
+/** One Mac's main chat. `place`: that Mac, when there are several; `idOf`: the app's id for one its Mac wrote. */
+export type InboxSource = { id: string; place?: string; idOf?: (own: string) => string; /** In a turn now. */ working?: boolean; items: readonly ChatItem[] };
 export type InboxBubble =
-  | { kind: "user"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; quote?: string; ts?: string; files?: string[]; attached?: number }
-  /** A Shepherd's dream: one line for the whole of it. (A project's is in its own thread.) */
-  | { kind: "dream"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; live: boolean; ts?: string }
-  /** What another thread handed to this one ("": the main chat did). */
-  | { kind: "passed"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; name: string; ts?: string }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
+  | { kind: "user"; key: string; thread: string; place?: string; text: string; quote?: string; ts?: string; files?: string[]; attached?: number }
+  /** A dream: one line for the whole of it. */
+  | { kind: "dream"; key: string; thread: string; place?: string; text: string; live: boolean; ts?: string }
+  /** What another thread handed to this one. */
+  | { kind: "passed"; key: string; thread: string; place?: string; text: string; name: string; ts?: string }
+  | { kind: "reply"; key: string; thread: string; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
 
 const fromPrefix = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
 
-/** The threads' bubbles in one timeline: each thread's own order kept, across threads by time. */
+/** The main chats' bubbles in one timeline: each one's own order kept, across several Macs by time. */
 export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
   const all: { b: InboxBubble; at: number; src: number; n: number }[] = [];
   sources.forEach((src, si) => {
@@ -133,13 +133,13 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       last = Number.isFinite(t) ? Math.max(last, t) : last;
       all.push({ b, at: last, src: si, n: n++ });
     };
-    const base = { thread: src.id, title: src.title, general: src.general, ...(src.place ? { place: src.place } : {}) };
+    const base = { thread: src.id, ...(src.place ? { place: src.place } : {}) };
     for (const it of foldFound(foldDreams(src.items, !!src.working))) {
       if (it.kind === "user") {
         const dreamt = dreamtOf(it);
         if (dreamt) {
           tag = undefined;
-          if (src.general) push({ kind: "dream", key: `${src.id}:${it.id}`, ...base, text: dreamt.line, live: dreamt.live, ts: it.ts });
+          push({ kind: "dream", key: `${src.id}:${it.id}`, ...base, text: dreamt.line, live: dreamt.live, ts: it.ts });
           continue;
         }
         // (A reply like the thread's own: "From the code" says whose words they are.)

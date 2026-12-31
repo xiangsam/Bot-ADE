@@ -17,14 +17,14 @@ test("the list stays beside the chat; another row takes its place; its row is ma
   await app.press("label:Port the parser, Working");
   await app.waitFor("text:Codex · buildbox · Working");
   expect(app.shows("text:Claude Code · Studio · Idle")).toBe(false);
-  // A thread opened from the Inbox has a way back to it.
+  // A thread opened from the main chat has a way back to it.
   await app.press("label:/^Threads(, needs you)?$/");
-  await app.press("label:Inbox, Inbox, Idle");
-  await app.waitFor("label:Open Release notes");
-  await app.press("label:Open Release notes >> nth=0");
-  await app.waitFor("label:Inbox");
-  await app.press("label:Inbox");
-  await app.waitFor("label:Open Release notes");
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.press("Play a mixed main chat");
+  await app.press("label:/^From #app. Open/ >> nth=0");
+  await app.waitFor("label:Shepherd");
+  await app.press("label:Shepherd");
+  await app.waitFor("label:/^From #app. Open/");
   await app.press("label:Settings");
   await app.waitFor("label:Paired Macs");
   expect(app.shows("label:Agents and threads")).toBe(true);
@@ -113,14 +113,15 @@ test("no page is a dead end, the open chat is the one marked, and Settings is th
   await app.press("label:Settings");
   await app.press("label:Home");
   await app.press("label:/^Threads(, needs you)?$/");
-  await app.press("label:Inbox, Inbox, Idle");
-  await app.press("label:Open Release notes >> nth=0");
-  await app.waitUntil(() => marked("Release notes, Thread, New reply") || marked("Release notes, Thread, Idle"));
-  expect(marked("Inbox, Inbox, Idle")).toBe(false);
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.press("Play a mixed main chat");
+  await app.press("label:/^From #app. Open/ >> nth=0");
+  await app.waitUntil(() => marked("app, Project thread, Working"));
+  expect(marked("Shepherd, Main chat, Idle")).toBe(false);
   // Its own row makes it the page chosen: nothing to go back to.
-  expect(app.shows("label:Inbox")).toBe(true);
+  expect(app.shows("label:Shepherd")).toBe(true);
   await app.press("label:/^Release notes, Thread/");
-  await app.waitUntil(() => !app.shows("label:Inbox"));
+  await app.waitUntil(() => !app.shows("label:Shepherd"));
   // The gear again, from a page of Settings: Settings, not a second one.
   await app.press("label:Settings >> nth=0");
   await app.press("label:Studio, Online");

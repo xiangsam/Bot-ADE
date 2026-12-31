@@ -493,7 +493,8 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   looks (it can't edit, and never asks) and wraps the question: as many steps as it needs, the code opened now, what it rests on, links to one to three places.
   `--after <id>` goes back to that worker for 55 minutes, while its CLI's cache lasts; then a new one starts with the earlier answer. A tiny question takes about 25 s.
 - **The user reads the worker's own answer.** While it looks: one line, a spinner, "Looking into it", the question, its step and its time. Then, in that line's place, the answer whole, as a
-  reply, under "From the code · 14:32", which opens the worker. The thread adds a sentence only for what the worker couldn't know; "(nothing to report)" is left out.
+  reply, under "From the code · 14:32", which opens the worker. The thread adds a sentence only for what the worker couldn't know; "(nothing to report)" is left out. What it adds stands under the
+  answer and never takes its place (it isn't a worker's routine news: `newsOf`).
   "I'll have it looked into" is no news: one question, one notification. No answer (its CLI ended, archived, taken over, its machine silent) is said.
 - One that has told its answer leaves the Work pane and is put away after a day.
 - **The survey:** once for each project's thread, when the user first writes to it, and at any time with **`/explore`** in that thread (`/explore <machine>:<folder>` where it isn't known; a line in the chat while it runs). The notes are
@@ -507,7 +508,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
 
 - `ade thread send` puts a message in another thread, in the user's place though they didn't write it. There it is a card on the threads' side, grey, with
   a bent arrow and "From #app" (never the user's bubble); a long one shows its first lines and Show All. In the chat that sent it, one line: "Passed to #app" and how
-  it begins, never folded with the steps. A press on either opens the other thread. The phone has both (`lib/passed.ts`), its Inbox the card alone.
+  it begins, never folded with the steps. A press on either opens the other thread. The phone has both (`lib/passed.ts`), its main chat the card alone.
 - The bracketed mark is never shown, nor the sender's name again when Shepherd wrote it once more. Copy gives the words alone.
 
 ## Shepherd says hello

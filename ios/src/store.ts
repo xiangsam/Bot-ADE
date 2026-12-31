@@ -554,7 +554,7 @@ export const agentOf = (id: string | null | undefined) => (id ? agentsById()[id]
 const machineAt = (machine: string | undefined) => machines().find((m) => m.slug === machine);
 export const machineName = (machine: string | undefined) => (!machine ? "Mac" : isLocalSlug(machine) ? macNameOf(machine) : machineAt(machine)?.name ?? ownId(machine));
 
-/** Shepherd's threads on every Mac: the Inboxes first, then the latest active. From `threads.list`
+/** Shepherd's threads on every Mac: the main chats first, then the latest active. From `threads.list`
  * when a Mac answers it, else from its bot's agents (role "bot"). */
 export type ThreadRow = { id: string; title: string; kind: ThreadInfo["kind"]; state: Agent["state"]; stands: Status; unread: boolean; activityMs: number; lastReply?: string; project?: string };
 /** As each Mac has them: a leader on a machine several Macs reach is here once for each. */
@@ -565,11 +565,11 @@ const everyThread = computed((): ThreadRow[] => {
     return known.length
       ? known.map((t) => {
           const a = byId[t.id];
-          return { id: t.id, title: t.title, kind: t.kind, state: a?.state ?? t.state, stands: stands(a ?? { state: t.state, unread: t.unread }), unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply, project: t.project ?? a?.thread?.project };
+          return { id: t.id, title: t.kind === "general" ? "Shepherd" : t.title, kind: t.kind, state: a?.state ?? t.state, stands: stands(a ?? { state: t.state, unread: t.unread }), unread: a?.unread ?? t.unread, activityMs: a?.activityMs ?? Date.parse(t.activity), lastReply: t.lastReply, project: t.project ?? a?.thread?.project };
         })
       : Object.values(byId)
           .filter((a) => a.role === "bot" && macOf(a.id) === m.key)
-          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title, kind: a.thread?.kind ?? "general", state: a.state, stands: stands(a), unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
+          .map((a) => ({ id: a.id, title: (a.thread?.kind ?? "general") === "general" ? "Shepherd" : a.title, kind: a.thread?.kind ?? "general", state: a.state, stands: stands(a), unread: a.unread, activityMs: a.activityMs, lastReply: a.lastText, project: a.thread?.project }));
   });
   return rows;
 });
@@ -603,13 +603,13 @@ export const threadPlace = (id: string) => {
   const a = agentOf(id);
   return a && !isLocalSlug(a.machine) ? machineName(a.machine) : several() ? macNameOf(id) : undefined;
 };
-/** Each Mac's General thread. The app shows them as one Inbox. */
+/** Each Mac's main chat. The app shows them as one, Shepherd's. */
 export const generals = computed(() => threads().filter((t) => t.kind === "general"));
 export const isGeneral = (id: string | null | undefined) => {
   const a = agentOf(id);
   return a?.role === "bot" && (a.thread?.kind ?? "general") === "general";
 };
-/** The threads as Home lists them: one Inbox for all the Macs, with the most pressing state. */
+/** The threads as Home lists them: one main chat for all the Macs, with the most pressing state. */
 export const threadRows = computed((): ThreadRow[] => {
   const all = generals();
   if (all.length < 2) return threads();
@@ -701,7 +701,7 @@ const crew = computed(() => {
   }
   return { own, workers, under, home };
 });
-/** The agents under this one: a thread's workers (the Inbox: every Mac's main chat's), or a swarm's members. */
+/** The agents under this one: a thread's workers (the main chat: every Mac's), or a swarm's members. */
 export const crewOf = (id: string | undefined): Agent[] => (!id ? [] : isGeneral(id) ? generals().flatMap((g) => crew().under.get(g.id) ?? []) : (crew().under.get(id) ?? []));
 /** (One that looked something up and has told its thread is behind that answer.) */
 export const crewGroups = (id: string | undefined) => groupCrew(crewOf(id).filter((a) => !a.look?.done || a.pinned || asksItself(a) || a.state === "working"));
@@ -809,11 +809,11 @@ export const chatMore = signal<Record<string, number>>({});
 export const openChatId = signal<string | null>(null);
 export const chatLoading = signal(false);
 
-/** The Inbox's feed block before the user's words is context for the bot, not the user's text. */
+/** The feed block before the user's words in the main chat is context for the bot, not the user's text. */
 const feedless = (items: ChatItem[]) => items.map((it) => (it.kind === "user" && hasFeed(it.text) ? { ...it, text: stripFeed(it.text) } : it));
 
-// ---- Shepherd's Inbox: every thread's results in one timeline (see lib/inbox.ts) ---------------
-/** The other threads' chats, held while the Inbox shows: opened without becoming the open chat. */
+// ---- Shepherd's main chat (the "Inbox" of the code): every Mac's in one timeline (see lib/inbox.ts) ----
+/** The other Macs' main chats, held while it shows: opened without becoming the open chat. */
 const feeds = new Set<string>();
 export function followFeeds(ids: readonly string[]) {
   for (const id of ids) {
@@ -830,7 +830,7 @@ export function followFeeds(ids: readonly string[]) {
 async function openFeed(id: string) {
   const m = untracked(() => macAt(id));
   if (!m || untracked(m.status).state !== "online") return;
-  // (A thread the Mac can't open now: the Inbox goes on without it.)
+  // (One its Mac can't open now: the others go on without it.)
   const r = await fetched(m, `chat ${id}`, () => m.api.openChat(id), { wanted: () => feeds.has(id) || untracked(openChatId) === id });
   if (r) chatCame(m, id, r);
 }
@@ -903,7 +903,7 @@ export function takeBack(id: string, quiet = false) {
   });
 }
 
-/** Where the Inbox's composer sends: the thread of a bubble replied to (with its quote). */
+/** Where the main chat's composer sends: the Shepherd of a bubble replied to (with its quote). */
 export type InboxTarget = { id: string; title: string; quote?: string; decision?: string };
 export const inboxTarget = signal<InboxTarget | null>(null);
 /** The Mac whose Shepherd hears what is written in the Inbox itself, as the user chose it. */
@@ -929,7 +929,7 @@ export const inboxDraft = () => drafts()[INBOX] ?? "";
  * one the Inbox opened on. It may be gone: then nothing can be sent until the user chooses. */
 export const inboxThread = (opened: string) => inboxDraftTo()?.id ?? generals().find((t) => macOf(t.id) === inboxMac())?.id ?? opened;
 
-/** The Inbox's replies that need the user's call: read by the user, here or on the Mac, or by the bot. */
+/** Replies in Shepherd's threads that need the user's call: read by the user, here or on the Mac, or by the bot. */
 export const decisionsRead = signal<Record<string, number>>({});
 export const isDecisionRead = (key: string) => (decisionsRead()[key] ?? 0) > 0;
 export function markDecision(key: string, read: boolean) {
@@ -951,7 +951,7 @@ export function markDecision(key: string, read: boolean) {
 function setDecisions(mac: string, read: Record<string, number>) {
   if (untracked(macs).some((m) => m.key === mac)) decisionsRead.update((x) => ({ ...without(x, mac), ...read }));
 }
-/** Open decisions by thread, as the Inbox shows them: an answer to the thread clears its only one. */
+/** Open decisions by Shepherd, as the main chat shows them: an answer to it clears its only one. */
 export const openDecisions = signal<Record<string, string[]>>({});
 /** The decision a message to a thread answers: the one quoted, else its only open one. */
 export function decisionAnswered(thread: string, quoted?: string): string | undefined {
@@ -1080,12 +1080,13 @@ export const dropUnsent = (key: number) => unsent.update((l) => l.filter((u) => 
 const mayHaveCome = (u: Unsent, id: string) => !!u.unsure && !chats()[u.id] && (u.inbox || !chats()[id]) && ["online", "connecting"].includes(statusOf(u.id).state);
 export const unsentIn = (id: string) => unsent().filter((u) => (isGeneral(id) ? u.inbox : !u.inbox && agentKey(u.id) === agentKey(id)) && !mayHaveCome(u, id));
 
-export async function loadEarlier(id: string) {
+/** True once a page came. */
+export async function loadEarlier(id: string): Promise<boolean> {
   const m = untracked(() => macAt(id));
-  if (!m || !(untracked(chatMore)[id] > 0)) return;
+  if (!m || !(untracked(chatMore)[id] > 0)) return false;
   const before = untracked(chats)[id]?.[0]?.id;
   const r = await m.api.pageChat(id, before).catch(() => null);
-  if (!r || !current(m)) return;
+  if (!r || !current(m)) return false;
   batch(() => {
     chats.update((c) => {
       const held = c[id] ?? [];
@@ -1094,6 +1095,7 @@ export async function loadEarlier(id: string) {
     });
     chatMore.update((m) => ({ ...m, [id]: r.more }));
   });
+  return true;
 }
 
 function onItems(d: { id: string; items: ChatItem[] }) {
@@ -1283,7 +1285,8 @@ async function restoreUnsent(paired: string[]) {
         draftMac[d.key] = d.mac;
         drafts.update((m) => ({ ...m, [d.key]: d.text }));
         if (d.key !== INBOX) continue;
-        inboxTarget.set(k.reply ?? null);
+        // (The main chat was called Inbox until 0.18.143.)
+        inboxTarget.set(k.reply ? { ...k.reply, title: k.reply.title === "Inbox" ? "Shepherd" : k.reply.title } : null);
         inboxDraftTo.set(k.draftTo ?? null);
       }
       for (const u of k.unsent.filter(ours)) keepUnsent(u);

@@ -1154,7 +1154,7 @@ export const play = {
     emit("chat.reset", { id: "bot-app", items: CHATS["bot-app"], more: 0 });
   },
   /** #app had something looked into: a worker is at it; then (`done`) its answer came. */
-  look(done = false) {
+  look(done = false, adds = "(nothing to report)") {
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
     const q = "How does syncing work?";
     CHATS["bot-app"] = [
@@ -1163,7 +1163,7 @@ export const play = {
       ...(done
         ? [
             { id: "lk-f", kind: "user", text: "[ADE] Worker “How does syncing work?” (1a2b3c4d, app) finished its turn. It looked into “How does syncing work?” and the user has its answer:\n\nThe app **polls** every five seconds and applies what changed since the last time ([sync.ts:41](/w/app/src/sync.ts:41)).\n\n- A change made here goes at once; if that fails, it waits in a queue on disk ([queue.ts:12](/w/app/src/queue.ts:12)).\n- Two changes to one item: the later one wins.\n\nI couldn't find what happens when the clock of one Mac is wrong.\n\n(The user reads this answer as it is. So don't repeat or sum it up. x)", ts: at(1) },
-            { id: "lk-q", kind: "assistant", text: "(nothing to report)", ts: at(1) },
+            { id: "lk-q", kind: "assistant", text: adds, ts: at(1) },
           ]
         : []),
     ] as any;

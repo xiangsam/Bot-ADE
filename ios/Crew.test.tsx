@@ -15,7 +15,7 @@ const busy = async (o?: { width: number; height: number; platform?: "macos" }) =
 test("workers are under their threads, not among the user's agents; the one that asks is in sight", async () => {
   const app = await busy();
   expect(app.shows("label:website, Project thread, Idle, 1 worker")).toBe(true);
-  expect(app.shows("label:Inbox, Inbox, New reply, 1 worker")).toBe(true);
+  expect(app.shows("label:Shepherd, Main chat, New reply, 1 worker")).toBe(true);
   expect(app.shows("label:Rebuild the archive, Needs you")).toBe(true);
   expect(app.shows("label:Flaky login tests, Working")).toBe(false);
   await app.press("label:Agents, needs you");
@@ -78,7 +78,7 @@ test("search finds threads, agents and Shepherd's workers alike", async () => {
   const app = await busy();
   await app.type("label:Search threads and agents", "login");
   await app.waitFor("label:Flaky login tests, Working");
-  expect(app.shows("label:/^Inbox, Inbox/")).toBe(true);
+  expect(app.shows("label:/^Shepherd, Main chat/")).toBe(true);
   expect(app.shows("label:/^website, Project/")).toBe(false);
   await app.press("label:Clear Search");
   expect(app.shows("label:/^website, Project/")).toBe(true);

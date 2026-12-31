@@ -10,11 +10,20 @@ import { statusOf, type Status } from "../lib/status";
 import { projectName } from "../lib/crew";
 import { macOf } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOff, askingMember, crewOf, flock, handOver, hasUnread, isGeneral, isManaged, machineName, macs, manyMachines, markRead, markUnread, pinAgent, renameAgent, resumeAgent, shepherdOf, stopAgent, takeBack, type Mac } from "../store";
-import { Icon, ProviderGlyph } from "./Icon";
+import { agentOff, askingMember, crewOf, flock, handOver, hasUnread, isGeneral, isManaged, machineName, macs, manyMachines, markRead, markUnread, pinAgent, renameAgent, resumeAgent, shepherdOf, stopAgent, takeBack, type Mac, type ThreadRow } from "../store";
+import { Icon, ProviderGlyph, ShepherdAvatar } from "./Icon";
 import { StatusMark } from "./Status";
 import { tint } from "./theme";
 import { type } from "./type";
+
+/** What a thread's row begins with: the collie for Shepherd's main chat, "#" for a project, a bubble for a topic. */
+export function ThreadMark(props: { of: ThreadRow }) {
+  return (
+    <If when={props.of.kind === "general"} else={<Icon name={props.of.kind === "project" ? "hash" : "chat"} size={22} tint={tint(props.of.unread || props.of.stands.mark !== "none" ? "foreground" : "faint")} />}>
+      <ShepherdAvatar size={22} />
+    </If>
+  );
+}
 
 const now = signal(Date.now());
 setInterval(() => untracked(flock).working && now.set(Date.now()), 1000);
@@ -80,7 +89,7 @@ export async function askStop(a: Agent) {
 
 /** What can be done to an agent or a thread: in its chat's menu, and in its row's. */
 export const actionsFor = (a: Agent): MenuButtonItem[] => [
-  // (The Inbox is one row and one name, whatever its Shepherds are called.)
+  // (The main chat is one row and one name, whatever its Shepherds are called.)
   ...(isGeneral(a.id) ? [] : [{ id: "rename", label: "Rename…", icon: "pencil" }, { id: "pin", label: a.pinned ? "Unpin" : "Pin", icon: a.pinned ? "pin.slash" : "pin" }]),
   hasUnread(a.id) ? { id: "read", label: "Mark as Read", icon: "checkmark.circle" } : { id: "unread", label: "Mark as Unread", icon: "circlebadge" },
   ...(!a.role ? [isManaged(a.id) ? { id: "takeBack", label: `Take Over from ${shepherdOf(a.id)}`, icon: "hand.raised" } : { id: "handOver", label: `Hand Over to ${shepherdOf(a.id)}`, icon: "dog" }] : []),

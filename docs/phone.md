@@ -41,7 +41,7 @@ A code works once. Anyone who has the code or the link before it is used can pai
 A phone can pair with more than one Mac. Turn on Phone access on each, then in the phone app choose **Settings ▸ Pair Another Mac**, or point the Camera at the other Mac's code. The Macs can share a relay or use different ones, and they learn nothing of each other.
 
 - Home's **Agents** side lists the agents of every Mac and of the machines it reaches, together; each row says where it runs, and the menu over the list narrows it to one machine or project. A machine paired with several of your Macs is there once, and the phone reaches it through whichever Mac is online. Shepherd's workers are in its threads, not in this list.
-- The Inbox is every Mac's Shepherd in one timeline, and each message says which Mac it came from. A reply goes to that Mac. For a new message, choose the Mac above the field.
+- **Shepherd** is every Mac's main chat in one timeline, and each message says which Mac it came from. Projects and topics have their own threads under it. A reply goes to that Mac. For a new message, choose the Mac above the field.
 - When one Mac sleeps, its own agents, its Shepherd and threads, and the machines that no other Mac reaches are out of reach. The rest goes on.
 - Pairing with the same Mac again replaces the old pairing in the app. The Mac still lists the old one under **Paired phones** until you remove it.
 

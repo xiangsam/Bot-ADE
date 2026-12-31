@@ -19,6 +19,7 @@ import { BottomFade, TopFade } from "../ui/Fade";
 import { tapRefused, tapSent } from "../platform/haptics";
 import { CrewPane, CrewStrip } from "./Crew";
 import { NextWaiting, PromptCard } from "./PromptCard";
+import { Decision } from "../ui/Decision";
 import { DiffView, Output } from "../ui/Diff";
 import { FileChips } from "../ui/Files";
 import { createLatest, Latest } from "../ui/Latest";
@@ -31,6 +32,7 @@ import {
   draftOf,
   inboxDraft,
   inboxDraftTo,
+  isDecisionRead,
   isPaired,
   wroteTo,
   waitingList,
@@ -252,10 +254,13 @@ function ToolRow(props: { chat: string; item: () => Tool }) {
 
 const boardOf = (it: ChatItem) => (it.kind === "user" ? it.swarm?.posts : undefined);
 
-/** Under the last reply of a turn: when it came, and Copy. */
-function ReplyFoot(props: { item: Extract<ChatItem, { kind: "assistant" }> }) {
+/** Under the last reply of a turn: whether it waits for the user's choice, when it came, and Copy. */
+function ReplyFoot(props: { item: Extract<ChatItem, { kind: "assistant" }>; decision?: string }) {
   return (
     <View class="-mb-1 flex-row items-center">
+      <If when={props.decision}>
+        <View class="mr-3"><Decision of={props.decision!} /></View>
+      </If>
       <Text class={`${type.note} text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.item.ts) ?? ""}</Text>
       <View role="button" accessibilityLabel="Copy Reply" onPress={() => copy(props.item.text, "Reply")} class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-hover active:bg-pressed ${props.item.ts ? "" : "-ml-3.5"}`}>
         <Icon name="copy" size={16} tint={tint("faint")} />
@@ -268,6 +273,14 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
   const it = () => props.item();
   /** Another thread's words, in one of Shepherd's chats. */
   const passed = () => (it().kind === "user" && agentOf(props.chat)?.role === "bot" ? passedNote((it() as { text: string }).text) : undefined);
+  /** The reply that one of Shepherd's threads waits on, or that was marked read: its key. (`asks` has it as the
+   * thread's own machine knows it.) */
+  const decision = () => {
+    const a = agentOf(props.chat);
+    if (a?.role !== "bot" || it().kind !== "assistant") return undefined;
+    const key = `${props.chat}:${it().id}`;
+    return a.asks?.endsWith(`:${it().id}`) || isDecisionRead(key) ? key : undefined;
+  };
   // The user's message, the one it answers apart.
   const said = () => splitQuote((it() as { text?: string }).text ?? "", !!(it() as { images?: number }).images);
   return (
@@ -326,8 +339,8 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
           <If when={(it() as { summary?: true }).summary}>
             <Text class={`${type.note} text-faint`}>Summary</Text>
           </If>
-          <If when={props.last}>
-            <ReplyFoot item={it() as Extract<ChatItem, { kind: "assistant" }>} />
+          <If when={props.last} else={<If when={decision()}><Decision of={decision()!} /></If>}>
+            <ReplyFoot item={it() as Extract<ChatItem, { kind: "assistant" }>} decision={decision()} />
           </If>
         </View>
       </If>
@@ -377,9 +390,9 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
 
 function Composer(props: { agent: () => Agent; inbox?: boolean; /** Its field, to put the cursor in. */ field: (f: InputRef | undefined) => void; /** A message was put at the chat's end. */ onSent: () => void }) {
   const text = () => draftOf(props.agent().id);
-  // In the Inbox, a bubble's Reply sends to its thread, quoting it.
+  // In the main chat, a bubble's Reply sends to its own Mac's Shepherd, quoting it.
   const target = () => (props.inbox ? inboxTarget() : null);
-  /** Whom the field writes to: the thread replied to, whom the draft is for, or the chat's agent. */
+  /** Whom the field writes to: the one replied to, whom the draft is for, or the chat's agent. */
   const toId = () => target()?.id ?? (props.inbox ? inboxThread(props.agent().id) : props.agent().id);
   const toName = () => target()?.title ?? (props.inbox ? (inboxDraftTo()?.title ?? shepherdOf(toId())) : props.agent().title);
   // Undefined once it is gone: nothing goes to another in its place, no message and no Stop.
@@ -499,7 +512,7 @@ function Composer(props: { agent: () => Agent; inbox?: boolean; /** Its field, t
         <Banner
           label={`${shepherdOf(props.agent().id)} manages this agent`}
           text={`${shepherdOf(props.agent().id)} manages this agent`}
-          note={["It reports in the Inbox", modelText(props.agent(), providerLists(props.agent().machine!)), props.agent().modeLabel].filter(Boolean).join(" · ")}
+          note={["It reports to you", modelText(props.agent(), providerLists(props.agent().machine!)), props.agent().modeLabel].filter(Boolean).join(" · ")}
           action={<SmallButton label="Take Over" kind={props.agent().prompt ? "quiet" : "filled"} onPress={() => takeBack(props.agent().id)} />}
         />
       </If>
@@ -662,7 +675,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     removed = false;
     untracked(() => void openChat(props.id));
   });
-  // In the Inbox, the Shepherd that is written to (while it is there).
+  // In the main chat, the Shepherd that is written to (while it is there).
   const agent = () => (isGeneral(props.id) ? agentOf(inboxThread(props.id)) : undefined) ?? agentOf(props.id);
   const inTurn = computed(() => ["working", "starting", "blocked"].includes(agent()?.state ?? ""));
   // (A dream's turn is one row.)
@@ -697,7 +710,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     fetching = true;
     void untracked(() => loadEarlier(props.id)).finally(() => (fetching = false));
   });
-  // Shepherd's Inbox (its General thread): every thread's results, not one chat's steps.
+  // Shepherd's main chat: bubbles, not its steps; with several Macs each one's.
   const inbox = () => isGeneral(props.id);
   // Its Mac dropped but another reaches the agent, or that Mac's Shepherd is gone: on the other way,
   // after a moment for a short drop to pass. (Worked out apart: other agents' news doesn't restart it.)
@@ -727,13 +740,15 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   cleanup(() => wasInbox && !untracked(drafts)["inbox"] && inboxTarget.set(null));
   const title = () => {
     const a = agent();
-    if (!a) return gone() ? "Inbox" : "Chat";
-    if (a.role === "bot") return (a.thread?.kind ?? "general") === "general" ? "Inbox" : a.title;
+    if (!a) return gone() ? "Shepherd" : "Chat";
+    if (a.role === "bot") return (a.thread?.kind ?? "general") === "general" ? "Shepherd" : a.title;
     return a.title;
   };
   const subtitle = () => {
     const a = agent();
     if (!a) return undefined;
+    // (The main chat's title is Shepherd already.)
+    if (inbox()) return [threadPlace(a.id), says(stands(a))].filter(Boolean).join(" · ");
     const where = a.role === "bot" ? (threadPlace(a.id) ? `Shepherd on ${short(threadPlace(a.id)!, 18)}` : "Shepherd") : `${a.providerLabel} · ${short(machineName(a.machine), 16)}`;
     return `${where} · ${says(stands(a))}`;
   };
