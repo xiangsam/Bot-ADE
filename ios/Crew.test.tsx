@@ -18,9 +18,12 @@ test("workers are under their threads, not among the user's agents; the one that
   expect(app.shows("label:Shepherd, Main chat, New reply, 1 worker")).toBe(true);
   expect(app.shows("label:Rebuild the archive, Needs you")).toBe(true);
   expect(app.shows("label:Flaky login tests, Working")).toBe(false);
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.waitFor("label:Settings redesign, New reply");
-  for (const w of ["Rebuild the archive", "Flaky login tests", "Port the parser", "Fix the login form", "Pricing page", "Compare three note apps"]) expect(app.texts()).not.toContain(w);
+  // (The one that asks is in the block over both sides.)
+  expect(app.count("label:Rebuild the archive, Needs you")).toBe(1);
+  expect(app.count("label:Ship relay 1.4, Needs you")).toBe(1);
+  for (const w of ["Flaky login tests", "Port the parser", "Fix the login form", "Pricing page", "Compare three note apps"]) expect(app.texts()).not.toContain(w);
   await app.press("label:/^6 working for Shepherd/");
   await app.waitFor("label:Shepherd's threads");
 });
@@ -44,7 +47,7 @@ test("a thread's line opens its workers, one opens its chat, and back leads the 
 
 test("a swarm is one row, and a member that asks speaks through it", async () => {
   const app = await busy();
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.waitFor("label:Search the docs, Working");
   expect(app.texts()).not.toContain("Index builder");
   await app.press("label:Search the docs, Working");
@@ -55,7 +58,7 @@ test("a swarm is one row, and a member that asks speaks through it", async () =>
 test("the menu narrows the agents; what is older than yesterday starts folded", async () => {
   // (The iPhone's menu is the system's, which a headless run can't open; the desktop's it can.)
   const app = await busy({ width: 390, height: 844, platform: "macos" });
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("text:All Agents");
   await app.chooseMenuItem("website");
   expect(app.shows("label:Landing page copy, Idle")).toBe(true);
@@ -112,7 +115,7 @@ test("the words by the collie open what waits; one that is answered elsewhere le
 
 test("marked as unread from its chat, it is left and stays unread", async () => {
   const app = await busy({ width: 390, height: 844, platform: "macos" });
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:Nightly benchmarks, Idle");
   await app.press("label:Agent Actions");
   await app.chooseMenuItem("Mark as Unread");

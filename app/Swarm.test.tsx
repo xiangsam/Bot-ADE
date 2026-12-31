@@ -1,6 +1,7 @@
 // The swarm in the app: the sidebar's rows, the strip, the pane, and starting one.
 import { expect, open, test, type App } from "nsh/test";
-import { arrow, boardRows, clipPost, linkMentions, mapNodes, leave } from "./src/features/Swarm";
+import { boardRows, clipPost, linkMentions } from "./src/features/Swarm";
+import { curve, edgesNow, edgesOf, freshness, LEAD, nameSpots, replayStep, ringNodes } from "./src/lib/swarmgraph";
 import { swarmTask } from "./src/lib/swarms";
 
 const OPTS = { platform: "macos", width: 1280, height: 800 } as const;
@@ -43,28 +44,52 @@ test("posts run under one name, and the New line comes once", () => {
   expect(boardRows([p(1, "a"), p(2, "b", ["a"]), p(3, "c")], "a", undefined).length).toBe(2);
 });
 
-test("the map keeps every member inside and apart, the coordinator over its workers", () => {
-  const members = ["coordinator", "a-very-long-worker-name", ...Array.from({ length: 11 }, (_, i) => `m${i}`)].map((name) => ({ name }));
-  for (const [w, h] of [[300, 420], [380, 600], [700, 900]]) {
-    const nodes = mapNodes({ members, links: [{ from: "m1", to: "you", n: 1 }] }, w, h);
+/** How near a name comes to a disc's middle. */
+const gap = (s: { x: number; y: number; w: number }, n: { x: number; y: number }) => Math.hypot(Math.max(s.x - n.x, 0, n.x - s.x - s.w), Math.max(s.y - n.y, 0, n.y - s.y - 16));
+
+test("the graph keeps every member inside and apart, and every name off the others", () => {
+  const names = ["a-very-long-worker-name", ...Array.from({ length: 11 }, (_, i) => `worker-${i}`)];
+  const links = names.flatMap((n, i) => [{ from: LEAD, to: n }, { from: n, to: LEAD }, { from: n, to: names[(i + 5) % names.length]! }]);
+  for (const [w, h] of [[300, 420], [380, 600], [700, 900], [900, 500]] as const) {
+    const { nodes, tall } = ringNodes(names, true, w, h);
     expect(nodes.length).toBe(14);
-    for (const n of nodes) expect(n.x - n.w / 2 >= 0 && n.x + n.w / 2 <= w && n.y >= 14 && n.y <= h - 14).toBe(true);
-    for (const a of nodes) for (const b of nodes) if (a !== b) expect(Math.abs(a.y - b.y) >= 28 || Math.abs(a.x - b.x) >= (a.w + b.w) / 2).toBe(true);
+    for (const n of nodes) expect(n.x - n.r >= 0 && n.x + n.r <= w && n.y - n.r >= 0 && n.y + n.r <= tall).toBe(true);
+    for (const a of nodes) for (const b of nodes) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r + 6);
+    const spots = nameSpots(nodes, links, w, tall);
+    // (The user's is in its disc.)
+    expect(spots.size).toBe(13);
+    for (const [k, s] of spots) {
+      // (In the narrowest pane one may have no room: it shows when its member is pointed at.)
+      if (s.hidden) {
+        expect(w).toBe(300);
+        continue;
+      }
+      for (const n of nodes) if (n.name !== k) expect(gap(s, n)).toBeGreaterThan(n.r);
+    }
   }
-  // A big team: taller than its pane, never on top of each other.
-  const crowd = mapNodes({ members: [{ name: "coordinator" }, ...Array.from({ length: 48 }, (_, i) => ({ name: `worker-${i}` }))], links: [] }, 380, 500);
-  expect(Math.max(...crowd.map((n) => n.y))).toBeGreaterThan(500);
-  for (const a of crowd) for (const b of crowd) if (a !== b) expect(Math.abs(a.y - b.y) >= 28 || Math.abs(a.x - b.x) >= (a.w + b.w) / 2).toBe(true);
-  expect(leave({ name: "a", x: 0, y: 0, w: 92 }, { x: 200, y: 0 })).toEqual([49, 0]);
-  const nodes = mapNodes({ members, links: [{ from: "m1", to: "you", n: 1 }] }, 380, 600);
-  const [lead, you, ...rest] = nodes;
-  // Two in one column are joined through the middle.
-  expect(arrow(rest[0], rest[2], nodes, 380).bend.x).toBe(184);
-  // Each arrow of the coordinator's has a place of its own on its edge.
-  expect(new Set(rest.map((n) => Math.round(arrow(n, lead, nodes, 380).to[0]))).size).toBe(rest.length);
-  // One to the user keeps clear of the coordinator.
-  const up = arrow(rest[1], you, nodes, 380);
-  expect(up.bend.x > lead.x + lead.w / 2).toBe(true);
+});
+
+test("a big team's graph is taller than its pane, and nobody stands on anybody", () => {
+  const { nodes, tall } = ringNodes(Array.from({ length: 48 }, (_, i) => `worker-${i}`), true, 380, 500);
+  expect(tall).toBeGreaterThan(500);
+  for (const a of nodes) for (const b of nodes) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+  // A pair and one alone stand round the middle too.
+  expect(ringNodes(["a"], false, 380, 600).nodes.length).toBe(2);
+  expect(ringNodes([], false, 380, 600).nodes.length).toBe(1);
+});
+
+test("a line is as fresh as its last post, and a replay draws the board post by post", () => {
+  const p = (seq: number, from: string, ...to: string[]) => ({ seq, from, to, text: "x", ms: seq });
+  const posts = [p(1, LEAD, "a", "b"), p(2, "a", LEAD), p(30, "a", LEAD)];
+  expect(edgesOf(posts, 1).map((e) => e.to)).toEqual(["a", "b"]);
+  expect(edgesOf(posts, 3).find((e) => e.from === "a")).toEqual({ from: "a", to: LEAD, n: 2, last: 30 });
+  const now = edgesNow([{ from: LEAD, to: "a", n: 1 }, { from: "a", to: LEAD, n: 2 }, { from: "b", to: "a", n: 1 }], posts);
+  expect(now.map((e) => freshness(e, 30))).toEqual([0, 1, 0.4]);
+  // The two ways between a pair run apart.
+  const [x, y] = [{ name: "x", x: 0, y: 0, r: 10 }, { name: "y", x: 200, y: 0, r: 10 }];
+  expect(curve(x, y).qy * curve(y, x).qy < 0).toBe(true);
+  expect(replayStep(10)).toBe(260);
+  expect(replayStep(400)).toBe(150);
 });
 
 test("workers sit under their coordinator, which stands where its swarm does", async () => {
@@ -137,12 +162,12 @@ test("what came while the pane was closed is under a New line", async () => {
   expect(app.shows("label:New posts")).toBe(false);
 });
 
-test("members and map list everyone; a member opens its chat", async () => {
+test("members and graph list everyone; a member opens its chat", async () => {
   const app = await start();
   await show(app);
   await app.press("label:Members");
   await app.waitFor("label:/^verifier, Starts when needed/");
-  await app.press("label:Map");
+  await app.press("label:Graph");
   await app.waitFor("label:/^profiler: wrote 7/");
   await app.press("label:/^profiler: wrote 7/");
   await app.waitUntil(() => readout(app, "selected") === "w1");
@@ -150,6 +175,22 @@ test("members and map list everyone; a member opens its chat", async () => {
   await app.waitFor("text:Brief from the coordinator");
   await app.press("label:Go to the coordinator's chat");
   await app.waitUntil(() => readout(app, "selected") === "a1");
+});
+
+test("a replay runs the board again, says each post, and ends by itself or by Stop", async () => {
+  const app = await start();
+  await show(app);
+  await app.press("label:Graph");
+  await app.waitFor("text:Wider for more posts, stronger for newer ones.");
+  await app.press("label:Replay");
+  // (Which one is up when the press has settled is a matter of the machine.)
+  await app.waitFor("text:/^#[1-6]  (coordinator|profiler|fixtures|Shepherd): /");
+  await app.press("label:Stop Replay");
+  await app.waitFor("text:Wider for more posts, stronger for newer ones.");
+  await app.press("label:Replay");
+  await app.waitFor("text:/^#6  fixtures: One database/");
+  await app.waitFor("text:Wider for more posts, stronger for newer ones.");
+  expect(app.shows("label:Replay")).toBe(true);
 });
 
 test("pause, continue and a finished swarm", async () => {

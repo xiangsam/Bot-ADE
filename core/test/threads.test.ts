@@ -696,6 +696,8 @@ test("a thread's question with options stays pointed out behind workers' news, u
   const NEWS: [string, string][] = [["user", "[ADE] Worker “x” (1a2b3c4d, app) finished its turn."], ["assistant", "Merged; 6 files changed."]];
   assert.equal(say(["assistant", ASK("one")]), "i0");
   assert.equal(say(["assistant", ASK("one")], ...NEWS), "i0");
+  // The phone says what it asks before it has the chat.
+  assert.equal(mgr.view(s).asksWhat, "Merge one?");
   assert.equal(say(["assistant", ASK("one")], ["user", "What does that mean?"], ["assistant", "It is safe."]), "i0");
   assert.equal(say(["assistant", ASK("one")], ["user", "go ahead"], ["assistant", "Merged."]), undefined);
   assert.equal(say(["assistant", ASK("one")], ["user", "Option A: Merge"], ["assistant", "Merged."]), undefined);

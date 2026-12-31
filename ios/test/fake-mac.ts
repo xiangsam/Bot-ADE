@@ -158,6 +158,11 @@ export class FakeMac implements MacLink {
   flaky = new Set<string>();
   /** Its next message comes with the whole chat anew, not as a row. */
   resets = false;
+  /** How long it takes to open a chat. */
+  openMs = 0;
+  /** How much of a chat a page holds; 0: all of it. */
+  page = 0;
+  #later = 0;
   /** How long a dial takes. */
   dialMs = 20;
   #queued = 0;
@@ -197,6 +202,7 @@ export class FakeMac implements MacLink {
   }
 
   emit(ev: string, d: any) {
+    if (this.#st.state === "offline" && ev !== "link.open") return;
     for (const f of this.#ev.get(ev) ?? []) f(d);
   }
   #set(s: LinkStatus) {
@@ -283,6 +289,52 @@ export class FakeMac implements MacLink {
     this.chats.bot2 = items;
     this.set("bot2", { state: "idle", asks: "bot2:ch1" });
     this.emit("chat.reset", { id: "bot2", items, more: 0 });
+  }
+  /** A leader's long day: a question, then `n` pieces of routine news, each with a step. `more`: only what came later. */
+  leaderNews(n = 14, more = false) {
+    const ts = new Date().toISOString();
+    const ask: ChatItem = { id: "1f2e:0", kind: "assistant", ts, text: "**The pricing page is ready**\n\n**Needs your call: which plan leads the page?**\n- **Option A** (recommended): Team\n- **Option B**: Solo" };
+    const news = Array.from({ length: n }, (_, i): ChatItem[] => [
+      { id: `ln-n${more ? "m" : ""}${i}`, kind: "user", ts, text: `[ADE] Worker “Tidy part ${i}” (w1aaaaaa, app) finished its turn. Its last reply: Done.` },
+      { id: `ln-t${more ? "m" : ""}${i}`, kind: "tool", name: "Bash", title: `Look at part ${i}`, detail: "true", status: "done", ts },
+      { id: `ln-r${more ? "m" : ""}${i}`, kind: "assistant", ts, text: more ? `Later part ${i} is tidy.\n\nIt has two paragraphs, so it is no line.` : `Part ${i} is tidy.` },
+    ]).flat();
+    if (!this.#agent("w1aaaaaa-1")) this.agents.push(agent({ id: "w1aaaaaa-1", title: "Tidy up", dispatched: true, managed: true, by: "bot2", workProject: "app" }));
+    this.chats.bot2 = more ? [...this.chats.bot2, ...news] : [{ id: "ln-u", kind: "user", text: "Make the pricing page", ts }, ask, ...news];
+    if (more) this.emit("chat.items", { id: "bot2", items: news });
+    else this.emit("chat.reset", { id: "bot2", items: this.chats.bot2, more: 0 });
+    this.set("bot2", { state: "idle", asks: "bot2:1f2e:0", ...(more ? { unread: true } : {}) });
+    this.emit("agents", { agents: this.agents, full: true });
+  }
+  /** One more thing in #app: a step of a turn under way, or a piece of news with its reply. */
+  leaderAdds(what: "step" | "reply") {
+    const ts = new Date().toISOString();
+    const n = ++this.#later;
+    const items: ChatItem[] =
+      what === "step"
+        ? [{ id: `la-t${n}`, kind: "tool", name: "Bash", title: `Look again ${n}`, detail: "true", status: "running", ts }]
+        : [{ id: `la-n${n}`, kind: "user", ts, text: `[ADE] Worker “Extra ${n}” (w1aaaaaa, app) finished its turn. Its last reply: Done.` }, { id: `la-r${n}`, kind: "assistant", ts, text: `Extra ${n} is done.\n\nIt has two paragraphs, so it is no line.` }];
+    this.chats.bot2 = [...this.chats.bot2, ...items];
+    this.emit("chat.items", { id: "bot2", items });
+    this.set("bot2", what === "step" ? { state: "working" } : { state: "idle", unread: true });
+  }
+  /** The link drops; what comes meanwhile the phone hears of only once it is back. */
+  newsOutOfReach() {
+    this.goOffline();
+    this.leaderNews(8, true);
+    this.shepherdNews();
+    setTimeout(() => this.goOnline(), 1500);
+  }
+  /** What was last said in #app was taken back. */
+  rewound() {
+    this.chats.bot2 = [...this.chats.bot2.slice(0, -6), { id: "rw1", kind: "user", text: "Once more", ts: new Date().toISOString() }, { id: "rw2", kind: "assistant", text: "Again, from there.", ts: new Date().toISOString() }];
+    this.set("bot2", { unread: true });
+  }
+  /** The main chat's news, more than a page shows. */
+  shepherdNews(n = 8) {
+    const items = Array.from({ length: n }, (_, i): ChatItem => ({ id: `sn${i}`, kind: "assistant", ts: new Date(Date.now() + i).toISOString(), text: `${this.name} news ${i}.\n\nIt has two paragraphs.\n\nAnd a third.` }));
+    this.chats.bot1 = [...this.chats.bot1, ...items];
+    this.set("bot1", { unread: true });
   }
   #before: ChatItem[] = [];
   /** A main chat whose latest page is nearly all steps: what was said is on the two before it. */
@@ -379,6 +431,7 @@ export class FakeMac implements MacLink {
       if (this.slowMs) await new Promise((res) => setTimeout(res, this.slowMs));
       if (fails) throw Object.assign(new Error("timeout"), { kind: "timeout" });
     }
+    if (m === "chat.open" && this.openMs) await new Promise((res) => setTimeout(res, this.openMs));
     if (m === "projects.list" && this.slow) await new Promise((res) => setTimeout(res, 600));
     if ((m === "agents.send" || m === "agents.queue") && this.loses) {
       this.loses = false;
@@ -406,8 +459,14 @@ export class FakeMac implements MacLink {
           return a;
         }
         case "chat.open":
+          if (this.page) return { items: (this.chats[id] ?? []).slice(-this.page), more: Math.max(0, (this.chats[id] ?? []).length - this.page), agent: this.#agent(id) };
           return { items: this.chats[id] ?? [], more: id === "bot1" ? this.#before.length : 0, agent: this.#agent(id) };
         case "chat.page": {
+          if (this.page) {
+            const l = this.chats[id] ?? [];
+            const to = Math.max(0, l.findIndex((x) => x.id === p.before));
+            return { items: l.slice(Math.max(0, to - this.page), to), more: Math.max(0, to - this.page) };
+          }
           // Two at a time, those right before the one named.
           const all = [...this.#before, ...(this.chats[id] ?? [])];
           const end = id === "bot1" ? Math.max(0, all.findIndex((x) => x.id === p.before)) : 0;

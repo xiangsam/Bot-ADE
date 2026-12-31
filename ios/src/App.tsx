@@ -11,13 +11,12 @@ import { MacPage, Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 import { restoreAppearance } from "./platform/appearance";
 import { restoreGreetings } from "./platform/greetings";
-import { openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts, macs, macName, toast, reconnect } from "./store";
+import { allAway, openAsked, waiting, agentOf, boot, draftKey, isGeneral, loadError, loadMacs, otherPath, pairAsked, phase, toasts, macs, macName, toast, reconnect } from "./store";
 import { macOf } from "./lib/ids";
 import { ShepherdAvatar } from "./ui/Icon";
 import { Divider } from "./ui/Divider";
 import { crewFits, hideList, hidePane, listBeside, listHidden, listWidth, restoreLayout, wide } from "./ui/layout";
 import { Dot, Empty, SmallButton, Waiting as Loading } from "./ui/parts";
-import { allAway } from "./ui/Row";
 import { type } from "./ui/type";
 
 type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}` | `mac:${string}` | "waiting";

@@ -72,6 +72,28 @@ const agents = (f: (a: Agent) => Agent) => {
   emit("agents", { agents: state.agents, full: true });
 };
 
+/** A team with a long board, each talking to a few: what the graph is for. */
+const big = (n: number) => {
+  const known = ["lander", "mainweb", "window", "guitests", "speed", "gpu", "motion", "checker", "sweep", "layout", "diagrams", "events", "paint", "linux"];
+  const names = Array.from({ length: n }, (_, i) => known[i] ?? `worker-${i}`);
+  const more = names.map((x, i) => member(`g${i}`, x, { state: i === 3 ? "blocked" : i % 3 ? "working" : "idle", ...(i % 4 === 1 ? { provider: "codex" as const, providerLabel: "Codex" } : {}) }));
+  state.agents = [...state.agents.filter((a) => !a.swarm || a.id === "a1"), ...more];
+  emit("agents", { agents: state.agents, full: true });
+  const at = (k: number) => names[k % n]!;
+  state.boards.sw0 = Array.from({ length: 120 }, (_, i) => {
+    const [from, to] = i % 4 === 0 ? ["coordinator", at(i * 3)] : i % 4 === 1 ? [at(i * 5), "coordinator"] : i % 4 === 2 ? [at(i * 7), at(0)] : [at(0), at(i * 11 + 1)];
+    return post(i + 1, from, i === 90 ? ["you"] : from === to ? ["coordinator"] : [to], `@${to} go test ./web ./page in step ${i} on my staging tree`);
+  });
+  const n2 = new Map<string, number>();
+  for (const p of state.boards.sw0) for (const t of p.to) n2.set(`${p.from} ${t}`, (n2.get(`${p.from} ${t}`) ?? 0) + 1);
+  change({
+    seq: 120,
+    members: [{ name: "coordinator", agent: "a1" }, ...more.map((a) => ({ name: a.title, agent: a.id }))],
+    tasks: names.slice(0, 7).map((o, i) => ({ id: i + 1, title: `Task ${i}`, owner: o, doneMs: i % 3 ? undefined : Date.now() })),
+    links: [...n2].map(([k, c]) => ({ from: k.split(" ")[0]!, to: k.split(" ")[1]!, n: c })),
+  });
+};
+
 /** The same swarm, on buildbox: its members are agents there. `swarms`: its core runs them. */
 const remote = (swarms: boolean) => {
   state.machines = state.machines.map((m) => (m.slug === "buildbox" ? { ...BUILDBOX, swarms: swarms || undefined } : m));
@@ -147,6 +169,8 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play behind" run={() => agents((a) => (a.id === "w1" ? { ...a, state: "done", workingSinceMs: undefined, tasks: [{ id: "t1", kind: "shell", title: "npm run bench", status: "running" }], waitsFor: { kind: "shell", title: "npm run bench", n: 1 } } as any : a))} />
           <Control label="Play all blocked" run={() => agents((a) => (/^(w|m)\d/.test(a.id) ? { ...a, state: "blocked", statusMsg: "Run npm test?" } : a))} />
           <Control label="Play kept open" run={() => setOpenSwarms(["sw0"])} />
+          <Control label="Play a big swarm" run={() => big(14)} />
+          <Control label="Play a huge swarm" run={() => big(48)} />
           <Control label="Play many" run={() => {
             const names = ["parser", "lexer", "docs-writer", "reviewer", "release-notes", "benchmarks", "windows-port"];
             const more = names.map((n, i) => member(`m${i}`, n, { state: i % 2 ? "working" : "idle", workingSinceMs: Date.now() - 20_000 }));

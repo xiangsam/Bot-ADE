@@ -4,13 +4,14 @@
 import { computed, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { answersOf } from "../lib/answers";
-import { answerText, choiceIn, optionName, parseReport, pickedIn, type Option } from "../lib/choice";
+import { answerText, choiceIn, optionName, parseReport, pickedIn, reportOf, type Option } from "../lib/choice";
+import { idOnMachine } from "../lib/ids";
 import { quoteOf, withQuote } from "../lib/quotes";
 import { tapRefused, tapSent } from "../platform/haptics";
 import { agentOf, chats, decisionsRead, inboxTarget, isGeneral, isPaired, markDecision, onTakenBack, sendMessage, shepherdOf, statusOf, toast } from "../store";
 import { Icon } from "./Icon";
 import { pressClass } from "./motion";
-import { TextButton } from "./parts";
+import { Dot, TextButton } from "./parts";
 import { Spinner } from "./Status";
 import { tint } from "./theme";
 import { type } from "./type";
@@ -139,7 +140,7 @@ export function Choice(props: { thread: string; item: string; text: string; said
       <View class="gap-3">
         <If when={choice()!.before}>{props.said(choice()!.before!)}</If>
         <View accessibilityLabel={`Question: ${plain(ask().question)}`} class="gap-2">
-          <Text class={`${type.body} ${state().open ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{plain(ask().question)}</Text>
+          <Text class={`${type.read} ${state().open ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{plain(ask().question)}</Text>
           <If
             when={state().open}
             else={
@@ -164,12 +165,68 @@ export function Choice(props: { thread: string; item: string; text: string; said
             }
           >
             <Each of={ask().options} key={(o) => o.key}>{(o) => <OptionRow o={o()} disabled={blocked() || off()} onPress={() => press(o().key)} />}</Each>
-            <If when={blocked()}>
+            <If when={blocked()} else={
+              // (Settled in other words, or on its own: said so here, it stops waiting everywhere.)
+              <View class="-ml-2 flex-row"><TextButton label="Mark as Answered" tone="muted" disabled={off()} onPress={() => markDecision(`${props.thread}:${props.item}`, true)} /></View>
+            }>
               <Text class={`${type.note} text-muted-foreground`}>Answer what it asks below first.</Text>
             </If>
           </If>
         </View>
         <If when={choice()!.after}>{props.said(choice()!.after!)}</If>
+      </View>
+    </If>
+  );
+}
+
+const ASK_AGE_MS = 7 * 86_400_000;
+/** A question that waits. `is`: whether an item is the one; `key`: what it is marked by. */
+export type Waiting = { thread: string; key: string; question: string; is: (item: string) => boolean };
+/** A thread's questions that still wait, the first asked first; and the one its Mac knows of that isn't loaded here. */
+export function openAsks(thread: string): Waiting[] {
+  const items = chats()[thread] ?? NONE;
+  const out: Waiting[] = [];
+  for (const it of items as readonly { id: string; kind: string; text?: string; ts?: string }[]) {
+    if (it.kind !== "assistant" || (it.ts && Date.now() - Date.parse(it.ts) > ASK_AGE_MS)) continue;
+    const ask = reportOf(it as { text: string })?.ask;
+    if (ask && choiceState(thread, it.id, ask.options).open) out.push({ thread, key: `${thread}:${it.id}`, question: ask.question, is: (x) => x === it.id });
+  }
+  const key = agentOf(thread)?.asks;
+  // (Its thread's id as that machine knows it, then the item's, which may have a colon of its own.)
+  const item = key?.slice(key.indexOf(`${idOnMachine(thread)}:`) + idOnMachine(thread).length + 1);
+  if (key && !items.some((it: { id: string }) => key.endsWith(`:${it.id}`))) out.unshift({ thread, key: `${thread}:${item}`, question: agentOf(thread)?.asksWhat ?? "", is: (x) => key.endsWith(`:${x}`) });
+  return out;
+}
+
+/** A press this soon after one was put away was meant for that one: the next takes its place. */
+const NEXT_MS = 600;
+/** Over the message field: a question that waits and isn't in sight. A press goes there; × puts it away. */
+export function AsksLine(props: { asks: Waiting[]; onShow: (a: Waiting) => void }) {
+  const first = () => props.asks[0];
+  const off = () => !!first() && statusOf(first()!.thread).state !== "online";
+  let put = 0;
+  const done = () => {
+    const a = untracked(first);
+    if (!a || untracked(off) || Date.now() - put < NEXT_MS) return;
+    put = Date.now();
+    markDecision(a.key, true);
+  };
+  const words = () => {
+    const n = props.asks.length;
+    const head = n > 1 ? `${n} questions wait for you` : first()?.question ? "Waits for you" : "A question further up waits for you";
+    return first()?.question ? `${head}: ${plain(first()!.question)}` : head;
+  };
+  return (
+    <If when={first()}>
+      <View class="mx-4 mb-1 flex-row items-center rounded-[14px] bg-warning-tint">
+        <View role="button" accessibilityLabel={`${words()}. Show`} onPress={() => props.onShow(first()!)} class="min-h-[44px] min-w-0 flex-1 flex-row items-center gap-2 pl-4 active:opacity-60">
+          <Dot tone="needs" />
+          <Text class={`${type.second} min-w-0 flex-1 py-2 text-warning-text`} style={{ numberOfLines: 2 }}>{words()}</Text>
+          <Text class={`${type.second} font-semibold text-primary-text`}>Show</Text>
+        </View>
+        <View role="button" accessibilityLabel="Mark as Answered" accessibilityState={{ disabled: off() }} onPress={done} class={`h-[44px] w-[44px] items-center justify-center active:opacity-60 ${off() ? "opacity-50" : ""}`}>
+          <Icon name="close" size={16} tint={tint("muted-foreground")} />
+        </View>
       </View>
     </If>
   );

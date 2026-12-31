@@ -8,7 +8,7 @@ const DONE = "Ran 2 commands, edited 1 file, read 1 file, searched once, thought
 const chat = async (row: string) => {
   const app = await open("test/CrewHarness.tsx");
   await app.waitFor("label:Connected to Studio");
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press(`label:${row}`);
   return app;
 };
@@ -61,7 +61,7 @@ test("what folds: two steps or more, never a message or a workflow", () => {
 test("what was said between steps, kept as a summary, stands between two folded lines and says what it is", async () => {
   const app = await open("test/CrewHarness.tsx");
   await app.waitFor("label:Connected to Studio");
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press("label:/^Earlier/");
   await app.press("label:/^Old import script/");
   await app.waitFor("text:Done.");

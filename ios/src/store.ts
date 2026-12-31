@@ -3,6 +3,7 @@
 // (lib/ids.ts); every call goes through that Mac's MacApi (mac.ts). One Mac out of reach never
 // holds up the others.
 import { batch, computed, effect, lifecycle, network, signal, Storage, untracked, UrlScheme } from "nsh";
+import { choiceIn } from "./lib/choice";
 import { getConnector, getVault } from "./connector.ts";
 import { appId, idOnMachine, isLocalSlug, macOf, ownId } from "./lib/ids.ts";
 import { MacApi, type CreateParams, type ManagedSets, type ProviderLists, type ThreadInfo } from "./mac.ts";
@@ -15,7 +16,7 @@ import { decodeLink, LINK_PREFIX, previewLink, type PairPreview } from "./remote
 import type { MacRecord } from "./remote/link.ts";
 import type { LinkStatus, MacLink } from "./remote/session.ts";
 import type { Agent, ChatItem, Machine } from "./lib/types.ts";
-import { hasFeed, isBoardItem, stripFeed } from "./lib/format.ts";
+import { firstLine, hasFeed, isBoardItem, stripFeed } from "./lib/format.ts";
 import { asksYou, says, stands } from "./lib/stands.ts";
 import type { Status } from "./lib/status.ts";
 import { groupCrew, isMember, matchesAgent, projectName, sections, threadFor } from "./lib/crew.ts";
@@ -713,8 +714,32 @@ export const workerWith = (near: string, own: string) => agentsById()[appId(macO
 export const crewHome = (id: string | undefined) => (id ? crew().home.get(id) : undefined);
 export const workerCount = () => crew().workers.length;
 
+// ---- out of reach, for more than a moment ----
+/** Macs that have been out of reach for more than a moment, by key. Most reconnects are over before anyone
+ * needs to hear of them: until then the page stays as it is. (Counted in ticks: the time the app was
+ * suspended isn't time without the Mac.) */
+const gone = signal("");
+const BRIEF = 3;
+const missed = new Map<string, number>();
+setInterval(
+  () =>
+    untracked(() => {
+      for (const m of macs()) m.status().state === "online" ? missed.delete(m.key) : missed.set(m.key, (missed.get(m.key) ?? 0) + 1);
+      gone.set(macs().filter((m) => (missed.get(m.key) ?? 0) > BRIEF).map((m) => m.key).join(" "));
+    }),
+  500,
+);
+export const macAway = (m: Mac) => {
+  const s = m.status().state;
+  return s === "connecting" || s === "offline" ? gone().split(" ").includes(m.key) : s !== "online";
+};
+/** Every Mac is away: what shows is old, and nobody can be answered. */
+export const allAway = () => macs().length > 0 && macs().every(macAway);
+/** What an id's Mac last said of it is old. */
+export const away = (id: string) => macs().some((m) => m.key === macOf(id) && macAway(m));
+
 /** Out of reach: its Mac (said on the row only with several: one Mac's banner says it), or its machine. */
-export const agentOff = (a: Agent) => (several() && statusOf(a.id).state !== "online") || (!isLocalSlug(a.machine) && machineAt(a.machine)?.state !== "online");
+export const agentOff = (a: Agent) => (several() && away(a.id)) || (!isLocalSlug(a.machine) && machineAt(a.machine)?.state !== "online");
 /** Waits for the user, and can hear the answer. */
 const asksItself = (a: Agent) => asksYou(stands(a)) && !agentOff(a);
 /** The first of its swarm that waits for the user: its row is away, so the coordinator's says it. */
@@ -723,7 +748,7 @@ const asks = (a: Agent) => asksItself(a) || !!askingMember(a);
 /** What of Shepherd's waits for the user: its workers, and its threads. */
 export const shepherdNeeds = computed(() => ({
   workers: crew().workers.filter(asks).sort((x, y) => y.activityMs - x.activityMs),
-  threads: threads().filter((t) => asksYou(t.stands) && statusOf(t.id).state === "online"),
+  threads: threads().filter((t) => asksYou(t.stands) && !away(t.id)),
 }));
 
 // ---- the Agents list: narrowed to a project or a machine, by what the user does next ------------
@@ -757,12 +782,25 @@ export const agentSections = computed(() => {
 });
 /** All that waits for the user, wherever it is: Shepherd's first, then the user's own. */
 export const waiting = computed(() => ({ threads: shepherdNeeds().threads, agents: [...shepherdNeeds().workers, ...crew().own.filter((a) => asks(a) && !crew().home.has(a.id)).sort((x, y) => y.activityMs - x.activityMs)] }));
-/** The same as one list, each with what it asks in a line. */
+const whyFailed = (a: Agent | undefined) => firstLine(a?.exitReason ?? "", 200) || "Stopped with an error";
+const promptLine = (a: Agent | undefined) => (a?.prompt ? firstLine(a.prompt.question, 200) : undefined);
+/** The question a thread waits on: as its Mac says it, else in the chat held here, else in its last words. */
+function asksWhat(a: Agent | undefined): string | undefined {
+  if (a?.asksWhat) return a.asksWhat;
+  const it = a?.asks ? chats()[a.id]?.find((x) => a.asks!.endsWith(`:${x.id}`)) : undefined;
+  return choiceIn((it as { text?: string } | undefined)?.text ?? a?.lastText ?? "")?.ask.question;
+}
+/** The same as one list, each with what it asks in a line, and how it stands. */
 export const waitingList = computed(() => [
-  ...waiting().threads.map((t) => ({ id: t.id, title: t.title, ask: t.state === "error" ? "Stopped with an error" : (agentsById()[t.id]?.prompt?.question.split("\n")[0] ?? "Asks you to choose") })),
+  ...waiting().threads.map((t) => {
+    const a = agentsById()[t.id];
+    return { id: t.id, title: t.title, failed: t.state === "error", says: says(t.stands), ask: t.state === "error" ? whyFailed(a) : (promptLine(a) ?? asksWhat(a) ?? "Asks you to choose") };
+  }),
   ...waiting().agents.map((a) => {
     const w = asksItself(a) ? a : (askingMember(a) ?? a);
-    return { id: a.id, title: a.title, ask: w.state === "error" ? "Stopped with an error" : (w.prompt?.question.split("\n")[0] ?? "Waiting for your answer") };
+    const ask = w.state === "error" ? whyFailed(w) : (w.swarm?.ask ?? promptLine(w) ?? (w.statusMsg ? firstLine(w.statusMsg, 200) : "Waiting for your answer"));
+    // (A member speaks through its coordinator's row: whose words they are. A board's question names them itself.)
+    return { id: a.id, title: a.title, failed: w.state === "error", says: says(stands(w)), ask: w === a || w.swarm?.ask ? ask : `${w.swarm?.name ?? w.title}: ${ask}` };
   }),
 ]);
 export const agentsAsk = computed(() => crew().own.some(asks));
@@ -834,13 +872,26 @@ async function openFeed(id: string) {
   const r = await fetched(m, `chat ${id}`, () => m.api.openChat(id), { wanted: () => feeds.has(id) || untracked(openChatId) === id });
   if (r) chatCame(m, id, r);
 }
+/** How often each chat came whole from its Mac. */
+export const chatsCame = signal<Record<string, number>>({});
+/** Of what was loaded before the page that came, this much stays. */
+const KEPT_EARLIER = 480;
+/** Its latest page, with the earlier ones held before it: whoever reads up there keeps their place. */
+function joined(held: readonly ChatItem[], more: number, page: ChatItem[], pageMore: number): { items: ChatItem[]; more: number } {
+  const at = page.length ? held.findIndex((it) => it.id === page[0]!.id) : -1;
+  if (at <= 0) return { items: page, more: pageMore };
+  const from = Math.max(0, at - KEPT_EARLIER);
+  return { items: [...held.slice(from, at), ...page], more: more + from };
+}
 /** A chat as its Mac just gave it. */
 function chatCame(m: Mac, id: string, r: Awaited<ReturnType<MacApi["openChat"]>>) {
   // Left meanwhile: the Mac needn't send its news.
   if (untracked(openChatId) !== id && !feeds.has(id)) return void m.api.closeChat(id).catch(() => {});
   batch(() => {
-    chats.update((c) => ({ ...c, [id]: feedless(r.items ?? []) }));
-    chatMore.update((x) => ({ ...x, [id]: r.more ?? 0 }));
+    const now = joined(untracked(chats)[id] ?? [], untracked(chatMore)[id] ?? 0, feedless(r.items ?? []), r.more ?? 0);
+    chats.update((c) => ({ ...c, [id]: now.items }));
+    chatMore.update((x) => ({ ...x, [id]: now.more }));
+    chatsCame.update((c) => ({ ...c, [id]: (c[id] ?? 0) + 1 }));
     if (r.agent) {
       agentsById.update((x) => ({ ...x, [id]: r.agent! }));
       heard(r.agent);

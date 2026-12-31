@@ -8,17 +8,18 @@ import { type } from "./type";
 export function markdownClasses(text: string, opts: { /** Beside the replies, not one: a thought. */ quiet?: boolean } = {}): TextViewClasses {
   const ink = opts.quiet ? "text-muted-foreground" : "text-foreground";
   return {
-    root: "gap-2",
+    root: opts.quiet ? "gap-2" : "gap-3",
     paragraph: `${text} ${ink}`,
     heading: "font-semibold text-foreground",
-    heading1: `${type.headline} mt-2`,
-    heading2: `${type.body} mt-2`,
-    heading3: `${type.second} mt-1`,
-    heading4: `${type.second} text-muted-foreground`,
+    // (Never smaller than the words under them.)
+    heading1: opts.quiet ? type.headline : `${type.title} mt-3`,
+    heading2: opts.quiet ? type.body : `${type.heading} mt-3`,
+    heading3: opts.quiet ? type.second : `${type.headline} mt-2`,
+    heading4: opts.quiet ? type.second : `${type.headline} text-muted-foreground`,
     heading5: `${type.note} text-muted-foreground`,
     heading6: `${type.note} text-muted-foreground`,
     strong: `font-semibold ${ink}`,
-    list: "gap-1",
+    list: opts.quiet ? "gap-1" : "gap-1.5",
     listItem: `${text} ${ink}`,
     listMarker: "text-muted-foreground",
     taskMarker: "text-muted-foreground",

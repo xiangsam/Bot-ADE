@@ -3,33 +3,14 @@
 // that need the user's call, and the workers a reply names as links.
 import { splitAttached } from "./attached";
 import { reportOf } from "./choice";
+import { isDecisionRequest } from "./decisions";
+import { newsOf, shapeOf, type News } from "./news";
 import { splitQuote } from "./quotes";
 import { stripFeed } from "./format";
 import { dreamtOf, foldDreams } from "./dreams";
 import { foldFound, foundIn } from "./looks";
 import { passedNote } from "./passed";
 import type { ChatItem } from "./types";
-
-const STRONG_DECISION_RE =
-  /Needs Your Call(?!\??\s*(?:\*{0,2}\s*)?(?:无需|不用|暂无|不需要|no\s+(?:reply|action|decision)\s+needed|none\b))|(?<![不无])需要你(?:拍板|决策|确认)|待拍板|一键拍板|请拍板|等你拍板|待决策|待你确认|请确认(?:下一步|是否)|ready for your decision|please confirm\b|which option\b|approve before\b/i;
-const OPTION_PAIR_RE = /(?:Option\s*A[\s\S]{1,400}Option\s*B|方案\s*A[\s\S]{1,400}方案\s*B|选项\s*A[\s\S]{1,400}选项\s*B|\b1A\b[\s\S]{1,400}\b1B\b)/i;
-const PASSIVE_NO_ACTION_CALL_RE =
-  /(?:\*{0,2}|_{0,2})(?:Needs\s+your\s+call\??|是否需要(?:你)?(?:拍板|决策|确认)[？?：:]?|需要你(?:拍板|决策|确认)吗[？?：:]?)(?:\*{0,2}|_{0,2})\s*(?:[：:—–-]\s*)?(?:\*{0,2}|_{0,2})(?:无需(?:回复|操作|拍板|确认)|不用(?:回复|操作|拍板|确认)|暂无需(?:回复|操作|拍板|确认)?|不需要(?:回复|操作|拍板|确认)|暂无|no\s+(?:reply|action|decision)\s+needed|none\b)/i;
-const NO_ACTION_RE =
-  /(?:^|[\n。；！!？?：:]\s*(?:\*{0,2}|_{0,2})\s*)(?:无需(?:回复|操作|拍板|确认)|不用(?:回复|操作|拍板|确认)|暂无需(?:回复|操作|拍板|确认)|不需要(?:回复|操作|拍板|确认)|no\s+(?:reply|action|decision)\s+needed)/i;
-
-const cache = new Map<string, boolean>();
-/** Does this reply ask the user to decide? (Cached by text: the Inbox asks on every update.) */
-export function isDecisionRequest(text: string | undefined): boolean {
-  const t = (text ?? "").trim();
-  if (t.length < 12) return false;
-  const hit = cache.get(t);
-  if (hit !== undefined) return hit;
-  const r = OPTION_PAIR_RE.test(t) || (!PASSIVE_NO_ACTION_CALL_RE.test(t) && !NO_ACTION_RE.test(t) && STRONG_DECISION_RE.test(t));
-  if (cache.size > 2000) cache.clear();
-  cache.set(t, r);
-  return r;
-}
 
 export const WORKER_LINK = "ade-agent:";
 /** The token a worker becomes, and the TextView extension that makes it a custom node. */
@@ -117,7 +98,7 @@ export type InboxBubble =
   | { kind: "dream"; key: string; thread: string; place?: string; text: string; live: boolean; ts?: string }
   /** What another thread handed to this one. */
   | { kind: "passed"; key: string; thread: string; place?: string; text: string; name: string; ts?: string }
-  | { kind: "reply"; key: string; thread: string; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true; /** Its text is all there: something came after it, or its turn is over. */ whole?: true };
+  | { kind: "reply"; key: string; thread: string; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true; /** The worker whose routine news it is: one line. */ news?: News; /** Its text is all there: something came after it, or its turn is over. */ whole?: true };
 
 const fromPrefix = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
 
@@ -137,9 +118,22 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       all.push({ b, at: last, src: si, n: n++ });
     };
     const base = { thread: src.id, ...(src.place ? { place: src.place } : {}) };
+    // A worker's news goes to the reply that ends its turn; two notes answered at once stay an update.
+    let news: News | undefined;
+    let last_: Extract<InboxBubble, { kind: "reply" }> | undefined;
+    let waits = false;
+    const settle = () => {
+      if (news && last_ && !waits && !last_.workers.length && shapeOf(last_.text, news) === "line") (last_.news = news), delete last_.tag;
+      waits = !!news && !last_;
+      news = last_ = undefined;
+    };
     for (const it of foldFound(foldDreams(src.items, !!src.working))) {
       if (said) said.whole = true;
       said = undefined;
+      if (it.kind === "user") {
+        settle();
+        news = newsOf(it);
+      }
       if (it.kind === "user") {
         const dreamt = dreamtOf(it);
         if (dreamt) {
@@ -174,6 +168,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
         push((said = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) || reportOf(it)?.ask ? { decision: true as const } : {}) }));
+        last_ = said;
         workers = [];
         tag = undefined;
       } else if (it.kind === "tool") {
@@ -183,6 +178,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       }
     }
     if (said && !src.working) said.whole = true;
+    if (!src.working) settle();
     if (workers.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers });
   });
   all.sort((x, y) => x.at - y.at || x.src - y.src || x.n - y.n);

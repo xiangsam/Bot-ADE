@@ -1,5 +1,5 @@
 // A swarm on screen: the strip over the composer (how it stands, what it asks), and the pane beside
-// the chat with its board, its members and a map of who writes to whom. The core runs the swarm
+// the chat with its board, its members and a graph of who writes to whom (SwarmGraph.tsx). The core runs the swarm
 // (core/src/swarm.ts); a press here only reads it, posts to it, or pauses and ends it.
 import { Canvas, cleanup, computed, createMotion, effect, List, Scroll, signal, Text, untracked, View, type ListRef } from "nsh";
 import { AlertDialog, Input, TextView } from "nsh/base";
@@ -12,6 +12,7 @@ import { boardFailed, boardFocus, boardOf, boardOnly, boardStale, COORDINATOR, c
 import { agentById, agentOffline, clock, dismissAsk, endSwarm, focusComposer, hex16, isSwarmShown, machineName, offlineText, openWebUrl, pauseSwarm, postToSwarm, removeMember, resumeSwarm, select, selectedAgentId, swarmAway, swarmBusy, swarmDoing, toggleSwarm, writeToSwarm } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
+import { memberAgent, SwarmGraph } from "./SwarmGraph";
 import { PickDown, PickIcon } from "../ui/PickMenu";
 import { markdownClasses } from "../ui/markdown";
 import { modelLabel } from "../ui/Meter";
@@ -26,11 +27,6 @@ import { tip } from "../ui/Tip";
 
 const working = (a: Agent | undefined) => (a?.state === "working" || a?.state === "starting") && !agentOffline(a);
 const anyWorking = (s: Swarm) => s.status === "active" && s.members.some((m) => !m.removed && m.agent && working(agentById(m.agent)));
-/** A member's agent, while it is still in the app. */
-const agentOf = (s: Swarm, name: string) => {
-  const m = s.members.find((x) => x.name === name && !x.removed);
-  return m?.agent ? agentById(m.agent) : undefined;
-};
 
 // ---- small marks ----------------------------------------------------------------------------------
 
@@ -346,7 +342,7 @@ export function SwarmPanel(props: { swarm: Swarm }) {
           options={[
             { value: "board", label: "Board" },
             { value: "members", label: "Members" },
-            { value: "map", label: "Map" },
+            { value: "graph", label: "Graph" },
           ]}
         />
       </View>
@@ -362,8 +358,8 @@ export function SwarmPanel(props: { swarm: Swarm }) {
               <If when={swarmTab() === "members"}>
                 <Members swarm={here()} />
               </If>
-              <If when={swarmTab() === "map"}>
-                <SwarmMap swarm={here()} />
+              <If when={swarmTab() === "graph"}>
+                <SwarmGraph swarm={here()} />
               </If>
             </View>
           );
@@ -412,7 +408,7 @@ export function PostText(props: { text: string; swarm?: Swarm }) {
     const url = String(e.url ?? e.href ?? "");
     const name = /^swarm:([a-z0-9-]+)$/.exec(url)?.[1];
     if (!name) return /^https?:/.test(url) ? openWebUrl(url) : undefined;
-    const a = props.swarm && agentOf(props.swarm, name);
+    const a = props.swarm && memberAgent(props.swarm, name);
     if (a) select(a.id);
   };
   return (
@@ -557,7 +553,7 @@ function PostRow(props: { row: BoardRow; swarm: Swarm }) {
       ? []
       : s().members.filter((m) => !m.removed && m.heard !== undefined && m.heard < p().seq && p().to.includes(m.name) && m.agent && ["working", "blocked", "starting"].includes(agentById(m.agent)?.state ?? "")).map((m) => m.name);
   const menu = (e: any) => {
-    const a = agentOf(s(), p().from);
+    const a = memberAgent(s(), p().from);
     const items = [
       a ? { label: "Open Chat", symbol: "bubble.left", onSelect: () => select(a.id) } : null,
       p().from !== "monitor" && p().from !== "you" ? { label: `Only ${p().from}'s Posts`, symbol: "line.3.horizontal.decrease", onSelect: () => setBoardOnly(s().id, p().from) } : null,
@@ -821,159 +817,6 @@ function MemberRow(props: { member: Swarm["members"][number]; swarm: Swarm }) {
           </Text>
         </If>
       </View>
-    </View>
-  );
-}
-
-// ---- the map --------------------------------------------------------------------------------------
-
-export interface MapNode { name: string; x: number; y: number; w: number }
-export const NODE_H = 28;
-const ROW_MIN = NODE_H + 8;
-/** In a team over this, the coordinator's own arrows (one or two for everybody) would be a grey block:
- * they show for the member pointed at. */
-const CROWD = 14;
-/** A node's width: its name's (12 pt, about 6.8 pt a letter), its dot and its padding. */
-const nodeWidth = (name: string, most: number) => Math.round(Math.min(most, Math.max(56, name.length * 6.8 + 40)));
-/** As a team's chart: the user on top once they are in it, the coordinator under them, then the
- * workers in two columns, with the room between them left for the arrows. */
-export function mapNodes(s: Pick<Swarm, "members" | "links">, w: number, h: number): MapNode[] {
-  const others = s.members.filter((m) => !m.removed && m.name !== COORDINATOR).map((m) => m.name);
-  const you = s.links.some((l) => l.from === "you" || l.to === "you");
-  const rows = (you ? 2 : 1) + (others.length > 1 ? Math.ceil(others.length / 2) : others.length);
-  // Never closer than their names can be read: a big team's map is taller than its pane, and scrolls.
-  const gap = rows > 1 ? Math.min(92, Math.max(ROW_MIN, (h - 2 * NODE_H) / (rows - 1))) : 0;
-  const top = Math.max(NODE_H, Math.min(56, (h - gap * (rows - 1)) / 2));
-  const most = w < 360 ? 92 : Math.min(150, w / 2 - 44);
-  const at = (row: number) => top + row * gap;
-  const lead = you ? 1 : 0;
-  return [
-    { name: COORDINATOR, x: w / 2, y: at(lead), w: nodeWidth(COORDINATOR, 150) },
-    ...(you ? [{ name: "you", x: w / 2, y: at(0), w: 56 }] : []),
-    ...others.map((name, i) => {
-      const width = nodeWidth(name, most);
-      const x = others.length === 1 ? w / 2 : i % 2 ? w - 14 - width / 2 : 14 + width / 2;
-      return { name, x, y: at(lead + 1 + Math.floor(i / 2)), w: width };
-    }),
-  ];
-}
-/** Where a line from `a` towards the point `b` leaves `a`'s box. */
-export function leave(a: MapNode, b: { x: number; y: number }): [number, number] {
-  const dx = b.x - a.x, dy = b.y - a.y;
-  if (!dx && !dy) return [a.x, a.y];
-  const k = Math.min(dx ? (a.w / 2 + 3) / Math.abs(dx) : Infinity, dy ? (NODE_H / 2 + 3) / Math.abs(dy) : Infinity, 1);
-  return [a.x + dx * k, a.y + dy * k];
-}
-/** The two ends of an arrow and the point it bends towards. A coordinator's arrows leave along its
- * lower edge, the nearest rows outermost, so each has a place of its own and none crosses another;
- * two of one column are joined through the middle; one to the user goes round the coordinator. */
-export function arrow(a: MapNode, b: MapNode, nodes: readonly MapNode[], w: number): { from: [number, number]; bend: { x: number; y: number }; to: [number, number] } {
-  const side = (n: MapNode) => (Math.abs(n.x - w / 2) < 1 ? 0 : n.x < w / 2 ? -1 : 1);
-  const straight = (k: { x: number; y: number }) => ({ from: leave(a, k), bend: k, to: leave(b, k) });
-  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  const lead = nodes.find((n) => n.name === COORDINATOR);
-  if (lead && (a === lead || b === lead)) {
-    const other = a === lead ? b : a;
-    const s = side(other);
-    if (!s) return straight(mid);
-    const column = nodes.filter((n) => side(n) === s);
-    const x = lead.x + (s * (column.length - column.indexOf(other)) * (lead.w / 2 - 16)) / column.length;
-    const at: [number, number] = [x, lead.y + NODE_H / 2 + 3];
-    const k = { x, y: at[1] + (other.y - at[1]) * 0.7 };
-    const end = leave(other, k);
-    return a === lead ? { from: at, bend: k, to: end } : { from: end, bend: k, to: at };
-  }
-  if (lead && (a.name === "you" || b.name === "you")) {
-    const s = side(a.name === "you" ? b : a);
-    return straight(s ? { x: lead.x + s * (lead.w / 2 + 30), y: lead.y } : { x: lead.x + lead.w / 2 + 60, y: lead.y });
-  }
-  return straight(side(a) && side(a) === side(b) ? { x: w / 2 + side(a) * 6, y: mid.y } : mid);
-}
-
-function SwarmMap(props: { swarm: Swarm }) {
-  const s = () => props.swarm;
-  const size = signal({ w: 0, h: 0 });
-  const over = signal<string | null>(null);
-  const nodes = computed(() => mapNodes(s(), size().w, size().h));
-  const tall = () => Math.max(size().h, ...nodes().map((n) => n.y + NODE_H));
-  const at = computed(() => new Map(nodes().map((n) => [n.name, n])));
-  const links = computed(() => s().links.filter((l) => at().has(l.from) && at().has(l.to)));
-  const crowd = () => nodes().length > CROWD;
-  const drawn = () => (crowd() ? links().filter((l) => (l.from !== COORDINATOR && l.to !== COORDINATOR) || (over() && over() !== COORDINATOR && (l.from === over() || l.to === over()))) : links());
-  const wrote = (name: string) => links().filter((l) => l.from === name).reduce((n, l) => n + l.n, 0);
-  const got = (name: string) => links().filter((l) => l.to === name).reduce((n, l) => n + l.n, 0);
-  return (
-    <View class="min-h-0 flex-1">
-      <View class="min-h-0 flex-1" onLayout={(e) => size.set({ w: Math.round(e.bounds.size.width), h: Math.round(e.bounds.size.height) })}>
-        <If when={size().w > 0}>
-          <Scroll wheelLineHeight={WHEEL_LINE} class="flex-1">
-          <View style={{ height: tall() }}>
-          <Canvas
-            style={{ position: "absolute", left: 0, top: 0, width: size().w, height: tall(), pointerEvents: "none" }}
-            draw={(c) => {
-              // (In a big team the coordinator's arrows aren't drawn: pointed at, it dims no others.)
-              const hot = crowd() && over() === COORDINATOR ? null : over();
-              for (const l of drawn()) {
-                const a = at().get(l.from)!, b = at().get(l.to)!;
-                const both = links().some((x) => x.from === l.to && x.to === l.from);
-                const { from: [x1, y1], bend: k, to: [x2, y2] } = arrow(a, b, nodes(), size().w);
-                // Two ways between the same two: side by side.
-                const all = Math.hypot(x2 - x1, y2 - y1) || 1;
-                const off = both ? 3.5 : 0;
-                const ox = (-(y2 - y1) / all) * off, oy = ((x2 - x1) / all) * off;
-                const len = Math.hypot(x2 - k.x, y2 - k.y) || 1;
-                const ux = (x2 - k.x) / len, uy = (y2 - k.y) / len;
-                const lit = hot === l.from || hot === l.to;
-                c.strokeStyle = c.fillStyle = tint(lit ? "primary" : hot ? "border" : "faint");
-                c.lineWidth = Math.min(3.5, 1 + Math.log2(l.n) * 0.6);
-                const tip = 5 + c.lineWidth;
-                c.beginPath();
-                c.moveTo(x1 + ox, y1 + oy);
-                c.quadraticCurveTo(k.x + ox, k.y + oy, x2 + ox - ux * tip, y2 + oy - uy * tip);
-                c.stroke();
-                c.beginPath();
-                c.moveTo(x2 + ox, y2 + oy);
-                c.lineTo(x2 + ox - ux * tip - uy * tip * 0.55, y2 + oy - uy * tip + ux * tip * 0.55);
-                c.lineTo(x2 + ox - ux * tip + uy * tip * 0.55, y2 + oy - uy * tip - ux * tip * 0.55);
-                c.closePath();
-                c.fill();
-              }
-            }}
-          />
-          <Each of={nodes()} key={(n) => n.name}>
-            {(n) => {
-              const a = () => agentOf(s(), n().name);
-              const words = () => `${nameOf(n().name)}: wrote ${wrote(n().name)}, was written to ${got(n().name)}`;
-              return (
-                <View
-                  role="button"
-                  focusable
-                  accessibilityLabel={`${words()}${a() ? ". Open its chat" : ""}`}
-                  tooltip={tip(words())}
-                  onMouseEnter={() => over.set(n().name)}
-                  onMouseLeave={() => over() === n().name && over.set(null)}
-                  onPress={() => a() && select(a()!.id)}
-                  class={`absolute flex-row items-center justify-center gap-1.5 rounded-full border bg-card px-2.5 ${a() && selectedAgentId() === a()!.id ? "border-primary" : a() || n().name === "you" ? "border-border" : "border-dashed border-border opacity-70"} hover:border-primary focus-visible:outline-2 focus-visible:outline-ring`}
-                  style={{ left: n().x - n().w / 2, top: n().y - NODE_H / 2, width: n().w, height: NODE_H }}
-                >
-                  <If when={a() && !agentOffline(a())}>
-                    <StatusDot status={statusOf({ ...a()!, unread: false })} size={6} />
-                  </If>
-                  <If when={(!a() || agentOffline(a())) && n().name !== "you"}>
-                    <View class="h-[6px] w-[6px] rounded-full border border-faint" />
-                  </If>
-                  <Text class={`min-w-0 shrink text-[12px] ${n().name === COORDINATOR ? "font-semibold" : ""} text-foreground`} style={{ numberOfLines: 1 }}>
-                    {nameOf(n().name)}
-                  </Text>
-                </View>
-              );
-            }}
-          </Each>
-          </View>
-          </Scroll>
-        </If>
-      </View>
-      <Text class="px-4 pb-3 text-center text-[11px] text-faint">{links().length ? (crowd() ? "Thicker arrows mean more posts. Point at a member for its posts with the coordinator." : "Thicker arrows mean more posts.") : "Arrows show here as members write to each other."}</Text>
     </View>
   );
 }

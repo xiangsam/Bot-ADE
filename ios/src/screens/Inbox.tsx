@@ -3,16 +3,20 @@
 // call marked until read, the workers a reply names as links. Projects and topics have their own threads,
 // a row each on Home. Reply on a bubble quotes it. With several Macs each one's Shepherd is here, and each
 // bubble says which Mac it came from.
-import { cleanup, computed, effect, List, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, List, signal, Text, untracked, View } from "nsh";
 import { choiceIn } from "../lib/choice";
 import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
+import { turnsShown } from "../lib/turns";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOf, agentsById, chatLoading, chatMore, chats, followFeeds, generals, inboxDraftTo, inboxTarget, isDecisionRead, loadEarlier, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, type ThreadRow, threadPlace, workerWith } from "../store";
-import { IconButton } from "../ui/kit";
-import { Choice, choiceOpen, pressed } from "../ui/Choice";
+import { agentOf, agentsById, chatLoading, chatMore, chats, chatsCame, followFeeds, generals, inboxDraftTo, inboxTarget, isDecisionRead, loadEarlier, macs, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, toast, type ThreadRow, threadPlace, workerWith } from "../store";
+import { AsksLine, Choice, choiceOpen, openAsks, pressed, type Waiting as WaitingAsk } from "../ui/Choice";
 import { Decision } from "../ui/Decision";
+import { Icon } from "../ui/Icon";
+import { NewLine, NewsHead } from "../ui/News";
+import { followPlace } from "../ui/place";
+import { tint } from "../ui/theme";
 import { Bubble, Dot, DreamNote, PassedCard, SmallButton, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
 import { quoteOf, splitQuote } from "../lib/quotes";
@@ -25,13 +29,14 @@ import { type } from "../ui/type";
 /** Fewer bubbles than this don't fill a page: what came before them is fetched. */
 const FEW = 12;
 
-export function InboxTimeline(props: { id: string; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
+export function InboxTimeline(props: { id: string; /** It had something new as it was opened. */ unread: () => boolean; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
   // The other Macs' main chats, followed while this one shows.
   effect(() => followFeeds(generals().filter((t) => t.id !== props.id).map((t) => t.id)));
   cleanup(() => followFeeds([]));
+  const shown = turnsShown();
   const bubbles = computed(() =>
     inboxBubbles(
-      generals().map((t) => ({ id: t.id, place: threadPlace(t.id), idOf: (own: string) => workerWith(t.id, own)?.id ?? appId(macOf(t.id), own), working: t.state === "working" || t.state === "starting" || t.state === "blocked", items: chats()[t.id] ?? [] })),
+      generals().map((t) => ({ id: t.id, place: threadPlace(t.id), idOf: (own: string) => workerWith(t.id, own)?.id ?? appId(macOf(t.id), own), working: shown(t.id, t.state === "working" || t.state === "starting" || t.state === "blocked", chats()[t.id] ?? []), items: chats()[t.id] ?? [] })),
     ),
   );
   effect(() => {
@@ -87,11 +92,55 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
   };
   const latest = props.latest;
   latest.follow(() => bubbles().at(-1)?.key);
+  // Every Mac's part is here, but for those out of reach: "New" may begin in any of them. One that is slow is waited
+  // for a few seconds.
+  const opened = untracked(chatsCame);
+  const came = computed(() => generals().filter((t) => (chatsCame()[t.id] ?? 0) > (opened[t.id] ?? 0)).map((t) => t.id));
+  const waited = signal(false);
+  // (From the first that answers: before it, all of them may be out of reach for a moment.)
+  let slow: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    if (came().length) slow ??= setTimeout(() => waited.set(true), 5000);
+  });
+  cleanup(() => clearTimeout(slow));
+  const allCame = () =>
+    macs().every((m) => {
+      const s = m.status().state;
+      if (s !== "online" && s !== "connecting") return true;
+      return m.heard() && generals().every((t) => macOf(t.id) !== m.key || came().includes(t.id));
+    });
+  const fresh = followPlace({
+    key: "shepherd",
+    latest,
+    unread: props.unread,
+    ready: () => came().length > 0 && (waited() || allCame()),
+    // (The workers of a reply still to come are no message: their bubble goes when it is here.)
+    ids: () => bubbles().filter((b) => !b.key.endsWith(":workers")).map((b) => b.key),
+    rows: () => bubbles().map((b) => b.key),
+    says: () => true,
+    chatOf: (key) => untracked(generals).find((t) => key.startsWith(`${t.id}:`))?.id ?? "",
+    earlier: async (key) => {
+      const of = untracked(generals).find((t) => key.startsWith(`${t.id}:`));
+      return !!of && page(of.id);
+    },
+  });
+  /** Questions that wait, out of sight. */
+  const asks = computed(() => (latest.sight() ? generals().filter((g) => g.state !== "blocked").flatMap((g) => openAsks(g.id)).filter((a) => ![...latest.sight()!].some((k) => k.startsWith(`${a.thread}:`) && a.is(k.slice(a.thread.length + 1)))) : []));
+  const showAsk = async (a: WaitingAsk) => {
+    for (let n = 0; n < 10; n++) {
+      const index = untracked(bubbles).findIndex((b) => b.thread === a.thread && a.is(b.key.slice(a.thread.length + 1)));
+      if (index >= 0) return latest.to(index);
+      if (!(await page(a.thread))) break;
+    }
+    toast("Couldn't find the question.");
+  };
   return (
     <>
     <List
       ref={latest.ref}
       onScroll={latest.onScroll}
+      onScrollDragStart={latest.onMoved}
+      onViewableItemsChange={(v) => latest.onSight(v.viewableItems.map((t) => t.item.key))}
       scrollEventThrottle={50}
       class="w-full max-w-[820px] flex-1 self-center"
       contentClass="py-2"
@@ -146,11 +195,17 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
           change with it. A row that is the choice itself makes it once.) */}
       {(b) => (
         <View>
+          <If when={fresh() === b().key}>
+            <NewLine />
+          </If>
           {b().kind === "passed" ? <PassedBubble b={b() as Extract<InboxBubble, { kind: "passed" }>} onOpen={props.onOpen} /> : b().kind === "dream" ? <DreamNote line={b().text} live={(b() as Extract<InboxBubble, { kind: "dream" }>).live} ts={b().ts} place={b().place} /> : b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />}
         </View>
       )}
     </List>
     <Latest of={latest} />
+    <View class="w-full max-w-[820px] self-center">
+      <AsksLine asks={asks()} onShow={(a) => void showAsk(a)} />
+    </View>
     </>
   );
 }
@@ -172,7 +227,7 @@ function PassedBubble(props: { b: Extract<InboxBubble, { kind: "passed" }>; onOp
 
 function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
   return (
-    <View class="items-end gap-1 px-4 py-1">
+    <View class="items-end gap-1 px-4 pb-1 pt-4">
       <If when={props.b.files?.length}>
         <FileChips files={props.b.files!} />
       </If>
@@ -216,7 +271,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
   const item = () => props.b.key.slice(props.b.thread.length + 1);
   /** With options, all of it there. (One pressed stays so while Shepherd begins on it.) */
   const asks = () => (!!props.b.whole || pressed(props.b.key)) && !!choiceIn(props.b.text);
-  const Said = (p: { text: string }) => (
+  const Said = (p: { text: string; small?: boolean }) => (
       <Markdown
         text={linkWorkers(p.text, named())}
         extensions={[WORKER_EXTENSION]}
@@ -230,12 +285,19 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
             </View>
           );
         }}
-        class={type.body}
+        class={p.small ? type.second : type.read}
       />
   );
+  const news = () => workerWith(props.b.thread, props.b.news?.short ?? "\n");
   return (
-    <View class="px-4 py-1">
-      <View class="gap-2 rounded-[20px] border border-line bg-card px-4 py-3">
+    <If when={!props.b.news} else={
+      <View class="px-4 py-1.5">
+        <Place name={props.b.place} />
+        <NewsHead news={props.b.news!} ts={props.b.ts} says="Open the worker" onPress={news() ? () => props.onOpen(news()!.id) : undefined} />
+        <Said text={props.b.text} small />
+      </View>
+    }>
+    <View class="gap-2 px-4 py-1.5">
         <If when={props.b.tag || props.b.place}>
           <View class="flex-row items-center gap-2">
             <Place name={props.b.place} />
@@ -253,21 +315,19 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
           {(w) => <WorkerLine a={worker(w())} onOpen={() => props.onOpen(w())} />}
         </Each>
         <If when={props.b.text}>
-          <View class={`-mb-2 flex-row items-center justify-between ${props.b.decision || props.b.ts ? "border-t border-line" : "-mt-1"}`}>
-            <View class="flex-row items-center gap-2">
-              {/* (One answered by its option says so itself.) */}
-              <If when={props.b.decision && !(asks() && choiceOpen(props.b.thread, item(), props.b.text) === false)}>
-                <Decision of={props.b.key} />
+          <View class="-my-1 flex-row items-center">
+              {/* (One with options says itself how it stands.) */}
+              <If when={props.b.decision && !(asks() && choiceOpen(props.b.thread, item(), props.b.text) !== undefined)}>
+                <View class="mr-3"><Decision of={props.b.key} /></View>
               </If>
-              <Text class={`${type.note} text-faint`}>{clockTime(props.b.ts) ?? ""}</Text>
-            </View>
-            <View class="flex-row items-center">
-              <IconButton icon="copy" label="Copy Reply" tone="muted-foreground" onPress={() => copy(props.b.text, "Reply")} />
-              <TextButton label="Reply" says={`Reply${props.b.place ? ` to Shepherd on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} />
-            </View>
+              <Text class={`${type.note} text-faint`} style={{ fontVariant: ["tabular-nums"] }}>{clockTime(props.b.ts) ?? ""}</Text>
+              <View role="button" accessibilityLabel="Copy Reply" onPress={() => copy(props.b.text, "Reply")} class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-hover active:bg-pressed ${props.b.ts ? "" : "-ml-3.5"}`}>
+                <Icon name="copy" size={16} tint={tint("faint")} />
+              </View>
+              <TextButton label="Reply" tone="muted" says={`Reply${props.b.place ? ` to Shepherd on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} />
           </View>
         </If>
-      </View>
     </View>
+    </If>
   );
 }

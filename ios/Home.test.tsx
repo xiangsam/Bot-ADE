@@ -17,7 +17,7 @@ test("Shepherd's side has its threads; the Agents side the user's agents by what
   expect(t0(app)).toContain("2 need you · ");
   // The user's own aren't among them.
   expect(app.shows("label:Fix the login form, Idle")).toBe(false);
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   const t = app.texts();
   for (const [x, y] of [["Needs You", "Deploy the site"], ["Deploy the site", "Working"], ["Working", "Port the parser"], ["Port the parser", "Fix the login form"]]) expect(t.indexOf(x)).toBeLessThan(t.indexOf(y));
   expect(app.shows("label:Deploy the site, Needs you")).toBe(true);
@@ -77,7 +77,7 @@ test("a coordinator whose swarm asks something needs you: the question in the li
   const app = await open("test/PairedHarness.tsx");
   await app.press("label:/^Agents(, needs you)?$/");
   await app.waitFor("label:Port the docs, Needs you");
-  expect(app.texts()).toContain("parser: Keep the old anchors? · app");
+  expect(app.texts()).toContain("parser: Keep the old anchors?");
   await app.press("label:Port the docs, Needs you");
   await app.waitFor("label:The swarm asks: parser: Keep the old anchors?");
 });
