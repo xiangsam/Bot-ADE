@@ -91,6 +91,7 @@ Promise.all([
           <Control label="Play explore" run={() => (play.explore(), setTimeout(() => store.select("bot-app"), 50))} />
           <Control label="Play leader" run={() => (play.leader(), setTimeout(() => store.select("buildbox:lead-app"), 50))} />
           <Control label="Play look done" run={() => play.look(true)} />
+          <Control label="Play look done, with a word more" run={() => play.look(true, "One more thing: the interval is agreed to become ten seconds.")} />
           <Control label="Play passed" run={() => (play.passed(), setTimeout(() => store.select("bot"), 50))} />
           <Control label="Play all rest" run={play.allRest} />
           <Control label="Play git timeout" run={() => (state.fail["git.state"] = "timeout")} />

@@ -10,7 +10,7 @@ test("Shepherd's side has its threads; the Agents side the user's agents by what
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("label:Connected to Studio");
   await app.waitFor("label:Shepherd's threads");
-  expect(app.shows("label:Inbox, Inbox, Idle")).toBe(true);
+  expect(app.shows("label:Shepherd, Main chat, Idle")).toBe(true);
   expect(app.shows("label:app, Project thread, Working")).toBe(true);
   expect(app.shows("label:Release notes, Thread, New reply")).toBe(true);
   // The flock in a line: who needs the user, who works.

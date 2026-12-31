@@ -110,7 +110,7 @@ const CHATS: Record<string, ChatItem[]> = {
     { id: "u1", kind: "user", text: "<shepherd-feed>\n1. #app: merged\n</shepherd-feed>\n\nWhat's new?" },
     { id: "r1", kind: "assistant", text: "All quiet across your projects." },
   ],
-  // The release notes thread asks the user to choose (a decision in the Inbox).
+  // The release notes thread asks the user to choose (it says "Needs you" until answered or read).
   bot3: [{ id: "n1", kind: "assistant", text: "Option A: ship the notes today. Option B: wait for the parser fix." }],
 };
 
@@ -150,6 +150,8 @@ export class FakeMac implements MacLink {
   old = false;
   /** How long it takes over what a person waits for: an answer, a queued message, Stop, Resume … */
   slowMs = 0;
+  /** What is asked for and never answered. */
+  silent = new Set<string>();
   /** The next of those fails, after that long. */
   failsNext = false;
   /** What fails the next time it is asked for: a connection that isn't there yet for all of it. */
@@ -260,10 +262,24 @@ export class FakeMac implements MacLink {
       this.emit("chat.reset", { id, items: this.chats[id], more: 0 });
     }
   }
-  /** A long Inbox: the user's words, replies and what #app passed on, in no even order. */
+  /** A long main chat: the user's words, replies and what #app passed on, in no even order. */
   mixed() {
     this.chats.bot1 = Array.from({ length: 60 }, (_, i): ChatItem => ({ id: `m${i}`, kind: i % 5 === 1 || i % 5 === 2 ? "assistant" : "user", text: `${i % 5 === 3 ? "[From “app”] " : ""}Line ${i} of a mixed talk.` }));
     this.emit("chat.reset", { id: "bot1", items: this.chats.bot1, more: 0 });
+  }
+  /** Shepherd itself asks the user to choose. */
+  shepherdAsks() {
+    const items: ChatItem[] = [{ id: "r2", kind: "assistant", text: "Option A: tidy up today. Option B: leave it for Monday." }];
+    this.chats.bot1 = [...this.chats.bot1, ...items];
+    this.emit("chat.items", { id: "bot1", items });
+  }
+  #before: ChatItem[] = [];
+  /** A main chat whose latest page is nearly all steps: what was said is on the two before it. */
+  old3() {
+    const steps = Array.from({ length: 30 }, (_, i): ChatItem => ({ id: `s${i}`, kind: "tool", name: "Read", title: `Read file ${i}`, detail: "", status: "done" }));
+    this.#before = [{ id: "o1", kind: "user", text: "The first question" }, { id: "o2", kind: "assistant", text: "The first answer" }, { id: "o3", kind: "user", text: "The second question" }];
+    this.chats.bot1 = [...steps, { id: "o4", kind: "assistant", text: "The latest answer" }];
+    this.emit("chat.reset", { id: "bot1", items: this.chats.bot1, more: 3 });
   }
   goOffline() {
     this.#set({ state: "offline", since: Date.now(), error: "Couldn't reach the relay.", retryAt: Date.now() + 8_000 });
@@ -332,6 +348,7 @@ export class FakeMac implements MacLink {
   async call<T = any>(m: string, p: Record<string, unknown> = {}): Promise<T> {
     if (this.#st.state !== "online") throw Object.assign(new Error("Your Mac is offline."), { kind: "machine_offline" });
     calls.update((l) => [...l, { m, p, mac: this.name }]);
+    if (this.silent.has(m)) return new Promise<T>(() => {});
     if (this.flaky.delete(m)) throw Object.assign(new Error("timeout"), { kind: "timeout" });
     const id = String(p.id ?? "");
     if (m === "agents.send" && this.late) {
@@ -378,9 +395,13 @@ export class FakeMac implements MacLink {
           return a;
         }
         case "chat.open":
-          return { items: this.chats[id] ?? [], more: 0, agent: this.#agent(id) };
-        case "chat.page":
-          return { items: [], more: 0 };
+          return { items: this.chats[id] ?? [], more: id === "bot1" ? this.#before.length : 0, agent: this.#agent(id) };
+        case "chat.page": {
+          // Two at a time, those right before the one named.
+          const all = [...this.#before, ...(this.chats[id] ?? [])];
+          const end = id === "bot1" ? Math.max(0, all.findIndex((x) => x.id === p.before)) : 0;
+          return { items: all.slice(Math.max(0, end - 2), end), more: Math.max(0, end - 2) };
+        }
         case "chat.close":
         case "agents.seen":
         case "agents.interrupt":
@@ -448,6 +469,7 @@ export class FakeMac implements MacLink {
           return { ...this.decisions };
         case "inbox.markDecision":
           this.decisions = { ...this.decisions, [String(p.key)]: p.read ? Date.now() : -Date.now() };
+          for (const a of this.agents.filter((x) => x.asks === p.key && p.read)) this.#update(a.id, { asks: undefined });
           setTimeout(() => this.emit("inbox.decisions", { read: this.decisions }), 10);
           return this.decisions;
         case "agents.keys": {

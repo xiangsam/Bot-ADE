@@ -1,4 +1,4 @@
-// Home: the collie and how its flock stands, then two sides. Threads: Shepherd's Inbox, its project
+// Home: the collie and how its flock stands, then two sides. Threads: Shepherd itself (its main chat), its project
 // threads and topics, each saying how its workers stand; a worker that asks hangs from its thread, and
 // the rest are a press away in it (screens/Crew.tsx), never loose among the user's agents. Agents:
 // only the user's own, in the Mac sidebar's sections, narrowed to a project or a machine. The field
@@ -13,7 +13,7 @@ import { macOf } from "../lib/ids";
 import { DEVICE } from "../platform/device";
 import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, anyOnline, createThread, crewGroups, crewHome, dialing, flock, generals, heardAll, listed, machineName, macName, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, threadRows, toast, workerCount, type Mac, type ThreadRow, threadPlace } from "../store";
 import { TopFade } from "../ui/Fade";
-import { Falls, Icon, ShepherdAvatar, type IconName } from "../ui/Icon";
+import { Falls, Icon, ShepherdAvatar } from "../ui/Icon";
 import type { Mood, Sprinkle } from "../ui/shepherd";
 import { listHidden, wide } from "../ui/layout";
 import { reduced } from "../ui/motion";
@@ -21,7 +21,7 @@ import { tapChoice } from "../platform/haptics";
 import { takeHello, wearNow, wordsNow } from "../platform/greetings";
 import { IconButton } from "../ui/kit";
 import { Banner, Dot, Empty, SearchField, SmallButton, Waiting } from "../ui/parts";
-import { AgentRow, allAway, away, Cue, Heading, macAway, MoreRow, Row, RowMenu } from "../ui/Row";
+import { AgentRow, allAway, away, Cue, Heading, macAway, MoreRow, Row, RowMenu, ThreadMark } from "../ui/Row";
 import { Segmented } from "../ui/Segmented";
 import { asksYou, says } from "../lib/stands";
 import { tint } from "../ui/theme";
@@ -108,10 +108,9 @@ function LinkBanner(props: { mac: Mac }) {
   );
 }
 
-const threadIcon = (t: ThreadRow): IconName => (t.kind === "general" ? "tray" : t.kind === "project" ? "hash" : "chat");
-const threadKind = (t: ThreadRow) => (t.kind === "general" ? "Inbox" : t.kind === "project" ? "Project thread" : "Thread");
+const threadKind = (t: ThreadRow) => (t.kind === "general" ? "Main chat" : t.kind === "project" ? "Project thread" : "Thread");
 
-/** Which Mac a thread is on, when that needs saying: the Inbox is all of theirs. */
+/** Which Mac a thread is on, when that needs saying: the main chat is all of theirs. */
 const threadMac = (t: ThreadRow) => (t.kind === "general" && generals().length > 1 ? undefined : threadPlace(t.id));
 
 async function askNewThread(nav: Nav) {
@@ -168,7 +167,7 @@ function ThreadItem(props: { t: () => ThreadRow; nav: Nav; bare?: boolean }) {
         dim={dim()}
         marked={marked()}
         onPress={() => props.nav.chat(t().id)}
-        lead={<Icon name={threadIcon(t())} size={22} tint={tint(t().unread || t().stands.mark !== "none" ? "foreground" : "faint")} />}
+        lead={<ThreadMark of={t()} />}
         under={
           <View class={dim() ? "opacity-60" : ""}>
             <If when={said()}>
@@ -194,11 +193,11 @@ function ThreadItem(props: { t: () => ThreadRow; nav: Nav; bare?: boolean }) {
   );
 }
 
-/** A worker's thread, as its row says it: "#app", "Inbox". */
+/** A worker's thread, as its row says it: "#app", "Shepherd". */
 const homeName = (id: string) => {
   const t = agentOf(crewHome(id));
   const kind = t?.thread?.kind ?? "general";
-  return !t ? undefined : kind === "general" ? "Inbox" : kind === "project" ? `#${t.thread?.project ?? t.title}` : t.title;
+  return !t ? undefined : kind === "general" ? "Shepherd" : kind === "project" ? `#${t.thread?.project ?? t.title}` : t.title;
 };
 
 /** Before a Mac has said what it has. (One that can't be reached has its banner.) */
@@ -222,7 +221,7 @@ function ThreadsSide(props: { nav: Nav }) {
   const shown = (kind: ThreadRow["kind"]) => (moreOpen()[kind] ? of(kind) : of(kind).filter((t, i) => i < THREADS_SHOWN || loud(t)));
   const Threads = (p: { kind: ThreadRow["kind"] }) => (
     <>
-    <Each of={shown(p.kind)} key={(t) => (t.kind === "general" && generals().length > 1 ? "inbox" : t.id)}>
+    <Each of={shown(p.kind)} key={(t) => (t.kind === "general" && generals().length > 1 ? "shepherd" : t.id)}>
       {(t) => <ThreadItem t={t} nav={props.nav} />}
     </Each>
     <If when={of(p.kind).length > shown(p.kind).length}>

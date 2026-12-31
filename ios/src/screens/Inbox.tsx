@@ -1,37 +1,35 @@
-// Shepherd's Inbox on the phone, as on the Mac: every thread's results in one timeline of
-// bubbles (no tools or thinking), a thread's name over the bubbles from it (a tap opens it), the
-// replies that need the user's call marked until read, the workers a reply names as links, each
-// thread's queued messages and who is at work under it. Reply answers in a bubble's thread. With
-// several Macs it is all of theirs, and each bubble says which Mac it came from.
-import { cleanup, computed, effect, List, Text, View } from "nsh";
+// Shepherd's main chat on the phone (the "Inbox" of the code), as on the Mac: daily talk and work with no
+// project. Its own conversation only, as bubbles (no tools or thinking), the replies that need the user's
+// call marked until read, the workers a reply names as links. Projects and topics have their own threads,
+// a row each on Home. Reply on a bubble quotes it. With several Macs each one's Shepherd is here, and each
+// bubble says which Mac it came from.
+import { cleanup, computed, effect, List, Text, untracked, View } from "nsh";
 import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOf, agentsById, chatLoading, chats, followFeeds, inboxDraftTo, inboxTarget, isDecisionRead, markDecision, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, threads, type ThreadRow, threadPlace, workerWith } from "../store";
-import { Icon } from "../ui/Icon";
+import { agentOf, agentsById, chatLoading, chatMore, chats, followFeeds, generals, inboxDraftTo, inboxTarget, isDecisionRead, loadEarlier, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, type ThreadRow, threadPlace, workerWith } from "../store";
 import { IconButton } from "../ui/kit";
-import { Bubble, Dot, DreamNote, PassedCard, TextButton, Waiting } from "../ui/parts";
+import { Decision } from "../ui/Decision";
+import { Bubble, Dot, DreamNote, PassedCard, SmallButton, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
 import { quoteOf, splitQuote } from "../lib/quotes";
 import { Latest, type createLatest } from "../ui/Latest";
 import { copy, Markdown } from "../ui/Reply";
 import { Spinner, StatusMark } from "../ui/Status";
 import { says, stands } from "../lib/stands";
-import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
-const label = (t: ThreadRow) => (t.kind === "project" ? `#${agentOf(t.id)?.thread?.project ?? t.title}` : t.title);
-/** Who is at work, or waits: a Mac's Shepherd, or a thread (and its Mac, when there are several). */
-const who = (t: ThreadRow) => (t.kind === "general" ? shepherdOf(t.id) : threadPlace(t.id) ? `${label(t)} on ${threadPlace(t.id)}` : label(t));
+/** Fewer bubbles than this don't fill a page: what came before them is fetched. */
+const FEW = 12;
 
 export function InboxTimeline(props: { id: string; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
-  // The other threads, followed while the Inbox shows.
-  effect(() => followFeeds(threads().filter((t) => t.id !== props.id).map((t) => t.id)));
+  // The other Macs' main chats, followed while this one shows.
+  effect(() => followFeeds(generals().filter((t) => t.id !== props.id).map((t) => t.id)));
   cleanup(() => followFeeds([]));
   const bubbles = computed(() =>
     inboxBubbles(
-      threads().map((t) => ({ id: t.id, title: t.kind === "general" ? "Inbox" : label(t), general: t.kind === "general", place: threadPlace(t.id), idOf: (own: string) => workerWith(t.id, own)?.id ?? appId(macOf(t.id), own), working: t.state === "working" || t.state === "starting" || t.state === "blocked", items: chats()[t.id] ?? [] })),
+      generals().map((t) => ({ id: t.id, place: threadPlace(t.id), idOf: (own: string) => workerWith(t.id, own)?.id ?? appId(macOf(t.id), own), working: t.state === "working" || t.state === "starting" || t.state === "blocked", items: chats()[t.id] ?? [] })),
     ),
   );
   effect(() => {
@@ -41,14 +39,48 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
   });
   cleanup(() => openDecisions.set({}));
   const workers = computed(() => Object.values(agentsById()).filter((a) => a.role !== "bot").map((a) => ({ id: a.id, title: a.title })));
-  const queued = computed(() => threads().flatMap((t) => queuedRows(t.id).map((q) => ({ t, q }))));
+  const queued = computed(() => generals().flatMap((t) => queuedRows(t.id).map((q) => ({ t, q }))));
   // (By what its CLI does: a choice it asks for is a bubble of its own here.)
-  const busy = computed(() => threads().filter((t) => statusOf(t.id).state === "online").filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
-  // A thread opens its chat. A Shepherd at work is only said; one that waits can be answered.
-  const opens = (t: ThreadRow) => t.kind !== "general" || (t.state === "blocked" && several());
+  const busy = computed(() => generals().filter((t) => statusOf(t.id).state === "online").filter((t) => t.state === "working" || t.state === "starting" || t.state === "blocked"));
+  // One at work is only said; another Mac's that waits can be answered.
+  const opens = (t: ThreadRow) => t.state === "blocked" && several();
+  // Each chat comes with its latest page. Its steps aren't shown here, so that may be a few bubbles only.
+  const earlier = computed(() => generals().filter((t) => (chatMore()[t.id] ?? 0) > 0).map((t) => t.id));
+  /** The page on its way, by chat: each Mac's own, so one that is slow doesn't hold up the others. */
+  const coming = new Map<string, Promise<boolean>>();
+  const page = (id: string) => {
+    const has = coming.get(id);
+    if (has) return has;
+    const p = loadEarlier(id).finally(() => coming.delete(id));
+    coming.set(id, p);
+    return p;
+  };
+  const before = () => untracked(earlier).forEach((id) => void page(id));
+  // How many were asked for by themselves: five at most, a moment after one that failed; anew once its Mac was away.
+  const filled = new Map<string, number>();
+  const filling = new Set<string>();
+  let left = false;
+  cleanup(() => (left = true));
+  const online = (id: string) => statusOf(id).state === "online";
+  const wants = (id: string) => online(id) && bubbles().length < FEW && earlier().includes(id) && (filled.get(id) ?? 0) < 5;
+  const fill = async (id: string) => {
+    filling.add(id);
+    while (!left && untracked(() => wants(id))) {
+      filled.set(id, (filled.get(id) ?? 0) + 1);
+      if (!(await page(id))) await new Promise((r) => setTimeout(r, 1500));
+    }
+    filling.delete(id);
+    if (!untracked(() => online(id))) filled.delete(id);
+  };
+  effect(() => {
+    for (const t of generals()) {
+      if (!online(t.id)) filled.delete(t.id);
+      else if (wants(t.id) && !filling.has(t.id)) void fill(t.id);
+    }
+  });
   const reply = (b: InboxBubble) => {
     inboxDraftTo.set(null);
-    inboxTarget.set({ id: b.thread, title: `${b.general ? (b.place ? "Shepherd" : "Inbox") : b.title}${b.place ? ` on ${b.place}` : ""}`, quote: quoteOf(b.text) || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
+    inboxTarget.set({ id: b.thread, title: shepherdOf(b.thread), quote: quoteOf(b.text) || undefined, ...(b.kind === "reply" && b.decision ? { decision: b.key } : {}) });
     props.onReply();
   };
   const latest = props.latest;
@@ -66,17 +98,25 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
       initialScrollAtEnd
       keyboardDismissMode="interactive"
       maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120 }}
+      onLoadMoreAtStart={before}
       header={
-        <If when={chatLoading() && !bubbles().length}>
-          <Waiting />
-        </If>
+        <View>
+          <If when={chatLoading() && !bubbles().length}>
+            <Waiting />
+          </If>
+          <If when={earlier().length}>
+            <View class="items-center py-2">
+              <SmallButton label="Earlier Messages" says="Load Earlier Messages" onPress={before} />
+            </View>
+          </If>
+        </View>
       }
       footer={
         <View>
           <Each of={queued()} key={(x) => `${x.t.id}:${x.q.key}`}>
             {(x) => (
               <View class="items-end gap-1 px-4 py-1">
-                <Text class={`${type.note} text-faint`}>{`Queued for ${who(x().t)}`}</Text>
+                <Text class={`${type.note} text-faint`}>{`Queued for ${shepherdOf(x().t.id)}`}</Text>
                 <Bubble queued text={splitQuote(x().q.text).text} quote={splitQuote(x().q.text).quote} />
               </View>
             )}
@@ -86,14 +126,14 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
               <View
                 role={opens(t()) ? "button" : undefined}
                 accessible
-                accessibilityLabel={t().kind === "general" && opens(t()) ? `Answer ${who(t())}` : `${who(t())} ${t().state === "blocked" ? "needs you" : "is working"}`}
-                onPress={opens(t()) ? () => (t().kind === "general" ? props.onAnswer(t().id) : props.onOpen(t().id)) : undefined}
+                accessibilityLabel={opens(t()) ? `Answer ${shepherdOf(t().id)}` : `${shepherdOf(t().id)} ${t().state === "blocked" ? "needs you" : "is working"}`}
+                onPress={opens(t()) ? () => props.onAnswer(t().id) : undefined}
                 class={`flex-row items-center gap-2 px-4 ${opens(t()) ? "min-h-[44px] active:opacity-60" : "py-2"}`}
               >
                 <If when={t().state === "blocked"} else={<Spinner size={12} role="info" />}>
                   <Dot tone="needs" />
                 </If>
-                <Text class={`${type.second} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{`${who(t())} ${t().state === "blocked" ? "needs you" : agentOf(t().id)?.step ? `· ${agentOf(t().id)!.step}` : "is working…"}`}</Text>
+                <Text class={`${type.second} min-w-0 shrink text-muted-foreground`} style={{ numberOfLines: 1 }}>{`${shepherdOf(t().id)} ${t().state === "blocked" ? "needs you" : agentOf(t().id)?.step ? `· ${agentOf(t().id)!.step}` : "is working…"}`}</Text>
               </View>
             )}
           </Each>
@@ -104,20 +144,12 @@ export function InboxTimeline(props: { id: string; latest: ReturnType<typeof cre
           change with it. A row that is the choice itself makes it once.) */}
       {(b) => (
         <View>
-          {b().kind === "passed" ? <PassedBubble b={b() as Extract<InboxBubble, { kind: "passed" }>} onOpen={props.onOpen} /> : b().kind === "dream" ? <DreamNote line={b().text} live={(b() as Extract<InboxBubble, { kind: "dream" }>).live} ts={b().ts} place={b().place} /> : b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} onOpen={props.onOpen} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />}
+          {b().kind === "passed" ? <PassedBubble b={b() as Extract<InboxBubble, { kind: "passed" }>} onOpen={props.onOpen} /> : b().kind === "dream" ? <DreamNote line={b().text} live={(b() as Extract<InboxBubble, { kind: "dream" }>).live} ts={b().ts} place={b().place} /> : b().kind === "user" ? <UserBubble b={b() as Extract<InboxBubble, { kind: "user" }>} /> : <ReplyBubble b={b() as Extract<InboxBubble, { kind: "reply" }>} workers={workers()} onOpen={props.onOpen} onReply={reply} />}
         </View>
       )}
     </List>
     <Latest of={latest} />
     </>
-  );
-}
-
-function Tag(props: { thread: string; title: string; onOpen: (id: string) => void }) {
-  return (
-    <View role="link" accessibilityLabel={`Open ${props.title}`} onPress={() => props.onOpen(props.thread)} hitSlop={13} class="min-w-0 shrink active:opacity-60">
-      <Text class={`${type.note} font-semibold text-primary-text`} style={{ numberOfLines: 1 }}>{props.title}</Text>
-    </View>
   );
 }
 
@@ -130,33 +162,24 @@ function Place(props: { name?: string }) {
   );
 }
 
-/** One thread's words to another: whose, and to whom unless that is this Inbox's own Shepherd. */
+/** A project's or topic's words to Shepherd: whose. */
 function PassedBubble(props: { b: Extract<InboxBubble, { kind: "passed" }>; onOpen: (id: string) => void }) {
   const from = () => threadNamed(props.b.thread, props.b.name);
-  return <PassedCard from={from()?.label ?? (props.b.name || "Shepherd")} to={props.b.general ? undefined : props.b.title} place={props.b.place} text={props.b.text} ts={props.b.ts} onOpen={from() && from()!.kind !== "general" ? () => props.onOpen(from()!.id) : props.b.general ? undefined : () => props.onOpen(props.b.thread)} />;
+  return <PassedCard from={from()?.label ?? (props.b.name || "Shepherd")} place={props.b.place} text={props.b.text} ts={props.b.ts} onOpen={from() && from()!.kind !== "general" ? () => props.onOpen(from()!.id) : undefined} />;
 }
 
-function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }>; onOpen: (id: string) => void }) {
+function UserBubble(props: { b: Extract<InboxBubble, { kind: "user" }> }) {
   return (
     <View class="items-end gap-1 px-4 py-1">
       <If when={props.b.files?.length}>
         <FileChips files={props.b.files!} />
       </If>
-      <If when={props.b.text || !props.b.general || props.b.quote || props.b.attached}>
+      <If when={props.b.text || props.b.quote || props.b.attached}>
         <Bubble
-          label={`You${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` to ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}: ${props.b.text}`}
+          label={`You${props.b.place ? ` to Shepherd on ${props.b.place}` : ""}: ${props.b.text}`}
           text={props.b.text}
           quote={props.b.quote}
-          top={
-            <If when={!props.b.general || props.b.place}>
-              <View class="flex-row items-center gap-2">
-                <If when={!props.b.general}>
-                  <Tag thread={props.b.thread} title={props.b.title} onOpen={props.onOpen} />
-                </If>
-                <Place name={props.b.place} />
-              </View>
-            </If>
-          }
+          top={<Place name={props.b.place} />}
         >
           <If when={props.b.attached}>
             <Text class={`${type.note} text-muted-foreground`}>{props.b.attached === 1 ? "1 image attached" : `${props.b.attached} images attached`}</Text>
@@ -184,7 +207,6 @@ function WorkerLine(props: { a?: Agent; onOpen: () => void }) {
 }
 
 function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; workers: { id: string; title: string }[]; onOpen: (id: string) => void; onReply: (b: InboxBubble) => void }) {
-  const read = () => isDecisionRead(props.b.key);
   const worker = (id: string): Agent | undefined => agentOf(id);
   // A reply names workers as its own Mac does: matched among that Mac's, by the ids it knows.
   const mac = () => macOf(props.b.thread);
@@ -192,11 +214,8 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
   return (
     <View class="px-4 py-1">
       <View class="gap-2 rounded-[20px] border border-line bg-card px-4 py-3">
-        <If when={!props.b.general || props.b.tag || props.b.place}>
+        <If when={props.b.tag || props.b.place}>
           <View class="flex-row items-center gap-2">
-            <If when={!props.b.general}>
-              <Tag thread={props.b.thread} title={props.b.title} onOpen={props.onOpen} />
-            </If>
             <Place name={props.b.place} />
             <If when={props.b.tag}>
               <Text class={`${type.note} text-faint`}>{props.b.tag!}</Text>
@@ -227,18 +246,13 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
           <View class={`-mb-2 flex-row items-center justify-between ${props.b.decision || props.b.ts ? "border-t border-line" : "-mt-1"}`}>
             <View class="flex-row items-center gap-2">
               <If when={props.b.decision}>
-                <View role="button" accessibilityLabel={read() ? "Read. Mark as Needing Your Call" : "Needs your call. Mark as Read"} onPress={() => markDecision(props.b.key, !read())} class="min-h-[44px] flex-row items-center gap-2 active:opacity-60">
-                  <If when={read()} else={<Dot tone="needs" />}>
-                    <Icon name="check" size={12} tint={tint("faint")} />
-                  </If>
-                  <Text class={`${type.note} ${read() ? "text-muted-foreground" : "font-semibold text-warning-text"}`}>{read() ? "Read" : "Needs your call"}</Text>
-                </View>
+                <Decision of={props.b.key} />
               </If>
               <Text class={`${type.note} text-faint`}>{clockTime(props.b.ts) ?? ""}</Text>
             </View>
             <View class="flex-row items-center">
               <IconButton icon="copy" label="Copy Reply" tone="muted-foreground" onPress={() => copy(props.b.text, "Reply")} />
-              <TextButton label="Reply" says={`Reply${props.b.general ? (props.b.place ? " to Shepherd" : "") : ` in ${props.b.title}`}${props.b.place ? ` on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} />
+              <TextButton label="Reply" says={`Reply${props.b.place ? ` to Shepherd on ${props.b.place}` : ""}`} onPress={() => props.onReply(props.b)} />
             </View>
           </View>
         </If>

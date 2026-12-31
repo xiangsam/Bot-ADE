@@ -150,7 +150,7 @@ test("a message whose chat comes anew with it shows once", async () => {
   }
 });
 
-test("sent from further up, a message is in sight, in a chat and in the Inbox; Command-Return sends", async () => {
+test("sent from further up, a message is in sight, in a chat and in the main chat; Command-Return sends", async () => {
   const app = await open("test/PairedHarness.tsx");
   const inSight = (t: string) => {
     const l = app.layout(`text:${t}`);
@@ -167,7 +167,7 @@ test("sent from further up, a message is in sight, in a chat and in the Inbox; C
   await app.waitUntil(() => !app.shows("label:/^Latest Messages/"));
   await app.press("label:Home");
   await app.press("label:/^Threads(, needs you)?$/");
-  await app.press("label:/^Inbox, Inbox/");
+  await app.press("label:/^Shepherd, Main chat/");
   await app.waitFor("text:Line 39 of a long talk.");
   await app.scroll("text:Line 39 of a long talk.", -900);
   await app.waitFor("label:/^Latest Messages/");
@@ -202,7 +202,7 @@ test("forgetting a Mac leaves none of the words meant for it on this device, nor
   expect(app.storage().unsent ?? "").not.toContain("Private");
 });
 
-test("on a hardware keyboard Return sends, in a chat and in the Inbox; Shift-Return makes a new line; nothing typed, nothing sent", async () => {
+test("on a hardware keyboard Return sends, in a chat and in the main chat; Shift-Return makes a new line; nothing typed, nothing sent", async () => {
   const app = await open("test/PairedHarness.tsx");
   await login(app);
   const sent = () => JSON.parse(readout(app, "send"));
@@ -220,7 +220,7 @@ test("on a hardware keyboard Return sends, in a chat and in the Inbox; Shift-Ret
   await app.waitUntil(() => app.value("label:Message") === "");
   await app.press("label:Home");
   await app.press("label:/^Threads(, needs you)?$/");
-  await app.press("label:/^Inbox, Inbox/");
+  await app.press("label:/^Shepherd, Main chat/");
   await app.type("label:Message", "And you?");
   await app.keyboard.press("enter");
   await app.waitUntil(() => sent()?.text === "And you?");

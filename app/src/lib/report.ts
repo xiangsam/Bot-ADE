@@ -4,6 +4,7 @@
 // `body` and `after`: nothing is left out.
 import type { ChatItem } from "./core";
 import { isDecisionRequest } from "./decisions";
+import { foundIn } from "./looks";
 import { quoteOf, splitQuote } from "./quotes";
 
 export interface Option {
@@ -139,7 +140,8 @@ function parse(markdown: string): Report | undefined {
 // ---- a worker's news --------------------------------------------------------------------------------
 
 export type NewsEvent = "finished" | "failed" | "ended" | "blocked";
-/** The worker a note from ADE is about ("[ADE] Worker “Fix login” (buildbox:1a2b3c4d, …) finished its turn."). */
+/** The worker a note from ADE is about ("[ADE] Worker “Fix login” (buildbox:1a2b3c4d, …) finished its turn."). Not the answer
+ * one was sent to find, which begins alike: the user reads that itself, so no line or card takes its place. */
 export interface News {
   title: string;
   /** Its id as notes shorten it, after its machine for a remote one. */
@@ -154,7 +156,7 @@ export function newsOf(it: ChatItem): News | undefined {
   if (it.kind !== "user") return undefined;
   let n = newsCache.get(it);
   if (n === undefined) {
-    const m = NOTE.exec(it.text);
+    const m = foundIn(it) ? null : NOTE.exec(it.text);
     newsCache.set(it, (n = m ? { title: m[1]!, short: m[2]!, event: EVENTS[m[3]!]!, ts: it.ts } : null));
   }
   return n ?? undefined;

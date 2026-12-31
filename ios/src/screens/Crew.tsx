@@ -11,7 +11,7 @@ import { Icon } from "../ui/Icon";
 import { Header, IconButton } from "../ui/kit";
 import { crewWidth, hidePane } from "../ui/layout";
 import { Empty } from "../ui/parts";
-import { AgentRow, Cue, Heading, MoreRow, Row, RowMenu } from "../ui/Row";
+import { AgentRow, Cue, Heading, MoreRow, Row, RowMenu, ThreadMark } from "../ui/Row";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -50,7 +50,7 @@ function CrewList(props: { id: string; onOpen: (id: string) => void; selected?: 
 
 /** The page. */
 export function Crew(props: { id: string; onBack?: () => void; backLabel?: string; onOpen: (id: string) => void }) {
-  const name = () => (isGeneral(props.id) ? "Inbox" : (agentOf(props.id)?.title ?? ""));
+  const name = () => (isGeneral(props.id) ? "Shepherd" : (agentOf(props.id)?.title ?? ""));
   return (
     <View class="flex-1 bg-background">
       <Header title={crewWord(props.id)} subtitle={<Text class={`${type.note} text-muted-foreground`} style={{ numberOfLines: 1 }}>{name()}</Text>} onBack={props.onBack} backLabel={props.backLabel} />
@@ -84,7 +84,7 @@ export const anyWaiting = () => waiting().threads.length + waiting().agents.leng
 export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => void; right?: JSX.Element }) {
   const place = (id: string) => {
     const t = agentOf(crewHome(id));
-    return !t || t.role !== "bot" ? undefined : t.thread?.kind === "project" ? `#${t.thread.project ?? t.title}` : t.thread?.kind === "custom" ? t.title : "Inbox";
+    return !t || t.role !== "bot" ? undefined : t.thread?.kind === "project" ? `#${t.thread.project ?? t.title}` : t.thread?.kind === "custom" ? t.title : "Shepherd";
   };
   return (
     <View class="flex-1 bg-background">
@@ -97,7 +97,7 @@ export function Waiting(props: { onBack?: () => void; onOpen: (id: string) => vo
             <Row
               label={`${t().title}, Needs you`}
               title={t().title}
-              lead={<Icon name={t().kind === "general" ? "tray" : t().kind === "project" ? "hash" : "chat"} size={22} tint={tint("foreground")} />}
+              lead={<ThreadMark of={t()} />}
               under={<Text class={`${type.note} ${t().stands.standing === "error" ? "text-destructive-text" : "text-warning-text"}`} style={{ numberOfLines: 1 }}>{t().stands.standing === "error" ? "Stopped with an error" : (agentOf(t().id)?.prompt?.question.split("\n")[0] ?? "Asks you to choose")}</Text>}
               cue={<Cue of={t().stands} activityMs={t().activityMs} />}
               onPress={() => props.onOpen(t().id)}

@@ -68,13 +68,20 @@ export function Controls() {
       <Control label="Play Studio changes while away, first tries fail" run={() => fakes.Studio?.awayAndBack(true)} />
       <Control label="Play models fail once" run={() => fakes.Studio?.flaky.add("providers.models")} />
       <Control label="Play a reset" run={() => fakes.Studio && (fakes.Studio.resets = true)} />
-      <Control label="Play a mixed Inbox" run={() => fakes.Studio?.mixed()} />
+      <Control label="Play a mixed main chat" run={() => fakes.Studio?.mixed()} />
+      <Control label="Play Shepherd asks" run={() => fakes.Studio?.shepherdAsks()} />
+      <Control label="Play Release notes asks" run={() => fakes.Studio?.set("bot3", { asks: "bot3:n1" })} />
+      <Control label="Play an old main chat" run={() => fakes.Studio?.old3()} />
+      <Control label="Play an old main chat, and the link drops" run={() => (fakes.Studio?.flaky.add("chat.page"), fakes.Studio?.old3(), fakes.Studio?.goOffline())} />
+      <Control label="Play an old main chat on both, Laptop silent" run={() => fakes.Laptop && (fakes.Laptop.silent.add("chat.page"), Object.values(fakes).forEach((m) => m?.old3()))} />
+      <Control label="Play removes app" run={() => fakes.Studio?.remove("bot2")} />
       <Control label="Play long chats" run={() => fakes.Studio?.long()} />
       <Control label="Play slow pairing" run={() => (slowPairing.on = true)} />
       <Text class="text-[1px] opacity-0">{`mids: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.queue").map((c) => c.p.mid))}`}</Text>
       <Text class="text-[1px] opacity-0">{`sent: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.create" || c.m === "agents.queue").map((c) => [c.mac, c.p.id ?? c.p.machine ?? "", c.p.text ?? c.p.cwd]))}`}</Text>
       <Text class="text-[1px] opacity-0">{`seen: ${JSON.stringify(calls().filter((c) => c.m === "agents.seen").map((c) => [c.mac, c.p.id]))}`}</Text>
       <Text class="text-[1px] opacity-0">{`marked: ${JSON.stringify(calls().filter((c) => c.m === "inbox.markDecision").map((c) => [c.mac, c.p.key]))}`}</Text>
+      <Text class="text-[1px] opacity-0">{`opened: ${JSON.stringify(calls().filter((c) => c.m === "chat.open").map((c) => [c.mac, c.p.id]))}`}</Text>
       <Text class="text-[1px] opacity-0">{`closed: ${closed().join(" ") || "-"}`}</Text>
       <Text class="text-[1px] opacity-0">{`vault: ${vaultHas()}`}</Text>
     </View>

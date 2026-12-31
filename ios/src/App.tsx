@@ -23,7 +23,7 @@ import { type } from "./ui/type";
 type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}` | `mac:${string}` | "waiting";
 
 const chatOf = (r: Route | undefined) => (r?.startsWith("chat:") ? r.slice(5) : undefined);
-/** Two routes to one chat: any Mac's Inbox, or an agent through another Mac. One that has stopped
+/** Two routes to one chat: any Mac's main chat, or an agent through another Mac. One that has stopped
  * working isn't the same as one that works. */
 const sameChat = (a: string | undefined, b: string | undefined) => !!a && !!b && !!agentOf(a) && draftKey(a) === draftKey(b) && !otherPath(a);
 
@@ -54,7 +54,7 @@ function Main() {
   const under = (r: Route | undefined) => {
     if (r === "waiting") return "Needs You";
     const id = r && r.includes(":") ? r.slice(5) : undefined;
-    return !id ? "Home" : r!.startsWith("crew:") ? "Workers" : isGeneral(id) ? "Inbox" : (agentOf(id)?.title ?? "Back");
+    return !id ? "Home" : r!.startsWith("crew:") ? "Workers" : isGeneral(id) ? "Shepherd" : (agentOf(id)?.title ?? "Back");
   };
   /** A way back, but for the chat beside the list: another row takes its place. Any other page has one. */
   const back = (r: Route) => (r === "home" || (wide() && stack.routes().length <= 2 && !!chatOf(r)) ? undefined : () => stack.pop());

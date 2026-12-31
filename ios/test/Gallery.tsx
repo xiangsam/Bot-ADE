@@ -6,8 +6,8 @@ import { installFakeMac } from "./fake-mac";
 
 installFakeMac({ paired: true, crowded: true });
 
-void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("../src/ui/Row"), import("../src/ui/Segmented"), import("../src/ui/type"), import("../src/ui/Icon"), import("../src/ui/Pick"), import("../src/screens/PromptCard"), import("../src/store"), import("../src/ui/theme")]).then(
-  ([kit, parts, row, { Segmented }, { type }, { Icon, ShepherdAvatar }, { PickList }, ask, store, { tint }]) => {
+void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("../src/ui/Row"), import("../src/ui/Segmented"), import("../src/ui/type"), import("../src/ui/Icon"), import("../src/ui/Pick"), import("../src/screens/PromptCard"), import("../src/store"), import("../src/ui/theme"), import("../src/ui/Decision")]).then(
+  ([kit, parts, row, { Segmented }, { type }, { Icon, ShepherdAvatar }, { PickList }, ask, store, { tint }, { Decision }]) => {
     const { Button, Section, NavRow, SwitchRow, InfoRow, ActionRow, Header } = kit;
     const { Banner, Bubble, Dot, Empty, SearchField, SmallButton, TextButton, Waiting } = parts;
     const none = () => {};
@@ -130,6 +130,7 @@ void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("..
             <View class="items-end gap-2 px-4">
               <Bubble text="Keep the old anchors." quote="Keep the old anchors, or drop them?" />
               <Bubble text="Then add a test" queued />
+              <Decision of="gallery:open" />
             </View>
           </Part>
           <Part name="Then the next">
