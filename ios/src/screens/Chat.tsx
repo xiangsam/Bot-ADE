@@ -323,6 +323,9 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
       <If when={it().kind === "assistant"}>
         <View class="px-4 py-1.5">
           <Markdown text={(it() as { text: string }).text} class={type.body} />
+          <If when={(it() as { summary?: true }).summary}>
+            <Text class={`${type.note} text-faint`}>Summary</Text>
+          </If>
           <If when={props.last}>
             <ReplyFoot item={it() as Extract<ChatItem, { kind: "assistant" }>} />
           </If>

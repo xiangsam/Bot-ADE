@@ -120,6 +120,29 @@ test("the Inbox: every thread's results as bubbles; a decision marked until read
   expect(app.texts().some((t) => t.startsWith("> "))).toBe(false);
 });
 
+test("the Inbox: scrolled, each row keeps whose words it has", async () => {
+  const app = await open("test/PairedHarness.tsx", { width: 390, height: 844 });
+  await app.press("label:Inbox, Inbox, Idle");
+  await app.waitFor("text:All quiet across your projects.");
+  await app.press("label:Play a mixed Inbox");
+  await app.waitFor("text:Line 59 of a mixed talk.");
+  const lines = () => app.texts().flatMap((t) => /^Line (\d+) of a mixed/.exec(t)?.[1] ?? []).map(Number);
+  const seen = new Set<number>();
+  const check = () => {
+    const all = [...new Set(lines())];
+    all.forEach((n) => seen.add(n));
+    // The user's own say so; the rest are replies, and what another thread said.
+    expect(all.filter((n) => app.shows(`label:/^You: Line ${n} of/`))).toEqual(all.filter((n) => n % 5 === 0 || n % 5 === 4));
+  };
+  check();
+  for (const by of [-700, -900, -1100, 800, 1300]) {
+    await app.scroll(`text:Line ${lines()[0]} of a mixed talk.`, by);
+    await app.wait(100);
+    check();
+  }
+  expect(seen.size > 25).toBe(true);
+});
+
 test("hand an agent over to Shepherd from its actions: the field locks until Take Over", async () => {
   const app = await open("test/PairedHarness.tsx", { platform: "macos", width: 390, height: 844 });
   await app.press("label:/^Agents(, needs you)?$/");

@@ -95,6 +95,18 @@ test("pi: messages, tools, stop reasons", () => {
   assert.equal(p.turnState, "done");
 });
 
+test("claude: what it said before a tool call, kept as a summary, is a message and not a thought", () => {
+  // (The start of a signature as Claude Code writes it: its kind, by name.)
+  const signed = (kind: string, rest = "") => Buffer.concat([Buffer.from([8, 4, 18, 91, 10, 17, 8, 36, 24, 2, 56, 1, 66, kind.length]), Buffer.from(kind), Buffer.from(rest)]).toString("base64");
+  const p = new ClaudeProjector();
+  const row = (uuid: string, block: object) => p.push(j({ type: "assistant", uuid, message: { id: "m1", role: "assistant", stop_reason: "tool_use", content: [block] } })).upserts;
+  assert.deepEqual(row("t", { type: "thinking", thinking: "Hmm, the narration can wait.", signature: signed("thinking", "\tnarration".padStart(80)) }).map((x) => [x.kind, (x as any).summary]), [["thinking", undefined]]);
+  const [said] = row("n", { type: "thinking", thinking: "The login test fails; I'm fixing it now.\n\n", signature: signed("narration") });
+  assert.deepEqual([said!.kind, (said as any).text, (said as any).summary], ["assistant", "The login test fails; I'm fixing it now.", true]);
+  // Not signed, or by an older Claude Code: a thought, as ever.
+  assert.equal(row("o", { type: "thinking", thinking: "Hm" })[0]!.kind, "thinking");
+});
+
 test("claude: a message queued while working shows as a user message", () => {
   const p = new ClaudeProjector();
   const u = p.push(j({ type: "attachment", uuid: "x1", attachment: { type: "queued_command", prompt: "also add tests", source_uuid: "s1", commandMode: "prompt" } }));
