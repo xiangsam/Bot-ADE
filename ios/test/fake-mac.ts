@@ -268,10 +268,21 @@ export class FakeMac implements MacLink {
     this.emit("chat.reset", { id: "bot1", items: this.chats.bot1, more: 0 });
   }
   /** Shepherd itself asks the user to choose. */
-  shepherdAsks() {
-    const items: ChatItem[] = [{ id: "r2", kind: "assistant", text: "Option A: tidy up today. Option B: leave it for Monday." }];
+  shepherdAsks(text = "Option A: tidy up today. Option B: leave it for Monday.") {
+    const items: ChatItem[] = [{ id: "r2", kind: "assistant", text }];
     this.chats.bot1 = [...this.chats.bot1, ...items];
     this.emit("chat.items", { id: "bot1", items });
+  }
+  /** A project's leader asks with options, as models write them; `more`: news came since. */
+  leaderAsks(more = false) {
+    const ts = new Date().toISOString();
+    const items: ChatItem[] = [
+      { id: "ch1", kind: "assistant", ts, text: "**Safari 登录已修好，还没合并**\n- 原因：缺少 `SameSite`\n\n**需要你拍板：现在合并吗？**\n- **方案 A**（推荐，改动最小）：现在合并 — 马上生效\n- **方案 B**：先不合并 — 等回调验证\n\n其余任务照常进行。" },
+      ...(more ? ([{ id: "ch2", kind: "user", ts, text: "[ADE] Worker “Fix” (1a2b3c4d, app) finished its turn." }, { id: "ch3", kind: "assistant", ts, text: "日志也清理好了。" }] as ChatItem[]) : []),
+    ];
+    this.chats.bot2 = items;
+    this.set("bot2", { state: "idle", asks: "bot2:ch1" });
+    this.emit("chat.reset", { id: "bot2", items, more: 0 });
   }
   #before: ChatItem[] = [];
   /** A main chat whose latest page is nearly all steps: what was said is on the two before it. */

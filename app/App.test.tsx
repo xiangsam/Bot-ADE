@@ -110,6 +110,10 @@ test("the empty window's composer takes pasted files and a long paste as attachm
   await app.paste(field, { uris: ["file:///tmp/ade-shots/two%20words.png"] });
   expect(app.texts()).toContain("two words.png");
   expect(app.value(field)).toBe("");
+  // A second one, with no name: both are numbered, and the first alone again isn't.
+  await app.paste(field, { uris: ["file:///tmp/ade-shots/image.png"] });
+  expect(app.texts()).toContain("Image 1 · two words.png");
+  await app.press("Remove Image 2");
   await app.press("Remove two words.png");
   expect(app.texts()).not.toContain("two words.png");
   await app.paste(field, { text: "line\n".repeat(7000) });
@@ -326,6 +330,21 @@ test("attachments: files follow the text as paths, images go apart for the CLI t
   ];
   expect(withAttachments("Look", list)).toEqual({ text: 'Look\n"/f/a b.pdf"', images: ["/f/shot.png"] });
   expect(withAttachments("", [list[1]])).toEqual({ text: "", images: ["/f/shot.png"] });
+});
+
+test("pictures on a message are numbered as the agent gets them; one with a name of its own keeps it", async () => {
+  const { attachmentNames, withAttachments } = await import("./src/store");
+  const pic = (key: number, name = "image.png", more = {}) => ({ key, name, path: `/f/${key}-${name}`, image: true, ...more });
+  const doc = { key: 9, name: "notes.txt", path: "/f/notes.txt", image: false };
+  const names = (l: any[]) => [...attachmentNames(l).values()];
+  expect(names([pic(1), doc, pic(2), pic(3, "login.png")])).toEqual(["Image 1", "notes.txt", "Image 2", "Image 3 · login.png"]);
+  // One taken off: the others count anew, as they are sent.
+  const left = [pic(2), pic(3, "login.png")];
+  expect(names(left)).toEqual(["Image 1", "Image 2 · login.png"]);
+  expect(withAttachments("", left).images).toEqual(["/f/2-image.png", "/f/3-login.png"]);
+  expect(names([pic(1)])).toEqual(["Image 1"]);
+  expect(names([pic(3, "login.png")])).toEqual(["login.png"]);
+  expect(names([{ ...doc, label: "Pasted text · 412 lines" }])).toEqual(["Pasted text · 412 lines"]);
 });
 
 test("changes: git diff output becomes files with status, counts and hunks", async () => {

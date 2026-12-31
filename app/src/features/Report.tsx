@@ -9,7 +9,7 @@ import { linkFolderFiles } from "../lib/filelinks";
 import { clockTime } from "../lib/format";
 import { tr } from "../lib/i18n";
 import { quoteOf, withQuote } from "../lib/quotes";
-import { answersIn, answerText, parseReport, pickedIn, reportOf, type Answer, type News, type Option, type Report } from "../lib/report";
+import { answersIn, answersOf as answersTo, answerText, optionName, parseReport, pickedIn, reportOf, type News, type Option, type Report } from "../lib/report";
 import { linkWorkers, workerOfNode, WORKER_EXTENSION } from "../lib/workerlinks";
 import { agentById, agentCalled, agentFolders, agentOffline, agents, chatOf, decisionMarks, decisionSetTo, focusComposer, goToItem, inboxTarget, inSight, letGo, markDecision, onTakenBack, openWebUrl, pendingSendsOf, pullRequestOf, queuedOf, removeQueued, replyQuoteOf, retryUnsent, sendMessage, setInboxTarget, setReplyQuote, showChanges, showWorker, threadKind, workerNames } from "../store";
 import { shownText as readText } from "../translate";
@@ -54,15 +54,8 @@ export function answerSent(thread: string, item: string, text: string, option?: 
   };
 }
 
-const known = new WeakMap<object, { marks: object; to: Map<string, Answer> }>();
-/** What was answered to each question of a thread, gone through once for each update. */
-function answersOf(thread: string): Map<string, Answer> {
-  const items = chatOf(thread);
-  const marks = decisionMarks();
-  let k = known.get(items);
-  if (!k || k.marks !== marks) known.set(items, (k = { marks, to: answersIn(items, (id) => (marks[`${thread}:${id}`] ?? 0) > 0) }));
-  return k.to;
-}
+/** What was answered to each question of a thread. */
+const answersOf = (thread: string) => answersTo(thread, chatOf(thread), decisionMarks());
 /** The question a message to a thread would answer, if any. */
 export const answering = (thread: string, text: string): string | undefined => {
   const marks = untracked(decisionMarks);
@@ -98,7 +91,7 @@ async function answer(thread: string, item: string, text: string, o: Option, opt
   // Chosen again: Shepherd may have begun on the first.
   const said = untracked(() => answersOf(thread).get(item))?.said;
   const was = said === undefined ? undefined : pickedIn(said, options);
-  const instead = !was || was.key === o.key ? "" : o.word === "Option" ? ` (instead of Option ${was.key})` : `（改选，之前是${was.word} ${was.key}）`;
+  const instead = !was || was.key === o.key ? "" : o.word === "Option" ? ` (instead of Option ${was.key})` : `（改选，之前是${optionName(was)}）`;
   const message = withQuote(later || at < 0 ? quoteFor(text) : undefined, answerText(o) + instead);
   // One that didn't get through gives way to this one, or Retry would send both.
   const lost = untracked(answers)[key];
@@ -234,7 +227,7 @@ function OptionRow(props: { o: Option; disabled: boolean; onPress: () => void })
       role="button"
       focusable
       disabled={props.disabled}
-      accessibilityLabel={`${props.o.word} ${props.o.key}${props.o.recommended ? `, ${tr("Recommended")}` : ""}: ${plain(props.o.title)}${props.o.detail ? `. ${plain(props.o.detail)}` : ""}`}
+      accessibilityLabel={`${optionName(props.o)}${props.o.recommended ? `, ${tr("Recommended")}` : ""}: ${plain(props.o.title)}${props.o.detail ? `. ${plain(props.o.detail)}` : ""}`}
       accessibilityHint={tr("Sends this answer")}
       onPress={props.onPress}
       class={`min-h-[36px] flex-row items-center gap-2.5 rounded-[8px] border px-2.5 py-1.5 transition-colors duration-150 ${props.o.recommended ? "border-primary/60" : "border-input"} hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50`}
@@ -294,6 +287,7 @@ function Ask(props: { thread: string; item: string; text: string; ask: NonNullab
       <If
         when={state().open}
         else={
+          <View class="gap-1">
           <View class="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
             <Text class="shrink text-[13px] leading-[19px] text-muted-foreground">{props.shown.question}</Text>
             <View class="shrink flex-row items-center gap-1.5">
@@ -305,6 +299,14 @@ function Ask(props: { thread: string; item: string; text: string; ask: NonNullab
                 <Text class="text-[12px] text-muted-foreground">{tr("Choose Again")}</Text>
               </View>
             </If>
+          </View>
+          {/* What it offered stays to be read. */}
+          <If when={picked()?.detail}>
+            <Text class="text-[12px] leading-[17px] text-muted-foreground">{plain(picked()!.detail!)}</Text>
+          </If>
+          <Each of={props.shown.options.filter((o) => o.key !== picked()?.key)} key={(o) => o.key}>
+            {(o) => <Text class="text-[12px] leading-[17px] text-muted-foreground">{`${o().key}: ${[plain(o().title), plain(o().detail ?? "")].filter(Boolean).join(" · ")}`}</Text>}
+          </Each>
           </View>
         }
       >
@@ -318,10 +320,13 @@ function Ask(props: { thread: string; item: string; text: string; ask: NonNullab
           {(o) => <OptionRow o={o()} disabled={blocked()} onPress={() => pick(o().key)} />}
         </Each>
         <If when={!blocked()} else={<Text class="text-[12px] text-muted-foreground">{tr("Answer the permission below first.")}</Text>}>
-          {/* (The main chat's card has Reply for it.) */}
-          <If when={!props.replies}>
-            <View class="-ml-1.5 flex-row"><Foot label={tr("Answer in Your Own Words")} onPress={ownWords} /></View>
-          </If>
+          <View class="-ml-1.5 flex-row items-center gap-1">
+            {/* (The main chat's card has Reply for it.) */}
+            <If when={!props.replies}>
+              <Foot label={tr("Answer in Your Own Words")} onPress={ownWords} />
+            </If>
+            <Foot label={tr("Mark as Answered")} onPress={() => markDecision(`${props.thread}:${props.item}`, true)} />
+          </View>
         </If>
       </If>
     </View>

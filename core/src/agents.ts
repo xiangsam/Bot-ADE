@@ -44,6 +44,7 @@ import { addProjectNote, dropProjectNotes, putProjectNotes, hasNotes, keepOldNot
 import { type Far, type FarAsk, type FarThread, isFar, type Mail, MAIL_MAX, mailFor, MEANT_MS, stale } from "./mail.ts";
 /** A thread on another computer, as notes and commands name it. */
 type FarName = { id: string; name: string; kind?: ThreadKind; project?: string };
+import { namesOption } from "./choice.ts";
 import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -6195,7 +6196,7 @@ export class AgentManager extends EventEmitter {
     for (const t of this.threadRefs()) {
       this.unshelve(t.s);
       for (const it of t.s.list()) {
-        if (it.kind !== "assistant" || !isDecisionRequest(it.text)) continue;
+        if (it.kind !== "assistant" || !(isDecisionRequest(it.text) || asksWithOptions(it))) continue;
         const key = `${t.id}:${it.id}`;
         if ((read[key] ?? 0) > 0) continue;
         out.push({ key, thread: t.kind === "general" ? "main" : t.kind === "project" ? t.project ?? t.title : t.title, title: t.kind === "general" ? "Shepherd" : t.title, text: snippet(it.text, 400), ts: it.ts });
@@ -6226,9 +6227,9 @@ export class AgentManager extends EventEmitter {
         last = false;
         const whole = stripInboxFeed(it.text);
         const said = whole.replace(/^> [^\n]*\n\n/, "");
-        if (/^\s*\[(ADE\]|From )/.test(whole) || /^\s*\//.test(said) || (/[?？]\s*$/.test(said) && !/^\s*(?:Option|方案|选项)\s*(?:[A-H]|[1-9])\s*[.,:;。，：；]/i.test(said))) continue;
+        if (/^\s*\[(ADE\]|From )/.test(whole) || /^\s*\//.test(said) || (/[?？]\s*$/.test(said) && !/^\s*(?:Option|方案|选项)\s*(?:[A-H]|[1-9]|[一二三四五六])\s*[.,:;。，：；]/i.test(said))) continue;
         // An answer that says to which: the ones before it may still wait. Other words end the search.
-        if (said === whole && !/^\s*(?:Option|方案|选项)\s*(?:[A-H]|[1-9])(?![A-Za-z0-9])/i.test(said)) return undefined;
+        if (said === whole && !namesOption(said.trim())) return undefined;
         if (said === whole) answered++;
         else quoted.push(whole.slice(2, whole.indexOf("\n")));
       } else if (it.kind === "assistant") {
@@ -6236,7 +6237,7 @@ export class AgentManager extends EventEmitter {
         const key = `${s.id}:${it.id}`;
         const to = quoted.findIndex((q) => quotes(q, it.text));
         if (to >= 0) quoted.splice(to, 1);
-        const asks = last ? isDecisionRequest(it.text) : asksWithOptions(it.text) && !(it.ts && Date.parse(it.ts) < since);
+        const asks = last ? isDecisionRequest(it.text) || asksWithOptions(it) : asksWithOptions(it) && !(it.ts && Date.parse(it.ts) < since);
         last = false;
         if (!asks) continue;
         const open = !((read[key] ?? 0) > 0);

@@ -705,6 +705,13 @@ test("a thread's question with options stays pointed out behind workers' news, u
   assert.equal(say(["assistant", ASK("one")], ["assistant", ASK("two")], ["user", "> one is done\n\nOption A: Merge"], ...NEWS), "i1");
   // What the app shows as no card: in a code block, without a colon, an option twice.
   for (const t of ["```\n" + ASK("one") + "\n```", "Needs your call: pick\nOption A is fast\nOption B is not", "Needs your call: pick\n- Option A: x\n- Option A: y", "Needs your call: pick\n```\nx\n```\n- Option A: x\n- Option B: y"]) assert.equal(say(["assistant", t], ...NEWS), undefined, t);
+  // However it is written, and as its last word too; nothing pressable, nothing to wait for.
+  for (const t of ["请选择部署环境：\nA. 测试环境\nB. 生产环境", "**需要你拍板：用哪个？**\n- **方案一**：缓存\n- **方案二**：队列"]) {
+    assert.equal(say(["assistant", t]), "i0", t);
+    assert.equal(say(["assistant", t], ...NEWS), "i0", t);
+    assert.ok(mgr.openDecisions().some((d: any) => d.key === `${general.id}:i0`), t);
+  }
+  assert.equal(say(["assistant", "**需要你拍板：用哪个？**\n- **方案一**：缓存\n- **方案二**：队列"], ["user", "方案一：缓存"], ...NEWS), undefined);
   // Old, or only words that sound like a question: not behind later news.
   assert.equal(say(["assistant", ASK("one"), "2020-01-01T00:00:00Z"], ...NEWS), undefined);
   assert.equal(say(["assistant", "Option A: ship now. Option B: wait."], ...NEWS), undefined);

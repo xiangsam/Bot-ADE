@@ -1,6 +1,8 @@
 // A Shepherd reply as a card: how it is taken apart (lib/report.ts), and how it shows and is answered.
 import { expect, open, test, type App } from "nsh/test";
 import { answersIn, newsRows, parseReport, pickedIn, shapeOf } from "./src/lib/report";
+import { choiceIn } from "./src/lib/choice";
+import { QUESTIONS } from "./test/fixtures/questions";
 import { inboxBubbles } from "./src/features/Inbox";
 import { glides } from "./src/ui/motion";
 import { noteWorker } from "./src/features/ChatView";
@@ -30,6 +32,99 @@ test("a reply is taken apart: outcome, facts, question, options; nothing is left
   // Not the shape: text as it is.
   for (const t of ["**Drafted.** It is in `letter.md`.", "Option A: ship today. Option B: wait.", "**Needs your call: which?**\n- **Option A**: only one", "Hello"]) expect(parseReport(t)?.ask).toBe(undefined);
   expect(parseReport("Hello")).toBe(undefined);
+});
+
+/** Letters and digits of a text, as a bag. */
+const bag = (t: string) => {
+  const m = new Map<string, number>();
+  for (const c of t.toLowerCase().match(/[\p{L}\p{N}]/gu) ?? []) m.set(c, (m.get(c) ?? 0) + 1);
+  return m;
+};
+test("replies as models write them: what each asks, and not a word of them lost", () => {
+  for (const [what, reply, asks, keys] of QUESTIONS) {
+    const r = parseReport(reply);
+    expect([what, r?.ask?.question, r?.ask?.options.map((o) => o.key).join("")]).toEqual([what, asks, keys]);
+    if (!r?.ask) continue;
+    const c = choiceIn(reply)!;
+    const options = r.ask.options.map((o) => `${o.word}${o.key} ${o.title} ${o.detail ?? ""}`).join("\n");
+    for (const [app, shown] of [
+      ["Mac", [r.headline, ...r.facts.map((f) => f.label + f.text), r.body, r.ask.question, options, r.after].join("\n")],
+      ["phone", [c.before, c.ask.question, options, c.after].join("\n")],
+    ]) {
+      const has = bag(shown!);
+      // (The bare words that ask, and "recommended", have a mark of their own on the card.)
+      const said = reply.replace(/(?:Needs your call|需要你拍板)(?=\s*(?:\*\*)?\s*(?:[:：]|$))|recommended|推荐/gim, "").replace(/^\s*\d+[.]/gm, "");
+      const lost = [...bag(said)].filter(([ch, n]) => (has.get(ch) ?? 0) < n).map(([ch]) => ch);
+      expect([what, app, lost.join("")]).toEqual([what, app, ""]);
+    }
+  }
+  for (const [note, is] of [["推荐", true], ["recommended, smallest", true], ["no longer recommended", false], ["不是很推荐", false], ["not recommended", false], ["改动不大，推荐", true]] as const) expect([note, !!parseReport(`Needs your call: which?\n- Option A (${note}): x\n- Option B: y`)!.ask!.options[0]!.recommended]).toEqual([note, is]);
+});
+
+test("what stands under the last option is said of it, as under the others", () => {
+  const of = (what: string) => parseReport(QUESTIONS.find(([w]) => w === what)![1])!;
+  expect(of("details under each").ask!.options.map((o) => o.detail)).toEqual(["快 占内存", "稳 要新服务"]);
+  expect(of("details under each").after).toBe("我建议方案二。");
+  expect(of("ruled out").ask!.options.map((o) => o.detail)).toEqual([undefined, undefined]);
+  expect(of("ruled out").after).toBe("Ruled out:\n- Option C: rewrite the login. Too long.");
+});
+
+test("a long or hostile reply takes no time", () => {
+  const at = Date.now();
+  for (const t of ["请确认：", "请确认：\n", "Needs your call: x\n- Option A (", "- Option A: x\nword\n", "Is it?\n- Option A: x\n", "Needs your call\n", "**", "- Option A: x\n- Option B: y\nWhich one?\n"]) parseReport(t.repeat(Math.floor(19_900 / t.length)));
+  pickedIn(" ".repeat(20_000) + "x", parseReport(ZH)!.ask!.options);
+  expect(Date.now() - at < 700).toBe(true);
+});
+
+test("a question is known however it is written: every option is a button", () => {
+  const H = "**已修好，还没合并**\n- 原因：缺少字段\n\n";
+  const Q = "**需要你拍板：现在合并吗？**\n";
+  const A = "- **方案 A**（推荐）：现在合并\n", B = "- **方案 B**：先不合并";
+  const same: Record<string, string> = {
+    "more in the brackets": Q + "- **方案 A**（推荐，改动最小）：现在合并\n" + B,
+    "no colon": "**需要你拍板**\n\n现在合并吗？\n" + A + B,
+    "a heading": "### 需要你拍板\n现在合并吗？\n\n" + A + B,
+    "other words": "**请选择：现在合并吗？**\n" + A + B,
+    "no such words": "现在合并吗？\n\n" + A + B,
+    "details in paragraphs": Q + "- **方案 A**（推荐）：现在合并\n\n  马上生效\n\n" + B,
+    "details on plain lines": Q + "**方案 A**（推荐）：现在合并\n马上生效\n\n**方案 B**：先不合并",
+    "headings": Q + "\n#### 方案 A（推荐）\n现在合并\n\n#### 方案 B：先不合并",
+    "letters": Q + "A. 现在合并（推荐）\nB. 先不合并",
+    "bold alone": Q + "- **方案 A** 现在合并（推荐）\n- **方案 B** 先不合并",
+  };
+  for (const [what, t] of Object.entries(same)) {
+    const r = parseReport(H + t);
+    expect([what, r?.headline, r?.ask?.question, r?.ask?.options.map((o) => `${o.word}${o.key} ${o.title}${o.recommended ? " *" : ""}`)]).toEqual([what, "已修好，还没合并", "现在合并吗？", ["方案A 现在合并 *", "方案B 先不合并"]]);
+  }
+  expect(parseReport(H + same["more in the brackets"])!.ask!.options[0]!.detail).toBe("改动最小");
+  expect(parseReport("**Needs your call: which?**\n- **Option A** (not recommended): x\n- **Option B**: y")!.ask!.options[0]).toEqual({ key: "A", word: "Option", title: "x", detail: "not recommended" });
+  // No question: a list of what was tried, an option in a sentence, one missing behind code.
+  for (const t of ["Tried both.\n- **Option A**: fast\n- **Option B**: small\n\nA won.", "Please confirm the date.\n1. Paid\n2. Sent", "**Needs your call: which?**\n- Option A: x\n- Option B: y\n```\nz\n```\n- Option C: z"]) expect([t, parseReport(t)?.ask]).toEqual([t, undefined]);
+  // Nothing is lost around it.
+  const all = choiceIn("Some words.\n\n**Needs your call: which?**\n- **Option A**: x\n- **Option B**: y\n\nMore words.")!;
+  expect([all.before, all.after]).toEqual(["Some words.", "More words."]);
+});
+
+test("an option typed by its letter is that option; other words that begin alike aren't", () => {
+  const o = parseReport(ZH)!.ask!.options;
+  for (const t of ["B", "b", " 选 B", "选B吧", "B，先通知我", "我选方案 B", "go with B", "B 方案", "B please"]) expect([t, pickedIn(t, o)?.key]).toEqual([t, "B"]);
+  const zh = parseReport("需要你拍板：用哪个？\n- 方案一：缓存\n- 方案二：队列")!.ask!.options;
+  for (const [t, key] of [["方案一", "一"], ["选方案二吧", "二"], ["方案一，先别上线", "一"], ["方案一直没跑通", undefined], ["方案一样的话就不用改了", undefined]] as const) expect([t, pickedIn(t, zh)?.key]).toEqual([t, key]);
+  for (const t of ["A new idea", "Build it", "A, B", "A，还有 B", "A: what does that change", "不选 A", "都行", "A few things first", "B站的数据呢", "I think A or B"]) expect([t, pickedIn(t, o)?.key]).toEqual([t, undefined]);
+});
+
+test("a question with more said after it in its turn, or beside a worker sent out, is a card all the same", async () => {
+  const app = await thread();
+  await app.press("label:Play a question, then more");
+  await app.waitFor("label:/^Option A, Recommended: Keep it/");
+  await app.waitFor("text:Noted it down.");
+  await wait(400);
+  await app.press("label:/^Option B: Drop it/");
+  await app.waitFor("text:You chose B: Drop it");
+  const u = (id: string, text: string) => ({ id, kind: "user" as const, text });
+  const ask = "**Needs your call: Keep it?**\n- **Option A**: Yes\n- **Option B**: No";
+  const b = inboxBubbles([{ id: "bot", title: "", general: true, working: true, items: [u("u", "Tidy up"), { id: "a", kind: "assistant", text: ask }, { id: "t", kind: "tool", name: "Bash", title: "x", status: "done" } as any, { id: "z", kind: "assistant", text: "Noted" }] }]) as any[];
+  expect(b.map((x) => !!x.whole)).toEqual([false, true, false]);
 });
 
 test("news of a worker: a line, a card, or text", () => {

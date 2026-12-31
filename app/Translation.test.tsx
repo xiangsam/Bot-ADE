@@ -295,9 +295,11 @@ test("Inbox: the answer goes to the thread it was written for, whatever is picke
   await app.waitFor("text:Noted, number 11.");
   await app.press("Do reply app");
   await app.waitFor("label:Cancel Reply");
+  await app.press("Do hold");
   await say(app, "同意");
   await app.waitFor("text:Translating to English…");
   await app.press("label:Reply >> nth=0");
+  await app.press("Do let go");
   await app.waitUntil(() => readout(app, "to").length === 1);
   expect(readout(app, "to")).toEqual(["bot-app"]);
   // The one picked since is still there, for the next message.
@@ -393,10 +395,12 @@ test("Inbox: a reply taken off and another begun while it is translated goes to 
   await app.waitFor("text:Noted, number 11.");
   await app.press("label:Reply >> nth=0");
   await app.waitFor("label:Cancel Reply");
+  await app.press("Do hold");
   await say(app, "同意");
   await app.waitFor("text:Translating to English…");
   await app.press("label:Cancel Reply");
   await app.press("Do reply app");
+  await app.press("Do let go");
   await app.waitUntil(() => readout(app, "to").length === 1);
   expect(readout(app, "to")).toEqual(["bot-app"]);
 });

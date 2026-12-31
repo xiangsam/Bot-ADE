@@ -2,6 +2,7 @@
 // (~/.ade/bot) with their instructions and notes, and drive ADE through the `ade` command, which
 // talks to this core over a socket. When a worker one dispatched finishes, fails or needs the user,
 // the core tells a thread with an "[ADE]" note typed into its terminal, as a person would.
+import { reportOf } from "./choice.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -161,9 +162,6 @@ export function isDecisionRequest(text: string | undefined): boolean {
   return STRONG_DECISION_RE.test(t);
 }
 
-/** A question put as Shepherd is told to put it (see "Telling the user"): with options to press. The app
- * shows it until it is answered, whatever comes after it. */
-const withOptions = new Map<string, boolean>();
 /** A quote of `reply` as the app makes them ("> its outcome", or the start of its text)? */
 export function quotes(quote: string, reply: string): boolean {
   const bare = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
@@ -172,35 +170,9 @@ export function quotes(quote: string, reply: string): boolean {
   const first = bare(start.split("\n", 1)[0]!);
   return !!q && (q === first || (q.length > first.length && bare(start).startsWith(q)));
 }
-export function asksWithOptions(text: string): boolean {
-  const hit = withOptions.get(text);
-  if (hit !== undefined) return hit;
-  if (withOptions.size > 2000) withOptions.clear();
-  // As the app's card reads it (app/src/lib/report.ts): outside code blocks, each option once and set off by
-  // a colon, dash or full stop.
-  const keys: string[] = [];
-  let code = false, asked = false, twice = false;
-  for (const l of text.split("\n")) {
-    if (/^[ \t]{0,8}(```|~~~)/.test(l)) {
-      if (asked) break;
-      code = !code;
-      continue;
-    }
-    if (code) continue;
-    if (!asked) {
-      asked = /^[ \t#*_]{0,12}(?:Needs your call|需要你(?:拍板|决定|决策|确认)|请拍板|待拍板)[ \t*_]{0,8}[:：]/i.test(l);
-      continue;
-    }
-    const m = /^[ \t]{0,8}(?:[-*+]|\d+[.)])?[ \t]{0,8}(?:\*\*|__)?(?:Option|方案|选项)[ \t]{0,4}([A-H]|[1-9])(?![A-Za-z0-9])[ \t*_]{0,8}(?:[(（][^)）\n]{1,16}[)）])?[ \t*_]{0,8}[:：.、—–-]/i.exec(l);
-    if (m) {
-      if (keys.includes(m[1]!.toUpperCase())) twice = true;
-      keys.push(m[1]!.toUpperCase());
-    } else if (keys.length && /^\S/.test(l)) break;
-  }
-  const asks = keys.length >= 2 && !twice;
-  withOptions.set(text, asks);
-  return asks;
-}
+/** A question with options to press, as the apps' card reads it (choice.ts). The app shows it until it is answered,
+ * whatever comes after it. */
+export const asksWithOptions = (reply: { text: string }): boolean => !!reportOf(reply)?.ask;
 
 /** Names that say nothing about a project: work with them stays in the Inbox. */
 const GENERIC_KEYS = new Set(["", "general", "inbox", "收件箱", "tmp", "temp", "private", "home", "users", "root", "workspace", "workspaces", "projects", "src", "bot", "scratch", ".ade", "shepherd"]);

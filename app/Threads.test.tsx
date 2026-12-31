@@ -69,12 +69,13 @@ test("the main chat marks its reply asking the user to decide until it is read",
   const app = await open("test/RemoteAgentHarness.tsx", OPTS);
   await app.waitFor("text:Port the parser");
   await app.press("Play round");
-  await app.waitFor("label:Needs your call. Mark as Read");
-  await app.press("label:Needs your call. Mark as Read");
-  await app.waitFor("label:Read. Mark as Needing Your Call");
+  await app.waitFor("label:/^Option A, Recommended: merge today/");
+  await app.press("label:Mark as Answered");
+  await app.waitFor("text:Answered");
+  expect(app.shows("label:/^Option A/")).toBe(false);
   expect(callList(app)).toContain("inbox.markDecision");
-  await app.press("label:Read. Mark as Needing Your Call");
-  await app.waitFor("label:Needs your call. Mark as Read");
+  await app.press("label:Choose Again");
+  await app.waitFor("label:/^Option A, Recommended: merge today/");
 });
 
 test("the main chat's feed of the other threads is left out of the user's bubble", async () => {

@@ -28,7 +28,7 @@ import { codeSpans, effortText, modelText } from "./Composer";
 import { isBoardItem } from "../lib/swarms";
 import { BoardNote } from "./Swarm";
 import { NewsLine, ReportBody } from "./Report";
-import { newsRows, shapeOf, type NewsRow } from "../lib/report";
+import { newsRows, reportOf, shapeOf, type NewsRow } from "../lib/report";
 import { agentCalled, botAgent, botThreads, openQuestion, stopAsk, selectedAgentId, agentFolders, shownState, steady, threadKind, agentById, agents, capsOf, chatOf, pendingSendsOf, userMarksOf, overgrown, trimToLatest, goToItem, matchSends, takenRowsOf, retryUnsent, type PendingSend, isSending, chatLoading, chatFull, CHAT_HELD_MAX, earlierCount, laterCount, loadEarlier, loadLater, reopenLatest, chatTextClass, chatWidthClass, workerNames, goesBack, rewindTo, rewindingTo, forkAgent, copyConversation, sendMessage, closeFind, jumpRequest, fileSetOf, showProjectFile, editQueued, removeQueued, sendQueuedNow, fullOutputOf, loadFullOutput, openFile, revealInFinder, findRequests, findStep, findText, isFindOpen, lastFindDirection, queuedOf, select, setFindText, setInSight, inTurn, toast, openSubagent, ownerOf, isRemote, agentOffline, machineName, machineStuckText, offlineText, fileUrl, showCopiedImage } from "../store";
 import { codeActions, followLink, linkMenu, type LinkPress } from "./links";
 import { blocksOfReply, findBlocks, replyNames } from "../lib/arch";
@@ -839,7 +839,7 @@ export function QueuedRow(props: { agentId: string; item: QueuedMessage; to: str
   );
 }
 
-function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind; reply?: Reply; news?: NewsRow }) {
+function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { kind: "assistant" }>; provider: string; find?: RowFind; reply?: Reply; news?: NewsRow; /** Something came after it. */ whole?: boolean }) {
   // Paths of the project's files become links that open in Shepherd's viewer (at the line, if given).
   // In a sub-agent's sheet the files are its agent's: its chat key starts with that agent's id.
   const owner = () => ownerOf(props.agent);
@@ -861,8 +861,8 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
   });
   const onLink = (e: LinkPress) => followLink(owner(), e, props.news?.news.short);
   // Shepherd's: a worker's news, or a question with options, as a card or a line (lib/report.ts), once
-  // the reply is whole. A find match shows in the text itself.
-  const shape = computed(() => (bot() && props.reply && !props.find?.ranges.length ? shapeOf(props.item(), props.news?.news) : undefined));
+  // the reply is whole; a question also when more was said after it in its turn. A find match shows in the text itself.
+  const shape = computed(() => (!bot() || props.find?.ranges.length ? undefined : props.reply ? shapeOf(props.item(), props.news?.news) : props.whole && reportOf(props.item())?.ask ? "card" : undefined));
   const stepsMenu = () => (props.news ? [{ label: expanded()[`steps:${props.item().id}`] ? tr("Hide Steps") : tr("Show Steps"), onSelect: () => toggle(`steps:${props.item().id}`) }] : []);
   // A routine that found nothing: a word, not a reply.
   const quiet = computed(() => bot() && isQuietReply(props.item().text));
@@ -1980,7 +1980,7 @@ export function findMatches(items: readonly ChatItem[], query: string): FindMatc
 type RowFind = { ranges: { start: number; end: number }[]; current: number | null; row: boolean; rowCurrent: boolean };
 
 const NO_CHECKS = new Map<number, QuietRow>();
-export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; first?: boolean; reply?: Reply; news?: NewsRow; checks?: QuietRow }) {
+export function Row(props: { agent: string; item: () => ChatItem; provider: string; find?: RowFind; fold?: Fold; endTs?: string; /** Something came after it. */ whole?: boolean; first?: boolean; reply?: Reply; news?: NewsRow; checks?: QuietRow }) {
   // Through computeds: the chat's folds and replies are worked out again on each streamed chunk,
   // but a row whose own fold or reply is the same object isn't touched.
   const fold = computed(() => props.fold);
@@ -2003,7 +2003,7 @@ export function Row(props: { agent: string; item: () => ChatItem; provider: stri
             {kind() === "user" ? (
               <UserRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "user" }>} find={props.find} />
             ) : kind() === "assistant" ? (
-              <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={reply()} news={news()} />
+              <AssistantRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "assistant" }>} provider={props.provider} find={props.find} reply={reply()} news={news()} whole={props.whole} />
             ) : kind() === "thinking" ? (
               <ThinkingRow agent={props.agent} item={props.item as () => Extract<ChatItem, { kind: "thinking" }>} endTs={props.endTs} />
             ) : kind() === "tool" ? (
@@ -2458,7 +2458,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
           </View>
         }
       >
-        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} first={index() === 0} reply={replies().get(index())} news={news().get(index())} checks={checks().get(index())} />}
+        {(item, index) => <Row agent={props.agentId} item={item} provider={agent()?.provider ?? "shell"} find={rowFinds().get(index())} fold={folds().get(index())} endTs={items()[index() + 1]?.ts} whole={index() < items().length - 1} first={index() === 0} reply={replies().get(index())} news={news().get(index())} checks={checks().get(index())} />}
       </List>
       <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
         <Presence when={pinnedBot()} rise={-6}>

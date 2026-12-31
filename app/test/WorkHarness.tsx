@@ -36,6 +36,7 @@ Promise.all([import("../src/store"), import("../src/features/Sidebar"), import("
           <Control label="Play send fails" run={() => (state.fail = { "agents.send": "failed" })} />
           <Control label="Play sends work" run={() => (state.fail = {})} />
           <Control label="Play many questions" run={play.manyQuestions} />
+          <Control label="Play a question, then more" run={() => play.askThenMore()} />
           <Control label="Play thread works" run={play.threadWorks} />
           <Control label="Play dream" run={() => (play.dream(), play.work())} />
           <Control label="Play waits" run={play.waits} />

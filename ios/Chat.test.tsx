@@ -12,6 +12,8 @@ async function openLogin(app: App) {
   await app.waitFor("label:Read src/login.tsx, done");
 }
 
+const json2 = (app: any, name: string) => JSON.parse(readout(app, name));
+
 test("open a chat: Markdown reply, a folded tool row that opens, what runs it", async () => {
   const app = await open("test/PairedHarness.tsx");
   await openLogin(app);
@@ -447,4 +449,105 @@ test("what a thread had looked into: a line while a worker looks, then the worke
   await app.waitUntil(() => !app.texts().some((t) => /^Look(ing|ed) into it/.test(t)));
   expect(app.texts().some((t) => t.includes("It polls every five seconds."))).toBe(true);
   expect(app.texts().some((t) => /\\[ADE\\]|finished its turn|othing to report/.test(t))).toBe(false);
+});
+
+test("a project's question has its options as buttons: a press answers it, Choose Again changes it", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play app asks");
+  await app.press("label:/^app, Project thread, Needs you/");
+  await app.waitFor("label:/^方案 A, Recommended: 现在合并. 改动最小 · 马上生效/");
+  // What it says around the question stays.
+  expect(app.texts().some((t) => t.includes("Safari 登录已修好"))).toBe(true);
+  expect(app.shows("text:其余任务照常进行。")).toBe(true);
+  expect(app.shows("label:Needs your call. Mark as Read")).toBe(true);
+  await app.wait(400);
+  await app.press("label:/^方案 A, Recommended/");
+  await app.waitFor("text:You chose A: 现在合并");
+  await app.waitUntil(() => json2(app, "sent").length === 1);
+  expect(json2(app, "sent")).toEqual([["Studio", "bot2", "方案 A：现在合并"]]);
+  await app.waitUntil(() => json2(app, "marked").length === 1);
+  expect(json2(app, "marked")).toEqual([["Studio", "bot2:ch1"]]);
+  expect(app.shows("label:/Mark as (Read|Needing)/")).toBe(false);
+  await app.press("label:Choose Again");
+  await app.waitFor("label:/^方案 B: 先不合并/");
+  await app.press("label:/^方案 B: 先不合并/");
+  await app.waitFor("text:You chose B: 先不合并");
+  await app.waitUntil(() => json2(app, "sent").length === 2);
+  expect(json2(app, "sent")[1][2]).toBe("> Safari 登录已修好，还没合并\n\n方案 B：先不合并（改选，之前是方案 A）");
+});
+
+test("answered after other news, the option quotes its question; typed as a letter, it is that option", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play app asks, then news");
+  await app.press("label:/^app, Project thread, Needs you/");
+  await app.waitFor("label:/^方案 B/");
+  await app.wait(400);
+  await app.press("label:/^方案 B/");
+  await app.waitUntil(() => json2(app, "sent").length === 1);
+  expect(json2(app, "sent")[0][2]).toBe("> Safari 登录已修好，还没合并\n\n方案 B：先不合并");
+  const typed = await open("test/PairedHarness.tsx");
+  await typed.waitFor("label:Connected to Studio");
+  await typed.press("Play app asks");
+  await typed.press("label:/^app, Project thread, Needs you/");
+  await typed.type("label:Message", "选 B 吧");
+  await typed.press("label:Send");
+  await typed.waitFor("text:You chose B: 先不合并");
+});
+
+test("an option that couldn't be sent gives the options back and says why; none can be pressed while the CLI asks or the Mac is away", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play app asks");
+  await app.press("label:/^app, Project thread, Needs you/");
+  await app.waitFor("label:/^方案 B/");
+  await app.wait(400);
+  await app.press("Play Studio loses sends");
+  await app.press("label:/^方案 B/");
+  await app.waitFor("text:/^Couldn't send to app/");
+  expect(app.enabled("label:/^方案 B/")).toBe(true);
+  expect(json2(app, "marked")).toEqual([]);
+  // Its agent begins on something else: the question was whole, and stays.
+  await app.press("Play app works");
+  await app.wait(200);
+  expect(app.enabled("label:/^方案 B/")).toBe(true);
+  await app.press("Play app is blocked");
+  await app.waitUntil(() => !app.enabled("label:/^方案 B/"));
+  await app.press("Play app asks");
+  await app.waitUntil(() => app.enabled("label:/^方案 B/"));
+  await app.press("Play offline");
+  await app.waitUntil(() => !app.enabled("label:/^方案 B/"));
+});
+
+test("an answer taken back out of the queue leaves the question waiting; one that is answered can still be read", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play app asks");
+  await app.press("label:/^app, Project thread, Needs you/");
+  await app.waitFor("label:/^方案 B/");
+  await app.wait(400);
+  await app.press("Play app works");
+  await app.press("label:/^方案 A, Recommended/");
+  await app.waitFor("text:You chose A: 现在合并");
+  // Both options, in full.
+  expect(app.shows("text:改动最小 · 马上生效")).toBe(true);
+  expect(app.shows("text:B: 先不合并 · 等回调验证")).toBe(true);
+  await app.waitUntil(() => app.shows("label:Edit") && app.enabled("label:Edit"));
+  await app.press("label:Edit");
+  await app.waitUntil(() => app.shows("label:/^方案 A, Recommended/"));
+  await app.waitUntil(() => json2(app, "marked").length === 2);
+  expect(app.shows("text:/^You chose/")).toBe(false);
+});
+
+test("Shepherd's own question in the main chat has buttons too", async () => {
+  const app = await open("test/PairedHarness.tsx");
+  await app.press("label:Shepherd, Main chat, Idle");
+  await app.press("Play Shepherd asks with options");
+  await app.waitFor("label:/^Option B: Leave it for Monday/");
+  await app.wait(400);
+  await app.press("label:/^Option B: Leave it for Monday/");
+  await app.waitFor("text:You chose B: Leave it for Monday");
+  await app.waitUntil(() => json2(app, "sent").length === 1);
+  expect(json2(app, "sent")).toEqual([["Studio", "bot1", "Option B: Leave it for Monday"]]);
 });
