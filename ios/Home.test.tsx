@@ -63,6 +63,8 @@ test("offline: the banner says so with Try Again, Send is off; back online on re
 test("gone for a moment, a Mac changes nothing on the page", async () => {
   const app = await open("test/PairedHarness.tsx");
   await app.waitFor("label:Connected to Studio");
+  // (A press waits for what moves: on a holiday, for all that falls past the page, and the moment would be over.)
+  await app.wait(5000);
   await app.press("Play offline");
   await app.wait(600);
   expect(app.shows("text:Studio is offline")).toBe(false);
