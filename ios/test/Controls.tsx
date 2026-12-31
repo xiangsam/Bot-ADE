@@ -71,6 +71,11 @@ export function Controls() {
       <Control label="Play a mixed main chat" run={() => fakes.Studio?.mixed()} />
       <Control label="Play Shepherd asks" run={() => fakes.Studio?.shepherdAsks()} />
       <Control label="Play Release notes asks" run={() => fakes.Studio?.set("bot3", { asks: "bot3:n1" })} />
+      <Control label="Play Shepherd asks with options" run={() => fakes.Studio?.shepherdAsks("Tidy up when?\n- Option A: Today\n- Option B: Leave it for Monday")} />
+      <Control label="Play app asks" run={() => fakes.Studio?.leaderAsks()} />
+      <Control label="Play app asks, then news" run={() => fakes.Studio?.leaderAsks(true)} />
+      <Control label="Play app works" run={() => fakes.Studio?.set("bot2", { state: "working" })} />
+      <Control label="Play app is blocked" run={() => fakes.Studio?.set("bot2", { state: "blocked" })} />
       <Control label="Play an old main chat" run={() => fakes.Studio?.old3()} />
       <Control label="Play an old main chat, and the link drops" run={() => (fakes.Studio?.flaky.add("chat.page"), fakes.Studio?.old3(), fakes.Studio?.goOffline())} />
       <Control label="Play an old main chat on both, Laptop silent" run={() => fakes.Laptop && (fakes.Laptop.silent.add("chat.page"), Object.values(fakes).forEach((m) => m?.old3()))} />

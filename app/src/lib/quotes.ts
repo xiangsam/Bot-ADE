@@ -1,6 +1,6 @@
 // A reply to one of Shepherd's messages carries what it answers, as a Markdown quote above the
 // text ("> the message's start…\n\nthe answer"): the bot reads it, and the chats show it as a
-// quote block, never as typed. ios/src/lib/quotes.ts is the same file.
+// quote block, never as typed. The phone keeps the same file (core/test/phone-copies.test.ts).
 import { TextView } from "nsh/base";
 
 /** How much of a message its quote keeps: about two lines in a bubble. */

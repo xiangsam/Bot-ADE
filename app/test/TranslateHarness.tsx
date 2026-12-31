@@ -16,6 +16,8 @@ const items: ChatItem[] = [
   { id: "r1", kind: "assistant", text: "I read `src/login.tsx` first.", ts: at(-50) },
   { id: "r2", kind: "assistant", text: "The cookie is **stale** after a restart.", ts: at(-40) },
 ];
+/** A message being sent stays untranslated. */
+let held = false;
 let up = false;
 let down = false;
 let file: { res: (v: unknown) => void; rej: (e: Error) => void } | undefined;
@@ -44,6 +46,8 @@ core.call = (async (m: string, p: any = {}) => {
     asks.update((l) => [...l, `${p.sent ? "send" : "read"} ${p.to}: ${p.text}`]);
     // A message being sent, long enough that a slow machine still sees it on its way.
     await new Promise((r) => setTimeout(r, p.sent ? 1500 : 400));
+    // Held by the test, until it lets go.
+    while (held && p.sent) await new Promise((r) => setTimeout(r, 50));
     if (p.text.includes("[down]") && !up) throw Object.assign(new Error("OpenRouter refused the API key."), { kind: "key" });
     if (p.text.includes("[hang]")) await new Promise(() => {});
     // As a model does: two ways to say it are the same in English, and English stays as it is.
@@ -126,6 +130,8 @@ Promise.all([import("../src/store"), import("../src/translate"), import("../src/
             <Control label="Do stream" run={stream} />
             <Control label="Do long" run={long} />
             <Control label="Do chinese" run={() => store.setSetting("language", "zh")} />
+            <Control label="Do hold" run={() => void (held = true)} />
+            <Control label="Do let go" run={() => void (held = false)} />
           </View>
           <View class="flex-1">{store.settingsWindow().open ? <SettingsView /> : store.selectedAgentId() ? <AgentView id={store.selectedAgentId()!} /> : <EmptyState />}</View>
         </View>

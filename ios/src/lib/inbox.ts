@@ -2,6 +2,7 @@
 // lib/decisions.ts and lib/workerlinks.ts keep the same rules): its own conversation as bubbles, the replies
 // that need the user's call, and the workers a reply names as links.
 import { splitAttached } from "./attached";
+import { reportOf } from "./choice";
 import { splitQuote } from "./quotes";
 import { stripFeed } from "./format";
 import { dreamtOf, foldDreams } from "./dreams";
@@ -116,7 +117,7 @@ export type InboxBubble =
   | { kind: "dream"; key: string; thread: string; place?: string; text: string; live: boolean; ts?: string }
   /** What another thread handed to this one. */
   | { kind: "passed"; key: string; thread: string; place?: string; text: string; name: string; ts?: string }
-  | { kind: "reply"; key: string; thread: string; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true };
+  | { kind: "reply"; key: string; thread: string; place?: string; text: string; workers: string[]; tag?: string; ts?: string; decision?: true; /** Its text is all there: something came after it, or its turn is over. */ whole?: true };
 
 const fromPrefix = /^\[From (?:the Inbox|the main chat|“[^”]*”)\]\s*/;
 
@@ -128,6 +129,8 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     let workers: string[] = [];
     let tag: string | undefined;
     let n = 0;
+    /** The latest reply: whole once anything follows it. */
+    let said: Extract<InboxBubble, { kind: "reply" }> | undefined;
     const push = (b: InboxBubble) => {
       const t = b.ts ? Date.parse(b.ts) : NaN;
       last = Number.isFinite(t) ? Math.max(last, t) : last;
@@ -135,6 +138,8 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
     };
     const base = { thread: src.id, ...(src.place ? { place: src.place } : {}) };
     for (const it of foldFound(foldDreams(src.items, !!src.working))) {
+      if (said) said.whole = true;
+      said = undefined;
       if (it.kind === "user") {
         const dreamt = dreamtOf(it);
         if (dreamt) {
@@ -159,16 +164,16 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           push({ kind: "passed", key: `${src.id}:${it.id}`, ...base, text: passed.text, name: passed.name, ts: it.ts });
           continue;
         }
-        const { quote, text: said } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images);
+        const { quote, text: typed } = splitQuote(stripFeed(it.text).replace(fromPrefix, ""), !!it.images);
         // The files sent with it: chips, not their paths (see attached.ts).
-        const { text, files } = splitAttached(said);
+        const { text, files } = splitAttached(typed);
         const attached = it.images ?? 0;
         if (!text.trim() && !files.length && !attached) continue;
         tag = undefined;
         push({ kind: "user", key: `${src.id}:${it.id}`, ...base, text, ...(quote ? { quote } : {}), ...(files.length ? { files } : {}), ...(attached ? { attached } : {}), ts: it.ts });
       } else if (it.kind === "assistant") {
         if (!it.text?.trim()) continue;
-        push({ kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) });
+        push((said = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(tag ? { tag } : {}), ts: it.ts, ...(isDecisionRequest(it.text) || reportOf(it)?.ask ? { decision: true as const } : {}) }));
         workers = [];
         tag = undefined;
       } else if (it.kind === "tool") {
@@ -177,6 +182,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
         if (w && !workers.includes(w)) workers = [...workers, w];
       }
     }
+    if (said && !src.working) said.whole = true;
     if (workers.length) push({ kind: "reply", key: `${src.id}:workers`, ...base, text: "", workers });
   });
   all.sort((x, y) => x.at - y.at || x.src - y.src || x.n - y.n);

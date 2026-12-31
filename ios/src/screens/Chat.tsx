@@ -4,6 +4,7 @@
 import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, List, safeArea, signal, Text, untracked, View, type InputRef } from "nsh";
 import { Input, MenuButton } from "nsh/base";
 import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
+import { choiceIn } from "../lib/choice";
 import { dreamtOf, foldDreams } from "../lib/dreams";
 import { foldFound, foundIn, looksOf } from "../lib/looks";
 import { passedBy, passedHead, passedNote } from "../lib/passed";
@@ -19,6 +20,7 @@ import { BottomFade, TopFade } from "../ui/Fade";
 import { tapRefused, tapSent } from "../platform/haptics";
 import { CrewPane, CrewStrip } from "./Crew";
 import { NextWaiting, PromptCard } from "./PromptCard";
+import { Choice, choiceOpen } from "../ui/Choice";
 import { Decision } from "../ui/Decision";
 import { DiffView, Output } from "../ui/Diff";
 import { FileChips } from "../ui/Files";
@@ -180,7 +182,7 @@ function ThinkingRow(props: { chat: string; item: () => Extract<ChatItem, { kind
 }
 
 /** A row of the chat: itself, or in a folded stretch the line over its steps and those that show. */
-function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Folded; ends: () => ReadonlySet<string>; onOpen?: (id: string) => void }) {
+function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Folded; ends: () => ReadonlySet<string>; /** The reply that may still grow. */ growing: () => string | undefined; onOpen?: (id: string) => void }) {
   // Computeds: the folds are worked out again on each streamed chunk, and a row whose own didn't change isn't drawn again.
   const at = computed(() => props.folded().of.get(props.item().id));
   const head = computed(() => !!at()?.head);
@@ -192,7 +194,7 @@ function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Fold
         <FoldRow chat={props.chat} fold={at()!.fold} />
       </If>
       <If when={!bare()}>
-        <If when={inside()} else={<Item chat={props.chat} item={props.item} last={props.ends().has(props.item().id)} onOpen={props.onOpen} />}>
+        <If when={inside()} else={<Item chat={props.chat} item={props.item} last={props.ends().has(props.item().id)} growing={props.growing() === props.item().id} onOpen={props.onOpen} />}>
           {/* Under the line, on a rule from its glyph. */}
           <View class="ml-6 border-l border-line">
             <Item chat={props.chat} item={props.item} />
@@ -269,7 +271,7 @@ function ReplyFoot(props: { item: Extract<ChatItem, { kind: "assistant" }>; deci
   );
 }
 
-function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last reply. */ last?: boolean; onOpen?: (id: string) => void }) {
+function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last reply. */ last?: boolean; /** More of it may come. */ growing?: boolean; onOpen?: (id: string) => void }) {
   const it = () => props.item();
   /** Another thread's words, in one of Shepherd's chats. */
   const passed = () => (it().kind === "user" && agentOf(props.chat)?.role === "bot" ? passedNote((it() as { text: string }).text) : undefined);
@@ -279,8 +281,12 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
     const a = agentOf(props.chat);
     if (a?.role !== "bot" || it().kind !== "assistant") return undefined;
     const key = `${props.chat}:${it().id}`;
+    // (One answered by its option says so itself.)
+    if (choice() && choiceOpen(props.chat, it().id, (it() as { text: string }).text) === false) return undefined;
     return a.asks?.endsWith(`:${it().id}`) || isDecisionRead(key) ? key : undefined;
   };
+  /** One of Shepherd's threads asks with options: they are buttons, once the reply is whole. */
+  const choice = () => it().kind === "assistant" && !props.growing && agentOf(props.chat)?.role === "bot" && !!choiceIn((it() as { text: string }).text);
   // The user's message, the one it answers apart.
   const said = () => splitQuote((it() as { text?: string }).text ?? "", !!(it() as { images?: number }).images);
   return (
@@ -335,7 +341,9 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
       </If>
       <If when={it().kind === "assistant"}>
         <View class="px-4 py-1.5">
-          <Markdown text={(it() as { text: string }).text} class={type.body} />
+          <If when={choice()} else={<Markdown text={(it() as { text: string }).text} class={type.body} />}>
+            <Choice thread={props.chat} item={it().id} text={(it() as { text: string }).text} said={(text) => <Markdown text={text} class={type.body} />} />
+          </If>
           <If when={(it() as { summary?: true }).summary}>
             <Text class={`${type.note} text-faint`}>Summary</Text>
           </If>
@@ -695,6 +703,15 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     }
     return out;
   });
+  // (One that was whole stays so as the next turn begins: its agent works before the message that started it is here.)
+  let whole = "";
+  const growing = computed(() => {
+    const it = items().at(-1);
+    if (it?.kind !== "assistant") return undefined;
+    const now = `${it.id}:${it.text.length}`;
+    if (agent()?.state !== "working" && agent()?.state !== "starting") whole = now;
+    return whole === now ? undefined : it.id;
+  });
   const latest = createLatest();
   const inboxLatest = createLatest();
   let field: InputRef | undefined;
@@ -918,7 +935,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
           </View>
         }
       >
-        {(it) => <ChatRow chat={props.id} item={it} folded={folded} ends={ends} onOpen={props.onOpen} />}
+        {(it) => <ChatRow chat={props.id} item={it} folded={folded} ends={ends} growing={growing} onOpen={props.onOpen} />}
       </List>
       <Latest of={latest} />
       </If>

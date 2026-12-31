@@ -31,6 +31,7 @@ import { shownState,
   offlineCue,
   capsOf,
   attachData,
+  attachmentNames,
   attachmentsOf,
   agentById,
   chatOf,
@@ -1714,6 +1715,7 @@ export function EndedBar(props: { agent: Agent }) {
 /** The files a message will carry, each with its remove button (a spinner until it has a path). */
 export function AttachmentChips(props: { id: string; class?: string }) {
   const files = () => attachmentsOf(props.id);
+  const names = computed(() => attachmentNames(files()));
   return (
       <If when={files().length > 0}>
         <View class={`flex-row flex-wrap gap-1.5 px-3 pb-0.5 pt-2.5 ${props.class ?? ""}`}>
@@ -1722,7 +1724,7 @@ export function AttachmentChips(props: { id: string; class?: string }) {
               <View class="h-[26px] flex-row items-center gap-1.5 rounded-[8px] bg-selection pl-2 pr-1">
                 {f().path ? <Icon name={f().image ? "image" : "doc"} size={13} tint={tint("muted-foreground")} /> : <Spinner size={11} />}
                 <Text class="max-w-[180px] text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-                  {f().label ?? f().name}
+                  {names().get(f().key) ?? f().name}
                 </Text>
                 {/* A large file on its way to another machine. */}
                 <If when={f().progress != null}>
@@ -1730,7 +1732,7 @@ export function AttachmentChips(props: { id: string; class?: string }) {
                 </If>
                 <BaseButton
                   onPress={() => removeAttachment(props.id, f().key)}
-                  accessibilityLabel={`Remove ${f().label ?? f().name}`}
+                  accessibilityLabel={`Remove ${names().get(f().key) ?? f().name}`}
                   class="h-[18px] w-[18px] items-center justify-center rounded-[4px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <Icon name="close" size={10} tint={tint("muted-foreground")} />

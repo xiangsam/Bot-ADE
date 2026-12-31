@@ -389,6 +389,20 @@ export const sidebarFilter = () => filter();
 export const toastList = () => toasts();
 export const projects = () => recentProjects();
 export const attachmentsOf = (id: string) => attachments()[id] ?? [];
+/** What a pasted picture is called when its name says nothing. */
+const UNNAMED = /^(?:pasted[ -]?)?image(?:[ -]?\d+)?\.\w+$/i;
+/** What each file's chip says. Pictures are numbered as the agent gets them, so "image 2" in the message is the same one
+ * for both; the only one keeps its name alone, if it has one. */
+export function attachmentNames(list: readonly Attachment[]): Map<number, string> {
+  const pictures = list.filter((a) => a.image);
+  return new Map(
+    list.map((a) => {
+      const name = a.label ?? (a.image && UNNAMED.test(a.name) ? "" : a.name);
+      if (!a.image || (name && pictures.length < 2)) return [a.key, name];
+      return [a.key, [tr("Image %{n}", { n: pictures.indexOf(a) + 1 }), name].filter(Boolean).join(" · ")];
+    }),
+  );
+}
 /** A window too small for the sidebar, the chat and the side pane on screen: the sidebar gives way. */
 const sidebarGivesWay = () => !sidebarKept() && paneOnScreen() && (windowState()?.contentBounds.size.width ?? 1280) - sidebarWidth() < CHAT_MIN + PANE_MIN;
 export const isSidebarShown = () => sidebarShown() && !sidebarGivesWay();

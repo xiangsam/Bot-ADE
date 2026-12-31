@@ -1026,6 +1026,17 @@ export const play = {
     emit("agents", { agents: state.agents, full: true });
     for (const id of ["bot-app", "bot"]) emit("chat.reset", { id, items: CHATS[id] });
   },
+  /** #app asks, notes something down, and says so: the question isn't its last word. */
+  askThenMore() {
+    const ts = new Date().toISOString();
+    CHATS["bot-app"] = [
+      { id: "am-u", kind: "user", text: "Look at the old flag", ts },
+      { id: "am-q", kind: "assistant", text: "**The flag is unused**\n\n**Needs your call: keep it?**\n- **Option A** (recommended, nothing breaks): Keep it\n- **Option B**: Drop it", ts },
+      { id: "am-t", kind: "tool", name: "Bash", title: "Note it", detail: "true", status: "done", ts },
+      { id: "am-z", kind: "assistant", text: "Noted it down.", ts },
+    ] as any;
+    emit("chat.reset", { id: "bot-app", items: CHATS["bot-app"] });
+  },
   /** Three questions, and much said since. */
   manyQuestions() {
     const ts = new Date().toISOString();

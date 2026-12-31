@@ -4,12 +4,14 @@
 // a row each on Home. Reply on a bubble quotes it. With several Macs each one's Shepherd is here, and each
 // bubble says which Mac it came from.
 import { cleanup, computed, effect, List, Text, untracked, View } from "nsh";
+import { choiceIn } from "../lib/choice";
 import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
 import { agentOf, agentsById, chatLoading, chatMore, chats, followFeeds, generals, inboxDraftTo, inboxTarget, isDecisionRead, loadEarlier, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, type ThreadRow, threadPlace, workerWith } from "../store";
 import { IconButton } from "../ui/kit";
+import { Choice, choiceOpen, pressed } from "../ui/Choice";
 import { Decision } from "../ui/Decision";
 import { Bubble, Dot, DreamNote, PassedCard, SmallButton, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
@@ -211,6 +213,26 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
   // A reply names workers as its own Mac does: matched among that Mac's, by the ids it knows.
   const mac = () => macOf(props.b.thread);
   const named = () => props.workers.filter((w) => macOf(w.id) === mac()).map((w) => ({ ...w, id: ownId(w.id) }));
+  const item = () => props.b.key.slice(props.b.thread.length + 1);
+  /** With options, all of it there. (One pressed stays so while Shepherd begins on it.) */
+  const asks = () => (!!props.b.whole || pressed(props.b.key)) && !!choiceIn(props.b.text);
+  const Said = (p: { text: string }) => (
+      <Markdown
+        text={linkWorkers(p.text, named())}
+        extensions={[WORKER_EXTENSION]}
+        renderCustom={(n) => {
+          const own = workerOfNode(n);
+          if (!own) return <Text>{n.text ?? ""}</Text>;
+          const w = appId(mac(), own);
+          return (
+            <View role="button" accessibilityLabel={`Worker ${worker(w)?.title ?? ""}. Open`} onPress={() => worker(w) && props.onOpen(w)} hitSlop={{ top: 11, bottom: 11 }} class="mx-[1px] max-w-[220px] flex-row items-center self-center rounded-full border border-line bg-well px-2 hover:bg-hover active:bg-pressed">
+              <Text class={`${type.second} shrink text-foreground`} style={{ numberOfLines: 1 }}>{worker(w)?.title ?? own.slice(0, 8)}</Text>
+            </View>
+          );
+        }}
+        class={type.body}
+      />
+  );
   return (
     <View class="px-4 py-1">
       <View class="gap-2 rounded-[20px] border border-line bg-card px-4 py-3">
@@ -223,21 +245,9 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
           </View>
         </If>
         <If when={props.b.text}>
-          <Markdown
-            text={linkWorkers(props.b.text, named())}
-            extensions={[WORKER_EXTENSION]}
-            renderCustom={(n) => {
-              const own = workerOfNode(n);
-              if (!own) return <Text>{n.text ?? ""}</Text>;
-              const w = appId(mac(), own);
-              return (
-                <View role="button" accessibilityLabel={`Worker ${worker(w)?.title ?? ""}. Open`} onPress={() => worker(w) && props.onOpen(w)} hitSlop={{ top: 11, bottom: 11 }} class="mx-[1px] max-w-[220px] flex-row items-center self-center rounded-full border border-line bg-well px-2 hover:bg-hover active:bg-pressed">
-                  <Text class={`${type.second} shrink text-foreground`} style={{ numberOfLines: 1 }}>{worker(w)?.title ?? own.slice(0, 8)}</Text>
-                </View>
-              );
-            }}
-            class={type.body}
-          />
+          <If when={asks()} else={<Said text={props.b.text} />}>
+            <Choice thread={props.b.thread} item={item()} text={props.b.text} said={(text) => <Said text={text} />} />
+          </If>
         </If>
         <Each of={props.b.workers} key={(w) => w}>
           {(w) => <WorkerLine a={worker(w())} onOpen={() => props.onOpen(w())} />}
@@ -245,7 +255,8 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; worker
         <If when={props.b.text}>
           <View class={`-mb-2 flex-row items-center justify-between ${props.b.decision || props.b.ts ? "border-t border-line" : "-mt-1"}`}>
             <View class="flex-row items-center gap-2">
-              <If when={props.b.decision}>
+              {/* (One answered by its option says so itself.) */}
+              <If when={props.b.decision && !(asks() && choiceOpen(props.b.thread, item(), props.b.text) === false)}>
                 <Decision of={props.b.key} />
               </If>
               <Text class={`${type.note} text-faint`}>{clockTime(props.b.ts) ?? ""}</Text>

@@ -1483,10 +1483,13 @@ async function once<T>(what: string, go: (mid: string) => Promise<T>): Promise<T
   if (making === mine) making = undefined;
   return r;
 }
+/** Told of each message taken back before it went. */
+export const onTakenBack = new Set<(id: string, text: string) => void>();
 /** A queued message back into the field, over nothing that is typed there. */
 export async function editQueued(id: string, q: { key: string; text: string }) {
   if (untracked(() => draftOf(id)).trim()) return toast("Send or clear your message first.");
   if ((await change("Couldn't take the message back", id, (api) => api.unqueue(id, q.key))) === undefined) return;
+  onTakenBack.forEach((f) => f(id, q.text));
   if (!untracked(() => draftOf(id)).trim()) setDraft(id, q.text);
 }
 export const sendQueuedNow = (id: string, q: { key: string }) => change("Couldn't send it now", id, (api) => api.sendQueued(id, q.key));

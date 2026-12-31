@@ -774,6 +774,7 @@ const ZH: Record<string, string> = {
   "1 question waits for you: %{q}": "1 个问题等你决定：%{q}",
   "%{n} questions wait for you: %{q}": "%{n} 个问题等你决定：%{q}",
   "Mark as Answered": "标记为已处理",
+  "Image %{n}": "图片 %{n}",
   "Waits for an answer": "等待回答",
   "%{name}: open the worker": "%{name}：打开 worker",
   "Sends this answer": "发送这个回答",

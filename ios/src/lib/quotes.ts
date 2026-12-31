@@ -1,6 +1,6 @@
 // A reply to one of Shepherd's messages carries what it answers, as a Markdown quote above the
 // text ("> the message's start…\n\nthe answer"): the bot reads it, and the chats show it as a
-// quote block, never as typed. app/src/lib/quotes.ts is the same file.
+// quote block, never as typed. The phone keeps the same file (core/test/phone-copies.test.ts).
 import { TextView } from "nsh/base";
 
 /** How much of a message its quote keeps: about two lines in a bubble. */
@@ -45,3 +45,14 @@ export function splitQuote(text: string, alone = false): { quote?: string; text:
 
 /** The message as it is sent: the quote above the text. */
 export const withQuote = (quote: string | undefined, text: string) => (quote ? `> ${quote}\n\n${text}` : text);
+
+/** The item a reply's quote came from: the nearest one before `before` that says it. */
+export function quotedIn(items: readonly { id: string; kind: string; text?: string }[], quote: string, before = items.length): string | undefined {
+  const start = quote.replace(/…$/, "").trimEnd();
+  if (!start) return undefined;
+  for (let i = Math.min(before, items.length) - 1; i >= 0; i--) {
+    const it = items[i];
+    if ((it.kind === "assistant" || it.kind === "user") && it.text && (it.kind === "user" ? quoteOf(splitQuote(it.text).text) : quoteOf(it.text)).startsWith(start)) return it.id;
+  }
+  return undefined;
+}

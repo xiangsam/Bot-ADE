@@ -17,7 +17,7 @@ import { QuietChecks, RoutineCard } from "./BotHub";
 import { keptIn, type Kept } from "../lib/kept";
 import { KeptLine } from "./Kept";
 import { isDecisionRequest } from "../lib/decisions";
-import { newsOf, shapeOf, type News } from "../lib/report";
+import { newsOf, reportOf, shapeOf, type News } from "../lib/report";
 import { NewsLine, quoteFor, ReportBody } from "./Report";
 import { splitAttached } from "../lib/attached";
 import { quotedIn, quoteOf, splitQuote } from "../lib/quotes";
@@ -48,7 +48,7 @@ export type InboxBubble =
   | { kind: "found"; key: string; thread: string; title: string; general: boolean; text: string; found: Found; ts?: string }
   /** Another thread's words, typed in for it. */
   | { kind: "passed"; key: string; thread: string; title: string; general: boolean; text: string; name: string; ts?: string }
-  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; /** What it passed to other threads in this turn. */ passes?: PassedOn[]; /** Routines made or changed in this turn. */ routines?: Made[]; /** What was written down of the user in it. */ kept?: Kept[]; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Ends a turn that is over: nothing more comes to it. */ whole?: true };
+  | { kind: "reply"; key: string; thread: string; title: string; general: boolean; text: string; /** What it passed to other threads in this turn. */ passes?: PassedOn[]; /** Routines made or changed in this turn. */ routines?: Made[]; /** What was written down of the user in it. */ kept?: Kept[]; workers: string[]; /** Questions put to other threads in this turn. */ asks?: Asked[]; tag?: string; /** The thread whose answer brought it. */ from?: { name: string; thread?: string }; ts?: string; decision?: true; news?: News; /** Its text is all there: something came after it, or its turn is over. */ whole?: true };
 
 /** A message the core typed for a thread ("[From the Inbox] …"), as the user wrote it. */
 const MOVING = /^\s*\[ADE\] Your notes move/;
@@ -92,6 +92,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
       news = last_ = undefined;
     };
     for (const it of foldFound(foldDreams(src.items, !!src.working))) {
+      if (last_) last_.whole = true;
       if (it.kind === "user") {
         // Its turn ended with nothing said: what it asked isn't the next reply's.
         if (asks.length || passes.length || routines.length || kept.length) push({ kind: "reply", key: `${src.id}:${it.id}:asks`, ...base, text: "", workers: [], ...(routines.length ? { routines } : {}), ...(kept.length ? { kept } : {}), ...(asks.length ? { asks } : {}), ...(passes.length ? { passes } : {}) });
@@ -164,7 +165,7 @@ export function inboxBubbles(sources: readonly InboxSource[]): InboxBubble[] {
           continue;
         }
         lastItem = it;
-        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(routines.length ? { routines } : {}), ...(kept.length ? { kept } : {}), ...(asks.length ? { asks } : {}), ...(passes.length ? { passes } : {}), ...(tag ? { tag } : {}), ...(from ? { from } : {}), ts: it.ts, ...(isDecisionRequest(it.text) ? { decision: true as const } : {}) }));
+        push((last_ = { kind: "reply", key: `${src.id}:${it.id}`, ...base, text: it.text, workers, ...(routines.length ? { routines } : {}), ...(kept.length ? { kept } : {}), ...(asks.length ? { asks } : {}), ...(passes.length ? { passes } : {}), ...(tag ? { tag } : {}), ...(from ? { from } : {}), ts: it.ts, ...(isDecisionRequest(it.text) || reportOf(it)?.ask ? { decision: true as const } : {}) }));
         workers = [];
         asks = [];
         passes = [];
@@ -517,8 +518,36 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
       </View>
     </View>
   );
+  const more = () => props.b.workers.length > 0 || !!props.b.routines?.length || !!props.b.kept?.length || !!props.b.passes?.length;
+  /** What it did besides: workers sent out, routines, what it wrote down, what it passed on. */
+  const Extras = () => (
+    <>
+      <If when={props.b.workers.length}>
+        <View class="gap-0.5 border-t border-line pt-1.5">
+          <Each of={props.b.workers} key={(w) => w}>
+            {(w) => <WorkerLine id={w()} />}
+          </Each>
+        </View>
+      </If>
+      <If when={props.b.routines?.length}>
+        <View class={`gap-0.5 ${props.b.text ? "border-t border-line pt-1.5" : ""}`}>
+          <Each of={props.b.routines!} key={(r) => r.id}>{(r) => <RoutineCard made={r()} here={props.b.thread} />}</Each>
+        </View>
+      </If>
+      <If when={props.b.kept?.length}>
+        <View class={props.b.text ? "border-t border-line pt-1" : ""}>
+          <Each of={props.b.kept!} key={(k) => k.id}>{(k) => <KeptLine kept={k()} />}</Each>
+        </View>
+      </If>
+      <If when={props.b.passes?.length}>
+        <View class={props.b.text ? "border-t border-line pt-1" : ""}>
+          <Each of={props.b.passes!} key="index">{(p) => <PassedLine on={p()} />}</Each>
+        </View>
+      </If>
+    </>
+  );
   return (
-    <If when={!shape() || props.b.workers.length > 0 || !!props.b.routines?.length || !!props.b.kept?.length || !!props.b.passes?.length} else={
+    <If when={!shape() || (shape() === "line" && more())} else={
       <If when={shape() === "card" || !!props.b.asks?.length} else={<NewsLine thread={props.b.thread} text={readText(props.b.key, props.b.text)} news={props.b.news!} ts={props.b.ts} onLink={onLink} />}>
         <View class={`overflow-hidden rounded-[14px] border ${replying() ? "border-primary" : "border-border"} bg-card`}>
           <Flash id={props.b.key} />
@@ -527,7 +556,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
               <FromTag b={props.b} />
             </View>
           </If>
-          <ReportBody thread={props.b.thread} item={item()} text={props.b.text} news={props.b.news} under={!!props.b.from} ts={props.b.ts} onLink={onLink} before={props.b.asks?.length ? <View class="px-3.5 pb-1"><AsksPart asks={props.b.asks!} /></View> : undefined} end={end()} />
+          <ReportBody thread={props.b.thread} item={item()} text={props.b.text} news={props.b.news} under={!!props.b.from} ts={props.b.ts} onLink={onLink} before={props.b.asks?.length || more() ? <View class="gap-2 px-3.5 pb-1"><Extras /><If when={props.b.asks?.length}><AsksPart asks={props.b.asks!} /></If></View> : undefined} end={end()} />
         </View>
       </If>
     }>
@@ -558,28 +587,7 @@ function ReplyBubble(props: { b: Extract<InboxBubble, { kind: "reply" }>; onRepl
           classes={markdownClasses(chatTextClass())}
         />
       </If>
-      <If when={props.b.workers.length}>
-        <View class="gap-0.5 border-t border-line pt-1.5">
-          <Each of={props.b.workers} key={(w) => w}>
-            {(w) => <WorkerLine id={w()} />}
-          </Each>
-        </View>
-      </If>
-      <If when={props.b.routines?.length}>
-        <View class={`gap-0.5 ${props.b.text ? "border-t border-line pt-1.5" : ""}`}>
-          <Each of={props.b.routines!} key={(r) => r.id}>{(r) => <RoutineCard made={r()} here={props.b.thread} />}</Each>
-        </View>
-      </If>
-      <If when={props.b.kept?.length}>
-        <View class={props.b.text ? "border-t border-line pt-1" : ""}>
-          <Each of={props.b.kept!} key={(k) => k.id}>{(k) => <KeptLine kept={k()} />}</Each>
-        </View>
-      </If>
-      <If when={props.b.passes?.length}>
-        <View class={props.b.text ? "border-t border-line pt-1" : ""}>
-          <Each of={props.b.passes!} key="index">{(p) => <PassedLine on={p()} />}</Each>
-        </View>
-      </If>
+      <Extras />
       <If when={props.b.asks?.length}>
         <AsksPart asks={props.b.asks!} />
       </If>
