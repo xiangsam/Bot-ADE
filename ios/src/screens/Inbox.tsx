@@ -118,6 +118,7 @@ export function InboxTimeline(props: { id: string; /** It had something new as i
     ids: () => bubbles().filter((b) => !b.key.endsWith(":workers")).map((b) => b.key),
     rows: () => bubbles().map((b) => b.key),
     says: () => true,
+    chatOf: (key) => untracked(generals).find((t) => key.startsWith(`${t.id}:`))?.id ?? "",
     earlier: async (key) => {
       const of = untracked(generals).find((t) => key.startsWith(`${t.id}:`));
       return !!of && page(of.id);

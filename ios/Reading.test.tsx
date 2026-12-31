@@ -2,12 +2,14 @@
 // where the reader left off (ui/place.ts).
 import { expect, open, test, type App } from "nsh/test";
 
+/** The strip of controls takes some 340 pt of it: what is left for the app is a phone's. */
+const TALL = 1180;
 const inSight = (app: App, sel: string) => {
   const l = app.shows(sel) ? app.layout(sel) : undefined;
-  return !!l && !l.clipped && l.y > 0 && l.y < 844;
+  return !!l && !l.clipped && l.y > 0 && l.y < TALL;
 };
 const day = async () => {
-  const app = await open("test/PairedHarness.tsx", { width: 390, height: 844 });
+  const app = await open("test/PairedHarness.tsx", { width: 390, height: TALL });
   await app.waitFor("label:Connected to Studio");
   await app.press("Play a long day");
   await app.press("label:/^app, Project thread/");
@@ -16,7 +18,7 @@ const day = async () => {
 };
 
 test("Home begins with who waits and for what, whichever side shows; each opens from there, the rest are a press away", async () => {
-  const app = await open("test/CrewHarness.tsx", { width: 390, height: 844 });
+  const app = await open("test/CrewHarness.tsx", { width: 390, height: TALL });
   await app.waitFor("label:Who needs you");
   for (const side of ["Agents", "Threads"]) {
     await app.press(`label:/^${side}(, needs you)?$/`);
@@ -105,7 +107,7 @@ const reopen = (app: App) => app.press("label:/^app, Project thread/");
 test("a question settled in other words is put away from the line, or where it stands", async () => {
   const app = await day();
   await app.waitFor("label:/^Waits for you: which plan leads the page/");
-  await app.press("label:Mark as Answered");
+  await app.press("label:Mark as Answered >> nth=1");
   await app.waitUntil(() => !app.shows("label:/^Waits for you/"));
   await app.waitFor("text:/\"bot2:1f2e:0\"/");
   // Not back after a look elsewhere.
@@ -180,7 +182,7 @@ test("a place on an earlier page is fetched, and so is where news began when it 
   await app.press("label:Home");
   const { places } = app.storage();
   // Opened by a new app, which holds the last page alone.
-  const again = await open("test/PairedHarness.tsx", { width: 390, height: 844, storage: { places } });
+  const again = await open("test/PairedHarness.tsx", { width: 390, height: TALL, storage: { places } });
   await again.waitFor("label:Connected to Studio");
   await again.press("Play a long day");
   await again.press("Play short pages");
@@ -206,14 +208,14 @@ test("news stays folded as the next turn begins, until that has something to sho
 });
 
 test("with several Macs, what is new in the main chat may be another's, and come later", async () => {
-  const first = await open("test/TwoMacsHarness.tsx", { width: 390, height: 844 });
+  const first = await open("test/TwoMacsHarness.tsx", { width: 390, height: TALL });
   await first.waitFor("label:/Connected to/");
   await first.press("label:/^Shepherd, /");
   await first.waitFor("text:/Which option do you want next/");
   await first.wait(500);
   await first.press("label:Home");
   const { places } = first.storage();
-  const app = await open("test/TwoMacsHarness.tsx", { width: 390, height: 844, storage: { places } });
+  const app = await open("test/TwoMacsHarness.tsx", { width: 390, height: TALL, storage: { places } });
   await app.waitFor("label:/Connected to/");
   await app.press("Play a slow Laptop's news");
   await app.press("label:/^Shepherd, /");
@@ -222,7 +224,7 @@ test("with several Macs, what is new in the main chat may be another's, and come
 });
 
 test("who waits says why it stopped, and stays through a short drop", async () => {
-  const app = await open("test/PairedHarness.tsx", { width: 390, height: 844 });
+  const app = await open("test/PairedHarness.tsx", { width: 390, height: TALL });
   await app.waitFor("label:Connected to Studio");
   await app.press("Play app fails");
   await app.waitFor("text:The user_id file is missing");
@@ -256,6 +258,7 @@ test("opened before the link is back, a chat still says what is new once it answ
 });
 
 test("a question that isn't loaded is put away under its whole name", async () => {
+  // (A low window: a tall one fetches back to the question by itself, to fill its page.)
   const app = await open("test/PairedHarness.tsx", { width: 390, height: 844 });
   await app.waitFor("label:Connected to Studio");
   await app.press("Play a long day");
@@ -277,4 +280,40 @@ test("what was seen last taken back on the Mac, a chat opens at its end, not wit
   await app.wait(500);
   expect(inSight(app, "text:Again, from there.")).toBe(true);
   expect(app.shows(NEW)).toBe(false);
+});
+
+test("half read and opened again, New stays where it stands when a slow answer comes", async () => {
+  const app = await day();
+  await app.wait(300);
+  await app.press("label:Home");
+  await app.press("Play news while away");
+  await reopen(app);
+  await app.waitUntil(() => app.shows(NEW) && inSight(app, NEW));
+  await app.wait(500);
+  await app.press("label:Home");
+  await app.press("Play chats open slowly");
+  await reopen(app);
+  await app.waitUntil(() => app.shows(NEW) && inSight(app, NEW));
+  await app.wait(400);
+  const first = topOf(app, "Later part");
+  const y = app.layout(NEW)!.y;
+  await app.wait(2200);
+  expect(topOf(app, "Later part")).toBe(first);
+  expect(app.layout(NEW)!.y).toBe(y);
+});
+
+test("the last message seen is another Mac's that is away now: what is new of the others is still said", async () => {
+  const first = await open("test/TwoMacsHarness.tsx", { width: 390, height: TALL });
+  await first.waitFor("label:/Connected to/");
+  await first.press("label:/^Shepherd, /");
+  await first.waitFor("text:/Which option do you want next/");
+  await first.wait(500);
+  await first.press("label:Home");
+  const { places } = first.storage();
+  const app = await open("test/TwoMacsHarness.tsx", { width: 390, height: TALL, storage: { places } });
+  await app.waitFor("label:/Connected to/");
+  await app.press("Play Studio's news, Laptop away");
+  await app.press("label:/^Shepherd, /");
+  await app.waitUntil(() => app.shows(NEW) && inSight(app, NEW));
+  expect(inSight(app, "text:/^Studio news 0/")).toBe(true);
 });

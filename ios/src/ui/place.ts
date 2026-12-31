@@ -4,9 +4,10 @@
 import { cleanup, effect, lifecycle, signal, Storage, untracked } from "nsh";
 import type { createLatest } from "./Latest";
 
-/** `last`: the furthest message seen. `at`: the row at the top, when it wasn't left at its end. `more`: something had
+/** `last`: the furthest message seen; `also`: in a page of several chats, the last seen of each other one (that one's Mac
+ * may be out of reach the next time). `at`: the row at the top, when it wasn't left at its end. `more`: something had
  * come below that they hadn't seen. */
-type Place = { last: string; at?: { row: string; offset: number }; more?: true };
+type Place = { last: string; also?: string[]; at?: { row: string; offset: number }; more?: true };
 const KEY = "places";
 const MAX = 100;
 /** How many earlier pages are fetched for a place that isn't among the rows loaded. */
@@ -29,7 +30,8 @@ function keep(key: string, p: Place) {
  * among those loaded: earlier ones may have it. */
 export function placeIn(o: { saved: Place; unread: boolean; ids: readonly string[]; rows: readonly string[]; says: (id: string) => boolean }): { fresh?: string; go?: { row: string; offset: number }; lost: boolean } {
   const { saved, ids, rows } = o;
-  const seen = ids.indexOf(saved.last);
+  const last = ids.indexOf(saved.last);
+  const seen = last < 0 ? Math.max(-1, ...(saved.also ?? []).map((id) => ids.indexOf(id))) : last;
   // (Steps alone are no news: whoever reads further up stays there.)
   const news = (o.unread || saved.more) && ids.slice(seen + 1).some(o.says);
   const at = new Map(ids.map((id, i) => [id, i]));
@@ -72,6 +74,8 @@ export function followPlace(o: {
   rows: () => readonly string[];
   /** Words, not a step. */
   says: (id: string) => boolean;
+  /** Which chat a message is of, on a page of several. */
+  chatOf?: (id: string) => string;
   /** Fetches what came before, in the chat `id` is of; false when there is no more. */
   earlier: (id: string) => Promise<boolean>;
 }) {
@@ -86,9 +90,9 @@ export function followPlace(o: {
   const landing = signal<string | undefined>(undefined);
   let landed: ReturnType<typeof setTimeout> | undefined;
   let went: string | undefined;
-  /** What was read of the part held here, before its Mac answers, counts. */
+  /** What was read of the part held here, before its Mac answers, counts; but "New" stays where it was put. */
   let seen: string | undefined = saved?.last;
-  const find = () => untracked(() => placeIn({ saved: { ...saved!, last: seen! }, unread: o.unread(), ids: o.ids(), rows: o.rows(), says: o.says }));
+  const find = () => untracked(() => placeIn({ saved: { ...saved!, last: fresh() ? saved!.last : seen! }, unread: o.unread(), ids: o.ids(), rows: o.rows(), says: o.says }));
   /** (Never once the reader has moved it: they are where they want to be.) */
   const goTo = (p: ReturnType<typeof placeIn>) => {
     if (p.fresh) fresh.set(p.fresh);
@@ -146,13 +150,23 @@ export function followPlace(o: {
       at = row ? { row, offset: Math.round(p!.offset) } : undefined;
     }).catch(() => {}), 150);
   };
+  /** The last one seen of each other chat. */
+  const others = () => {
+    const { chatOf } = o;
+    if (!chatOf) return [];
+    const ids = untracked(o.ids);
+    const last = new Map(ids.slice(0, ids.indexOf(seen!) + 1).map((id) => [chatOf(id), id]));
+    last.delete(chatOf(seen!));
+    return [...last.values()];
+  };
   const save = () => {
     if (!seen) return;
     // Left before its Mac answered: as it was, unless the reader went somewhere in what is held.
     const waits = !untracked(settled);
     if (waits && !latest.moved()) return;
     const up = untracked(latest.away);
-    keep(o.key, { last: seen, ...(up && at ? { at } : {}), ...((up && untracked(o.ids).at(-1) !== seen) || (waits && saved!.more && seen === saved!.last) ? { more: true as const } : {}) });
+    const also = others();
+    keep(o.key, { last: seen, ...(also.length ? { also } : {}), ...(up && at ? { at } : {}), ...((up && untracked(o.ids).at(-1) !== seen) || (waits && saved!.more && seen === saved!.last) ? { more: true as const } : {}) });
   };
   effect(() => {
     if (lifecycle() !== "active") untracked(save);
