@@ -787,8 +787,15 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - **Pane** (380 pt, one side pane at a time): **Board** (sender, chevron, whom it names, the time; names in the accent open
   that chat; a post over 700 characters or 14 lines folds; "New" after what was read; the field answers the question shown, else
   goes to the coordinator; a name no one has is refused, and the text stays; "profiler gets it when its turn ends" under
-  a post of the user's that waits), **Members** (state, model, tasks, last words), **Map** (the coordinator over two columns of workers, scrolling when they are many;
-  an arrow's weight is how many posts went that way).
+  a post of the user's that waits), **Members** (state, model, tasks, last words), **Graph** (below).
+- **Graph** (`features/SwarmGraph.tsx`, `lib/swarmgraph.ts`; its shape learned from Alma's): the coordinator in the middle,
+  the workers on a ring clockwise from the top, the user over them once they are in it. A disc has what its member runs on, at its
+  edge how it stands, a green tick once all its tasks are done; dashed, it hasn't started. A name goes where the fewest lines run;
+  one without room shows when its member is pointed at. A line is wider for more posts and stronger for newer ones (faint 24 posts
+  later), so an old talk doesn't hide the one going on; lines to and from the user are blue. Pointed at, or with the focus, a member's
+  own lines are blue and the others step back. A new post travels its line as a dot. **Replay** (the clock at the top right) runs the
+  board again, four posts a second and about a minute at most, with each post's words under it. With Reduce Motion nothing travels.
+  17 workers or more stand on two rings, and the graph scrolls.
 - **In a chat** the board's posts and a worker's brief are a card, never the user's bubble: ↑, the ruler, Go Back and Copy
   leave them out.
 - **Quiet:** a turn the board began isn't news. The user is told when a member asks (`@you`), when one is blocked, when all
@@ -803,7 +810,7 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
   "profiler needs you", then the ring; under 340 pt the question's buttons go under it.
 - **On another machine** (v0.18.110) a swarm runs whole on that machine, started from an agent or a workspace there: the
   same strip, pane and rows. Its machine away, it stays as it last was: "Offline" on the strip, "buildbox offline since
-  14:02" in the pane, no orange on them, no Reply or Dismiss, the pane's buttons dimmed, hollow dots on the map; back, the
+  14:02" in the pane, no orange on them, no Reply or Dismiss, the pane's buttons dimmed, hollow dots on the graph; back, the
   board is read again, and what was there stays in view meanwhile. (The sidebar keeps its rule for any remote agent: one
   that needed the user stays under Needs You, dimmed.) What was pressed and takes over 250 ms is dimmed, and the strip and
   pane say "Pausing…". Where the core there is too old, `/swarm` isn't listed, and typed it says to update it; with New

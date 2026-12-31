@@ -130,7 +130,7 @@ export const markBoardSeen = (id: string) => {
 };
 
 // ---- what is open -------------------------------------------------------------------------------
-export type SwarmTab = "board" | "members" | "map";
+export type SwarmTab = "board" | "members" | "graph";
 const tabSig = signal<SwarmTab>("board");
 export const swarmTab = () => tabSig();
 export const setSwarmTab = (t: SwarmTab) => tabSig.set(t);
