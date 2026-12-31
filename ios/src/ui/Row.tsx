@@ -4,13 +4,13 @@
 import { signal, Text, untracked, View } from "nsh";
 import { AlertDialog, ContextMenu, type MenuButtonItem } from "nsh/base";
 import type { JSX } from "nsh";
-import { elapsed, firstLine, listTime } from "../lib/format";
+import { bare, elapsed, firstLine, listTime } from "../lib/format";
 import { says, stands } from "../lib/stands";
 import { statusOf, type Status } from "../lib/status";
 import { projectName } from "../lib/crew";
 import { macOf } from "../lib/ids";
 import type { Agent } from "../lib/types";
-import { agentOff, askingMember, crewOf, flock, handOver, hasUnread, isGeneral, isManaged, machineName, macs, manyMachines, markRead, markUnread, pinAgent, renameAgent, resumeAgent, shepherdOf, stopAgent, takeBack, type Mac, type ThreadRow } from "../store";
+import { agentOff, askingMember, away, crewOf, flock, handOver, hasUnread, isGeneral, isManaged, machineName, manyMachines, markRead, markUnread, pinAgent, renameAgent, resumeAgent, shepherdOf, stopAgent, takeBack, type ThreadRow } from "../store";
 import { Icon, ProviderGlyph, ShepherdAvatar } from "./Icon";
 import { StatusMark } from "./Status";
 import { tint } from "./theme";
@@ -27,29 +27,6 @@ export function ThreadMark(props: { of: ThreadRow }) {
 
 const now = signal(Date.now());
 setInterval(() => untracked(flock).working && now.set(Date.now()), 1000);
-
-/** Macs that have been out of reach for more than a moment, by key. Most reconnects are over before anyone
- * needs to hear of them: until then the page stays as it is. (Counted in ticks: the time the app was
- * suspended isn't time without the Mac.) */
-const gone = signal("");
-const BRIEF = 3;
-const missed = new Map<string, number>();
-setInterval(
-  () =>
-    untracked(() => {
-      for (const m of macs()) m.status().state === "online" ? missed.delete(m.key) : missed.set(m.key, (missed.get(m.key) ?? 0) + 1);
-      gone.set(macs().filter((m) => (missed.get(m.key) ?? 0) > BRIEF).map((m) => m.key).join(" "));
-    }),
-  500,
-);
-export const macAway = (m: Mac) => {
-  const s = m.status().state;
-  return s === "connecting" || s === "offline" ? gone().split(" ").includes(m.key) : s !== "online";
-};
-/** Every Mac is away: what shows is old, and nobody can be answered. */
-export const allAway = () => macs().length > 0 && macs().every(macAway);
-/** What an id's Mac last said of it is old. */
-export const away = (id: string) => macs().some((m) => m.key === macOf(id) && macAway(m));
 
 /** One cue at the right, as the Mac's rows have: how it stands (and for how long it has worked), else when it
  * last moved. */
@@ -154,7 +131,7 @@ const words = (a: Agent) => {
   if (s.standing === "paused") return `${says(s)} · continues at ${listTime(a.resumeAtMs!)}`;
   if (a.state === "error") return firstLine(a.exitReason ?? "", 90) || "Stopped with an error";
   if (a.state === "working" || a.state === "starting") return a.step || a.activity || firstLine(a.lastText ?? "", 90);
-  return firstLine((a.lastText ?? "").replace(/[*_`#>]+/g, ""), 90);
+  return firstLine(bare(a.lastText ?? ""), 90);
 };
 
 /** An agent: what it asks, does or last said, and where. `place`: what to call where, instead of its

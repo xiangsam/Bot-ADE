@@ -12,6 +12,8 @@ for (const [what, file] of [
   ["what a thread had looked into", "lib/looks.ts"],
   ["a question and its options", "lib/choice.ts"],
   ["what was answered", "lib/answers.ts"],
+  ["a worker's news", "lib/news.ts"],
+  ["what asks the user to decide", "lib/decisions.ts"],
   ["a reply's quote", "lib/quotes.ts"],
 ] as const)
   test(`${what} is one rule, on the Mac and on the phone`, () => {

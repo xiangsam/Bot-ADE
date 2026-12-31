@@ -6,14 +6,13 @@ import { approvalOf, shortCommand } from "../lib/approve";
 import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
 import type { Agent, PromptCard as Card, PromptOption } from "../lib/types";
 import { tapAsked, tapChoice, tapRefused, tapSent } from "../platform/haptics";
-import { answerOf, chats, pressKeys, sameQuestion, setAnswer, statusOf } from "../store";
+import { answerOf, away, chats, pressKeys, sameQuestion, setAnswer, statusOf } from "../store";
 import { Icon } from "../ui/Icon";
 import { Button, IconButton } from "../ui/kit";
 import { Markdown } from "../ui/Reply";
 import { pressClass } from "../ui/motion";
 import { Dot, TextButton } from "../ui/parts";
 import { tint } from "../ui/theme";
-import { away } from "../ui/Row";
 import { hugeText, type } from "../ui/type";
 
 /** `onAnswered`: an answer has gone to the CLI. */

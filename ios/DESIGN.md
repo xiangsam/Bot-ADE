@@ -35,7 +35,9 @@ Words use the `-text` roles, which keep 4.5:1 on every ground they stand on. A s
 |---|---|---|
 | `title` | 22/28 bold | the app's name, a page that is one message |
 | `headline` | 17/22 semibold | a page's or sheet's title, a large button |
-| `body` | 16/22 | messages, rows, fields, answers |
+| `heading` | 19/25 semibold | a part of a long reply |
+| `read` | 17/25 | what an agent wrote |
+| `body` | 16/22 | your messages, rows, fields, answers |
 | `second` | 15/20 | banners, small buttons, empty pages, a thought |
 | `note` | 13/18 | under a title, a group's heading, a time |
 | `mono` | 13/18 | commands, output, fingerprints (a word of code in a sentence keeps a 4 pt corner) |
@@ -65,6 +67,8 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 | `Banner` | `parts` | what the page says about itself: one line, one button |
 | `Bubble` | `parts` | what the user wrote; dashed while it isn't sent |
 | `Choice` | `Choice` | a question of Shepherd's with its options: a press answers it, then it says what was chosen |
+| `AsksLine` | `Choice` | over the message field: a question that waits and isn't in sight; a press goes there, × marks it as answered |
+| `NewsHead`, `NewLine` | `News` | a worker's news, one line that opens to its steps; what was said since the chat was last read |
 | `Decision` | `Decision` | a reply that needs your call, until it is answered or read |
 | `LookLine`, `FoundHead` | `parts` | what a thread has a worker look into, and whose words the answer is |
 | `PassedCard`, `PassedLine` | `parts` | what one thread handed another: there, and where it was sent from |
@@ -80,6 +84,16 @@ A screen draws none of these itself. What is missing goes into `src/ui/` and the
 One function says it, for every page, the card and the notifications: `src/lib/status.ts`, the same file as the Mac's. In this order: snoozed or ended, needs you, held by a usage limit, failed, starting, working, waiting on what it started itself, new reply, idle. A list never decides this on its own.
 
 At the right of a row there is one cue: an amber dot, a red dot, a turning ring with its time, a still ring, two bars, a green dot, or when it last moved (`StatusMark`).
+
+## Finding one's way
+
+- **Home begins with who waits**, up to three with what they ask, whichever side shows; the rest are one press away. Then they are said nowhere else on it but in the count and on their thread's line. On an iPad with nothing open, the page beside the list says it instead. Its words are the question, or why the agent stopped. It stays through a drop that is over in a moment.
+- **A chat opens where it was left.** With more said since, at its start, under "New"; if all of that fits on the page, that is the end. Only ids are kept (`src/ui/place.ts`).
+  - Read is what was in sight, not what the page held. Steps alone are no news: whoever reads further up stays there.
+  - It opens from what the phone holds, at once. When the Mac's answer comes, nothing moves under someone who has scrolled.
+  - A place on an earlier page is fetched. In the main chat "New" waits up to 5 s for every Mac that can be reached.
+- **A worker's routine news is one line** and what Shepherd said of it, by the Mac's rule (`src/lib/news.ts`). A question, a failure's words and a looked-up answer are never folded. It stays folded as the next turn begins, until that has something to show (`src/lib/turns.ts`).
+- **Replies have no box**, in the main chat as in the others. A box is for what is pressed or answered.
 
 ## Words
 

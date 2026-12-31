@@ -5,7 +5,7 @@ import { expect, open, test } from "nsh/test";
 const chat = async (row: string) => {
   const app = await open("test/CrewHarness.tsx");
   await app.waitFor("label:Connected to Studio");
-  await app.press("label:Agents, needs you");
+  await app.press("label:/^Agents(, needs you)?$/");
   await app.press(`label:${row}`);
   return app;
 };

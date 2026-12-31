@@ -44,7 +44,7 @@ import { addProjectNote, dropProjectNotes, putProjectNotes, hasNotes, keepOldNot
 import { type Far, type FarAsk, type FarThread, isFar, type Mail, MAIL_MAX, mailFor, MEANT_MS, stale } from "./mail.ts";
 /** A thread on another computer, as notes and commands name it. */
 type FarName = { id: string; name: string; kind?: ThreadKind; project?: string };
-import { namesOption } from "./choice.ts";
+import { namesOption, reportOf } from "./choice.ts";
 import { FEED_END, FEED_START, cliPath, applyWorkerProfile, workerProfiles, botAllow, botDir, guideMs, inboxFeed, asksWithOptions, quotes, isDecisionRequest, matchThread, prepareBotFolder, preview, PREVIEW_MAX, projectKey, routeThread, RULES_MAX, RULES_WAITING, snippet, stripInboxFeed, threadPrompt, wakeNote, withRules, workerEvent, type ProjectRules, type ThreadKind, type ThreadRef, type WorkerEvent } from "./bot.ts";
 
 /** Text the bot sends a worker (a message, or a dispatched task): never a CLI's shell escape
@@ -381,6 +381,8 @@ export interface AgentView {
   dispatched?: boolean;
   /** One of the bot's threads whose last reply asks the user to decide: the reply's key. */
   asks?: string;
+  /** The question itself, when that reply asks with options: the phone says it before the chat is loaded. */
+  asksWhat?: string;
   /** A thread of Shepherd's: its questions to other threads that are still open, and the workers one of them waits for. */
   asking?: { id: string; workers?: string[] }[];
   /** Those the user stopped waiting for. */
@@ -615,7 +617,7 @@ export class Session {
   /** Codex: lsof checks that found no open rollout (the time-window search waits for two). */
   lsofMisses = 0;
   /** An ended agent's long chat, put away until something needs it: what the sidebar shows of it. */
-  shelved?: { count: number; firstUser?: ChatItem; images: string[]; usage?: unknown; title?: string; lastText?: string; asks?: string };
+  shelved?: { count: number; firstUser?: ChatItem; images: string[]; usage?: unknown; title?: string; lastText?: string; asks?: string; asksWhat?: string };
   /** A screen read, or a look for a new session, is under way. */
   reading = false;
   switchChecking = false;
@@ -1277,7 +1279,8 @@ export class AgentManager extends EventEmitter {
     if (s.shelved || s.term.state === "live" || this.openChats.has(s.id) || s.items.size < SHELVE_MIN) return;
     const images: string[] = [];
     for (const it of s.items.values()) for (const p of it.imagePaths ?? []) images.push(p);
-    const keep = { count: s.items.size, firstUser: s.firstUser(), images, usage: s.projector?.usage, title: s.title, lastText: s.lastText, asks: s.term.labels?.[L.role] === "bot" ? this.lastAsk(s) : undefined };
+    const asks = s.term.labels?.[L.role] === "bot" ? this.lastAsk(s) : undefined;
+    const keep = { count: s.items.size, firstUser: s.firstUser(), images, usage: s.projector?.usage, title: s.title, lastText: s.lastText, asks, asksWhat: this.whatAsked(s, asks) };
     // Its outputs kept for Show All go too, giving their room to live agents.
     if (s.projector?.full) releaseOutputs(s.projector.full);
     s.clearChat();
@@ -2310,6 +2313,7 @@ export class AgentManager extends EventEmitter {
     const scratch = !wt && this.isScratch(s.term.cwd);
     const answering = s.term.labels?.[L.role] === "bot" && this.answersAsk(s);
     const { hush, reminding, dreams } = this.hushed(s);
+    const asks = s.term.labels?.[L.role] === "bot" && (!working || dreams) && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined;
     const fresh = (state === "done" || state === "ended" || state === "idle") && turn > seen && !swarm?.quiet && !answering && !hush;
     const marked = !!this.state.state.markedUnread?.includes(s.id);
     // The bot is Shepherd (one started before it had that name is still labelled "Bot").
@@ -2347,7 +2351,8 @@ export class AgentManager extends EventEmitter {
       dispatched: !!this.ours(s.term.labels) || undefined,
       by: s.term.labels?.[L.dispatcher],
       workProject: (this.ours(s.term.labels) && s.term.labels?.[L.project]) || this.state.state.managed?.[s.id]?.project,
-      asks: s.term.labels?.[L.role] === "bot" && (!working || dreams) && !(answering && this.state.state.asks?.some((a) => a.to === s.id)) ? this.asksNow(s) : undefined,
+      asks,
+      asksWhat: this.whatAsked(s, asks),
       answering: answering || undefined,
       look: this.lookView(s.id),
       hush,
@@ -6209,6 +6214,14 @@ export class AgentManager extends EventEmitter {
   private asksNow(s: Session): string | undefined {
     const key = s.shelved ? s.shelved.asks : this.lastAsk(s);
     return key && !((this.state.state.decisionsRead?.[key] ?? 0) > 0) ? key : undefined;
+  }
+  /** What the reply under this key asks, in a line. */
+  private whatAsked(s: Session, key: string | undefined): string | undefined {
+    if (!key) return undefined;
+    if (s.shelved) return s.shelved.asksWhat;
+    const it = s.items.get(key.slice(s.id.length + 1));
+    const q = it?.kind === "assistant" ? reportOf(it)?.ask?.question : undefined;
+    return q && (q.length > 200 ? `${q.slice(0, 199)}…` : q);
   }
   private lastAsk(s: Session): string | undefined {
     // From the end and in place: each view of the thread asks.

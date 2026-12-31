@@ -460,7 +460,7 @@ test("a project's question has its options as buttons: a press answers it, Choos
   // What it says around the question stays.
   expect(app.texts().some((t) => t.includes("Safari 登录已修好"))).toBe(true);
   expect(app.shows("text:其余任务照常进行。")).toBe(true);
-  expect(app.shows("label:Needs your call. Mark as Read")).toBe(true);
+  expect(app.shows("label:Mark as Answered")).toBe(true);
   await app.wait(400);
   await app.press("label:/^方案 A, Recommended/");
   await app.waitFor("text:You chose A: 现在合并");

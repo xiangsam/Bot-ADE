@@ -431,7 +431,7 @@ Every icon-only control has an `accessibilityLabel`. State is conveyed by text (
   reply taken back to edit has its quote in the reply bar again. The composer's top edge says "Replying to
   <thread>" over one line of the quote. The message ruler and ↑ use the user's own words, without the quote.
 
-- **Reports as cards** (lib/report.ts, features/Report.tsx; in threads and the main chat): Shepherd writes a
+- **Reports as cards** (lib/choice.ts and lib/news.ts, features/Report.tsx; in threads and the main chat): Shepherd writes a
   worker's news in a fixed Markdown shape (core `bot.ts`, "Telling the user"): the outcome in bold on its own
   line, up to three "Label: fact" lines, then "Needs your call: …" with Option A / B lines. The app draws it as
   a card: worker and state, outcome (15/22 semibold), facts in two columns, the question with its options as

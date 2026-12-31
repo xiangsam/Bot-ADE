@@ -10,12 +10,37 @@ export function createLatest() {
   let list: ListRef | undefined;
   const away = signal(false);
   const missed = signal(false);
-  return {
+  /** The rows in view, by their keys; undefined until the list has said. */
+  const sight = signal<ReadonlySet<string> | undefined>(undefined);
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  /** The reader has moved it, or sent it somewhere: nothing else does from then on (place.ts). */
+  let moved = false;
+  const self = {
+    list: () => list,
+    moved: () => moved,
+    onMoved: () => void (moved = true),
+    /** Called as it scrolls (place.ts). */
+    onRest: undefined as (() => void) | undefined,
+    sight,
+    /** (A little later, so nothing comes and goes while it scrolls.) */
+    onSight(keys: string[]) {
+      clearTimeout(soon);
+      soon = setTimeout(() => {
+        const was = untracked(sight);
+        if (!was || was.size !== keys.length || keys.some((k) => !was.has(k))) sight.set(new Set(keys));
+      }, 150);
+    },
+    /** To a row further up. */
+    to(index: number) {
+      moved = true;
+      setTimeout(() => list?.scrollToIndex({ index, animated: false, viewPosition: 0.12 }), 50);
+    },
     ref: (r: ListRef | null | undefined) => (list = r ?? undefined),
     onScroll(e: ScrollEvent) {
       const up = e.contentSize.height - (e.offset.y + e.size.height) > 120;
       if (up !== untracked(away)) away.set(up);
       if (!up) missed.set(false);
+      self.onRest?.();
     },
     /** `last`: what is at the end now. Another there while it is scrolled up is news. */
     follow(last: () => string | undefined) {
@@ -30,14 +55,16 @@ export function createLatest() {
     away,
     missed,
     go() {
+      moved = true;
       missed.set(false);
       list?.scrollToEnd({ animated: true });
     },
     /** The user's own message was put at the end: there, once it is laid out. */
     sent() {
-      if (untracked(away)) setTimeout(() => this.go(), 60);
+      if (untracked(away)) setTimeout(() => self.go(), 60);
     },
   };
+  return self;
 }
 
 /** Goes just after the list. */

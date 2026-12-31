@@ -5,6 +5,7 @@ import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, List, sa
 import { Input, MenuButton } from "nsh/base";
 import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { choiceIn } from "../lib/choice";
+import { newsRows, shapeOf, type News, type NewsRow } from "../lib/news";
 import { dreamtOf, foldDreams } from "../lib/dreams";
 import { foldFound, foundIn, looksOf } from "../lib/looks";
 import { passedBy, passedHead, passedNote } from "../lib/passed";
@@ -14,13 +15,15 @@ import { foldChat, type Fold, type Folded } from "../lib/folds";
 import { macOf } from "../lib/ids";
 import type { Agent, ChatItem } from "../lib/types";
 import { InboxTimeline } from "./Inbox";
-import { isAdeNote, noteHead } from "../lib/inbox";
+import { dispatchOf, isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
 import { BottomFade, TopFade } from "../ui/Fade";
 import { tapRefused, tapSent } from "../platform/haptics";
 import { CrewPane, CrewStrip } from "./Crew";
 import { NextWaiting, PromptCard } from "./PromptCard";
-import { Choice, choiceOpen } from "../ui/Choice";
+import { AsksLine, Choice, choiceOpen, openAsks, type Waiting as WaitingAsk } from "../ui/Choice";
+import { NewLine, NewsHead } from "../ui/News";
+import { followPlace } from "../ui/place";
 import { Decision } from "../ui/Decision";
 import { DiffView, Output } from "../ui/Diff";
 import { FileChips } from "../ui/Files";
@@ -34,6 +37,7 @@ import {
   draftOf,
   inboxDraft,
   inboxDraftTo,
+  agentKey,
   isDecisionRead,
   isPaired,
   wroteTo,
@@ -93,6 +97,8 @@ import {
   sendMessage,
   sending,
   statusOf,
+  away,
+  macAway,
   threadNamed,
   threadPlace,
   threadWith,
@@ -109,7 +115,8 @@ import { Banner, Bubble, Empty, SmallButton, TextButton, Waiting } from "../ui/p
 import { copy, Markdown } from "../ui/Reply";
 import { Spinner, StatusMark } from "../ui/Status";
 import { says, stands } from "../lib/stands";
-import { act, actionsFor, away, macAway } from "../ui/Row";
+import { turnsShown } from "../lib/turns";
+import { act, actionsFor } from "../ui/Row";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
 
@@ -122,6 +129,8 @@ const rowKey = (chat: string, id: string) => `${chat}\n${id}`;
 const toggle = (key: string) => expanded.update((m) => ({ ...m, [key]: !m[key] }));
 
 /** A step's line: its words start where a reply's do, its pressed ground a little before them. */
+/** A worker's news opened to its steps. */
+const newsKey = (chat: string, reply: string) => rowKey(chat, `news:${reply}`);
 const stepClass = "min-h-[44px] max-w-full flex-row items-center gap-2 self-start rounded-[10px] px-2 hover:bg-hover active:bg-pressed";
 
 /** A stretch of steps as one line; a tap opens it in place, and the line stays over its steps. */
@@ -182,19 +191,23 @@ function ThinkingRow(props: { chat: string; item: () => Extract<ChatItem, { kind
 }
 
 /** A row of the chat: itself, or in a folded stretch the line over its steps and those that show. */
-function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Folded; ends: () => ReadonlySet<string>; /** The reply that may still grow. */ growing: () => string | undefined; onOpen?: (id: string) => void }) {
+function ChatRow(props: { chat: string; item: () => ChatItem; folded: () => Folded; ends: () => ReadonlySet<string>; /** The reply that may still grow. */ growing: () => string | undefined; news: () => ReadonlyMap<string, NewsRow>; /** The row "New" stands over. */ fresh: () => string | undefined; onOpen?: (id: string) => void }) {
   // Computeds: the folds are worked out again on each streamed chunk, and a row whose own didn't change isn't drawn again.
   const at = computed(() => props.folded().of.get(props.item().id));
   const head = computed(() => !!at()?.head);
   const bare = computed(() => !!at()?.bare);
   const inside = computed(() => !!at());
+  const news = computed(() => props.news().get(props.item().id));
   return (
     <View>
+      <If when={props.fresh() === props.item().id}>
+        <NewLine />
+      </If>
       <If when={head()}>
         <FoldRow chat={props.chat} fold={at()!.fold} />
       </If>
       <If when={!bare()}>
-        <If when={inside()} else={<Item chat={props.chat} item={props.item} last={props.ends().has(props.item().id)} growing={props.growing() === props.item().id} onOpen={props.onOpen} />}>
+        <If when={inside()} else={<Item chat={props.chat} item={props.item} last={props.ends().has(props.item().id)} growing={props.growing() === props.item().id} news={news()?.at === "reply" ? news()!.news : undefined} onOpen={props.onOpen} />}>
           {/* Under the line, on a rule from its glyph. */}
           <View class="ml-6 border-l border-line">
             <Item chat={props.chat} item={props.item} />
@@ -271,7 +284,7 @@ function ReplyFoot(props: { item: Extract<ChatItem, { kind: "assistant" }>; deci
   );
 }
 
-function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last reply. */ last?: boolean; /** More of it may come. */ growing?: boolean; onOpen?: (id: string) => void }) {
+function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last reply. */ last?: boolean; /** More of it may come. */ growing?: boolean; /** The worker's news it tells. */ news?: News; onOpen?: (id: string) => void }) {
   const it = () => props.item();
   /** Another thread's words, in one of Shepherd's chats. */
   const passed = () => (it().kind === "user" && agentOf(props.chat)?.role === "bot" ? passedNote((it() as { text: string }).text) : undefined);
@@ -281,10 +294,14 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
     const a = agentOf(props.chat);
     if (a?.role !== "bot" || it().kind !== "assistant") return undefined;
     const key = `${props.chat}:${it().id}`;
-    // (One answered by its option says so itself.)
-    if (choice() && choiceOpen(props.chat, it().id, (it() as { text: string }).text) === false) return undefined;
+    // (One with options says itself how it stands, and has its own way to be put away.)
+    if (choice() && choiceOpen(props.chat, it().id, (it() as { text: string }).text) !== undefined) return undefined;
     return a.asks?.endsWith(`:${it().id}`) || isDecisionRead(key) ? key : undefined;
   };
+  /** A worker's routine news: a line, until its steps are asked for. */
+  const shows = () => !!expanded()[newsKey(props.chat, it().id)];
+  const line = () => !!props.news && !shows() && shapeOf((it() as { text: string }).text, props.news) === "line";
+  const worker = () => (props.news && props.onOpen ? workerWith(props.chat, props.news.short) : undefined);
   /** One of Shepherd's threads asks with options: they are buttons, once the reply is whole. */
   const choice = () => it().kind === "assistant" && !props.growing && agentOf(props.chat)?.role === "bot" && !!choiceIn((it() as { text: string }).text);
   // The user's message, the one it answers apart.
@@ -341,14 +358,22 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
       </If>
       <If when={it().kind === "assistant"}>
         <View class="px-4 py-1.5">
-          <If when={choice()} else={<Markdown text={(it() as { text: string }).text} class={type.body} />}>
-            <Choice thread={props.chat} item={it().id} text={(it() as { text: string }).text} said={(text) => <Markdown text={text} class={type.body} />} />
+          <If when={props.news}>
+            <NewsHead news={props.news!} ts={line() ? it().ts : undefined} open={shows()} says={shows() ? "Hide its steps" : "Show its steps"} onPress={() => toggle(newsKey(props.chat, it().id))} />
+          </If>
+          <If when={!line()} else={<Markdown text={(it() as { text: string }).text} class={type.second} />}>
+          <If when={choice()} else={<Markdown text={(it() as { text: string }).text} class={type.read} />}>
+            <Choice thread={props.chat} item={it().id} text={(it() as { text: string }).text} said={(text) => <Markdown text={text} class={type.read} />} />
           </If>
           <If when={(it() as { summary?: true }).summary}>
             <Text class={`${type.note} text-faint`}>Summary</Text>
           </If>
           <If when={props.last} else={<If when={decision()}><Decision of={decision()!} /></If>}>
             <ReplyFoot item={it() as Extract<ChatItem, { kind: "assistant" }>} decision={decision()} />
+          </If>
+          </If>
+          <If when={props.news && shows() && worker()}>
+            <View class="flex-row"><SmallButton label="Open Worker" onPress={() => props.onOpen?.(worker()!.id)} /></View>
           </If>
         </View>
       </If>
@@ -366,7 +391,7 @@ function Item(props: { chat: string; item: () => ChatItem; /** Its turn's last r
       <If when={foundIn(it() as any)}>
         <View class="gap-1 px-4 py-1.5">
           <FoundHead question={foundIn(it() as any)!.question} ts={it().ts} onOpen={workerWith(props.chat, foundIn(it() as any)!.id) && props.onOpen ? () => props.onOpen!(workerWith(props.chat, foundIn(it() as any)!.id)!.id) : undefined} />
-          <Markdown text={foundIn(it() as any)!.answer} class={type.body} />
+          <Markdown text={foundIn(it() as any)!.answer} class={type.read} />
           <ReplyFoot item={{ id: it().id, kind: "assistant", text: foundIn(it() as any)!.answer }} />
         </View>
       </If>
@@ -668,7 +693,13 @@ function ActionsMenu(props: { agent: Agent; onLeave: () => void }) {
 }
 
 export function Chat(props: { id: string; onBack?: () => void; backLabel?: string; onOpen?: (id: string) => void; /** Out of this chat. */ onLeave?: () => void; /** Another worker of the same thread in its place. */ onSwap?: (id: string) => void; /** Its workers, on a page of their own. */ onCrew?: () => void; /** The same chat, another way. */ onMove?: (id: string) => void }) {
-  void openChat(props.id);
+  // (Latched: opened, it is read at once, and with several Macs one may be heard of only later.)
+  let unread = false;
+  effect(() => {
+    if (isGeneral(props.id) ? generals().some((g) => g.unread) : agentOf(props.id)?.unread) unread = true;
+  });
+  const ready = signal(false);
+  void openChat(props.id).then(() => ready.set(true));
   cleanup(() => closeChat(props.id));
   // Removed on its Mac and back under the same id: its chat is opened there again, once this page shows.
   let was = false;
@@ -685,9 +716,17 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   });
   // In the main chat, the Shepherd that is written to (while it is there).
   const agent = () => (isGeneral(props.id) ? agentOf(inboxThread(props.id)) : undefined) ?? agentOf(props.id);
-  const inTurn = computed(() => ["working", "starting", "blocked"].includes(agent()?.state ?? ""));
+  const shown = turnsShown();
+  const inTurn = computed(() => shown(props.id, ["working", "starting", "blocked"].includes(agent()?.state ?? ""), chats()[props.id] ?? []));
   // (A dream's turn is one row.)
-  const items = computed(() => foldFound(foldDreams(chats()[props.id] ?? [], inTurn())));
+  const all = computed(() => foldFound(foldDreams(chats()[props.id] ?? [], inTurn())));
+  /** A worker's news and the reply it brought are one: its note and the steps to the reply show when asked for. */
+  const news = computed(() => {
+    const out = new Map<string, NewsRow>();
+    if (agentOf(props.id)?.role === "bot") for (const [i, r] of newsRows(all(), inTurn(), (it) => !!dispatchOf(it) || !!passedBy(it).length || !!looksOf(it).length)) out.set(all()[i]!.id, r);
+    return out;
+  });
+  const items = computed(() => (news().size ? all().filter((it) => (news().get(it.id)?.at ?? "reply") === "reply" || expanded()[newsKey(props.id, news().get(it.id)!.reply)]) : all()));
   const folded = computed(() => foldChat(items(), inTurn(), (id) => !!expanded()[rowKey(props.id, `fold:${id}`)]));
   /** The last reply of each turn that is over. */
   const ends = computed(() => {
@@ -712,8 +751,30 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     if (agent()?.state !== "working" && agent()?.state !== "starting") whole = now;
     return whole === now ? undefined : it.id;
   });
+  const steps = computed(() => new Set((chats()[props.id] ?? []).filter((it) => it.kind === "tool" || it.kind === "thinking").map((it) => it.id)));
   const latest = createLatest();
   const inboxLatest = createLatest();
+  const fresh = followPlace({
+    key: agentKey(props.id),
+    latest,
+    unread: () => unread,
+    ready,
+    // (All it holds, folded or not: what was seen last may have gone into a line since.)
+    ids: () => (isGeneral(props.id) ? [] : (chats()[props.id] ?? []).map((it) => it.id)),
+    rows: () => (isGeneral(props.id) ? [] : folded().rows.map((r) => r.id)),
+    says: (id) => !steps().has(id),
+    earlier: () => loadEarlier(props.id),
+  });
+  /** Questions of its that wait, out of sight. */
+  const asks = computed(() => (isGeneral(props.id) || !latest.sight() || agentOf(props.id)?.role !== "bot" || agent()?.prompt ? [] : openAsks(props.id).filter((a) => ![...latest.sight()!].some(a.is))));
+  const showAsk = async (a: WaitingAsk) => {
+    for (let n = 0; n < 10; n++) {
+      const index = untracked(folded).rows.findIndex((r) => a.is(r.id));
+      if (index >= 0) return latest.to(index);
+      if (!(await loadEarlier(props.id))) break;
+    }
+    toast("Couldn't find the question.");
+  };
   let field: InputRef | undefined;
   // Something new at the end while it is scrolled up.
   latest.follow(() => items().at(-1)?.id);
@@ -746,6 +807,12 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   cleanup(() => clearTimeout(moving));
   /** An answer went from here: what waits next is offered, once. */
   const cleared = signal(false);
+  let asked = !!untracked(() => agentOf(props.id)?.asks);
+  effect(() => {
+    const now = !!agentOf(props.id)?.asks;
+    if (asked && !now) cleared.set(true);
+    asked = now;
+  });
   const waitingElse = computed(() => waitingList().filter((w) => w.id !== props.id));
   const next = () => (props.onSwap ? waitingElse()[0] : undefined);
   /** To another Mac's Shepherd, unless what is typed is meant for this one. */
@@ -852,7 +919,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         <TopFade />
       </If>
       <If when={inbox()}>
-        <InboxTimeline id={props.id} latest={inboxLatest} onReply={() => field?.focus()} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
+        <InboxTimeline id={props.id} unread={() => unread} ready={ready} latest={inboxLatest} onReply={() => field?.focus()} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
       </If>
       {/* Its Shepherd is gone and no other Mac has one: the page moves on when one is back. */}
       <If when={gone() && !other()}>
@@ -866,6 +933,8 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         contentClass="py-2"
         ref={latest.ref}
         onScroll={latest.onScroll}
+        onScrollDragStart={latest.onMoved}
+        onViewableItemsChange={(v) => latest.onSight(v.viewableItems.map((t) => t.item.id))}
         scrollEventThrottle={50}
         each={folded().rows}
         keyExtractor={(it) => it.id}
@@ -935,11 +1004,16 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
           </View>
         }
       >
-        {(it) => <ChatRow chat={props.id} item={it} folded={folded} ends={ends} growing={growing} onOpen={props.onOpen} />}
+        {(it) => <ChatRow chat={props.id} item={it} folded={folded} ends={ends} growing={growing} news={news} fresh={fresh} onOpen={props.onOpen} />}
       </List>
       <Latest of={latest} />
       </If>
       <BottomFade />
+      <If when={!inbox() && asks().length}>
+        <View class="w-full max-w-[820px] self-center">
+          <AsksLine asks={asks()} onShow={(a) => void showAsk(a)} />
+        </View>
+      </If>
       <If when={agent()?.prompt}>
         <View class="w-full max-w-[820px] self-center">
           <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} onAnswered={() => cleared.set(true)} />

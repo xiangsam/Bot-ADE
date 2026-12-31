@@ -22,6 +22,9 @@ export function shortPath(path: string, home?: string): string {
   return path;
 }
 
+/** Markdown's marks out of a line that shows as plain text. (A name's own underscores stay: `user_id`.) */
+export const bare = (s: string) => s.replace(/^[ \t]*(?:#{1,6}|>+)[ \t]+/gm, "").replace(/[*`]+|(?<![\p{L}\p{N}_])_+(?=\S)|(?<=\S)_+(?![\p{L}\p{N}_])/gu, "");
+
 export function firstLine(s: string, max = 120): string {
   const t = s.trim().split("\n")[0] ?? "";
   return t.length > max ? t.slice(0, max - 1) + "…" : t;

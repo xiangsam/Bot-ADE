@@ -6,8 +6,8 @@ import { installFakeMac } from "./fake-mac";
 
 installFakeMac({ paired: true, crowded: true });
 
-void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("../src/ui/Row"), import("../src/ui/Segmented"), import("../src/ui/type"), import("../src/ui/Icon"), import("../src/ui/Pick"), import("../src/screens/PromptCard"), import("../src/store"), import("../src/ui/theme"), import("../src/ui/Decision"), import("../src/ui/Choice")]).then(
-  ([kit, parts, row, { Segmented }, { type }, { Icon, ShepherdAvatar }, { PickList }, ask, store, { tint }, { Decision }, { Choice }]) => {
+void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("../src/ui/Row"), import("../src/ui/Segmented"), import("../src/ui/type"), import("../src/ui/Icon"), import("../src/ui/Pick"), import("../src/screens/PromptCard"), import("../src/store"), import("../src/ui/theme"), import("../src/ui/Decision"), import("../src/ui/Choice"), import("../src/ui/News")]).then(
+  ([kit, parts, row, { Segmented }, { type }, { Icon, ShepherdAvatar }, { PickList }, ask, store, { tint }, { Decision }, { Choice, AsksLine }, { NewsHead, NewLine }]) => {
     const { Button, Section, NavRow, SwitchRow, InfoRow, ActionRow, Header } = kit;
     const { Banner, Bubble, Dot, Empty, SearchField, SmallButton, TextButton, Waiting } = parts;
     const none = () => {};
@@ -137,6 +137,11 @@ void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("..
             <View class="px-4">
               <Choice thread="gallery" item="ask" text={"**Needs your call: merge now?**\n- **Option A** (recommended): Merge now — the fix is live today\n- **Option B**: Wait — until the callback is checked"} said={() => <View />} />
             </View>
+          </Part>
+          <Part name="A worker's news, and what is new">
+            <View class="px-4"><NewsHead news={{ title: "Fix the login form", short: "1a2b3c4d", event: "finished" }} ts="2026-12-31T09:12:00Z" open={false} says="Show its steps" onPress={none} /></View>
+            <NewLine />
+            <AsksLine asks={[{ thread: "gallery", key: "gallery:x", question: "Which plan leads the page?", is: () => false }]} onShow={none} />
           </Part>
           <Part name="Then the next">
             <ask.NextWaiting next={{ id: "x", title: "Ship relay 1.4", ask: "Which region first?" }} more={2} onOpen={none} />

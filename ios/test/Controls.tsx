@@ -72,6 +72,15 @@ export function Controls() {
       <Control label="Play Shepherd asks" run={() => fakes.Studio?.shepherdAsks()} />
       <Control label="Play Release notes asks" run={() => fakes.Studio?.set("bot3", { asks: "bot3:n1" })} />
       <Control label="Play Shepherd asks with options" run={() => fakes.Studio?.shepherdAsks("Tidy up when?\n- Option A: Today\n- Option B: Leave it for Monday")} />
+      <Control label="Play a long day" run={() => fakes.Studio?.leaderNews()} />
+      <Control label="Play news while away" run={() => fakes.Studio?.leaderNews(8, true)} />
+      <Control label="Play a step in app" run={() => fakes.Studio?.leaderAdds("step")} />
+      <Control label="Play one more in app" run={() => fakes.Studio?.leaderAdds("reply")} />
+      <Control label="Play chats open slowly" run={() => fakes.Studio && (fakes.Studio.openMs = 1500)} />
+      <Control label="Play short pages" run={() => fakes.Studio && (fakes.Studio.page = 12)} />
+      <Control label="Play a slow Laptop's news" run={() => fakes.Laptop && ((fakes.Laptop.openMs = 1500), fakes.Laptop.shepherdNews())} />
+      <Control label="Play app fails" run={() => fakes.Studio?.set("bot2", { state: "error", exitReason: "The `user_id` file is missing" })} />
+      <Control label="Play a short drop" run={() => (fakes.Studio?.goOffline(), setTimeout(() => fakes.Studio?.goOnline(), 900))} />
       <Control label="Play app asks" run={() => fakes.Studio?.leaderAsks()} />
       <Control label="Play app asks, then news" run={() => fakes.Studio?.leaderAsks(true)} />
       <Control label="Play app works" run={() => fakes.Studio?.set("bot2", { state: "working" })} />
