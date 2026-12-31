@@ -85,6 +85,7 @@ import {
   chatMore,
   dialing,
   chats,
+  chatsCame,
   closeChat,
   interrupt,
   loadEarlier,
@@ -698,8 +699,10 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   effect(() => {
     if (isGeneral(props.id) ? generals().some((g) => g.unread) : agentOf(props.id)?.unread) unread = true;
   });
-  const ready = signal(false);
-  void openChat(props.id).then(() => ready.set(true));
+  // (Not when the asking is over: out of reach, there was no answer, and what is held may be old.)
+  const before = untracked(chatsCame)[props.id] ?? 0;
+  const ready = computed(() => (chatsCame()[props.id] ?? 0) > before);
+  void openChat(props.id);
   cleanup(() => closeChat(props.id));
   // Removed on its Mac and back under the same id: its chat is opened there again, once this page shows.
   let was = false;
@@ -919,7 +922,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         <TopFade />
       </If>
       <If when={inbox()}>
-        <InboxTimeline id={props.id} unread={() => unread} ready={ready} latest={inboxLatest} onReply={() => field?.focus()} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
+        <InboxTimeline id={props.id} unread={() => unread} latest={inboxLatest} onReply={() => field?.focus()} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
       </If>
       {/* Its Shepherd is gone and no other Mac has one: the page moves on when one is back. */}
       <If when={gone() && !other()}>

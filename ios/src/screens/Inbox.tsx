@@ -29,7 +29,7 @@ import { type } from "../ui/type";
 /** Fewer bubbles than this don't fill a page: what came before them is fetched. */
 const FEW = 12;
 
-export function InboxTimeline(props: { id: string; /** It had something new as it was opened; and it has come. */ unread: () => boolean; ready: () => boolean; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
+export function InboxTimeline(props: { id: string; /** It had something new as it was opened. */ unread: () => boolean; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
   // The other Macs' main chats, followed while this one shows.
   effect(() => followFeeds(generals().filter((t) => t.id !== props.id).map((t) => t.id)));
   cleanup(() => followFeeds([]));
@@ -95,20 +95,25 @@ export function InboxTimeline(props: { id: string; /** It had something new as i
   // Every Mac's part is here, but for those out of reach: "New" may begin in any of them. One that is slow is waited
   // for a few seconds.
   const opened = untracked(chatsCame);
+  const came = computed(() => generals().filter((t) => (chatsCame()[t.id] ?? 0) > (opened[t.id] ?? 0)).map((t) => t.id));
   const waited = signal(false);
-  const slow = setTimeout(() => waited.set(true), 5000);
+  // (From the first that answers: before it, all of them may be out of reach for a moment.)
+  let slow: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    if (came().length) slow ??= setTimeout(() => waited.set(true), 5000);
+  });
   cleanup(() => clearTimeout(slow));
   const allCame = () =>
     macs().every((m) => {
       const s = m.status().state;
       if (s !== "online" && s !== "connecting") return true;
-      return m.heard() && generals().every((t) => macOf(t.id) !== m.key || t.id === props.id || (chatsCame()[t.id] ?? 0) > (opened[t.id] ?? 0));
+      return m.heard() && generals().every((t) => macOf(t.id) !== m.key || came().includes(t.id));
     });
   const fresh = followPlace({
     key: "shepherd",
     latest,
     unread: props.unread,
-    ready: () => props.ready() && (waited() || allCame()),
+    ready: () => came().length > 0 && (waited() || allCame()),
     // (The workers of a reply still to come are no message: their bubble goes when it is here.)
     ids: () => bubbles().filter((b) => !b.key.endsWith(":workers")).map((b) => b.key),
     rows: () => bubbles().map((b) => b.key),

@@ -107,7 +107,7 @@ test("a question settled in other words is put away from the line, or where it s
   await app.waitFor("label:/^Waits for you: which plan leads the page/");
   await app.press("label:Mark as Answered");
   await app.waitUntil(() => !app.shows("label:/^Waits for you/"));
-  await app.waitFor("text:/\"bot2:ln-q\"/");
+  await app.waitFor("text:/\"bot2:1f2e:0\"/");
   // Not back after a look elsewhere.
   await app.press("label:Home");
   await reopen(app);
@@ -234,4 +234,47 @@ test("who waits says why it stopped, and stays through a short drop", async () =
     await app.wait(100);
     expect(app.layout("label:/^Shepherd, /")!.y).toBe(y);
   }
+});
+
+test("opened before the link is back, a chat still says what is new once it answers", async () => {
+  for (const [row, first] of [["label:/^app, Project thread/", "text:/^Later part 0/"], ["label:/^Shepherd, /", "text:/^Studio news 0/"]] as const) {
+    const app = await day();
+    await app.wait(300);
+    await app.press("label:Home");
+    // Both read to their ends, and held.
+    await app.press("label:/^Shepherd, /");
+    await app.waitFor("text:All quiet across your projects.");
+    await app.wait(400);
+    await app.press("label:Home");
+    await app.press("Play news out of reach");
+    await app.press(row);
+    await app.wait(300);
+    expect(app.shows(first)).toBe(false);
+    await app.waitUntil(() => app.shows(NEW) && inSight(app, NEW));
+    expect(inSight(app, first)).toBe(true);
+  }
+});
+
+test("a question that isn't loaded is put away under its whole name", async () => {
+  const app = await open("test/PairedHarness.tsx", { width: 390, height: 844 });
+  await app.waitFor("label:Connected to Studio");
+  await app.press("Play a long day");
+  await app.press("Play short pages");
+  await reopen(app);
+  await app.waitFor("label:/^A question further up waits for you/");
+  await app.press("label:Mark as Answered");
+  await app.waitFor("text:/^marked: .*\"bot2:1f2e:0\"/");
+  await app.waitUntil(() => !app.shows("label:/waits for you/"));
+});
+
+test("what was seen last taken back on the Mac, a chat opens at its end, not with all of it new", async () => {
+  const app = await day();
+  await app.wait(300);
+  await app.press("label:Home");
+  await app.press("Play app is rewound");
+  await reopen(app);
+  await app.waitUntil(() => app.shows("text:Again, from there.") && inSight(app, "text:Again, from there."));
+  await app.wait(500);
+  expect(inSight(app, "text:Again, from there.")).toBe(true);
+  expect(app.shows(NEW)).toBe(false);
 });

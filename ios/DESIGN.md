@@ -90,7 +90,7 @@ At the right of a row there is one cue: an amber dot, a red dot, a turning ring 
 - **Home begins with who waits**, up to three with what they ask, whichever side shows; the rest are one press away. Then they are said nowhere else on it but in the count and on their thread's line. On an iPad with nothing open, the page beside the list says it instead. Its words are the question, or why the agent stopped. It stays through a drop that is over in a moment.
 - **A chat opens where it was left.** With more said since, at its start, under "New"; if all of that fits on the page, that is the end. Only ids are kept (`src/ui/place.ts`).
   - Read is what was in sight, not what the page held. Steps alone are no news: whoever reads further up stays there.
-  - It opens from what the phone holds, at once. When the Mac's answer comes, nothing moves under someone who has scrolled.
+  - It opens from what the phone holds, at once. When the Mac's answer comes, nothing moves under someone who has scrolled. Out of reach, it waits: what comes once the link is back is new.
   - A place on an earlier page is fetched. In the main chat "New" waits up to 5 s for every Mac that can be reached.
 - **A worker's routine news is one line** and what Shepherd said of it, by the Mac's rule (`src/lib/news.ts`). A question, a failure's words and a looked-up answer are never folded. It stays folded as the next turn begins, until that has something to show (`src/lib/turns.ts`).
 - **Replies have no box**, in the main chat as in the others. A box is for what is pressed or answered.

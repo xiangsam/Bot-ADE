@@ -86,7 +86,9 @@ export function followPlace(o: {
   const landing = signal<string | undefined>(undefined);
   let landed: ReturnType<typeof setTimeout> | undefined;
   let went: string | undefined;
-  const find = () => untracked(() => placeIn({ saved: saved!, unread: o.unread(), ids: o.ids(), rows: o.rows(), says: o.says }));
+  /** What was read of the part held here, before its Mac answers, counts. */
+  let seen: string | undefined = saved?.last;
+  const find = () => untracked(() => placeIn({ saved: { ...saved!, last: seen! }, unread: o.unread(), ids: o.ids(), rows: o.rows(), says: o.says }));
   /** (Never once the reader has moved it: they are where they want to be.) */
   const goTo = (p: ReturnType<typeof placeIn>) => {
     if (p.fresh) fresh.set(p.fresh);
@@ -104,11 +106,12 @@ export function followPlace(o: {
   const settle = async () => {
     let p = find();
     for (let n = 0; p.lost && n < PAGES && !left && !latest.moved(); n++) {
-      if (!(await o.earlier(p.fresh ? saved!.last : saved!.at!.row))) break;
+      if (!(await o.earlier(p.fresh ? seen! : saved!.at!.row))) break;
       p = find();
     }
     if (left) return;
-    goTo(p);
+    // (Nowhere to be found, it was taken back on the Mac: the end, rather than all of the chat as new.)
+    if (!p.lost) goTo(p);
     settled.set(true);
   };
   let settling = false;
@@ -127,12 +130,13 @@ export function followPlace(o: {
     const to = landing();
     if (to && latest.sight()?.has(to)) landing.set(undefined);
   });
-  let seen: string | undefined = saved?.last;
   let at: Place["at"];
   let timer: ReturnType<typeof setTimeout> | undefined;
   effect(() => {
     const now = { ids: o.ids(), rows: o.rows(), sight: latest.sight(), end: !latest.away() };
-    if (o.ready() && settled() && (!landing() || latest.moved()) && now.ids.length) seen = seenIn({ was: seen, ...now });
+    // (What the answer brings is read only once the chat has its place; before it, only on from what is known as read:
+    // another Mac's part may have that.)
+    if ((settled() || (!o.ready() && now.ids.includes(seen!))) && (!landing() || latest.moved()) && now.ids.length) seen = seenIn({ was: seen, ...now });
   });
   // (Measured as it rests: once the page goes there is no time to ask.)
   latest.onRest = () => {
@@ -143,9 +147,12 @@ export function followPlace(o: {
     }).catch(() => {}), 150);
   };
   const save = () => {
-    if (!untracked(settled) || !seen) return;
+    if (!seen) return;
+    // Left before its Mac answered: as it was, unless the reader went somewhere in what is held.
+    const waits = !untracked(settled);
+    if (waits && !latest.moved()) return;
     const up = untracked(latest.away);
-    keep(o.key, { last: seen, ...(up && at ? { at } : {}), ...(up && untracked(o.ids).at(-1) !== seen ? { more: true as const } : {}) });
+    keep(o.key, { last: seen, ...(up && at ? { at } : {}), ...((up && untracked(o.ids).at(-1) !== seen) || (waits && saved!.more && seen === saved!.last) ? { more: true as const } : {}) });
   };
   effect(() => {
     if (lifecycle() !== "active") untracked(save);

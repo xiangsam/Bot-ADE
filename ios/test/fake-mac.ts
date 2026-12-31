@@ -202,6 +202,7 @@ export class FakeMac implements MacLink {
   }
 
   emit(ev: string, d: any) {
+    if (this.#st.state === "offline" && ev !== "link.open") return;
     for (const f of this.#ev.get(ev) ?? []) f(d);
   }
   #set(s: LinkStatus) {
@@ -292,7 +293,7 @@ export class FakeMac implements MacLink {
   /** A leader's long day: a question, then `n` pieces of routine news, each with a step. `more`: only what came later. */
   leaderNews(n = 14, more = false) {
     const ts = new Date().toISOString();
-    const ask: ChatItem = { id: "ln-q", kind: "assistant", ts, text: "**The pricing page is ready**\n\n**Needs your call: which plan leads the page?**\n- **Option A** (recommended): Team\n- **Option B**: Solo" };
+    const ask: ChatItem = { id: "1f2e:0", kind: "assistant", ts, text: "**The pricing page is ready**\n\n**Needs your call: which plan leads the page?**\n- **Option A** (recommended): Team\n- **Option B**: Solo" };
     const news = Array.from({ length: n }, (_, i): ChatItem[] => [
       { id: `ln-n${more ? "m" : ""}${i}`, kind: "user", ts, text: `[ADE] Worker “Tidy part ${i}” (w1aaaaaa, app) finished its turn. Its last reply: Done.` },
       { id: `ln-t${more ? "m" : ""}${i}`, kind: "tool", name: "Bash", title: `Look at part ${i}`, detail: "true", status: "done", ts },
@@ -302,7 +303,7 @@ export class FakeMac implements MacLink {
     this.chats.bot2 = more ? [...this.chats.bot2, ...news] : [{ id: "ln-u", kind: "user", text: "Make the pricing page", ts }, ask, ...news];
     if (more) this.emit("chat.items", { id: "bot2", items: news });
     else this.emit("chat.reset", { id: "bot2", items: this.chats.bot2, more: 0 });
-    this.set("bot2", { state: "idle", asks: "bot2:ln-q", ...(more ? { unread: true } : {}) });
+    this.set("bot2", { state: "idle", asks: "bot2:1f2e:0", ...(more ? { unread: true } : {}) });
     this.emit("agents", { agents: this.agents, full: true });
   }
   /** One more thing in #app: a step of a turn under way, or a piece of news with its reply. */
@@ -316,6 +317,18 @@ export class FakeMac implements MacLink {
     this.chats.bot2 = [...this.chats.bot2, ...items];
     this.emit("chat.items", { id: "bot2", items });
     this.set("bot2", what === "step" ? { state: "working" } : { state: "idle", unread: true });
+  }
+  /** The link drops; what comes meanwhile the phone hears of only once it is back. */
+  newsOutOfReach() {
+    this.goOffline();
+    this.leaderNews(8, true);
+    this.shepherdNews();
+    setTimeout(() => this.goOnline(), 1500);
+  }
+  /** What was last said in #app was taken back. */
+  rewound() {
+    this.chats.bot2 = [...this.chats.bot2.slice(0, -6), { id: "rw1", kind: "user", text: "Once more", ts: new Date().toISOString() }, { id: "rw2", kind: "assistant", text: "Again, from there.", ts: new Date().toISOString() }];
+    this.set("bot2", { unread: true });
   }
   /** The main chat's news, more than a page shows. */
   shepherdNews(n = 8) {

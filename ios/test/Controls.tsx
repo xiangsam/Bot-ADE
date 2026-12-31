@@ -79,6 +79,8 @@ export function Controls() {
       <Control label="Play chats open slowly" run={() => fakes.Studio && (fakes.Studio.openMs = 1500)} />
       <Control label="Play short pages" run={() => fakes.Studio && (fakes.Studio.page = 12)} />
       <Control label="Play a slow Laptop's news" run={() => fakes.Laptop && ((fakes.Laptop.openMs = 1500), fakes.Laptop.shepherdNews())} />
+      <Control label="Play news out of reach" run={() => fakes.Studio?.newsOutOfReach()} />
+      <Control label="Play app is rewound" run={() => fakes.Studio?.rewound()} />
       <Control label="Play app fails" run={() => fakes.Studio?.set("bot2", { state: "error", exitReason: "The `user_id` file is missing" })} />
       <Control label="Play a short drop" run={() => (fakes.Studio?.goOffline(), setTimeout(() => fakes.Studio?.goOnline(), 900))} />
       <Control label="Play app asks" run={() => fakes.Studio?.leaderAsks()} />

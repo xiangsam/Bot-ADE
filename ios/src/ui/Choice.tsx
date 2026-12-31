@@ -5,6 +5,7 @@ import { computed, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { answersOf } from "../lib/answers";
 import { answerText, choiceIn, optionName, parseReport, pickedIn, reportOf, type Option } from "../lib/choice";
+import { idOnMachine } from "../lib/ids";
 import { quoteOf, withQuote } from "../lib/quotes";
 import { tapRefused, tapSent } from "../platform/haptics";
 import { agentOf, chats, decisionsRead, inboxTarget, isGeneral, isPaired, markDecision, onTakenBack, sendMessage, shepherdOf, statusOf, toast } from "../store";
@@ -191,7 +192,9 @@ export function openAsks(thread: string): Waiting[] {
     if (ask && choiceState(thread, it.id, ask.options).open) out.push({ thread, key: `${thread}:${it.id}`, question: ask.question, is: (x) => x === it.id });
   }
   const key = agentOf(thread)?.asks;
-  if (key && !items.some((it: { id: string }) => key.endsWith(`:${it.id}`))) out.unshift({ thread, key: `${thread}:${key.slice(key.lastIndexOf(":") + 1)}`, question: agentOf(thread)?.asksWhat ?? "", is: (x) => key.endsWith(`:${x}`) });
+  // (Its thread's id as that machine knows it, then the item's, which may have a colon of its own.)
+  const item = key?.slice(key.indexOf(`${idOnMachine(thread)}:`) + idOnMachine(thread).length + 1);
+  if (key && !items.some((it: { id: string }) => key.endsWith(`:${it.id}`))) out.unshift({ thread, key: `${thread}:${item}`, question: agentOf(thread)?.asksWhat ?? "", is: (x) => key.endsWith(`:${x}`) });
   return out;
 }
 
