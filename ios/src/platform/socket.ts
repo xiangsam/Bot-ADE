@@ -1,9 +1,10 @@
-// NSH's native WebSocket (`websocket`) as the protocol's WireSocket: one read loop, writes counted
-// while they wait (the channel's bufferedAmount), and the relay's Authorization header.
+// NSH's native WebSocket (`websocket`) as the protocol's WireSocket: one read loop, one write at a time
+// and in order (counted while they wait: the channel's bufferedAmount), and the relay's Authorization header.
 // A refused upgrade comes with the relay's HTTP status (NSH 0.11), which says why.
 import { connect } from "websocket";
 import type { WireSocket } from "../remote/channel.ts";
 import { upgradeError, type OpenSocket } from "../remote/link.ts";
+import { oneByOne } from "../remote/outbox.ts";
 import { RemoteError } from "../remote/tunnel.ts";
 
 /** NSH closes only with 1000 or 3000–4999. */
@@ -33,23 +34,20 @@ export const openNshSocket: OpenSocket = async (url, headers, timeoutMs) => {
   const msgFns: ((d: Uint8Array, binary: boolean) => void)[] = [];
   const closeFns: ((code: number, reason: string) => void)[] = [];
   let ended = false;
-  let waiting = 0;
   const end = (code: number, reason: string) => {
     if (ended) return;
     ended = true;
+    out.clear();
     for (const f of closeFns) f(code, reason);
     try {
       c.dispose();
     } catch {}
   };
+  // (Closed by the other side: the read loop still has its last messages and why it closed.)
+  const out = oneByOne((d) => c.write(d), (e) => e?.code !== "ERR_SOCKET_CLOSED" && end(1006, String(e?.message ?? "")));
   const sock: WireSocket = {
     send(data) {
-      if (ended) return;
-      waiting += data.byteLength;
-      c.write(data).then(
-        () => (waiting -= data.byteLength),
-        () => (waiting -= data.byteLength),
-      );
+      if (!ended) out.send(data);
     },
     close(code, reason) {
       if (ended) return;
@@ -59,7 +57,7 @@ export const openNshSocket: OpenSocket = async (url, headers, timeoutMs) => {
       );
     },
     get bufferedAmount() {
-      return waiting;
+      return out.waiting;
     },
     onMessage(fn) {
       msgFns.push(fn);
@@ -79,9 +77,10 @@ export const openNshSocket: OpenSocket = async (url, headers, timeoutMs) => {
         const data = typeof m === "string" ? new TextEncoder().encode(m) : m;
         for (const f of msgFns) f(data, binary);
       }
-      end(c.closeCode ?? 1005, c.closeReason ?? "");
+      if (!ended) end(c.closeCode ?? 1005, c.closeReason ?? "");
     } catch (e: any) {
-      end(c.closeCode ?? 1006, String(e?.message ?? ""));
+      // (Ended here: nothing of it is left to ask.)
+      if (!ended) end(c.closeCode ?? 1006, String(e?.message ?? ""));
     }
   });
   return sock;

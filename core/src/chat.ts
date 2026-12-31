@@ -17,7 +17,8 @@ export type ChatItem =
       swarm?: { kind: "start" | "brief" | "posts"; posts?: { seq: number; from: string; text: string }[] };
     }
   /** `dream` here and on the rows below: done or said in a dream's turn, so no reply to anyone. */
-  | { id: string; kind: "assistant"; text: string; ts?: string; dream?: string }
+  /** `summary`: Claude Code kept only a summary of what was said here, not the words. */
+  | { id: string; kind: "assistant"; text: string; summary?: true; ts?: string; dream?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string; dream?: string }
   | {
       id: string;

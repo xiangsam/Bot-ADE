@@ -57,3 +57,16 @@ test("what folds: two steps or more, never a message or a workflow", () => {
   expect(rows([tool("a"), tool("w", { workflow: { name: "w" } }), tool("b")])).toBe("a w b");
   expect(foldSummary([tool("a"), tool("b", { name: "TodoWrite" })])).toBe("Ran 1 command, 1 other step");
 });
+
+test("what was said between steps, kept as a summary, stands between two folded lines and says what it is", async () => {
+  const app = await open("test/CrewHarness.tsx");
+  await app.waitFor("label:Connected to Studio");
+  await app.press("label:Agents, needs you");
+  await app.press("label:/^Earlier/");
+  await app.press("label:/^Old import script/");
+  await app.waitFor("text:Done.");
+  const at = (t: string | RegExp) => app.texts().findIndex((x) => (typeof t === "string" ? x === t : t.test(x)));
+  const [before, said, mark, after] = [at(/^Read 1 file, searched once/), at("It stops on empty rows; I'm skipping those."), at("Summary"), at(/^Ran 1 command, edited 1 file/)];
+  expect([before >= 0, before < said, said < mark, mark < after]).toEqual([true, true, true, true]);
+  expect(app.texts().filter((t) => t === "Summary").length).toBe(1);
+});

@@ -905,6 +905,11 @@ function AssistantRow(props: { agent: string; item: () => Extract<ChatItem, { ki
             currentSearchMatch: "bg-[#ffd60a] text-black",
           }}
         />
+        <If when={props.item().summary}>
+          <View class="self-start" tooltip={tip(tr("Claude Code kept only this summary of the message"))}>
+            <Text class="text-[12px] text-faint">{tr("Summary")}</Text>
+          </View>
+        </If>
       </View>
       </If>
       <If when={props.reply?.files.length && !(shape() && props.news)}>

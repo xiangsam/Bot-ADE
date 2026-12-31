@@ -829,6 +829,8 @@ const ZH: Record<string, string> = {
   "Reminder": "提醒",
   "Routine": "例行任务",
   "Nothing to report": "没有需要报告的内容",
+  "Summary": "摘要",
+  "Claude Code kept only this summary of the message": "Claude Code 只保留了这条消息的摘要",
   "%{n} checks": "%{n} 次检查",
   "Once · %{when}": "一次 · %{when}",
   "%{days} at %{time}": "%{days} %{time}",

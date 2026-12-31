@@ -120,6 +120,10 @@ function saidIn(c: unknown): { text: string; images: number; paths: string[] } {
   };
 }
 
+/** A "thinking" block that is said to the user: what the model wrote before a tool call, which Claude Code
+ * keeps (and shows, marked "summary") only as a summary. Its signature names its kind near the start. */
+const isNarration = (signature: unknown) => typeof signature === "string" && Buffer.from(signature.slice(0, 64), "base64").includes("\tnarration");
+
 export class ClaudeProjector {
   full = new Map<string, string>();
   /** It projects a sub-agent's own transcript (every line `isSidechain`), not a session's. */
@@ -393,7 +397,7 @@ export class ClaudeProjector {
             if (b.text.trim() === "No response requested.") return;
             upserts.push({ id, kind: "assistant", text: b.text, ts });
           } else if (b?.type === "thinking" && b.thinking?.trim()) {
-            upserts.push({ id, kind: "thinking", text: b.thinking, ts });
+            upserts.push(isNarration(b.signature) ? { id, kind: "assistant", text: b.thinking.trim(), summary: true, ts } : { id, kind: "thinking", text: b.thinking, ts });
           } else if (b?.type === "tool_use") {
             this.scheduled.call(b.id, b.name, b.input, ts);
             const { title, detail, diff } = toolTitle(b.name, b.input);

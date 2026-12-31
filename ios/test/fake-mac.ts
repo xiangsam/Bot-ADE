@@ -260,6 +260,11 @@ export class FakeMac implements MacLink {
       this.emit("chat.reset", { id, items: this.chats[id], more: 0 });
     }
   }
+  /** A long Inbox: the user's words, replies and what #app passed on, in no even order. */
+  mixed() {
+    this.chats.bot1 = Array.from({ length: 60 }, (_, i): ChatItem => ({ id: `m${i}`, kind: i % 5 === 1 || i % 5 === 2 ? "assistant" : "user", text: `${i % 5 === 3 ? "[From “app”] " : ""}Line ${i} of a mixed talk.` }));
+    this.emit("chat.reset", { id: "bot1", items: this.chats.bot1, more: 0 });
+  }
   goOffline() {
     this.#set({ state: "offline", since: Date.now(), error: "Couldn't reach the relay.", retryAt: Date.now() + 8_000 });
   }
@@ -551,6 +556,14 @@ const STEPS: ChatItem[] = [
   { id: "s6", kind: "tool", name: "Bash", title: "npm test -- settings", detail: "npm test -- settings", status: "done", ts: minute(1, 30) },
 ];
 const CROWD_CHATS: Record<string, ChatItem[]> = {
+  // What was said between steps, kept only as a summary.
+  a7: [
+    { id: "u1", kind: "user", text: "Does the import still run?" },
+    STEPS[1], STEPS[2],
+    { id: "n1", kind: "assistant", summary: true, text: "It stops on empty rows; I'm skipping those." },
+    STEPS[3], STEPS[5],
+    { id: "r1", kind: "assistant", text: "Done." },
+  ],
   a4: [
     { id: "u1", kind: "user", text: "Group the settings by what they are for" },
     ...STEPS,

@@ -229,7 +229,8 @@ export type ChatItem =
   // A remote agent's image path is "" until the hub has fetched it; a later chat.items fills it in.
   // `dream`: Shepherd's nightly dream (its night), which ADE sent: a quiet note, not a bubble.
   | { id: string; kind: "user"; text: string; ts?: string; images?: number; imagePaths?: string[]; from?: "parent"; dream?: string; swarm?: { kind: "start" | "brief" | "posts"; posts?: { seq: number; from: string; text: string }[] } }
-  | { id: string; kind: "assistant"; text: string; ts?: string }
+  /** `summary`: Claude Code kept only a summary of what was said here. */
+  | { id: string; kind: "assistant"; text: string; summary?: true; ts?: string }
   | { id: string; kind: "thinking"; text: string; ts?: string }
   | { id: string; kind: "tool"; name: string; title: string; detail?: string; diff?: string; status: "running" | "done" | "error"; result?: string; resultChars?: number; /** How long it ran. */ ms?: number; progress?: { tools: number; last?: string }; workflow?: WorkflowRun; todos?: TodoItem[]; sub?: SubRef; ts?: string }
   | { id: string; kind: "system"; text: string; tone?: "info" | "warn" | "error" | "recap"; ts?: string }

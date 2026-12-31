@@ -68,6 +68,7 @@ export function Controls() {
       <Control label="Play Studio changes while away, first tries fail" run={() => fakes.Studio?.awayAndBack(true)} />
       <Control label="Play models fail once" run={() => fakes.Studio?.flaky.add("providers.models")} />
       <Control label="Play a reset" run={() => fakes.Studio && (fakes.Studio.resets = true)} />
+      <Control label="Play a mixed Inbox" run={() => fakes.Studio?.mixed()} />
       <Control label="Play long chats" run={() => fakes.Studio?.long()} />
       <Control label="Play slow pairing" run={() => (slowPairing.on = true)} />
       <Text class="text-[1px] opacity-0">{`mids: ${JSON.stringify(calls().filter((c) => c.m === "agents.send" || c.m === "agents.queue").map((c) => c.p.mid))}`}</Text>
